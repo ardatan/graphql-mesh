@@ -2645,7 +2645,6 @@ function selectionFullyLocalOnSubschema(
  * another subgraph (parent-entity-call), emit that entity Fetch directly.
  */
 function planParentEntityNestedHop(
-  _schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
   entityTypeName: string,
   sourceSubschema: Subschema,
@@ -6201,7 +6200,6 @@ function planRootField(
             sel.kind === Kind.FIELD
           ) {
             const enclosingHop = planParentEntityNestedHop(
-              schema,
               stitchingInfo,
               returnTypeName,
               p.owner,
@@ -12575,7 +12573,7 @@ function assignDepsOnly(
     if (node.kind === 'BatchFetch') {
       const completesIds: string[] = [];
       const dependsOn = new Set<string>(islandBarrier);
-      for (const _alias of node.aliases) {
+      for (let aliasIndex = 0; aliasIndex < node.aliases.length; aliasIndex++) {
         const meta = fetchDepMap.get(counter) ?? {
           id: `f${counter}`,
           dependsOn: [] as string[],

@@ -4,7 +4,6 @@ import {
   isListType,
   isNonNullType,
   type GraphQLOutputType,
-  type GraphQLSchema,
   type OperationTypeNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
@@ -172,7 +171,6 @@ export function prepareResolveToWriteValue(
   value: any,
   returnType: GraphQLOutputType | undefined,
   subschema: Subschema,
-  _schema?: GraphQLSchema,
 ): any {
   if (value == null || returnType == null) {
     if (value != null && typeof value === 'object') {
@@ -181,15 +179,13 @@ export function prepareResolveToWriteValue(
     return value;
   }
   if (isNonNullType(returnType)) {
-    return prepareResolveToWriteValue(value, returnType.ofType, subschema, _schema);
+    return prepareResolveToWriteValue(value, returnType.ofType, subschema);
   }
   if (isListType(returnType)) {
     if (!Array.isArray(value)) {
-      return prepareResolveToWriteValue(value, returnType.ofType, subschema, _schema);
+      return prepareResolveToWriteValue(value, returnType.ofType, subschema);
     }
-    return value.map(item =>
-      prepareResolveToWriteValue(item, returnType.ofType, subschema, _schema),
-    );
+    return value.map(item => prepareResolveToWriteValue(item, returnType.ofType, subschema));
   }
   if (isLeafType(getNamedType(returnType))) {
     return value;

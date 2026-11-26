@@ -5657,7 +5657,7 @@ export function executeStitchPlan(
     // Subscription hop yields an AsyncIterable; status flips EXECUTING ->
     // HYDRATED per event inside executeSubscription (never left EXECUTING on
     // the caller's context when the stream ends before the first event).
-    return executeSubscription(schema, plan, subscriptionRoot, ctx);
+    return executeSubscription(schema, subscriptionRoot, ctx);
   }
 
   // Let root proxying / defaultMergedResolver know Island resolvers must use

@@ -29,10 +29,10 @@ import {
   type MaybePromise,
 } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../../getStitchingInfo.js';
-import { asGetArgumentValuesVariables } from '../../../variableValues.js';
+import { flatVariableValuesToGraphQL } from '../../../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from '../../backboneStatus.js';
 import { executeDataflowPlan, finalizeRootResult } from '../../executeStitchPlan.js';
-import type { BackboneExecutionContext, StitchPlan, StitchPlanNode } from '../../types.js';
+import type { BackboneExecutionContext, StitchPlanNode } from '../../types.js';
 import { cloneRecord, hydrateEventPayload } from '../hydrateEventPayload.js';
 import { parseResolveToResultSegments } from './write.js';
 
@@ -122,6 +122,11 @@ function extractPubSubResult(payload: unknown, resultPath: string | undefined): 
     if (Array.isArray(value)) {
       return value.map(extract);
     }
+    // lodash `get` parity: the whole path is tried as a literal key first.
+    if (value != null && typeof value === 'object' && resultPath! in value) {
+      const literal = (value as Record<string, unknown>)[resultPath!];
+      return literal === undefined ? null : literal;
+    }
     let current: any = value;
     for (const segment of segments) {
       if (current == null) {
@@ -188,7 +193,8 @@ function buildSubscribeInfoStub(
     fragments: ctx.fragments,
     rootValue: ctx.rootValue,
     operation: ctx.operation,
-    variableValues: ctx.variableValues as GraphQLResolveInfo['variableValues'],
+    // Same shape the classic path hands to filterBy: v17 envelope, v16 flat map.
+    variableValues: flatVariableValuesToGraphQL(ctx.variableValues),
   } as unknown as GraphQLResolveInfo;
 }
 
@@ -274,7 +280,6 @@ function requestFailure(err: unknown, node: SubscriptionNode): ExecutionResult {
  */
 export function executeSubscription(
   schema: GraphQLSchema,
-  _plan: StitchPlan,
   node: SubscriptionNode,
   ctx: BackboneExecutionContext,
 ): AsyncIterable<ExecutionResult> | ExecutionResult {
@@ -297,11 +302,11 @@ export function executeSubscription(
   let info: GraphQLResolveInfo;
   let args: Record<string, any>;
   let filterFn: ReturnType<typeof compileFilterBy> | undefined;
-  let source: AsyncIterable<unknown>;
+  let iter: AsyncIterator<unknown>;
   try {
     args =
       field != null
-        ? getArgumentValues(field, node.fieldNode, asGetArgumentValuesVariables(ctx.variableValues))
+        ? getArgumentValues(field, node.fieldNode, flatVariableValuesToGraphQL(ctx.variableValues))
         : Object.create(null);
     info = buildSubscribeInfoStub(schema, node, ctx);
     const resolverData = {
@@ -313,7 +318,9 @@ export function executeSubscription(
     };
     const topic = stringInterpolator.parse(node.pubsubTopic, resolverData);
     filterFn = node.filterBy ? compileFilterBy(node.filterBy) : undefined;
-    source = pubsub.subscribe(topic);
+    // Acquire the iterator here so a failing subscribe / iterator factory is a
+    // request-level failure result, not an error at first consumption.
+    iter = pubsub.subscribe(topic)[Symbol.asyncIterator]();
   } catch (err) {
     return requestFailure(err, node);
   }
@@ -326,7 +333,6 @@ export function executeSubscription(
   // stream (closing the source) instead of leaking its listener.
   return {
     [Symbol.asyncIterator]() {
-      const iter = source[Symbol.asyncIterator]();
       // `closed`: consumer cancelled (return() / throw() / terminal error) and
       // pending events are dropped. `sourceEnded`: the source finished; it only
       // stops new pulls, events already accepted still finish hydration.
@@ -393,7 +399,8 @@ export function executeSubscription(
                   () => onEvent(step.value),
                   // return() may land mid-hydration: drop the event, not deliver it.
                   value => (closed ? done() : { done: false as const, value }),
-                  terminate,
+                  // A rejection after cancellation must not terminate again.
+                  err => (closed ? done() : terminate(err)),
                 );
               },
             );

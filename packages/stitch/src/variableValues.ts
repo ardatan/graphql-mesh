@@ -21,3 +21,24 @@ export function asGetArgumentValuesVariables(variableValues: any): any {
   }
   return variableValues;
 }
+
+/**
+ * Explicit conversion of a known flat coerced variable map: GraphQL 17 wants
+ * the `{ coerced, sources }` envelope (`info.variableValues`,
+ * `getArgumentValues`), GraphQL 16 the flat map. Unlike
+ * {@link asGetArgumentValuesVariables} it never guesses from the keys, so a
+ * variable named `coerced` stays a plain variable. `major` is injectable for
+ * tests.
+ */
+export function flatVariableValuesToGraphQL(
+  flatCoercedValues: Record<string, any>,
+  major: number = versionInfo.major,
+): any {
+  if (major >= 17) {
+    return {
+      coerced: flatCoercedValues,
+      sources: emptySources(),
+    };
+  }
+  return flatCoercedValues;
+}

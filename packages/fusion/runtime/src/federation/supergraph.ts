@@ -14,7 +14,6 @@ import {
   MapperKind,
   mapSchema,
   memoize1,
-  type IResolvers,
   type TypeSource,
 } from '@graphql-tools/utils';
 import { wrapExecutorWithPubsubPublish } from '../pubsubPublish.js';
@@ -143,11 +142,7 @@ const RESOLVE_TO_DIRECTIVE_DEF: DocumentNode = parse(/* GraphQL */ `
  * first-class by the stitch backbone from directive extensions. Do not
  * synthesize classic additionalResolvers from `@resolveTo` here.
  */
-export function handleResolveToDirectives(
-  typeDefsOpt: TypeSource,
-  additionalTypeDefs: TypeSource,
-  _additionalResolvers: IResolvers[],
-) {
+export function handleResolveToDirectives(typeDefsOpt: TypeSource, additionalTypeDefs: TypeSource) {
   let mergedTypeDefs = mergeTypeDefs([typeDefsOpt, additionalTypeDefs]);
   let resolveToUsed = false;
   let resolveToDirectiveDefined = false;
@@ -225,11 +220,7 @@ export const handleFederationSupergraph = function ({
     },
     onStitchingOptions(opts) {
       subschemas = opts.subschemas;
-      opts.typeDefs = handleResolveToDirectives(
-        opts.typeDefs,
-        additionalTypeDefs,
-        additionalResolvers,
-      );
+      opts.typeDefs = handleResolveToDirectives(opts.typeDefs, additionalTypeDefs);
       opts.resolvers = additionalResolvers;
       opts.inheritResolversFromInterfaces = true;
     },
