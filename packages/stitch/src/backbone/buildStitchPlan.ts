@@ -5064,6 +5064,31 @@ function stampCompositeTypeKinds(
         alias.possibleEntityTypenames = possibleTypenamesFor(schema, alias.entityTypeName);
       }
     }
+    if (node.resolveToBatch?.clientFieldNode) {
+      const rtb = node.resolveToBatch;
+      rtb.usedVariableNames = collectSelectionVariableNames(rtb.clientFieldNode);
+      const fieldDef = gatewayFieldDef(
+        schema,
+        rtb.parentTypeName,
+        rtb.clientFieldNode.name.value,
+      );
+      rtb.gatewayFieldType = fieldDef?.type;
+    }
+    if (node.resolveToBatch?.parentTypeName) {
+      node.resolveToBatch.possibleParentTypenames = possibleTypenamesFor(
+        schema,
+        node.resolveToBatch.parentTypeName,
+      );
+    }
+    if (node.continue) {
+      stampCompositeTypeKinds(schema, node.continue, fragments, operation);
+    }
+    return;
+  }
+  if (node.kind === 'PubSubSubscribe') {
+    if (node.continue) {
+      stampCompositeTypeKinds(schema, node.continue, fragments, operation);
+    }
     return;
   }
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {

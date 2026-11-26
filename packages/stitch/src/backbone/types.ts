@@ -304,6 +304,13 @@ export type StitchPlanNode =
          */
         usedVariableNames?: readonly string[];
         parentTypeName?: string;
+        /** Plan-time `__typename`s matching {@link parentTypeName}. */
+        possibleParentTypenames?: readonly string[];
+        /**
+         * Plan-time: gateway field output type (wrappers preserved) so execute
+         * does not re-`getFields()` for prepare/coerce.
+         */
+        gatewayFieldType?: GraphQLOutputType;
         /** Source root type name (for rebuilding abstract `result` wrappers). */
         sourceTypeName?: string;
         /** Gateway field return type name (concrete wrapper under abstract result). */
