@@ -605,8 +605,14 @@ function seedEntityReuseFromRootValue(
     return;
   }
   const named = getNamedType(returnType);
-  // Output composites only — leaves never seed entity reuse.
-  if (isLeafType(named)) {
+  // Prefer schema-wide composite stamp; leaves are absent from the map.
+  const kinds = getStitchingInfo(ctx.schema)?.compositeTypeKindByName;
+  const stampedKind = kinds?.[named.name];
+  if (kinds != null) {
+    if (stampedKind == null) {
+      return;
+    }
+  } else if (isLeafType(named)) {
     return;
   }
   const items = Array.isArray(value) ? value : [value];
@@ -618,7 +624,7 @@ function seedEntityReuseFromRootValue(
     const typeName =
       typeof record.__typename === 'string'
         ? record.__typename
-        : isObjectType(named)
+        : stampedKind === 'OBJECT' || (stampedKind == null && isObjectType(named))
           ? named.name
           : undefined;
     if (!typeName) {
