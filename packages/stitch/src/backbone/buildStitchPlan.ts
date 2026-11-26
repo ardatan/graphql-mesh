@@ -3434,6 +3434,129 @@ function isUnconditionallyOmittedByDirectives(
   return false;
 }
 
+/**
+ * Overlapping fragments emit separate local hops for the same response key
+ * (`author { id }` + `author { name }`). Merge compatible Islands /
+ * resolveToWrite Fetches so execute does not overwrite and drop subfields.
+ */
+function localFieldHopMergeKey(node: StitchPlanNode): string | null {
+  if (node.kind === 'Island') {
+    return `Island:${node.parentTypeName}.${node.fieldNode.alias?.value ?? node.fieldNode.name.value}:${islandFlattenPaths(
+      node,
+    )
+      .map(p => p.join('\0'))
+      .join('/')}`;
+  }
+  if (node.kind === 'Fetch' && node.resolveToWrite) {
+    const rtw = node.resolveToWrite;
+    return `FetchRtw:${node.parentTypeName ?? ''}.${rtw.responseKey}:${(node.flattenPaths ?? [])
+      .map(p => p.join('\0'))
+      .join(
+        '/',
+      )}:${node.subschema.name ?? ''}:${rtw.resultPath ?? ''}:${rtw.operation ?? ''}:${JSON.stringify(
+      rtw.argsFromParent ?? null,
+    )}:${JSON.stringify(rtw.argsFromFieldArgs ?? null)}`;
+  }
+  return null;
+}
+
+function clientFieldWithOccurrenceRunIfGates(
+  fetch: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+): FieldNode {
+  const fn = fetch.resolveToWrite!.clientFieldNode;
+  const runIf = fetch.runIf;
+  if (!fn.selectionSet || !runIf?.length || runIf.length !== 1) {
+    return fn;
+  }
+  const dirs = directivesFromRunIfClauses(runIf[0]!);
+  if (!dirs.length) {
+    return fn;
+  }
+  return {
+    ...fn,
+    selectionSet: wrapSelectionsWithGateDirectives(fn.selectionSet.selections, dirs),
+  };
+}
+
+function mergeLocalFieldHops(existing: StitchPlanNode, incoming: StitchPlanNode): StitchPlanNode {
+  if (existing.kind === 'Island' && incoming.kind === 'Island') {
+    const mergedContinue =
+      existing.continue && incoming.continue
+        ? ({
+            kind: 'Parallel' as const,
+            nodes: [existing.continue, incoming.continue],
+          } satisfies StitchPlanNode)
+        : (existing.continue ?? incoming.continue);
+    return {
+      ...existing,
+      fieldNode: mergeFieldNodes(
+        fieldNodeWithOccurrenceRunIfGates(existing),
+        fieldNodeWithOccurrenceRunIfGates(incoming),
+      ),
+      runIf: orRunIf(existing.runIf, incoming.runIf),
+      continue: mergedContinue,
+    };
+  }
+  if (
+    existing.kind === 'Fetch' &&
+    incoming.kind === 'Fetch' &&
+    existing.resolveToWrite &&
+    incoming.resolveToWrite
+  ) {
+    const mergedClient = mergeFieldNodes(
+      clientFieldWithOccurrenceRunIfGates(existing),
+      clientFieldWithOccurrenceRunIfGates(incoming),
+    );
+    const resultPath = existing.resolveToWrite.resultPath;
+    const sourceSelection = wrapSelectionUnderResultPath(mergedClient.selectionSet, resultPath);
+    const mergedContinue =
+      existing.continue && incoming.continue
+        ? ({
+            kind: 'Parallel' as const,
+            nodes: [existing.continue, incoming.continue],
+          } satisfies StitchPlanNode)
+        : (existing.continue ?? incoming.continue);
+    return {
+      ...existing,
+      rootField: {
+        ...existing.rootField!,
+        selectionSet: sourceSelection.selections.length ? sourceSelection : undefined,
+      },
+      selectionSet: sourceSelection,
+      resolveToWrite: {
+        ...existing.resolveToWrite,
+        clientFieldNode: mergedClient,
+      },
+      runIf: orRunIf(existing.runIf, incoming.runIf),
+      continue: mergedContinue,
+    };
+  }
+  return existing;
+}
+
+function mergeOverlappingLocalFieldHops(nodes: StitchPlanNode[]): StitchPlanNode[] {
+  if (nodes.length < 2) {
+    return nodes;
+  }
+  const out: StitchPlanNode[] = [];
+  const indexByKey = new Map<string, number>();
+  for (const node of nodes) {
+    const key = localFieldHopMergeKey(node);
+    if (!key) {
+      out.push(node);
+      continue;
+    }
+    const existingIdx = indexByKey.get(key);
+    if (existingIdx == null) {
+      indexByKey.set(key, out.length);
+      out.push(node);
+      continue;
+    }
+    out[existingIdx] = mergeLocalFieldHops(out[existingIdx]!, node);
+  }
+  return out;
+}
+
 function planLocalFieldIslandsFromSelections(
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
@@ -3511,7 +3634,7 @@ function planLocalFieldIslandsFromSelections(
       ),
     );
   }
-  return islands;
+  return mergeOverlappingLocalFieldHops(islands);
 }
 
 /**
@@ -7050,6 +7173,12 @@ function resolveToArgsDependsOn(
     }
   }
   if (!samePath) {
+    return false;
+  }
+  // Root resolveToWrite reads `{root.*}` from GraphQL rootValue, not from
+  // sibling root mutation results. Enrichment waits here can invert mutation
+  // document order after equal-depth cycle stripping.
+  if (laterPaths.every(p => p.length === 0) && earlierPaths.every(p => p.length === 0)) {
     return false;
   }
   const provided = collectSelectedFieldNames(earlier.selectionSet);

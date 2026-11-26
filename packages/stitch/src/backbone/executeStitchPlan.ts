@@ -4,7 +4,6 @@ import {
   getNamedType,
   getNullableType,
   GraphQLError,
-  isEnumType,
   isInterfaceType,
   isLeafType,
   isListType,
@@ -3159,30 +3158,9 @@ function extractResolveToResultSegments(value: any, segments: string[]): any {
 }
 
 /**
- * Coerce a resolveToWrite leaf from subgraph wire form into a gateway-internal
- * value so plan-resolved projection can serialize once.
- */
-function coerceResolveToWireLeaf(value: any, leafType: GraphQLOutputType): any {
-  if (value == null) {
-    return value;
-  }
-  const named = getNamedType(leafType);
-  if (!isLeafType(named)) {
-    return value;
-  }
-  try {
-    if (isEnumType(named) && typeof value === 'string') {
-      return named.parseValue(value);
-    }
-    return named.parseValue(value);
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Prepare an extracted resolveToWrite value: annotate composites for later
- * entity hops; coerce leaves to gateway-internal values before markPlanResolved.
+ * entity hops. Leaves from `delegateToSchema` are already gateway-internal
+ * (delegation completed parseValue); do not parse again.
  */
 function prepareResolveToWriteValue(
   value: any,
@@ -3205,7 +3183,7 @@ function prepareResolveToWriteValue(
     return value.map(item => prepareResolveToWriteValue(item, returnType.ofType, subschema));
   }
   if (isLeafType(getNamedType(returnType))) {
-    return coerceResolveToWireLeaf(value, returnType);
+    return value;
   }
   const annotated = annotateValue(value, [], subschema);
   stampConcreteTypename(annotated, returnType);

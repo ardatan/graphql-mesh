@@ -1942,6 +1942,211 @@ describe('stitching backbone', () => {
     expect(result.data).toEqual({ fromRoot: { key: 'from-root' } });
   });
 
+  it('merges overlapping fragment selections on the same resolveToWrite field', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          author(id: ID!): Author
+        }
+      `,
+      resolvers: {
+        Query: {
+          author: () => ({ id: '1', name: 'Ada' }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Container {
+          id: ID!
+          author: Author
+        }
+        extend type Query {
+          container: Container
+        }
+      `,
+      resolvers: {
+        Query: {
+          container: () => ({ id: 'c1' }),
+        },
+        Container: {
+          author: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Container') as any).getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'author',
+            sourceArgs: { id: '{root.id}' },
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        container {
+          ... on Container {
+            author {
+              id
+            }
+          }
+          ... on Container {
+            author {
+              name
+            }
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findAuthors = (n: any, acc: any[] = []): any[] => {
+      if (!n) return acc;
+      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'author') acc.push(n);
+      if (n.continue) findAuthors(n.continue, acc);
+      if (n.nodes) for (const c of n.nodes) findAuthors(c, acc);
+      return acc;
+    };
+    expect(findAuthors(plan.root)).toHaveLength(1);
+    const printed = print(findAuthors(plan.root)[0].rootField.selectionSet);
+    expect(printed).toContain('id');
+    expect(printed).toContain('name');
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      container: { author: { id: '1', name: 'Ada' } },
+    });
+  });
+
+  it('keeps root mutation resolveToWrite hops in document order', async () => {
+    const calls: string[] = [];
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          id: ID!
+        }
+        type Mutation {
+          writeA(id: ID!): Item
+          writeB(id: ID!): Item
+        }
+        type Query {
+          _empty: String
+        }
+      `,
+      resolvers: {
+        Mutation: {
+          writeA: (_: unknown, { id }: { id: string }) => {
+            calls.push('A');
+            return { id: `A:${id}` };
+          },
+          writeB: (_: unknown, { id }: { id: string }) => {
+            calls.push('B');
+            return { id: `B:${id}` };
+          },
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Mutation {
+          first: Item
+          second: Item
+        }
+      `,
+      resolvers: {
+        Mutation: {
+          first: () => null,
+          second: () => null,
+        },
+      },
+    });
+    const mutationType = schema.getMutationType() as any;
+    for (const [fieldName, sourceFieldName] of [
+      ['first', 'writeA'],
+      ['second', 'writeB'],
+    ] as const) {
+      const field = mutationType.getFields()[fieldName];
+      field.extensions = {
+        ...field.extensions,
+        directives: {
+          resolveTo: [
+            {
+              sourceName: 'Subgraph1',
+              sourceTypeName: 'Mutation',
+              sourceFieldName,
+              sourceArgs: { id: '{root.id}' },
+            },
+          ],
+        },
+      };
+    }
+    const document = parse(/* GraphQL */ `
+      mutation {
+        first {
+          id
+        }
+        second {
+          id
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const hops: any[] = [];
+    const walk = (n: any) => {
+      if (!n) return;
+      if (n.kind === 'Fetch' && n.resolveToWrite) hops.push(n);
+      if (n.continue) walk(n.continue);
+      if (n.nodes) for (const c of n.nodes) walk(c);
+    };
+    walk(plan.root);
+    const first = hops.find(h => h.resolveToWrite.responseKey === 'first');
+    const second = hops.find(h => h.resolveToWrite.responseKey === 'second');
+    expect(first?.id).toBeTruthy();
+    expect(second?.id).toBeTruthy();
+    // Mutation serialization: second waits on first; first must not wait on second
+    // (argument-enrichment must not add a reverse edge for rootValue args).
+    expect(second.dependsOn ?? []).toContain(first.id);
+    expect(first.dependsOn ?? []).not.toContain(second.id);
+
+    const executor = getBackboneExecutorBySchema(schema);
+    calls.length = 0;
+    const result = await exec(executor, {
+      document,
+      context: {},
+      rootValue: { id: 'rv' },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(calls).toEqual(['A', 'B']);
+    expect(result.data).toEqual({
+      first: { id: 'A:rv' },
+      second: { id: 'B:rv' },
+    });
+  });
+
   // Batch `@resolveTo` (`keysArg`/`keyField`/`valueKeyField`) still needs
   // classic additionalResolvers — first-class resolveToWrite is per-parent only.
   it('plans batch @resolveTo (keysArg) as Island, not resolveToWrite Fetch', async () => {
