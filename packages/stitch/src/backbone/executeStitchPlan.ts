@@ -605,14 +605,14 @@ function seedEntityReuseFromRootValue(
     return;
   }
   const named = getNamedType(returnType);
-  // Prefer schema-wide composite stamp; leaves are absent from the map.
+  // Schema-wide composite stamp only — leaves/non-composites are absent.
+  // No execute-time isLeafType / isObjectType; unstamped schemas skip seeding.
   const kinds = getStitchingInfo(ctx.schema)?.compositeTypeKindByName;
-  const stampedKind = kinds?.[named.name];
-  if (kinds != null) {
-    if (stampedKind == null) {
-      return;
-    }
-  } else if (isLeafType(named)) {
+  if (kinds == null) {
+    return;
+  }
+  const stampedKind = kinds[named.name];
+  if (stampedKind == null) {
     return;
   }
   const items = Array.isArray(value) ? value : [value];
@@ -624,7 +624,7 @@ function seedEntityReuseFromRootValue(
     const typeName =
       typeof record.__typename === 'string'
         ? record.__typename
-        : stampedKind === 'OBJECT' || (stampedKind == null && isObjectType(named))
+        : stampedKind === 'OBJECT'
           ? named.name
           : undefined;
     if (!typeName) {
