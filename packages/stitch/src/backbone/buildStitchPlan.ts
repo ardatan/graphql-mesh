@@ -4900,20 +4900,6 @@ function gatewayFieldDef(
   return parent.getFields()[fieldName];
 }
 
-/** Plan-time: named output type of `parentType.fieldName` is a leaf. */
-function gatewayFieldIsLeaf(
-  schema: GraphQLSchema,
-  parentTypeName: string | undefined,
-  fieldName: string | undefined,
-): boolean | undefined {
-  const field = gatewayFieldDef(schema, parentTypeName, fieldName);
-  if (!field) {
-    return undefined;
-  }
-  return isLeafType(getNamedType(field.type));
-}
-
-
 /** Variables referenced by a selection (no fragment expansion). */
 function collectSelectionVariableNames(node: SelectionNode): string[] {
   const used = new Set<string>();
@@ -5023,6 +5009,10 @@ function stampCompositeTypeKinds(
         node.possibleEntityTypenames = possibleTypenamesFor(schema, node.entityTypeName);
       }
     }
+    if (node.rootField) {
+      const rootType = getDefinedRootType(schema, operation.operation);
+      node.rootFieldType = rootType.getFields()[node.rootField.name.value]?.type;
+    }
     if (node.resolveToWrite?.clientFieldNode) {
       const clientFieldName = node.resolveToWrite.clientFieldNode.name.value;
       const fieldDef = gatewayFieldDef(schema, node.parentTypeName, clientFieldName);
@@ -5041,11 +5031,14 @@ function stampCompositeTypeKinds(
   if (node.kind === 'Island') {
     node.parentTypeKind = compositeTypeKind(schema, node.parentTypeName);
     node.possibleParentTypenames = possibleTypenamesFor(schema, node.parentTypeName);
-    node.gatewayFieldIsLeaf = gatewayFieldIsLeaf(
+    const islandFieldDef = gatewayFieldDef(
       schema,
       node.parentTypeName,
       node.fieldNode.name.value,
     );
+    node.gatewayFieldType = islandFieldDef?.type;
+    node.gatewayFieldIsLeaf =
+      islandFieldDef != null ? isLeafType(getNamedType(islandFieldDef.type)) : undefined;
     const collected = collectFieldVariableAndFragmentNames(node.fieldNode, fragments);
     node.usedVariableNames = collected.variableNames;
     node.usedFragmentNames = collected.fragmentNames;

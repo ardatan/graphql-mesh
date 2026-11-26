@@ -9,7 +9,7 @@ import type {
   OperationTypeNode,
   SelectionSetNode,
 } from 'graphql';
-import type { Subschema } from '@graphql-tools/delegate';
+import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 
 export type PathSegment = string | number;
 
@@ -134,6 +134,11 @@ export type StitchPlanNode =
       subschema: Subschema;
       /** Root field hops write into `data[responseKey]`. */
       rootField?: FieldNode;
+      /**
+       * Plan-time: gateway root field output type (wrappers preserved) so
+       * execute does not re-`getFields()` for typename stamp / entity seed.
+       */
+      rootFieldType?: GraphQLOutputType;
       /**
        * Declaring parent type for `@resolveTo` / local hops (concrete or
        * interface). Used to filter parents and resolve `{args.*}` defaults.
@@ -329,6 +334,11 @@ export type StitchPlanNode =
       /** Plan-time: Island field named type is a leaf (LOCAL_ROOT_LEAF). */
       gatewayFieldIsLeaf?: boolean;
       /**
+       * Plan-time: Island field output type (wrappers preserved) so execute
+       * GraphQLResolveInfo does not re-`getFields()` for `returnType`.
+       */
+      gatewayFieldType?: GraphQLOutputType;
+      /**
        * Plan-time: variables referenced by {@link fieldNode} (+ fragment closure).
        * Execute fills defaults without re-walking the AST.
        */
@@ -442,6 +452,16 @@ export interface BackboneExecutionContext {
   typeConditionMembers: ReadonlyMap<string, ReadonlySet<string>>;
   /** Schema-wide abstract names from {@link StitchingInfo.abstractTypeNameSet}. */
   abstractTypeNames: ReadonlySet<string>;
+  /**
+   * Schema-wide stitching stamps (mergedTypes, compositeTypeKindByName, …).
+   * Resolved once at execute entry — hops read this instead of re-`getStitchingInfo`.
+   */
+  stitchingInfo?: StitchingInfo;
+  /**
+   * Convenience alias of {@link stitchingInfo.compositeTypeKindByName}
+   * (absent when StitchingInfo was never completed).
+   */
+  compositeTypeKindByName?: Readonly<Record<string, 'OBJECT' | 'INTERFACE' | 'UNION'>>;
   variableValues: Record<string, any>;
   /**
    * Explicit client/wire values for raw subgraph hops (GQL17 `sources[].value`).

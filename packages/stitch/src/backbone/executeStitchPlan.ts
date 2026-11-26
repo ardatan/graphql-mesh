@@ -3,7 +3,6 @@ import {
   getArgumentValues,
   getNamedType,
   GraphQLError,
-  isInterfaceType,
   isListType,
   isNonNullType,
   isNullableType,
@@ -18,6 +17,7 @@ import {
   type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLInterfaceType,
+  type GraphQLLeafType,
   type GraphQLObjectType,
   type GraphQLOutputType,
   type GraphQLSchema,
@@ -606,7 +606,7 @@ function seedEntityReuseFromRootValue(
   const named = getNamedType(returnType);
   // Schema-wide composite stamp only — leaves/non-composites are absent.
   // No execute-time isLeafType / isObjectType; unstamped schemas skip seeding.
-  const kinds = getStitchingInfo(ctx.schema)?.compositeTypeKindByName;
+  const kinds = ctx.compositeTypeKindByName;
   if (kinds == null) {
     return;
   }
@@ -760,10 +760,12 @@ function stampConcreteTypename(
   value: any,
   returnType: GraphQLOutputType,
   schema: GraphQLSchema,
+  kinds?: Readonly<Record<string, 'OBJECT' | 'INTERFACE' | 'UNION'>>,
 ): void {
   const named = getNamedType(returnType);
   // Prefer schema-wide composite stamp; only OBJECT gets a concrete typename.
-  const kind = getStitchingInfo(schema)?.compositeTypeKindByName?.[named.name];
+  const kind =
+    (kinds ?? getStitchingInfo(schema)?.compositeTypeKindByName)?.[named.name];
   if (kind != null) {
     if (kind !== 'OBJECT') {
       return;
@@ -776,7 +778,7 @@ function stampConcreteTypename(
   }
   if (Array.isArray(value)) {
     for (const item of value) {
-      stampConcreteTypename(item, named, schema);
+      stampConcreteTypename(item, named, schema, kinds);
     }
     return;
   }
@@ -1572,6 +1574,7 @@ function resolveMergedTypename(
   priorTypename: string | undefined,
   resultTypename: string | undefined,
   schema: GraphQLSchema,
+  kinds?: Readonly<Record<string, 'OBJECT' | 'INTERFACE' | 'UNION'>>,
 ): string | undefined {
   if (!resultTypename) {
     return priorTypename;
@@ -1580,12 +1583,12 @@ function resolveMergedTypename(
     return resultTypename;
   }
   // Stamp-only — live payload names resolve via compositeTypeKindByName.
-  const kinds = getStitchingInfo(schema)?.compositeTypeKindByName;
-  if (kinds == null) {
+  const kindMap = kinds ?? getStitchingInfo(schema)?.compositeTypeKindByName;
+  if (kindMap == null) {
     return resultTypename;
   }
-  const priorKind = kinds[priorTypename];
-  const resultKind = kinds[resultTypename];
+  const priorKind = kindMap[priorTypename];
+  const resultKind = kindMap[resultTypename];
   if (priorKind === 'OBJECT' && resultKind === 'INTERFACE') {
     return priorTypename;
   }
@@ -1699,7 +1702,8 @@ function mergeEntityIntoParent(
   subschema: Subschema,
   ctx?: BackboneExecutionContext,
 ): void {
-  mergeEntityIntoParentOne(parent, resolverResult, schema, subschema);
+  const kinds = ctx?.compositeTypeKindByName;
+  mergeEntityIntoParentOne(parent, resolverResult, schema, subschema, kinds);
   const forksMap = ctx?.entityForks;
   if (!forksMap) {
     return;
@@ -1712,7 +1716,7 @@ function mergeEntityIntoParent(
       continue;
     }
     seen.add(fork);
-    mergeEntityIntoParentOne(fork, resolverResult, schema, subschema);
+    mergeEntityIntoParentOne(fork, resolverResult, schema, subschema, kinds);
     const next = forksMap.get(fork);
     if (next?.length) {
       queue.push(...next);
@@ -1725,6 +1729,7 @@ function mergeEntityIntoParentOne(
   resolverResult: Record<string, any>,
   schema: GraphQLSchema,
   subschema: Subschema,
+  kinds?: Readonly<Record<string, 'OBJECT' | 'INTERFACE' | 'UNION'>>,
 ): void {
   let hasNested = false;
   for (const key in resolverResult) {
@@ -1751,7 +1756,12 @@ function mergeEntityIntoParentOne(
       }
       parent[key] = resolverResult[key];
     }
-    parent.__typename = resolveMergedTypename(priorTypename, resultTypename, schema);
+    parent.__typename = resolveMergedTypename(
+      priorTypename,
+      resultTypename,
+      schema,
+      kinds,
+    );
     stampSubschema(parent, subschema);
     return;
   }
@@ -1763,6 +1773,7 @@ function mergeEntityIntoParentOne(
     priorTypename,
     merged.__typename as string | undefined,
     schema,
+    kinds,
   );
   stampSubschema(parent, subschema);
   // Annotate fresh nested objects from the hop so later entity hops can find
@@ -3309,6 +3320,7 @@ function coerceProjectedResolveToLeaf(
   value: any,
   returnType: GraphQLOutputType | undefined,
   schema: GraphQLSchema,
+  kinds?: Readonly<Record<string, 'OBJECT' | 'INTERFACE' | 'UNION'>>,
 ): any {
   if (value == null || returnType == null) {
     return value;
@@ -3323,14 +3335,20 @@ function coerceProjectedResolveToLeaf(
     if (!Array.isArray(value)) {
       return value;
     }
-    return value.map(item => coerceProjectedResolveToLeaf(item, current.ofType, schema));
+    return value.map(item =>
+      coerceProjectedResolveToLeaf(item, current.ofType, schema, kinds),
+    );
   }
   const named = getNamedType(current);
-  if (getStitchingInfo(schema)?.compositeTypeKindByName?.[named.name] != null) {
+  const kindMap = kinds ?? getStitchingInfo(schema)?.compositeTypeKindByName;
+  // Stamp says composite → leave alone. Absent from the map = leaf (scalar/enum).
+  if (kindMap?.[named.name] != null) {
     return value;
   }
   try {
-    return named.parseValue(value);
+    // Narrow via GraphQLLeafType: NamedOutput includes interfaces/unions that
+    // lack parseValue; stamp-only path already excluded composites above.
+    return (named as GraphQLLeafType).parseValue(value);
   } catch {
     return value;
   }
@@ -3350,6 +3368,7 @@ function prepareResolveToWriteValue(
   returnType: GraphQLOutputType | undefined,
   subschema: Subschema,
   schema: GraphQLSchema,
+  kinds?: Readonly<Record<string, 'OBJECT' | 'INTERFACE' | 'UNION'>>,
 ): any {
   if (value == null || returnType == null) {
     if (value != null && typeof value === 'object') {
@@ -3358,21 +3377,22 @@ function prepareResolveToWriteValue(
     return value;
   }
   if (isNonNullType(returnType)) {
-    return prepareResolveToWriteValue(value, returnType.ofType, subschema, schema);
+    return prepareResolveToWriteValue(value, returnType.ofType, subschema, schema, kinds);
   }
   if (isListType(returnType)) {
     if (!Array.isArray(value)) {
-      return prepareResolveToWriteValue(value, returnType.ofType, subschema, schema);
+      return prepareResolveToWriteValue(value, returnType.ofType, subschema, schema, kinds);
     }
     return value.map(item =>
-      prepareResolveToWriteValue(item, returnType.ofType, subschema, schema),
+      prepareResolveToWriteValue(item, returnType.ofType, subschema, schema, kinds),
     );
   }
-  if (getStitchingInfo(schema)?.compositeTypeKindByName?.[getNamedType(returnType).name] == null) {
+  const kindMap = kinds ?? getStitchingInfo(schema)?.compositeTypeKindByName;
+  if (kindMap?.[getNamedType(returnType).name] == null) {
     return value;
   }
   const annotated = annotateValue(value, [], subschema);
-  stampConcreteTypename(annotated, returnType, schema);
+  stampConcreteTypename(annotated, returnType, schema, kinds);
   return annotated;
 }
 
@@ -3403,11 +3423,26 @@ function executeFetchNode(
     // Plan always stamps parentTypeKind when parentTypeName is set.
     const declaringKind = node.parentTypeKind;
     const declaringHasFields = declaringKind === 'OBJECT' || declaringKind === 'INTERFACE';
-    const declaringType =
-      declaringHasFields && declaringTypeName
-        ? (ctx.schema.getType(declaringTypeName) as
-            GraphQLObjectType | GraphQLInterfaceType | undefined)
-        : undefined;
+    // Lazy: only getType/getFields when args need the live field definition.
+    let declaringType:
+      | GraphQLObjectType
+      | GraphQLInterfaceType
+      | undefined;
+    let declaringTypeLoaded = false;
+    const loadDeclaringType = () => {
+      if (declaringTypeLoaded) {
+        return declaringType;
+      }
+      declaringTypeLoaded = true;
+      if (!declaringHasFields || !declaringTypeName) {
+        return undefined;
+      }
+      declaringType = ctx.schema.getType(declaringTypeName) as
+        | GraphQLObjectType
+        | GraphQLInterfaceType
+        | undefined;
+      return declaringType;
+    };
     // One fetch per unique parent, but keep every gateway path so errors
     // surface under each response location (shared parent, multi flattenPaths).
     const parentsWithPaths: Array<{
@@ -3421,7 +3456,7 @@ function executeFetchNode(
           continue;
         }
         if (
-          declaringType &&
+          declaringHasFields &&
           !parentMatchesIslandType(p, node.possibleParentTypenames)
         ) {
           continue;
@@ -3431,16 +3466,17 @@ function executeFetchNode(
         // same responseKey is actually in the plan (Book-only-under-Node must
         // still get nodeAuthor).
         if (
-          declaringType &&
-          isInterfaceType(declaringType) &&
+          declaringKind === 'INTERFACE' &&
+          declaringTypeName &&
           clientFieldHasDifferentResolveToSource(
             p,
-            declaringType,
+            declaringTypeName,
             ctx.schema,
             sourceField,
             clientFieldNode,
             node.subschema,
             node.resolveToWrite?.operation,
+            ctx.compositeTypeKindByName,
           ) &&
           planHasActiveConcreteResolveToWrite(
             ctx,
@@ -3479,10 +3515,7 @@ function executeFetchNode(
       clientFieldNode &&
       ((argsFromFieldArgs && Object.keys(argsFromFieldArgs).length) || templatesNeedFieldArgs)
     ) {
-      let gatewayField: { type: any; args?: any } | undefined;
-      if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
-        gatewayField = declaringType.getFields()[clientFieldNode.name.value];
-      }
+      const gatewayField = loadDeclaringType()?.getFields()[clientFieldNode.name.value];
       if (gatewayField) {
         // Match Island / transform-root: apply operation-variable defaults
         // before reading client field args for `{args.*}`.
@@ -3543,9 +3576,7 @@ function executeFetchNode(
     // Prefer plan stamp — avoid execute-time getFields for field types.
     const gatewayFieldType: GraphQLOutputType | undefined =
       node.resolveToWrite!.gatewayFieldType ??
-      (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
-        ? declaringType.getFields()[clientFieldName]?.type
-        : undefined);
+      loadDeclaringType()?.getFields()[clientFieldName]?.type;
     const writeResolveTo = (
       parent: Record<string, any>,
       gatewayPaths: Array<Array<string | number>>,
@@ -3651,6 +3682,7 @@ function executeFetchNode(
         gatewayFieldType,
         node.subschema,
         ctx.schema,
+        ctx.compositeTypeKindByName,
       );
       // `resultPath` extraction yields wire leaves (delegation parsed the
       // wrapper object, not the projected child). Coerce once before marking
@@ -3661,7 +3693,12 @@ function executeFetchNode(
         gatewayFieldType != null &&
         node.resolveToWrite!.gatewayFieldIsLeaf
       ) {
-        written = coerceProjectedResolveToLeaf(written, gatewayFieldType, ctx.schema);
+        written = coerceProjectedResolveToLeaf(
+          written,
+          gatewayFieldType,
+          ctx.schema,
+          ctx.compositeTypeKindByName,
+        );
       }
       assignResolveToField(parent, written);
       // Root scalar resolveToWrite: mark LOCAL_ROOT_LEAF_KEYS like Island leaves
@@ -3794,9 +3831,12 @@ function executeFetchNode(
       if (errors.length) {
         // Skip merge-key leaves when expanding whole-root throws so shared-root
         // Parallel failures land on payload fields (`fail`) not keys (`id`).
-        const rootType = ctx.rootType;
-        const fieldDef = rootType.getFields()[rootFieldNode.name.value];
-        const returnTypeName = fieldDef ? getNamedType(fieldDef.type).name : undefined;
+        const rootFieldType =
+          node.rootFieldType ??
+          ctx.rootType.getFields()[rootFieldNode.name.value]?.type;
+        const returnTypeName = rootFieldType
+          ? getNamedType(rootFieldType).name
+          : undefined;
         const mergeSel =
           returnTypeName != null ? node.subschema.merge?.[returnTypeName]?.selectionSet : undefined;
         const skipKeys =
@@ -3812,12 +3852,16 @@ function executeFetchNode(
       }
       if (value !== undefined) {
         const annotated = annotateValue(unwrapNullabilityAliases(value), errors, node.subschema);
-        if (annotated != null) {
-          const rootType = ctx.rootType;
-          const fieldDef = rootType.getFields()[rootFieldNode.name.value];
-          if (fieldDef) {
-            stampConcreteTypename(annotated, fieldDef.type, ctx.schema);
-          }
+        const rootFieldType =
+          node.rootFieldType ??
+          ctx.rootType.getFields()[rootFieldNode.name.value]?.type;
+        if (annotated != null && rootFieldType) {
+          stampConcreteTypename(
+            annotated,
+            rootFieldType,
+            ctx.schema,
+            ctx.compositeTypeKindByName,
+          );
         }
         // Root data bag must carry OBJECT_SUBSCHEMA so projection treats Fetch
         // root leaves (including scalars) as wire — annotateValue cannot stamp
@@ -3830,11 +3874,7 @@ function executeFetchNode(
         }
         // Root Query results (users / topProducts) share entity IDs with later
         // nested stubs — seed reuse so overlapping `_entities` hops skip HTTP.
-        {
-          const rootType = ctx.rootType;
-          const fieldDef = rootType.getFields()[rootFieldNode.name.value];
-          seedEntityReuseFromRootValue(ctx, node.subschema, annotated, fieldDef?.type);
-        }
+        seedEntityReuseFromRootValue(ctx, node.subschema, annotated, rootFieldType);
       } else if (errors.length && !(responseKey in ctx.data)) {
         // Subgraph down / errors-only result: expose null for the root key
         // so finalizeRootResult can apply nullability bubbling.
@@ -3857,6 +3897,7 @@ function executeFetchNode(
     if (node.subschema.transforms?.length) {
       const hopSubschema = node.subschema;
       const rootType = ctx.rootType;
+      // getArgumentValues still needs the live field; returnType prefers stamp.
       const fieldDef = rootType.getFields()[rootFieldNode.name.value];
       ensureUsedVariableValues(
         node.variableNames ?? [],
@@ -3873,7 +3914,7 @@ function executeFetchNode(
       const info = {
         schema: ctx.schema,
         parentType: rootType,
-        returnType: fieldDef?.type,
+        returnType: node.rootFieldType ?? fieldDef?.type,
         fieldName: rootFieldNode.name.value,
         fieldNodes: [rootFieldNode],
         fragments: ctx.fragments,
@@ -4008,7 +4049,7 @@ function executeFetchNode(
   }
   const parents: Array<Record<string, any>> = parentsWithPaths.map(pp => pp.parent);
 
-  const stitchingInfo = getStitchingInfo(ctx.schema);
+  const stitchingInfo = ctx.stitchingInfo;
   const mergedTypeInfo = stitchingInfo?.mergedTypes[node.entityTypeName];
   if (!mergedTypeInfo) {
     return;
@@ -4156,7 +4197,7 @@ function executeFetchNode(
         ),
       resolverResult => {
         if (resolverResult == null || typeof resolverResult !== 'object') {
-          const stitchingInfo = getStitchingInfo(ctx.schema);
+          const stitchingInfo = ctx.stitchingInfo;
           for (const { parent: p } of siblings) {
             markNullEntityKeys(
               p,
@@ -4231,7 +4272,7 @@ function tryExecuteEntitiesBatch(
   const parents = parentsWithPaths.map(pp => pp.parent);
   const parentGatewayPaths = parentsWithPaths.map(pp => pp.gatewayPath);
 
-  const stitchingInfo = getStitchingInfo(ctx.schema);
+  const stitchingInfo = ctx.stitchingInfo;
   const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
   const keyFn = entry.key;
   const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
@@ -4315,7 +4356,7 @@ function tryExecuteEntitiesBatch(
           parents[i]!,
           hopSubschema,
           typeName,
-          getStitchingInfo(ctx.schema),
+          ctx.stitchingInfo,
           node.selectionSet,
         );
         continue;
@@ -4410,15 +4451,10 @@ function executeIslandNode(
   if (parentKind !== 'OBJECT' && parentKind !== 'INTERFACE') {
     return;
   }
-  const parentType = ctx.schema.getType(node.parentTypeName) as
-    GraphQLObjectType | GraphQLInterfaceType | undefined;
-  if (!parentType) {
-    return;
-  }
   const fieldName = node.fieldNode.name.value;
   const responseKey = node.fieldNode.alias?.value ?? fieldName;
 
-  // Meta-field: no GraphQLField.resolve on the type.
+  // Meta-field: no GraphQLField.resolve on the type — no schema getType.
   if (fieldName === '__typename') {
     ctx.data[responseKey] = node.parentTypeName;
     return;
@@ -4474,6 +4510,12 @@ function executeIslandNode(
     );
   }
 
+  // Local resolvers still need the live field (resolve + getArgumentValues).
+  const parentType = ctx.schema.getType(node.parentTypeName) as
+    GraphQLObjectType | GraphQLInterfaceType | undefined;
+  if (!parentType) {
+    return;
+  }
   const field = parentType.getFields()[fieldName];
   if (!field?.resolve) {
     return;
@@ -4493,6 +4535,8 @@ function executeIslandNode(
     node.fieldNode,
     asGetArgumentValuesVariables(ctx.variableValues),
   );
+  // Prefer plan stamp for GraphQLResolveInfo.returnType.
+  const returnType = node.gatewayFieldType ?? field.type;
 
   const flattenPaths = node.flattenPaths;
 
@@ -4524,7 +4568,7 @@ function executeIslandNode(
       const info = {
         schema: ctx.schema,
         parentType,
-        returnType: field.type,
+        returnType,
         fieldName,
         fieldNodes: [node.fieldNode],
         fragments: ctx.fragments,
@@ -4572,7 +4616,7 @@ function executeIslandNode(
   const info = {
     schema: ctx.schema,
     parentType: rootType,
-    returnType: field.type,
+    returnType,
     fieldName,
     fieldNodes: [node.fieldNode],
     fragments: ctx.fragments,
@@ -5166,15 +5210,21 @@ function resolveToSourceTypeNameAsOperation(
 
 function clientFieldHasDifferentResolveToSource(
   parent: Record<string, any>,
-  declaringType: GraphQLInterfaceType,
+  declaringTypeName: string,
   schema: GraphQLSchema,
   hopRootField: FieldNode,
   clientFieldNode: FieldNode | undefined,
   hopSubschema: Subschema,
   hopOperation?: OperationTypeNode,
+  kinds?: Readonly<Record<string, 'OBJECT' | 'INTERFACE' | 'UNION'>>,
 ): boolean {
   const tn = parent.__typename;
-  if (tn == null || tn === declaringType.name) {
+  if (tn == null || tn === declaringTypeName) {
+    return false;
+  }
+  const kindMap = kinds ?? getStitchingInfo(schema)?.compositeTypeKindByName;
+  // Prefer schema-wide kind stamp; fall back to isObjectType when unstamped.
+  if (kindMap != null && kindMap[tn] !== 'OBJECT') {
     return false;
   }
   const concrete = schema.getType(tn);
@@ -6157,7 +6207,7 @@ function executeBatchFetchNode(
                   prep.parents[i]!,
                   node.subschema,
                   prep.entityTypeName,
-                  getStitchingInfo(ctx.schema),
+                  ctx.stitchingInfo,
                   // Alias selection may differ; stamp from type keys only.
                 );
                 continue;
@@ -6312,6 +6362,8 @@ export function executeStitchPlan(
     typeConditionMembers:
       stitchingInfo?.possibleTypenameSetsByType ?? EMPTY_TYPE_CONDITION_MEMBERS,
     abstractTypeNames: stitchingInfo?.abstractTypeNameSet ?? EMPTY_ABSTRACT_TYPE_NAMES,
+    stitchingInfo,
+    compositeTypeKindByName: stitchingInfo?.compositeTypeKindByName,
     variableValues,
     wireVariableValues,
     suppliedVariableNames,
