@@ -1,17 +1,9 @@
-import {
-  Kind,
-  parse,
-  visit,
-  type DocumentNode,
-  type GraphQLSchema,
-  type ObjectTypeDefinitionNode,
-} from 'graphql';
+import { Kind, parse, visit, type DocumentNode, type GraphQLSchema } from 'graphql';
 import { LegacyLogger, Logger } from '@graphql-hive/logger';
 import { type YamlConfig } from '@graphql-mesh/types';
 import {
   getInContextSDK,
   getResolverForPubSubOperation,
-  resolveAdditionalResolversWithoutImport,
   type PubSubOperationOptions,
 } from '@graphql-mesh/utils';
 import { createDefaultExecutor, type SubschemaConfig } from '@graphql-tools/delegate';
@@ -151,15 +143,14 @@ const RESOLVE_TO_DIRECTIVE_DEF: DocumentNode = parse(/* GraphQL */ `
  * Merge gateway `additionalTypeDefs` that carry `@resolveTo` onto the stitch
  * typeDefs and ensure the `@resolveTo` directive definition is present.
  *
- * Fetch / BatchFetch / encapsulate-`__typename` hops are planned first-class by
- * the stitch backbone from directive extensions. Do not synthesize classic
- * additionalResolvers from `@resolveTo` here (except `pubsubTopic` subscription
- * wiring, which is not a Fetch hop).
+ * All `@resolveTo` hops — including `pubsubTopic` subscriptions — are planned
+ * first-class by the stitch backbone from directive extensions. Do not
+ * synthesize classic additionalResolvers from `@resolveTo` here.
  */
 export function handleResolveToDirectives(
   typeDefsOpt: TypeSource,
   additionalTypeDefs: TypeSource,
-  additionalResolvers: IResolvers[],
+  _additionalResolvers: IResolvers[],
 ) {
   let mergedTypeDefs = mergeTypeDefs([typeDefsOpt, additionalTypeDefs]);
   let resolveToUsed = false;
@@ -170,29 +161,12 @@ export function handleResolveToDirectives(
         resolveToDirectiveDefined = true;
       }
     },
-    [Kind.FIELD_DEFINITION](field, _key, _parent, _path, ancestors) {
+    [Kind.FIELD_DEFINITION](field) {
       const fieldDirectives = getDirectiveExtensions<{
         resolveTo: YamlConfig.AdditionalStitchingResolverObject;
       }>({ astNode: field });
-      const resolveToDirectives = fieldDirectives?.resolveTo;
-      if (resolveToDirectives?.length) {
+      if (fieldDirectives?.resolveTo?.length) {
         resolveToUsed = true;
-        const targetTypeName = (ancestors[ancestors.length - 1] as ObjectTypeDefinitionNode).name
-          .value;
-        const targetFieldName = field.name.value;
-        for (const resolveToDirective of resolveToDirectives) {
-          // Subscription `@resolveTo(pubsubTopic:)` still needs classic resolvers.
-          if (!('pubsubTopic' in resolveToDirective) || !resolveToDirective.pubsubTopic) {
-            continue;
-          }
-          additionalResolvers.push(
-            resolveAdditionalResolversWithoutImport({
-              ...resolveToDirective,
-              targetTypeName,
-              targetFieldName,
-            }),
-          );
-        }
       }
     },
   });

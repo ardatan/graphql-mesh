@@ -60,6 +60,7 @@ import {
   resolveToWriteNeededParentPaths,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
   sourceArgsSupportedByResolveToWrite,
+  type ResolveToPlanConfig,
 } from './plan/resolveTo/config.js';
 import {
   ensureResolveToKeyFieldDeps,
@@ -2967,6 +2968,33 @@ function collectFieldsForConcreteType(
   return fields;
 }
 
+type PubSubResolveToConfig = {
+  pubsubTopic: string;
+  filterBy?: string;
+  result?: string;
+};
+
+/** `@resolveTo(pubsubTopic:)` — subscription subscribe hop (no Fetch source trio required). */
+function readPubSubResolveToConfig(
+  field: { extensions?: unknown; astNode?: unknown } | undefined,
+): PubSubResolveToConfig | undefined {
+  if (field == null) {
+    return undefined;
+  }
+  const dirs = getDirectiveExtensions<{
+    resolveTo: ResolveToPlanConfig & { pubsubTopic?: string; filterBy?: string };
+  }>(field as any);
+  const first = dirs?.resolveTo?.[0];
+  if (!first?.pubsubTopic) {
+    return undefined;
+  }
+  return {
+    pubsubTopic: first.pubsubTopic,
+    filterBy: first.filterBy,
+    result: first.result,
+  };
+}
+
 function findSubschemaByName(
   stitchingInfo: StitchingInfo,
   sourceName: string,
@@ -5111,6 +5139,39 @@ function planRootField(
       parentTypeName: rootType.name,
       fieldNode,
     };
+  }
+
+  // Subscription `@resolveTo(pubsubTopic:)` → first-class PubSubSubscribe hop.
+  if (operation.operation === 'subscription') {
+    const field = rootType.getFields()[fieldName];
+    const pubsub = readPubSubResolveToConfig(field);
+    if (pubsub) {
+      const responseKey = fieldNode.alias?.value ?? fieldName;
+      const childPath = [responseKey];
+      const continuePlan = field
+        ? planContinueAfterLocalField(
+            schema,
+            stitchingInfo,
+            field,
+            fieldNode,
+            fragments,
+            variableValues,
+            childPath,
+            planCtx,
+            incompleteReasons,
+          )
+        : undefined;
+      return {
+        kind: 'PubSubSubscribe',
+        parentTypeName: rootType.name,
+        fieldNode,
+        responseKey,
+        pubsubTopic: pubsub.pubsubTopic,
+        filterBy: pubsub.filterBy,
+        result: pubsub.result,
+        continue: continuePlan,
+      };
+    }
   }
 
   if (isLocalField(stitchingInfo.localFields, rootType.name, fieldName)) {
