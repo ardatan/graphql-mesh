@@ -339,7 +339,7 @@ export type StitchPlanNode =
        * Plan-time document for root `__schema` / `__type` Islands (passed to
        * createDefaultExecutor). Built once so execute does not rebuild AST.
        */
-      introspectionDocument?: DocumentNode;
+      document?: DocumentNode;
       fieldNode: FieldNode;
       /**
        * Nested Island: resolve the local field on every object at these paths

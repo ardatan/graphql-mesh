@@ -5051,7 +5051,7 @@ function stampCompositeTypeKinds(
     node.usedFragmentNames = collected.fragmentNames;
     const fieldName = node.fieldNode.name.value;
     if (fieldName === '__schema' || fieldName === '__type') {
-      node.introspectionDocument = buildIntrospectionIslandDocument(
+      node.document = buildIntrospectionIslandDocument(
         node.fieldNode,
         operation,
         fragments,

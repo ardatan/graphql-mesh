@@ -4461,31 +4461,10 @@ function executeIslandNode(
     if (parentType !== rootType || ctx.operation.operation !== 'query') {
       return;
     }
-    // Prefer plan-time stamp; rebuild only for older unstamped plans.
-    let document = node.introspectionDocument;
+    // Plan always stamps {@link Island.document} for these meta-fields.
+    const document = node.document;
     if (!document) {
-      const usedVarSet = new Set(node.usedVariableNames ?? []);
-      const variableDefinitions = (ctx.operation.variableDefinitions ?? []).filter(def =>
-        usedVarSet.has(def.variable.name.value),
-      );
-      const fragmentDefs = (node.usedFragmentNames ?? [])
-        .map(name => ctx.fragments[name])
-        .filter((f): f is NonNullable<typeof f> => f != null);
-      document = {
-        kind: Kind.DOCUMENT,
-        definitions: [
-          {
-            kind: Kind.OPERATION_DEFINITION,
-            operation: OperationTypeNode.QUERY,
-            ...(variableDefinitions.length ? { variableDefinitions } : {}),
-            selectionSet: {
-              kind: Kind.SELECTION_SET,
-              selections: [node.fieldNode],
-            },
-          },
-          ...fragmentDefs,
-        ],
-      };
+      return;
     }
     return handleMaybePromise(
       () =>
