@@ -60,6 +60,7 @@ import {
   EMPTY_FRAGMENTS,
   EMPTY_PARALLEL,
   type PathSegment,
+  type StitchCompositeTypeKind,
   type StitchContextPathSegment,
   type StitchPlan,
   type StitchPlanNode,
@@ -75,10 +76,10 @@ import {
  */
 const AGGRESSIVE_WAVE_FOLD_MIN_ENTITY_HOPS = 16;
 
-const TYPENAME_FIELD: FieldNode = {
+const TYPENAME_FIELD: FieldNode = Object.freeze({
   kind: Kind.FIELD,
-  name: { kind: Kind.NAME, value: '__typename' },
-};
+  name: Object.freeze({ kind: Kind.NAME, value: '__typename' }),
+});
 
 function selectionSetOf(selections: readonly SelectionNode[]): SelectionSetNode {
   // Nest repeated @skip/@include into inline-fragment scopes so stamped
@@ -4779,8 +4780,8 @@ function parentTypeNamesCanShareRuntimeParent(
   if (isAbstractType(ta) && isObjectType(tb)) {
     return schema.isSubType(ta, tb);
   }
-  // Partially overlapping interfaces (Alpha∩Beta = Shared) must stay separate:
-  // merging into one hop that keeps only the first interface's
+  // Two interfaces: merge only when one fully covers the other (subtype).
+  // Sharing *some* concrete types is not enough — merging and keeping a single
   // parentTypeName would skip parents that only implement the dropped interface.
   // Union↔union / union↔interface: keep separate (no full subtype coverage).
   if (isInterfaceType(ta) && isInterfaceType(tb)) {
@@ -4823,6 +4824,106 @@ function preferParentTypeName(
     }
   }
   return a;
+}
+
+/** Plan-time GraphQL named-type kind for hop parent / entity metadata. */
+function compositeTypeKind(
+  schema: GraphQLSchema,
+  typeName: string | undefined,
+): StitchCompositeTypeKind | undefined {
+  if (!typeName) {
+    return undefined;
+  }
+  const t = schema.getType(typeName);
+  if (isObjectType(t)) {
+    return 'OBJECT';
+  }
+  if (isInterfaceType(t)) {
+    return 'INTERFACE';
+  }
+  if (isUnionType(t)) {
+    return 'UNION';
+  }
+  return undefined;
+}
+
+/**
+ * `__typename`s that satisfy a declaring parent / entity type (abstract name
+ * plus every possible concrete). Execute matches runtime parents by set.
+ */
+function possibleTypenamesFor(
+  schema: GraphQLSchema,
+  typeName: string | undefined,
+): readonly string[] | undefined {
+  if (!typeName) {
+    return undefined;
+  }
+  const t = schema.getType(typeName);
+  if (!t) {
+    return undefined;
+  }
+  if (isObjectType(t)) {
+    return [t.name];
+  }
+  if (isAbstractType(t)) {
+    return [t.name, ...schema.getPossibleTypes(t).map(pt => pt.name)];
+  }
+  return undefined;
+}
+
+/**
+ * Stamp plan-time type kind + possible `__typename`s onto hops so execute
+ * does not re-classify GraphQL types on every hop.
+ */
+function stampCompositeTypeKinds(schema: GraphQLSchema, node: StitchPlanNode): void {
+  if (node.kind === 'Fetch') {
+    if (node.parentTypeName) {
+      node.parentTypeKind = compositeTypeKind(schema, node.parentTypeName);
+      node.possibleParentTypenames = possibleTypenamesFor(schema, node.parentTypeName);
+    }
+    if (node.entityTypeName) {
+      node.entityTypeKind = compositeTypeKind(schema, node.entityTypeName);
+      // Unions accept every parent at the path — omit the set.
+      if (node.entityTypeKind !== 'UNION') {
+        node.possibleEntityTypenames = possibleTypenamesFor(schema, node.entityTypeName);
+      }
+    }
+    if (node.continue) {
+      stampCompositeTypeKinds(schema, node.continue);
+    }
+    return;
+  }
+  if (node.kind === 'Island') {
+    node.parentTypeKind = compositeTypeKind(schema, node.parentTypeName);
+    node.possibleParentTypenames = possibleTypenamesFor(schema, node.parentTypeName);
+    if (node.continue) {
+      stampCompositeTypeKinds(schema, node.continue);
+    }
+    return;
+  }
+  if (node.kind === 'BatchFetch') {
+    for (const alias of node.aliases) {
+      alias.entityTypeKind = compositeTypeKind(schema, alias.entityTypeName);
+      if (alias.entityTypeKind !== 'UNION') {
+        alias.possibleEntityTypenames = possibleTypenamesFor(schema, alias.entityTypeName);
+      }
+    }
+    return;
+  }
+  if (node.kind === 'Sequence' || node.kind === 'Parallel') {
+    for (const child of node.nodes) {
+      stampCompositeTypeKinds(schema, child);
+    }
+    return;
+  }
+  if (node.kind === 'Condition') {
+    if (node.ifClause) {
+      stampCompositeTypeKinds(schema, node.ifClause);
+    }
+    if (node.elseClause) {
+      stampCompositeTypeKinds(schema, node.elseClause);
+    }
+  }
 }
 
 function clientFieldWithOccurrenceRunIfGates(
@@ -4874,11 +4975,14 @@ function mergeLocalFieldHops(
             nodes: [existing.continue, incoming.continue],
           } satisfies StitchPlanNode)
         : (existing.continue ?? incoming.continue);
+    const parentTypeName =
+      preferParentTypeName(schema, existing.parentTypeName, incoming.parentTypeName) ??
+      existing.parentTypeName;
     return {
       ...existing,
-      parentTypeName:
-        preferParentTypeName(schema, existing.parentTypeName, incoming.parentTypeName) ??
-        existing.parentTypeName,
+      parentTypeName,
+      parentTypeKind: compositeTypeKind(schema, parentTypeName),
+      possibleParentTypenames: possibleTypenamesFor(schema, parentTypeName),
       fieldNode: mergeFieldNodes(
         fieldNodeWithOccurrenceRunIfGates(existing),
         fieldNodeWithOccurrenceRunIfGates(incoming),
@@ -4913,11 +5017,14 @@ function mergeLocalFieldHops(
             nodes: [existing.continue, incoming.continue],
           } satisfies StitchPlanNode)
         : (existing.continue ?? incoming.continue);
+    const parentTypeName =
+      preferParentTypeName(schema, existing.parentTypeName, incoming.parentTypeName) ??
+      existing.parentTypeName;
     return {
       ...existing,
-      parentTypeName:
-        preferParentTypeName(schema, existing.parentTypeName, incoming.parentTypeName) ??
-        existing.parentTypeName,
+      parentTypeName,
+      parentTypeKind: compositeTypeKind(schema, parentTypeName),
+      possibleParentTypenames: possibleTypenamesFor(schema, parentTypeName),
       rootField: {
         ...existing.rootField!,
         selectionSet: sourceSelection.selections.length ? sourceSelection : undefined,
@@ -10874,6 +10981,7 @@ function buildCompletePlan(
   });
   // Final plan: no Sequence barriers — flat bag + dependsOn schedule.
   const root = flattenPlanControlFlow(withDocs);
+  stampCompositeTypeKinds(schema, root);
   let schedule: StitchPlan['schedule'];
   if (!planHasCondition(root)) {
     const hops = [];

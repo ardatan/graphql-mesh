@@ -1860,6 +1860,12 @@ function unwrapNullabilityAliases(
     effectiveType = effectiveType.ofType;
   }
 
+  // Leaf (incl. custom / JSON scalars) before array traverse — array-valued
+  // JSON scalars must not be walked as GraphQL lists (would rename keys).
+  if (effectiveType && isLeafType(getNamedType(effectiveType))) {
+    return value;
+  }
+
   if (Array.isArray(value)) {
     const itemType = effectiveType && isListType(effectiveType) ? effectiveType.ofType : undefined;
     const out: any[] = [];
@@ -1872,10 +1878,6 @@ function unwrapNullabilityAliases(
   }
   // Date/Buffer/ObjectId: Object.entries is empty → would become `{}`.
   if (!isPlainObject(value)) {
-    return value;
-  }
-  // Leaf (incl. custom / JSON scalars): keep wire keys as-is.
-  if (effectiveType && isLeafType(getNamedType(effectiveType))) {
     return value;
   }
 
@@ -2165,7 +2167,15 @@ function tryExecuteEntitiesBatchWithContext(
     let matched = 0;
     for (const path of node.flattenPaths ?? []) {
       for (const locatedEntity of collectEntitiesWithAncestorsAtPath(ctx.data, path)) {
-        if (!matchEntityParent(locatedEntity.entity, typeName, ctx.schema)) {
+        if (
+          !matchEntityParent(
+            locatedEntity.entity,
+            typeName,
+            ctx.schema,
+            node.entityTypeKind,
+            node.possibleEntityTypenames,
+          )
+        ) {
           continue;
         }
         matched++;
@@ -2190,7 +2200,15 @@ function tryExecuteEntitiesBatchWithContext(
   for (const path of node.flattenPaths ?? []) {
     for (const locatedEntity of collectEntitiesWithAncestorsAtPath(ctx.data, path)) {
       let { entity, ancestors, gatewayPath } = locatedEntity;
-      if (!matchEntityParent(entity, typeName, ctx.schema)) {
+      if (
+        !matchEntityParent(
+          entity,
+          typeName,
+          ctx.schema,
+          node.entityTypeKind,
+          node.possibleEntityTypenames,
+        )
+      ) {
         continue;
       }
       matchedEntityCount++;
@@ -3384,7 +3402,25 @@ function executeFetchNode(
       (node.flattenPaths[0]?.length
         ? undefined
         : getDefinedRootType(ctx.schema, ctx.operation.operation)?.name);
-    const declaringType = declaringTypeName ? ctx.schema.getType(declaringTypeName) : undefined;
+    // Prefer plan-stamped kind; fall back only when older plans omit it.
+    const declaringKind =
+      node.parentTypeKind ??
+      (declaringTypeName
+        ? (() => {
+            const t = ctx.schema.getType(declaringTypeName);
+            return isObjectType(t)
+              ? ('OBJECT' as const)
+              : isInterfaceType(t)
+                ? ('INTERFACE' as const)
+                : undefined;
+          })()
+        : undefined);
+    const declaringHasFields = declaringKind === 'OBJECT' || declaringKind === 'INTERFACE';
+    const declaringType =
+      declaringHasFields && declaringTypeName
+        ? (ctx.schema.getType(declaringTypeName) as
+            GraphQLObjectType | GraphQLInterfaceType | undefined)
+        : undefined;
     // One fetch per unique parent, but keep every gateway path so errors
     // surface under each response location (shared parent, multi flattenPaths).
     const parentsWithPaths: Array<{
@@ -3399,8 +3435,7 @@ function executeFetchNode(
         }
         if (
           declaringType &&
-          (isObjectType(declaringType) || isInterfaceType(declaringType)) &&
-          !parentMatchesIslandType(p, declaringType, ctx.schema)
+          !parentMatchesIslandType(p, declaringType, ctx.schema, node.possibleParentTypenames)
         ) {
           continue;
         }
@@ -3518,10 +3553,8 @@ function executeFetchNode(
         }
       }
     };
-    let gatewayFieldType: GraphQLOutputType | undefined;
-    if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
-      gatewayFieldType = declaringType.getFields()[clientFieldName]?.type;
-    }
+    const gatewayFieldType: GraphQLOutputType | undefined =
+      declaringType?.getFields()[clientFieldName]?.type;
     const writeResolveTo = (
       parent: Record<string, any>,
       gatewayPaths: Array<Array<string | number>>,
@@ -3843,7 +3876,6 @@ function executeFetchNode(
           )
         : {};
       const info = {
-        ...(ctx.infoStub as any),
         schema: ctx.schema,
         parentType: rootType,
         returnType: fieldDef?.type,
@@ -3951,7 +3983,16 @@ function executeFetchNode(
   const seen = new Set<Record<string, any>>();
   for (const path of flattenPaths) {
     for (const { entity: p, gatewayPath } of collectEntitiesAtPathWithPaths(ctx.data, path)) {
-      if (matchEntityParent(p, node.entityTypeName, ctx.schema) && !seen.has(p)) {
+      if (
+        matchEntityParent(
+          p,
+          node.entityTypeName,
+          ctx.schema,
+          node.entityTypeKind,
+          node.possibleEntityTypenames,
+        ) &&
+        !seen.has(p)
+      ) {
         seen.add(p);
         parentsWithPaths.push({ parent: p, gatewayPath });
       }
@@ -3979,12 +4020,24 @@ function executeFetchNode(
     return;
   }
 
-  const type = ctx.schema.getType(node.entityTypeName);
   // Object types, @interfaceObject interfaces, and merged unions (Major) all
-  // carry merge resolvers.
-  if (!isObjectType(type) && !isInterfaceType(type) && !isUnionType(type)) {
+  // carry merge resolvers — prefer plan-stamped entityTypeKind.
+  const entityKind =
+    node.entityTypeKind ??
+    (() => {
+      const t = ctx.schema.getType(node.entityTypeName);
+      return isObjectType(t)
+        ? ('OBJECT' as const)
+        : isInterfaceType(t)
+          ? ('INTERFACE' as const)
+          : isUnionType(t)
+            ? ('UNION' as const)
+            : undefined;
+    })();
+  if (entityKind !== 'OBJECT' && entityKind !== 'INTERFACE' && entityKind !== 'UNION') {
     return;
   }
+  const type = ctx.schema.getType(node.entityTypeName);
 
   // Execute the planned target directly instead of re-running
   // delegationPlanBuilder, which can mark the hop non-proxiable based on
@@ -4002,7 +4055,6 @@ function executeFetchNode(
       const sourceSubschema =
         ((parent as any)[OBJECT_SUBSCHEMA_SYMBOL] as Subschema | undefined) ?? node.subschema;
       const info = {
-        ...(ctx.infoStub as any),
         schema: ctx.schema,
         parentType: type,
         returnType: type,
@@ -4011,12 +4063,13 @@ function executeFetchNode(
         fragments: ctx.fragments,
         operation: ctx.operation,
         variableValues: ctx.variableValues,
+        rootValue: ctx.rootValue,
         path: {
           typename: node.entityTypeName,
           key: flattenPaths[0]!.at(-1),
           prev: undefined,
         },
-      };
+      } as any;
       jobs.push(
         mergeFields(mergedTypeInfo, parent, sourceSubschema, ctx.contextValue, info, [
           planningParentField,
@@ -4035,7 +4088,6 @@ function executeFetchNode(
   }
 
   const info = {
-    ...(ctx.infoStub as any),
     schema: ctx.schema,
     parentType: type,
     returnType: type,
@@ -4050,12 +4102,13 @@ function executeFetchNode(
     fragments: ctx.fragments,
     operation: ctx.operation,
     variableValues: ctx.variableValues,
+    rootValue: ctx.rootValue,
     path: {
       typename: node.entityTypeName,
       key: flattenPaths[0]!.at(-1),
       prev: undefined,
     },
-  };
+  } as any;
 
   const hopSubschema = node.subschema;
 
@@ -4369,8 +4422,23 @@ function executeIslandNode(
   node: Extract<StitchPlanNode, { kind: 'Island' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
-  const parentType = ctx.schema.getType(node.parentTypeName);
-  if (!isObjectType(parentType) && !isInterfaceType(parentType)) {
+  // Prefer plan-stamped parentTypeKind; fall back for older plans.
+  const parentKind =
+    node.parentTypeKind ??
+    (() => {
+      const t = ctx.schema.getType(node.parentTypeName);
+      return isObjectType(t)
+        ? ('OBJECT' as const)
+        : isInterfaceType(t)
+          ? ('INTERFACE' as const)
+          : undefined;
+    })();
+  if (parentKind !== 'OBJECT' && parentKind !== 'INTERFACE') {
+    return;
+  }
+  const parentType = ctx.schema.getType(node.parentTypeName) as
+    GraphQLObjectType | GraphQLInterfaceType | undefined;
+  if (!parentType) {
     return;
   }
   const fieldName = node.fieldNode.name.value;
@@ -4518,7 +4586,7 @@ function executeIslandNode(
           p != null &&
           typeof p === 'object' &&
           !seen.has(p) &&
-          parentMatchesIslandType(p, parentType, ctx.schema)
+          parentMatchesIslandType(p, parentType, ctx.schema, node.possibleParentTypenames)
         ) {
           seen.add(p);
           parents.push(p);
@@ -4534,7 +4602,6 @@ function executeIslandNode(
       // `propertyById.bookings.*` rather than a bare `bookings.*`.
       const pathSegments: Array<string | number> = [...(flattenPaths[0] ?? []), responseKey];
       const info = {
-        ...(ctx.infoStub as any),
         schema: ctx.schema,
         parentType,
         returnType: field.type,
@@ -4543,8 +4610,9 @@ function executeIslandNode(
         fragments: ctx.fragments,
         operation: ctx.operation,
         variableValues: ctx.variableValues,
+        rootValue: ctx.rootValue,
         path: responsePathFromSegments(pathSegments, node.parentTypeName),
-      };
+      } as any;
       // Call via `{ [fieldName]: resolve }[fieldName](...)` so V8 stacks keep
       // `at Object.throwMe` (classic graphql-js / getMesh stack-trace parity).
       const callResolve = { [fieldName]: resolve! }[fieldName]!;
@@ -4582,7 +4650,6 @@ function executeIslandNode(
   // Root Island: write into ctx.data[responseKey].
   const rootPathSegments: Array<string | number> = [responseKey];
   const info = {
-    ...(ctx.infoStub as any),
     schema: ctx.schema,
     parentType: rootType,
     returnType: field.type,
@@ -4591,8 +4658,9 @@ function executeIslandNode(
     fragments: ctx.fragments,
     operation: ctx.operation,
     variableValues: ctx.variableValues,
+    rootValue: ctx.rootValue,
     path: responsePathFromSegments(rootPathSegments, rootType.name),
-  };
+  } as any;
 
   const callRootResolve = { [fieldName]: resolve! }[fieldName]!;
   return handleMaybePromise(
@@ -4729,7 +4797,7 @@ function runSameKeyRootFetches(
       ...ctx,
       data: {},
       errors: childErrors,
-    };
+    } as any;
     return handleMaybePromise(
       () => executeFetchNode(child, childCtx),
       () => ({
@@ -5038,6 +5106,8 @@ function matchEntityParent(
   parent: Record<string, any>,
   entityTypeName: string,
   schema: GraphQLSchema,
+  entityTypeKind?: 'OBJECT' | 'INTERFACE' | 'UNION',
+  possibleEntityTypenames?: readonly string[],
 ): boolean {
   if (parent == null) {
     return false;
@@ -5045,39 +5115,65 @@ function matchEntityParent(
   if (parent.__typename === entityTypeName) {
     return true;
   }
-  const entityType = schema.getType(entityTypeName);
+  // Prefer plan-stamped kind / possible `__typename`s.
+  const kind =
+    entityTypeKind ??
+    (() => {
+      const entityType = schema.getType(entityTypeName);
+      return isUnionType(entityType)
+        ? ('UNION' as const)
+        : isInterfaceType(entityType)
+          ? ('INTERFACE' as const)
+          : isObjectType(entityType)
+            ? ('OBJECT' as const)
+            : undefined;
+    })();
   // Union merges (Major @merge): stubs from another subgraph (StubMajor) sit
   // at the flatten path with a member __typename that is not the union name.
-  // Accept every parent at the path — path scoping is the Cast. Same rule as
-  // standalone Fetch so BatchFetch does not drop StubMajor parents.
-  if (isUnionType(entityType)) {
+  // Accept every parent at the path — path scoping is the Cast.
+  if (kind === 'UNION') {
     return true;
   }
   // Typeless parents: only valid for @interfaceObject interface hops.
   // Concrete Cast (Cat vs Dog) must not claim every typeless list item.
   if (parent.__typename == null) {
-    return isInterfaceType(entityType);
+    return kind === 'INTERFACE';
   }
-  if (!isInterfaceType(entityType)) {
+  if (kind === 'OBJECT') {
     return false;
   }
-  const runtime = schema.getType(parent.__typename);
-  return isObjectType(runtime) && runtime.getInterfaces().some(i => i.name === entityTypeName);
+  if (kind === 'INTERFACE') {
+    if (possibleEntityTypenames?.length) {
+      return possibleEntityTypenames.includes(parent.__typename);
+    }
+    const entityType = schema.getType(entityTypeName);
+    if (!isInterfaceType(entityType)) {
+      return false;
+    }
+    const runtime = schema.getType(parent.__typename);
+    return isObjectType(runtime) && runtime.getInterfaces().some(i => i.name === entityTypeName);
+  }
+  return false;
 }
 
 /**
  * Nested Island parents at a shared list path may be mixed concretes
  * (`User` + `Team`). Only invoke the resolver for objects that match the
  * Island's parent type (exact concrete, or interface implementers).
+ * Prefer plan-stamped `possibleParentTypenames` over `isTypeSubTypeOf`.
  */
 function parentMatchesIslandType(
   parent: Record<string, any>,
   parentType: GraphQLObjectType | GraphQLInterfaceType,
   schema: GraphQLSchema,
+  possibleParentTypenames?: readonly string[],
 ): boolean {
   const tn = parent.__typename;
   if (tn == null) {
     return true;
+  }
+  if (possibleParentTypenames?.length) {
+    return possibleParentTypenames.includes(tn);
   }
   if (tn === parentType.name) {
     return true;
@@ -5240,12 +5336,17 @@ function collectAliasParents(
   ctx: BackboneExecutionContext,
   entityTypeName: string,
   flattenPaths: PathSegment[][],
+  entityTypeKind?: 'OBJECT' | 'INTERFACE' | 'UNION',
+  possibleEntityTypenames?: readonly string[],
 ): Array<Record<string, any>> {
   const parents: Array<Record<string, any>> = [];
   const seen = new Set<Record<string, any>>();
   for (const path of flattenPaths) {
     for (const p of collectEntitiesAtPath(ctx.data, path)) {
-      if (matchEntityParent(p, entityTypeName, ctx.schema) && !seen.has(p)) {
+      if (
+        matchEntityParent(p, entityTypeName, ctx.schema, entityTypeKind, possibleEntityTypenames) &&
+        !seen.has(p)
+      ) {
         seen.add(p);
         parents.push(p);
       }
@@ -6058,7 +6159,13 @@ function executeBatchFetchNode(
 
     for (let i = 0; i < activeAliases.length; i++) {
       const a = activeAliases[i]!;
-      let parents = collectAliasParents(ctx, a.entityTypeName, a.flattenPaths);
+      let parents = collectAliasParents(
+        ctx,
+        a.entityTypeName,
+        a.flattenPaths,
+        a.entityTypeKind,
+        a.possibleEntityTypenames,
+      );
       if (entityReuseAllowed(ctx) && parents.length) {
         parents = parents.filter(
           p => !tryReuseEntityIntoParent(ctx, node.subschema, a.entityTypeName, p, a.selectionSet),
@@ -6315,7 +6422,6 @@ export function executeStitchPlan(
     signal: request.signal,
     data: {},
     errors: [],
-    infoStub: {},
     entityByRepHash: new Map(),
     planRoot: plan.root,
   };

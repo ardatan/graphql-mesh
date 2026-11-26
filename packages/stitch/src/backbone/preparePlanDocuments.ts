@@ -27,10 +27,10 @@ import {
 } from './mergeEntry.js';
 import type { StitchBatchAlias, StitchPlanNode } from './types.js';
 
-const TYPENAME_FIELD: FieldNode = {
+const TYPENAME_FIELD: FieldNode = Object.freeze({
   kind: Kind.FIELD,
-  name: { kind: Kind.NAME, value: '__typename' },
-};
+  name: Object.freeze({ kind: Kind.NAME, value: '__typename' }),
+});
 
 function pushOrMergeField(next: SelectionNode[], seen: Map<string, number>, sel: FieldNode): void {
   const key = sel.alias?.value ?? sel.name.value;

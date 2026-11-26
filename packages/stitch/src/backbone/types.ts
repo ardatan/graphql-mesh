@@ -2,7 +2,6 @@ import type {
   DocumentNode,
   FieldNode,
   FragmentDefinitionNode,
-  GraphQLResolveInfo,
   GraphQLSchema,
   OperationDefinitionNode,
   OperationTypeNode,
@@ -34,10 +33,21 @@ export type StitchRunIf = StitchRunIfClause[][];
  * needed; `alias` is only a stable id for plan dumps / debugging (results are
  * sliced by key ranges).
  */
+/**
+ * Plan-time GraphQL named-type kind for hop parent / entity types so execute
+ * does not re-run `isObjectType` / `isInterfaceType` / `isUnionType` on every
+ * hop. Stamped by `buildStitchPlan`.
+ */
+export type StitchCompositeTypeKind = 'OBJECT' | 'INTERFACE' | 'UNION';
+
 export interface StitchBatchAlias {
   /** Stable id for this hop (`_e0`, ...) - not a response field alias. */
   alias: string;
   entityTypeName: string;
+  /** Plan-time kind of {@link entityTypeName}. */
+  entityTypeKind?: StitchCompositeTypeKind;
+  /** Concrete `__typename`s for interface entity aliases (unions omit). */
+  possibleEntityTypenames?: readonly string[];
   /** Subgraph-local selection (foreign fields stripped at plan time). */
   selectionSet: SelectionSetNode;
   flattenPaths: PathSegment[][];
@@ -127,8 +137,22 @@ export type StitchPlanNode =
        * interface). Used to filter parents and resolve `{args.*}` defaults.
        */
       parentTypeName?: string;
+      /** Plan-time kind of {@link parentTypeName} (skip execute-time classify). */
+      parentTypeKind?: StitchCompositeTypeKind;
+      /**
+       * Concrete (+ abstract) `__typename`s that match {@link parentTypeName}.
+       * Execute filters parents by set membership — no `isTypeSubTypeOf`.
+       */
+      possibleParentTypenames?: readonly string[];
       /** Entity hops: type used for merge field / merge resolver. */
       entityTypeName?: string;
+      /** Plan-time kind of {@link entityTypeName}. */
+      entityTypeKind?: StitchCompositeTypeKind;
+      /**
+       * For interface entity hops: concrete `__typename`s that match.
+       * Unions omit this (every parent at the path is accepted).
+       */
+      possibleEntityTypenames?: readonly string[];
       /** Selections to request from the target subschema. */
       selectionSet: SelectionSetNode;
       /**
@@ -284,6 +308,13 @@ export type StitchPlanNode =
       completesIds?: string[];
       dependsOn?: string[];
       parentTypeName: string;
+      /** Plan-time kind of {@link parentTypeName} (skip execute-time classify). */
+      parentTypeKind?: StitchCompositeTypeKind;
+      /**
+       * Concrete (+ abstract) `__typename`s that match {@link parentTypeName}.
+       * Execute filters parents by set membership — no `isTypeSubTypeOf`.
+       */
+      possibleParentTypenames?: readonly string[];
       fieldNode: FieldNode;
       /**
        * Nested Island: resolve the local field on every object at these paths
@@ -395,7 +426,6 @@ export interface BackboneExecutionContext {
   signal?: AbortSignal;
   data: Record<string, any>;
   errors: Error[];
-  infoStub: Partial<GraphQLResolveInfo>;
   /**
    * Representation-hash → entity object for reuse across hops (always on for
    * queries; skipped for mutations / after errors).
