@@ -169,7 +169,7 @@ export function executor(
 
   const plan = getCachedPlan(schema, request, operation);
 
-  // Classic subscription path (user additionalResolvers / `@pubsubOperation`)
+  // Classic subscription path (user-supplied additionalResolvers subscriptions)
   // when the plan has no first-class Subscription hop.
   if (
     operation.operation === 'subscription' &&

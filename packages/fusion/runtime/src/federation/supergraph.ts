@@ -1,11 +1,7 @@
 import { Kind, parse, visit, type DocumentNode, type GraphQLSchema } from 'graphql';
 import { LegacyLogger, Logger } from '@graphql-hive/logger';
 import { type YamlConfig } from '@graphql-mesh/types';
-import {
-  getInContextSDK,
-  getResolverForPubSubOperation,
-  type PubSubOperationOptions,
-} from '@graphql-mesh/utils';
+import { getInContextSDK } from '@graphql-mesh/utils';
 import { createDefaultExecutor, type SubschemaConfig } from '@graphql-tools/delegate';
 import { getStitchedSchemaFromSupergraphSdl } from '@graphql-tools/federation';
 import { mergeTypeDefs } from '@graphql-tools/merge';
@@ -201,26 +197,6 @@ export const handleFederationSupergraph = function ({
   let subschemas: SubschemaConfig[] = [];
   const stitchingDirectivesTransformer = getStitchingDirectivesTransformerForSubschema();
   const realSubgraphNameMap = getRealSubgraphNameMap(unifiedGraph);
-
-  // register pubsub resolvers before stitching so local merged-type results get wrapped for hydration
-  const subscriptionType = unifiedGraph.getSubscriptionType();
-  if (subscriptionType) {
-    for (const field of Object.values(subscriptionType.getFields())) {
-      // the generic only projects the return type; the validated unified graph guarantees the directive args
-      const pubsubOperations = getDirectiveExtensions<{
-        pubsubOperation: PubSubOperationOptions;
-      }>(field, unifiedGraph).pubsubOperation;
-      if (pubsubOperations?.length) {
-        const resolver: Record<string, unknown> = {};
-        for (const pubsubOperationArgs of pubsubOperations) {
-          Object.assign(resolver, getResolverForPubSubOperation(pubsubOperationArgs));
-        }
-        additionalResolvers.push({
-          [subscriptionType.name]: { [field.name]: resolver },
-        });
-      }
-    }
-  }
 
   const unifiedGraphDirectives = getDirectiveExtensions(unifiedGraph);
 

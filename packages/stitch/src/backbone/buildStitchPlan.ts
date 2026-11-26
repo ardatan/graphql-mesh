@@ -69,7 +69,7 @@ import {
   resolveToRssRemapsForField,
   type PlanCtx,
 } from './plan/resolveTo/deps.js';
-import { readResolveToPubSubTopicConfig } from './plan/resolveTo/pubsubTopic.js';
+import { readPubSubTopicConfig } from './plan/resolveTo/pubsubTopic.js';
 import { buildPlanSchedule, collectExecutableHops, planHasCondition } from './planSchedule.js';
 import { flattenPlanControlFlow } from './planShape.js';
 import { preparePlanDocuments } from './preparePlanDocuments.js';
@@ -5202,10 +5202,10 @@ function planRootField(
     };
   }
 
-  // Subscription `@resolveTo(pubsubTopic:)` → first-class Subscription hop.
+  // Subscription `@resolveTo(pubsubTopic:)` / `@pubsubOperation` → first-class Subscription hop.
   if (operation.operation === 'subscription') {
     const field = rootType.getFields()[fieldName];
-    const topicConfig = readResolveToPubSubTopicConfig(field);
+    const topicConfig = readPubSubTopicConfig(field);
     if (topicConfig) {
       const responseKey = fieldNode.alias?.value ?? fieldName;
       const childPath = [responseKey];

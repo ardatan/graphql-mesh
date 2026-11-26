@@ -1274,6 +1274,77 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     });
   });
 
+  describe('@pubsubOperation', () => {
+    it('plans and executes a subgraph-level @pubsubOperation field as the Subscription hop', async () => {
+      await using pubsub = new MemPubSub();
+      const products = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Product {
+            id: ID!
+            name: String!
+          }
+          type Query {
+            _empty: String
+          }
+        `,
+      });
+      const schema = stitchSchemas({
+        subschemas: [{ schema: products, name: 'products' }],
+        typeDefs: /* GraphQL */ `
+          directive @pubsubOperation(
+            pubsubTopic: String!
+            filterBy: String
+            result: String
+          ) on FIELD_DEFINITION
+          extend schema {
+            subscription: Subscription
+          }
+          type Subscription {
+            productUpdated(id: ID!): Product!
+              @pubsubOperation(
+                pubsubTopic: "product_updated"
+                filterBy: "root.item.id === args.id"
+                result: "item"
+              )
+          }
+        `,
+      });
+      const document = parse(/* GraphQL */ `
+        subscription ($id: ID!) {
+          productUpdated(id: $id) {
+            id
+            name
+          }
+        }
+      `);
+      const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
+      const plan = buildStitchPlan(schema, operation, {});
+      expect(findRootSubscription(plan.root)).toMatchObject({
+        kind: 'Subscription',
+        pubsubTopic: 'product_updated',
+        filterBy: 'root.item.id === args.id',
+        result: 'item',
+      });
+
+      const result = await getBackboneExecutorBySchema(schema)({
+        document,
+        variables: { id: 'keep' },
+        context: { pubsub },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      setTimeout(() => {
+        pubsub.publish('product_updated', { item: { id: 'skip', name: 'Nope' } });
+        pubsub.publish('product_updated', { item: { id: 'keep', name: 'Yes' } });
+      }, 0);
+      await expect(iter.next()).resolves.toMatchObject({
+        done: false,
+        value: { data: { productUpdated: { id: 'keep', name: 'Yes' } } },
+      });
+      await iter.return?.();
+    });
+  });
+
   describe('request-level failures', () => {
     const makeExecutor = (filterBy?: string) => {
       const products = makeExecutableSchema({
