@@ -2320,6 +2320,8 @@ describe('stitching backbone', () => {
     // Book.author→bookAuthor and Node.author→nodeAuthor must stay separate.
     // Widening a merged hop to Node would give Magazine the bookAuthor result.
     // Book must keep bookAuthor only (not also receive nodeAuthor).
+    const bookAuthorIds: string[] = [];
+    const nodeAuthorIds: string[] = [];
     const authors = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Author {
@@ -2333,14 +2335,14 @@ describe('stitching backbone', () => {
       `,
       resolvers: {
         Query: {
-          bookAuthor: (_: unknown, { id }: { id: string }) => ({
-            id,
-            name: `bookAuthor-${id}`,
-          }),
-          nodeAuthor: (_: unknown, { id }: { id: string }) => ({
-            id,
-            name: `nodeAuthor-${id}`,
-          }),
+          bookAuthor: (_: unknown, { id }: { id: string }) => {
+            bookAuthorIds.push(id);
+            return { id, name: `bookAuthor-${id}` };
+          },
+          nodeAuthor: (_: unknown, { id }: { id: string }) => {
+            nodeAuthorIds.push(id);
+            return { id, name: `nodeAuthor-${id}` };
+          },
         },
       },
     });
@@ -2452,6 +2454,10 @@ describe('stitching backbone', () => {
         { id: 'm', author: { name: 'nodeAuthor-2' } },
       ],
     });
+    // Payload alone is not enough — bookAuthor must not also run for Magazine
+    // (or nodeAuthor for Book) even if a later write would overwrite the name.
+    expect(bookAuthorIds).toEqual(['1']);
+    expect(nodeAuthorIds).toEqual(['2']);
   });
 
   it('replaces seeded parent property on first Island write (no mergeRootValues)', async () => {

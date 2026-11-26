@@ -67,7 +67,11 @@ import {
   getBatchedMergeEntry,
   inferMergeArgName,
 } from './mergeEntry.js';
-import { isPlanResolvedField, markPlanResolvedField } from './planResolvedFields.js';
+import {
+  copyPlanResolvedFields,
+  isPlanResolvedField,
+  markPlanResolvedField,
+} from './planResolvedFields.js';
 import {
   buildPlanSchedule,
   collectExecutableHops,
@@ -2026,6 +2030,9 @@ function forkEntityAtGatewayPath(
   ctx?: BackboneExecutionContext,
 ): Record<string, any> {
   const fork: Record<string, any> = { ...entity };
+  // PLAN_RESOLVED_KEYS is non-enumerable — spread does not copy it. Without the
+  // marker a later dual-write on the fork replaces instead of mergeRootValues.
+  copyPlanResolvedFields(entity, fork);
   if (OBJECT_SUBSCHEMA_SYMBOL in entity) {
     fork[OBJECT_SUBSCHEMA_SYMBOL as any] = (entity as any)[OBJECT_SUBSCHEMA_SYMBOL];
   }
@@ -3364,13 +3371,22 @@ function executeFetchNode(
         ) {
           continue;
         }
-        // Concrete type with its own @resolveTo source field must not also
-        // receive an abstract (Node) hop's different source (bookAuthor vs
-        // nodeAuthor). Book keeps bookAuthor only; Magazine still matches Node.
+        // Concrete type with its own @resolveTo source must not also receive an
+        // abstract hop's different source — but only when a concrete hop for the
+        // same responseKey is actually in the plan (Book-only-under-Node must
+        // still get nodeAuthor).
         if (
           declaringType &&
           isInterfaceType(declaringType) &&
-          clientFieldHasDifferentResolveToSource(p, declaringType, ctx.schema, sourceField, clientFieldNode)
+          clientFieldHasDifferentResolveToSource(
+            p,
+            declaringType,
+            ctx.schema,
+            sourceField,
+            clientFieldNode,
+            node.subschema,
+          ) &&
+          planHasActiveConcreteResolveToWrite(ctx.planRoot, p.__typename, responseKey)
         ) {
           continue;
         }
@@ -4952,9 +4968,51 @@ function parentMatchesIslandType(
 }
 
 /**
- * When an abstract resolveToWrite hop runs, skip concretes whose own field
- * `@resolveTo` names a different subgraph root field than this hop. Prevents
- * Book (bookAuthor) from also receiving Node's nodeAuthor write.
+ * True when the plan includes a resolveToWrite hop for `responseKey` whose
+ * parentTypeName is exactly `concreteTypeName` (active concrete replacement).
+ * Different aliases / missing concrete selections do not count.
+ */
+function planHasActiveConcreteResolveToWrite(
+  planRoot: StitchPlanNode | undefined,
+  concreteTypeName: string | undefined,
+  responseKey: string,
+): boolean {
+  if (!planRoot || !concreteTypeName) {
+    return false;
+  }
+  const stack: StitchPlanNode[] = [planRoot];
+  while (stack.length) {
+    const n = stack.pop()!;
+    if (
+      n.kind === 'Fetch' &&
+      n.resolveToWrite?.responseKey === responseKey &&
+      n.parentTypeName === concreteTypeName
+    ) {
+      return true;
+    }
+    if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+      for (const c of n.nodes) {
+        stack.push(c);
+      }
+    } else if (n.kind === 'Condition') {
+      if (n.ifClause) {
+        stack.push(n.ifClause);
+      }
+      if (n.elseClause) {
+        stack.push(n.elseClause);
+      }
+    } else if ('continue' in n && n.continue) {
+      stack.push(n.continue);
+    }
+  }
+  return false;
+}
+
+/**
+ * When an abstract resolveToWrite hop runs, detect concretes whose own field
+ * `@resolveTo` names a different subgraph source than this hop (after stripping
+ * `_encapsulated_<sourceName>_`). Also treat a different `sourceName` vs hop
+ * subschema as a different source.
  */
 function clientFieldHasDifferentResolveToSource(
   parent: Record<string, any>,
@@ -4962,6 +5020,7 @@ function clientFieldHasDifferentResolveToSource(
   schema: GraphQLSchema,
   hopRootField: FieldNode,
   clientFieldNode: FieldNode | undefined,
+  hopSubschema: Subschema,
 ): boolean {
   const tn = parent.__typename;
   if (tn == null || tn === declaringType.name) {
@@ -4976,13 +5035,26 @@ function clientFieldHasDifferentResolveToSource(
   if (!field) {
     return false;
   }
-  const dirs = getDirectiveExtensions<{ resolveTo: { sourceFieldName?: string } }>(field as any);
-  const concreteSource = dirs?.resolveTo?.[0]?.sourceFieldName;
-  if (!concreteSource) {
+  const dirs = getDirectiveExtensions<{
+    resolveTo: { sourceName?: string; sourceFieldName?: string };
+  }>(field as any);
+  const concreteResolveTo = dirs?.resolveTo?.[0];
+  const concreteSource = concreteResolveTo?.sourceFieldName;
+  if (!concreteResolveTo || !concreteSource) {
     return false;
   }
-  const hopSource = hopRootField.name.value;
-  return concreteSource !== hopSource;
+  if (
+    concreteResolveTo.sourceName &&
+    hopSubschema.name &&
+    concreteResolveTo.sourceName !== hopSubschema.name
+  ) {
+    return true;
+  }
+  const encPrefix = `_encapsulated_${concreteResolveTo.sourceName ?? ''}_`;
+  const normalizedConcreteSource = concreteSource.startsWith(encPrefix)
+    ? concreteSource.slice(encPrefix.length)
+    : concreteSource;
+  return normalizedConcreteSource !== hopRootField.name.value;
 }
 
 function collectAliasParents(
@@ -5437,6 +5509,7 @@ export function executeStitchPlan(
     errors: [],
     infoStub: {},
     entityByRepHash: new Map(),
+    planRoot: plan.root,
   };
 
   return handleMaybePromise(

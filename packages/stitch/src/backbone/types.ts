@@ -324,6 +324,11 @@ export interface BackboneExecutionContext {
    */
   entityForks?: WeakMap<Record<string, any>, Array<Record<string, any>>>;
   /**
+   * Plan root for execute-time sibling lookups (e.g. whether a concrete
+   * resolveToWrite hop will replace an abstract hop for the same responseKey).
+   */
+  planRoot?: StitchPlanNode;
+  /**
    * Set when a non-null mutation root field fails. Remaining hops (including
    * later mutation roots) are released without running — graphql-js /
    * classic stitching parity (no further side effects once data is null).
