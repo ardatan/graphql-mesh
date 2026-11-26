@@ -326,7 +326,11 @@ export function stampRunIf(node: StitchPlanNode, extra: StitchRunIfClause[]): St
   }
   const extraDnf: StitchRunIf = [extra];
   if (node.kind === 'Fetch') {
-    return { ...node, runIf: mergeRunIf(node.runIf, extraDnf) };
+    return {
+      ...node,
+      runIf: mergeRunIf(node.runIf, extraDnf),
+      continue: node.continue ? stampRunIf(node.continue, extra) : undefined,
+    };
   }
   if (node.kind === 'BatchFetch') {
     return {
@@ -390,7 +394,7 @@ export function flattenConditionsToRunIf(node: StitchPlanNode): StitchPlanNode {
     }
     return { kind: 'Parallel', nodes: parts };
   }
-  if (node.kind === 'Island') {
+  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
     return {
       ...node,
       continue: node.continue ? flattenConditionsToRunIf(node.continue) : undefined,

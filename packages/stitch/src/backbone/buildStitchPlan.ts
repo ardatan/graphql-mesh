@@ -21,7 +21,7 @@ import {
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { handleOverrideByDelegation, leftOverByDelegationPlan } from '@graphql-tools/delegate';
-import { getDefinedRootType } from '@graphql-tools/utils';
+import { getDefinedRootType, getDirectiveExtensions } from '@graphql-tools/utils';
 import {
   buildContextArgumentsForFetch,
   getContextProviders,
@@ -2837,10 +2837,180 @@ function collectFieldsForConcreteType(
   return fields;
 }
 
+/** `@resolveTo` directive args used by the backbone planner. */
+interface ResolveToPlanConfig {
+  sourceName: string;
+  sourceTypeName: string;
+  sourceFieldName: string;
+  sourceArgs?: Record<string, string>;
+  result?: string;
+}
+
+function readResolveToConfig(
+  field: { extensions?: unknown; astNode?: unknown } | undefined,
+): ResolveToPlanConfig | undefined {
+  if (field == null) {
+    return undefined;
+  }
+  const dirs = getDirectiveExtensions<{ resolveTo: ResolveToPlanConfig }>(field as any);
+  const first = dirs?.resolveTo?.[0];
+  if (first?.sourceName && first?.sourceTypeName && first?.sourceFieldName) {
+    return first;
+  }
+  return undefined;
+}
+
+function findSubschemaByName(
+  stitchingInfo: StitchingInfo,
+  sourceName: string,
+): Subschema | undefined {
+  for (const sub of stitchingInfo.subschemaMap.values()) {
+    if (sub.name === sourceName) {
+      return sub;
+    }
+  }
+  return undefined;
+}
+
+/** Map `@resolveTo(sourceArgs: { id: "{root.id}" })` -> `{ id: "id" }`. */
+function argsFromParentTemplates(
+  sourceArgs: Record<string, string> | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!sourceArgs) {
+    return out;
+  }
+  for (const [argName, expr] of Object.entries(sourceArgs)) {
+    if (typeof expr !== 'string') {
+      continue;
+    }
+    const m = /^\{root\.([^}]+)\}$/.exec(expr);
+    if (m?.[1]) {
+      out[argName] = m[1];
+    }
+  }
+  return out;
+}
+
+/** Map `@resolveTo(sourceArgs: { id: "{args.id}" })` -> `{ id: "id" }`. */
+function argsFromFieldArgTemplates(
+  sourceArgs: Record<string, string> | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!sourceArgs) {
+    return out;
+  }
+  for (const [argName, expr] of Object.entries(sourceArgs)) {
+    if (typeof expr !== 'string') {
+      continue;
+    }
+    const m = /^\{args\.([^}]+)\}$/.exec(expr);
+    if (m?.[1]) {
+      out[argName] = m[1];
+    }
+  }
+  return out;
+}
+
+/** Wrap client selections under a `result` path (e.g. `items` then index skip). */
+function wrapSelectionUnderResultPath(
+  selectionSet: SelectionSetNode | undefined,
+  resultPath: string | undefined,
+): SelectionSetNode {
+  const clientSels = selectionSet?.selections ?? [];
+  if (!resultPath) {
+    return { kind: Kind.SELECTION_SET, selections: [...clientSels] };
+  }
+  const parts = resultPath.split('.').filter(p => p.length && !/^\d+$/.test(p));
+  let sel: SelectionSetNode = {
+    kind: Kind.SELECTION_SET,
+    selections: [...clientSels],
+  };
+  for (let i = parts.length - 1; i >= 0; i--) {
+    sel = {
+      kind: Kind.SELECTION_SET,
+      selections: [
+        {
+          kind: Kind.FIELD,
+          name: { kind: Kind.NAME, value: parts[i]! },
+          selectionSet: sel.selections.length ? sel : undefined,
+        },
+      ],
+    };
+  }
+  return sel;
+}
+
+function planContinueAfterLocalField(
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+  field: { type: any },
+  fieldNode: FieldNode,
+  fragments: Record<string, FragmentDefinitionNode>,
+  variableValues: Record<string, any>,
+  childPath: PathSegment[],
+  planCtx: PlanCtx,
+  incompleteReasons: string[],
+): StitchPlanNode | undefined {
+  if (!fieldNode.selectionSet) {
+    return undefined;
+  }
+  const returnType = getNamedType(field.type);
+  const nestedFields = flattenToFieldNodes(fieldNode.selectionSet.selections, fragments);
+  if (
+    (isObjectType(returnType) || isAbstractType(returnType)) &&
+    stitchingInfo.mergedTypes[returnType.name]
+  ) {
+    const merged = stitchingInfo.mergedTypes[returnType.name]!;
+    const someSource = merged.targetSubschemas.keys().next().value as Subschema | undefined;
+    if (someSource) {
+      // appendNestedForFields inside also emits nested local-field Islands.
+      return (
+        planMergedTypeFollowUps(
+          schema,
+          stitchingInfo,
+          returnType.name,
+          someSource,
+          nestedFields,
+          fragments,
+          planCtx.planVars,
+          childPath,
+          planCtx,
+          incompleteReasons,
+        ) ?? undefined
+      );
+    }
+  }
+  // Non-merged return (Foo.bar -> Bar): still plan nested local Islands
+  // (Bar.foo). Skip when merge continue already covered nested locals.
+  // Use selection-preserving walk so abstract returns (Node) still find
+  // concrete gateway-local fields under type conditions.
+  if (isObjectType(returnType) || isInterfaceType(returnType)) {
+    const nestedIslands = planLocalFieldIslandsFromSelections(
+      schema,
+      stitchingInfo,
+      returnType.name,
+      fieldNode.selectionSet.selections,
+      fragments,
+      variableValues,
+      childPath,
+      planCtx,
+      incompleteReasons,
+    );
+    if (nestedIslands.length === 1) {
+      return nestedIslands[0];
+    }
+    if (nestedIslands.length > 1) {
+      return { kind: 'Sequence', nodes: nestedIslands };
+    }
+  }
+  return undefined;
+}
+
 /**
- * Gateway-local field (additionalResolvers / @resolveTo) -> Island, with an
- * optional merge `continue` when the return type is federated, and nested
- * Islands for local fields on the return type (Foo.bar -> Bar.foo).
+ * Gateway-local field (additionalResolvers / @resolveTo).
+ * Prefer a first-class Fetch hop when `@resolveTo` names a subgraph field;
+ * `__typename` (encapsulate) stays an Island. Nested locals hang on `continue`.
  */
 function planLocalFieldIsland(
   schema: GraphQLSchema,
@@ -2853,76 +3023,119 @@ function planLocalFieldIsland(
   planCtx: PlanCtx,
   incompleteReasons: string[],
 ): StitchPlanNode {
-  let continuePlan: StitchPlanNode | undefined;
   const parentType = schema.getType(parentTypeName);
   const field =
     parentType && (isObjectType(parentType) || isInterfaceType(parentType))
       ? parentType.getFields()[fieldNode.name.value]
       : undefined;
-  if (field && fieldNode.selectionSet) {
-    const returnType = getNamedType(field.type);
-    const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
-    const childPath = [...flattenPath, responseKey];
-    const nestedFields = flattenToFieldNodes(fieldNode.selectionSet.selections, fragments);
-    if (
-      (isObjectType(returnType) || isAbstractType(returnType)) &&
-      stitchingInfo.mergedTypes[returnType.name]
-    ) {
-      const merged = stitchingInfo.mergedTypes[returnType.name]!;
-      const someSource = merged.targetSubschemas.keys().next().value as Subschema | undefined;
-      if (someSource) {
-        // appendNestedForFields inside also emits nested local-field Islands.
-        continuePlan =
-          planMergedTypeFollowUps(
-            schema,
-            stitchingInfo,
-            returnType.name,
-            someSource,
-            nestedFields,
-            fragments,
-            planCtx.planVars,
-            childPath,
-            planCtx,
-            incompleteReasons,
-          ) ?? undefined;
-      }
-    }
-
-    // Non-merged return (Foo.bar -> Bar): still plan nested local Islands
-    // (Bar.foo). Skip when merge continue already covered nested locals.
-    // Use selection-preserving walk so abstract returns (Node) still find
-    // concrete gateway-local fields under type conditions.
-    if (!continuePlan && (isObjectType(returnType) || isInterfaceType(returnType))) {
-      const nestedIslands = planLocalFieldIslandsFromSelections(
+  const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
+  const childPath = [...flattenPath, responseKey];
+  const continuePlan = field
+    ? planContinueAfterLocalField(
         schema,
         stitchingInfo,
-        returnType.name,
-        fieldNode.selectionSet.selections,
+        field,
+        fieldNode,
         fragments,
         variableValues,
         childPath,
         planCtx,
         incompleteReasons,
-      );
-      if (nestedIslands.length === 1) {
-        continuePlan = nestedIslands[0];
-      } else if (nestedIslands.length > 1) {
-        continuePlan = { kind: 'Sequence', nodes: nestedIslands };
-      }
-    }
-  }
-  // Field @skip/@include → Island runIf (AND with any parent fragment stampRunIf).
+      )
+    : undefined;
+
+  // Field @skip/@include → hop runIf (AND with any parent fragment stampRunIf).
   // Strip own gates from the stored fieldNode — runIf owns gating (avoids
   // repeating non-repeatable directives when parents were also stamped on).
   const gate = skipIncludeGateFromDirectives(fieldNode.directives);
   if ('omit' in gate) {
     return { kind: 'Parallel', nodes: [] };
   }
+
+  // Root locals (empty flattenPath) must omit flattenPaths so execute uses the
+  // root-Island path (original root resolve, mutation abort, scalar leaves).
+  // Nested locals keep flattenPaths: [parentPath].
+  const islandFlattenPaths = flattenPath.length ? [flattenPath] : undefined;
+
+  const resolveTo = readResolveToConfig(field);
+  if (resolveTo && resolveTo.sourceFieldName === '__typename') {
+    const island: StitchPlanNode = {
+      kind: 'Island',
+      parentTypeName,
+      fieldNode: stripOwnSkipIncludeDirectives(fieldNode),
+      flattenPaths: islandFlattenPaths,
+      continue: continuePlan,
+    };
+    return gate.clauses.length ? stampRunIf(island, gate.clauses) : island;
+  }
+
+  if (resolveTo) {
+    const subschema = findSubschemaByName(stitchingInfo, resolveTo.sourceName);
+    // Prefer the field as it exists on the transport subgraph. Encapsulate
+    // stamps `_encapsulated_<sourceName>_<field>` on the gateway; the remote
+    // still exposes the original field name.
+    const encPrefix = `_encapsulated_${resolveTo.sourceName}_`;
+    const remoteFieldName = resolveTo.sourceFieldName.startsWith(encPrefix)
+      ? resolveTo.sourceFieldName.slice(encPrefix.length)
+      : resolveTo.sourceFieldName;
+    const remoteRoot =
+      resolveTo.sourceTypeName === 'Query'
+        ? subschema?.schema.getQueryType()
+        : resolveTo.sourceTypeName === 'Mutation'
+          ? subschema?.schema.getMutationType()
+          : subschema?.schema.getType(resolveTo.sourceTypeName);
+    const remoteHasField =
+      remoteRoot &&
+      (isObjectType(remoteRoot) || isInterfaceType(remoteRoot)) &&
+      remoteRoot.getFields()[remoteFieldName] != null;
+    if (subschema && remoteHasField) {
+      const sourceArgs = resolveTo.sourceArgs;
+      const argNodes: FieldNode['arguments'] = [];
+      if (sourceArgs) {
+        for (const argName of Object.keys(sourceArgs)) {
+          // Values filled at execute from parent / variables; AST placeholders
+          // keep the field name for buildRootDocument / delegate.
+          argNodes.push({
+            kind: Kind.ARGUMENT,
+            name: { kind: Kind.NAME, value: argName },
+            value: { kind: Kind.STRING, value: '' },
+          });
+        }
+      }
+      const sourceSelection = wrapSelectionUnderResultPath(
+        fieldNode.selectionSet,
+        resolveTo.result,
+      );
+      const sourceFieldNode: FieldNode = {
+        kind: Kind.FIELD,
+        name: { kind: Kind.NAME, value: remoteFieldName },
+        arguments: argNodes.length ? argNodes : undefined,
+        selectionSet: sourceSelection.selections.length ? sourceSelection : undefined,
+      };
+      const fetch: StitchPlanNode = {
+        kind: 'Fetch',
+        subschema,
+        rootField: sourceFieldNode,
+        selectionSet: sourceSelection,
+        flattenPaths: [flattenPath],
+        resolveToWrite: {
+          responseKey,
+          argsFromParent: argsFromParentTemplates(sourceArgs),
+          argsFromFieldArgs: argsFromFieldArgTemplates(sourceArgs),
+          clientFieldNode: fieldNode,
+          resultPath: resolveTo.result,
+        },
+        continue: continuePlan,
+      };
+      return gate.clauses.length ? stampRunIf(fetch, gate.clauses) : fetch;
+    }
+  }
+
   const island: StitchPlanNode = {
     kind: 'Island',
     parentTypeName,
     fieldNode: stripOwnSkipIncludeDirectives(fieldNode),
-    flattenPaths: [flattenPath],
+    flattenPaths: islandFlattenPaths,
     continue: continuePlan,
   };
   return gate.clauses.length ? stampRunIf(island, gate.clauses) : island;
@@ -3883,66 +4096,19 @@ function planRootField(
   }
 
   if (isLocalField(stitchingInfo.localFields, rootType.name, fieldName)) {
-    let continuePlan: StitchPlanNode | undefined;
-    const field = rootType.getFields()[fieldName];
-    if (field && fieldNode.selectionSet) {
-      const returnType = getNamedType(field.type);
-      const nestedFields = flattenToFieldNodes(fieldNode.selectionSet.selections, fragments);
-      if (
-        (isObjectType(returnType) || isAbstractType(returnType)) &&
-        stitchingInfo.mergedTypes[returnType.name]
-      ) {
-        // After local resolve, hydrate missing federated fields from any
-        // subschema that can merge this type - pick the first target.
-        const merged = stitchingInfo.mergedTypes[returnType.name]!;
-        const someSource = merged.targetSubschemas.keys().next().value as Subschema | undefined;
-        if (someSource) {
-          continuePlan =
-            planMergedTypeFollowUps(
-              schema,
-              stitchingInfo,
-              returnType.name,
-              someSource,
-              nestedFields,
-              fragments,
-              planCtx.planVars,
-              [responseKey],
-              planCtx,
-              incompleteReasons,
-            ) ?? undefined;
-        }
-      }
-      // Encapsulate `@resolveTo(__typename)` and other non-merged wrappers:
-      // plan nested local Islands (SubgraphA.foo) the same way nested
-      // planLocalFieldIsland does — otherwise the root Island leaves a string
-      // typename and projectDataToOperation returns `"SubgraphA": "Query"`.
-      // Selection-preserving walk keeps `... on Concrete { localField }` so
-      // abstract Island returns (Query.node → Node) still plan link resolvers.
-      if (!continuePlan && (isObjectType(returnType) || isInterfaceType(returnType))) {
-        const nestedIslands = planLocalFieldIslandsFromSelections(
-          schema,
-          stitchingInfo,
-          returnType.name,
-          fieldNode.selectionSet.selections,
-          fragments,
-          variableValues,
-          [responseKey],
-          planCtx,
-          incompleteReasons,
-        );
-        if (nestedIslands.length === 1) {
-          continuePlan = nestedIslands[0];
-        } else if (nestedIslands.length > 1) {
-          continuePlan = { kind: 'Sequence', nodes: nestedIslands };
-        }
-      }
-    }
-    return {
-      kind: 'Island',
-      parentTypeName: rootType.name,
+    // Same planner as nested locals: `@resolveTo` -> Fetch, `__typename` -> Island.
+    // planLocalFieldIsland also plans merge / nested-local continue (encapsulate).
+    return planLocalFieldIsland(
+      schema,
+      stitchingInfo,
+      rootType.name,
       fieldNode,
-      continue: continuePlan,
-    };
+      fragments,
+      variableValues,
+      [],
+      planCtx,
+      incompleteReasons,
+    );
   }
 
   const allOwners = preferCanonicalRootOwners(
@@ -6915,6 +7081,9 @@ function collectEntityFetchOrders(
       locs.push({ fetch: node, order: counter.n });
     }
     counter.n++;
+    if (node.continue) {
+      collectEntityFetchOrders(node.continue, locs, counter);
+    }
     return;
   }
   if (node.kind === 'Island') {
@@ -6946,10 +7115,21 @@ function applyFetchOrderUpdates(
 ): StitchPlanNode | null {
   if (node.kind === 'Fetch') {
     const my = counter.n++;
-    if (!updates.has(my)) {
-      return node;
+    let next: Extract<StitchPlanNode, { kind: 'Fetch' }> | null = node;
+    if (updates.has(my)) {
+      next = updates.get(my) ?? null;
     }
-    return updates.get(my) ?? null;
+    if (!next) {
+      return null;
+    }
+    if (!next.continue) {
+      return next;
+    }
+    const cont = applyFetchOrderUpdates(next.continue, updates, counter);
+    if (!cont) {
+      return { ...next, continue: undefined };
+    }
+    return cont === next.continue ? next : { ...next, continue: cont };
   }
   if (node.kind === 'Island') {
     if (!node.continue) {
@@ -7128,7 +7308,7 @@ function packIndependentWaves(
   stitchingInfo: StitchingInfo,
   planCtx?: PlanCtx,
 ): StitchPlanNode {
-  if (node.kind === 'Island') {
+  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
     return node.continue
       ? {
           ...node,
@@ -7463,7 +7643,12 @@ function sequenceContainsFetchDependingOn(
   planCtx?: PlanCtx,
 ): boolean {
   if (node.kind === 'Fetch') {
-    return fetchDependsOn(stitchingInfo, earlier, node, undefined, planCtx);
+    if (fetchDependsOn(stitchingInfo, earlier, node, undefined, planCtx)) {
+      return true;
+    }
+    return node.continue
+      ? sequenceContainsFetchDependingOn(node.continue, earlier, stitchingInfo, planCtx)
+      : false;
   }
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
     return node.nodes.some(c =>
@@ -7787,7 +7972,7 @@ function optimizeStitchPlanNode(
   stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
 ): StitchPlanNode {
-  if (node.kind === 'Island') {
+  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
     return node.continue
       ? {
           ...node,
@@ -8274,7 +8459,11 @@ function wrapRootFieldWithRunIf(field: FieldNode, plan: StitchPlanNode): StitchP
  */
 function assignRunIfDeep(node: StitchPlanNode, runIf: StitchRunIf | undefined): StitchPlanNode {
   if (node.kind === 'Fetch') {
-    return { ...node, runIf: andRunIf(node.runIf, runIf) };
+    return {
+      ...node,
+      runIf: andRunIf(node.runIf, runIf),
+      continue: node.continue ? assignRunIfDeep(node.continue, runIf) : undefined,
+    };
   }
   if (node.kind === 'BatchFetch') {
     return {
@@ -8718,6 +8907,9 @@ function collectExecutableFetches(
 ): void {
   if (node.kind === 'Fetch') {
     out.push(node);
+    if (node.continue) {
+      collectExecutableFetches(node.continue, out);
+    }
     return;
   }
   if (node.kind === 'BatchFetch') {
@@ -8761,7 +8953,7 @@ function collectExecutableFetches(
  * root Fetches. Does not peel entity hops (that starved overlapping work).
  */
 function peelRootParallelHeads(node: StitchPlanNode, stitchingInfo: StitchingInfo): StitchPlanNode {
-  if (node.kind === 'Island') {
+  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
     return node.continue
       ? {
           ...node,
@@ -8835,7 +9027,7 @@ function peelLeadingEntityFetches(
   stitchingInfo: StitchingInfo,
   planCtx?: PlanCtx,
 ): StitchPlanNode {
-  if (node.kind === 'Island') {
+  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
     return node.continue
       ? {
           ...node,
@@ -8949,7 +9141,7 @@ function compressProductsIntoDeepWave(
   stitchingInfo: StitchingInfo,
   planCtx?: PlanCtx,
 ): StitchPlanNode {
-  if (node.kind === 'Island') {
+  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
     return node.continue
       ? {
           ...node,
@@ -9544,7 +9736,7 @@ function attachContextArgumentsToPlan(
         : undefined,
     };
   }
-  if (node.kind === 'Island') {
+  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
     return node.continue
       ? {
           ...node,
@@ -10193,7 +10385,7 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
           next = { ...node, dependsOn: filtered };
         }
       }
-      if (next.kind === 'Island' && next.continue) {
+      if ((next.kind === 'Island' || next.kind === 'Fetch') && next.continue) {
         return { ...next, continue: rewrite(next.continue) };
       }
       return next;
@@ -10291,7 +10483,7 @@ function groupParallelBatchFetches(
   stitchingInfo: StitchingInfo,
   planCtx?: PlanCtx,
 ): StitchPlanNode {
-  if (node.kind === 'Island') {
+  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
     return node.continue
       ? {
           ...node,
@@ -10616,7 +10808,7 @@ function foldEntityHopsByKey(
     if (rep) {
       return rep;
     }
-    if (node.kind === 'Island') {
+    if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
       const cont = node.continue ? rewrite(node.continue) : undefined;
       return cont === node.continue ? node : { ...node, continue: cont ?? undefined };
     }
@@ -10914,7 +11106,7 @@ function annotateEntityReuse(root: StitchPlanNode): StitchPlanNode {
     if (node.kind === 'BatchFetch') {
       return node;
     }
-    if (node.kind === 'Island') {
+    if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
       return {
         ...node,
         continue: node.continue ? rewrite(node.continue) : undefined,
@@ -11036,6 +11228,7 @@ function assignDepsOnly(
         id: meta.id,
         dependsOn: [...new Set([...meta.dependsOn, ...islandBarrier])],
         completesIds: [meta.id],
+        continue: node.continue ? assign(node.continue, [...islandBarrier, meta.id]) : undefined,
       };
       annotatedFetches.push(annotated as AnnotatedFetch);
       return annotated;
@@ -11122,7 +11315,7 @@ function collectAnnotatedIds(node: StitchPlanNode, out: string[]): void {
     } else if (node.id) {
       out.push(node.id);
     }
-    if (node.kind === 'Island' && node.continue) {
+    if ((node.kind === 'Island' || node.kind === 'Fetch') && node.continue) {
       collectAnnotatedIds(node.continue, out);
     }
     return;
