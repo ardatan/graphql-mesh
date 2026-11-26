@@ -426,10 +426,10 @@ export interface BackboneExecutionContext {
   rootType: GraphQLObjectType;
   /**
    * Schema-wide typename membership from
-   * {@link StitchingInfo.possibleTypenamesByType} (sets for O(1) has).
+   * {@link StitchingInfo.possibleTypenameSetsByType}.
    */
   typeConditionMembers: ReadonlyMap<string, ReadonlySet<string>>;
-  /** Schema-wide abstract names from {@link StitchingInfo.abstractTypeNames}. */
+  /** Schema-wide abstract names from {@link StitchingInfo.abstractTypeNameSet}. */
   abstractTypeNames: ReadonlySet<string>;
   variableValues: Record<string, any>;
   /**

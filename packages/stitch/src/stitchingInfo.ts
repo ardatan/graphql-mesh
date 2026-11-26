@@ -678,9 +678,15 @@ export function stampSchemaPossibleTypes(
       possibleTypenamesByType[type.name] = names;
     }
   }
+  const possibleTypenameSetsByType = new Map<string, ReadonlySet<string>>();
+  for (const name of Object.keys(possibleTypenamesByType)) {
+    possibleTypenameSetsByType.set(name, new Set(possibleTypenamesByType[name]));
+  }
   stitchingInfo.possibleTypenamesByType = possibleTypenamesByType;
+  stitchingInfo.possibleTypenameSetsByType = possibleTypenameSetsByType;
   stitchingInfo.compositeTypeKindByName = compositeTypeKindByName;
   stitchingInfo.abstractTypeNames = abstractTypeNames;
+  stitchingInfo.abstractTypeNameSet = new Set(abstractTypeNames);
 }
 
 export function selectionSetContainsTopLevelField(

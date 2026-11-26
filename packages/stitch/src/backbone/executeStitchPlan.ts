@@ -3,7 +3,6 @@ import {
   getArgumentValues,
   getNamedType,
   GraphQLError,
-  isAbstractType,
   isInterfaceType,
   isLeafType,
   isListType,
@@ -124,63 +123,8 @@ function shouldForwardRawHopVariable(ctx: BackboneExecutionContext, name: string
  */
 export const LOCAL_ROOT_LEAF_KEYS = Symbol.for('graphql-tools.stitch.localRootLeafKeys');
 
-/** Per-schema Sets view of {@link StitchingInfo.possibleTypenamesByType}. */
-const typeMatchMapsBySchema = new WeakMap<
-  GraphQLSchema,
-  {
-    typeConditionMembers: ReadonlyMap<string, ReadonlySet<string>>;
-    abstractTypeNames: ReadonlySet<string>;
-  }
->();
-
-/**
- * Schema-wide abstract/object membership → Sets for execute fragment matching.
- * Prefers {@link StitchingInfo.possibleTypenamesByType}; falls back once from
- * the schema type map when stitchingInfo was never stamped (tests). Cached on
- * the schema so hop/execute reuse the same maps.
- */
-function typeMatchMapsFromSchema(schema: GraphQLSchema): {
-  typeConditionMembers: ReadonlyMap<string, ReadonlySet<string>>;
-  abstractTypeNames: ReadonlySet<string>;
-} {
-  const cached = typeMatchMapsBySchema.get(schema);
-  if (cached) {
-    return cached;
-  }
-  const typeConditionMembers = new Map<string, ReadonlySet<string>>();
-  const abstractTypeNames = new Set<string>();
-  const stitchingInfo = schema.extensions?.stitchingInfo as StitchingInfo | undefined;
-  const stamped = stitchingInfo?.possibleTypenamesByType;
-  if (stamped) {
-    for (const name of Object.keys(stamped)) {
-      typeConditionMembers.set(name, new Set(stamped[name]));
-    }
-    for (const name of stitchingInfo?.abstractTypeNames ?? []) {
-      abstractTypeNames.add(name);
-    }
-  } else {
-    for (const type of Object.values(schema.getTypeMap())) {
-      if (type.name.startsWith('__')) {
-        continue;
-      }
-      if (isObjectType(type)) {
-        typeConditionMembers.set(type.name, new Set([type.name]));
-        continue;
-      }
-      if (isAbstractType(type)) {
-        abstractTypeNames.add(type.name);
-        const members = new Set<string>([type.name]);
-        for (const concrete of schema.getPossibleTypes(type)) {
-          members.add(concrete.name);
-        }
-        typeConditionMembers.set(type.name, members);
-      }
-    }
-  }
-  const maps = { typeConditionMembers, abstractTypeNames };
-  typeMatchMapsBySchema.set(schema, maps);
-  return maps;
-}
+const EMPTY_TYPE_CONDITION_MEMBERS: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+const EMPTY_ABSTRACT_TYPE_NAMES: ReadonlySet<string> = new Set();
 
 /**
  * Fragment type-condition match from schema-wide membership (no per-hop schema).
@@ -6343,15 +6287,17 @@ export function executeStitchPlan(
   const rootType =
     (schema.getType(plan.rootTypeName) as GraphQLObjectType | undefined) ??
     getDefinedRootType(schema, plan.operation.operation);
-  const typeMatch = typeMatchMapsFromSchema(schema);
+  // Sets stamped once on StitchingInfo — no Record→Set adapter per execute.
+  const stitchingInfo = schema.extensions?.stitchingInfo as StitchingInfo | undefined;
   const ctx: BackboneExecutionContext = {
     schema,
     document: request.document,
     operation: plan.operation,
     fragments: plan.fragments,
     rootType,
-    typeConditionMembers: typeMatch.typeConditionMembers,
-    abstractTypeNames: typeMatch.abstractTypeNames,
+    typeConditionMembers:
+      stitchingInfo?.possibleTypenameSetsByType ?? EMPTY_TYPE_CONDITION_MEMBERS,
+    abstractTypeNames: stitchingInfo?.abstractTypeNameSet ?? EMPTY_ABSTRACT_TYPE_NAMES,
     variableValues,
     wireVariableValues,
     suppliedVariableNames,

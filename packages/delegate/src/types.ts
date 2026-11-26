@@ -309,8 +309,15 @@ export interface StitchingInfo<TContext = Record<string, any>> {
    * ready; plan/execute reuse without `getPossibleTypes`.
    */
   possibleTypenamesByType?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Same membership as {@link possibleTypenamesByType} as Sets (O(1) `has`).
+   * Stamped once beside the arrays — execute reads this directly (no adapter).
+   */
+  possibleTypenameSetsByType?: ReadonlyMap<string, ReadonlySet<string>>;
   /** Schema-wide interface/union names (not concrete runtimes). */
   abstractTypeNames?: readonly string[];
+  /** Set view of {@link abstractTypeNames} — stamped once for execute. */
+  abstractTypeNameSet?: ReadonlySet<string>;
   /**
    * Schema-wide composite kind (`OBJECT` / `INTERFACE` / `UNION`) by type name.
    * Stamped once with {@link possibleTypenamesByType}; plan copies onto hops.
