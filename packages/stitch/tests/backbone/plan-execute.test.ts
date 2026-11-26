@@ -1351,6 +1351,106 @@ describe('stitching backbone', () => {
     });
   });
 
+  // Prefix transform (`includeRootOperations`): configs name sourceFieldName with
+  // the public prefixed form (`Githubsearch`) while the transport still exposes
+  // `search`. Strip sourceName so first-class resolveTo hits the remote field
+  // (postgres-geodb / similar) instead of Incomplete stitch plan.
+  it('plans sourceName-prefixed @resolveTo sourceFieldName as Fetch', async () => {
+    const github = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          search(query: String!): [User!]!
+        }
+        type User {
+          login: String!
+        }
+      `,
+      resolvers: {
+        Query: {
+          search: (_: unknown, args: { query: string }) => [{ login: `u:${args.query}` }],
+        },
+      },
+    });
+    const geo = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          city: City!
+        }
+        type City {
+          name: String!
+        }
+      `,
+      resolvers: {
+        Query: { city: () => ({ name: 'Istanbul' }) },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'Geo', schema: geo, executor: createDefaultExecutor(geo) },
+        { name: 'Github', schema: github, executor: createDefaultExecutor(github) },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type City {
+          developers: [User!]
+        }
+      `,
+      // Resolver registers City.developers in stitchingInfo.localFields; delete
+      // after stitch so planning uses @resolveTo (same pattern as encapsulate tests).
+      resolvers: {
+        City: {
+          developers: () => {
+            throw new Error('resolveTo Fetch should run without this resolver');
+          },
+        },
+      },
+    });
+    const developers = (schema.getType('City') as any).getFields().developers;
+    developers.extensions = {
+      ...developers.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Github',
+            sourceTypeName: 'Query',
+            // Prefixed public name (as in .meshrc); remote field is `search`.
+            sourceFieldName: 'Githubsearch',
+            sourceArgs: { query: '{root.name}' },
+          },
+        ],
+      },
+    };
+    delete developers.resolve;
+
+    const document = parse(/* GraphQL */ `
+      {
+        city {
+          name
+          developers {
+            login
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    const fetches: any[] = [];
+    const walk = (n: any) => {
+      if (!n) return;
+      if (n.kind === 'Fetch') fetches.push(n);
+      if (n.continue) walk(n.continue);
+      if (n.nodes) for (const c of n.nodes) walk(c);
+    };
+    walk(plan.root);
+    expect(fetches.some(f => f.resolveToWrite && f.rootField?.name?.value === 'search')).toBe(true);
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      city: { name: 'Istanbul', developers: [{ login: 'u:Istanbul' }] },
+    });
+  });
+
   // Colliding remote suffixes: prefer gateway field name over first underscore split.
   it('maps encapsulate group-prefixed resolveTo using gateway field name when suffixes collide', async () => {
     const seen: string[] = [];

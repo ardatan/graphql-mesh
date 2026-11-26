@@ -4147,6 +4147,16 @@ function remoteFieldNameForResolveTo(
   if (fields[sourceFieldName] != null) {
     return sourceFieldName;
   }
+  // Prefix transform (`includeRootOperations`): mesh configs often name
+  // `sourceFieldName` with the public prefixed form (`Githubsearch`) while the
+  // transport subgraph still exposes the original (`search`). Strip `sourceName`
+  // when that yields a real remote field (postgres-geodb / similar).
+  if (sourceName.length > 0 && sourceFieldName.startsWith(sourceName)) {
+    const stripped = sourceFieldName.slice(sourceName.length);
+    if (stripped.length > 0 && fields[stripped] != null) {
+      return stripped;
+    }
+  }
   // Encapsulate stamps `_encapsulated_<group>_<originalField>` while the gateway
   // field keeps the original name. Prefer that over guessing underscore splits
   // when both `heartbeat` and `group_heartbeat` exist on the remote.
@@ -10810,14 +10820,17 @@ function buildCompletePlan(
       schedule = buildPlanSchedule(hops);
     }
   }
+  // Same miss can be pushed from multiple planLocalFieldIsland entries; keep
+  // plan.incompleteReasons unique so clients / executor messages stay readable.
+  const uniqueIncompleteReasons = [...new Set(incompleteReasons)];
   return {
     operation,
     fragments,
     root,
     schedule,
     variableDefaults: collectVariableDefaults(operation, schema),
-    incomplete: incompleteReasons.length > 0,
-    incompleteReasons,
+    incomplete: uniqueIncompleteReasons.length > 0,
+    incompleteReasons: uniqueIncompleteReasons,
   };
 }
 
