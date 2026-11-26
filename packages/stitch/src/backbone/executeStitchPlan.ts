@@ -3386,7 +3386,12 @@ function executeFetchNode(
             clientFieldNode,
             node.subschema,
           ) &&
-          planHasActiveConcreteResolveToWrite(ctx.planRoot, p.__typename, responseKey)
+          planHasActiveConcreteResolveToWrite(
+            ctx,
+            p.__typename,
+            responseKey,
+            path,
+          )
         ) {
           continue;
         }
@@ -4967,16 +4972,35 @@ function parentMatchesIslandType(
   return isObjectType(runtime) && isTypeSubTypeOf(schema, runtime, parentType);
 }
 
+/** Plan flattenPaths share the same parent location as `abstractPath`. */
+function resolveToWriteFlattenPathsOverlap(
+  concretePaths: PathSegment[][] | undefined,
+  abstractPath: PathSegment[],
+): boolean {
+  if (!concretePaths?.length) {
+    return abstractPath.length === 0;
+  }
+  for (const cp of concretePaths) {
+    if (cp.length === abstractPath.length && cp.every((seg, i) => seg === abstractPath[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * True when the plan includes a resolveToWrite hop for `responseKey` whose
- * parentTypeName is exactly `concreteTypeName` (active concrete replacement).
- * Different aliases / missing concrete selections do not count.
+ * True when the plan includes an *active* resolveToWrite hop for `responseKey`
+ * whose parentTypeName is exactly `concreteTypeName`: runIf must pass and
+ * flattenPaths must match the abstract hop's parent path. Skipped `@include` /
+ * different-path concretes do not suppress the interface Fetch.
  */
 function planHasActiveConcreteResolveToWrite(
-  planRoot: StitchPlanNode | undefined,
+  ctx: BackboneExecutionContext,
   concreteTypeName: string | undefined,
   responseKey: string,
+  abstractFlattenPath: PathSegment[],
 ): boolean {
+  const planRoot = ctx.planRoot;
   if (!planRoot || !concreteTypeName) {
     return false;
   }
@@ -4986,7 +5010,9 @@ function planHasActiveConcreteResolveToWrite(
     if (
       n.kind === 'Fetch' &&
       n.resolveToWrite?.responseKey === responseKey &&
-      n.parentTypeName === concreteTypeName
+      n.parentTypeName === concreteTypeName &&
+      evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
+      resolveToWriteFlattenPathsOverlap(n.flattenPaths, abstractFlattenPath)
     ) {
       return true;
     }

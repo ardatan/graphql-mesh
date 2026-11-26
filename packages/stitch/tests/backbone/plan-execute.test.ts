@@ -2460,6 +2460,226 @@ describe('stitching backbone', () => {
     expect(nodeAuthorIds).toEqual(['2']);
   });
 
+  it('does not suppress Node author when Book hop is skipped by @include', async () => {
+    // Concrete Book hop is in the plan but runIf is false — interface Fetch
+    // must still write Book via nodeAuthor.
+    const bookAuthorIds: string[] = [];
+    const nodeAuthorIds: string[] = [];
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          bookAuthor(id: ID!): Author
+          nodeAuthor(id: ID!): Author
+        }
+      `,
+      resolvers: {
+        Query: {
+          bookAuthor: (_: unknown, { id }: { id: string }) => {
+            bookAuthorIds.push(id);
+            return { id, name: `bookAuthor-${id}` };
+          },
+          nodeAuthor: (_: unknown, { id }: { id: string }) => {
+            nodeAuthorIds.push(id);
+            return { id, name: `nodeAuthor-${id}` };
+          },
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+      ],
+      typeDefs: /* GraphQL */ `
+        interface Node {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Book implements Node {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          items: [Node]
+        }
+      `,
+      resolvers: {
+        Query: {
+          items: () => [{ __typename: 'Book', id: 'b', authorId: '1' }],
+        },
+        Node: { __resolveType: (o: { __typename: string }) => o.__typename },
+        Book: { author: () => null },
+      },
+    });
+    for (const [typeName, sourceFieldName] of [
+      ['Book', 'bookAuthor'],
+      ['Node', 'nodeAuthor'],
+    ] as const) {
+      const type = schema.getType(typeName) as any;
+      const field = type.getFields().author;
+      field.extensions = {
+        ...field.extensions,
+        directives: {
+          resolveTo: [
+            {
+              sourceName: 'authors',
+              sourceTypeName: 'Query',
+              sourceFieldName,
+              sourceArgs: { id: '{root.authorId}' },
+            },
+          ],
+        },
+      };
+    }
+    const document = parse(/* GraphQL */ `
+      query ($withBook: Boolean!) {
+        items {
+          ... on Book @include(if: $withBook) {
+            id
+            author {
+              name
+            }
+          }
+          ... on Node {
+            id
+            author {
+              name
+            }
+          }
+        }
+      }
+    `);
+    const result = await exec(getBackboneExecutorBySchema(schema), {
+      document,
+      variables: { withBook: false },
+      context: {},
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      items: [{ id: 'b', author: { name: 'nodeAuthor-1' } }],
+    });
+    expect(bookAuthorIds).toEqual([]);
+    expect(nodeAuthorIds).toEqual(['1']);
+  });
+
+  it('does not suppress Node author when Book hop targets a different flatten path', async () => {
+    // Book.author under featuredBook must not suppress Node.author under items.
+    const bookAuthorIds: string[] = [];
+    const nodeAuthorIds: string[] = [];
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          bookAuthor(id: ID!): Author
+          nodeAuthor(id: ID!): Author
+        }
+      `,
+      resolvers: {
+        Query: {
+          bookAuthor: (_: unknown, { id }: { id: string }) => {
+            bookAuthorIds.push(id);
+            return { id, name: `bookAuthor-${id}` };
+          },
+          nodeAuthor: (_: unknown, { id }: { id: string }) => {
+            nodeAuthorIds.push(id);
+            return { id, name: `nodeAuthor-${id}` };
+          },
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+      ],
+      typeDefs: /* GraphQL */ `
+        interface Node {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Book implements Node {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          items: [Node]
+          featuredBook: Book
+        }
+      `,
+      resolvers: {
+        Query: {
+          items: () => [{ __typename: 'Book', id: 'b', authorId: '1' }],
+          featuredBook: () => ({ __typename: 'Book', id: 'f', authorId: '9' }),
+        },
+        Node: { __resolveType: (o: { __typename: string }) => o.__typename },
+        Book: { author: () => null },
+      },
+    });
+    for (const [typeName, sourceFieldName] of [
+      ['Book', 'bookAuthor'],
+      ['Node', 'nodeAuthor'],
+    ] as const) {
+      const type = schema.getType(typeName) as any;
+      const field = type.getFields().author;
+      field.extensions = {
+        ...field.extensions,
+        directives: {
+          resolveTo: [
+            {
+              sourceName: 'authors',
+              sourceTypeName: 'Query',
+              sourceFieldName,
+              sourceArgs: { id: '{root.authorId}' },
+            },
+          ],
+        },
+      };
+    }
+    const document = parse(/* GraphQL */ `
+      {
+        featuredBook {
+          id
+          author {
+            name
+          }
+        }
+        items {
+          ... on Node {
+            id
+            author {
+              name
+            }
+          }
+        }
+      }
+    `);
+    const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      featuredBook: { id: 'f', author: { name: 'bookAuthor-9' } },
+      items: [{ id: 'b', author: { name: 'nodeAuthor-1' } }],
+    });
+    expect(bookAuthorIds).toEqual(['9']);
+    expect(nodeAuthorIds).toEqual(['1']);
+  });
+
   it('replaces seeded parent property on first Island write (no mergeRootValues)', async () => {
     // Query.item seeds tags: ["seed"]; Island returns []. Old write replaced;
     // merging as a prior resolver result would keep the longer seeded list.
