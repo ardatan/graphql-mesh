@@ -696,19 +696,21 @@ function mergeFieldNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
   if (!existing.selectionSet) {
     return incoming;
   }
-  const seen = new Set<string>();
   const merged: SelectionNode[] = [];
   const push = (sel: SelectionNode) => {
     if (sel.kind === Kind.FIELD) {
-      const key = sel.alias?.value ?? sel.name.value;
+      // Keep independently gated siblings (`@include` / `@skip`) separate —
+      // response-key-only merge would drop the weaker field's directives.
+      const key = `${sel.alias?.value ?? sel.name.value}:${directivesIdentity(sel.directives)}`;
       const idx = merged.findIndex(
-        m => m.kind === Kind.FIELD && (m.alias?.value ?? m.name.value) === key,
+        m =>
+          m.kind === Kind.FIELD &&
+          `${m.alias?.value ?? m.name.value}:${directivesIdentity(m.directives)}` === key,
       );
       if (idx >= 0) {
         merged[idx] = mergeFieldNodes(merged[idx] as FieldNode, sel);
         return;
       }
-      seen.add(key);
     }
     merged.push(sel);
   };
@@ -3435,13 +3437,15 @@ function isUnconditionallyOmittedByDirectives(
 }
 
 /**
- * Overlapping fragments emit separate local hops for the same response key
- * (`author { id }` + `author { name }`). Merge compatible Islands /
- * resolveToWrite Fetches so execute does not overwrite and drop subfields.
+ * Contract key for overlapping local hops (no parent type). Compatible
+ * Island / resolveToWrite Fetches that can share a runtime parent are merged
+ * so execute does not overwrite and drop subfields (`Node.author` +
+ * `Book.author`). Incompatible parent types under the same contract stay
+ * separate (see `parentTypeNamesCanShareRuntimeParent`).
  */
-function localFieldHopMergeKey(node: StitchPlanNode): string | null {
+function localFieldHopContractKey(node: StitchPlanNode): string | null {
   if (node.kind === 'Island') {
-    return `Island:${node.parentTypeName}.${node.fieldNode.alias?.value ?? node.fieldNode.name.value}:${islandFlattenPaths(
+    return `Island:${node.fieldNode.alias?.value ?? node.fieldNode.name.value}:${islandFlattenPaths(
       node,
     )
       .map(p => p.join('\0'))
@@ -3449,7 +3453,7 @@ function localFieldHopMergeKey(node: StitchPlanNode): string | null {
   }
   if (node.kind === 'Fetch' && node.resolveToWrite) {
     const rtw = node.resolveToWrite;
-    return `FetchRtw:${node.parentTypeName ?? ''}.${rtw.responseKey}:${(node.flattenPaths ?? [])
+    return `FetchRtw:${rtw.responseKey}:${(node.flattenPaths ?? [])
       .map(p => p.join('\0'))
       .join(
         '/',
@@ -3458,6 +3462,66 @@ function localFieldHopMergeKey(node: StitchPlanNode): string | null {
     )}:${JSON.stringify(rtw.argsFromFieldArgs ?? null)}`;
   }
   return null;
+}
+
+function localFieldHopParentTypeName(node: StitchPlanNode): string | undefined {
+  if (node.kind === 'Island' || node.kind === 'Fetch') {
+    return node.parentTypeName;
+  }
+  return undefined;
+}
+
+/** True when `a` and `b` can describe the same concrete runtime parent object. */
+function parentTypeNamesCanShareRuntimeParent(
+  schema: GraphQLSchema,
+  a: string | undefined,
+  b: string | undefined,
+): boolean {
+  if (!a || !b || a === b) {
+    return true;
+  }
+  const ta = schema.getType(a);
+  const tb = schema.getType(b);
+  if (!ta || !tb) {
+    return false;
+  }
+  if (isObjectType(ta) && isAbstractType(tb)) {
+    return schema.isSubType(tb, ta);
+  }
+  if (isAbstractType(ta) && isObjectType(tb)) {
+    return schema.isSubType(ta, tb);
+  }
+  if (isAbstractType(ta) && isAbstractType(tb)) {
+    const possiblesB = new Set(schema.getPossibleTypes(tb));
+    return schema.getPossibleTypes(ta).some(pt => possiblesB.has(pt));
+  }
+  return false;
+}
+
+/**
+ * Prefer the more general parent type when merging overlapping hops so
+ * concrete parents still match (e.g. keep `Node` over `Book`).
+ */
+function preferParentTypeName(
+  schema: GraphQLSchema,
+  a: string | undefined,
+  b: string | undefined,
+): string | undefined {
+  if (!a) {
+    return b;
+  }
+  if (!b || a === b) {
+    return a;
+  }
+  const ta = schema.getType(a);
+  const tb = schema.getType(b);
+  if (ta && tb && isAbstractType(ta) && isObjectType(tb) && schema.isSubType(ta, tb)) {
+    return a;
+  }
+  if (ta && tb && isAbstractType(tb) && isObjectType(ta) && schema.isSubType(tb, ta)) {
+    return b;
+  }
+  return a;
 }
 
 function clientFieldWithOccurrenceRunIfGates(
@@ -3478,7 +3542,11 @@ function clientFieldWithOccurrenceRunIfGates(
   };
 }
 
-function mergeLocalFieldHops(existing: StitchPlanNode, incoming: StitchPlanNode): StitchPlanNode {
+function mergeLocalFieldHops(
+  schema: GraphQLSchema,
+  existing: StitchPlanNode,
+  incoming: StitchPlanNode,
+): StitchPlanNode {
   if (existing.kind === 'Island' && incoming.kind === 'Island') {
     const mergedContinue =
       existing.continue && incoming.continue
@@ -3489,6 +3557,9 @@ function mergeLocalFieldHops(existing: StitchPlanNode, incoming: StitchPlanNode)
         : (existing.continue ?? incoming.continue);
     return {
       ...existing,
+      parentTypeName:
+        preferParentTypeName(schema, existing.parentTypeName, incoming.parentTypeName) ??
+        existing.parentTypeName,
       fieldNode: mergeFieldNodes(
         fieldNodeWithOccurrenceRunIfGates(existing),
         fieldNodeWithOccurrenceRunIfGates(incoming),
@@ -3518,6 +3589,9 @@ function mergeLocalFieldHops(existing: StitchPlanNode, incoming: StitchPlanNode)
         : (existing.continue ?? incoming.continue);
     return {
       ...existing,
+      parentTypeName:
+        preferParentTypeName(schema, existing.parentTypeName, incoming.parentTypeName) ??
+        existing.parentTypeName,
       rootField: {
         ...existing.rootField!,
         selectionSet: sourceSelection.selections.length ? sourceSelection : undefined,
@@ -3534,25 +3608,41 @@ function mergeLocalFieldHops(existing: StitchPlanNode, incoming: StitchPlanNode)
   return existing;
 }
 
-function mergeOverlappingLocalFieldHops(nodes: StitchPlanNode[]): StitchPlanNode[] {
+function mergeOverlappingLocalFieldHops(
+  schema: GraphQLSchema,
+  nodes: StitchPlanNode[],
+): StitchPlanNode[] {
   if (nodes.length < 2) {
     return nodes;
   }
   const out: StitchPlanNode[] = [];
-  const indexByKey = new Map<string, number>();
+  const indicesByKey = new Map<string, number[]>();
   for (const node of nodes) {
-    const key = localFieldHopMergeKey(node);
+    const key = localFieldHopContractKey(node);
     if (!key) {
       out.push(node);
       continue;
     }
-    const existingIdx = indexByKey.get(key);
-    if (existingIdx == null) {
-      indexByKey.set(key, out.length);
-      out.push(node);
-      continue;
+    const idxs = indicesByKey.get(key) ?? [];
+    let merged = false;
+    for (const existingIdx of idxs) {
+      const existing = out[existingIdx]!;
+      if (
+        parentTypeNamesCanShareRuntimeParent(
+          schema,
+          localFieldHopParentTypeName(existing),
+          localFieldHopParentTypeName(node),
+        )
+      ) {
+        out[existingIdx] = mergeLocalFieldHops(schema, existing, node);
+        merged = true;
+        break;
+      }
     }
-    out[existingIdx] = mergeLocalFieldHops(out[existingIdx]!, node);
+    if (!merged) {
+      indicesByKey.set(key, [...idxs, out.length]);
+      out.push(node);
+    }
   }
   return out;
 }
@@ -3634,7 +3724,7 @@ function planLocalFieldIslandsFromSelections(
       ),
     );
   }
-  return mergeOverlappingLocalFieldHops(islands);
+  return mergeOverlappingLocalFieldHops(schema, islands);
 }
 
 /**
@@ -7182,6 +7272,12 @@ function resolveToArgsDependsOn(
     return false;
   }
   const provided = collectSelectedFieldNames(earlier.selectionSet);
+  // Scalar / leaf resolveToWrite writes the parent key without a nested
+  // selectionSet — still count responseKey as provided for argsFromParent.
+  const earlierResponseKey = earlier.resolveToWrite?.responseKey;
+  if (earlierResponseKey) {
+    provided.add(earlierResponseKey);
+  }
   for (const k of needed) {
     if (provided.has(k)) {
       return true;

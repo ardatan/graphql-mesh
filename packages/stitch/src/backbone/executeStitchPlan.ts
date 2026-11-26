@@ -1735,8 +1735,16 @@ function isPlainObject(value: object): boolean {
  * at multiple response positions (subgraph returned one shared ref), the
  * unwrapped tree keeps one shared copy so contextual hops can detect the
  * shared parent and fork. A fresh WeakMap is used per root call.
+ *
+ * When `type` is provided, leaf values (scalars / enums / JSON scalars) are
+ * left untouched so payload keys like `message` / `extensions` are not
+ * rewritten as if they were nullability aliases.
  */
-function unwrapNullabilityAliases(value: any, seen?: WeakMap<object, any>): any {
+function unwrapNullabilityAliases(
+  value: any,
+  seen?: WeakMap<object, any>,
+  type?: GraphQLOutputType | null,
+): any {
   if (value == null || typeof value !== 'object') {
     return value;
   }
@@ -1745,12 +1753,19 @@ function unwrapNullabilityAliases(value: any, seen?: WeakMap<object, any>): any 
   if (cached !== undefined) {
     return cached;
   }
+
+  let effectiveType = type ?? undefined;
+  while (effectiveType && isNonNullType(effectiveType)) {
+    effectiveType = effectiveType.ofType;
+  }
+
   if (Array.isArray(value)) {
+    const itemType = effectiveType && isListType(effectiveType) ? effectiveType.ofType : undefined;
     const out: any[] = [];
     // Register before recursing so cycles / shared tails reuse this array.
     cache.set(value, out);
     for (const item of value) {
-      out.push(unwrapNullabilityAliases(item, cache));
+      out.push(unwrapNullabilityAliases(item, cache, itemType));
     }
     return out;
   }
@@ -1758,6 +1773,15 @@ function unwrapNullabilityAliases(value: any, seen?: WeakMap<object, any>): any 
   if (!isPlainObject(value)) {
     return value;
   }
+  // Leaf (incl. custom / JSON scalars): keep wire keys as-is.
+  if (effectiveType && isLeafType(getNamedType(effectiveType))) {
+    return value;
+  }
+
+  const named = effectiveType ? getNamedType(effectiveType) : undefined;
+  const objectFields =
+    named && (isObjectType(named) || isInterfaceType(named)) ? named.getFields() : undefined;
+
   const out: Record<string, any> = {};
   cache.set(value, out);
   for (const [key, v] of Object.entries(value)) {
@@ -1766,7 +1790,8 @@ function unwrapNullabilityAliases(value: any, seen?: WeakMap<object, any>): any 
       : key.startsWith('_nonNullable_')
         ? key.slice('_nonNullable_'.length)
         : key;
-    out[unwrapped] = unwrapNullabilityAliases(v, cache);
+    const fieldType = objectFields?.[unwrapped]?.type;
+    out[unwrapped] = unwrapNullabilityAliases(v, cache, fieldType);
   }
   return out;
 }
@@ -3214,11 +3239,16 @@ function executeFetchNode(
         ? undefined
         : getDefinedRootType(ctx.schema, ctx.operation.operation)?.name);
     const declaringType = declaringTypeName ? ctx.schema.getType(declaringTypeName) : undefined;
-    const parentsWithPaths: ParentWithGatewayPath[] = [];
-    const seen = new Set<Record<string, any>>();
+    // One fetch per unique parent, but keep every gateway path so errors
+    // surface under each response location (shared parent, multi flattenPaths).
+    const parentsWithPaths: Array<{
+      parent: Record<string, any>;
+      gatewayPaths: Array<Array<string | number>>;
+    }> = [];
+    const byParent = new Map<Record<string, any>, number>();
     for (const path of node.flattenPaths) {
       for (const { entity: p, gatewayPath } of collectEntitiesAtPathWithPaths(ctx.data, path)) {
-        if (p == null || typeof p !== 'object' || seen.has(p)) {
+        if (p == null || typeof p !== 'object') {
           continue;
         }
         if (
@@ -3228,8 +3258,13 @@ function executeFetchNode(
         ) {
           continue;
         }
-        seen.add(p);
-        parentsWithPaths.push({ parent: p, gatewayPath });
+        const existingIdx = byParent.get(p);
+        if (existingIdx != null) {
+          parentsWithPaths[existingIdx]!.gatewayPaths.push(gatewayPath);
+          continue;
+        }
+        byParent.set(p, parentsWithPaths.length);
+        parentsWithPaths.push({ parent: p, gatewayPaths: [gatewayPath] });
       }
     }
     if (!parentsWithPaths.length) {
@@ -3289,69 +3324,65 @@ function executeFetchNode(
     }
     const writeResolveTo = (
       parent: Record<string, any>,
-      gatewayPath: Array<string | number>,
+      gatewayPaths: Array<Array<string | number>>,
       value: any,
     ) => {
-      const errPath = [...gatewayPath, responseKey];
-      // Returned Error (not thrown) must surface before resultPath extraction
-      // (which would otherwise walk into null / hide the failure).
-      if (value instanceof Error || isGraphQLErrorLike(value)) {
-        const gqlErr = errorFromFetchThrow(value, node.subschema, responseKey, sourceField);
-        ctx.errors.push(
-          new GraphQLError(gqlErr.message, {
-            originalError: gqlErr.originalError ?? (value instanceof Error ? value : undefined),
-            nodes: gqlErr.nodes,
-            source: gqlErr.source,
-            positions: gqlErr.positions,
-            path: errPath,
-            extensions: gqlErr.extensions,
-          }),
-        );
+      const pushFieldError = (raw: unknown) => {
+        const gqlErr = errorFromFetchThrow(raw, node.subschema, responseKey, sourceField);
+        for (const gatewayPath of gatewayPaths) {
+          ctx.errors.push(
+            new GraphQLError(gqlErr.message, {
+              originalError: gqlErr.originalError ?? (raw instanceof Error ? raw : undefined),
+              nodes: gqlErr.nodes,
+              source: gqlErr.source,
+              positions: gqlErr.positions,
+              path: [...gatewayPath, responseKey],
+              extensions: gqlErr.extensions,
+            }),
+          );
+        }
         assignResolveToField(parent, null);
         if (parent === ctx.data) {
           maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
         }
+      };
+      // Only real Error / GraphQLError — duck-typed `{message,extensions}` JSON
+      // scalars must not be treated as GraphQL errors.
+      if (value instanceof Error) {
+        pushFieldError(value);
         return;
       }
       // Extract first (list projection + index walk), then harvest embedded
       // GraphQLError leaves along the gateway path and re-annotate / coerce.
       const extracted = extractResolveToResult(value, resultPath);
-      if (extracted instanceof Error || isGraphQLErrorLike(extracted)) {
-        const gqlErr = errorFromFetchThrow(extracted, node.subschema, responseKey, sourceField);
-        ctx.errors.push(
-          new GraphQLError(gqlErr.message, {
-            originalError:
-              gqlErr.originalError ?? (extracted instanceof Error ? extracted : undefined),
-            nodes: gqlErr.nodes,
-            source: gqlErr.source,
-            positions: gqlErr.positions,
-            path: errPath,
-            extensions: gqlErr.extensions,
-          }),
-        );
-        assignResolveToField(parent, null);
-        if (parent === ctx.data) {
-          maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
-        }
+      if (extracted instanceof Error) {
+        pushFieldError(extracted);
         return;
       }
-      const harvested = harvestEmbeddedErrors(extracted, errPath, ctx.errors);
-      const unwrapped = unwrapNullabilityAliases(harvested);
+      const harvestPath = [...(gatewayPaths[0] ?? []), responseKey];
+      const harvested = harvestEmbeddedErrors(extracted, harvestPath, ctx.errors);
+      const unwrapped = unwrapNullabilityAliases(harvested, undefined, gatewayFieldType);
       const written = prepareResolveToWriteValue(unwrapped, gatewayFieldType, node.subschema);
       assignResolveToField(parent, written);
       if (parent === ctx.data && written == null) {
         maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
       }
     };
-    const jobs = parentsWithPaths.map(({ parent, gatewayPath }) => {
+    const jobs = parentsWithPaths.map(({ parent, gatewayPaths }) => {
       const args: Record<string, any> = {};
       if (argsFromParent) {
         // Root `@resolveTo` parents are `ctx.data` (empty bag); `{root.*}` must
-        // read the GraphQL rootValue while the result still writes into data.
-        const rootArgSource =
-          parent === ctx.data && gatewayPath.length === 0 ? (ctx.rootValue ?? parent) : parent;
+        // read only GraphQL rootValue — never fall back to sibling mutation
+        // results already written into `ctx.data`.
+        const isRootParent = parent === ctx.data && gatewayPaths.every(p => p.length === 0);
         for (const [argName, parentKey] of Object.entries(argsFromParent)) {
-          args[argName] = rootArgSource[parentKey];
+          if (isRootParent) {
+            if (ctx.rootValue != null && typeof ctx.rootValue === 'object') {
+              args[argName] = (ctx.rootValue as Record<string, any>)[parentKey];
+            }
+          } else {
+            args[argName] = parent[parentKey];
+          }
         }
       }
       if (argsFromFieldArgs) {
@@ -3359,7 +3390,8 @@ function executeFetchNode(
           args[argName] = fieldArgs[argsKey];
         }
       }
-      const infoPath = responsePathFromSegments([...gatewayPath, responseKey]);
+      const primaryPath = gatewayPaths[0] ?? [];
+      const infoPath = responsePathFromSegments([...primaryPath, responseKey]);
       const info = {
         ...(ctx.infoStub as any),
         schema: ctx.schema,
@@ -3384,20 +3416,21 @@ function executeFetchNode(
             info: info as any,
             skipTypeMerging: true,
           }),
-        value => writeResolveTo(parent, gatewayPath, value),
+        value => writeResolveTo(parent, gatewayPaths, value),
         err => {
-          const errPath = [...gatewayPath, responseKey];
           const gqlErr = errorFromFetchThrow(err, node.subschema, responseKey, sourceField);
-          ctx.errors.push(
-            new GraphQLError(gqlErr.message, {
-              originalError: gqlErr.originalError ?? (err instanceof Error ? err : undefined),
-              nodes: gqlErr.nodes,
-              source: gqlErr.source,
-              positions: gqlErr.positions,
-              path: errPath,
-              extensions: gqlErr.extensions,
-            }),
-          );
+          for (const gatewayPath of gatewayPaths) {
+            ctx.errors.push(
+              new GraphQLError(gqlErr.message, {
+                originalError: gqlErr.originalError ?? (err instanceof Error ? err : undefined),
+                nodes: gqlErr.nodes,
+                source: gqlErr.source,
+                positions: gqlErr.positions,
+                path: [...gatewayPath, responseKey],
+                extensions: gqlErr.extensions,
+              }),
+            );
+          }
           assignResolveToField(parent, null);
           if (parent === ctx.data) {
             maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);

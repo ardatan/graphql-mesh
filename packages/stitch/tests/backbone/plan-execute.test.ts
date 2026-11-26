@@ -1304,6 +1304,30 @@ describe('stitching backbone', () => {
     );
   });
 
+  /** Collect every Island/Fetch hop for `complexDataItem` (DFS). */
+  function collectComplexDataItemHops(n: any, out: any[] = []): any[] {
+    if (!n) return out;
+    if (
+      (n.kind === 'Island' || n.kind === 'Fetch') &&
+      (n.fieldNode?.name?.value === 'complexDataItem' ||
+        n.resolveToWrite?.responseKey === 'complexDataItem')
+    ) {
+      out.push(n);
+    }
+    if (n.continue) collectComplexDataItemHops(n.continue, out);
+    if (n.nodes) {
+      for (const c of n.nodes) collectComplexDataItemHops(c, out);
+    }
+    return out;
+  }
+
+  /** Island fallbacks must not also emit a resolveToWrite Fetch for the field. */
+  function expectIslandFallbackOnly(planRoot: any) {
+    const hops = collectComplexDataItemHops(planRoot);
+    expect(hops.some(h => h.kind === 'Island')).toBe(true);
+    expect(hops.some(h => h.kind === 'Fetch' && h.resolveToWrite)).toBe(false);
+  }
+
   it('keeps @resolveTo with dotted {root.a.b} sourceArgs on Island', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
@@ -1376,28 +1400,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    const findComplex = (n: any): any => {
-      if (!n) return null;
-      if (
-        (n.kind === 'Island' || n.kind === 'Fetch') &&
-        n.fieldNode?.name?.value === 'complexDataItem'
-      ) {
-        return n;
-      }
-      if (n.continue) {
-        const c = findComplex(n.continue);
-        if (c) return c;
-      }
-      if (n.nodes) {
-        for (const c of n.nodes) {
-          const f = findComplex(c);
-          if (f) return f;
-        }
-      }
-      return null;
-    };
-    const node = findComplex(plan.root);
-    expect(node?.kind).toBe('Island');
+    expectIslandFallbackOnly(plan.root);
   });
 
   it('keeps @resolveTo with {context.*} / literal sourceArgs on Island', async () => {
@@ -1473,30 +1476,7 @@ describe('stitching backbone', () => {
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual([]);
-    const findComplex = (n: any): any => {
-      if (!n) return null;
-      if (
-        (n.kind === 'Island' || n.kind === 'Fetch') &&
-        n.fieldNode?.name?.value === 'complexDataItem'
-      ) {
-        return n;
-      }
-      if (n.continue) {
-        const c = findComplex(n.continue);
-        if (c) return c;
-      }
-      if (n.nodes) {
-        for (const c of n.nodes) {
-          const f = findComplex(c);
-          if (f) return f;
-        }
-      }
-      return null;
-    };
-    const node = findComplex(plan.root);
-    expect(node).toBeTruthy();
-    expect(node.kind).toBe('Island');
-    expect(node.resolveToWrite).toBeUndefined();
+    expectIslandFallbackOnly(plan.root);
   });
 
   it('keeps @resolveTo with dotted destination sourceArgs keys on Island', async () => {
@@ -1568,28 +1548,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    const findComplex = (n: any): any => {
-      if (!n) return null;
-      if (
-        (n.kind === 'Island' || n.kind === 'Fetch') &&
-        (n.fieldNode?.name?.value === 'complexDataItem' ||
-          n.resolveToWrite?.responseKey === 'complexDataItem')
-      ) {
-        return n;
-      }
-      if (n.continue) {
-        const c = findComplex(n.continue);
-        if (c) return c;
-      }
-      if (n.nodes) {
-        for (const c of n.nodes) {
-          const f = findComplex(c);
-          if (f) return f;
-        }
-      }
-      return null;
-    };
-    expect(findComplex(plan.root)?.kind).toBe('Island');
+    expectIslandFallbackOnly(plan.root);
   });
 
   it('keeps @resolveTo with sourceSelectionSet / resultType on Island', async () => {
@@ -1663,28 +1622,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    const findComplex = (n: any): any => {
-      if (!n) return null;
-      if (
-        (n.kind === 'Island' || n.kind === 'Fetch') &&
-        (n.fieldNode?.name?.value === 'complexDataItem' ||
-          n.resolveToWrite?.responseKey === 'complexDataItem')
-      ) {
-        return n;
-      }
-      if (n.continue) {
-        const c = findComplex(n.continue);
-        if (c) return c;
-      }
-      if (n.nodes) {
-        for (const c of n.nodes) {
-          const f = findComplex(c);
-          if (f) return f;
-        }
-      }
-      return null;
-    };
-    expect(findComplex(plan.root)?.kind).toBe('Island');
+    expectIslandFallbackOnly(plan.root);
   });
 
   it('plans @resolveTo mutation against custom-named mutation root', async () => {
