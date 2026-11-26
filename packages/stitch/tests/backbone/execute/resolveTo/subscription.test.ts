@@ -302,4 +302,141 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
 
     await iter.return?.();
   });
+
+  it('keeps event Product leaves and hydrates nested Review entity fields', async () => {
+    await using pubsub = new MemPubSub();
+    const productsById: Record<string, { id: string; name: string; price: number }> = {
+      '10': { id: '10', name: 'StoredDesk', price: 1 },
+    };
+    const products = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          name: String!
+          price: Float!
+          review: Review
+        }
+        type Review {
+          id: ID!
+        }
+        type Query {
+          productById(id: ID!): Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          productById: (_: unknown, { id }: { id: string }) => {
+            const p = productsById[id];
+            return p ? { ...p, name: `Resolved ${p.name}` } : null;
+          },
+        },
+        Product: {
+          review: (product: { id: string }) => ({ id: product.id }),
+        },
+      },
+    });
+    const reviews = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Review {
+          id: ID!
+          content: String
+        }
+        type Product {
+          id: ID!
+        }
+        type Query {
+          reviewById(id: ID!): Review
+        }
+      `,
+      resolvers: {
+        Query: {
+          reviewById: (_: unknown, { id }: { id: string }) => ({
+            id,
+            content: `Resolved review for the product with the id of ${id}`,
+          }),
+        },
+      },
+    });
+
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: products,
+          name: 'products',
+          merge: {
+            Product: {
+              selectionSet: '{ id }',
+              fieldName: 'productById',
+              args: ({ id }: { id: string }) => ({ id }),
+            },
+          },
+        },
+        {
+          schema: reviews,
+          name: 'reviews',
+          merge: {
+            Review: {
+              selectionSet: '{ id }',
+              fieldName: 'reviewById',
+              args: ({ id }: { id: string }) => ({ id }),
+            },
+          },
+        },
+      ],
+      typeDefs: [
+        RESOLVE_TO_TYPEDEFS,
+        /* GraphQL */ `
+          extend schema {
+            subscription: Subscription
+          }
+          type Subscription {
+            newProduct: Product! @resolveTo(pubsubTopic: "new_product")
+          }
+        `,
+      ],
+    });
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const document = parse(/* GraphQL */ `
+      subscription {
+        newProduct {
+          id
+          name
+          price
+          review {
+            id
+            content
+          }
+        }
+      }
+    `);
+
+    const result = await executor({ document, context: { pubsub } });
+    assertAsyncIterable<ExecutionResult>(result);
+    const iter = result[Symbol.asyncIterator]();
+
+    setTimeout(() => {
+      // Event carries Product leaves (like edfs publish); review comes from merge.
+      pubsub.publish('new_product', { id: '10', name: 'Desk', price: 199.99 });
+    }, 0);
+
+    await expect(iter.next()).resolves.toMatchObject({
+      done: false,
+      value: {
+        data: {
+          newProduct: {
+            id: '10',
+            name: 'Desk',
+            price: 199.99,
+            review: {
+              id: '10',
+              content: 'Resolved review for the product with the id of 10',
+            },
+          },
+        },
+      },
+    });
+
+    await iter.return?.();
+  });
 });

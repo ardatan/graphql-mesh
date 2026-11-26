@@ -3,14 +3,22 @@ import {
   getNamedType,
   GraphQLError,
   isAbstractType,
+  isInterfaceType,
   isObjectType,
+  Kind,
   OperationTypeNode,
   type ExecutionResult,
+  type FieldNode,
+  type GraphQLFieldMap,
+  type GraphQLInterfaceType,
+  type GraphQLObjectType,
   type GraphQLOutputType,
   type GraphQLResolveInfo,
   type GraphQLSchema,
+  type SelectionNode,
 } from 'graphql';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
+import type { StitchingInfo } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import {
   fakePromise,
@@ -150,6 +158,196 @@ function buildSubscribeInfoStub(
 }
 
 /**
+ * Classic pubsub walks nested fields through defaultMergedResolver after the
+ * root payload resolve. Backbone Subscription finalizes the data bag without
+ * that walk — so Product-level resolveLocalFieldResult alone leaves nested
+ * stubs (e.g. review: { id }) without Review.content. Recurse like the
+ * gateway default: missing-field merge per nested merged return type.
+ */
+function hydrateSubscriptionFieldValue(
+  value: unknown,
+  context: Record<string, any>,
+  info: GraphQLResolveInfo,
+  stitchingInfo: StitchingInfo,
+): MaybePromise<unknown> {
+  const returnTypeName = getNamedType(info.returnType).name;
+  const provided = stitchingInfo.localFields?.get(returnTypeName);
+  return handleMaybePromise(
+    () =>
+      stitchingInfo.mergedTypes[returnTypeName] != null
+        ? resolveLocalFieldResult(value, context, info, stitchingInfo, provided)
+        : value,
+    hydrated => hydrateNestedMergedSelections(hydrated, context, info, stitchingInfo),
+  );
+}
+
+function hydrateNestedMergedSelections(
+  value: unknown,
+  context: Record<string, any>,
+  info: GraphQLResolveInfo,
+  stitchingInfo: StitchingInfo,
+): MaybePromise<unknown> {
+  if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const mapped = value.map(item =>
+      hydrateNestedMergedSelections(item, context, info, stitchingInfo),
+    );
+    if (mapped.some(isPromise)) {
+      return Promise.all(mapped);
+    }
+    return mapped;
+  }
+
+  const parentType = getNamedType(info.returnType);
+  if (!isObjectType(parentType) && !isInterfaceType(parentType)) {
+    return value;
+  }
+
+  const objectValue = value as Record<string, unknown>;
+  const fields = parentType.getFields();
+  const selections = info.fieldNodes.flatMap(fn => fn.selectionSet?.selections ?? []);
+  return applyNestedSelectionHydration(
+    objectValue,
+    selections,
+    parentType,
+    fields,
+    context,
+    info,
+    stitchingInfo,
+  );
+}
+
+function applyNestedSelectionHydration(
+  objectValue: Record<string, unknown>,
+  selections: readonly SelectionNode[],
+  parentType: GraphQLObjectType | GraphQLInterfaceType,
+  fields: GraphQLFieldMap<any, any>,
+  context: Record<string, any>,
+  info: GraphQLResolveInfo,
+  stitchingInfo: StitchingInfo,
+): MaybePromise<Record<string, unknown>> {
+  let chain: MaybePromise<void>;
+  const thenVoid = (step: () => MaybePromise<unknown>): void => {
+    chain = handleMaybePromise(
+      () => chain,
+      () => handleMaybePromise(step, () => undefined),
+    );
+  };
+  for (const selection of selections) {
+    if (selection.kind === Kind.INLINE_FRAGMENT) {
+      const cond = selection.typeCondition?.name.value;
+      if (cond != null && cond !== parentType.name) {
+        // Concrete fragment on a different type — skip (event is stamped concrete).
+        continue;
+      }
+      thenVoid(() =>
+        applyNestedSelectionHydration(
+          objectValue,
+          selection.selectionSet.selections,
+          parentType,
+          fields,
+          context,
+          info,
+          stitchingInfo,
+        ),
+      );
+      continue;
+    }
+    if (selection.kind === Kind.FRAGMENT_SPREAD) {
+      const fragment = info.fragments[selection.name.value];
+      if (fragment == null) {
+        continue;
+      }
+      const cond = fragment.typeCondition.name.value;
+      if (cond !== parentType.name) {
+        continue;
+      }
+      thenVoid(() =>
+        applyNestedSelectionHydration(
+          objectValue,
+          fragment.selectionSet.selections,
+          parentType,
+          fields,
+          context,
+          info,
+          stitchingInfo,
+        ),
+      );
+      continue;
+    }
+    if (selection.kind !== Kind.FIELD || selection.selectionSet == null) {
+      continue;
+    }
+    const field = fields[selection.name.value];
+    if (field == null) {
+      continue;
+    }
+    const namedReturn = getNamedType(field.type);
+    if (
+      (!isObjectType(namedReturn) &&
+        !isInterfaceType(namedReturn) &&
+        !isAbstractType(namedReturn)) ||
+      stitchingInfo.mergedTypes[namedReturn.name] == null
+    ) {
+      continue;
+    }
+    const responseKey = selection.alias?.value ?? selection.name.value;
+    if (!Object.prototype.hasOwnProperty.call(objectValue, responseKey)) {
+      continue;
+    }
+    const nestedInfo = buildNestedSubscribeInfo(
+      info,
+      selection,
+      parentType,
+      field.type,
+      responseKey,
+    );
+    thenVoid(() =>
+      handleMaybePromise(
+        () =>
+          hydrateSubscriptionFieldValue(
+            objectValue[responseKey],
+            context,
+            nestedInfo,
+            stitchingInfo,
+          ),
+        hydrated => {
+          objectValue[responseKey] = hydrated;
+        },
+      ),
+    );
+  }
+  return handleMaybePromise(
+    () => chain,
+    () => objectValue,
+  );
+}
+
+function buildNestedSubscribeInfo(
+  parentInfo: GraphQLResolveInfo,
+  fieldNode: FieldNode,
+  parentType: GraphQLObjectType | GraphQLInterfaceType,
+  returnType: GraphQLOutputType,
+  responseKey: string,
+): GraphQLResolveInfo {
+  return {
+    ...parentInfo,
+    fieldName: fieldNode.name.value,
+    fieldNodes: [fieldNode],
+    returnType,
+    // ResolveInfo.parentType is typed as object; interface parents still work at runtime.
+    parentType: parentType as GraphQLObjectType,
+    path: {
+      prev: parentInfo.path,
+      key: responseKey,
+      typename: parentType.name,
+    },
+  };
+}
+
+/**
  * Write one event payload under `responseKey`, hydrate missing entity fields
  * (classic pubsub merge: keep event leaves, fetch only missing / nested), and
  * finalize. Shared by the 1:1 map path and the filterBy skip loop.
@@ -175,11 +373,13 @@ function applyEventAndContinue(
       // Prefer missing-field hydration so event payload leaves win (e.g. edfs
       // publishes name/price; only review needs entity resolution). Planned
       // continue Fetches re-fetch owned leaves and overwrite the event.
+      // Recurse into nested merged stubs (Review.content) — classic pubsub did
+      // this via graphql-js + defaultMergedResolver after the root resolve.
       const stitchingInfo = getStitchingInfo(ctx.schema);
       if (stitchingInfo != null) {
         return handleMaybePromise(
           () =>
-            resolveLocalFieldResult(
+            hydrateSubscriptionFieldValue(
               ctx.data[node.responseKey],
               ctx.contextValue as Record<string, any>,
               info,
