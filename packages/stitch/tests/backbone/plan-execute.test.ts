@@ -1218,6 +1218,8 @@ describe('stitching backbone', () => {
     expect(resolveFetch.rootField.name.value).toBe('complexData');
     expect(resolveFetch.resolveToWrite.argsFromParent).toEqual({ id: 'id' });
     expect(resolveFetch.resolveToWrite.resultPath).toBe('items[0]');
+    expect(resolveFetch.parentTypeName).toBe('Target');
+    expect(resolveFetch.resolveToWrite.operation).toBe('query');
     // Selection wrap must use field `items`, not literal `items[0]`.
     const wrapped = resolveFetch.rootField.selectionSet;
     expect(wrapped.selections).toHaveLength(1);
@@ -1234,6 +1236,105 @@ describe('stitching backbone', () => {
         { id: 'empty', complexDataItem: null },
       ],
     });
+  });
+
+  it('keeps @resolveTo with {context.*} / literal sourceArgs on Island', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+        }
+        type Query {
+          complexData(id: String!, locale: String): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          complexData: () => ({ key: 'k' }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Target {
+          id: String
+          complexDataItem: Item
+        }
+        extend type Query {
+          targets: [Target]
+        }
+      `,
+      resolvers: {
+        Query: {
+          targets: () => [{ id: 'full' }],
+        },
+        Target: {
+          complexDataItem: () => null,
+        },
+      },
+    });
+    const targetType = schema.getType('Target') as any;
+    const field = targetType.getFields().complexDataItem;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'complexData',
+            sourceArgs: {
+              id: '{root.id}',
+              locale: '{context.locale}',
+            },
+          },
+        ],
+      },
+    };
+
+    const document = parse(/* GraphQL */ `
+      {
+        targets {
+          id
+          complexDataItem {
+            key
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    const findComplex = (n: any): any => {
+      if (!n) return null;
+      if (
+        (n.kind === 'Island' || n.kind === 'Fetch') &&
+        n.fieldNode?.name?.value === 'complexDataItem'
+      ) {
+        return n;
+      }
+      if (n.continue) {
+        const c = findComplex(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findComplex(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const node = findComplex(plan.root);
+    expect(node).toBeTruthy();
+    expect(node.kind).toBe('Island');
+    expect(node.resolveToWrite).toBeUndefined();
   });
 
   // Batch `@resolveTo` (`keysArg`/`keyField`/`valueKeyField`) still needs

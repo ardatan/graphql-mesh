@@ -3133,43 +3133,47 @@ function executeFetchNode(
   // First-class `@resolveTo`: fetch a subgraph root field for each parent at
   // flattenPaths and write into parent[responseKey] (optional resultPath).
   if (node.resolveToWrite && node.rootField && node.flattenPaths?.length) {
-    const { responseKey, argsFromParent, argsFromFieldArgs, clientFieldNode, resultPath } =
-      node.resolveToWrite;
+    const {
+      responseKey,
+      argsFromParent,
+      argsFromFieldArgs,
+      clientFieldNode,
+      resultPath,
+      operation: sourceOperation,
+    } = node.resolveToWrite;
     const sourceField = node.rootField;
-    const parents: Array<Record<string, any>> = [];
+    const declaringTypeName =
+      node.parentTypeName ??
+      (node.flattenPaths[0]?.length
+        ? undefined
+        : getDefinedRootType(ctx.schema, ctx.operation.operation)?.name);
+    const declaringType = declaringTypeName ? ctx.schema.getType(declaringTypeName) : undefined;
+    const parentsWithPaths: ParentWithGatewayPath[] = [];
     const seen = new Set<Record<string, any>>();
     for (const path of node.flattenPaths) {
-      for (const p of collectEntitiesAtPath(ctx.data, path)) {
-        if (p != null && typeof p === 'object' && !seen.has(p)) {
-          seen.add(p);
-          parents.push(p);
+      for (const { entity: p, gatewayPath } of collectEntitiesAtPathWithPaths(ctx.data, path)) {
+        if (p == null || typeof p !== 'object' || seen.has(p)) {
+          continue;
         }
+        if (
+          declaringType &&
+          (isObjectType(declaringType) || isInterfaceType(declaringType)) &&
+          !parentMatchesIslandType(p, declaringType, ctx.schema)
+        ) {
+          continue;
+        }
+        seen.add(p);
+        parentsWithPaths.push({ parent: p, gatewayPath });
       }
     }
-    if (!parents.length) {
+    if (!parentsWithPaths.length) {
       return;
     }
     let fieldArgs: Record<string, any> = {};
     if (argsFromFieldArgs && clientFieldNode && Object.keys(argsFromFieldArgs).length) {
-      const parentTypeForArgs = ctx.schema.getType(
-        // Best-effort: resolve against root when path is empty (root Island continue).
-        node.flattenPaths[0]?.length
-          ? undefined
-          : getDefinedRootType(ctx.schema, ctx.operation.operation)?.name,
-      );
-      void parentTypeForArgs;
-      // Walk schema for the gateway field that carries the client args.
-      // Prefer matching by response key on any object type that has it.
       let gatewayField: { type: any; args?: any } | undefined;
-      for (const t of Object.values(ctx.schema.getTypeMap())) {
-        if (!isObjectType(t) && !isInterfaceType(t)) {
-          continue;
-        }
-        const f = t.getFields()[clientFieldNode.name.value];
-        if (f) {
-          gatewayField = f;
-          break;
-        }
+      if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
+        gatewayField = declaringType.getFields()[clientFieldNode.name.value];
       }
       if (gatewayField) {
         fieldArgs = getArgumentValues(
@@ -3179,7 +3183,41 @@ function executeFetchNode(
         );
       }
     }
-    const jobs = parents.map(parent => {
+    const clientFieldName = clientFieldNode?.name.value ?? sourceField.name.value;
+    const writeResolveTo = (
+      parent: Record<string, any>,
+      gatewayPath: Array<string | number>,
+      value: any,
+    ) => {
+      // Returned Error (not thrown) must surface before resultPath extraction
+      // (which would otherwise walk into null / hide the failure).
+      if (value instanceof Error || isGraphQLErrorLike(value)) {
+        const errPath = [...gatewayPath, responseKey];
+        const gqlErr = errorFromFetchThrow(value, node.subschema, responseKey, sourceField);
+        ctx.errors.push(
+          new GraphQLError(gqlErr.message, {
+            originalError: gqlErr.originalError ?? (value instanceof Error ? value : undefined),
+            nodes: gqlErr.nodes,
+            source: gqlErr.source,
+            positions: gqlErr.positions,
+            path: errPath,
+            extensions: gqlErr.extensions,
+          }),
+        );
+        parent[responseKey] = null;
+        markPlanResolvedField(parent, responseKey);
+        if (parent === ctx.data) {
+          maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
+        }
+        return;
+      }
+      parent[responseKey] = extractResolveToResult(unwrapNullabilityAliases(value), resultPath);
+      markPlanResolvedField(parent, responseKey);
+      if (parent === ctx.data && parent[responseKey] == null) {
+        maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
+      }
+    };
+    const jobs = parentsWithPaths.map(({ parent, gatewayPath }) => {
       const args: Record<string, any> = {};
       if (argsFromParent) {
         for (const [argName, parentKey] of Object.entries(argsFromParent)) {
@@ -3191,6 +3229,7 @@ function executeFetchNode(
           args[argName] = fieldArgs[argsKey];
         }
       }
+      const infoPath = responsePathFromSegments([...gatewayPath, responseKey]);
       const info = {
         ...(ctx.infoStub as any),
         schema: ctx.schema,
@@ -3200,14 +3239,14 @@ function executeFetchNode(
         fragments: ctx.fragments,
         operation: ctx.operation,
         variableValues: ctx.variableValues,
-        path: { typename: undefined, key: responseKey, prev: undefined },
+        path: infoPath ?? { typename: undefined, key: responseKey, prev: undefined },
         rootValue: ctx.rootValue,
       };
       return handleMaybePromise(
         () =>
           delegateToSchema({
             schema: node.subschema,
-            operation: OperationTypeNode.QUERY,
+            operation: sourceOperation ?? OperationTypeNode.QUERY,
             fieldName: sourceField.name.value,
             args,
             selectionSet: sourceField.selectionSet,
@@ -3215,14 +3254,25 @@ function executeFetchNode(
             info: info as any,
             skipTypeMerging: true,
           }),
-        value => {
-          parent[responseKey] = extractResolveToResult(unwrapNullabilityAliases(value), resultPath);
-          markPlanResolvedField(parent, responseKey);
-        },
+        value => writeResolveTo(parent, gatewayPath, value),
         err => {
-          ctx.errors.push(errorFromFetchThrow(err, node.subschema, responseKey, sourceField));
+          const errPath = [...gatewayPath, responseKey];
+          const gqlErr = errorFromFetchThrow(err, node.subschema, responseKey, sourceField);
+          ctx.errors.push(
+            new GraphQLError(gqlErr.message, {
+              originalError: gqlErr.originalError ?? (err instanceof Error ? err : undefined),
+              nodes: gqlErr.nodes,
+              source: gqlErr.source,
+              positions: gqlErr.positions,
+              path: errPath,
+              extensions: gqlErr.extensions,
+            }),
+          );
           parent[responseKey] = null;
           markPlanResolvedField(parent, responseKey);
+          if (parent === ctx.data) {
+            maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
+          }
         },
       );
     });
@@ -4053,6 +4103,11 @@ type ExecutableHop = ScheduledHop;
 
 function rootResponseKey(hop: Extract<StitchPlanNode, { kind: 'Fetch' }>): string | null {
   if (!hop.rootField) {
+    return null;
+  }
+  // Per-parent `@resolveTo` hops look like root Fetches (rootField set) but
+  // must not enter runSameKeyRootFetches (that replaces ctx.data with {}).
+  if (hop.resolveToWrite) {
     return null;
   }
   return hop.rootField.alias?.value ?? hop.rootField.name.value;

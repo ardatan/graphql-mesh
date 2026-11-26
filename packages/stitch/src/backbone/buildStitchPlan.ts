@@ -6,6 +6,7 @@ import {
   isObjectType,
   isUnionType,
   Kind,
+  OperationTypeNode,
   type ArgumentNode,
   type DirectiveNode,
   type FieldNode,
@@ -2918,6 +2919,28 @@ function argsFromFieldArgTemplates(
 }
 
 /**
+ * First-class resolveToWrite only delivers `{root.*}` / `{args.*}` templates.
+ * Literals, `{context.*}`, `{env.*}`, etc. stay on the Island / classic path.
+ */
+function sourceArgsSupportedByResolveToWrite(
+  sourceArgs: Record<string, string> | undefined,
+): boolean {
+  if (!sourceArgs) {
+    return true;
+  }
+  for (const expr of Object.values(sourceArgs)) {
+    if (typeof expr !== 'string') {
+      return false;
+    }
+    if (/^\{root\.[^}]+\}$/.test(expr) || /^\{args\.[^}]+\}$/.test(expr)) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+/**
  * Parse `@resolveTo(result:)` like lodash `toPath`: `items[0]` / `items.0` →
  * `['items','0']`. Numeric segments are list indices (skipped when wrapping
  * selections; used when extracting from the subgraph payload).
@@ -3101,8 +3124,15 @@ function planLocalFieldIsland(
 
   // Batch `@resolveTo` (`keysArg` / `keyField` / `valueKeyField`) still needs
   // classic additionalResolvers (argsFromKeys + value-key remapping). First-class
-  // resolveToWrite is per-parent only — leave those as Island.
-  if (resolveTo && !resolveTo.keysArg && !resolveTo.keyField && !resolveTo.valueKeyField) {
+  // resolveToWrite is per-parent only — leave those as Island. Same for
+  // `sourceArgs` the Fetch path cannot deliver (literals / `{context.*}`).
+  if (
+    resolveTo &&
+    !resolveTo.keysArg &&
+    !resolveTo.keyField &&
+    !resolveTo.valueKeyField &&
+    sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs)
+  ) {
     const subschema = findSubschemaByName(stitchingInfo, resolveTo.sourceName);
     // Prefer the field as it exists on the transport subgraph. Encapsulate
     // stamps `_encapsulated_<sourceName>_<field>` on the gateway; the remote
@@ -3145,18 +3175,24 @@ function planLocalFieldIsland(
         arguments: argNodes.length ? argNodes : undefined,
         selectionSet: sourceSelection.selections.length ? sourceSelection : undefined,
       };
+      const sourceOperation =
+        resolveTo.sourceTypeName === 'Mutation'
+          ? OperationTypeNode.MUTATION
+          : OperationTypeNode.QUERY;
       const fetch: StitchPlanNode = {
         kind: 'Fetch',
         subschema,
         rootField: sourceFieldNode,
         selectionSet: sourceSelection,
         flattenPaths: [flattenPath],
+        parentTypeName,
         resolveToWrite: {
           responseKey,
           argsFromParent: argsFromParentTemplates(sourceArgs),
           argsFromFieldArgs: argsFromFieldArgTemplates(sourceArgs),
           clientFieldNode: fieldNode,
           resultPath: resolveTo.result,
+          operation: sourceOperation,
         },
         continue: continuePlan,
       };
@@ -5882,7 +5918,17 @@ function coalesceFetchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): str
   }
   if (node.rootField) {
     const rk = node.rootField.alias?.value ?? node.rootField.name.value;
-    return `r:${sub}:${rk}|${gate}`;
+    let key = `r:${sub}:${rk}|${gate}`;
+    // resolveToWrite hops share the remote root field name but write distinct
+    // gateway contracts (response key / args / parent path / type).
+    if (node.resolveToWrite) {
+      key += `|rtw:${node.resolveToWrite.responseKey}:${node.parentTypeName ?? ''}:${(paths ?? [])
+        .map(p => p.join('\0'))
+        .join('/')}:${JSON.stringify(node.resolveToWrite.argsFromParent ?? null)}:${JSON.stringify(
+        node.resolveToWrite.argsFromFieldArgs ?? null,
+      )}:${node.resolveToWrite.resultPath ?? ''}:${node.resolveToWrite.operation ?? ''}`;
+    }
+    return key;
   }
   return null;
 }
@@ -6523,6 +6569,11 @@ function fetchDependsOn(
   if (entityKeyDependsOn(stitchingInfo, later, earlier)) {
     return true;
   }
+  // `@resolveTo` argsFromParent: earlier same-path Fetch must enrich parent
+  // fields (authorId) before the resolveToWrite hop reads them.
+  if (resolveToArgsDependsOn(later, earlier)) {
+    return true;
+  }
   // Nested key enrichment: ProductList@{topProducts} keys on
   // `products { id pid }` so LINK@products must complete first.
   if (nestedEntityKeyDependsOn(stitchingInfo, later, earlier)) {
@@ -6898,6 +6949,46 @@ function keySelectionSetsForSubschema(
  * True when `earlier` at the same entity path selects a merge-key field that
  * `later`'s subschema needs to build `_entities` representations.
  */
+/**
+ * Same-path enrichment for first-class `@resolveTo`: later.resolveToWrite
+ * reads parent props via argsFromParent; earlier must select those fields.
+ * Kept out of the prefix loop's same-path exclusion (avoids A↔B cycles there).
+ */
+function resolveToArgsDependsOn(
+  later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+): boolean {
+  const argsFromParent = later.resolveToWrite?.argsFromParent;
+  if (!argsFromParent || !Object.keys(argsFromParent).length) {
+    return false;
+  }
+  const needed = new Set(Object.values(argsFromParent));
+  const laterPaths = fetchFlattenPaths(later);
+  const earlierPaths = fetchFlattenPaths(earlier);
+  let samePath = false;
+  for (const lp of laterPaths) {
+    for (const ep of earlierPaths) {
+      if (pathsEqual(lp, ep)) {
+        samePath = true;
+        break;
+      }
+    }
+    if (samePath) {
+      break;
+    }
+  }
+  if (!samePath) {
+    return false;
+  }
+  const provided = collectSelectedFieldNames(earlier.selectionSet);
+  for (const k of needed) {
+    if (provided.has(k)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function entityKeyDependsOn(
   stitchingInfo: StitchingInfo,
   later: Extract<StitchPlanNode, { kind: 'Fetch' }>,

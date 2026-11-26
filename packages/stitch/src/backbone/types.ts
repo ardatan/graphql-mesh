@@ -5,6 +5,7 @@ import type {
   GraphQLResolveInfo,
   GraphQLSchema,
   OperationDefinitionNode,
+  OperationTypeNode,
   SelectionSetNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
@@ -121,6 +122,11 @@ export type StitchPlanNode =
       subschema: Subschema;
       /** Root field hops write into `data[responseKey]`. */
       rootField?: FieldNode;
+      /**
+       * Declaring parent type for `@resolveTo` / local hops (concrete or
+       * interface). Used to filter parents and resolve `{args.*}` defaults.
+       */
+      parentTypeName?: string;
       /** Entity hops: type used for merge field / merge resolver. */
       entityTypeName?: string;
       /** Selections to request from the target subschema. */
@@ -171,6 +177,8 @@ export type StitchPlanNode =
         /** Gateway field node (for `{args.*}` via getArgumentValues). */
         clientFieldNode?: FieldNode;
         resultPath?: string;
+        /** Subgraph root operation (`sourceTypeName` Query/Mutation). */
+        operation?: OperationTypeNode;
       };
       /** Nested hops after this Fetch completes (same dataflow barrier as Island). */
       continue?: StitchPlanNode;
