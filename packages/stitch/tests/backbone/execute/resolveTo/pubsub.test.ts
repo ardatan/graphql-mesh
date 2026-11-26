@@ -2,7 +2,7 @@ import { Kind, parse, type ExecutionResult } from 'graphql';
 import { MemPubSub } from '@graphql-hive/pubsub';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { isAsyncIterable } from '@graphql-tools/utils';
-import { findRootPubSubSubscribe } from '../../../../src/backbone/execute/resolveTo/pubsub';
+import { findRootSubscription } from '../../../../src/backbone/execute/resolveTo/pubsub';
 import {
   buildStitchPlan,
   getBackboneExecutorBySchema,
@@ -35,7 +35,7 @@ function assertAsyncIterable<T>(value: unknown): asserts value is AsyncIterable<
 }
 
 describe('backbone @resolveTo(pubsubTopic)', () => {
-  it('plans subscription root as PubSubSubscribe', () => {
+  it('plans subscription root as Subscription', () => {
     const products = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Product {
@@ -79,8 +79,8 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     const operation = doc.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
     const plan = buildStitchPlan(schema, operation, {});
     expect(plan.incomplete).toBe(false);
-    const hop = findRootPubSubSubscribe(plan.root);
-    expect(hop?.kind).toBe('PubSubSubscribe');
+    const hop = findRootSubscription(plan.root);
+    expect(hop?.kind).toBe('Subscription');
     expect(hop?.pubsubTopic).toBe('new_product');
     expect(hop?.responseKey).toBe('newProduct');
   });
@@ -276,9 +276,9 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     // Plan should carry a continue hop for merged Product fields.
     const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
     const plan = buildStitchPlan(schema, operation, {});
-    const hop = findRootPubSubSubscribe(plan.root) as Extract<
+    const hop = findRootSubscription(plan.root) as Extract<
       StitchPlanNode,
-      { kind: 'PubSubSubscribe' }
+      { kind: 'Subscription' }
     >;
     expect(hop.continue).toBeTruthy();
 

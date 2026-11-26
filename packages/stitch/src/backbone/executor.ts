@@ -17,7 +17,7 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { buildStitchPlan } from './buildStitchPlan.js';
-import { planHasPubSubSubscribe } from './execute/resolveTo/pubsub.js';
+import { planHasSubscription } from './execute/resolveTo/pubsub.js';
 import { COERCED_VARIABLE_VALUES, executeStitchPlan } from './executeStitchPlan.js';
 import { projectDataToOperation } from './projectResult.js';
 import { ensureVariableValue } from './runIf.js';
@@ -170,10 +170,10 @@ export function executor(
   const plan = getCachedPlan(schema, request, operation);
 
   // Classic subscription path (user additionalResolvers / `@pubsubOperation`)
-  // when the plan has no first-class PubSubSubscribe hop.
+  // when the plan has no first-class Subscription hop.
   if (
     operation.operation === 'subscription' &&
-    (!planHasPubSubSubscribe(plan.root) || plan.incomplete)
+    (!planHasSubscription(plan.root) || plan.incomplete)
   ) {
     return executorFromSchema(schema)(request);
   }
@@ -199,7 +199,7 @@ export function executor(
     () => executeStitchPlan(schema, plan, request),
     (result: ExecutionResult | AsyncIterable<ExecutionResult>) => {
       if (isAsyncIterable(result)) {
-        // Subscription PubSubSubscribe: project each event before yielding.
+        // Subscription: project each event before yielding.
         return {
           [Symbol.asyncIterator]() {
             const iter = result[Symbol.asyncIterator]();

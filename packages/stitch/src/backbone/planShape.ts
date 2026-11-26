@@ -34,7 +34,7 @@ export function flattenPlanControlFlow(node: StitchPlanNode): StitchPlanNode {
   }
   if (
     node.kind === 'Island' ||
-    node.kind === 'PubSubSubscribe' ||
+    node.kind === 'Subscription' ||
     (node.kind === 'Fetch' && node.continue) ||
     (node.kind === 'BatchFetch' && node.continue)
   ) {
@@ -64,7 +64,7 @@ export function planHasSequence(node: StitchPlanNode): boolean {
     (node.kind === 'Island' ||
       node.kind === 'Fetch' ||
       node.kind === 'BatchFetch' ||
-      node.kind === 'PubSubSubscribe') &&
+      node.kind === 'Subscription') &&
     node.continue
   ) {
     return planHasSequence(node.continue);

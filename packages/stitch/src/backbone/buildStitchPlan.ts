@@ -3073,7 +3073,7 @@ function planContinueAfterLocalField(
  * unlike {@link planContinueAfterLocalField}, which assumes a source subschema
  * (and yields nothing when a single owner leaves `targetSubschemas` empty).
  */
-function planContinueAfterPubSubSubscribe(
+function planContinueAfterSubscription(
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
   field: { type: any },
@@ -5202,7 +5202,7 @@ function planRootField(
     };
   }
 
-  // Subscription `@resolveTo(pubsubTopic:)` → first-class PubSubSubscribe hop.
+  // Subscription `@resolveTo(pubsubTopic:)` → first-class Subscription hop.
   if (operation.operation === 'subscription') {
     const field = rootType.getFields()[fieldName];
     const pubsub = readPubSubResolveToConfig(field);
@@ -5212,7 +5212,7 @@ function planRootField(
       // Event payload is external (no source subschema) — plan merge Fetches
       // against every resolver entry, not planContinueAfterLocalField.
       const continuePlan = field
-        ? planContinueAfterPubSubSubscribe(
+        ? planContinueAfterSubscription(
             schema,
             stitchingInfo,
             field,
@@ -5225,7 +5225,7 @@ function planRootField(
           )
         : undefined;
       return {
-        kind: 'PubSubSubscribe',
+        kind: 'Subscription',
         parentTypeName: rootType.name,
         fieldNode,
         responseKey,
@@ -6940,7 +6940,7 @@ export function buildStitchPlan(
     };
   }
 
-  // Subscription `@resolveTo(pubsubTopic:)` is planned as PubSubSubscribe;
+  // Subscription `@resolveTo(pubsubTopic:)` is planned as Subscription;
   // other subscription roots still fall back to schema execute in the executor.
 
   // Abstract / interface / union selections are planned (inline fragments on
@@ -10237,7 +10237,7 @@ function collectExecutableFetches(
     }
     return;
   }
-  if (node.kind === 'Island' || node.kind === 'PubSubSubscribe') {
+  if (node.kind === 'Island' || node.kind === 'Subscription') {
     if (node.continue) {
       collectExecutableFetches(node.continue, out);
     }
@@ -12656,7 +12656,7 @@ function assignDepsOnly(
         continue: node.continue ? assign(node.continue, [...islandBarrier, islandId]) : undefined,
       };
     }
-    if (node.kind === 'PubSubSubscribe') {
+    if (node.kind === 'Subscription') {
       // Subscribe itself is not a ScheduledHop; annotate continue Fetches only.
       return {
         ...node,
@@ -12740,7 +12740,7 @@ function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode {
       (node.kind === 'Fetch' ||
         node.kind === 'BatchFetch' ||
         node.kind === 'Island' ||
-        node.kind === 'PubSubSubscribe') &&
+        node.kind === 'Subscription') &&
       node.continue
     ) {
       collectWrites(node.continue);
@@ -12865,7 +12865,7 @@ function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode {
         continue: node.continue ? rewrite(node.continue) : undefined,
       };
     }
-    if (node.kind === 'Fetch' || node.kind === 'Island' || node.kind === 'PubSubSubscribe') {
+    if (node.kind === 'Fetch' || node.kind === 'Island' || node.kind === 'Subscription') {
       return {
         ...node,
         continue: node.continue ? rewrite(node.continue) : undefined,
@@ -12901,7 +12901,7 @@ function collectAnnotatedIds(node: StitchPlanNode, out: string[]): void {
     }
     return;
   }
-  if (node.kind === 'PubSubSubscribe') {
+  if (node.kind === 'Subscription') {
     if (node.continue) {
       collectAnnotatedIds(node.continue, out);
     }

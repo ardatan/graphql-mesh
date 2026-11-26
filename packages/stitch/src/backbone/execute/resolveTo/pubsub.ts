@@ -18,7 +18,7 @@ import { executeDataflowPlan, finalizeRootResult } from '../../executeStitchPlan
 import type { BackboneExecutionContext, StitchPlan, StitchPlanNode } from '../../types.js';
 import { extractResolveToResult } from './write.js';
 
-type PubSubSubscribeNode = Extract<StitchPlanNode, { kind: 'PubSubSubscribe' }>;
+type SubscriptionNode = Extract<StitchPlanNode, { kind: 'Subscription' }>;
 
 type MeshPubSubLike = {
   subscribe(topic: string): AsyncIterable<unknown>;
@@ -80,14 +80,14 @@ function stampEventTypename(payload: unknown, fieldType: GraphQLOutputType | und
   return payload;
 }
 
-/** Unwrap Parallel/Condition wrappers to the root PubSubSubscribe hop, if any. */
-export function findRootPubSubSubscribe(node: StitchPlanNode): PubSubSubscribeNode | null {
-  if (node.kind === 'PubSubSubscribe') {
+/** Unwrap Parallel/Condition wrappers to the root Subscription hop, if any. */
+export function findRootSubscription(node: StitchPlanNode): SubscriptionNode | null {
+  if (node.kind === 'Subscription') {
     return node;
   }
   if (node.kind === 'Parallel') {
     for (const child of node.nodes) {
-      const found = findRootPubSubSubscribe(child);
+      const found = findRootSubscription(child);
       if (found) {
         return found;
       }
@@ -96,7 +96,7 @@ export function findRootPubSubSubscribe(node: StitchPlanNode): PubSubSubscribeNo
   }
   if (node.kind === 'Sequence') {
     for (const child of node.nodes) {
-      const found = findRootPubSubSubscribe(child);
+      const found = findRootSubscription(child);
       if (found) {
         return found;
       }
@@ -105,20 +105,20 @@ export function findRootPubSubSubscribe(node: StitchPlanNode): PubSubSubscribeNo
   }
   if (node.kind === 'Condition') {
     return (
-      (node.ifClause ? findRootPubSubSubscribe(node.ifClause) : null) ??
-      (node.elseClause ? findRootPubSubSubscribe(node.elseClause) : null)
+      (node.ifClause ? findRootSubscription(node.ifClause) : null) ??
+      (node.elseClause ? findRootSubscription(node.elseClause) : null)
     );
   }
   return null;
 }
 
-export function planHasPubSubSubscribe(node: StitchPlanNode): boolean {
-  return findRootPubSubSubscribe(node) != null;
+export function planHasSubscription(node: StitchPlanNode): boolean {
+  return findRootSubscription(node) != null;
 }
 
 function buildSubscribeInfoStub(
   schema: GraphQLSchema,
-  node: PubSubSubscribeNode,
+  node: SubscriptionNode,
   ctx: BackboneExecutionContext,
 ): GraphQLResolveInfo {
   const parentType = getDefinedRootType(schema, 'subscription');
@@ -140,13 +140,13 @@ function buildSubscribeInfoStub(
 
 /**
  * Subscribe once, then per event write the payload under `responseKey`, run
- * {@link PubSubSubscribeNode.continue} (entity Fetch/BatchFetch hydration), and
+ * {@link SubscriptionNode.continue} (entity Fetch/BatchFetch hydration), and
  * yield a projected {@link ExecutionResult}.
  */
-export function executePubSubSubscribe(
+export function executeSubscription(
   schema: GraphQLSchema,
   plan: StitchPlan,
-  node: PubSubSubscribeNode,
+  node: SubscriptionNode,
   ctx: BackboneExecutionContext,
 ): AsyncIterable<ExecutionResult> {
   const pubsub = getContextPubSub(ctx.contextValue);
@@ -242,9 +242,9 @@ export function executePubSubSubscribe(
 }
 
 /** Sync helper used by tests that only need one planned payload write. */
-export function applyPubSubEventPayload(
+export function applySubscriptionEventPayload(
   schema: GraphQLSchema,
-  node: PubSubSubscribeNode,
+  node: SubscriptionNode,
   ctx: BackboneExecutionContext,
   payload: unknown,
 ): MaybePromise<ExecutionResult> {

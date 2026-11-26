@@ -65,7 +65,7 @@ import {
   stableStringifyContext,
 } from './contextArguments.js';
 import { executeResolveToBatchFetch } from './execute/resolveTo/batch.js';
-import { executePubSubSubscribe, findRootPubSubSubscribe } from './execute/resolveTo/pubsub.js';
+import { executeSubscription, findRootSubscription } from './execute/resolveTo/pubsub.js';
 import {
   coerceProjectedResolveToLeaf,
   extractResolveToResult,
@@ -5656,11 +5656,11 @@ export function executeStitchPlan(
     planRoot: plan.root,
   };
 
-  const pubsubRoot = findRootPubSubSubscribe(plan.root);
+  const pubsubRoot = findRootSubscription(plan.root);
   if (pubsubRoot != null && plan.operation.operation === 'subscription') {
     // Subscribe hop yields an AsyncIterable; per-event continue hydrates via
     // executeDataflowPlan. Status flips to HYDRATED after each event.
-    return executePubSubSubscribe(schema, plan, pubsubRoot, ctx);
+    return executeSubscription(schema, plan, pubsubRoot, ctx);
   }
 
   return handleMaybePromise(

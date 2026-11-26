@@ -316,7 +316,7 @@ export type StitchPlanNode =
        * Subscription root `@resolveTo(pubsubTopic:)`: subscribe once, then run
        * {@link continue} per event (Fetch/BatchFetch hydration on the payload).
        */
-      kind: 'PubSubSubscribe';
+      kind: 'Subscription';
       parentTypeName: string;
       fieldNode: FieldNode;
       responseKey: string;

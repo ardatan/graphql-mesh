@@ -28,7 +28,7 @@ export function collectExecutableHops(
   variableValues: Record<string, any>,
   variableDefaults?: Record<string, any>,
 ): void {
-  if (node.kind === 'PubSubSubscribe') {
+  if (node.kind === 'Subscription') {
     // Subscribe hop itself is not a dataflow ScheduledHop — continue runs per event.
     if (node.continue) {
       collectExecutableHops(node.continue, out, variableValues, variableDefaults);
@@ -68,7 +68,7 @@ export function planHasCondition(node: StitchPlanNode): boolean {
     (node.kind === 'Island' ||
       node.kind === 'Fetch' ||
       node.kind === 'BatchFetch' ||
-      node.kind === 'PubSubSubscribe') &&
+      node.kind === 'Subscription') &&
     node.continue
   ) {
     return planHasCondition(node.continue);

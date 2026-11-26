@@ -3,7 +3,7 @@
 '@graphql-mesh/fusion-runtime': patch
 ---
 
-Subscription `@resolveTo(pubsubTopic:)` is a first-class stitch backbone hop (`PubSubSubscribe`): the backbone executor subscribes via `context.pubsub`, applies optional `filterBy` / `result`, then runs the planned `continue` Fetch/BatchFetch tree per event for entity hydration.
+Subscription `@resolveTo(pubsubTopic:)` is a first-class stitch backbone hop (`Subscription`): the backbone executor subscribes via `context.pubsub`, applies optional `filterBy` / `result`, then runs the planned `continue` Fetch/BatchFetch tree per event for entity hydration.
 
 **Migration**
 
