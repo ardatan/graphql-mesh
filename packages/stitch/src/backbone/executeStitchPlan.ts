@@ -3,7 +3,7 @@ import {
   getArgumentValues,
   getNamedType,
   GraphQLError,
-  isLeafType,
+  isInterfaceType,
   isListType,
   isNonNullType,
   isNullableType,
@@ -3296,24 +3296,12 @@ function extractResolveToResultSegments(value: any, segments: string[]): any {
 }
 
 /**
- * Named output is a leaf when absent from {@link StitchingInfo.compositeTypeKindByName}
- * (scalars/enums are never stamped as composites). Unstamped schemas fall back
- * to {@link isLeafType}.
- */
-function isNamedOutputLeaf(
-  schema: GraphQLSchema,
-  named: { name: string; parseValue?: (v: any) => any },
-): boolean {
-  const kinds = getStitchingInfo(schema)?.compositeTypeKindByName;
-  if (kinds != null) {
-    return kinds[named.name] == null;
-  }
-  return isLeafType(named as any);
-}
-
-/**
  * Coerce a wire leaf extracted via `resultPath` (delegation parsed the wrapper
  * object only) into gateway-internal form before LOCAL_ROOT_LEAF marking.
+ *
+ * Named leaves = absent from {@link StitchingInfo.compositeTypeKindByName}
+ * (scalars/enums are never stamped as composites). Unstamped schemas treat
+ * every named type as a leaf here (same stamp-only policy as seeding).
  *
  * `isNonNullType` / `isListType` stay — wrapping unwrap on live type objects.
  */
@@ -3338,7 +3326,7 @@ function coerceProjectedResolveToLeaf(
     return value.map(item => coerceProjectedResolveToLeaf(item, current.ofType, schema));
   }
   const named = getNamedType(current);
-  if (!isNamedOutputLeaf(schema, named)) {
+  if (getStitchingInfo(schema)?.compositeTypeKindByName?.[named.name] != null) {
     return value;
   }
   try {
@@ -3352,6 +3340,8 @@ function coerceProjectedResolveToLeaf(
  * Prepare an extracted resolveToWrite value: annotate composites for later
  * entity hops. Leaves from `delegateToSchema` are already gateway-internal
  * (delegation completed parseValue); do not parse again.
+ *
+ * Composite vs leaf via {@link StitchingInfo.compositeTypeKindByName} only.
  *
  * `isNonNullType` / `isListType` stay — wrapping unwrap on live type objects.
  */
@@ -3378,7 +3368,7 @@ function prepareResolveToWriteValue(
       prepareResolveToWriteValue(item, returnType.ofType, subschema, schema),
     );
   }
-  if (isNamedOutputLeaf(schema, getNamedType(returnType))) {
+  if (getStitchingInfo(schema)?.compositeTypeKindByName?.[getNamedType(returnType).name] == null) {
     return value;
   }
   const annotated = annotateValue(value, [], subschema);
