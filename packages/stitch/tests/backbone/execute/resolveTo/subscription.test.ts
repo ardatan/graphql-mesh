@@ -1,9 +1,17 @@
-import { GraphQLScalarType, Kind, parse, versionInfo, type ExecutionResult } from 'graphql';
+import {
+  GraphQLScalarType,
+  Kind,
+  parse,
+  versionInfo,
+  type ExecutionResult,
+  type GraphQLSchema,
+} from 'graphql';
 import { MemPubSub } from '@graphql-hive/pubsub';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { isAsyncIterable } from '@graphql-tools/utils';
 import { BackboneStatus, getBackboneStatus } from '../../../../src/backbone/backboneStatus';
 import { findRootSubscription } from '../../../../src/backbone/execute/resolveTo/subscription';
+import { executeStitchPlan } from '../../../../src/backbone/executeStitchPlan';
 import {
   buildStitchPlan,
   getBackboneExecutorBySchema,
@@ -1353,14 +1361,25 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     const TopicFilter = new GraphQLScalarType({
       name: 'TopicFilter',
       serialize: (value: unknown) => value,
-      parseValue: (value: unknown) => value,
-      coerceInputValue: (value: unknown) => value,
+      parseValue: (value: unknown) => {
+        topicParseCalls++;
+        return value;
+      },
+      coerceInputValue: (value: unknown) => {
+        topicParseCalls++;
+        return value;
+      },
       parseLiteral: (node: any, variables?: Record<string, any>) => ({
         topic: readTopic(node, variables),
       }),
       coerceInputLiteral: (node: any) => ({ topic: readTopic(node) }),
     } as any);
-    const makeSchema = (extraSubschemas: any[] = [], resolvers: Record<string, any> = {}) => {
+    let topicParseCalls = 0;
+    const makeSchema = (
+      extraSubschemas: any[] = [],
+      resolvers: Record<string, any> = {},
+      onStitchedSchema?: (schema: GraphQLSchema) => GraphQLSchema | void,
+    ) => {
       const products = makeExecutableSchema({
         typeDefs: /* GraphQL */ `
           type Product {
@@ -1378,6 +1397,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       });
       return stitchSchemas({
         resolvers: { TopicFilter, ...resolvers },
+        onStitchedSchema,
         subschemas: [{ schema: products, name: 'products' }, ...extraSubschemas],
         typeDefs: [
           RESOLVE_TO_TYPEDEFS,
@@ -1394,10 +1414,20 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
               newProduct: Product! @resolveTo(pubsubTopic: "t")
               dotted: Product! @resolveTo(pubsubTopic: "dotted", result: "meta.item")
               quoted: Product! @resolveTo(pubsubTopic: "quoted", result: ${JSON.stringify(quotedPath)})
+              emptyComponent: Product! @resolveTo(pubsubTopic: "empty", result: "meta..item")
+              item: Item! @resolveTo(pubsubTopic: "t")
+              byProto(id: ID!): Product!
+                @resolveTo(pubsubTopic: "t", filterBy: "context.record(args.id)")
+              byFilterVar(filter: TopicFilter!): Product! @resolveTo(pubsubTopic: "t")
               byFilter(filter: TopicFilter!): Product!
                 @resolveTo(pubsubTopic: "t", filterBy: "context.record(args.filter.topic)")
             }
             scalar TopicFilter
+            type Item {
+              id: ID!
+              label: String
+                @resolveTo(sourceName: "nope", sourceTypeName: "Query", sourceFieldName: "x")
+            }
           `,
         ],
       });
@@ -1444,10 +1474,10 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     it('does not mistake a variable named `coerced` for the variables envelope', async () => {
       const schema = makeSchema();
       expect(
-        variableValuesForSubscription(schema, undefined, { coerced: 'keep' }, undefined, 17),
+        variableValuesForSubscription(schema, undefined, { coerced: 'keep' }, { major: 17 }),
       ).toEqual({ coerced: { coerced: 'keep' }, sources: {} });
       expect(
-        variableValuesForSubscription(schema, undefined, { coerced: 'keep' }, undefined, 16),
+        variableValuesForSubscription(schema, undefined, { coerced: 'keep' }, { major: 16 }),
       ).toEqual({ coerced: 'keep' });
 
       const result = await getBackboneExecutorBySchema(makeSchema())({
@@ -1684,6 +1714,242 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       finishClose();
       await returning;
       await rejected;
+      expect(ret).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a hook-installed subscribe resolver on the classic path', async () => {
+      const schema = makeSchema([], {}, built => {
+        built.getSubscriptionType()!.getFields().newProduct!.subscribe = async function* () {
+          yield { newProduct: { id: 'hook', name: 'from-hook' } };
+        };
+      });
+      const document = parse(/* GraphQL */ `
+        subscription {
+          newProduct {
+            id
+            name
+          }
+        }
+      `);
+      const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
+      expect(findRootSubscription(buildStitchPlan(schema, operation, {}).root)).toBeNull();
+      const result = await getBackboneExecutorBySchema(schema)({ document, context: {} });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      await expect(iter.next()).resolves.toMatchObject({
+        done: false,
+        value: { data: { newProduct: { id: 'hook', name: 'from-hook' } } },
+      });
+      await iter.return?.();
+    });
+
+    it('still opens the topic when a nested local field cannot be planned', async () => {
+      const schema = makeSchema();
+      const document = parse(/* GraphQL */ `
+        subscription {
+          item {
+            id
+            label
+          }
+        }
+      `);
+      const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
+      const plan = buildStitchPlan(schema, operation, {});
+      expect(plan.incomplete).toBe(false);
+      expect(findRootSubscription(plan.root)).toMatchObject({ pubsubTopic: 't' });
+      const result = await getBackboneExecutorBySchema(schema)({
+        document,
+        context: { pubsub: oneEvent({ id: '1' }) },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      await expect(iter.next()).resolves.toMatchObject({
+        done: false,
+        value: { data: { item: { id: '1', label: null } } },
+      });
+      await iter.return?.();
+    });
+
+    it('treats a variable named __proto__ as a regular variable', async () => {
+      const seen: unknown[] = [];
+      const result = await getBackboneExecutorBySchema(makeSchema())({
+        document: parse(/* GraphQL */ `
+          subscription ($__proto__: ID!) {
+            byProto(id: $__proto__) {
+              id
+            }
+          }
+        `),
+        variables: JSON.parse('{"__proto__":"keep"}'),
+        context: {
+          pubsub: oneEvent({ id: 'keep' }),
+          record: (id: unknown) => {
+            seen.push(id);
+            return true;
+          },
+        },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      await expect(iter.next()).resolves.toMatchObject({
+        done: false,
+        value: { data: { byProto: { id: 'keep' } } },
+      });
+      await iter.return?.();
+      expect(seen).toEqual(['keep']);
+    });
+
+    it('reuses the request coercion sources instead of coercing variables again', async () => {
+      const schema = makeSchema();
+      const sources = { topic: { signature: {}, value: 'from-request' } };
+      const reused = variableValuesForSubscription(
+        schema,
+        parse(/* GraphQL */ `
+          subscription ($topic: String = "d") {
+            byFilterVar(filter: { topic: $topic }) {
+              id
+            }
+          }
+        `).definitions.flatMap(d =>
+          d.kind === Kind.OPERATION_DEFINITION ? (d.variableDefinitions ?? []) : [],
+        ),
+        { topic: 'from-request' },
+        { sources, major: 17 },
+      );
+      expect(reused.sources).toBe(sources);
+      expect(reused.coerced).toEqual({ topic: 'from-request' });
+
+      if (versionInfo.major >= 17) {
+        topicParseCalls = 0;
+        const result = await getBackboneExecutorBySchema(schema)({
+          document: parse(/* GraphQL */ `
+            subscription ($f: TopicFilter!) {
+              byFilterVar(filter: $f) {
+                id
+              }
+            }
+          `),
+          variables: { f: { topic: 'keep' } },
+          context: { pubsub: oneEvent({ id: '1' }) },
+        });
+        assertAsyncIterable<ExecutionResult>(result);
+        const iter = result[Symbol.asyncIterator]();
+        await iter.next();
+        await iter.return?.();
+        expect(topicParseCalls).toBe(1);
+      }
+    });
+
+    it('preserves empty components in result paths like lodash get', async () => {
+      const result = await getBackboneExecutorBySchema(makeSchema())({
+        document: parse(/* GraphQL */ `
+          subscription {
+            emptyComponent {
+              id
+              name
+            }
+          }
+        `),
+        context: {
+          pubsub: oneEvent({
+            meta: {
+              '': { item: { id: '1', name: 'empty-component' } },
+              item: { id: '2', name: 'collapsed' },
+            },
+          }),
+        },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      await expect(iter.next()).resolves.toMatchObject({
+        done: false,
+        value: { data: { emptyComponent: { id: '1', name: 'empty-component' } } },
+      });
+      await iter.return?.();
+    });
+
+    it('closes the source when its read rejects and ignores a read failure after return()', async () => {
+      const ret = jest.fn(async () => ({ done: true as const, value: undefined }));
+      const failing = {
+        subscribe: () => ({
+          [Symbol.asyncIterator]: () => ({
+            next: async (): Promise<IteratorResult<unknown>> => {
+              throw new Error('read failed');
+            },
+            return: ret,
+          }),
+        }),
+      };
+      const document = parse(/* GraphQL */ `
+        subscription {
+          newProduct {
+            id
+          }
+        }
+      `);
+      const open = async (pubsub: unknown) => {
+        const result = await getBackboneExecutorBySchema(makeSchema())({
+          document,
+          context: { pubsub },
+        });
+        assertAsyncIterable<ExecutionResult>(result);
+        return result[Symbol.asyncIterator]();
+      };
+      await expect((await open(failing)).next()).rejects.toThrow('read failed');
+      expect(ret).toHaveBeenCalledTimes(1);
+
+      // return() lands first, the read then rejects: done, source closed once.
+      let rejectRead!: () => void;
+      const ret2 = jest.fn(async () => ({ done: true as const, value: undefined }));
+      const iter = await open({
+        subscribe: () => ({
+          [Symbol.asyncIterator]: () => ({
+            next: () =>
+              new Promise<IteratorResult<unknown>>((resolve, reject) => {
+                rejectRead = () => reject(new Error('late read failure'));
+              }),
+            return: ret2,
+          }),
+        }),
+      });
+      const pending = iter.next();
+      await iter.return?.();
+      rejectRead();
+      await expect(pending).resolves.toMatchObject({ done: true });
+      expect(ret2).toHaveBeenCalledTimes(1);
+    });
+
+    it('shares the cleanup guard across iterator views', async () => {
+      const ret = jest.fn(async () => ({ done: true as const, value: undefined }));
+      const schema = makeSchema();
+      const document = parse(/* GraphQL */ `
+        subscription {
+          newProduct {
+            id
+          }
+        }
+      `);
+      const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
+      // The raw hop result (before the executor's projection mapper) is the
+      // iterable whose views share one source iterator.
+      const result = await executeStitchPlan(schema, buildStitchPlan(schema, operation, {}), {
+        document,
+        context: {
+          pubsub: {
+            subscribe: () => ({
+              [Symbol.asyncIterator]: () => ({
+                next: () => new Promise<IteratorResult<unknown>>(() => {}),
+                return: ret,
+              }),
+            }),
+          },
+        },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const first = result[Symbol.asyncIterator]();
+      const second = result[Symbol.asyncIterator]();
+      await first.return?.();
+      await second.return?.();
       expect(ret).toHaveBeenCalledTimes(1);
     });
 

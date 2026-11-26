@@ -287,7 +287,7 @@ export interface StitchingInfo<TContext = Record<string, any>> {
    * function. The backbone leaves those subscription fields on the classic
    * path instead of planning a Mesh PubSub hop over them.
    */
-  userSubscribeFields?: ReadonlySet<string>;
+  userSubscribeFields?: Set<string>;
   /**
    * Progressive-override labels from the supergraph (incl. `percent(x)`).
    * Must be a reusable collection — one-shot Iterables would be exhausted

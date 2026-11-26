@@ -5214,6 +5214,11 @@ function planRootField(
       const childPath = [responseKey];
       // Event payload is external (no source subschema) — plan merge Fetches
       // against every resolver entry, not planContinueAfterLocalField.
+      // The continuation is never required to open the topic: its planning
+      // failures (e.g. unsupported nested local-field interpolation) must not
+      // mark the whole plan incomplete and bounce the subscription to the
+      // classic path, which has no PubSub resolver for this field.
+      const continuationReasons: string[] = [];
       const continuePlan = field
         ? planContinueAfterSubscription(
             schema,
@@ -5224,7 +5229,7 @@ function planRootField(
             variableValues,
             childPath,
             planCtx,
-            incompleteReasons,
+            continuationReasons,
           )
         : undefined;
       return {

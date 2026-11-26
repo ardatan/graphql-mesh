@@ -386,6 +386,11 @@ export interface BackboneExecutionContext {
    */
   wireVariableValues?: Record<string, any>;
   /**
+   * GraphQL 17 variable `sources` from the request's own coercion (direct
+   * executor path). Absent on GraphQL 16 and when the caller already coerced.
+   */
+  variableSources?: Record<string, unknown>;
+  /**
    * Names the client actually supplied (GQL17 `sources` with own `value`,
    * including null). Raw hop binders forward these; plan defaults without a
    * client value stay off the wire so subgraphs see AST defaults.

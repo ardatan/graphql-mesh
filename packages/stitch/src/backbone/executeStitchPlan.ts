@@ -5555,7 +5555,12 @@ export function buildDualVariableBags(
   operation: { variableDefinitions?: readonly VariableDefinitionNode[] | null },
   request: ExecutionRequest,
 ):
-  | { ok: true; wire: Record<string, any>; coerced: Record<string, any> }
+  | {
+      ok: true;
+      wire: Record<string, any>;
+      coerced: Record<string, any>;
+      sources?: Record<string, unknown>;
+    }
   | { ok: false; errors: GraphQLError[] } {
   const requestVariables: Record<string, any> = { ...(request.variables ?? {}) };
   const wireAttached = (request as any)[WIRE_VARIABLE_VALUES] as Record<string, any> | undefined;
@@ -5587,14 +5592,14 @@ export function buildDualVariableBags(
   // graphql 16: `{ coerced }`; graphql 17: `{ variableValues: { coerced, sources } }`
   const coercedAny = coercedResult as {
     coerced?: Record<string, unknown>;
-    variableValues?: { coerced: Record<string, unknown> };
+    variableValues?: { coerced: Record<string, unknown>; sources?: Record<string, unknown> };
   };
   const coerced = {
     ...((coercedAny.variableValues != null
       ? coercedAny.variableValues.coerced
       : coercedAny.coerced) as Record<string, any>),
   };
-  return { ok: true, wire, coerced };
+  return { ok: true, wire, coerced, sources: coercedAny.variableValues?.sources };
 }
 
 export function executeStitchPlan(
@@ -5641,6 +5646,7 @@ export function executeStitchPlan(
     fragments: plan.fragments,
     variableValues,
     wireVariableValues,
+    variableSources: bags.sources,
     suppliedVariableNames,
     variableDefaults: plan.variableDefaults,
     contextValue,

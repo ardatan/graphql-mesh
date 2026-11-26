@@ -114,7 +114,7 @@ function stampEventTypename(payload: unknown, fieldType: GraphQLOutputType | und
  * per-element lookup like the Fetch / BatchFetch list projection.
  */
 function extractPubSubResult(payload: unknown, resultPath: string | undefined): unknown {
-  const segments = parseResolveToResultSegments(resultPath);
+  const segments = parseResolveToResultSegments(resultPath, { preserveEmpty: true });
   if (!segments.length) {
     return payload;
   }
@@ -181,7 +181,7 @@ function subscriptionVariableValues(schema: GraphQLSchema, ctx: BackboneExecutio
     schema,
     ctx.operation.variableDefinitions,
     ctx.variableValues,
-    ctx.wireVariableValues,
+    { wireValues: ctx.wireVariableValues, sources: ctx.variableSources },
   );
 }
 
@@ -338,6 +338,19 @@ export function executeSubscription(
     return requestFailure(err, node);
   }
 
+  // Closing is idempotent across iterator views: terminate, return() and
+  // throw() share one in-flight cleanup and the source's return() runs at most
+  // once.
+  let closing: MaybePromise<unknown> | undefined;
+  let closeStarted = false;
+  const closeSource = (): MaybePromise<unknown> => {
+    if (!closeStarted) {
+      closeStarted = true;
+      closing = typeof iter.return === 'function' ? iter.return() : undefined;
+    }
+    return closing;
+  };
+
   const onEvent = (rawPayload: unknown): MaybePromise<ExecutionResult> =>
     applyEventAndContinue(node, ctx, info, rawPayload, field?.type);
 
@@ -367,18 +380,6 @@ export function executeSubscription(
               result => result === true,
               () => false,
             );
-
-      // Closing is idempotent: terminate, return() and throw() share one
-      // in-flight cleanup and the source's return() runs at most once.
-      let closing: MaybePromise<unknown> | undefined;
-      let closeStarted = false;
-      const closeSource = (): MaybePromise<unknown> => {
-        if (!closeStarted) {
-          closeStarted = true;
-          closing = typeof iter.return === 'function' ? iter.return() : undefined;
-        }
-        return closing;
-      };
 
       const terminate = (err: unknown): MaybePromise<never> => {
         closed = true;
@@ -427,6 +428,8 @@ export function executeSubscription(
               },
             );
           },
+          // The source's own read failed: release it unless already cancelled.
+          err => (closed ? done() : terminate(err)),
         );
 
       return {

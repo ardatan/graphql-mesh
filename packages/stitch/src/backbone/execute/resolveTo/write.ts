@@ -47,13 +47,22 @@ export function resolveToHopReturnType(
  * bracket keys follow lodash `get` / classic resolvers: `envelope['item']` and
  * `envelope["a.b"]` → `['envelope','item']` / `['envelope','a.b']`, and a
  * backslash escapes the next character inside quotes (`envelope["a\\"b"]` →
- * `['envelope','a"b']`).
+ * `['envelope','a"b']`). `preserveEmpty` keeps empty components like lodash
+ * `toPath` (subscription `result` paths only).
  */
-export function parseResolveToResultSegments(resultPath: string | undefined): string[] {
+export function parseResolveToResultSegments(
+  resultPath: string | undefined,
+  options: { preserveEmpty?: boolean } = {},
+): string[] {
   if (resultPath == null || resultPath === '') {
     return [];
   }
   const out: string[] = [];
+  // lodash `toPath`: a leading dot, `..` and a trailing dot each yield an empty
+  // component (`meta..item` -> `['meta', '', 'item']`).
+  if (options.preserveEmpty && resultPath[0] === '.') {
+    out.push('');
+  }
   let ident = '';
   const flush = () => {
     if (ident.length) {
@@ -65,6 +74,9 @@ export function parseResolveToResultSegments(resultPath: string | undefined): st
     const ch = resultPath[i]!;
     if (ch === '.') {
       flush();
+      if (options.preserveEmpty && (i + 1 === resultPath.length || resultPath[i + 1] === '.')) {
+        out.push('');
+      }
     } else if (ch === '[') {
       flush();
       const quote = resultPath[i + 1];

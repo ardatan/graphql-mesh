@@ -162,8 +162,10 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
   // Optional pre-attach transform. Stitch stays generic — federation owns
   // filterInternalFieldsAndTypes and wires it via this hook. Replacements must
   // keep extensions.stitchingInfo (restore from the pre-hook schema when omitted).
+  let subscribeBeforeHook: Map<string, unknown> | undefined;
   if (onStitchedSchema) {
     const before = schema;
+    subscribeBeforeHook = collectSubscribeFunctions(schema);
     const next = onStitchedSchema(schema) || schema;
     if (next !== before) {
       const beforeInfo = getStitchingInfo(before);
@@ -177,6 +179,20 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
     }
   }
 
+  // A `subscribe` the hook installed is a user override just like one from the
+  // resolver map: keep that field on the classic path. Functions stitching
+  // generated for subschema fields were captured before the hook and don't count.
+  if (subscribeBeforeHook != null) {
+    const userSubscribeFields = getStitchingInfo(schema)?.userSubscribeFields;
+    if (userSubscribeFields != null) {
+      for (const [key, subscribe] of collectSubscribeFunctions(schema)) {
+        if (subscribeBeforeHook.get(key) !== subscribe) {
+          userSubscribeFields.add(key);
+        }
+      }
+    }
+  }
+
   // Re-apply after onStitchedSchema so a replacement stitchingInfo still gets
   // progressive-override metadata from stitch opts (federation no longer writes
   // these via schemaExtensions / post-hook mutation).
@@ -184,6 +200,21 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
 
   // Shared executor + root proxies (plan/locals from info.schema).
   return installRootProxyingResolvers(schema);
+}
+
+/** `Subscription.field` -> the field's `subscribe` function, for every subscription root field. */
+function collectSubscribeFunctions(schema: GraphQLSchema): Map<string, unknown> {
+  const result = new Map<string, unknown>();
+  const subscriptionType = schema.getSubscriptionType();
+  if (subscriptionType == null) {
+    return result;
+  }
+  for (const [fieldName, field] of Object.entries(subscriptionType.getFields())) {
+    if (typeof field.subscribe === 'function') {
+      result.set(`${subscriptionType.name}.${fieldName}`, field.subscribe);
+    }
+  }
+  return result;
 }
 
 /** Copy progressive-override opts onto stitchingInfo (reusable collections only). */
