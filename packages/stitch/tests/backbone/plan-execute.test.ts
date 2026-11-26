@@ -1499,6 +1499,449 @@ describe('stitching backbone', () => {
     expect(node.resolveToWrite).toBeUndefined();
   });
 
+  it('keeps @resolveTo with dotted destination sourceArgs keys on Island', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+        }
+        input ComplexInput {
+          id: String!
+        }
+        type Query {
+          complexData(input: ComplexInput!): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          complexData: () => ({ key: 'k' }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Target {
+          id: String
+          complexDataItem: Item
+        }
+        extend type Query {
+          targets: [Target]
+        }
+      `,
+      resolvers: {
+        Query: {
+          targets: () => [{ id: 'full' }],
+        },
+        Target: {
+          complexDataItem: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Target') as any).getFields().complexDataItem;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'complexData',
+            sourceArgs: { 'input.id': '{root.id}' },
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        targets {
+          complexDataItem {
+            key
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findComplex = (n: any): any => {
+      if (!n) return null;
+      if (
+        (n.kind === 'Island' || n.kind === 'Fetch') &&
+        (n.fieldNode?.name?.value === 'complexDataItem' ||
+          n.resolveToWrite?.responseKey === 'complexDataItem')
+      ) {
+        return n;
+      }
+      if (n.continue) {
+        const c = findComplex(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findComplex(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    expect(findComplex(plan.root)?.kind).toBe('Island');
+  });
+
+  it('keeps @resolveTo with sourceSelectionSet / resultType on Island', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+        }
+        type Bundle {
+          items: [Item]
+        }
+        type Query {
+          complexData(id: String!): Bundle
+        }
+      `,
+      resolvers: {
+        Query: {
+          complexData: () => ({ items: [{ key: 'k' }] }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Target {
+          id: String
+          complexDataItem: Item
+        }
+        extend type Query {
+          targets: [Target]
+        }
+      `,
+      resolvers: {
+        Query: {
+          targets: () => [{ id: 'full' }],
+        },
+        Target: {
+          complexDataItem: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Target') as any).getFields().complexDataItem;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'complexData',
+            sourceArgs: { id: '{root.id}' },
+            result: 'items[0]',
+            sourceSelectionSet: '{ items(limit: 1) { key } }',
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        targets {
+          complexDataItem {
+            key
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findComplex = (n: any): any => {
+      if (!n) return null;
+      if (
+        (n.kind === 'Island' || n.kind === 'Fetch') &&
+        (n.fieldNode?.name?.value === 'complexDataItem' ||
+          n.resolveToWrite?.responseKey === 'complexDataItem')
+      ) {
+        return n;
+      }
+      if (n.continue) {
+        const c = findComplex(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findComplex(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    expect(findComplex(plan.root)?.kind).toBe('Island');
+  });
+
+  it('plans @resolveTo mutation against custom-named mutation root', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+        }
+        type RootMutation {
+          writeItem(id: String!): Item
+        }
+        type Query {
+          _empty: String
+        }
+        schema {
+          query: Query
+          mutation: RootMutation
+        }
+      `,
+      resolvers: {
+        RootMutation: {
+          writeItem: (_: unknown, { id }: { id: string }) => ({ key: id }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Target {
+          id: String
+          written: Item
+        }
+        extend type Query {
+          targets: [Target]
+        }
+      `,
+      resolvers: {
+        Query: {
+          targets: () => [{ id: 'x' }],
+        },
+        Target: {
+          written: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Target') as any).getFields().written;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'RootMutation',
+            sourceFieldName: 'writeItem',
+            sourceArgs: { id: '{root.id}' },
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        targets {
+          written {
+            key
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findWrite = (n: any): any => {
+      if (!n) return null;
+      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'written') return n;
+      if (n.continue) {
+        const c = findWrite(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findWrite(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const fetch = findWrite(plan.root);
+    expect(fetch).toBeTruthy();
+    expect(fetch.resolveToWrite.operation).toBe('mutation');
+  });
+
+  it('resolveToWrite list-projects resultPath over array payloads', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+        }
+        type Row {
+          item: Item
+        }
+        type Query {
+          rows: [Row]
+        }
+      `,
+      resolvers: {
+        Query: {
+          rows: () => [{ item: { key: 'a' } }, { item: { key: 'b' } }],
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Target {
+          id: String
+          items: [Item]
+        }
+        extend type Query {
+          targets: [Target]
+        }
+      `,
+      resolvers: {
+        Query: {
+          targets: () => [{ id: '1' }],
+        },
+        Target: {
+          items: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Target') as any).getFields().items;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'rows',
+            result: 'item',
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        targets {
+          items {
+            key
+          }
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      targets: [{ items: [{ key: 'a' }, { key: 'b' }] }],
+    });
+  });
+
+  it('resolveToWrite root {root.*} reads GraphQL rootValue', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+        }
+        type Query {
+          complexData(id: String!): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          complexData: (_: unknown, { id }: { id: string }) => ({ key: id }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Query {
+          fromRoot: Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          fromRoot: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Query') as any).getFields().fromRoot;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'complexData',
+            sourceArgs: { id: '{root.id}' },
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        fromRoot {
+          key
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findRoot = (n: any): any => {
+      if (!n) return null;
+      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'fromRoot') return n;
+      if (n.continue) {
+        const c = findRoot(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findRoot(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    // Root locals normally Island; when resolveToWrite qualifies, Fetch with [[]].
+    const fetch = findRoot(plan.root);
+    expect(fetch?.kind).toBe('Fetch');
+    expect(fetch.flattenPaths).toEqual([[]]);
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, {
+      document,
+      context: {},
+      rootValue: { id: 'from-root' },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ fromRoot: { key: 'from-root' } });
+  });
+
   // Batch `@resolveTo` (`keysArg`/`keyField`/`valueKeyField`) still needs
   // classic additionalResolvers — first-class resolveToWrite is per-parent only.
   it('plans batch @resolveTo (keysArg) as Island, not resolveToWrite Fetch', async () => {

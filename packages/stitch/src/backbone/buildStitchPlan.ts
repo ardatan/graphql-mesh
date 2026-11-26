@@ -2846,6 +2846,10 @@ interface ResolveToPlanConfig {
   sourceFieldName: string;
   sourceArgs?: Record<string, string>;
   result?: string;
+  /** Classic selection override; Fetch path does not implement this yet. */
+  sourceSelectionSet?: string;
+  /** Classic abstract-result fragment; Fetch path does not implement this yet. */
+  resultType?: string;
   /** Batch join: pack parent `keyField` values under `keysArg` (classic path). */
   keyField?: string;
   keysArg?: string;
@@ -2927,8 +2931,10 @@ function argsFromFieldArgTemplates(
 }
 
 /**
- * First-class resolveToWrite only delivers flat `{root.id}` / `{args.id}`.
- * Literals, `{context.*}`, `{env.*}`, and dotted `{root.a.b}` stay Island.
+ * First-class resolveToWrite only delivers flat `{root.id}` / `{args.id}` into
+ * flat destination arg names. Literals, `{context.*}`, `{env.*}`, dotted
+ * `{root.a.b}`, and dotted destination keys (`input.id` needing `dset`) stay
+ * Island.
  */
 function sourceArgsSupportedByResolveToWrite(
   sourceArgs: Record<string, string> | undefined,
@@ -2936,7 +2942,11 @@ function sourceArgsSupportedByResolveToWrite(
   if (!sourceArgs) {
     return true;
   }
-  for (const expr of Object.values(sourceArgs)) {
+  for (const [argName, expr] of Object.entries(sourceArgs)) {
+    // Classic additionalResolvers expand dotted destinations with `dset`.
+    if (argName.includes('.') || argName.includes('[')) {
+      return false;
+    }
     if (typeof expr !== 'string') {
       return false;
     }
@@ -3012,6 +3022,12 @@ function planContinueAfterLocalField(
   childPath: PathSegment[],
   planCtx: PlanCtx,
   incompleteReasons: string[],
+  /**
+   * Preferred assumed source for merge follow-ups. `@resolveTo` Fetch hops
+   * must continue against the targeted subschema (skipTypeMerging: true);
+   * Islands keep the first merged target when omitted.
+   */
+  preferredSource?: Subschema,
 ): StitchPlanNode | undefined {
   if (!fieldNode.selectionSet) {
     return undefined;
@@ -3023,7 +3039,10 @@ function planContinueAfterLocalField(
     stitchingInfo.mergedTypes[returnType.name]
   ) {
     const merged = stitchingInfo.mergedTypes[returnType.name]!;
-    const someSource = merged.targetSubschemas.keys().next().value as Subschema | undefined;
+    const someSource =
+      (preferredSource && merged.targetSubschemas.has(preferredSource)
+        ? preferredSource
+        : undefined) ?? (merged.targetSubschemas.keys().next().value as Subschema | undefined);
     if (someSource) {
       // appendNestedForFields inside also emits nested local-field Islands.
       return (
@@ -3091,19 +3110,6 @@ function planLocalFieldIsland(
       : undefined;
   const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
   const childPath = [...flattenPath, responseKey];
-  const continuePlan = field
-    ? planContinueAfterLocalField(
-        schema,
-        stitchingInfo,
-        field,
-        fieldNode,
-        fragments,
-        variableValues,
-        childPath,
-        planCtx,
-        incompleteReasons,
-      )
-    : undefined;
 
   // Field @skip/@include → hop runIf (AND with any parent fragment stampRunIf).
   // Strip own gates from the stored fieldNode — runIf owns gating (avoids
@@ -3120,6 +3126,19 @@ function planLocalFieldIsland(
 
   const resolveTo = readResolveToConfig(field);
   if (resolveTo && resolveTo.sourceFieldName === '__typename') {
+    const continuePlan = field
+      ? planContinueAfterLocalField(
+          schema,
+          stitchingInfo,
+          field,
+          fieldNode,
+          fragments,
+          variableValues,
+          childPath,
+          planCtx,
+          incompleteReasons,
+        )
+      : undefined;
     const island: StitchPlanNode = {
       kind: 'Island',
       parentTypeName,
@@ -3133,12 +3152,14 @@ function planLocalFieldIsland(
   // Batch `@resolveTo` (`keysArg` / `keyField` / `valueKeyField`) still needs
   // classic additionalResolvers (argsFromKeys + value-key remapping). First-class
   // resolveToWrite is per-parent only — leave those as Island. Same for
-  // `sourceArgs` the Fetch path cannot deliver (literals / `{context.*}`).
+  // `sourceArgs` / selection options the Fetch path cannot deliver.
   if (
     resolveTo &&
     !resolveTo.keysArg &&
     !resolveTo.keyField &&
     !resolveTo.valueKeyField &&
+    !resolveTo.sourceSelectionSet &&
+    !resolveTo.resultType &&
     sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs)
   ) {
     const subschema = findSubschemaByName(stitchingInfo, resolveTo.sourceName);
@@ -3149,11 +3170,13 @@ function planLocalFieldIsland(
     const remoteFieldName = resolveTo.sourceFieldName.startsWith(encPrefix)
       ? resolveTo.sourceFieldName.slice(encPrefix.length)
       : resolveTo.sourceFieldName;
+    const queryType = subschema?.schema.getQueryType();
+    const mutationType = subschema?.schema.getMutationType();
     const remoteRoot =
-      resolveTo.sourceTypeName === 'Query'
-        ? subschema?.schema.getQueryType()
-        : resolveTo.sourceTypeName === 'Mutation'
-          ? subschema?.schema.getMutationType()
+      queryType && resolveTo.sourceTypeName === queryType.name
+        ? queryType
+        : mutationType && resolveTo.sourceTypeName === mutationType.name
+          ? mutationType
           : subschema?.schema.getType(resolveTo.sourceTypeName);
     const remoteHasField =
       remoteRoot &&
@@ -3183,10 +3206,26 @@ function planLocalFieldIsland(
         arguments: argNodes.length ? argNodes : undefined,
         selectionSet: sourceSelection.selections.length ? sourceSelection : undefined,
       };
+      // Operation from the subschema's actual root type (custom names / encapsulate).
       const sourceOperation =
-        resolveTo.sourceTypeName === 'Mutation'
+        mutationType && resolveTo.sourceTypeName === mutationType.name
           ? OperationTypeNode.MUTATION
           : OperationTypeNode.QUERY;
+      // Continue against the @resolveTo source — not the first merged target.
+      const continuePlan = field
+        ? planContinueAfterLocalField(
+            schema,
+            stitchingInfo,
+            field,
+            fieldNode,
+            fragments,
+            variableValues,
+            childPath,
+            planCtx,
+            incompleteReasons,
+            subschema,
+          )
+        : undefined;
       const fetch: StitchPlanNode = {
         kind: 'Fetch',
         subschema,
@@ -3208,6 +3247,19 @@ function planLocalFieldIsland(
     }
   }
 
+  const continuePlan = field
+    ? planContinueAfterLocalField(
+        schema,
+        stitchingInfo,
+        field,
+        fieldNode,
+        fragments,
+        variableValues,
+        childPath,
+        planCtx,
+        incompleteReasons,
+      )
+    : undefined;
   const island: StitchPlanNode = {
     kind: 'Island',
     parentTypeName,

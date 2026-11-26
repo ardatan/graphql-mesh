@@ -4,9 +4,11 @@ import {
   getNamedType,
   getNullableType,
   GraphQLError,
+  isEnumType,
   isInterfaceType,
   isLeafType,
   isListType,
+  isNonNullType,
   isNullableType,
   isObjectType,
   isTypeSubTypeOf,
@@ -3099,14 +3101,14 @@ function parseTypeString(typeStr: string): TypeNode {
 }
 
 /**
- * Walk `@resolveTo(result:)` into a subgraph payload. Supports `items[0]` and
- * `items.0` (same segments as plan-time wrapSelectionUnderResultPath).
+ * Parse `@resolveTo(result:)` into path segments (`items[0]` / `items.0` →
+ * `['items','0']`), matching plan-time wrapSelectionUnderResultPath.
  */
-function extractResolveToResult(value: any, resultPath: string | undefined): any {
+function parseResolveToResultSegments(resultPath: string | undefined): string[] {
   if (resultPath == null || resultPath === '') {
-    return value;
+    return [];
   }
-  let cur = value;
+  const out: string[] = [];
   for (const chunk of resultPath.split('.')) {
     if (!chunk.length) {
       continue;
@@ -3114,14 +3116,100 @@ function extractResolveToResult(value: any, resultPath: string | undefined): any
     const re = /([^[\]]+)|\[(\d+)\]/g;
     let m: RegExpExecArray | null;
     while ((m = re.exec(chunk))) {
-      if (cur == null) {
-        return null;
-      }
-      const key = m[1] ?? m[2]!;
-      cur = cur[key];
+      out.push(m[1] ?? m[2]!);
     }
   }
-  return cur === undefined ? null : cur;
+  return out;
+}
+
+/**
+ * Walk `@resolveTo(result:)` into a subgraph payload. List roots map the full
+ * expression over each element (classic `generateValuesFromResults`); numeric
+ * segments still index into arrays.
+ */
+function extractResolveToResult(value: any, resultPath: string | undefined): any {
+  const segments = parseResolveToResultSegments(resultPath);
+  if (!segments.length) {
+    return value;
+  }
+  return extractResolveToResultSegments(value, segments);
+}
+
+function extractResolveToResultSegments(value: any, segments: string[]): any {
+  if (!segments.length) {
+    return value === undefined ? null : value;
+  }
+  if (value == null) {
+    return null;
+  }
+  const [head, ...rest] = segments;
+  const isIndex = /^\d+$/.test(head!);
+  // List projection: map the remaining expression over each element unless the
+  // next segment is an explicit numeric index into this array.
+  if (Array.isArray(value) && !isIndex) {
+    return value.map(item => extractResolveToResultSegments(item, segments));
+  }
+  if (value instanceof Error || isGraphQLErrorLike(value)) {
+    return value;
+  }
+  if (typeof value !== 'object') {
+    return null;
+  }
+  return extractResolveToResultSegments(value[head!], rest);
+}
+
+/**
+ * Coerce a resolveToWrite leaf from subgraph wire form into a gateway-internal
+ * value so plan-resolved projection can serialize once.
+ */
+function coerceResolveToWireLeaf(value: any, leafType: GraphQLOutputType): any {
+  if (value == null) {
+    return value;
+  }
+  const named = getNamedType(leafType);
+  if (!isLeafType(named)) {
+    return value;
+  }
+  try {
+    if (isEnumType(named) && typeof value === 'string') {
+      return named.parseValue(value);
+    }
+    return named.parseValue(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Prepare an extracted resolveToWrite value: annotate composites for later
+ * entity hops; coerce leaves to gateway-internal values before markPlanResolved.
+ */
+function prepareResolveToWriteValue(
+  value: any,
+  returnType: GraphQLOutputType | undefined,
+  subschema: Subschema,
+): any {
+  if (value == null || returnType == null) {
+    if (value != null && typeof value === 'object') {
+      return annotateValue(value, [], subschema);
+    }
+    return value;
+  }
+  if (isNonNullType(returnType)) {
+    return prepareResolveToWriteValue(value, returnType.ofType, subschema);
+  }
+  if (isListType(returnType)) {
+    if (!Array.isArray(value)) {
+      return prepareResolveToWriteValue(value, returnType.ofType, subschema);
+    }
+    return value.map(item => prepareResolveToWriteValue(item, returnType.ofType, subschema));
+  }
+  if (isLeafType(getNamedType(returnType))) {
+    return coerceResolveToWireLeaf(value, returnType);
+  }
+  const annotated = annotateValue(value, [], subschema);
+  stampConcreteTypename(annotated, returnType);
+  return annotated;
 }
 
 function executeFetchNode(
@@ -3217,15 +3305,19 @@ function executeFetchNode(
         }
       }
     };
+    let gatewayFieldType: GraphQLOutputType | undefined;
+    if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
+      gatewayFieldType = declaringType.getFields()[clientFieldName]?.type;
+    }
     const writeResolveTo = (
       parent: Record<string, any>,
       gatewayPath: Array<string | number>,
       value: any,
     ) => {
+      const errPath = [...gatewayPath, responseKey];
       // Returned Error (not thrown) must surface before resultPath extraction
       // (which would otherwise walk into null / hide the failure).
       if (value instanceof Error || isGraphQLErrorLike(value)) {
-        const errPath = [...gatewayPath, responseKey];
         const gqlErr = errorFromFetchThrow(value, node.subschema, responseKey, sourceField);
         ctx.errors.push(
           new GraphQLError(gqlErr.message, {
@@ -3243,7 +3335,31 @@ function executeFetchNode(
         }
         return;
       }
-      const written = extractResolveToResult(unwrapNullabilityAliases(value), resultPath);
+      // Extract first (list projection + index walk), then harvest embedded
+      // GraphQLError leaves along the gateway path and re-annotate / coerce.
+      const extracted = extractResolveToResult(value, resultPath);
+      if (extracted instanceof Error || isGraphQLErrorLike(extracted)) {
+        const gqlErr = errorFromFetchThrow(extracted, node.subschema, responseKey, sourceField);
+        ctx.errors.push(
+          new GraphQLError(gqlErr.message, {
+            originalError:
+              gqlErr.originalError ?? (extracted instanceof Error ? extracted : undefined),
+            nodes: gqlErr.nodes,
+            source: gqlErr.source,
+            positions: gqlErr.positions,
+            path: errPath,
+            extensions: gqlErr.extensions,
+          }),
+        );
+        assignResolveToField(parent, null);
+        if (parent === ctx.data) {
+          maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
+        }
+        return;
+      }
+      const harvested = harvestEmbeddedErrors(extracted, errPath, ctx.errors);
+      const unwrapped = unwrapNullabilityAliases(harvested);
+      const written = prepareResolveToWriteValue(unwrapped, gatewayFieldType, node.subschema);
       assignResolveToField(parent, written);
       if (parent === ctx.data && written == null) {
         maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
@@ -3252,8 +3368,12 @@ function executeFetchNode(
     const jobs = parentsWithPaths.map(({ parent, gatewayPath }) => {
       const args: Record<string, any> = {};
       if (argsFromParent) {
+        // Root `@resolveTo` parents are `ctx.data` (empty bag); `{root.*}` must
+        // read the GraphQL rootValue while the result still writes into data.
+        const rootArgSource =
+          parent === ctx.data && gatewayPath.length === 0 ? (ctx.rootValue ?? parent) : parent;
         for (const [argName, parentKey] of Object.entries(argsFromParent)) {
-          args[argName] = parent[parentKey];
+          args[argName] = rootArgSource[parentKey];
         }
       }
       if (argsFromFieldArgs) {
