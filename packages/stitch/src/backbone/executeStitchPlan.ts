@@ -3432,17 +3432,27 @@ function executeFetchNode(
           (gqlErr instanceof GraphQLError ? gqlErr.path : undefined);
         for (const gatewayPath of gatewayPaths) {
           const fieldPath = [...gatewayPath, responseKey];
-          let suffix = errorPathSuffixUnder(originalPath, fieldPath);
-          // After `resultPath` projection the error path is still source-relative
-          // (`items.0.profile.name`); drop the projected prefix and keep the rest.
-          if (!suffix.length && resultPath && originalPath?.length) {
+          let suffix = [...errorPathSuffixUnder(originalPath, fieldPath)];
+          // After `resultPath` projection the GraphQLError.path is still
+          // source-relative (`items.0.profile.name`). Strip consumed projection
+          // segments from the suffix (or recover them from the original path)
+          // so we never report `book.projected.items.0.profile.name`.
+          if (resultPath && originalPath?.length) {
             const resultSegs = parseResolveToResultSegments(resultPath);
-            for (let start = 0; start <= originalPath.length - resultSegs.length; start++) {
-              if (
-                resultSegs.every((seg, i) => String(originalPath[start + i]) === seg)
-              ) {
-                suffix = originalPath.slice(start + resultSegs.length);
-                break;
+            if (
+              resultSegs.length &&
+              suffix.length >= resultSegs.length &&
+              resultSegs.every((seg, i) => String(suffix[i]) === seg)
+            ) {
+              suffix = suffix.slice(resultSegs.length);
+            } else if (!suffix.length) {
+              for (let start = 0; start <= originalPath.length - resultSegs.length; start++) {
+                if (
+                  resultSegs.every((seg, i) => String(originalPath[start + i]) === seg)
+                ) {
+                  suffix = originalPath.slice(start + resultSegs.length).map(s => s);
+                  break;
+                }
               }
             }
           }

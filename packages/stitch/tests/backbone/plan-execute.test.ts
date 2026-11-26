@@ -2519,6 +2519,117 @@ describe('stitching backbone', () => {
     expect(paths).toContain('book.author.profile.name');
   });
 
+  it('pushFieldError strips resultPath items.0 when Error bubbles onto projected list item', async () => {
+    // Error value sits at items[0] with path still carrying the projection
+    // (`items.0.profile.name`). Gateway path must be book.projected.profile.name
+    // — not book.projected.items.0.profile.name. Error at the projected field
+    // itself (path === resultPath) reports book.projected with no leftover segs.
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          profile: Profile
+        }
+        type Profile {
+          name: String!
+        }
+        type Wrapper {
+          items: [Author]
+        }
+        type Query {
+          wrapped(id: ID!): Wrapper
+        }
+      `,
+      resolvers: {
+        Query: {
+          wrapped: () => null,
+        },
+      },
+    });
+    const baseExec = createDefaultExecutor(authors);
+    const makeSchema = (errorPath: Array<string | number>) => {
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            name: 'authors',
+            schema: authors,
+            executor: (async () => {
+              const err = new GraphQLError('projected failed', { path: errorPath });
+              return {
+                data: { wrapped: { items: [err as any] } },
+                errors: [err],
+              };
+            }) as typeof baseExec,
+          },
+        ],
+        typeDefs: /* GraphQL */ `
+          type Book {
+            id: ID!
+            authorId: ID!
+            projected: Author
+          }
+          type Author {
+            id: ID!
+            profile: Profile
+          }
+          type Profile {
+            name: String!
+          }
+          type Query {
+            book: Book
+          }
+        `,
+        resolvers: {
+          Query: { book: () => ({ id: 'b1', authorId: '1', projected: null }) },
+          Book: { projected: () => null },
+        },
+      });
+      const field = (schema.getType('Book') as any).getFields().projected;
+      field.extensions = {
+        ...field.extensions,
+        directives: {
+          resolveTo: [
+            {
+              sourceName: 'authors',
+              sourceTypeName: 'Query',
+              sourceFieldName: 'wrapped',
+              sourceArgs: { id: '{root.authorId}' },
+              result: 'items[0]',
+            },
+          ],
+        },
+      };
+      return schema;
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        book {
+          projected {
+            profile {
+              name
+            }
+          }
+        }
+      }
+    `);
+
+    const deep = await exec(getBackboneExecutorBySchema(makeSchema(['items', 0, 'profile', 'name'])), {
+      document,
+      context: {},
+    });
+    const deepPaths = (deep.errors ?? []).map(e => (e as GraphQLError).path?.join('.'));
+    expect(deepPaths).toContain('book.projected.profile.name');
+    expect(deepPaths.some(p => p?.includes('items'))).toBe(false);
+
+    const atField = await exec(getBackboneExecutorBySchema(makeSchema(['items', 0])), {
+      document,
+      context: {},
+    });
+    const fieldPaths = (atField.errors ?? []).map(e => (e as GraphQLError).path?.join('.'));
+    expect(fieldPaths).toContain('book.projected');
+    expect(fieldPaths.some(p => p?.includes('items'))).toBe(false);
+  });
+
   it('keeps root mutation resolveToWrite hops in document order', async () => {
     const calls: string[] = [];
     const source = makeExecutableSchema({
