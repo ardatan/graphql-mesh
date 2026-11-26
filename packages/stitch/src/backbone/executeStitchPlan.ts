@@ -51,6 +51,7 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { asGetArgumentValuesVariables } from '../variableValues.js';
+import { getStitchingInfo } from '../getStitchingInfo.js';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import {
   bindContextSelectionPathForFlattenPath,
@@ -3965,7 +3966,7 @@ function executeFetchNode(
   }
   const parents: Array<Record<string, any>> = parentsWithPaths.map(pp => pp.parent);
 
-  const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+  const stitchingInfo = getStitchingInfo(ctx.schema);
   const mergedTypeInfo = stitchingInfo?.mergedTypes[node.entityTypeName];
   if (!mergedTypeInfo) {
     return;
@@ -4113,7 +4114,7 @@ function executeFetchNode(
         ),
       resolverResult => {
         if (resolverResult == null || typeof resolverResult !== 'object') {
-          const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+          const stitchingInfo = getStitchingInfo(ctx.schema);
           for (const { parent: p } of siblings) {
             markNullEntityKeys(
               p,
@@ -4188,7 +4189,7 @@ function tryExecuteEntitiesBatch(
   const parents = parentsWithPaths.map(pp => pp.parent);
   const parentGatewayPaths = parentsWithPaths.map(pp => pp.gatewayPath);
 
-  const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+  const stitchingInfo = getStitchingInfo(ctx.schema);
   const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
   const keyFn = entry.key;
   const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
@@ -4272,7 +4273,7 @@ function tryExecuteEntitiesBatch(
           parents[i]!,
           hopSubschema,
           typeName,
-          ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined,
+          getStitchingInfo(ctx.schema),
           node.selectionSet,
         );
         continue;
@@ -6142,7 +6143,7 @@ function executeBatchFetchNode(
                   prep.parents[i]!,
                   node.subschema,
                   prep.entityTypeName,
-                  ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined,
+                  getStitchingInfo(ctx.schema),
                   // Alias selection may differ; stamp from type keys only.
                 );
                 continue;
@@ -6288,7 +6289,7 @@ export function executeStitchPlan(
     (schema.getType(plan.rootTypeName) as GraphQLObjectType | undefined) ??
     getDefinedRootType(schema, plan.operation.operation);
   // Sets stamped once on StitchingInfo — no Record→Set adapter per execute.
-  const stitchingInfo = schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+  const stitchingInfo = getStitchingInfo(schema);
   const ctx: BackboneExecutionContext = {
     schema,
     document: request.document,

@@ -14,7 +14,6 @@ import {
   delegateToSchema,
   getVariableValues,
   isSubschemaConfig,
-  type StitchingInfo,
 } from '@graphql-tools/delegate';
 import { getFragmentsFromDocument } from '@graphql-tools/executor';
 import {
@@ -24,6 +23,7 @@ import {
   getRootTypeMap,
   type ExecutionRequest,
 } from '@graphql-tools/utils';
+import { getStitchingInfo } from './getStitchingInfo.js';
 import { asGetArgumentValuesVariables } from './variableValues.js';
 
 /**
@@ -35,9 +35,11 @@ import { asGetArgumentValuesVariables } from './variableValues.js';
  *
  */
 export function createStitchingExecutor(stitchedSchema: GraphQLSchema) {
-  const subschemas = [
-    ...(stitchedSchema.extensions?.stitchingInfo as StitchingInfo).subschemaMap.values(),
-  ];
+  const stitchingInfo = getStitchingInfo(stitchedSchema);
+  if (!stitchingInfo) {
+    throw new Error(`Schema is not a stitched schema.`);
+  }
+  const subschemas = [...stitchingInfo.subschemaMap.values()];
   return async function stitchingExecutor(executorRequest: ExecutionRequest) {
     const fragments = getFragmentsFromDocument(executorRequest.document);
     const operation = getOperationASTFromRequest(executorRequest);

@@ -37,6 +37,7 @@ import {
   createMergedTypeResolver,
   createMultiEntryMergedTypeResolver,
 } from './createMergedTypeResolver.js';
+import { getStitchingInfo } from './getStitchingInfo.js';
 import { type MergeTypeCandidate, type MergeTypeFilter } from './types.js';
 
 export function createStitchingInfo<TContext extends Record<string, any> = Record<string, any>>(
@@ -636,7 +637,7 @@ export function addStitchingInfo<TContext = Record<string, any>>(
  */
 export function stampSchemaPossibleTypes(
   schema: GraphQLSchema,
-  stitchingInfo: StitchingInfo<any> = schema.extensions?.stitchingInfo as StitchingInfo,
+  stitchingInfo: StitchingInfo<any> | undefined = getStitchingInfo(schema),
 ): void {
   if (stitchingInfo == null) {
     return;

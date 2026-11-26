@@ -4835,7 +4835,7 @@ function compositeTypeKind(
   if (!typeName) {
     return undefined;
   }
-  const stamped = (schema.extensions?.stitchingInfo as StitchingInfo | undefined)
+  const stamped = getStitchingInfo(schema)
     ?.compositeTypeKindByName?.[typeName];
   if (stamped) {
     return stamped;
@@ -4865,7 +4865,7 @@ function possibleTypenamesFor(
   if (!typeName) {
     return undefined;
   }
-  const stamped = (schema.extensions?.stitchingInfo as StitchingInfo | undefined)
+  const stamped = getStitchingInfo(schema)
     ?.possibleTypenamesByType?.[typeName];
   if (stamped) {
     return stamped;
@@ -7837,7 +7837,7 @@ export function buildStitchPlan(
   activeLabels?: Iterable<string> | null,
 ): StitchPlan {
   const incompleteReasons: string[] = [];
-  const stitchingInfo = schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+  const stitchingInfo = getStitchingInfo(schema);
 
   if (!stitchingInfo) {
     return {
