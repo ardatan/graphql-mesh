@@ -1973,6 +1973,97 @@ describe('stitching backbone', () => {
     });
   });
 
+  it('keeps partially overlapping interface hops separate (OnlyB not dropped)', async () => {
+    // Alpha ← OnlyA, Shared; Beta ← Shared, OnlyB. Sharing Shared must not
+    // merge Alpha+Beta into one hop that keeps only Alpha (OnlyB would skip).
+    // Parent list is [Node] so continue plans nested Alpha/Beta local Islands.
+    const schema = stitchSchemas({
+      typeDefs: /* GraphQL */ `
+        interface Node {
+          id: ID!
+        }
+        interface Alpha {
+          id: ID!
+          tag: String
+        }
+        interface Beta {
+          id: ID!
+          tag: String
+        }
+        type OnlyA implements Node & Alpha {
+          id: ID!
+          tag: String
+        }
+        type Shared implements Node & Alpha & Beta {
+          id: ID!
+          tag: String
+        }
+        type OnlyB implements Node & Beta {
+          id: ID!
+          tag: String
+        }
+        type Query {
+          items: [Node]
+        }
+      `,
+      resolvers: {
+        Query: {
+          items: () => [
+            { __typename: 'OnlyA', id: 'a', tag: 'from-a' },
+            { __typename: 'Shared', id: 's', tag: 'from-s' },
+            { __typename: 'OnlyB', id: 'b', tag: 'from-b' },
+          ],
+        },
+        Node: { __resolveType: (o: { __typename: string }) => o.__typename },
+        Alpha: { __resolveType: (o: { __typename: string }) => o.__typename },
+        Beta: { __resolveType: (o: { __typename: string }) => o.__typename },
+      },
+    });
+    const document = parse(/* GraphQL */ `
+      {
+        items {
+          ... on Alpha {
+            id
+            tag
+          }
+          ... on Beta {
+            id
+            tag
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findTagHops = (n: any, acc: any[] = []): any[] => {
+      if (!n) return acc;
+      if (
+        (n.kind === 'Island' || (n.kind === 'Fetch' && n.resolveToWrite)) &&
+        (n.fieldNode?.name?.value === 'tag' || n.resolveToWrite?.responseKey === 'tag')
+      ) {
+        acc.push(n);
+      }
+      if (n.continue) findTagHops(n.continue, acc);
+      if (n.nodes) for (const c of n.nodes) findTagHops(c, acc);
+      return acc;
+    };
+    const tagHops = findTagHops(plan.root);
+    const parentTypes = new Set(tagHops.map(h => h.parentTypeName));
+    expect(parentTypes.has('Alpha')).toBe(true);
+    expect(parentTypes.has('Beta')).toBe(true);
+    expect(tagHops.length).toBeGreaterThanOrEqual(2);
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      items: [
+        { id: 'a', tag: 'from-a' },
+        { id: 's', tag: 'from-s' },
+        { id: 'b', tag: 'from-b' },
+      ],
+    });
+  });
+
   it('keeps root mutation resolveToWrite hops in document order', async () => {
     const calls: string[] = [];
     const source = makeExecutableSchema({

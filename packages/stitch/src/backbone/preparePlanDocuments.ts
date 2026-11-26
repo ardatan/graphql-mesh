@@ -787,6 +787,12 @@ export function preparePlanDocuments(
       : root;
   }
   if (root.kind === 'Fetch') {
+    // Always prepare nested continue (resolveToWrite / merge follow-ups) even
+    // when this Fetch builds its own document — otherwise entity descendants
+    // lose planned batching and fall back to runtime merge delegation.
+    const preparedContinue = root.continue
+      ? preparePlanDocuments(root.continue, options)
+      : undefined;
     if (root.rootField) {
       const prepared = buildRootFetchDocument(
         operation,
@@ -797,10 +803,11 @@ export function preparePlanDocuments(
         ...root,
         document: prepared.document,
         variableNames: prepared.variableNames,
+        continue: preparedContinue,
       };
     }
     if (!root.entityTypeName) {
-      return root;
+      return preparedContinue !== root.continue ? { ...root, continue: preparedContinue } : root;
     }
     const schema = targetSchema(root.subschema);
     const filtered = filterSelectionSetForSubschema(
@@ -831,6 +838,7 @@ export function preparePlanDocuments(
       document: built?.document,
       variableNames: built?.clientVariableNames,
       mergeVariableName: built?.mergeVariableName,
+      continue: preparedContinue,
     };
   }
   if (root.kind === 'BatchFetch') {

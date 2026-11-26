@@ -861,23 +861,29 @@ function harvestEmbeddedErrors(
   path: ReadonlyArray<string | number>,
   errors: Error[],
   seen: WeakSet<object> = new WeakSet(),
+  /**
+   * When true, always relocate errors onto `path` (ignore GraphQLError.path).
+   * Used after `extractResolveToResult` so pre-extraction paths (e.g. `items.0`)
+   * do not leak into the gateway response path.
+   */
+  relocateToPath = false,
 ): any {
   if (value == null) {
     return value;
   }
   if (value instanceof Error) {
-    if (value instanceof GraphQLError && value.path?.length) {
-      errors.push(value);
-    } else if (value instanceof GraphQLError) {
+    if (value instanceof GraphQLError) {
       errors.push(
-        new GraphQLError(value.message, {
-          originalError: value.originalError ?? value,
-          nodes: value.nodes,
-          source: value.source,
-          positions: value.positions,
-          path: path as ReadonlyArray<string | number>,
-          extensions: value.extensions,
-        }),
+        relocateToPath || !value.path?.length
+          ? new GraphQLError(value.message, {
+              originalError: value.originalError ?? value,
+              nodes: value.nodes,
+              source: value.source,
+              positions: value.positions,
+              path: path as ReadonlyArray<string | number>,
+              extensions: value.extensions,
+            })
+          : value,
       );
     } else {
       errors.push(
@@ -907,6 +913,7 @@ function harvestEmbeddedErrors(
           [...path, i] as Array<string | number>,
           errors,
           seen,
+          relocateToPath,
         );
         if (next !== value[i]) {
           if (!out) {
@@ -931,6 +938,7 @@ function harvestEmbeddedErrors(
           [...path, key] as Array<string | number>,
           errors,
           seen,
+          relocateToPath,
         );
         if (next !== value[key]) {
           if (!out) {
@@ -3359,11 +3367,51 @@ function executeFetchNode(
         pushFieldError(extracted);
         return;
       }
-      const harvestPath = [...(gatewayPaths[0] ?? []), responseKey];
-      const harvested = harvestEmbeddedErrors(extracted, harvestPath, ctx.errors);
+      const primaryPath = [...(gatewayPaths[0] ?? []), responseKey];
+      // Relocate embedded errors onto the gateway field path (post-resultPath
+      // extract) and fan out to every shared-parent response location.
+      const harvestedErrors: Error[] = [];
+      const harvested = harvestEmbeddedErrors(
+        extracted,
+        primaryPath,
+        harvestedErrors,
+        undefined,
+        true,
+      );
+      for (const err of harvestedErrors) {
+        const gqlErr = err instanceof GraphQLError ? err : new GraphQLError(String(err));
+        const suffix =
+          Array.isArray(gqlErr.path) &&
+          gqlErr.path.length >= primaryPath.length &&
+          primaryPath.every((seg, i) => gqlErr.path![i] === seg)
+            ? gqlErr.path.slice(primaryPath.length)
+            : [];
+        for (const gatewayPath of gatewayPaths) {
+          ctx.errors.push(
+            new GraphQLError(gqlErr.message, {
+              originalError: gqlErr.originalError ?? (err instanceof Error ? err : undefined),
+              nodes: gqlErr.nodes,
+              source: gqlErr.source,
+              positions: gqlErr.positions,
+              path: [...gatewayPath, responseKey, ...suffix],
+              extensions: gqlErr.extensions,
+            }),
+          );
+        }
+      }
       const unwrapped = unwrapNullabilityAliases(harvested, undefined, gatewayFieldType);
       const written = prepareResolveToWriteValue(unwrapped, gatewayFieldType, node.subschema);
       assignResolveToField(parent, written);
+      // Root scalar resolveToWrite: mark LOCAL_ROOT_LEAF_KEYS like Island leaves
+      // so mixed Fetch siblings don't re-parse the internal value.
+      if (
+        parent === ctx.data &&
+        written != null &&
+        gatewayFieldType != null &&
+        isLeafOutputType(gatewayFieldType)
+      ) {
+        markLocalRootLeafKey(ctx.data, responseKey);
+      }
       if (parent === ctx.data && written == null) {
         maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
       }

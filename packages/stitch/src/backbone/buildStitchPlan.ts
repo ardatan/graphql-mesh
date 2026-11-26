@@ -3047,20 +3047,25 @@ function planContinueAfterLocalField(
         : undefined) ?? (merged.targetSubschemas.keys().next().value as Subschema | undefined);
     if (someSource) {
       // appendNestedForFields inside also emits nested local-field Islands.
-      return (
-        planMergedTypeFollowUps(
-          schema,
-          stitchingInfo,
-          returnType.name,
-          someSource,
-          nestedFields,
-          fragments,
-          planCtx.planVars,
-          childPath,
-          planCtx,
-          incompleteReasons,
-        ) ?? undefined
+      const mergedContinue = planMergedTypeFollowUps(
+        schema,
+        stitchingInfo,
+        returnType.name,
+        someSource,
+        nestedFields,
+        fragments,
+        planCtx.planVars,
+        childPath,
+        planCtx,
+        incompleteReasons,
       );
+      // Only short-circuit when a continuation was produced. `null` means
+      // merge follow-ups had nothing to emit — fall through so abstract
+      // returns (Node + `... on Book { gatewayOnly }`) still plan concrete
+      // local Islands via the selection-preserving walk below.
+      if (mergedContinue != null) {
+        return mergedContinue;
+      }
     }
   }
   // Non-merged return (Foo.bar -> Bar): still plan nested local Islands
@@ -3485,15 +3490,19 @@ function parentTypeNamesCanShareRuntimeParent(
   if (!ta || !tb) {
     return false;
   }
+  // Object implements interface / is a union member of the abstract.
   if (isObjectType(ta) && isAbstractType(tb)) {
     return schema.isSubType(tb, ta);
   }
   if (isAbstractType(ta) && isObjectType(tb)) {
     return schema.isSubType(ta, tb);
   }
-  if (isAbstractType(ta) && isAbstractType(tb)) {
-    const possiblesB = new Set(schema.getPossibleTypes(tb));
-    return schema.getPossibleTypes(ta).some(pt => possiblesB.has(pt));
+  // Partially overlapping interfaces (Alpha∩Beta = Shared) must stay separate:
+  // merging into one hop that keeps only the first interface's
+  // parentTypeName would skip parents that only implement the dropped interface.
+  // Union↔union / union↔interface: keep separate (no full subtype coverage).
+  if (isInterfaceType(ta) && isInterfaceType(tb)) {
+    return schema.isSubType(ta, tb) || schema.isSubType(tb, ta);
   }
   return false;
 }
