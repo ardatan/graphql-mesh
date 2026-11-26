@@ -1836,16 +1836,8 @@ function isPlainObject(value: object): boolean {
  * at multiple response positions (subgraph returned one shared ref), the
  * unwrapped tree keeps one shared copy so contextual hops can detect the
  * shared parent and fork. A fresh WeakMap is used per root call.
- *
- * When `type` is provided, leaf values (scalars / enums / JSON scalars) are
- * left untouched so payload keys like `message` / `extensions` are not
- * rewritten as if they were nullability aliases.
  */
-function unwrapNullabilityAliases(
-  value: any,
-  seen?: WeakMap<object, any>,
-  type?: GraphQLOutputType | null,
-): any {
+function unwrapNullabilityAliases(value: any, seen?: WeakMap<object, any>): any {
   if (value == null || typeof value !== 'object') {
     return value;
   }
@@ -1855,24 +1847,12 @@ function unwrapNullabilityAliases(
     return cached;
   }
 
-  let effectiveType = type ?? undefined;
-  while (effectiveType && isNonNullType(effectiveType)) {
-    effectiveType = effectiveType.ofType;
-  }
-
-  // Leaf (incl. custom / JSON scalars) before array traverse — array-valued
-  // JSON scalars must not be walked as GraphQL lists (would rename keys).
-  if (effectiveType && isLeafType(getNamedType(effectiveType))) {
-    return value;
-  }
-
   if (Array.isArray(value)) {
-    const itemType = effectiveType && isListType(effectiveType) ? effectiveType.ofType : undefined;
     const out: any[] = [];
     // Register before recursing so cycles / shared tails reuse this array.
     cache.set(value, out);
     for (const item of value) {
-      out.push(unwrapNullabilityAliases(item, cache, itemType));
+      out.push(unwrapNullabilityAliases(item, cache));
     }
     return out;
   }
@@ -1880,10 +1860,6 @@ function unwrapNullabilityAliases(
   if (!isPlainObject(value)) {
     return value;
   }
-
-  const named = effectiveType ? getNamedType(effectiveType) : undefined;
-  const objectFields =
-    named && (isObjectType(named) || isInterfaceType(named)) ? named.getFields() : undefined;
 
   const out: Record<string, any> = {};
   cache.set(value, out);
@@ -1893,8 +1869,7 @@ function unwrapNullabilityAliases(
       : key.startsWith('_nonNullable_')
         ? key.slice('_nonNullable_'.length)
         : key;
-    const fieldType = objectFields?.[unwrapped]?.type;
-    out[unwrapped] = unwrapNullabilityAliases(v, cache, fieldType);
+    out[unwrapped] = unwrapNullabilityAliases(v, cache);
   }
   return out;
 }
@@ -3402,19 +3377,8 @@ function executeFetchNode(
       (node.flattenPaths[0]?.length
         ? undefined
         : getDefinedRootType(ctx.schema, ctx.operation.operation)?.name);
-    // Prefer plan-stamped kind; fall back only when older plans omit it.
-    const declaringKind =
-      node.parentTypeKind ??
-      (declaringTypeName
-        ? (() => {
-            const t = ctx.schema.getType(declaringTypeName);
-            return isObjectType(t)
-              ? ('OBJECT' as const)
-              : isInterfaceType(t)
-                ? ('INTERFACE' as const)
-                : undefined;
-          })()
-        : undefined);
+    // Plan always stamps parentTypeKind when parentTypeName is set.
+    const declaringKind = node.parentTypeKind;
     const declaringHasFields = declaringKind === 'OBJECT' || declaringKind === 'INTERFACE';
     const declaringType =
       declaringHasFields && declaringTypeName
@@ -3435,7 +3399,7 @@ function executeFetchNode(
         }
         if (
           declaringType &&
-          !parentMatchesIslandType(p, declaringType, ctx.schema, node.possibleParentTypenames)
+          !parentMatchesIslandType(p, node.possibleParentTypenames)
         ) {
           continue;
         }
@@ -4021,19 +3985,8 @@ function executeFetchNode(
   }
 
   // Object types, @interfaceObject interfaces, and merged unions (Major) all
-  // carry merge resolvers — prefer plan-stamped entityTypeKind.
-  const entityKind =
-    node.entityTypeKind ??
-    (() => {
-      const t = ctx.schema.getType(node.entityTypeName);
-      return isObjectType(t)
-        ? ('OBJECT' as const)
-        : isInterfaceType(t)
-          ? ('INTERFACE' as const)
-          : isUnionType(t)
-            ? ('UNION' as const)
-            : undefined;
-    })();
+  // carry merge resolvers. Plan stamps entityTypeKind with entityTypeName.
+  const entityKind = node.entityTypeKind;
   if (entityKind !== 'OBJECT' && entityKind !== 'INTERFACE' && entityKind !== 'UNION') {
     return;
   }
@@ -4422,17 +4375,8 @@ function executeIslandNode(
   node: Extract<StitchPlanNode, { kind: 'Island' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
-  // Prefer plan-stamped parentTypeKind; fall back for older plans.
-  const parentKind =
-    node.parentTypeKind ??
-    (() => {
-      const t = ctx.schema.getType(node.parentTypeName);
-      return isObjectType(t)
-        ? ('OBJECT' as const)
-        : isInterfaceType(t)
-          ? ('INTERFACE' as const)
-          : undefined;
-    })();
+  // Plan stamps parentTypeKind with parentTypeName.
+  const parentKind = node.parentTypeKind;
   if (parentKind !== 'OBJECT' && parentKind !== 'INTERFACE') {
     return;
   }
@@ -4586,7 +4530,7 @@ function executeIslandNode(
           p != null &&
           typeof p === 'object' &&
           !seen.has(p) &&
-          parentMatchesIslandType(p, parentType, ctx.schema, node.possibleParentTypenames)
+          parentMatchesIslandType(p, node.possibleParentTypenames)
         ) {
           seen.add(p);
           parents.push(p);
@@ -5115,19 +5059,8 @@ function matchEntityParent(
   if (parent.__typename === entityTypeName) {
     return true;
   }
-  // Prefer plan-stamped kind / possible `__typename`s.
-  const kind =
-    entityTypeKind ??
-    (() => {
-      const entityType = schema.getType(entityTypeName);
-      return isUnionType(entityType)
-        ? ('UNION' as const)
-        : isInterfaceType(entityType)
-          ? ('INTERFACE' as const)
-          : isObjectType(entityType)
-            ? ('OBJECT' as const)
-            : undefined;
-    })();
+  // Plan stamps entityTypeKind / possibleEntityTypenames — no schema reclassify.
+  const kind = entityTypeKind;
   // Union merges (Major @merge): stubs from another subgraph (StubMajor) sit
   // at the flatten path with a member __typename that is not the union name.
   // Accept every parent at the path — path scoping is the Cast.
@@ -5143,15 +5076,7 @@ function matchEntityParent(
     return false;
   }
   if (kind === 'INTERFACE') {
-    if (possibleEntityTypenames?.length) {
-      return possibleEntityTypenames.includes(parent.__typename);
-    }
-    const entityType = schema.getType(entityTypeName);
-    if (!isInterfaceType(entityType)) {
-      return false;
-    }
-    const runtime = schema.getType(parent.__typename);
-    return isObjectType(runtime) && runtime.getInterfaces().some(i => i.name === entityTypeName);
+    return !!possibleEntityTypenames?.includes(parent.__typename);
   }
   return false;
 }
@@ -5160,26 +5085,17 @@ function matchEntityParent(
  * Nested Island parents at a shared list path may be mixed concretes
  * (`User` + `Team`). Only invoke the resolver for objects that match the
  * Island's parent type (exact concrete, or interface implementers).
- * Prefer plan-stamped `possibleParentTypenames` over `isTypeSubTypeOf`.
+ * Plan stamps `possibleParentTypenames` — match by set membership only.
  */
 function parentMatchesIslandType(
   parent: Record<string, any>,
-  parentType: GraphQLObjectType | GraphQLInterfaceType,
-  schema: GraphQLSchema,
   possibleParentTypenames?: readonly string[],
 ): boolean {
   const tn = parent.__typename;
   if (tn == null) {
     return true;
   }
-  if (possibleParentTypenames?.length) {
-    return possibleParentTypenames.includes(tn);
-  }
-  if (tn === parentType.name) {
-    return true;
-  }
-  const runtime = schema.getType(tn);
-  return isObjectType(runtime) && isTypeSubTypeOf(schema, runtime, parentType);
+  return !!possibleParentTypenames?.includes(tn);
 }
 
 /** Plan flattenPaths share the same parent location as `abstractPath`. */
