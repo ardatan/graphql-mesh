@@ -3540,8 +3540,12 @@ function executeFetchNode(
         }
       }
     };
+    // Prefer plan stamp — avoid execute-time getFields for field types.
     const gatewayFieldType: GraphQLOutputType | undefined =
-      declaringType?.getFields()[clientFieldName]?.type;
+      node.resolveToWrite!.gatewayFieldType ??
+      (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
+        ? declaringType.getFields()[clientFieldName]?.type
+        : undefined);
     const writeResolveTo = (
       parent: Record<string, any>,
       gatewayPaths: Array<Array<string | number>>,

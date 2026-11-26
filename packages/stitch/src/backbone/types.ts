@@ -3,6 +3,7 @@ import type {
   FieldNode,
   FragmentDefinitionNode,
   GraphQLObjectType,
+  GraphQLOutputType,
   GraphQLSchema,
   OperationDefinitionNode,
   OperationTypeNode,
@@ -227,6 +228,11 @@ export type StitchPlanNode =
         operation?: OperationTypeNode;
         /** Plan-time: gateway field named type is a leaf (LOCAL_ROOT_LEAF). */
         gatewayFieldIsLeaf?: boolean;
+        /**
+         * Plan-time: gateway field output type (wrappers preserved) so execute
+         * does not re-`getFields()` for prepare/coerce.
+         */
+        gatewayFieldType?: GraphQLOutputType;
         /** Plan-time: variables referenced by {@link clientFieldNode}. */
         usedVariableNames?: readonly string[];
       };

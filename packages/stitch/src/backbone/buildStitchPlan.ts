@@ -4883,12 +4883,12 @@ function possibleTypenamesFor(
   return undefined;
 }
 
-/** Plan-time: named output type of `parentType.fieldName` is a leaf. */
-function gatewayFieldIsLeaf(
+/** Plan-time gateway field def for `parentType.fieldName`, if any. */
+function gatewayFieldDef(
   schema: GraphQLSchema,
   parentTypeName: string | undefined,
   fieldName: string | undefined,
-): boolean | undefined {
+) {
   if (!parentTypeName || !fieldName) {
     return undefined;
   }
@@ -4896,7 +4896,16 @@ function gatewayFieldIsLeaf(
   if (!parent || !(isObjectType(parent) || isInterfaceType(parent))) {
     return undefined;
   }
-  const field = parent.getFields()[fieldName];
+  return parent.getFields()[fieldName];
+}
+
+/** Plan-time: named output type of `parentType.fieldName` is a leaf. */
+function gatewayFieldIsLeaf(
+  schema: GraphQLSchema,
+  parentTypeName: string | undefined,
+  fieldName: string | undefined,
+): boolean | undefined {
+  const field = gatewayFieldDef(schema, parentTypeName, fieldName);
   if (!field) {
     return undefined;
   }
@@ -4978,11 +4987,11 @@ function stampCompositeTypeKinds(
       }
     }
     if (node.resolveToWrite?.clientFieldNode) {
-      node.resolveToWrite.gatewayFieldIsLeaf = gatewayFieldIsLeaf(
-        schema,
-        node.parentTypeName,
-        node.resolveToWrite.clientFieldNode.name.value,
-      );
+      const clientFieldName = node.resolveToWrite.clientFieldNode.name.value;
+      const fieldDef = gatewayFieldDef(schema, node.parentTypeName, clientFieldName);
+      node.resolveToWrite.gatewayFieldIsLeaf =
+        fieldDef != null ? isLeafType(getNamedType(fieldDef.type)) : undefined;
+      node.resolveToWrite.gatewayFieldType = fieldDef?.type;
       node.resolveToWrite.usedVariableNames = collectSelectionVariableNames(
         node.resolveToWrite.clientFieldNode,
       );
