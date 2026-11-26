@@ -4976,9 +4976,7 @@ function clientFieldHasDifferentResolveToSource(
   if (!field) {
     return false;
   }
-  const dirs = getDirectiveExtensions<{ resolveTo: Array<{ sourceFieldName?: string }> }>(
-    field as any,
-  );
+  const dirs = getDirectiveExtensions<{ resolveTo: { sourceFieldName?: string } }>(field as any);
   const concreteSource = dirs?.resolveTo?.[0]?.sourceFieldName;
   if (!concreteSource) {
     return false;
