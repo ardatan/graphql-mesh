@@ -4437,7 +4437,7 @@ function executeIslandNode(
             p != null &&
             typeof p === 'object' &&
             !seen.has(p) &&
-            parentMatchesIslandType(p, parentType, ctx.schema)
+            parentMatchesIslandType(p, node.possibleParentTypenames)
           ) {
             seen.add(p);
             p[responseKey] = typename;
@@ -4452,24 +4452,13 @@ function executeIslandNode(
     return;
   }
 
-  // `__schema` / `__type` are not on `getFields()` — resolve via stock
-  // introspection (createDefaultExecutor) so mixed ops keep these roots.
-  // Safe: meta-fields are never root-proxied, so this cannot re-enter the plan.
-  // (#9922 tip later stamps Island.document and drops this rebuild.)
-  if (fieldName === '__schema' || fieldName === '__type') {
-    const rootType = ctx.rootType;
-    if (parentType !== rootType || ctx.operation.operation !== 'query') {
-      return;
-    }
-    // Plan always stamps {@link Island.document} for these meta-fields.
-    const document = node.document;
-    if (!document) {
-      return;
-    }
+  // Plan stamps {@link Island.document} for root `__schema` / `__type`
+  // (createDefaultExecutor). Safe: meta-fields are never root-proxied.
+  if (node.document) {
     return handleMaybePromise(
       () =>
         createDefaultExecutor(ctx.schema)({
-          document,
+          document: node.document,
           variables: ctx.variableValues,
           context: ctx.contextValue,
           rootValue: ctx.rootValue,
