@@ -170,12 +170,17 @@ export function projectDataToOperation(
    * receive already-serialized wire values.
    */
   preserveLocalRootLeaves = false,
+  /** Plan-stamped root type name — prefer over getDefinedRootType. */
+  rootTypeName?: string,
 ): void {
   const data = result.data as Record<string, any> | null | undefined;
   if (data == null) {
     return;
   }
-  const rootType = getDefinedRootType(schema, operation.operation);
+  const rootType =
+    (rootTypeName
+      ? (schema.getType(rootTypeName) as GraphQLObjectType | undefined)
+      : undefined) ?? getDefinedRootType(schema, operation.operation);
   const { fields } = collectFields(
     schema,
     fragments,

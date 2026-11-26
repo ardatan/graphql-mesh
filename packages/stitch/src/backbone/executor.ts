@@ -218,6 +218,7 @@ export function executor(
         result,
         request.context,
         request.info != null,
+        plan.rootTypeName,
       );
       return result;
     },

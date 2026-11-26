@@ -6285,9 +6285,8 @@ export function executeStitchPlan(
   // originals while the plan runs (WeakMap — no Symbol on caller context).
   setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
 
-  const rootType =
-    (schema.getType(plan.rootTypeName) as GraphQLObjectType | undefined) ??
-    getDefinedRootType(schema, plan.operation.operation);
+  // Plan stamps rootTypeName once — no getDefinedRootType at execute.
+  const rootType = schema.getType(plan.rootTypeName) as GraphQLObjectType;
   // Sets stamped once on StitchingInfo — no Record→Set adapter per execute.
   const stitchingInfo = getStitchingInfo(schema);
   const ctx: BackboneExecutionContext = {
