@@ -29,7 +29,7 @@ import {
   type MaybePromise,
 } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../../getStitchingInfo.js';
-import { flatVariableValuesToGraphQL } from '../../../variableValues.js';
+import { variableValuesForSubscription } from '../../../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from '../../backboneStatus.js';
 import { executeDataflowPlan, finalizeRootResult } from '../../executeStitchPlan.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../../types.js';
@@ -175,10 +175,21 @@ export function planHasSubscription(node: StitchPlanNode): boolean {
   return findRootSubscription(node) != null;
 }
 
+/** Version-appropriate variable values for `info` and `getArgumentValues`. */
+function subscriptionVariableValues(schema: GraphQLSchema, ctx: BackboneExecutionContext): any {
+  return variableValuesForSubscription(
+    schema,
+    ctx.operation.variableDefinitions,
+    ctx.variableValues,
+    ctx.wireVariableValues,
+  );
+}
+
 function buildSubscribeInfoStub(
   schema: GraphQLSchema,
   node: SubscriptionNode,
   ctx: BackboneExecutionContext,
+  variableValues: unknown,
 ): GraphQLResolveInfo {
   // OperationTypeNode enum (not string) — required for graphql@16 types.
   const parentType = getDefinedRootType(schema, OperationTypeNode.SUBSCRIPTION);
@@ -194,7 +205,7 @@ function buildSubscribeInfoStub(
     rootValue: ctx.rootValue,
     operation: ctx.operation,
     // Same shape the classic path hands to filterBy: v17 envelope, v16 flat map.
-    variableValues: flatVariableValuesToGraphQL(ctx.variableValues),
+    variableValues,
   } as unknown as GraphQLResolveInfo;
 }
 
@@ -301,14 +312,16 @@ export function executeSubscription(
   const field = parentType.getFields()[node.fieldNode.name.value];
   let info: GraphQLResolveInfo;
   let args: Record<string, any>;
+  let variableValues: any;
   let filterFn: ReturnType<typeof compileFilterBy> | undefined;
   let iter: AsyncIterator<unknown>;
   try {
+    variableValues = subscriptionVariableValues(schema, ctx);
     args =
       field != null
-        ? getArgumentValues(field, node.fieldNode, flatVariableValuesToGraphQL(ctx.variableValues))
+        ? getArgumentValues(field, node.fieldNode, variableValues)
         : Object.create(null);
-    info = buildSubscribeInfoStub(schema, node, ctx);
+    info = buildSubscribeInfoStub(schema, node, ctx, variableValues);
     const resolverData = {
       root: ctx.rootValue,
       args,
@@ -355,8 +368,17 @@ export function executeSubscription(
               () => false,
             );
 
-      const closeSource = (): MaybePromise<unknown> =>
-        typeof iter.return === 'function' ? iter.return() : undefined;
+      // Closing is idempotent: terminate, return() and throw() share one
+      // in-flight cleanup and the source's return() runs at most once.
+      let closing: MaybePromise<unknown> | undefined;
+      let closeStarted = false;
+      const closeSource = (): MaybePromise<unknown> => {
+        if (!closeStarted) {
+          closeStarted = true;
+          closing = typeof iter.return === 'function' ? iter.return() : undefined;
+        }
+        return closing;
+      };
 
       const terminate = (err: unknown): MaybePromise<never> => {
         closed = true;
@@ -459,6 +481,6 @@ export function applySubscriptionEventPayload(
 ): MaybePromise<ExecutionResult> {
   const parentType = getDefinedRootType(schema, OperationTypeNode.SUBSCRIPTION);
   const field = parentType.getFields()[node.fieldNode.name.value];
-  const info = buildSubscribeInfoStub(schema, node, ctx);
+  const info = buildSubscribeInfoStub(schema, node, ctx, subscriptionVariableValues(schema, ctx));
   return applyEventAndContinue(node, ctx, info, payload, field?.type);
 }

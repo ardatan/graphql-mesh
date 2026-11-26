@@ -283,6 +283,12 @@ export interface StitchingInfo<TContext = Record<string, any>> {
    */
   localFields: Map<string, Set<string>>;
   /**
+   * `Type.field` keys whose user-supplied resolvers carry a `subscribe`
+   * function. The backbone leaves those subscription fields on the classic
+   * path instead of planning a Mesh PubSub hop over them.
+   */
+  userSubscribeFields?: ReadonlySet<string>;
+  /**
    * Progressive-override labels from the supergraph (incl. `percent(x)`).
    * Must be a reusable collection — one-shot Iterables would be exhausted
    * after the first request. Backbone consults these only when the request

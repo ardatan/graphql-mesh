@@ -5204,7 +5204,11 @@ function planRootField(
   // Subscription `@resolveTo(pubsubTopic:)` / `@pubsubOperation` → first-class Subscription hop.
   if (operation.operation === 'subscription') {
     const field = rootType.getFields()[fieldName];
-    const topicConfig = readPubSubTopicConfig(field);
+    // A user-supplied `subscribe` resolver on the same field wins: the field
+    // stays on the classic path (executor falls back when no hop is planned).
+    const topicConfig = stitchingInfo.userSubscribeFields?.has(`${rootType.name}.${fieldName}`)
+      ? undefined
+      : readPubSubTopicConfig(field);
     if (topicConfig) {
       const responseKey = fieldNode.alias?.value ?? fieldName;
       const childPath = [responseKey];

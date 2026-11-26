@@ -45,7 +45,9 @@ export function resolveToHopReturnType(
  * Parse `@resolveTo(result:)` into path segments (`items[0]` / `items.0` →
  * `['items','0']`), matching plan-time wrapSelectionUnderResultPath. Quoted
  * bracket keys follow lodash `get` / classic resolvers: `envelope['item']` and
- * `envelope["a.b"]` → `['envelope','item']` / `['envelope','a.b']`.
+ * `envelope["a.b"]` → `['envelope','item']` / `['envelope','a.b']`, and a
+ * backslash escapes the next character inside quotes (`envelope["a\\"b"]` →
+ * `['envelope','a"b']`).
  */
 export function parseResolveToResultSegments(resultPath: string | undefined): string[] {
   if (resultPath == null || resultPath === '') {
@@ -67,10 +69,24 @@ export function parseResolveToResultSegments(resultPath: string | undefined): st
       flush();
       const quote = resultPath[i + 1];
       if (quote === "'" || quote === '"') {
-        const end = resultPath.indexOf(`${quote}]`, i + 2);
-        if (end !== -1) {
-          out.push(resultPath.slice(i + 2, end));
-          i = end + 1;
+        // lodash `toPath`: a backslash escapes the next character (`\"` -> `"`).
+        let key = '';
+        let j = i + 2;
+        let closed = false;
+        for (; j < resultPath.length; j++) {
+          const c = resultPath[j]!;
+          if (c === '\\' && j + 1 < resultPath.length) {
+            key += resultPath[++j]!;
+          } else if (c === quote && resultPath[j + 1] === ']') {
+            closed = true;
+            break;
+          } else {
+            key += c;
+          }
+        }
+        if (closed) {
+          out.push(key);
+          i = j + 1;
           continue;
         }
       }

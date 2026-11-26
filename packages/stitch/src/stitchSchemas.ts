@@ -451,6 +451,7 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
 ): void {
   const subschemaFields = new Set<string>();
   const localFields = new Map<string, Set<string>>();
+  const userSubscribeFields = new Set<string>();
   for (const typeName in typeCandidates) {
     for (const candidate of typeCandidates[typeName]!) {
       if (!isObjectType(candidate.type) && !isInterfaceType(candidate.type)) {
@@ -488,10 +489,15 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
         continue;
       }
       fields.add(String(fieldName));
+      const fieldResolver = (typeResolvers as Record<string, any>)[fieldName];
+      if (typeof fieldResolver?.subscribe === 'function') {
+        userSubscribeFields.add(`${typeName}.${fieldName}`);
+      }
     }
   }
   // Persist for the backbone planner (Island nodes).
   stitchingInfo.localFields = localFields;
+  stitchingInfo.userSubscribeFields = userSubscribeFields;
 
   for (const [typeName, fieldNames] of localFields) {
     const type = schema.getType(typeName);
