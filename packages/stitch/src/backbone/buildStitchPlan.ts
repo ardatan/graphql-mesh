@@ -60,7 +60,6 @@ import {
   resolveToWriteNeededParentPaths,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
   sourceArgsSupportedByResolveToWrite,
-  type ResolveToPlanConfig,
 } from './plan/resolveTo/config.js';
 import {
   ensureResolveToKeyFieldDeps,
@@ -70,6 +69,7 @@ import {
   resolveToRssRemapsForField,
   type PlanCtx,
 } from './plan/resolveTo/deps.js';
+import { readPubSubResolveToConfig } from './plan/resolveTo/pubsub.js';
 import { buildPlanSchedule, collectExecutableHops, planHasCondition } from './planSchedule.js';
 import { flattenPlanControlFlow } from './planShape.js';
 import { preparePlanDocuments } from './preparePlanDocuments.js';
@@ -2968,33 +2968,6 @@ function collectFieldsForConcreteType(
   return fields;
 }
 
-type PubSubResolveToConfig = {
-  pubsubTopic: string;
-  filterBy?: string;
-  result?: string;
-};
-
-/** `@resolveTo(pubsubTopic:)` — subscription subscribe hop (no Fetch source trio required). */
-function readPubSubResolveToConfig(
-  field: { extensions?: unknown; astNode?: unknown } | undefined,
-): PubSubResolveToConfig | undefined {
-  if (field == null) {
-    return undefined;
-  }
-  const dirs = getDirectiveExtensions<{
-    resolveTo: ResolveToPlanConfig & { pubsubTopic?: string; filterBy?: string };
-  }>(field as any);
-  const first = dirs?.resolveTo?.[0];
-  if (!first?.pubsubTopic) {
-    return undefined;
-  }
-  return {
-    pubsubTopic: first.pubsubTopic,
-    filterBy: first.filterBy,
-    result: first.result,
-  };
-}
-
 function findSubschemaByName(
   stitchingInfo: StitchingInfo,
   sourceName: string,
@@ -3072,6 +3045,94 @@ function planContinueAfterLocalField(
   // (Bar.foo). Skip when merge continue already covered nested locals.
   // Use selection-preserving walk so abstract returns (Node) still find
   // concrete gateway-local fields under type conditions.
+  if (isObjectType(returnType) || isInterfaceType(returnType)) {
+    const nestedIslands = planLocalFieldIslandsFromSelections(
+      schema,
+      stitchingInfo,
+      returnType.name,
+      fieldNode.selectionSet.selections,
+      fragments,
+      variableValues,
+      childPath,
+      planCtx,
+      incompleteReasons,
+    );
+    if (nestedIslands.length === 1) {
+      return nestedIslands[0];
+    }
+    if (nestedIslands.length > 1) {
+      return { kind: 'Sequence', nodes: nestedIslands };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Continue after a PubSub event payload. The event is not produced by any
+ * subgraph, so every merge entry point may need to hydrate missing fields —
+ * unlike {@link planContinueAfterLocalField}, which assumes a source subschema
+ * (and yields nothing when a single owner leaves `targetSubschemas` empty).
+ */
+function planContinueAfterPubSubSubscribe(
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+  field: { type: any },
+  fieldNode: FieldNode,
+  fragments: Record<string, FragmentDefinitionNode>,
+  variableValues: Record<string, any>,
+  childPath: PathSegment[],
+  planCtx: PlanCtx,
+  incompleteReasons: string[],
+): StitchPlanNode | undefined {
+  if (!fieldNode.selectionSet) {
+    return undefined;
+  }
+  const returnType = getNamedType(field.type);
+  const nestedFields = flattenToFieldNodes(fieldNode.selectionSet.selections, fragments);
+  if (
+    (isObjectType(returnType) || isAbstractType(returnType)) &&
+    stitchingInfo.mergedTypes[returnType.name]
+  ) {
+    const merged = stitchingInfo.mergedTypes[returnType.name]!;
+    const resolverSubs = [...merged.resolvers.keys()];
+    const fetches: StitchPlanNode[] = [];
+    for (const sub of resolverSubs) {
+      const typeInSub = sub.transformedSchema?.getType(returnType.name);
+      if (
+        typeInSub == null ||
+        (!isObjectType(typeInSub) && !isInterfaceType(typeInSub) && !isUnionType(typeInSub))
+      ) {
+        continue;
+      }
+      // Restrict the entity selection to fields this subgraph actually defines
+      // (multi-subgraph Product: products owns name, inventory owns price).
+      const available =
+        isObjectType(typeInSub) || isInterfaceType(typeInSub) ? typeInSub.getFields() : null;
+      const forSub =
+        available == null
+          ? nestedFields
+          : nestedFields.filter(
+              f => f.name.value === '__typename' || available[f.name.value] != null,
+            );
+      if (!forSub.length) {
+        continue;
+      }
+      fetches.push({
+        kind: 'Fetch',
+        subschema: sub,
+        entityTypeName: returnType.name,
+        selectionSet: ensureTypename(selectionSetOf(forSub)),
+        flattenPaths: [childPath],
+      });
+    }
+    if (fetches.length === 1) {
+      return fetches[0];
+    }
+    if (fetches.length > 1) {
+      return { kind: 'Parallel', nodes: fetches };
+    }
+  }
+  // Non-merged return: nested gateway-local Islands (same as local continue).
   if (isObjectType(returnType) || isInterfaceType(returnType)) {
     const nestedIslands = planLocalFieldIslandsFromSelections(
       schema,
@@ -5148,8 +5209,10 @@ function planRootField(
     if (pubsub) {
       const responseKey = fieldNode.alias?.value ?? fieldName;
       const childPath = [responseKey];
+      // Event payload is external (no source subschema) — plan merge Fetches
+      // against every resolver entry, not planContinueAfterLocalField.
       const continuePlan = field
-        ? planContinueAfterLocalField(
+        ? planContinueAfterPubSubSubscribe(
             schema,
             stitchingInfo,
             field,
@@ -6877,8 +6940,8 @@ export function buildStitchPlan(
     };
   }
 
-  // Subscriptions are routed to schema execute in executor
-  // (classic subscribe + type merging). Planning them here is unused.
+  // Subscription `@resolveTo(pubsubTopic:)` is planned as PubSubSubscribe;
+  // other subscription roots still fall back to schema execute in the executor.
 
   // Abstract / interface / union selections are planned (inline fragments on
   // root + entity hops on concrete members). Do not mark incomplete solely for
@@ -10174,7 +10237,7 @@ function collectExecutableFetches(
     }
     return;
   }
-  if (node.kind === 'Island') {
+  if (node.kind === 'Island' || node.kind === 'PubSubSubscribe') {
     if (node.continue) {
       collectExecutableFetches(node.continue, out);
     }
@@ -12593,6 +12656,13 @@ function assignDepsOnly(
         continue: node.continue ? assign(node.continue, [...islandBarrier, islandId]) : undefined,
       };
     }
+    if (node.kind === 'PubSubSubscribe') {
+      // Subscribe itself is not a ScheduledHop; annotate continue Fetches only.
+      return {
+        ...node,
+        continue: node.continue ? assign(node.continue, islandBarrier) : undefined,
+      };
+    }
     if (node.kind === 'Condition') {
       return {
         ...node,
@@ -12667,7 +12737,10 @@ function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode {
       });
     }
     if (
-      (node.kind === 'Fetch' || node.kind === 'BatchFetch' || node.kind === 'Island') &&
+      (node.kind === 'Fetch' ||
+        node.kind === 'BatchFetch' ||
+        node.kind === 'Island' ||
+        node.kind === 'PubSubSubscribe') &&
       node.continue
     ) {
       collectWrites(node.continue);
@@ -12792,7 +12865,7 @@ function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode {
         continue: node.continue ? rewrite(node.continue) : undefined,
       };
     }
-    if (node.kind === 'Fetch' || node.kind === 'Island') {
+    if (node.kind === 'Fetch' || node.kind === 'Island' || node.kind === 'PubSubSubscribe') {
       return {
         ...node,
         continue: node.continue ? rewrite(node.continue) : undefined,
@@ -12824,6 +12897,12 @@ function collectAnnotatedIds(node: StitchPlanNode, out: string[]): void {
       (node.kind === 'Island' || node.kind === 'Fetch' || node.kind === 'BatchFetch') &&
       node.continue
     ) {
+      collectAnnotatedIds(node.continue, out);
+    }
+    return;
+  }
+  if (node.kind === 'PubSubSubscribe') {
+    if (node.continue) {
       collectAnnotatedIds(node.continue, out);
     }
     return;

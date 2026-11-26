@@ -64,6 +64,7 @@
   },
   "devDependencies": {
     "@apollo/client": "^4.3.8",
+    "@graphql-hive/pubsub": "^3.0.0",
     "@graphql-tools/mock": "^10.1.5",
     "array-shuffle": "4.1.0",
     "dataloader": "^2.2.3",

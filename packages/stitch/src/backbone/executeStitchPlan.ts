@@ -65,6 +65,7 @@ import {
   stableStringifyContext,
 } from './contextArguments.js';
 import { executeResolveToBatchFetch } from './execute/resolveTo/batch.js';
+import { executePubSubSubscribe, findRootPubSubSubscribe } from './execute/resolveTo/pubsub.js';
 import {
   coerceProjectedResolveToLeaf,
   extractResolveToResult,
@@ -1431,7 +1432,7 @@ function errorFromIslandThrow(
 }
 
 /** After plan execute: fill missing nullable roots with null; bubble non-null. */
-function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
+export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
   const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
   const data: Record<string, any> = { ...ctx.data };
   let nullWhole = false;
@@ -5600,7 +5601,7 @@ export function executeStitchPlan(
   schema: GraphQLSchema,
   plan: StitchPlan,
   request: ExecutionRequest,
-): MaybePromise<ExecutionResult> {
+): MaybePromise<ExecutionResult | AsyncIterable<ExecutionResult>> {
   // Live coerced map for Island / local getArgumentValues; wire bag for raw hops.
   // Defaults / Yoga `undefined` ghosts are still handled on first read via
   // `ensureVariableValue` (Condition / runIf / hop binds / Island args).
@@ -5654,6 +5655,13 @@ export function executeStitchPlan(
     entityByRepHash: new Map(),
     planRoot: plan.root,
   };
+
+  const pubsubRoot = findRootPubSubSubscribe(plan.root);
+  if (pubsubRoot != null && plan.operation.operation === 'subscription') {
+    // Subscribe hop yields an AsyncIterable; per-event continue hydrates via
+    // executeDataflowPlan. Status flips to HYDRATED after each event.
+    return executePubSubSubscribe(schema, plan, pubsubRoot, ctx);
+  }
 
   return handleMaybePromise(
     () => executeDataflowPlan(plan.root, ctx, plan.schedule),
