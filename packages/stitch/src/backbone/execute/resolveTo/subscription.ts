@@ -4,6 +4,7 @@ import {
   GraphQLError,
   isAbstractType,
   isObjectType,
+  OperationTypeNode,
   type ExecutionResult,
   type GraphQLOutputType,
   type GraphQLResolveInfo,
@@ -19,6 +20,8 @@ import {
   mapAsyncIterator,
   type MaybePromise,
 } from '@whatwg-node/promise-helpers';
+import { getStitchingInfo } from '../../../getStitchingInfo.js';
+import { resolveLocalFieldResult } from '../../../resolveLocalFieldResult.js';
 import { asGetArgumentValuesVariables } from '../../../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from '../../backboneStatus.js';
 import { executeDataflowPlan, finalizeRootResult } from '../../executeStitchPlan.js';
@@ -128,7 +131,8 @@ function buildSubscribeInfoStub(
   node: SubscriptionNode,
   ctx: BackboneExecutionContext,
 ): GraphQLResolveInfo {
-  const parentType = getDefinedRootType(schema, 'subscription');
+  // OperationTypeNode enum (not string) — required for graphql@16 types.
+  const parentType = getDefinedRootType(schema, OperationTypeNode.SUBSCRIPTION);
   const field = parentType.getFields()[node.fieldNode.name.value];
   return {
     ...(ctx.infoStub as GraphQLResolveInfo),
@@ -146,12 +150,14 @@ function buildSubscribeInfoStub(
 }
 
 /**
- * Write one event payload under `responseKey`, run continue (sync-friendly),
- * and finalize. Shared by the 1:1 map path and the filterBy skip loop.
+ * Write one event payload under `responseKey`, hydrate missing entity fields
+ * (classic pubsub merge: keep event leaves, fetch only missing / nested), and
+ * finalize. Shared by the 1:1 map path and the filterBy skip loop.
  */
 function applyEventAndContinue(
   node: SubscriptionNode,
   ctx: BackboneExecutionContext,
+  info: GraphQLResolveInfo,
   rawPayload: unknown,
   fieldType: GraphQLOutputType | undefined,
 ): MaybePromise<ExecutionResult> {
@@ -165,7 +171,27 @@ function applyEventAndContinue(
 
   setBackboneStatus(ctx.contextValue, BackboneStatus.EXECUTING);
   return handleMaybePromise(
-    () => (node.continue ? executeDataflowPlan(node.continue, ctx) : undefined),
+    () => {
+      // Prefer missing-field hydration so event payload leaves win (e.g. edfs
+      // publishes name/price; only review needs entity resolution). Planned
+      // continue Fetches re-fetch owned leaves and overwrite the event.
+      const stitchingInfo = getStitchingInfo(ctx.schema);
+      if (stitchingInfo != null) {
+        return handleMaybePromise(
+          () =>
+            resolveLocalFieldResult(
+              ctx.data[node.responseKey],
+              ctx.contextValue as Record<string, any>,
+              info,
+              stitchingInfo,
+            ),
+          hydrated => {
+            ctx.data[node.responseKey] = hydrated;
+          },
+        );
+      }
+      return node.continue ? executeDataflowPlan(node.continue, ctx) : undefined;
+    },
     () => finalizeRootResult(ctx),
     undefined,
     () => {
@@ -196,7 +222,7 @@ export function executeSubscription(
     );
   }
 
-  const parentType = getDefinedRootType(schema, 'subscription');
+  const parentType = getDefinedRootType(schema, OperationTypeNode.SUBSCRIPTION);
   const field = parentType.getFields()[node.fieldNode.name.value];
   const args =
     field != null
@@ -215,7 +241,7 @@ export function executeSubscription(
   const source = pubsub.subscribe(topic);
 
   const onEvent = (rawPayload: unknown): MaybePromise<ExecutionResult> =>
-    applyEventAndContinue(node, ctx, rawPayload, field?.type);
+    applyEventAndContinue(node, ctx, info, rawPayload, field?.type);
 
   // No filter: 1:1 map (mapAsyncIterator). filterBy must skip — custom pull.
   if (!filterFn) {
@@ -299,7 +325,8 @@ export function applySubscriptionEventPayload(
   ctx: BackboneExecutionContext,
   payload: unknown,
 ): MaybePromise<ExecutionResult> {
-  const parentType = getDefinedRootType(schema, 'subscription');
+  const parentType = getDefinedRootType(schema, OperationTypeNode.SUBSCRIPTION);
   const field = parentType.getFields()[node.fieldNode.name.value];
-  return applyEventAndContinue(node, ctx, payload, field?.type);
+  const info = buildSubscribeInfoStub(schema, node, ctx);
+  return applyEventAndContinue(node, ctx, info, payload, field?.type);
 }
