@@ -443,7 +443,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
   });
 
   describe('event hydration', () => {
-    function makeEventSchema(hooks: { onReview?: (id: string) => void } = {}) {
+    function makeEventSchema(hooks: { onReview?: (id: string) => unknown } = {}) {
       const products = makeExecutableSchema({
         typeDefs: /* GraphQL */ `
           interface Event {
@@ -492,8 +492,8 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         `,
         resolvers: {
           Query: {
-            reviewById: (_: unknown, { id }: { id: string }) => {
-              hooks.onReview?.(id);
+            reviewById: async (_: unknown, { id }: { id: string }) => {
+              await hooks.onReview?.(id);
               return { id, content: `content-${id}`, rating: 5 };
             },
           },
@@ -535,6 +535,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
               newProduct: Product! @resolveTo(pubsubTopic: "new_product")
               newEvent: Event! @resolveTo(pubsubTopic: "new_event")
               tick: Instant! @resolveTo(pubsubTopic: "tick")
+              count: Int! @resolveTo(pubsubTopic: "items", result: "items.length")
               fromEnvelope: Product! @resolveTo(pubsubTopic: "envelope", result: "envelope['item']")
               gated: Product! @resolveTo(pubsubTopic: "new_product", filterBy: "context.gate(root)")
             }
@@ -873,6 +874,79 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       expect(event.data).toEqual({ fromEnvelope: { id: '6', name: 'Boxed' } });
     });
 
+    it('scopes hydrated aliases to their response key', async () => {
+      const event = await firstEvent(
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              details: review {
+                content
+              }
+              d: details {
+                review {
+                  id
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '3', name: 'Desk', review: { id: '3' } },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: { details: { content: 'content-3' }, d: null },
+      });
+    });
+
+    it('applies classic result semantics to array paths such as items.length', async () => {
+      const event = await firstEvent(
+        /* GraphQL */ `
+          subscription {
+            count
+          }
+        `,
+        'items',
+        { items: [{ id: '1' }, { id: '2' }] },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({ count: 2 });
+    });
+
+    it('drops an event whose hydration finishes after return()', async () => {
+      let release!: () => void;
+      let reviewStarted!: () => void;
+      const started = new Promise<void>(resolve => (reviewStarted = resolve));
+      const onReview = () =>
+        new Promise<void>(resolve => {
+          release = resolve;
+          reviewStarted();
+        });
+      await using pubsub = new MemPubSub();
+      const executor = getBackboneExecutorBySchema(makeEventSchema({ onReview }));
+      const result = await executor({
+        document: parse(/* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              review {
+                content
+              }
+            }
+          }
+        `),
+        context: { pubsub },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      const pending = iter.next();
+      setTimeout(() => pubsub.publish('new_product', { id: '2', review: { id: '2' } }), 0);
+      await started;
+      await iter.return?.();
+      release();
+      await expect(pending).resolves.toMatchObject({ done: true });
+    });
+
     it.each(['newProduct', 'gated'])(
       'closes the source and rejects when hydration of %s fails',
       async field => {
@@ -973,6 +1047,52 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         }
       }
     `);
+
+    describe('throw()', () => {
+      const run = async (iterator: Record<string, unknown>) => {
+        const result = await makeFilteredExecutor()({
+          document,
+          context: {
+            pubsub: { subscribe: () => ({ [Symbol.asyncIterator]: () => iterator }) },
+            seen: () => true,
+          },
+        });
+        assertAsyncIterable<ExecutionResult>(result);
+        return result[Symbol.asyncIterator]();
+      };
+      const boom = new Error('boom');
+
+      it('closes a source that handled throw() but stayed open (done: false)', async () => {
+        const ret = jest.fn(async () => ({ done: true as const, value: undefined }));
+        const iter = await run({
+          next: () => new Promise(() => {}),
+          throw: async () => ({ done: false, value: undefined }),
+          return: ret,
+        });
+        await expect(iter.throw!(boom)).rejects.toBe(boom);
+        expect(ret).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not close a source again once throw() finished it (done: true)', async () => {
+        const ret = jest.fn(async () => ({ done: true as const, value: undefined }));
+        const iter = await run({
+          next: () => new Promise(() => {}),
+          throw: async () => ({ done: true, value: undefined }),
+          return: ret,
+        });
+        await expect(iter.throw!(boom)).rejects.toBe(boom);
+        expect(ret).not.toHaveBeenCalled();
+      });
+
+      it('returns a rejected promise even when cleanup is fully synchronous', async () => {
+        const iter = await run({ next: () => new Promise(() => {}) });
+        let returned: Promise<unknown> | undefined;
+        expect(() => {
+          returned = iter.throw!(boom);
+        }).not.toThrow();
+        await expect(returned).rejects.toBe(boom);
+      });
+    });
 
     it('closes a source without throw() before surfacing the error', async () => {
       const ret = jest.fn(async () => ({ done: true as const, value: undefined }));

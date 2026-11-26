@@ -100,6 +100,23 @@ function hydrateNestedSelections(
     info,
   );
   const fields = concreteType.getFields();
+  const payloadKeyOf = (fieldNode: FieldNode): string | undefined => {
+    const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
+    // Publishers cannot know subscriber aliases: payload is keyed by schema
+    // field name, the alias only names the response position.
+    return hasOwn(objectValue, responseKey)
+      ? responseKey
+      : hasOwn(objectValue, fieldNode.name.value)
+        ? fieldNode.name.value
+        : undefined;
+  };
+  const selectionsPerPayloadKey = new Map<string, number>();
+  for (const fieldNode of fieldNodes) {
+    const payloadKey = payloadKeyOf(fieldNode);
+    if (payloadKey != null) {
+      selectionsPerPayloadKey.set(payloadKey, (selectionsPerPayloadKey.get(payloadKey) ?? 0) + 1);
+    }
+  }
   const writes: Array<[string, unknown]> = [];
   let chain: MaybePromise<void>;
   for (const fieldNode of fieldNodes) {
@@ -108,16 +125,15 @@ function hydrateNestedSelections(
       continue;
     }
     const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
-    // Publishers cannot know subscriber aliases: payload is keyed by schema
-    // field name, the alias only names the response position.
-    const payloadKey = hasOwn(objectValue, responseKey)
-      ? responseKey
-      : hasOwn(objectValue, fieldNode.name.value)
-        ? fieldNode.name.value
-        : undefined;
+    const payloadKey = payloadKeyOf(fieldNode);
     if (payloadKey == null || objectValue[payloadKey] == null) {
       continue;
     }
+    // One selection per payload field: replace the field itself, so another
+    // selection's schema-field-name fallback never reads an alias-keyed
+    // hydrated value. Several selections share the payload field (aliases):
+    // each gets its own response key so they cannot overwrite each other.
+    const writeKey = selectionsPerPayloadKey.get(payloadKey) === 1 ? payloadKey : responseKey;
     const nestedInfo = buildNestedSubscribeInfo(
       info,
       fieldNode,
@@ -133,9 +149,7 @@ function hydrateNestedSelections(
           () => hydrateEventPayload(objectValue[payloadKey], context, nestedInfo, stitchingInfo),
           hydrated => {
             if (hydrated !== objectValue[payloadKey]) {
-              // Per response key: aliases of the same payload field select
-              // different sub-fields and must not overwrite each other.
-              writes.push([responseKey, hydrated]);
+              writes.push([writeKey, hydrated]);
             }
           },
         ),

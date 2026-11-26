@@ -34,7 +34,7 @@ import { BackboneStatus, setBackboneStatus } from '../../backboneStatus.js';
 import { executeDataflowPlan, finalizeRootResult } from '../../executeStitchPlan.js';
 import type { BackboneExecutionContext, StitchPlan, StitchPlanNode } from '../../types.js';
 import { cloneRecord, hydrateEventPayload } from '../hydrateEventPayload.js';
-import { extractResolveToResult } from './write.js';
+import { parseResolveToResultSegments } from './write.js';
 
 type SubscriptionNode = Extract<StitchPlanNode, { kind: 'Subscription' }>;
 
@@ -105,6 +105,33 @@ function stampEventTypename(payload: unknown, fieldType: GraphQLOutputType | und
     owned.__typename = named.name;
   }
   return owned;
+}
+
+/**
+ * Classic `additionalResolvers` pubsub `result` semantics (lodash `get`): a
+ * root list maps the expression over its items, every other value is walked
+ * by plain property access — `items.length` is the list length, not a
+ * per-element lookup like the Fetch / BatchFetch list projection.
+ */
+function extractPubSubResult(payload: unknown, resultPath: string | undefined): unknown {
+  const segments = parseResolveToResultSegments(resultPath);
+  if (!segments.length) {
+    return payload;
+  }
+  const extract = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+      return value.map(extract);
+    }
+    let current: any = value;
+    for (const segment of segments) {
+      if (current == null) {
+        return null;
+      }
+      current = current[segment];
+    }
+    return current === undefined ? null : current;
+  };
+  return extract(payload);
 }
 
 /** Unwrap Parallel/Condition wrappers to the root Subscription hop, if any. */
@@ -180,7 +207,7 @@ function applyEventAndContinue(
   rawPayload: unknown,
   fieldType: GraphQLOutputType | undefined,
 ): MaybePromise<ExecutionResult> {
-  const payload = stampEventTypename(extractResolveToResult(rawPayload, node.result), fieldType);
+  const payload = stampEventTypename(extractPubSubResult(rawPayload, node.result), fieldType);
   const ctx: BackboneExecutionContext = {
     ...baseCtx,
     data: { [node.responseKey]: payload },
@@ -331,7 +358,8 @@ export function executeSubscription(
                 }
                 return handleMaybePromise(
                   () => onEvent(step.value),
-                  value => ({ done: false as const, value }),
+                  // return() may land mid-hydration: drop the event, not deliver it.
+                  value => (closed ? done() : { done: false as const, value }),
                   terminate,
                 );
               },
@@ -351,15 +379,25 @@ export function executeSubscription(
           closed = true;
           return fakePromise(handleMaybePromise(closeSource, done));
         },
-        throw(err: unknown): Promise<IteratorResult<ExecutionResult>> {
+        // Native async boundary: even fully synchronous cleanup yields a
+        // rejected promise, never a synchronous throw.
+        async throw(err: unknown): Promise<IteratorResult<ExecutionResult>> {
           closed = true;
-          const closeWithThrow = (): MaybePromise<unknown> =>
-            typeof iter.throw === 'function' ? iter.throw(err) : closeSource();
           // Always release the source (listener / queue) before surfacing err.
-          const rejectWithErr = () => fakeRejectPromise<IteratorResult<ExecutionResult>>(err);
-          return handleMaybePromise(closeWithThrow, rejectWithErr, rejectWithErr) as Promise<
-            IteratorResult<ExecutionResult>
-          >;
+          // A source that handled throw() but reports done: false stays open.
+          try {
+            if (typeof iter.throw === 'function') {
+              const step = await iter.throw(err);
+              if (step?.done !== true) {
+                await closeSource();
+              }
+            } else {
+              await closeSource();
+            }
+          } catch {
+            // Cleanup failures must not mask the original error.
+          }
+          throw err;
         },
         [Symbol.asyncIterator]() {
           return this;
