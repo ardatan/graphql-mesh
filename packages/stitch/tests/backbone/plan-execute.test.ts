@@ -2316,6 +2316,180 @@ describe('stitching backbone', () => {
     });
   });
 
+  it('does not merge resolveToWrite hops with different delegated root fields', async () => {
+    // Book.author→bookAuthor and Node.author→nodeAuthor must stay separate.
+    // Widening a merged hop to Node would give Magazine the bookAuthor result.
+    // Book must keep bookAuthor only (not also receive nodeAuthor).
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          bookAuthor(id: ID!): Author
+          nodeAuthor(id: ID!): Author
+        }
+      `,
+      resolvers: {
+        Query: {
+          bookAuthor: (_: unknown, { id }: { id: string }) => ({
+            id,
+            name: `bookAuthor-${id}`,
+          }),
+          nodeAuthor: (_: unknown, { id }: { id: string }) => ({
+            id,
+            name: `nodeAuthor-${id}`,
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+      ],
+      typeDefs: /* GraphQL */ `
+        interface Node {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Book implements Node {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Magazine implements Node {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          items: [Node]
+        }
+      `,
+      resolvers: {
+        Query: {
+          items: () => [
+            { __typename: 'Book', id: 'b', authorId: '1' },
+            { __typename: 'Magazine', id: 'm', authorId: '2' },
+          ],
+        },
+        Node: { __resolveType: (o: { __typename: string }) => o.__typename },
+        Book: { author: () => null },
+        Magazine: { author: () => null },
+      },
+    });
+    for (const [typeName, sourceFieldName] of [
+      ['Book', 'bookAuthor'],
+      ['Node', 'nodeAuthor'],
+      ['Magazine', 'nodeAuthor'],
+    ] as const) {
+      const type = schema.getType(typeName) as any;
+      const field = type.getFields().author;
+      field.extensions = {
+        ...field.extensions,
+        directives: {
+          resolveTo: [
+            {
+              sourceName: 'authors',
+              sourceTypeName: 'Query',
+              sourceFieldName,
+              sourceArgs: { id: '{root.authorId}' },
+            },
+          ],
+        },
+      };
+    }
+    const document = parse(/* GraphQL */ `
+      {
+        items {
+          ... on Book {
+            id
+            author {
+              name
+            }
+          }
+          ... on Node {
+            id
+            author {
+              name
+            }
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findAuthorFetches = (n: any, acc: any[] = []): any[] => {
+      if (!n) return acc;
+      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'author') acc.push(n);
+      if (n.continue) findAuthorFetches(n.continue, acc);
+      if (n.nodes) for (const c of n.nodes) findAuthorFetches(c, acc);
+      if (n.kind === 'Condition') {
+        if (n.ifClause) findAuthorFetches(n.ifClause, acc);
+        if (n.elseClause) findAuthorFetches(n.elseClause, acc);
+      }
+      return acc;
+    };
+    const fetches = findAuthorFetches(plan.root);
+    const rootFields = new Set(
+      fetches.map((h: any) => h.rootField?.alias?.value ?? h.rootField?.name?.value),
+    );
+    expect(rootFields.has('bookAuthor')).toBe(true);
+    expect(rootFields.has('nodeAuthor')).toBe(true);
+    expect(fetches.length).toBeGreaterThanOrEqual(2);
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      items: [
+        { id: 'b', author: { name: 'bookAuthor-1' } },
+        { id: 'm', author: { name: 'nodeAuthor-2' } },
+      ],
+    });
+  });
+
+  it('replaces seeded parent property on first Island write (no mergeRootValues)', async () => {
+    // Query.item seeds tags: ["seed"]; Island returns []. Old write replaced;
+    // merging as a prior resolver result would keep the longer seeded list.
+    const schema = stitchSchemas({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          id: ID!
+          tags: [String]
+        }
+        type Query {
+          item: Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          item: () => ({ id: '1', tags: ['seed'] }),
+        },
+        Item: {
+          tags: () => [],
+        },
+      },
+    });
+    const document = parse(/* GraphQL */ `
+      {
+        item {
+          id
+          tags
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ item: { id: '1', tags: [] } });
+  });
+
   it('preserves null-bubbled resolveToWrite error path suffixes (repeated keys + resultPath)', async () => {
     // Forced relocate must keep deeper suffixes for:
     // - repeated response keys (`profile.profile.name`)
@@ -2628,6 +2802,110 @@ describe('stitching backbone', () => {
     const fieldPaths = (atField.errors ?? []).map(e => (e as GraphQLError).path?.join('.'));
     expect(fieldPaths).toContain('book.projected');
     expect(fieldPaths.some(p => p?.includes('items'))).toBe(false);
+  });
+
+  it('harvestEmbeddedErrors strips resultPath before walk-leaf suffix fallback', async () => {
+    // Embedded error under members[0] arrives with source path still carrying
+    // items.0. Walk is at book.projected.members.0 — walk-leaf fallback must
+    // not latch onto the consumed items index (would repeat members.0).
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Member {
+          name: String!
+        }
+        type Author {
+          id: ID!
+          members: [Member]
+        }
+        type Wrapper {
+          items: [Author]
+        }
+        type Query {
+          wrapped(id: ID!): Wrapper
+        }
+      `,
+      resolvers: {
+        Query: {
+          wrapped: () => null,
+        },
+      },
+    });
+    const err = new GraphQLError('member failed', {
+      path: ['items', 0, 'members', 0, 'name'],
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'authors',
+          schema: authors,
+          executor: (async () => ({
+            data: {
+              wrapped: {
+                items: [
+                  {
+                    id: '1',
+                    members: [err as any],
+                  },
+                ],
+              },
+            },
+            errors: [err],
+          })) as ReturnType<typeof createDefaultExecutor>,
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          authorId: ID!
+          projected: Author
+        }
+        type Author {
+          id: ID!
+          members: [Member]
+        }
+        type Member {
+          name: String!
+        }
+        type Query {
+          book: Book
+        }
+      `,
+      resolvers: {
+        Query: { book: () => ({ id: 'b1', authorId: '1', projected: null }) },
+        Book: { projected: () => null },
+      },
+    });
+    const field = (schema.getType('Book') as any).getFields().projected;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'wrapped',
+            sourceArgs: { id: '{root.authorId}' },
+            result: 'items[0]',
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        book {
+          projected {
+            members {
+              name
+            }
+          }
+        }
+      }
+    `);
+    const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
+    const paths = (result.errors ?? []).map(e => (e as GraphQLError).path?.join('.'));
+    expect(paths).toContain('book.projected.members.0.name');
+    expect(paths.some(p => p?.includes('members.0.members'))).toBe(false);
+    expect(paths.some(p => p?.includes('items'))).toBe(false);
   });
 
   it('keeps root mutation resolveToWrite hops in document order', async () => {

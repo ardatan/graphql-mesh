@@ -45,6 +45,7 @@ import {
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import {
   getDefinedRootType,
+  getDirectiveExtensions,
   mergeDeep,
   relocatedError,
   type ExecutionRequest,
@@ -66,7 +67,7 @@ import {
   getBatchedMergeEntry,
   inferMergeArgName,
 } from './mergeEntry.js';
-import { markPlanResolvedField } from './planResolvedFields.js';
+import { isPlanResolvedField, markPlanResolvedField } from './planResolvedFields.js';
 import {
   buildPlanSchedule,
   collectExecutableHops,
@@ -855,31 +856,46 @@ function responsePathFromSegments(
  * Prefer `basePath` as a prefix / contiguous subsequence. Fall back to the
  * first (not last) occurrence of the walk leaf so repeated keys
  * (`profile.profile.name`) keep the inner segments — `lastIndexOf` dropped them.
+ *
+ * When `resultPathSegments` is set (post-`resultPath` extract), strip those
+ * consumed projection segments from the source-relative path first so the
+ * walk-leaf fallback cannot latch onto an earlier `items.0` index and repeat
+ * projected segments under the gateway path.
  */
 function errorPathSuffixUnder(
   original: ReadonlyArray<string | number> | undefined,
   basePath: ReadonlyArray<string | number>,
+  resultPathSegments?: readonly string[],
 ): ReadonlyArray<string | number> {
   if (!original?.length || !basePath.length) {
     return [];
   }
-  if (
-    original.length > basePath.length &&
-    basePath.every((seg, i) => original[i] === seg)
-  ) {
-    return original.slice(basePath.length);
+  let path: ReadonlyArray<string | number> = original;
+  if (resultPathSegments?.length) {
+    for (let start = 0; start <= original.length - resultPathSegments.length; start++) {
+      if (resultPathSegments.every((seg, i) => String(original[start + i]) === seg)) {
+        path = [...original.slice(0, start), ...original.slice(start + resultPathSegments.length)];
+        break;
+      }
+    }
   }
-  for (let start = 0; start <= original.length - basePath.length; start++) {
-    if (basePath.every((seg, i) => original[start + i] === seg)) {
-      return original.slice(start + basePath.length);
+  if (
+    path.length > basePath.length &&
+    basePath.every((seg, i) => path[i] === seg)
+  ) {
+    return path.slice(basePath.length);
+  }
+  for (let start = 0; start <= path.length - basePath.length; start++) {
+    if (basePath.every((seg, i) => path[start + i] === seg)) {
+      return path.slice(start + basePath.length);
     }
   }
   // Source-relative paths (post-`resultPath` extract) often share only the
   // walk leaf with the gateway path — take the suffix after its first hit.
   const walkLeaf = basePath[basePath.length - 1]!;
-  const idx = original.indexOf(walkLeaf);
-  if (idx >= 0 && idx < original.length - 1) {
-    return original.slice(idx + 1);
+  const idx = path.indexOf(walkLeaf);
+  if (idx >= 0 && idx < path.length - 1) {
+    return path.slice(idx + 1);
   }
   return [];
 }
@@ -901,6 +917,8 @@ function harvestEmbeddedErrors(
    * do not leak into the gateway response path.
    */
   relocateToPath = false,
+  /** Consumed `@resolveTo(result:)` segments; strip before suffix fallback. */
+  resultPathSegments?: readonly string[],
 ): any {
   if (value == null) {
     return value;
@@ -912,7 +930,7 @@ function harvestEmbeddedErrors(
         // Null-bubbled errors keep a deeper original path (e.g. profile.name
         // while the value sits at profile). Preserve that suffix under the
         // walk path so fan-out does not stop at the nullable ancestor.
-        const suffix = errorPathSuffixUnder(value.path, path);
+        const suffix = errorPathSuffixUnder(value.path, path, resultPathSegments);
         if (suffix.length) {
           relocatedPath = [...path, ...suffix];
         }
@@ -958,6 +976,7 @@ function harvestEmbeddedErrors(
           errors,
           seen,
           relocateToPath,
+          resultPathSegments,
         );
         if (next !== value[i]) {
           if (!out) {
@@ -983,6 +1002,7 @@ function harvestEmbeddedErrors(
           errors,
           seen,
           relocateToPath,
+          resultPathSegments,
         );
         if (next !== value[key]) {
           if (!out) {
@@ -3344,6 +3364,16 @@ function executeFetchNode(
         ) {
           continue;
         }
+        // Concrete type with its own @resolveTo source field must not also
+        // receive an abstract (Node) hop's different source (bookAuthor vs
+        // nodeAuthor). Book keeps bookAuthor only; Magazine still matches Node.
+        if (
+          declaringType &&
+          isInterfaceType(declaringType) &&
+          clientFieldHasDifferentResolveToSource(p, declaringType, ctx.schema, sourceField, clientFieldNode)
+        ) {
+          continue;
+        }
         const existingIdx = byParent.get(p);
         if (existingIdx != null) {
           parentsWithPaths[existingIdx]!.gatewayPaths.push(gatewayPath);
@@ -3384,9 +3414,12 @@ function executeFetchNode(
         // Partially overlapping interface hops stay separate so OnlyA/OnlyB are
         // not skipped, but a Shared parent can match both. Merge composite
         // writes into the same responseKey (author { id } ∪ author { name })
-        // instead of letting the later hop overwrite. Null/error still replaces.
+        // instead of letting the later hop overwrite. Seeded parent properties
+        // (Query.item returned tags) are not prior plan writes — replace those.
+        // Null/error still replaces.
         if (
           fieldValue != null &&
+          isPlanResolvedField(obj, responseKey) &&
           Object.prototype.hasOwnProperty.call(obj, responseKey) &&
           obj[responseKey] != null
         ) {
@@ -3495,6 +3528,7 @@ function executeFetchNode(
         harvestedErrors,
         undefined,
         true,
+        resultPath ? parseResolveToResultSegments(resultPath) : undefined,
       );
       for (const err of harvestedErrors) {
         const gqlErr = err instanceof GraphQLError ? err : new GraphQLError(String(err));
@@ -4385,8 +4419,10 @@ function executeIslandNode(
           const harvested = harvestEmbeddedErrors(result, pathSegments, ctx.errors);
           // Same Shared-parent dual-write merge as resolveToWrite: keep both
           // composite selections when overlapping interface Islands match.
+          // Seeded parent properties are not prior plan writes — replace those.
           if (
             harvested != null &&
+            isPlanResolvedField(parent, responseKey) &&
             Object.prototype.hasOwnProperty.call(parent, responseKey) &&
             parent[responseKey] != null
           ) {
@@ -4913,6 +4949,42 @@ function parentMatchesIslandType(
   }
   const runtime = schema.getType(tn);
   return isObjectType(runtime) && isTypeSubTypeOf(schema, runtime, parentType);
+}
+
+/**
+ * When an abstract resolveToWrite hop runs, skip concretes whose own field
+ * `@resolveTo` names a different subgraph root field than this hop. Prevents
+ * Book (bookAuthor) from also receiving Node's nodeAuthor write.
+ */
+function clientFieldHasDifferentResolveToSource(
+  parent: Record<string, any>,
+  declaringType: GraphQLInterfaceType,
+  schema: GraphQLSchema,
+  hopRootField: FieldNode,
+  clientFieldNode: FieldNode | undefined,
+): boolean {
+  const tn = parent.__typename;
+  if (tn == null || tn === declaringType.name) {
+    return false;
+  }
+  const concrete = schema.getType(tn);
+  if (!isObjectType(concrete)) {
+    return false;
+  }
+  const clientFieldName = clientFieldNode?.name.value ?? hopRootField.name.value;
+  const field = concrete.getFields()[clientFieldName];
+  if (!field) {
+    return false;
+  }
+  const dirs = getDirectiveExtensions<{ resolveTo: Array<{ sourceFieldName?: string }> }>(
+    field as any,
+  );
+  const concreteSource = dirs?.resolveTo?.[0]?.sourceFieldName;
+  if (!concreteSource) {
+    return false;
+  }
+  const hopSource = hopRootField.name.value;
+  return concreteSource !== hopSource;
 }
 
 function collectAliasParents(

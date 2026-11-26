@@ -3458,11 +3458,16 @@ function localFieldHopContractKey(node: StitchPlanNode): string | null {
   }
   if (node.kind === 'Fetch' && node.resolveToWrite) {
     const rtw = node.resolveToWrite;
+    // Include delegated root field so Book.author→bookAuthor and
+    // Node.author→nodeAuthor never share a contract key (merge would keep
+    // only the first source field and mis-route Magazine via widened Node).
+    const rootFieldName =
+      node.rootField?.alias?.value ?? node.rootField?.name.value ?? '';
     return `FetchRtw:${rtw.responseKey}:${(node.flattenPaths ?? [])
       .map(p => p.join('\0'))
       .join(
         '/',
-      )}:${node.subschema.name ?? ''}:${rtw.resultPath ?? ''}:${rtw.operation ?? ''}:${JSON.stringify(
+      )}:${node.subschema.name ?? ''}:${rootFieldName}:${rtw.resultPath ?? ''}:${rtw.operation ?? ''}:${JSON.stringify(
       rtw.argsFromParent ?? null,
     )}:${JSON.stringify(rtw.argsFromFieldArgs ?? null)}`;
   }
