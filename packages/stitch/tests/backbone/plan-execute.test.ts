@@ -1,4 +1,4 @@
-import { Kind, OperationTypeNode, parse, print } from 'graphql';
+import { GraphQLError, Kind, OperationTypeNode, parse, print } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
@@ -2064,10 +2064,10 @@ describe('stitching backbone', () => {
     });
   });
 
-  it('merges composite resolveToWrite selections for Shared overlapping interfaces', async () => {
-    // Alpha.author { id } and Beta.author { name } stay separate hops (OnlyA /
-    // OnlyB). Shared implements both — dual-write must merge into one author
-    // object, not let the later hop overwrite { id } with { name }.
+  it('merges composite resolveToWrite + Island selections for Shared overlapping interfaces', async () => {
+    // Alpha.author is @resolveTo (Fetch); Beta.author is a local Island resolver.
+    // Shared implements both — dual-write must merge both write paths into one
+    // author object ({ id } from resolveToWrite + { name } from Island).
     const authors = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Author {
@@ -2082,7 +2082,7 @@ describe('stitching backbone', () => {
         Query: {
           author: (_: unknown, { id }: { id: string }) => ({
             id,
-            name: `Name-${id}`,
+            name: `Remote-${id}`,
           }),
         },
       },
@@ -2140,11 +2140,20 @@ describe('stitching backbone', () => {
         Alpha: { __resolveType: (o: { __typename: string }) => o.__typename },
         Beta: { __resolveType: (o: { __typename: string }) => o.__typename },
         OnlyA: { author: () => null },
-        Shared: { author: () => null },
-        OnlyB: { author: () => null },
+        // Island write path for Beta selections (and Shared when Beta hop runs).
+        Shared: {
+          author: (root: { authorId: string }) => ({ name: `Island-${root.authorId}` }),
+        },
+        OnlyB: {
+          author: (root: { authorId: string }) => ({ name: `Island-${root.authorId}` }),
+        },
+        Beta: {
+          author: (root: { authorId: string }) => ({ name: `Island-${root.authorId}` }),
+        },
       },
     });
-    for (const typeName of ['OnlyA', 'Shared', 'OnlyB', 'Alpha', 'Beta'] as const) {
+    // resolveToWrite only on Alpha / OnlyA — Beta stays Island.
+    for (const typeName of ['OnlyA', 'Alpha'] as const) {
       const type = schema.getType(typeName) as any;
       if (!type?.getFields?.()?.author) continue;
       const field = type.getFields().author;
@@ -2197,6 +2206,8 @@ describe('stitching backbone', () => {
     const parentTypes = new Set(authorHops.map(h => h.parentTypeName));
     expect(parentTypes.has('Alpha')).toBe(true);
     expect(parentTypes.has('Beta')).toBe(true);
+    expect(authorHops.some(h => h.kind === 'Fetch' && h.resolveToWrite)).toBe(true);
+    expect(authorHops.some(h => h.kind === 'Island')).toBe(true);
     expect(authorHops.length).toBeGreaterThanOrEqual(2);
 
     const executor = getBackboneExecutorBySchema(schema);
@@ -2205,10 +2216,213 @@ describe('stitching backbone', () => {
     expect(result.data).toEqual({
       items: [
         { id: 'a', author: { id: '1' } },
-        { id: 's', author: { id: '2', name: 'Name-2' } },
-        { id: 'b', author: { name: 'Name-3' } },
+        { id: 's', author: { id: '2', name: 'Island-2' } },
+        { id: 'b', author: { name: 'Island-3' } },
       ],
     });
+  });
+
+  it('preserves null-bubbled resolveToWrite error path suffixes (repeated keys + resultPath)', async () => {
+    // Forced relocate must keep deeper suffixes for:
+    // - repeated response keys (`profile.profile.name`)
+    // - errors bubbled onto the resolved field itself (`pushFieldError`)
+    // - projected `resultPath` (source-relative path → gateway suffix)
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Profile {
+          profile: Profile
+          name: String!
+        }
+        type Author {
+          id: ID!
+          profile: Profile
+        }
+        type Wrapper {
+          items: [Author]
+        }
+        type Query {
+          author(id: ID!): Author
+          wrapped(id: ID!): Wrapper
+        }
+      `,
+      resolvers: {
+        Query: {
+          author: () => ({
+            id: '1',
+            profile: { profile: { name: null } },
+          }),
+          wrapped: () => ({
+            items: [{ id: '1', profile: { name: null } }],
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          authorId: ID!
+          author: Author
+          projected: Author
+        }
+        type Profile {
+          profile: Profile
+          name: String!
+        }
+        type Author {
+          id: ID!
+          profile: Profile
+        }
+        type Query {
+          book: Book
+        }
+      `,
+      resolvers: {
+        Query: {
+          book: () => ({ id: 'b1', authorId: '1', author: null, projected: null }),
+        },
+        Book: {
+          author: () => null,
+          projected: () => null,
+        },
+      },
+    });
+    for (const fieldName of ['author', 'projected'] as const) {
+      const field = (schema.getType('Book') as any).getFields()[fieldName];
+      field.extensions = {
+        ...field.extensions,
+        directives: {
+          resolveTo: [
+            {
+              sourceName: 'authors',
+              sourceTypeName: 'Query',
+              sourceFieldName: fieldName === 'author' ? 'author' : 'wrapped',
+              sourceArgs: { id: '{root.authorId}' },
+              ...(fieldName === 'projected' ? { result: 'items[0]' } : {}),
+            },
+          ],
+        },
+      };
+    }
+    const document = parse(/* GraphQL */ `
+      {
+        book {
+          author {
+            profile {
+              profile {
+                name
+              }
+            }
+          }
+          projected {
+            profile {
+              name
+            }
+          }
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.data?.book).toEqual({
+      author: { profile: { profile: null } },
+      projected: { profile: null },
+    });
+    const paths = (result.errors ?? []).map(e => (e as GraphQLError).path?.join('.'));
+    expect(paths.some(p => p === 'book.author.profile.profile.name')).toBe(true);
+    expect(paths.some(p => p === 'book.projected.profile.name')).toBe(true);
+  });
+
+  it('pushFieldError keeps deeper suffix when resolveToWrite value is the Error leaf', async () => {
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          profile: Profile
+        }
+        type Profile {
+          name: String!
+        }
+        type Query {
+          author(id: ID!): Author
+        }
+      `,
+      resolvers: {
+        Query: {
+          author: () => null,
+        },
+      },
+    });
+    // Force the hop to see an Error value (bubbled onto the field itself) with a
+    // deeper original path — exercise pushFieldError suffix preservation.
+    const baseExec = createDefaultExecutor(authors);
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'authors',
+          schema: authors,
+          executor: (async () => {
+            const err = new GraphQLError('author failed', {
+              path: ['author', 'profile', 'name'],
+            });
+            return { data: { author: err as any }, errors: [err] };
+          }) as typeof baseExec,
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Author {
+          id: ID!
+          profile: Profile
+        }
+        type Profile {
+          name: String!
+        }
+        type Query {
+          book: Book
+        }
+      `,
+      resolvers: {
+        Query: { book: () => ({ id: 'b1', authorId: '1', author: null }) },
+        Book: { author: () => null },
+      },
+    });
+    const field = (schema.getType('Book') as any).getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'author',
+            sourceArgs: { id: '{root.authorId}' },
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        book {
+          author {
+            profile {
+              name
+            }
+          }
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    const paths = (result.errors ?? []).map(e => (e as GraphQLError).path?.join('.'));
+    expect(paths).toContain('book.author.profile.name');
   });
 
   it('keeps root mutation resolveToWrite hops in document order', async () => {

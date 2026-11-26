@@ -851,6 +851,40 @@ function responsePathFromSegments(
 }
 
 /**
+ * Keep deeper GraphQLError.path segments under `basePath` when relocating.
+ * Prefer `basePath` as a prefix / contiguous subsequence. Fall back to the
+ * first (not last) occurrence of the walk leaf so repeated keys
+ * (`profile.profile.name`) keep the inner segments — `lastIndexOf` dropped them.
+ */
+function errorPathSuffixUnder(
+  original: ReadonlyArray<string | number> | undefined,
+  basePath: ReadonlyArray<string | number>,
+): ReadonlyArray<string | number> {
+  if (!original?.length || !basePath.length) {
+    return [];
+  }
+  if (
+    original.length > basePath.length &&
+    basePath.every((seg, i) => original[i] === seg)
+  ) {
+    return original.slice(basePath.length);
+  }
+  for (let start = 0; start <= original.length - basePath.length; start++) {
+    if (basePath.every((seg, i) => original[start + i] === seg)) {
+      return original.slice(start + basePath.length);
+    }
+  }
+  // Source-relative paths (post-`resultPath` extract) often share only the
+  // walk leaf with the gateway path — take the suffix after its first hit.
+  const walkLeaf = basePath[basePath.length - 1]!;
+  const idx = original.indexOf(walkLeaf);
+  if (idx >= 0 && idx < original.length - 1) {
+    return original.slice(idx + 1);
+  }
+  return [];
+}
+
+/**
  * `delegateToSchema` / checkResultAndHandleErrors embeds GraphQLError leaves in
  * the returned object tree. Classic graphql-js completion reports those; the
  * backbone projects them to `null` without touching `ctx.errors`. Lift them out
@@ -878,14 +912,9 @@ function harvestEmbeddedErrors(
         // Null-bubbled errors keep a deeper original path (e.g. profile.name
         // while the value sits at profile). Preserve that suffix under the
         // walk path so fan-out does not stop at the nullable ancestor.
-        const original = value.path;
-        if (original?.length) {
-          const walkLeaf = path.length ? path[path.length - 1] : undefined;
-          const idx =
-            walkLeaf === undefined ? -1 : original.lastIndexOf(walkLeaf as string | number);
-          if (idx >= 0 && idx < original.length - 1) {
-            relocatedPath = [...path, ...original.slice(idx + 1)];
-          }
+        const suffix = errorPathSuffixUnder(value.path, path);
+        if (suffix.length) {
+          relocatedPath = [...path, ...suffix];
         }
       }
       errors.push(
@@ -3390,14 +3419,32 @@ function executeFetchNode(
     ) => {
       const pushFieldError = (raw: unknown) => {
         const gqlErr = errorFromFetchThrow(raw, node.subschema, responseKey, sourceField);
+        const originalPath =
+          (raw instanceof GraphQLError ? raw.path : undefined) ??
+          (gqlErr instanceof GraphQLError ? gqlErr.path : undefined);
         for (const gatewayPath of gatewayPaths) {
+          const fieldPath = [...gatewayPath, responseKey];
+          let suffix = errorPathSuffixUnder(originalPath, fieldPath);
+          // After `resultPath` projection the error path is still source-relative
+          // (`items.0.profile.name`); drop the projected prefix and keep the rest.
+          if (!suffix.length && resultPath && originalPath?.length) {
+            const resultSegs = parseResolveToResultSegments(resultPath);
+            for (let start = 0; start <= originalPath.length - resultSegs.length; start++) {
+              if (
+                resultSegs.every((seg, i) => String(originalPath[start + i]) === seg)
+              ) {
+                suffix = originalPath.slice(start + resultSegs.length);
+                break;
+              }
+            }
+          }
           ctx.errors.push(
             new GraphQLError(gqlErr.message, {
               originalError: gqlErr.originalError ?? (raw instanceof Error ? raw : undefined),
               nodes: gqlErr.nodes,
               source: gqlErr.source,
               positions: gqlErr.positions,
-              path: [...gatewayPath, responseKey],
+              path: [...fieldPath, ...suffix],
               extensions: gqlErr.extensions,
             }),
           );
