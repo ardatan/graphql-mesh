@@ -4827,13 +4827,18 @@ function preferParentTypeName(
   return a;
 }
 
-/** Plan-time GraphQL named-type kind for hop parent / entity metadata. */
+/** Plan-time GraphQL named-type kind — prefers schema-wide stamp. */
 function compositeTypeKind(
   schema: GraphQLSchema,
   typeName: string | undefined,
 ): StitchCompositeTypeKind | undefined {
   if (!typeName) {
     return undefined;
+  }
+  const stamped = (schema.extensions?.stitchingInfo as StitchingInfo | undefined)
+    ?.compositeTypeKindByName?.[typeName];
+  if (stamped) {
+    return stamped;
   }
   const t = schema.getType(typeName);
   if (isObjectType(t)) {

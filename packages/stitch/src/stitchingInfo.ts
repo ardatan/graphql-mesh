@@ -642,6 +642,8 @@ export function stampSchemaPossibleTypes(
     return;
   }
   const possibleTypenamesByType: Record<string, readonly string[]> = Object.create(null);
+  const compositeTypeKindByName: Record<string, 'OBJECT' | 'INTERFACE' | 'UNION'> =
+    Object.create(null);
   const abstractTypeNames: string[] = [];
   for (const type of Object.values(schema.getTypeMap())) {
     if (type.name.startsWith('__')) {
@@ -649,10 +651,24 @@ export function stampSchemaPossibleTypes(
     }
     if (isObjectType(type)) {
       possibleTypenamesByType[type.name] = [type.name];
+      compositeTypeKindByName[type.name] = 'OBJECT';
       continue;
     }
-    if (isAbstractType(type)) {
+    if (isInterfaceType(type)) {
       abstractTypeNames.push(type.name);
+      compositeTypeKindByName[type.name] = 'INTERFACE';
+      const concretes = schema.getPossibleTypes(type);
+      const names = new Array<string>(concretes.length + 1);
+      names[0] = type.name;
+      for (let i = 0; i < concretes.length; i++) {
+        names[i + 1] = concretes[i].name;
+      }
+      possibleTypenamesByType[type.name] = names;
+      continue;
+    }
+    if (isUnionType(type)) {
+      abstractTypeNames.push(type.name);
+      compositeTypeKindByName[type.name] = 'UNION';
       const concretes = schema.getPossibleTypes(type);
       const names = new Array<string>(concretes.length + 1);
       names[0] = type.name;
@@ -663,6 +679,7 @@ export function stampSchemaPossibleTypes(
     }
   }
   stitchingInfo.possibleTypenamesByType = possibleTypenamesByType;
+  stitchingInfo.compositeTypeKindByName = compositeTypeKindByName;
   stitchingInfo.abstractTypeNames = abstractTypeNames;
 }
 

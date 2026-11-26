@@ -2194,7 +2194,6 @@ function tryExecuteEntitiesBatchWithContext(
           !matchEntityParent(
             locatedEntity.entity,
             typeName,
-            ctx.schema,
             node.entityTypeKind,
             node.possibleEntityTypenames,
           )
@@ -2227,7 +2226,6 @@ function tryExecuteEntitiesBatchWithContext(
         !matchEntityParent(
           entity,
           typeName,
-          ctx.schema,
           node.entityTypeKind,
           node.possibleEntityTypenames,
         )
@@ -3997,7 +3995,6 @@ function executeFetchNode(
         matchEntityParent(
           p,
           node.entityTypeName,
-          ctx.schema,
           node.entityTypeKind,
           node.possibleEntityTypenames,
         ) &&
@@ -5069,7 +5066,6 @@ export function executeDataflowPlan(
 function matchEntityParent(
   parent: Record<string, any>,
   entityTypeName: string,
-  schema: GraphQLSchema,
   entityTypeKind?: 'OBJECT' | 'INTERFACE' | 'UNION',
   possibleEntityTypenames?: readonly string[],
 ): boolean {
@@ -5280,7 +5276,7 @@ function collectAliasParents(
   for (const path of flattenPaths) {
     for (const p of collectEntitiesAtPath(ctx.data, path)) {
       if (
-        matchEntityParent(p, entityTypeName, ctx.schema, entityTypeKind, possibleEntityTypenames) &&
+        matchEntityParent(p, entityTypeName, entityTypeKind, possibleEntityTypenames) &&
         !seen.has(p)
       ) {
         seen.add(p);
