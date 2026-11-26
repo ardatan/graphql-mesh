@@ -3,6 +3,7 @@ import {
   getArgumentValues,
   getNamedType,
   GraphQLError,
+  isLeafType,
   isListType,
   isNonNullType,
   isNullableType,
@@ -17,7 +18,6 @@ import {
   type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLInterfaceType,
-  type GraphQLLeafType,
   type GraphQLObjectType,
   type GraphQLOutputType,
   type GraphQLSchema,
@@ -3341,14 +3341,16 @@ function coerceProjectedResolveToLeaf(
   }
   const named = getNamedType(current);
   const kindMap = kinds ?? getStitchingInfo(schema)?.compositeTypeKindByName;
-  // Stamp says composite → leave alone. Absent from the map = leaf (scalar/enum).
+  // Stamp says composite → leave alone. Absent from the map = leaf (scalar/enum)
+  // when kinds were completed; `isLeafType` narrows for parseValue + unstamped.
   if (kindMap?.[named.name] != null) {
     return value;
   }
+  if (!isLeafType(named)) {
+    return value;
+  }
   try {
-    // Narrow via GraphQLLeafType: NamedOutput includes interfaces/unions that
-    // lack parseValue; stamp-only path already excluded composites above.
-    return (named as GraphQLLeafType).parseValue(value);
+    return named.parseValue(value);
   } catch {
     return value;
   }

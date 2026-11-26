@@ -139,7 +139,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         : collectEntityHops(plan.root)[0]!.subschema;
       sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = bagsSubschema;
 
-      const ctx: BackboneExecutionContext = {
+      const ctx = {
         schema,
         document,
         operation: plan.operation,
@@ -165,7 +165,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         },
         errors: [],
         entityByRepHash: new Map(),
-      };
+      } as unknown as BackboneExecutionContext;
       expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
 
       const entityHops = collectEntityHops(plan.root);
@@ -318,7 +318,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     expect(titleHop).toBeDefined();
     sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = labelHop.subschema;
 
-    const ctx: BackboneExecutionContext = {
+    const ctx = {
       schema,
       document,
       operation: plan.operation,
@@ -334,7 +334,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       },
       errors: [],
       entityByRepHash: new Map(),
-    };
+    } as unknown as BackboneExecutionContext;
     expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
 
     // Parallel starts nodes in array order. Put ordinary first so it collects
@@ -619,7 +619,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     bag1[OBJECT_SUBSCHEMA_SYMBOL as any] = bagHop.subschema;
     bag2[OBJECT_SUBSCHEMA_SYMBOL as any] = bagHop.subschema;
 
-    const ctx: BackboneExecutionContext = {
+    const ctx = {
       schema,
       document,
       operation: plan.operation,
@@ -630,7 +630,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       data: { bags: [bag1, bag2] },
       errors: [],
       entityByRepHash: new Map(),
-    };
+    } as unknown as BackboneExecutionContext;
     expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
 
     // Parallel starts nodes in array order. Put the ordinary Bag hop first so
@@ -863,7 +863,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     };
     bag0[OBJECT_SUBSCHEMA_SYMBOL as any] = bagHop.subschema;
 
-    const ctx: BackboneExecutionContext = {
+    const ctx = {
       schema,
       document,
       operation: plan.operation,
@@ -874,7 +874,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       data: { bags: [bag0] },
       errors: [],
       entityByRepHash: new Map(),
-    };
+    } as unknown as BackboneExecutionContext;
 
     const orderedHops = [bagHop, ...entityHops.filter(h => h !== bagHop)];
 
@@ -1134,7 +1134,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       throw new Error('connection reset');
     }) as typeof base;
 
-    const ctx: BackboneExecutionContext = {
+    const ctx = {
       schema,
       document,
       operation: plan.operation,
@@ -1145,7 +1145,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       data: { bags: [bag] },
       errors: [],
       entityByRepHash: new Map(),
-    };
+    } as unknown as BackboneExecutionContext;
 
     await awaitPlan(executeDataflowPlan(hop, ctx));
     await rejectGate;
@@ -1295,7 +1295,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       throw new Error('connection reset');
     }) as typeof base;
 
-    const ctx: BackboneExecutionContext = {
+    const ctx = {
       schema,
       document,
       operation: plan.operation,
@@ -1306,7 +1306,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       data: { shelves: [shelf] },
       errors: [],
       entityByRepHash: new Map(),
-    };
+    } as unknown as BackboneExecutionContext;
 
     await awaitPlan(executeDataflowPlan(hop, ctx));
     await rejectGate;

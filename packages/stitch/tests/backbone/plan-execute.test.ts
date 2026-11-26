@@ -4349,9 +4349,9 @@ describe('stitching backbone', () => {
           name: 'Subgraph1',
           schema: source,
           // Wire JSON — nested leaves are not gateway-parseValue'd.
-          executor: async () => ({
+          executor: (async () => ({
             data: { bundle: { statuses: ['READY', 'DONE'] } },
-          }),
+          })) as any,
         },
       ],
       typeDefs: /* GraphQL */ `
@@ -4744,16 +4744,16 @@ describe('stitching backbone', () => {
         },
         Node: { __resolveType: (o: { __typename: string }) => o.__typename },
         Alpha: { __resolveType: (o: { __typename: string }) => o.__typename },
-        Beta: { __resolveType: (o: { __typename: string }) => o.__typename },
+        Beta: {
+          __resolveType: (o: { __typename: string }) => o.__typename,
+          // Island write path for Beta selections (and Shared when Beta hop runs).
+          author: (root: { authorId: string }) => ({ name: `Island-${root.authorId}` }),
+        },
         OnlyA: { author: () => null },
-        // Island write path for Beta selections (and Shared when Beta hop runs).
         Shared: {
           author: (root: { authorId: string }) => ({ name: `Island-${root.authorId}` }),
         },
         OnlyB: {
-          author: (root: { authorId: string }) => ({ name: `Island-${root.authorId}` }),
-        },
-        Beta: {
           author: (root: { authorId: string }) => ({ name: `Island-${root.authorId}` }),
         },
       },
