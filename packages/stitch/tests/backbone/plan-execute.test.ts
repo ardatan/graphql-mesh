@@ -5826,18 +5826,6 @@ describe('stitching backbone', () => {
         }
         type Query {
           wrapped(id: ID!): Wrapper
-  it('preserves sourceSelectionSet args when merging overlapping resolveToWrite fragments', async () => {
-    const source = makeExecutableSchema({
-      typeDefs: /* GraphQL */ `
-        type Item {
-          key: String
-          extra: String
-        }
-        type Wrapper {
-          items(limit: Int!): [Item]
-        }
-        type Query {
-          complexData(id: String!): Wrapper
         }
       `,
       resolvers: {
@@ -5907,6 +5895,45 @@ describe('stitching backbone', () => {
           projected {
             profile {
               name
+            }
+          }
+        }
+      }
+    `);
+
+    const deep = await exec(getBackboneExecutorBySchema(makeSchema(['items', 0, 'profile', 'name'])), {
+      document,
+      context: {},
+    });
+    const deepPaths = (deep.errors ?? []).map(e => (e as GraphQLError).path?.join('.'));
+    expect(deepPaths).toContain('book.projected.profile.name');
+    expect(deepPaths.some(p => p?.includes('items'))).toBe(false);
+
+    const atField = await exec(getBackboneExecutorBySchema(makeSchema(['items', 0])), {
+      document,
+      context: {},
+    });
+    const fieldPaths = (atField.errors ?? []).map(e => (e as GraphQLError).path?.join('.'));
+    expect(fieldPaths).toContain('book.projected');
+    expect(fieldPaths.some(p => p?.includes('items'))).toBe(false);
+  });
+
+  it('preserves sourceSelectionSet args when merging overlapping resolveToWrite fragments', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+          extra: String
+        }
+        type Wrapper {
+          items(limit: Int!): [Item]
+        }
+        type Query {
+          complexData(id: String!): Wrapper
+        }
+      `,
+      resolvers: {
+        Query: {
           complexData: (_: unknown, { id }: { id: string }) => ({
             items: ({ limit }: { limit: number }) =>
               Array.from({ length: limit }, (_, i) => ({
@@ -5980,25 +6007,6 @@ describe('stitching backbone', () => {
         }
       }
     `);
-
-    const deep = await exec(
-      getBackboneExecutorBySchema(makeSchema(['items', 0, 'profile', 'name'])),
-      {
-        document,
-        context: {},
-      },
-    );
-    const deepPaths = (deep.errors ?? []).map(e => (e as GraphQLError).path?.join('.'));
-    expect(deepPaths).toContain('book.projected.profile.name');
-    expect(deepPaths.some(p => p?.includes('items'))).toBe(false);
-
-    const atField = await exec(getBackboneExecutorBySchema(makeSchema(['items', 0])), {
-      document,
-      context: {},
-    });
-    const fieldPaths = (atField.errors ?? []).map(e => (e as GraphQLError).path?.join('.'));
-    expect(fieldPaths).toContain('book.projected');
-    expect(fieldPaths.some(p => p?.includes('items'))).toBe(false);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     const findComplex = (n: any, acc: any[] = []): any[] => {
       if (!n) return acc;
@@ -6022,7 +6030,6 @@ describe('stitching backbone', () => {
       targets: [{ complexDataItem: { key: 'k:t1:0', extra: 'e:t1:0' } }],
     });
   });
-
   it('harvestEmbeddedErrors strips resultPath before walk-leaf suffix fallback', async () => {
     // Embedded error under members[0] arrives with source path still carrying
     // items.0. Walk is at book.projected.members.0 — walk-leaf fallback must
