@@ -3303,7 +3303,19 @@ function executeFetchNode(
     /** Write value + resolved marker onto parent and any contextual forks. */
     const assignResolveToField = (parent: Record<string, any>, fieldValue: any) => {
       const apply = (obj: Record<string, any>) => {
-        obj[responseKey] = fieldValue;
+        // Partially overlapping interface hops stay separate so OnlyA/OnlyB are
+        // not skipped, but a Shared parent can match both. Merge composite
+        // writes into the same responseKey (author { id } ∪ author { name })
+        // instead of letting the later hop overwrite. Null/error still replaces.
+        if (
+          fieldValue != null &&
+          Object.prototype.hasOwnProperty.call(obj, responseKey) &&
+          obj[responseKey] != null
+        ) {
+          obj[responseKey] = mergeRootValues(obj[responseKey], fieldValue);
+        } else {
+          obj[responseKey] = fieldValue;
+        }
         markPlanResolvedField(obj, responseKey);
       };
       apply(parent);
@@ -4252,7 +4264,18 @@ function executeIslandNode(
       return handleMaybePromise(
         () => callResolve(parent, args, ctx.contextValue, info),
         result => {
-          parent[responseKey] = harvestEmbeddedErrors(result, pathSegments, ctx.errors);
+          const harvested = harvestEmbeddedErrors(result, pathSegments, ctx.errors);
+          // Same Shared-parent dual-write merge as resolveToWrite: keep both
+          // composite selections when overlapping interface Islands match.
+          if (
+            harvested != null &&
+            Object.prototype.hasOwnProperty.call(parent, responseKey) &&
+            parent[responseKey] != null
+          ) {
+            parent[responseKey] = mergeRootValues(parent[responseKey], harvested);
+          } else {
+            parent[responseKey] = harvested;
+          }
           markPlanResolvedField(parent, responseKey);
         },
         err => {

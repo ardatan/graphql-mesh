@@ -2064,6 +2064,153 @@ describe('stitching backbone', () => {
     });
   });
 
+  it('merges composite resolveToWrite selections for Shared overlapping interfaces', async () => {
+    // Alpha.author { id } and Beta.author { name } stay separate hops (OnlyA /
+    // OnlyB). Shared implements both — dual-write must merge into one author
+    // object, not let the later hop overwrite { id } with { name }.
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          author(id: ID!): Author
+        }
+      `,
+      resolvers: {
+        Query: {
+          author: (_: unknown, { id }: { id: string }) => ({
+            id,
+            name: `Name-${id}`,
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+      ],
+      typeDefs: /* GraphQL */ `
+        interface Node {
+          id: ID!
+        }
+        interface Alpha {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        interface Beta {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type OnlyA implements Node & Alpha {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Shared implements Node & Alpha & Beta {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type OnlyB implements Node & Beta {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          items: [Node]
+        }
+      `,
+      resolvers: {
+        Query: {
+          items: () => [
+            { __typename: 'OnlyA', id: 'a', authorId: '1' },
+            { __typename: 'Shared', id: 's', authorId: '2' },
+            { __typename: 'OnlyB', id: 'b', authorId: '3' },
+          ],
+        },
+        Node: { __resolveType: (o: { __typename: string }) => o.__typename },
+        Alpha: { __resolveType: (o: { __typename: string }) => o.__typename },
+        Beta: { __resolveType: (o: { __typename: string }) => o.__typename },
+        OnlyA: { author: () => null },
+        Shared: { author: () => null },
+        OnlyB: { author: () => null },
+      },
+    });
+    for (const typeName of ['OnlyA', 'Shared', 'OnlyB', 'Alpha', 'Beta'] as const) {
+      const type = schema.getType(typeName) as any;
+      if (!type?.getFields?.()?.author) continue;
+      const field = type.getFields().author;
+      field.extensions = {
+        ...field.extensions,
+        directives: {
+          resolveTo: [
+            {
+              sourceName: 'authors',
+              sourceTypeName: 'Query',
+              sourceFieldName: 'author',
+              sourceArgs: { id: '{root.authorId}' },
+            },
+          ],
+        },
+      };
+    }
+    const document = parse(/* GraphQL */ `
+      {
+        items {
+          ... on Alpha {
+            id
+            author {
+              id
+            }
+          }
+          ... on Beta {
+            id
+            author {
+              name
+            }
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findAuthorHops = (n: any, acc: any[] = []): any[] => {
+      if (!n) return acc;
+      if (
+        (n.kind === 'Island' || (n.kind === 'Fetch' && n.resolveToWrite)) &&
+        (n.fieldNode?.name?.value === 'author' || n.resolveToWrite?.responseKey === 'author')
+      ) {
+        acc.push(n);
+      }
+      if (n.continue) findAuthorHops(n.continue, acc);
+      if (n.nodes) for (const c of n.nodes) findAuthorHops(c, acc);
+      return acc;
+    };
+    const authorHops = findAuthorHops(plan.root);
+    const parentTypes = new Set(authorHops.map(h => h.parentTypeName));
+    expect(parentTypes.has('Alpha')).toBe(true);
+    expect(parentTypes.has('Beta')).toBe(true);
+    expect(authorHops.length).toBeGreaterThanOrEqual(2);
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      items: [
+        { id: 'a', author: { id: '1' } },
+        { id: 's', author: { id: '2', name: 'Name-2' } },
+        { id: 'b', author: { name: 'Name-3' } },
+      ],
+    });
+  });
+
   it('keeps root mutation resolveToWrite hops in document order', async () => {
     const calls: string[] = [];
     const source = makeExecutableSchema({
