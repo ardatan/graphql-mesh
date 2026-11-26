@@ -327,7 +327,11 @@ export function executeSubscription(
   return {
     [Symbol.asyncIterator]() {
       const iter = source[Symbol.asyncIterator]();
+      // `closed`: consumer cancelled (return() / throw() / terminal error) and
+      // pending events are dropped. `sourceEnded`: the source finished; it only
+      // stops new pulls, events already accepted still finish hydration.
       let closed = false;
+      let sourceEnded = false;
 
       const done = (): IteratorResult<ExecutionResult> => ({
         done: true,
@@ -366,7 +370,7 @@ export function executeSubscription(
           () => iter.next(),
           step => {
             if (step.done) {
-              closed = true;
+              sourceEnded = true;
               return done();
             }
             // return() may land while this pull was pending: do not filter or
@@ -381,7 +385,9 @@ export function executeSubscription(
                   return done();
                 }
                 if (!accepted) {
-                  return pull();
+                  // The source finished while the predicate was pending:
+                  // nothing left to pull.
+                  return sourceEnded ? done() : pull();
                 }
                 return handleMaybePromise(
                   () => onEvent(step.value),
@@ -396,7 +402,7 @@ export function executeSubscription(
 
       return {
         next(): Promise<IteratorResult<ExecutionResult>> {
-          if (closed) {
+          if (closed || sourceEnded) {
             return fakePromise(done());
           }
           const result = pull();

@@ -947,6 +947,55 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       await expect(pending).resolves.toMatchObject({ done: true });
     });
 
+    it('delivers an accepted event that is still hydrating when the source ends', async () => {
+      let release!: () => void;
+      let reviewStarted!: () => void;
+      const started = new Promise<void>(resolve => (reviewStarted = resolve));
+      const onReview = () =>
+        new Promise<void>(resolve => {
+          release = resolve;
+          reviewStarted();
+        });
+      let pulls = 0;
+      const pubsub = {
+        subscribe: () => ({
+          [Symbol.asyncIterator]: () => ({
+            next: async (): Promise<IteratorResult<unknown>> =>
+              pulls++ === 0
+                ? { done: false, value: { id: '7', review: { id: '7' } } }
+                : { done: true, value: undefined },
+            return: async () => ({ done: true as const, value: undefined }),
+          }),
+        }),
+      };
+      const executor = getBackboneExecutorBySchema(makeEventSchema({ onReview }));
+      const result = await executor({
+        document: parse(/* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              review {
+                content
+              }
+            }
+          }
+        `),
+        context: { pubsub },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      const first = iter.next();
+      await started;
+      // Source reports done while the first event is still hydrating.
+      await expect(iter.next()).resolves.toMatchObject({ done: true });
+      release();
+      await expect(first).resolves.toMatchObject({
+        done: false,
+        value: { data: { newProduct: { id: '7', review: { content: 'content-7' } } } },
+      });
+      await expect(iter.next()).resolves.toMatchObject({ done: true });
+    });
+
     it.each(['newProduct', 'gated'])(
       'closes the source and rejects when hydration of %s fails',
       async field => {
@@ -1105,6 +1154,37 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         }).not.toThrow();
         await expect(returned).rejects.toBe(boom);
       });
+    });
+
+    it('stops pulling once the source ended while a rejected event was being filtered', async () => {
+      let releaseFilter!: (accepted: boolean) => void;
+      let pulls = 0;
+      const pubsub = {
+        subscribe: () => ({
+          [Symbol.asyncIterator]: () => ({
+            next: async (): Promise<IteratorResult<unknown>> =>
+              ++pulls === 1
+                ? { done: false, value: { id: 'a' } }
+                : { done: true, value: undefined },
+            return: async () => ({ done: true as const, value: undefined }),
+          }),
+        }),
+      };
+      const result = await makeFilteredExecutor()({
+        document,
+        context: {
+          pubsub,
+          seen: () => new Promise<boolean>(resolve => (releaseFilter = resolve)),
+        },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      const first = iter.next();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      await expect(iter.next()).resolves.toMatchObject({ done: true });
+      releaseFilter(false);
+      await expect(first).resolves.toMatchObject({ done: true });
+      expect(pulls).toBe(2);
     });
 
     it('closes a source without throw() before surfacing the error', async () => {
