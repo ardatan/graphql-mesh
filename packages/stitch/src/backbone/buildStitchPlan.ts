@@ -3530,6 +3530,16 @@ function preferParentTypeName(
   if (ta && tb && isAbstractType(tb) && isObjectType(ta) && schema.isSubType(tb, ta)) {
     return b;
   }
+  // Interface↔interface: keep the covering (wider) interface regardless of
+  // input order so Narrow-first merges do not drop Base-only parents.
+  if (ta && tb && isInterfaceType(ta) && isInterfaceType(tb)) {
+    if (schema.isSubType(ta, tb)) {
+      return a;
+    }
+    if (schema.isSubType(tb, ta)) {
+      return b;
+    }
+  }
   return a;
 }
 
@@ -7280,13 +7290,15 @@ function resolveToArgsDependsOn(
   if (laterPaths.every(p => p.length === 0) && earlierPaths.every(p => p.length === 0)) {
     return false;
   }
-  const provided = collectSelectedFieldNames(earlier.selectionSet);
-  // Scalar / leaf resolveToWrite writes the parent key without a nested
-  // selectionSet — still count responseKey as provided for argsFromParent.
-  const earlierResponseKey = earlier.resolveToWrite?.responseKey;
-  if (earlierResponseKey) {
-    provided.add(earlierResponseKey);
-  }
+  // resolveToWrite providers only write `responseKey` onto the parent — nested
+  // selections (author { id }) are not parent-field writes and must not fake a
+  // provider for `{root.id}` / sibling deps. Ordinary entity Fetches still use
+  // selection-based matching.
+  const provided = earlier.resolveToWrite
+    ? new Set(
+        earlier.resolveToWrite.responseKey ? [earlier.resolveToWrite.responseKey] : [],
+      )
+    : collectSelectedFieldNames(earlier.selectionSet);
   for (const k of needed) {
     if (provided.has(k)) {
       return true;

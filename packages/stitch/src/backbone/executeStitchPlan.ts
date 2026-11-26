@@ -873,6 +873,21 @@ function harvestEmbeddedErrors(
   }
   if (value instanceof Error) {
     if (value instanceof GraphQLError) {
+      let relocatedPath: ReadonlyArray<string | number> = path;
+      if (relocateToPath) {
+        // Null-bubbled errors keep a deeper original path (e.g. profile.name
+        // while the value sits at profile). Preserve that suffix under the
+        // walk path so fan-out does not stop at the nullable ancestor.
+        const original = value.path;
+        if (original?.length) {
+          const walkLeaf = path.length ? path[path.length - 1] : undefined;
+          const idx =
+            walkLeaf === undefined ? -1 : original.lastIndexOf(walkLeaf as string | number);
+          if (idx >= 0 && idx < original.length - 1) {
+            relocatedPath = [...path, ...original.slice(idx + 1)];
+          }
+        }
+      }
       errors.push(
         relocateToPath || !value.path?.length
           ? new GraphQLError(value.message, {
@@ -880,7 +895,7 @@ function harvestEmbeddedErrors(
               nodes: value.nodes,
               source: value.source,
               positions: value.positions,
-              path: path as ReadonlyArray<string | number>,
+              path: relocatedPath,
               extensions: value.extensions,
             })
           : value,
@@ -3191,6 +3206,32 @@ function extractResolveToResultSegments(value: any, segments: string[]): any {
 }
 
 /**
+ * Coerce a wire leaf extracted via `resultPath` (delegation parsed the wrapper
+ * object only) into gateway-internal form before LOCAL_ROOT_LEAF marking.
+ */
+function coerceProjectedResolveToLeaf(
+  value: any,
+  returnType: GraphQLOutputType | undefined,
+): any {
+  if (value == null || returnType == null) {
+    return value;
+  }
+  let current: GraphQLOutputType = returnType;
+  while (isNonNullType(current)) {
+    current = current.ofType;
+  }
+  const named = getNamedType(current);
+  if (!isLeafType(named)) {
+    return value;
+  }
+  try {
+    return named.parseValue(value);
+  } catch {
+    return value;
+  }
+}
+
+/**
  * Prepare an extracted resolveToWrite value: annotate composites for later
  * entity hops. Leaves from `delegateToSchema` are already gateway-internal
  * (delegation completed parseValue); do not parse again.
@@ -3411,8 +3452,20 @@ function executeFetchNode(
           );
         }
       }
-      const unwrapped = unwrapNullabilityAliases(harvested, undefined, gatewayFieldType);
-      const written = prepareResolveToWriteValue(unwrapped, gatewayFieldType, node.subschema);
+      // Do not unwrapNullabilityAliases here — delegate already handled overlap
+      // aliases; a second unwrap would rename client `_nullable_*` response keys.
+      let written = prepareResolveToWriteValue(harvested, gatewayFieldType, node.subschema);
+      // `resultPath` extraction yields wire leaves (delegation parsed the
+      // wrapper object, not the projected child). Coerce once before marking
+      // LOCAL_ROOT_LEAF so projection does not serialize wire as internal.
+      if (
+        resultPath &&
+        written != null &&
+        gatewayFieldType != null &&
+        isLeafOutputType(gatewayFieldType)
+      ) {
+        written = coerceProjectedResolveToLeaf(written, gatewayFieldType);
+      }
       assignResolveToField(parent, written);
       // Root scalar resolveToWrite: mark LOCAL_ROOT_LEAF_KEYS like Island leaves
       // so mixed Fetch siblings don't re-parse the internal value.
