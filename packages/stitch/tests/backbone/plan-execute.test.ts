@@ -1304,7 +1304,7 @@ describe('stitching backbone', () => {
     );
   });
 
-  /** Collect every Island/Fetch hop for `complexDataItem` (DFS). */
+  /** Collect every Island/Fetch hop for `complexDataItem` (DFS, both Condition arms). */
   function collectComplexDataItemHops(n: any, out: any[] = []): any[] {
     if (!n) return out;
     if (
@@ -1317,6 +1317,10 @@ describe('stitching backbone', () => {
     if (n.continue) collectComplexDataItemHops(n.continue, out);
     if (n.nodes) {
       for (const c of n.nodes) collectComplexDataItemHops(c, out);
+    }
+    if (n.kind === 'Condition') {
+      if (n.ifClause) collectComplexDataItemHops(n.ifClause, out);
+      if (n.elseClause) collectComplexDataItemHops(n.elseClause, out);
     }
     return out;
   }
@@ -2041,6 +2045,10 @@ describe('stitching backbone', () => {
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'author') acc.push(n);
       if (n.continue) findAuthors(n.continue, acc);
       if (n.nodes) for (const c of n.nodes) findAuthors(c, acc);
+      if (n.kind === 'Condition') {
+        if (n.ifClause) findAuthors(n.ifClause, acc);
+        if (n.elseClause) findAuthors(n.elseClause, acc);
+      }
       return acc;
     };
     expect(findAuthors(plan.root)).toHaveLength(1);
@@ -2282,6 +2290,10 @@ describe('stitching backbone', () => {
       }
       if (n.continue) findAuthorHops(n.continue, acc);
       if (n.nodes) for (const c of n.nodes) findAuthorHops(c, acc);
+      if (n.kind === 'Condition') {
+        if (n.ifClause) findAuthorHops(n.ifClause, acc);
+        if (n.elseClause) findAuthorHops(n.elseClause, acc);
+      }
       return acc;
     };
     const authorHops = findAuthorHops(plan.root);
@@ -2701,27 +2713,24 @@ describe('stitching backbone', () => {
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual([]);
-    const findAuthorNode = (n: any): any => {
-      if (!n) return null;
-      if ((n.kind === 'Island' || n.kind === 'Fetch') && n.fieldNode?.name?.value === 'author') {
-        return n;
+    // keysArg batch stays Island on this tip — collect every author hop (both
+    // Condition arms) and identify Fetches by resolveToWrite.responseKey so an
+    // unintended Fetch cannot hide behind the first Island.
+    const collectAuthorHops = (n: any, acc: any[] = []): any[] => {
+      if (!n) return acc;
+      if (n.kind === 'Island' && n.fieldNode?.name?.value === 'author') acc.push(n);
+      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'author') acc.push(n);
+      if (n.continue) collectAuthorHops(n.continue, acc);
+      if (n.nodes) for (const c of n.nodes) collectAuthorHops(c, acc);
+      if (n.kind === 'Condition') {
+        if (n.ifClause) collectAuthorHops(n.ifClause, acc);
+        if (n.elseClause) collectAuthorHops(n.elseClause, acc);
       }
-      if (n.continue) {
-        const c = findAuthorNode(n.continue);
-        if (c) return c;
-      }
-      if (n.nodes) {
-        for (const c of n.nodes) {
-          const f = findAuthorNode(c);
-          if (f) return f;
-        }
-      }
-      return null;
+      return acc;
     };
-    const authorNode = findAuthorNode(plan.root);
-    expect(authorNode).toBeTruthy();
-    expect(authorNode.kind).toBe('Island');
-    expect(authorNode.resolveToWrite).toBeUndefined();
+    const authorHops = collectAuthorHops(plan.root);
+    expect(authorHops.some(h => h.kind === 'Island')).toBe(true);
+    expect(authorHops.some(h => h.kind === 'Fetch' && h.resolveToWrite)).toBe(false);
   });
 
   // reproduction-9435: gateway-local field under a non-local list path
