@@ -3603,7 +3603,9 @@ describe('stitching backbone', () => {
     const result = await exec(executor, { document, context: {} });
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({
-      targets: [{ account: { id: 'acc1', num: 'n-acc1' }, complexDataItem: { key: 'from:n-acc1' } }],
+      targets: [
+        { account: { id: 'acc1', num: 'n-acc1' }, complexDataItem: { key: 'from:n-acc1' } },
+      ],
     });
   });
 
@@ -5220,9 +5222,7 @@ describe('stitching backbone', () => {
       },
     });
     const schema = stitchSchemas({
-      subschemas: [
-        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
-      ],
+      subschemas: [{ name: 'authors', schema: authors, executor: createDefaultExecutor(authors) }],
       typeDefs: /* GraphQL */ `
         interface Node {
           id: ID!
@@ -5356,9 +5356,7 @@ describe('stitching backbone', () => {
       },
     });
     const schema = stitchSchemas({
-      subschemas: [
-        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
-      ],
+      subschemas: [{ name: 'authors', schema: authors, executor: createDefaultExecutor(authors) }],
       typeDefs: /* GraphQL */ `
         interface Node {
           id: ID!
@@ -5512,9 +5510,7 @@ describe('stitching backbone', () => {
       },
     });
     const schema = stitchSchemas({
-      subschemas: [
-        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
-      ],
+      subschemas: [{ name: 'authors', schema: authors, executor: createDefaultExecutor(authors) }],
       typeDefs: /* GraphQL */ `
         type Book {
           id: ID!
@@ -5901,10 +5897,13 @@ describe('stitching backbone', () => {
       }
     `);
 
-    const deep = await exec(getBackboneExecutorBySchema(makeSchema(['items', 0, 'profile', 'name'])), {
-      document,
-      context: {},
-    });
+    const deep = await exec(
+      getBackboneExecutorBySchema(makeSchema(['items', 0, 'profile', 'name'])),
+      {
+        document,
+        context: {},
+      },
+    );
     const deepPaths = (deep.errors ?? []).map(e => (e as GraphQLError).path?.join('.'));
     expect(deepPaths).toContain('book.projected.profile.name');
     expect(deepPaths.some(p => p?.includes('items'))).toBe(false);

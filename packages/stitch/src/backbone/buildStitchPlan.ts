@@ -28,7 +28,11 @@ import {
 import { getInterpolationKeys } from '@graphql-mesh/string-interpolation';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { handleOverrideByDelegation, leftOverByDelegationPlan } from '@graphql-tools/delegate';
-import { getDefinedRootType, getDirectiveExtensions, parseSelectionSet } from '@graphql-tools/utils';
+import {
+  getDefinedRootType,
+  getDirectiveExtensions,
+  parseSelectionSet,
+} from '@graphql-tools/utils';
 import { getStitchingInfo } from '../getStitchingInfo.js';
 import {
   buildContextArgumentsForFetch,
@@ -1526,12 +1530,7 @@ function partitionSelectionsForSubschema(
                 ) {
                   const occupied = new Set(availableNames.keys());
                   pushAvailable(
-                    isolateResolveToDepAgainstSelection(
-                      stitchingInfo,
-                      typeName,
-                      dep,
-                      occupied,
-                    ),
+                    isolateResolveToDepAgainstSelection(stitchingInfo, typeName, dep, occupied),
                   );
                 } else {
                   pushAvailable(dep);
@@ -2395,10 +2394,7 @@ const RESOLVE_TO_RSS_ALIAS_PREFIX = '__mesh_rss_';
  * `stitchingInfo` → `${typeName}.${fieldName}` → natural root path → aliased response key
  * for `{root.*}` template remap after requiredSelectionSet isolation.
  */
-const resolveToRssRemapsByInfo = new WeakMap<
-  StitchingInfo,
-  Map<string, Record<string, string>>
->();
+const resolveToRssRemapsByInfo = new WeakMap<StitchingInfo, Map<string, Record<string, string>>>();
 
 function allocateResolveToRssAlias(fieldName: string, occupied: ReadonlySet<string>): string {
   const base = `${RESOLVE_TO_RSS_ALIAS_PREFIX}${fieldName}`;
@@ -2757,7 +2753,6 @@ function ensureResolveToKeyFieldDeps(
   stack.delete(typeName);
 }
 
-
 function isolateResolveToDepAgainstSelection(
   stitchingInfo: StitchingInfo,
   typeName: string,
@@ -2818,12 +2813,7 @@ function expandFieldDependencies(
           fieldNodeKey(f) !== fieldNodeKey(toAdd),
       );
       if (conflict && !conflict.selectionSet && !toAdd.selectionSet) {
-        toAdd = isolateResolveToDepAgainstSelection(
-          stitchingInfo,
-          typeName,
-          toAdd,
-          responseKeys,
-        );
+        toAdd = isolateResolveToDepAgainstSelection(stitchingInfo, typeName, toAdd, responseKeys);
       }
       const key = fieldNodeKey(toAdd);
       if (seen.has(key)) {
@@ -4698,8 +4688,7 @@ export function localFieldHopContractKey(node: StitchPlanNode): string | null {
     // Include delegated root field so Book.author→bookAuthor and
     // Node.author→nodeAuthor never share a contract key (merge would keep
     // only the first source field and mis-route Magazine via widened Node).
-    const rootFieldName =
-      node.rootField?.alias?.value ?? node.rootField?.name.value ?? '';
+    const rootFieldName = node.rootField?.alias?.value ?? node.rootField?.name.value ?? '';
     return `FetchRtw:${rtw.responseKey}:${(node.flattenPaths ?? [])
       .map(p => p.join('\0'))
       .join(

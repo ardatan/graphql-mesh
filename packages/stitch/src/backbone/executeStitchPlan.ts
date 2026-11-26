@@ -902,16 +902,16 @@ function errorPathSuffixUnder(
       // Source-relative paths often omit the gateway prefix — first match.
       for (let start = 0; start <= original.length - resultPathSegments.length; start++) {
         if (resultPathSegments.every((seg, i) => String(original[start + i]) === seg)) {
-          path = [...original.slice(0, start), ...original.slice(start + resultPathSegments.length)];
+          path = [
+            ...original.slice(0, start),
+            ...original.slice(start + resultPathSegments.length),
+          ];
           break;
         }
       }
     }
   }
-  if (
-    path.length > basePath.length &&
-    basePath.every((seg, i) => path[i] === seg)
-  ) {
+  if (path.length > basePath.length && basePath.every((seg, i) => path[i] === seg)) {
     return path.slice(basePath.length);
   }
   for (let start = 0; start <= path.length - basePath.length; start++) {
@@ -3294,10 +3294,7 @@ function extractResolveToResultSegments(value: any, segments: string[]): any {
  * Coerce a wire leaf extracted via `resultPath` (delegation parsed the wrapper
  * object only) into gateway-internal form before LOCAL_ROOT_LEAF marking.
  */
-function coerceProjectedResolveToLeaf(
-  value: any,
-  returnType: GraphQLOutputType | undefined,
-): any {
+function coerceProjectedResolveToLeaf(value: any, returnType: GraphQLOutputType | undefined): any {
   if (value == null || returnType == null) {
     return value;
   }
@@ -3420,12 +3417,7 @@ function executeFetchNode(
             node.subschema,
             node.resolveToWrite?.operation,
           ) &&
-          planHasActiveConcreteResolveToWrite(
-            ctx,
-            p.__typename,
-            responseKey,
-            path,
-          )
+          planHasActiveConcreteResolveToWrite(ctx, p.__typename, responseKey, path)
         ) {
           continue;
         }
@@ -3549,9 +3541,7 @@ function executeFetchNode(
               suffix = suffix.slice(resultSegs.length);
             } else if (!suffix.length) {
               for (let start = 0; start <= originalPath.length - resultSegs.length; start++) {
-                if (
-                  resultSegs.every((seg, i) => String(originalPath[start + i]) === seg)
-                ) {
+                if (resultSegs.every((seg, i) => String(originalPath[start + i]) === seg)) {
                   suffix = originalPath.slice(start + resultSegs.length).map(s => s);
                   break;
                 }
@@ -5166,7 +5156,11 @@ function resolveToSourceTypeNameAsOperation(
   if (!sourceTypeName) {
     return undefined;
   }
-  if (sourceTypeName === 'Query' || sourceTypeName === 'Mutation' || sourceTypeName === 'Subscription') {
+  if (
+    sourceTypeName === 'Query' ||
+    sourceTypeName === 'Mutation' ||
+    sourceTypeName === 'Subscription'
+  ) {
     return sourceTypeName.toLowerCase() as OperationTypeNode;
   }
   const ss = subschema.schema;
