@@ -1177,7 +1177,8 @@ describe('stitching backbone', () => {
             sourceTypeName: 'Query',
             sourceFieldName: 'complexData',
             sourceArgs: { id: '{root.id}' },
-            result: 'items.0',
+            // Bracket form (compose / lodash toPath); also accept items.0.
+            result: 'items[0]',
           },
         ],
       },
@@ -1216,7 +1217,13 @@ describe('stitching backbone', () => {
     expect(resolveFetch.subschema.name).toBe('Subgraph1');
     expect(resolveFetch.rootField.name.value).toBe('complexData');
     expect(resolveFetch.resolveToWrite.argsFromParent).toEqual({ id: 'id' });
-    expect(resolveFetch.resolveToWrite.resultPath).toBe('items.0');
+    expect(resolveFetch.resolveToWrite.resultPath).toBe('items[0]');
+    // Selection wrap must use field `items`, not literal `items[0]`.
+    const wrapped = resolveFetch.rootField.selectionSet;
+    expect(wrapped.selections).toHaveLength(1);
+    expect(wrapped.selections[0].kind).toBe('Field');
+    expect(wrapped.selections[0].name.value).toBe('items');
+    expect(print(wrapped)).toContain('items');
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });

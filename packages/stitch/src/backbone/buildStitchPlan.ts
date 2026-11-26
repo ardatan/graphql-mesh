@@ -6,6 +6,7 @@ import {
   isObjectType,
   isUnionType,
   Kind,
+  type ArgumentNode,
   type DirectiveNode,
   type FieldNode,
   type FragmentDefinitionNode,
@@ -2912,6 +2913,30 @@ function argsFromFieldArgTemplates(
   return out;
 }
 
+/**
+ * Parse `@resolveTo(result:)` like lodash `toPath`: `items[0]` / `items.0` →
+ * `['items','0']`. Numeric segments are list indices (skipped when wrapping
+ * selections; used when extracting from the subgraph payload).
+ */
+function parseResolveToResultPath(resultPath: string | undefined): string[] {
+  if (resultPath == null || resultPath === '') {
+    return [];
+  }
+  const out: string[] = [];
+  // Split on `.` then further on `[n]` brackets (lodash.topath parity).
+  for (const chunk of resultPath.split('.')) {
+    if (!chunk.length) {
+      continue;
+    }
+    const re = /([^[\]]+)|\[(\d+)\]/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(chunk))) {
+      out.push(m[1] ?? m[2]!);
+    }
+  }
+  return out;
+}
+
 /** Wrap client selections under a `result` path (e.g. `items` then index skip). */
 function wrapSelectionUnderResultPath(
   selectionSet: SelectionSetNode | undefined,
@@ -2921,7 +2946,8 @@ function wrapSelectionUnderResultPath(
   if (!resultPath) {
     return { kind: Kind.SELECTION_SET, selections: [...clientSels] };
   }
-  const parts = resultPath.split('.').filter(p => p.length && !/^\d+$/.test(p));
+  // Skip numeric index segments — only field names become wrapping AST Fields.
+  const parts = parseResolveToResultPath(resultPath).filter(p => p.length && !/^\d+$/.test(p));
   let sel: SelectionSetNode = {
     kind: Kind.SELECTION_SET,
     selections: [...clientSels],
@@ -3090,7 +3116,7 @@ function planLocalFieldIsland(
       remoteRoot.getFields()[remoteFieldName] != null;
     if (subschema && remoteHasField) {
       const sourceArgs = resolveTo.sourceArgs;
-      const argNodes: FieldNode['arguments'] = [];
+      const argNodes: ArgumentNode[] = [];
       if (sourceArgs) {
         for (const argName of Object.keys(sourceArgs)) {
           // Values filled at execute from parent / variables; AST placeholders

@@ -3098,16 +3098,28 @@ function parseTypeString(typeStr: string): TypeNode {
   return parseType(typeStr);
 }
 
+/**
+ * Walk `@resolveTo(result:)` into a subgraph payload. Supports `items[0]` and
+ * `items.0` (same segments as plan-time wrapSelectionUnderResultPath).
+ */
 function extractResolveToResult(value: any, resultPath: string | undefined): any {
   if (resultPath == null || resultPath === '') {
     return value;
   }
   let cur = value;
-  for (const part of resultPath.split('.')) {
-    if (cur == null) {
-      return null;
+  for (const chunk of resultPath.split('.')) {
+    if (!chunk.length) {
+      continue;
     }
-    cur = cur[part];
+    const re = /([^[\]]+)|\[(\d+)\]/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(chunk))) {
+      if (cur == null) {
+        return null;
+      }
+      const key = m[1] ?? m[2]!;
+      cur = cur[key];
+    }
   }
   return cur === undefined ? null : cur;
 }
@@ -3195,7 +3207,7 @@ function executeFetchNode(
         () =>
           delegateToSchema({
             schema: node.subschema,
-            operation: 'query',
+            operation: OperationTypeNode.QUERY,
             fieldName: sourceField.name.value,
             args,
             selectionSet: sourceField.selectionSet,
