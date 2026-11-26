@@ -1794,6 +1794,88 @@ describe('stitching backbone', () => {
     });
   });
 
+  it('coerces projected enum list items via resultPath (not whole-array parseValue)', async () => {
+    // Raw executor returns wire enum names inside a wrapper. resultPath projects
+    // `[Status]` — coerce must recurse list wrappers or parseValue fails and
+    // LOCAL_ROOT_LEAF keeps wire strings that serialize to null.
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        enum Status {
+          READY
+          DONE
+        }
+        type Bundle {
+          statuses: [Status]
+        }
+        type Query {
+          bundle: Bundle
+        }
+      `,
+      resolvers: {
+        Status: {
+          READY: 1,
+          DONE: 2,
+        },
+        Query: {
+          bundle: () => ({ statuses: [1, 2] }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          // Wire JSON — nested leaves are not gateway-parseValue'd.
+          executor: async () => ({
+            data: { bundle: { statuses: ['READY', 'DONE'] } },
+          }),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        enum Status {
+          READY
+          DONE
+        }
+        extend type Query {
+          statuses: [Status]
+        }
+      `,
+      resolvers: {
+        Status: {
+          READY: 1,
+          DONE: 2,
+        },
+        Query: {
+          statuses: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Query') as any).getFields().statuses;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'bundle',
+            result: 'statuses',
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        statuses
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ statuses: ['READY', 'DONE'] });
+  });
+
   it('resolveToWrite root {root.*} reads GraphQL rootValue', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `

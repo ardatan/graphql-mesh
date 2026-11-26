@@ -3249,6 +3249,14 @@ function coerceProjectedResolveToLeaf(
   while (isNonNullType(current)) {
     current = current.ofType;
   }
+  // `resultPath` can project a list of leaves (`[Status]` / `["READY"]`).
+  // parseValue is per-item — recurse list wrappers before coercing named leaves.
+  if (isListType(current)) {
+    if (!Array.isArray(value)) {
+      return value;
+    }
+    return value.map(item => coerceProjectedResolveToLeaf(item, current.ofType));
+  }
   const named = getNamedType(current);
   if (!isLeafType(named)) {
     return value;
