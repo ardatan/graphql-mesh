@@ -33,7 +33,6 @@ import {
   getDirectiveExtensions,
   parseSelectionSet,
 } from '@graphql-tools/utils';
-import { getStitchingInfo } from '../getStitchingInfo.js';
 import {
   buildContextArgumentsForFetch,
   getContextProviders,

@@ -3657,7 +3657,7 @@ function executeFetchNode(
       const gatewayParentType =
         declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
           ? declaringType
-          : ctx.rootType;
+          : getDefinedRootType(ctx.schema, ctx.operation.operation);
       // Stamp leaf typename so `{info.path.typename}` resolves to the gateway
       // parent (e.g. Target), not undefined / Query.
       const infoPath = responsePathFromSegments(
@@ -5728,7 +5728,7 @@ function executeResolveToBatchFetch(
       const gatewayParentType =
         declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
           ? declaringType
-          : ctx.rootType;
+          : getDefinedRootType(ctx.schema, ctx.operation.operation);
       const infoPath = responsePathFromSegments(
         [...gatewayPath, responseKey],
         gatewayParentType.name,
@@ -5823,7 +5823,7 @@ function executeResolveToBatchFetch(
     ]);
     const info = {
       schema: ctx.schema,
-      parentType: ctx.rootType,
+      parentType: getDefinedRootType(ctx.schema, ctx.operation.operation),
       fieldName: sourceField.name.value,
       fieldNodes: [sourceField],
       fragments: ctx.fragments,
