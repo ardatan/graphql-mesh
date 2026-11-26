@@ -2,16 +2,14 @@ import {
   getVariableValues as coerceVariableValues,
   getArgumentValues,
   getNamedType,
-  getNullableType,
   GraphQLError,
+  isAbstractType,
   isInterfaceType,
   isLeafType,
   isListType,
   isNonNullType,
   isNullableType,
   isObjectType,
-  isTypeSubTypeOf,
-  isUnionType,
   Kind,
   OperationTypeNode,
   parseType,
@@ -67,6 +65,7 @@ import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
   inferMergeArgName,
+  mergeEntryReturnsList,
 } from './mergeEntry.js';
 import {
   copyPlanResolvedFields,
@@ -125,9 +124,23 @@ function shouldForwardRawHopVariable(ctx: BackboneExecutionContext, name: string
  */
 export const LOCAL_ROOT_LEAF_KEYS = Symbol.for('graphql-tools.stitch.localRootLeafKeys');
 
-/** True when the named type (after non-null / list wrappers) is a leaf. */
-function isLeafOutputType(returnType: GraphQLOutputType): boolean {
-  return isLeafType(getNamedType(returnType));
+/**
+ * Fragment type-condition match without `isTypeSubTypeOf`: exact name, or
+ * concrete runtime ∈ `getPossibleTypes(abstract condition)`.
+ */
+function runtimeMatchesTypeCondition(
+  schema: GraphQLSchema,
+  runtimeTypeName: string,
+  conditionTypeName: string,
+): boolean {
+  if (runtimeTypeName === conditionTypeName) {
+    return true;
+  }
+  const condition = schema.getType(conditionTypeName);
+  if (condition == null || !isAbstractType(condition)) {
+    return false;
+  }
+  return schema.getPossibleTypes(condition).some(t => t.name === runtimeTypeName);
 }
 
 function markLocalRootLeafKey(data: Record<string, any>, responseKey: string): void {
@@ -277,20 +290,16 @@ function selectionSatisfiedByDeep(
           // (e.g. Book under ... on Node). Unrelated concretes skip; interface
           // __typename (@interfaceObject) is not yet a concrete match.
           const runtime = schema?.getType(tn);
-          const condition = schema?.getType(sel.typeCondition.name.value);
-          if (
-            schema != null &&
-            runtime != null &&
-            condition != null &&
-            isObjectType(runtime) &&
-            isTypeSubTypeOf(schema, runtime, condition)
-          ) {
-            // apply fragment below
-          } else if (runtime != null && (isInterfaceType(runtime) || !isObjectType(runtime))) {
+          if (runtime != null && !isObjectType(runtime)) {
             return false;
-          } else {
+          }
+          if (
+            schema == null ||
+            !runtimeMatchesTypeCondition(schema, tn, sel.typeCondition.name.value)
+          ) {
             continue;
           }
+          // apply fragment below
         }
       }
       sawApplicableSelection = true;
@@ -409,18 +418,14 @@ function copySelectionFromCached(
     } else if (sel.kind === Kind.INLINE_FRAGMENT) {
       if (sel.typeCondition) {
         const tn = parent.__typename ?? cached.__typename;
-        if (tn != null && tn !== sel.typeCondition.name.value) {
-          const runtime = schema?.getType(tn);
-          const condition = schema?.getType(sel.typeCondition.name.value);
-          if (!(
-            schema != null &&
-            runtime != null &&
-            condition != null &&
-            isObjectType(runtime) &&
-            isTypeSubTypeOf(schema, runtime, condition)
-          )) {
-            continue;
-          }
+        if (
+          tn != null &&
+          tn !== sel.typeCondition.name.value &&
+          (schema == null ||
+            !isObjectType(schema.getType(tn)) ||
+            !runtimeMatchesTypeCondition(schema, tn, sel.typeCondition.name.value))
+        ) {
+          continue;
         }
       }
       copySelectionFromCached(parent, cached, sel.selectionSet, schema);
@@ -536,9 +541,9 @@ function snapshotEntityForReuse(
   entityTypeName: string,
 ): Record<string, any> {
   const schema = hopSubschema.transformedSchema ?? hopSubschema.schema;
-  const type = schema?.getType(entityTypeName);
+  const type = schema?.getType(entityTypeName) as { getFields?: () => Record<string, any> } | undefined | null;
   const fields =
-    type != null && (isObjectType(type) || isInterfaceType(type)) ? type.getFields() : undefined;
+    type != null && typeof type.getFields === 'function' ? type.getFields() : undefined;
   if (fields == null) {
     return { ...parent };
   }
@@ -599,7 +604,8 @@ function seedEntityReuseFromRootValue(
     return;
   }
   const named = getNamedType(returnType);
-  if (!isObjectType(named) && !isInterfaceType(named) && !isUnionType(named)) {
+  // Output composites only — leaves never seed entity reuse.
+  if (isLeafType(named)) {
     return;
   }
   const items = Array.isArray(value) ? value : [value];
@@ -1142,13 +1148,10 @@ function leafResponseKeysFromSelection(
       return true;
     }
     const runtime = schema?.getType(runtimeTypeName);
-    const condition = schema?.getType(typeConditionName);
     return (
       schema != null &&
-      runtime != null &&
-      condition != null &&
       isObjectType(runtime) &&
-      isTypeSubTypeOf(schema, runtime, condition)
+      runtimeMatchesTypeCondition(schema, runtimeTypeName, typeConditionName)
     );
   };
   const visit = (selections: readonly SelectionNode[]) => {
@@ -2356,8 +2359,7 @@ function tryExecuteEntitiesBatchWithContext(
     return undefined;
   }
 
-  const mergeField = schema.getQueryType()?.getFields()[entry.fieldName];
-  const mergeReturnsList = mergeField != null && isListType(getNullableType(mergeField.type));
+  const mergeReturnsList = mergeEntryReturnsList(hopSubschema, entry);
 
   // Singleton merge fields (e.g. `localeById(id: ID!): Locale`) cannot batch
   // multiple keys in one argsFromKeys call that only forwards ids[0].
@@ -3627,7 +3629,7 @@ function executeFetchNode(
         resultPath &&
         written != null &&
         gatewayFieldType != null &&
-        isLeafOutputType(gatewayFieldType)
+        node.resolveToWrite!.gatewayFieldIsLeaf
       ) {
         written = coerceProjectedResolveToLeaf(written, gatewayFieldType);
       }
@@ -3637,8 +3639,7 @@ function executeFetchNode(
       if (
         parent === ctx.data &&
         written != null &&
-        gatewayFieldType != null &&
-        isLeafOutputType(gatewayFieldType)
+        node.resolveToWrite!.gatewayFieldIsLeaf
       ) {
         markLocalRootLeafKey(ctx.data, responseKey);
       }
@@ -4615,7 +4616,7 @@ function executeIslandNode(
       // skip parseValue via LOCAL_ROOT_LEAF_KEYS). Direct executor projection
       // serializes once for the client wire form.
       ctx.data[responseKey] = harvested;
-      if (isLeafOutputType(field.type)) {
+      if (node.gatewayFieldIsLeaf) {
         markLocalRootLeafKey(ctx.data, responseKey);
       }
       // Resolver returned null for a NonNull mutation root (no throw): same

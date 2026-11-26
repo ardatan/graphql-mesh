@@ -1,5 +1,6 @@
 import {
   getNamedType,
+  getNullableType,
   isAbstractType,
   isListType,
   isNonNullType,
@@ -157,6 +158,17 @@ export function getBatchedMergeEntry(
       cacheKeyFn: sharedCacheKeyFn,
     },
   };
+}
+
+
+/** Whether the merge Query field returns a list (after NonNull unwrap). */
+export function mergeEntryReturnsList(
+  subschema: Subschema,
+  entry: BatchedMergeEntry,
+): boolean {
+  const schema = subschema.transformedSchema ?? subschema.schema;
+  const mergeField = schema?.getQueryType()?.getFields()[entry.fieldName];
+  return mergeField != null && isListType(getNullableType(mergeField.type));
 }
 
 /** Single arg name from `argsFromKeys([])` - multi-arg merges stay on Transformer. */

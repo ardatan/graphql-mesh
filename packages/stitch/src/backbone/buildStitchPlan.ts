@@ -4871,6 +4871,27 @@ function possibleTypenamesFor(
   return undefined;
 }
 
+
+/** Plan-time: named output type of `parentType.fieldName` is a leaf. */
+function gatewayFieldIsLeaf(
+  schema: GraphQLSchema,
+  parentTypeName: string | undefined,
+  fieldName: string | undefined,
+): boolean | undefined {
+  if (!parentTypeName || !fieldName) {
+    return undefined;
+  }
+  const parent = schema.getType(parentTypeName);
+  if (!parent || !(isObjectType(parent) || isInterfaceType(parent))) {
+    return undefined;
+  }
+  const field = parent.getFields()[fieldName];
+  if (!field) {
+    return undefined;
+  }
+  return isLeafType(getNamedType(field.type));
+}
+
 /**
  * Stamp plan-time type kind + possible `__typename`s onto hops so execute
  * does not re-classify GraphQL types on every hop.
@@ -4888,6 +4909,13 @@ function stampCompositeTypeKinds(schema: GraphQLSchema, node: StitchPlanNode): v
         node.possibleEntityTypenames = possibleTypenamesFor(schema, node.entityTypeName);
       }
     }
+    if (node.resolveToWrite?.clientFieldNode) {
+      node.resolveToWrite.gatewayFieldIsLeaf = gatewayFieldIsLeaf(
+        schema,
+        node.parentTypeName,
+        node.resolveToWrite.clientFieldNode.name.value,
+      );
+    }
     if (node.continue) {
       stampCompositeTypeKinds(schema, node.continue);
     }
@@ -4896,6 +4924,11 @@ function stampCompositeTypeKinds(schema: GraphQLSchema, node: StitchPlanNode): v
   if (node.kind === 'Island') {
     node.parentTypeKind = compositeTypeKind(schema, node.parentTypeName);
     node.possibleParentTypenames = possibleTypenamesFor(schema, node.parentTypeName);
+    node.gatewayFieldIsLeaf = gatewayFieldIsLeaf(
+      schema,
+      node.parentTypeName,
+      node.fieldNode.name.value,
+    );
     if (node.continue) {
       stampCompositeTypeKinds(schema, node.continue);
     }

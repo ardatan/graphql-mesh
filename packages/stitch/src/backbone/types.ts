@@ -224,6 +224,8 @@ export type StitchPlanNode =
         valueKeyField?: string;
         /** Subgraph root operation (`sourceTypeName` Query/Mutation). */
         operation?: OperationTypeNode;
+        /** Plan-time: gateway field named type is a leaf (LOCAL_ROOT_LEAF). */
+        gatewayFieldIsLeaf?: boolean;
       };
       /** Nested hops after this Fetch completes (same dataflow barrier as Island). */
       continue?: StitchPlanNode;
@@ -315,6 +317,8 @@ export type StitchPlanNode =
        * Execute filters parents by set membership — no `isTypeSubTypeOf`.
        */
       possibleParentTypenames?: readonly string[];
+      /** Plan-time: Island field named type is a leaf (LOCAL_ROOT_LEAF). */
+      gatewayFieldIsLeaf?: boolean;
       fieldNode: FieldNode;
       /**
        * Nested Island: resolve the local field on every object at these paths
