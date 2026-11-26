@@ -3,6 +3,7 @@ import {
   getArgumentValues,
   getNamedType,
   GraphQLError,
+  isInterfaceType,
   isLeafType,
   isListType,
   isNonNullType,
@@ -5654,7 +5655,12 @@ function executeResolveToBatchFetch(
     parentTypeName,
   } = batch;
   const declaringTypeName = parentTypeName ?? node.aliases[0]?.entityTypeName;
-  const declaringType = declaringTypeName ? ctx.schema.getType(declaringTypeName) : undefined;
+  const declaringTypeRaw = declaringTypeName ? ctx.schema.getType(declaringTypeName) : undefined;
+  const declaringType =
+    declaringTypeRaw &&
+    (isObjectType(declaringTypeRaw) || isInterfaceType(declaringTypeRaw))
+      ? declaringTypeRaw
+      : undefined;
   const parentsWithPaths: ParentWithGatewayPath[] = [];
   const seen = new Set<Record<string, any>>();
   for (const alias of node.aliases) {
@@ -5663,9 +5669,13 @@ function executeResolveToBatchFetch(
         if (p == null || typeof p !== 'object' || seen.has(p)) {
           continue;
         }
-        // resolveToBatch aliases stamp parent typenames on possibleEntityTypenames
-        // (entityTypeName is the declaring parent type).
-        if (!parentMatchesIslandType(p, alias.possibleEntityTypenames)) {
+        // Prefer resolveToBatch.possibleParentTypenames; fall back to alias entity set.
+        if (
+          !parentMatchesIslandType(
+            p,
+            batch.possibleParentTypenames ?? alias.possibleEntityTypenames,
+          )
+        ) {
           continue;
         }
         seen.add(p);
@@ -5716,20 +5726,16 @@ function executeResolveToBatchFetch(
     ),
   );
   let fieldArgs: Record<string, any> = {};
-  let gatewayFieldType: GraphQLOutputType | undefined;
-  if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
-    const gf = declaringType.getFields()[clientFieldNode?.name.value ?? responseKey];
-    gatewayFieldType = gf?.type;
-  }
+  let gatewayFieldType: GraphQLOutputType | undefined =
+    batch.gatewayFieldType ??
+    (declaringType
+      ? declaringType.getFields()[clientFieldNode?.name.value ?? responseKey]?.type
+      : undefined);
   if (clientFieldNode && templatesNeedFieldArgs) {
-    let gatewayField: { type: any; args?: any } | undefined;
-    if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
-      gatewayField = declaringType.getFields()[clientFieldNode.name.value];
-    }
+    const gatewayField = declaringType?.getFields()[clientFieldNode.name.value];
     if (gatewayField) {
       ensureUsedVariableValues(
-        batch.usedVariableNames ??
-          (clientFieldNode ? [...collectUsedVariableNames(clientFieldNode)] : []),
+        batch.usedVariableNames ?? [],
         ctx.variableValues,
         ctx.variableDefaults,
       );
@@ -5760,10 +5766,7 @@ function executeResolveToBatchFetch(
       parent === ctx.data && gatewayPath.length === 0 ? (ctx.rootValue ?? parent) : parent;
     const extraArgs: Record<string, any> = {};
     if (templateEntries.length) {
-      const gatewayParentType =
-        declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
-          ? declaringType
-          : ctx.rootType;
+      const gatewayParentType = declaringType ?? ctx.rootType;
       const infoPath = responsePathFromSegments(
         [...gatewayPath, responseKey],
         gatewayParentType.name,
@@ -5791,7 +5794,7 @@ function executeResolveToBatchFetch(
         context: ctx.contextValue,
         info: {
           ...info,
-          returnType: gatewayField?.type,
+          returnType: gatewayFieldType,
         },
         env: typeof process !== 'undefined' ? process.env : {},
       };
@@ -5897,11 +5900,6 @@ function executeResolveToBatchFetch(
         maybeAbortIfRootNull(parent, null);
       }
     };
-
-    const gatewayFieldType =
-      declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
-        ? declaringType.getFields()[clientFieldName]?.type
-        : undefined;
 
     const mapResultsToParents = (raw: any) => {
       let payload = unwrapNullabilityAliases(raw);
