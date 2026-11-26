@@ -1743,6 +1743,35 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       await iter.return?.();
     });
 
+    it('plans the topic hop again when the hook removes a resolver-map subscribe', async () => {
+      const schema = makeSchema(
+        [],
+        {
+          Subscription: {
+            newProduct: {
+              async *subscribe() {
+                yield { newProduct: { id: 'user', name: 'from-user-resolver' } };
+              },
+            },
+          },
+        },
+        built => {
+          built.getSubscriptionType()!.getFields().newProduct!.subscribe = undefined;
+        },
+      );
+      const document = parse(/* GraphQL */ `
+        subscription {
+          newProduct {
+            id
+          }
+        }
+      `);
+      const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
+      expect(findRootSubscription(buildStitchPlan(schema, operation, {}).root)).toMatchObject({
+        pubsubTopic: 't',
+      });
+    });
+
     it('still opens the topic when a nested local field cannot be planned', async () => {
       const schema = makeSchema();
       const document = parse(/* GraphQL */ `
@@ -1821,21 +1850,32 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
 
       if (versionInfo.major >= 17) {
         topicParseCalls = 0;
+        const seen: unknown[] = [];
         const result = await getBackboneExecutorBySchema(schema)({
           document: parse(/* GraphQL */ `
             subscription ($f: TopicFilter!) {
-              byFilterVar(filter: $f) {
+              byFilter(filter: $f) {
                 id
               }
             }
           `),
           variables: { f: { topic: 'keep' } },
-          context: { pubsub: oneEvent({ id: '1' }) },
+          context: {
+            pubsub: oneEvent({ id: '1' }),
+            record: (topic: unknown) => {
+              seen.push(topic);
+              return true;
+            },
+          },
         });
         assertAsyncIterable<ExecutionResult>(result);
         const iter = result[Symbol.asyncIterator]();
-        await iter.next();
+        await expect(iter.next()).resolves.toMatchObject({
+          done: false,
+          value: { data: { byFilter: { id: '1' } } },
+        });
         await iter.return?.();
+        expect(seen).toEqual(['keep']);
         expect(topicParseCalls).toBe(1);
       }
     });

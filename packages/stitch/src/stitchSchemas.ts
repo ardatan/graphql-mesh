@@ -185,7 +185,17 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
   if (subscribeBeforeHook != null) {
     const userSubscribeFields = getStitchingInfo(schema)?.userSubscribeFields;
     if (userSubscribeFields != null) {
-      for (const [key, subscribe] of collectSubscribeFunctions(schema)) {
+      const finalSubscribe = collectSubscribeFunctions(schema);
+      // A resolver-map `subscribe` the hook removed no longer overrides anything.
+      const subscriptionTypeName = schema.getSubscriptionType()?.name;
+      for (const key of [...userSubscribeFields]) {
+        if (subscriptionTypeName != null && key.startsWith(`${subscriptionTypeName}.`)) {
+          if (!finalSubscribe.has(key)) {
+            userSubscribeFields.delete(key);
+          }
+        }
+      }
+      for (const [key, subscribe] of finalSubscribe) {
         if (subscribeBeforeHook.get(key) !== subscribe) {
           userSubscribeFields.add(key);
         }
