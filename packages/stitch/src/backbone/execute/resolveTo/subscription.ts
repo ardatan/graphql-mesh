@@ -252,6 +252,22 @@ function applyEventAndContinue(
 }
 
 /**
+ * Request-level failures (missing pubsub, bad filterBy, invalid arguments)
+ * come back as results like BACKBONE_MISSING_OPERATION / INCOMPLETE_STITCH_PLAN,
+ * keeping the error's code and details.
+ */
+function requestFailure(err: unknown, node: SubscriptionNode): ExecutionResult {
+  const error =
+    err instanceof GraphQLError
+      ? err
+      : new GraphQLError(err instanceof Error ? err.message : String(err), {
+          nodes: [node.fieldNode],
+          originalError: err instanceof Error ? err : undefined,
+        });
+  return { data: null, errors: [error] };
+}
+
+/**
  * Subscribe once, then per event write the payload under `responseKey`, run
  * {@link SubscriptionNode.continue} (entity Fetch/BatchFetch hydration), and
  * yield a projected {@link ExecutionResult}.
@@ -261,35 +277,46 @@ export function executeSubscription(
   _plan: StitchPlan,
   node: SubscriptionNode,
   ctx: BackboneExecutionContext,
-): AsyncIterable<ExecutionResult> {
+): AsyncIterable<ExecutionResult> | ExecutionResult {
   const pubsub = getContextPubSub(ctx.contextValue);
   if (pubsub == null) {
-    throw new GraphQLError(
-      '@resolveTo(pubsubTopic) requires context.pubsub (Mesh PubSub) on the subscription request',
-      {
-        nodes: [node.fieldNode],
-        extensions: { code: 'PUBSUB_MISSING' },
-      },
+    return requestFailure(
+      new GraphQLError(
+        '@resolveTo(pubsubTopic) requires context.pubsub (Mesh PubSub) on the subscription request',
+        {
+          nodes: [node.fieldNode],
+          extensions: { code: 'PUBSUB_MISSING' },
+        },
+      ),
+      node,
     );
   }
 
   const parentType = getDefinedRootType(schema, OperationTypeNode.SUBSCRIPTION);
   const field = parentType.getFields()[node.fieldNode.name.value];
-  const args =
-    field != null
-      ? getArgumentValues(field, node.fieldNode, asGetArgumentValuesVariables(ctx.variableValues))
-      : Object.create(null);
-  const info = buildSubscribeInfoStub(schema, node, ctx);
-  const resolverData = {
-    root: ctx.rootValue,
-    args,
-    context: ctx.contextValue,
-    info,
-    env: typeof process !== 'undefined' ? process.env : {},
-  };
-  const topic = stringInterpolator.parse(node.pubsubTopic, resolverData);
-  const filterFn = node.filterBy ? compileFilterBy(node.filterBy) : undefined;
-  const source = pubsub.subscribe(topic);
+  let info: GraphQLResolveInfo;
+  let args: Record<string, any>;
+  let filterFn: ReturnType<typeof compileFilterBy> | undefined;
+  let source: AsyncIterable<unknown>;
+  try {
+    args =
+      field != null
+        ? getArgumentValues(field, node.fieldNode, asGetArgumentValuesVariables(ctx.variableValues))
+        : Object.create(null);
+    info = buildSubscribeInfoStub(schema, node, ctx);
+    const resolverData = {
+      root: ctx.rootValue,
+      args,
+      context: ctx.contextValue,
+      info,
+      env: typeof process !== 'undefined' ? process.env : {},
+    };
+    const topic = stringInterpolator.parse(node.pubsubTopic, resolverData);
+    filterFn = node.filterBy ? compileFilterBy(node.filterBy) : undefined;
+    source = pubsub.subscribe(topic);
+  } catch (err) {
+    return requestFailure(err, node);
+  }
 
   const onEvent = (rawPayload: unknown): MaybePromise<ExecutionResult> =>
     applyEventAndContinue(node, ctx, info, rawPayload, field?.type);
@@ -385,17 +412,20 @@ export function executeSubscription(
           closed = true;
           // Always release the source (listener / queue) before surfacing err.
           // A source that handled throw() but reports done: false stays open.
+          let finished = false;
           try {
             if (typeof iter.throw === 'function') {
-              const step = await iter.throw(err);
-              if (step?.done !== true) {
-                await closeSource();
-              }
-            } else {
-              await closeSource();
+              finished = (await iter.throw(err))?.done === true;
             }
           } catch {
-            // Cleanup failures must not mask the original error.
+            // throw() may reject without finishing the source: close it below.
+          }
+          if (!finished) {
+            try {
+              await closeSource();
+            } catch {
+              // Cleanup failures must not mask the original error.
+            }
           }
           throw err;
         },

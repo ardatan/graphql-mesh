@@ -1073,6 +1073,19 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         expect(ret).toHaveBeenCalledTimes(1);
       });
 
+      it('closes a source whose throw() rejects without masking the original error', async () => {
+        const ret = jest.fn(async () => ({ done: true as const, value: undefined }));
+        const iter = await run({
+          next: () => new Promise(() => {}),
+          throw: async () => {
+            throw new Error('throw failed');
+          },
+          return: ret,
+        });
+        await expect(iter.throw!(boom)).rejects.toBe(boom);
+        expect(ret).toHaveBeenCalledTimes(1);
+      });
+
       it('does not close a source again once throw() finished it (done: true)', async () => {
         const ret = jest.fn(async () => ({ done: true as const, value: undefined }));
         const iter = await run({
@@ -1178,6 +1191,88 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       await iter.return?.();
       expect(calls).toEqual(['skipped', 'kept']);
       expect(delivered).toEqual([{ data: { newProduct: { id: 'kept' } } }]);
+    });
+  });
+
+  describe('request-level failures', () => {
+    const makeExecutor = (filterBy?: string) => {
+      const products = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Product {
+            id: ID!
+          }
+          type Query {
+            _empty: String
+          }
+        `,
+      });
+      const schema = stitchSchemas({
+        subschemas: [{ schema: products, name: 'products' }],
+        typeDefs: [
+          RESOLVE_TO_TYPEDEFS,
+          /* GraphQL */ `
+            extend schema {
+              subscription: Subscription
+            }
+            type Subscription {
+              byId(id: ID!): Product! @resolveTo(pubsubTopic: "t", ${
+                filterBy ? `filterBy: "${filterBy}"` : ''
+              })
+            }
+          `,
+        ],
+      });
+      return getBackboneExecutorBySchema(schema);
+    };
+    const document = parse(/* GraphQL */ `
+      subscription {
+        byId(id: "1") {
+          id
+        }
+      }
+    `);
+
+    it('returns PUBSUB_MISSING as a result when context.pubsub is absent', async () => {
+      const result = await makeExecutor()({ document, context: {} });
+      expect(isAsyncIterable(result)).toBe(false);
+      expect(result).toMatchObject({
+        data: null,
+        errors: [
+          {
+            message: expect.stringContaining('requires context.pubsub'),
+            extensions: { code: 'PUBSUB_MISSING' },
+          },
+        ],
+      });
+    });
+
+    it('returns PUBSUB_FILTERBY_PARSE as a result for an invalid filterBy', async () => {
+      await using pubsub = new MemPubSub();
+      const result = await makeExecutor('(')({ document, context: { pubsub } });
+      expect(isAsyncIterable(result)).toBe(false);
+      expect(result).toMatchObject({
+        data: null,
+        errors: [{ extensions: { code: 'PUBSUB_FILTERBY_PARSE' } }],
+      });
+    });
+
+    it('returns argument coercion failures as a result', async () => {
+      await using pubsub = new MemPubSub();
+      const result = await makeExecutor()({
+        document: parse(/* GraphQL */ `
+          subscription {
+            byId(id: { nope: true }) {
+              id
+            }
+          }
+        `),
+        context: { pubsub },
+      });
+      expect(isAsyncIterable(result)).toBe(false);
+      expect(result).toMatchObject({
+        data: null,
+        errors: [{ message: expect.stringContaining('id') }],
+      });
     });
   });
 });
