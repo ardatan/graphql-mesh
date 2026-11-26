@@ -303,6 +303,14 @@ export interface StitchingInfo<TContext = Record<string, any>> {
    * name (`subgraph__localName`) → type names that set that context.
    */
   contextProviders?: Record<string, string[]>;
+  /**
+   * Schema-wide typename membership (Hive Router-style): type name → self plus
+   * possible concretes for abstracts. Built once when the stitched schema is
+   * ready; plan/execute reuse without `getPossibleTypes`.
+   */
+  possibleTypenamesByType?: Readonly<Record<string, readonly string[]>>;
+  /** Schema-wide interface/union names (not concrete runtimes). */
+  abstractTypeNames?: readonly string[];
 }
 
 export interface ExternalObject<TContext = Record<string, any>> {

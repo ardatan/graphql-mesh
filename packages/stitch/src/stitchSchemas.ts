@@ -39,7 +39,12 @@ import { defaultMergedResolver as backboneDefaultMergedResolver } from './backbo
 import { isPlanResolvedField } from './backbone/planResolvedFields.js';
 import { installRootProxyingResolvers } from './backbone/rootProxyingResolvers.js';
 import { resolveLocalFieldResult } from './resolveLocalFieldResult.js';
-import { addStitchingInfo, completeStitchingInfo, createStitchingInfo } from './stitchingInfo.js';
+import {
+  addStitchingInfo,
+  completeStitchingInfo,
+  createStitchingInfo,
+  stampSchemaPossibleTypes,
+} from './stitchingInfo.js';
 import {
   deferComputedFieldsTransformer,
   splitMergedTypeEntryPointsTransformer,
@@ -183,6 +188,12 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
     schema.extensions?.stitchingInfo as StitchingInfo | undefined,
     options,
   );
+
+  // Re-stamp after onStitchedSchema — type map may shrink (federation filters).
+  const finalInfo = schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+  if (finalInfo) {
+    stampSchemaPossibleTypes(schema, finalInfo);
+  }
 
   // Shared executor + root proxies (plan/locals from info.schema).
   return installRootProxyingResolvers(schema);

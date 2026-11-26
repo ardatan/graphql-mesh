@@ -124,23 +124,84 @@ function shouldForwardRawHopVariable(ctx: BackboneExecutionContext, name: string
  */
 export const LOCAL_ROOT_LEAF_KEYS = Symbol.for('graphql-tools.stitch.localRootLeafKeys');
 
+/** Per-schema Sets view of {@link StitchingInfo.possibleTypenamesByType}. */
+const typeMatchMapsBySchema = new WeakMap<
+  GraphQLSchema,
+  {
+    typeConditionMembers: ReadonlyMap<string, ReadonlySet<string>>;
+    abstractTypeNames: ReadonlySet<string>;
+  }
+>();
+
 /**
- * Fragment type-condition match without `isTypeSubTypeOf`: exact name, or
- * concrete runtime ∈ `getPossibleTypes(abstract condition)`.
+ * Schema-wide abstract/object membership → Sets for execute fragment matching.
+ * Prefers {@link StitchingInfo.possibleTypenamesByType}; falls back once from
+ * the schema type map when stitchingInfo was never stamped (tests). Cached on
+ * the schema so hop/execute reuse the same maps.
+ */
+function typeMatchMapsFromSchema(schema: GraphQLSchema): {
+  typeConditionMembers: ReadonlyMap<string, ReadonlySet<string>>;
+  abstractTypeNames: ReadonlySet<string>;
+} {
+  const cached = typeMatchMapsBySchema.get(schema);
+  if (cached) {
+    return cached;
+  }
+  const typeConditionMembers = new Map<string, ReadonlySet<string>>();
+  const abstractTypeNames = new Set<string>();
+  const stitchingInfo = schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+  const stamped = stitchingInfo?.possibleTypenamesByType;
+  if (stamped) {
+    for (const name of Object.keys(stamped)) {
+      typeConditionMembers.set(name, new Set(stamped[name]));
+    }
+    for (const name of stitchingInfo?.abstractTypeNames ?? []) {
+      abstractTypeNames.add(name);
+    }
+  } else {
+    for (const type of Object.values(schema.getTypeMap())) {
+      if (type.name.startsWith('__')) {
+        continue;
+      }
+      if (isObjectType(type)) {
+        typeConditionMembers.set(type.name, new Set([type.name]));
+        continue;
+      }
+      if (isAbstractType(type)) {
+        abstractTypeNames.add(type.name);
+        const members = new Set<string>([type.name]);
+        for (const concrete of schema.getPossibleTypes(type)) {
+          members.add(concrete.name);
+        }
+        typeConditionMembers.set(type.name, members);
+      }
+    }
+  }
+  const maps = { typeConditionMembers, abstractTypeNames };
+  typeMatchMapsBySchema.set(schema, maps);
+  return maps;
+}
+
+/**
+ * Fragment type-condition match from schema-wide membership (no per-hop schema).
+ * Exact name, or runtime ∈ {@link BackboneExecutionContext.typeConditionMembers}.
  */
 function runtimeMatchesTypeCondition(
-  schema: GraphQLSchema,
+  typeMatch: Pick<BackboneExecutionContext, 'typeConditionMembers' | 'abstractTypeNames'> | undefined,
   runtimeTypeName: string,
   conditionTypeName: string,
 ): boolean {
   if (runtimeTypeName === conditionTypeName) {
     return true;
   }
-  const condition = schema.getType(conditionTypeName);
-  if (condition == null || !isAbstractType(condition)) {
-    return false;
-  }
-  return schema.getPossibleTypes(condition).some(t => t.name === runtimeTypeName);
+  return typeMatch?.typeConditionMembers?.get(conditionTypeName)?.has(runtimeTypeName) ?? false;
+}
+
+function isAbstractRuntimeTypename(
+  typeMatch: Pick<BackboneExecutionContext, 'abstractTypeNames'> | undefined,
+  typeName: string,
+): boolean {
+  return typeMatch?.abstractTypeNames?.has(typeName) ?? false;
 }
 
 function markLocalRootLeafKey(data: Record<string, any>, responseKey: string): void {
@@ -239,7 +300,7 @@ function leafKeysSatisfied(value: Record<string, any>, keys: readonly string[]):
 function selectionSatisfiedByDeep(
   value: Record<string, any>,
   selectionSet: SelectionSetNode,
-  schema?: GraphQLSchema,
+  typeMatch?: Pick<BackboneExecutionContext, 'typeConditionMembers' | 'abstractTypeNames'>,
 ): boolean {
   let sawApplicableSelection = false;
   let sawTypeConditionedFragment = false;
@@ -269,13 +330,13 @@ function selectionSatisfiedByDeep(
           if (
             item != null &&
             typeof item === 'object' &&
-            !selectionSatisfiedBy(item, sel.selectionSet, schema)
+            !selectionSatisfiedBy(item, sel.selectionSet, typeMatch)
           ) {
             return false;
           }
         }
       } else if (typeof child === 'object') {
-        if (!selectionSatisfiedBy(child, sel.selectionSet, schema)) {
+        if (!selectionSatisfiedBy(child, sel.selectionSet, typeMatch)) {
           return false;
         }
       } else {
@@ -289,21 +350,17 @@ function selectionSatisfiedByDeep(
           // Concrete runtime that implements an abstract condition still applies
           // (e.g. Book under ... on Node). Unrelated concretes skip; interface
           // __typename (@interfaceObject) is not yet a concrete match.
-          const runtime = schema?.getType(tn);
-          if (runtime != null && !isObjectType(runtime)) {
+          if (isAbstractRuntimeTypename(typeMatch, tn)) {
             return false;
           }
-          if (
-            schema == null ||
-            !runtimeMatchesTypeCondition(schema, tn, sel.typeCondition.name.value)
-          ) {
+          if (!runtimeMatchesTypeCondition(typeMatch, tn, sel.typeCondition.name.value)) {
             continue;
           }
           // apply fragment below
         }
       }
       sawApplicableSelection = true;
-      if (!selectionSatisfiedBy(value, sel.selectionSet, schema)) {
+      if (!selectionSatisfiedBy(value, sel.selectionSet, typeMatch)) {
         return false;
       }
     } else {
@@ -327,7 +384,7 @@ function selectionSatisfiedByDeep(
 function selectionSatisfiedBy(
   value: Record<string, any> | null | undefined,
   selectionSet: SelectionSetNode,
-  schema?: GraphQLSchema,
+  typeMatch?: Pick<BackboneExecutionContext, 'typeConditionMembers' | 'abstractTypeNames'>,
 ): boolean {
   if (value == null || typeof value !== 'object' || Array.isArray(value)) {
     return false;
@@ -344,7 +401,7 @@ function selectionSatisfiedBy(
   if (info.topKeys.length && !leafKeysSatisfied(value, info.topKeys)) {
     return false;
   }
-  return selectionSatisfiedByDeep(value, selectionSet, schema);
+  return selectionSatisfiedByDeep(value, selectionSet, typeMatch);
 }
 
 /** Copy missing selection fields (incl. nested) from cached entity onto parent. */
@@ -352,7 +409,7 @@ function copySelectionFromCached(
   parent: Record<string, any>,
   cached: Record<string, any>,
   selectionSet: SelectionSetNode,
-  schema?: GraphQLSchema,
+  typeMatch?: Pick<BackboneExecutionContext, 'typeConditionMembers' | 'abstractTypeNames'>,
 ): void {
   const info = getReuseSelectionInfo(selectionSet);
   if (info.leafOnly) {
@@ -397,7 +454,7 @@ function copySelectionFromCached(
           typeof cv === 'object' &&
           !Array.isArray(cv)
         ) {
-          copySelectionFromCached(pv, cv, sel.selectionSet, schema);
+          copySelectionFromCached(pv, cv, sel.selectionSet, typeMatch);
         } else if (Array.isArray(pv) && Array.isArray(cv) && pv.length === cv.length) {
           for (let i = 0; i < pv.length; i++) {
             if (
@@ -406,7 +463,7 @@ function copySelectionFromCached(
               cv[i] != null &&
               typeof cv[i] === 'object'
             ) {
-              copySelectionFromCached(pv[i], cv[i], sel.selectionSet, schema);
+              copySelectionFromCached(pv[i], cv[i], sel.selectionSet, typeMatch);
             } else if (pv[i] === undefined && cv[i] !== undefined) {
               pv[i] = cv[i];
             }
@@ -421,14 +478,13 @@ function copySelectionFromCached(
         if (
           tn != null &&
           tn !== sel.typeCondition.name.value &&
-          (schema == null ||
-            !isObjectType(schema.getType(tn)) ||
-            !runtimeMatchesTypeCondition(schema, tn, sel.typeCondition.name.value))
+          (isAbstractRuntimeTypename(typeMatch, tn) ||
+            !runtimeMatchesTypeCondition(typeMatch, tn, sel.typeCondition.name.value))
         ) {
           continue;
         }
       }
-      copySelectionFromCached(parent, cached, sel.selectionSet, schema);
+      copySelectionFromCached(parent, cached, sel.selectionSet, typeMatch);
     }
   }
 }
@@ -648,11 +704,11 @@ function tryReuseEntityIntoParent(
     if (hasContextIdentity) {
       return false;
     }
-    return selectionSatisfiedBy(parent, selectionSet, ctx.schema);
+    return selectionSatisfiedBy(parent, selectionSet, ctx);
   }
   // Presence shortcut is only safe without a context identity. Contextual
   // reuse must match the stored representation under the same group key.
-  if (!hasContextIdentity && selectionSatisfiedBy(parent, selectionSet, ctx.schema)) {
+  if (!hasContextIdentity && selectionSatisfiedBy(parent, selectionSet, ctx)) {
     return true;
   }
   const hash = representationHash(parent, hopSubschema, entityTypeName, contextIdentity);
@@ -660,11 +716,11 @@ function tryReuseEntityIntoParent(
     return false;
   }
   const cached = ctx.entityByRepHash.get(hash);
-  if (!cached || !selectionSatisfiedBy(cached, selectionSet, ctx.schema)) {
+  if (!cached || !selectionSatisfiedBy(cached, selectionSet, ctx)) {
     return false;
   }
   // Cached already satisfied the selection — copy is sufficient (no re-walk).
-  copySelectionFromCached(parent, cached, selectionSet, ctx.schema);
+  copySelectionFromCached(parent, cached, selectionSet, ctx);
   return true;
 }
 
@@ -1117,7 +1173,7 @@ function maybeAbortMutationAfterNullifiedRoot(
   if (!(responseKey in ctx.data) || ctx.data[responseKey] != null) {
     return;
   }
-  const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+  const rootType = ctx.rootType;
   const fieldDef = rootType.getFields()[fieldName];
   if (fieldDef && !isNullableType(fieldDef.type)) {
     ctx.abortRemainingHops = true;
@@ -1136,7 +1192,7 @@ function maybeAbortMutationAfterNullifiedRoot(
  */
 function leafResponseKeysFromSelection(
   selectionSet: SelectionSetNode,
-  schema?: GraphQLSchema,
+  typeMatch?: Pick<BackboneExecutionContext, 'typeConditionMembers' | 'abstractTypeNames'>,
   runtimeTypeName?: string,
 ): string[] {
   const keys: string[] = [];
@@ -1147,11 +1203,9 @@ function leafResponseKeysFromSelection(
     if (runtimeTypeName === typeConditionName) {
       return true;
     }
-    const runtime = schema?.getType(runtimeTypeName);
     return (
-      schema != null &&
-      isObjectType(runtime) &&
-      runtimeMatchesTypeCondition(schema, runtimeTypeName, typeConditionName)
+      !isAbstractRuntimeTypename(typeMatch, runtimeTypeName) &&
+      runtimeMatchesTypeCondition(typeMatch, runtimeTypeName, typeConditionName)
     );
   };
   const visit = (selections: readonly SelectionNode[]) => {
@@ -1187,7 +1241,7 @@ function pushMergeFailureErrors(
   flattenPath: PathSegment[],
   selectionSet: SelectionSetNode,
 ): void {
-  const leaves = leafResponseKeysFromSelection(selectionSet, ctx.schema);
+  const leaves = leafResponseKeysFromSelection(selectionSet, ctx);
   const targets = leaves.length ? leaves : [flattenPath.at(-1)].filter(x => x != null);
   const message = err instanceof Error ? err.message : String(err);
   const gqlErr = err instanceof GraphQLError ? err : undefined;
@@ -1426,7 +1480,7 @@ function errorFromIslandThrow(
 
 /** After plan execute: fill missing nullable roots with null; bubble non-null. */
 function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
-  const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+  const rootType = ctx.rootType;
   const data: Record<string, any> = { ...ctx.data };
   let nullWhole = false;
 
@@ -1817,15 +1871,6 @@ function mergeRootValues(existing: any, incoming: any): any {
 
 /** Drop @skip/@include - already evaluated at plan time. */
 
-function collectUsedVariableNames(node: SelectionNode): Set<string> {
-  const used = new Set<string>();
-  visit(node, {
-    Variable(v) {
-      used.add(v.name.value);
-    },
-  });
-  return used;
-}
 
 function isPlainObject(value: object): boolean {
   const proto = Object.getPrototypeOf(value);
@@ -2883,7 +2928,7 @@ function pushContextEntityError(
   const runtimeTypeName =
     typeof item.entity?.__typename === 'string' ? item.entity.__typename : undefined;
   const leaves = selectionSet
-    ? leafResponseKeysFromSelection(selectionSet, ctx.schema, runtimeTypeName)
+    ? leafResponseKeysFromSelection(selectionSet, ctx, runtimeTypeName)
     : [];
   const expandOntoLeaves = (error: GraphQLError) => {
     if (leaves.length) {
@@ -2948,7 +2993,7 @@ function pushMappedContextBatchErrors(
       const runtimeTypeName =
         typeof item.entity?.__typename === 'string' ? item.entity.__typename : undefined;
       const leaves = selectionSet
-        ? leafResponseKeysFromSelection(selectionSet, ctx.schema, runtimeTypeName)
+        ? leafResponseKeysFromSelection(selectionSet, ctx, runtimeTypeName)
         : [];
       if (leaves.length) {
         for (const leaf of leaves) {
@@ -3378,7 +3423,7 @@ function executeFetchNode(
       node.parentTypeName ??
       (node.flattenPaths[0]?.length
         ? undefined
-        : getDefinedRootType(ctx.schema, ctx.operation.operation)?.name);
+        : ctx.rootType.name);
     // Plan always stamps parentTypeKind when parentTypeName is set.
     const declaringKind = node.parentTypeKind;
     const declaringHasFields = declaringKind === 'OBJECT' || declaringKind === 'INTERFACE';
@@ -3466,7 +3511,7 @@ function executeFetchNode(
         // Match Island / transform-root: apply operation-variable defaults
         // before reading client field args for `{args.*}`.
         ensureUsedVariableValues(
-          collectUsedVariableNames(clientFieldNode),
+          node.resolveToWrite!.usedVariableNames ?? [],
           ctx.variableValues,
           ctx.variableDefaults,
         );
@@ -3764,7 +3809,7 @@ function executeFetchNode(
       if (errors.length) {
         // Skip merge-key leaves when expanding whole-root throws so shared-root
         // Parallel failures land on payload fields (`fail`) not keys (`id`).
-        const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+        const rootType = ctx.rootType;
         const fieldDef = rootType.getFields()[rootFieldNode.name.value];
         const returnTypeName = fieldDef ? getNamedType(fieldDef.type).name : undefined;
         const mergeSel =
@@ -3783,7 +3828,7 @@ function executeFetchNode(
       if (value !== undefined) {
         const annotated = annotateValue(unwrapNullabilityAliases(value), errors, node.subschema);
         if (annotated != null) {
-          const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+          const rootType = ctx.rootType;
           const fieldDef = rootType.getFields()[rootFieldNode.name.value];
           if (fieldDef) {
             stampConcreteTypename(annotated, fieldDef.type);
@@ -3801,7 +3846,7 @@ function executeFetchNode(
         // Root Query results (users / topProducts) share entity IDs with later
         // nested stubs — seed reuse so overlapping `_entities` hops skip HTTP.
         {
-          const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+          const rootType = ctx.rootType;
           const fieldDef = rootType.getFields()[rootFieldNode.name.value];
           seedEntityReuseFromRootValue(ctx, node.subschema, annotated, fieldDef?.type);
         }
@@ -3826,10 +3871,10 @@ function executeFetchNode(
     // Match Hive #2734: fieldName = schema field name, write returned value.
     if (node.subschema.transforms?.length) {
       const hopSubschema = node.subschema;
-      const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+      const rootType = ctx.rootType;
       const fieldDef = rootType.getFields()[rootFieldNode.name.value];
       ensureUsedVariableValues(
-        collectUsedVariableNames(rootFieldNode),
+        node.variableNames ?? [],
         ctx.variableValues,
         ctx.variableDefaults,
       );
@@ -4428,41 +4473,15 @@ function executeIslandNode(
   // Safe: meta-fields are never root-proxied, so this cannot re-enter the plan.
   // (#9922 tip later stamps Island.document and drops this rebuild.)
   if (fieldName === '__schema' || fieldName === '__type') {
-    const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+    const rootType = ctx.rootType;
     if (parentType !== rootType || ctx.operation.operation !== 'query') {
       return;
     }
-    const usedVars = collectUsedVariableNames(node.fieldNode);
-    const usedFragments = new Set<string>();
-    const visitedFragments = new Set<string>();
-    const collectFragmentClosure = (spreadName: string) => {
-      if (visitedFragments.has(spreadName)) {
-        return;
-      }
-      visitedFragments.add(spreadName);
-      const frag = ctx.fragments[spreadName];
-      if (!frag) {
-        return;
-      }
-      usedFragments.add(spreadName);
-      visit(frag, {
-        Variable(v) {
-          usedVars.add(v.name.value);
-        },
-        FragmentSpread(spread) {
-          collectFragmentClosure(spread.name.value);
-        },
-      });
-    };
-    visit(node.fieldNode, {
-      FragmentSpread(spread) {
-        collectFragmentClosure(spread.name.value);
-      },
-    });
+    const usedVarSet = new Set(node.usedVariableNames ?? []);
     const variableDefinitions = (ctx.operation.variableDefinitions ?? []).filter(def =>
-      usedVars.has(def.variable.name.value),
+      usedVarSet.has(def.variable.name.value),
     );
-    const fragmentDefs = [...usedFragments]
+    const fragmentDefs = (node.usedFragmentNames ?? [])
       .map(name => ctx.fragments[name])
       .filter((f): f is NonNullable<typeof f> => f != null);
     const miniDoc: DocumentNode = {
@@ -4505,11 +4524,11 @@ function executeIslandNode(
   }
   // Root Islands must bypass backboneRootProxyingResolver (would join the
   // in-flight plan and deadlock). Nested Islands keep field.resolve (wraps).
-  const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+  const rootType = ctx.rootType;
   const isRootIsland = parentType === rootType;
   const resolve = (isRootIsland ? getOriginalRootResolve(field) : undefined) ?? field.resolve;
   ensureUsedVariableValues(
-    collectUsedVariableNames(node.fieldNode),
+    node.usedVariableNames ?? [],
     ctx.variableValues,
     ctx.variableDefaults,
   );
@@ -6325,11 +6344,18 @@ export function executeStitchPlan(
   // originals while the plan runs (WeakMap — no Symbol on caller context).
   setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
 
+  const rootType =
+    (schema.getType(plan.rootTypeName) as GraphQLObjectType | undefined) ??
+    getDefinedRootType(schema, plan.operation.operation);
+  const typeMatch = typeMatchMapsFromSchema(schema);
   const ctx: BackboneExecutionContext = {
     schema,
     document: request.document,
     operation: plan.operation,
     fragments: plan.fragments,
+    rootType,
+    typeConditionMembers: typeMatch.typeConditionMembers,
+    abstractTypeNames: typeMatch.abstractTypeNames,
     variableValues,
     wireVariableValues,
     suppliedVariableNames,

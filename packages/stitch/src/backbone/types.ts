@@ -2,6 +2,7 @@ import type {
   DocumentNode,
   FieldNode,
   FragmentDefinitionNode,
+  GraphQLObjectType,
   GraphQLSchema,
   OperationDefinitionNode,
   OperationTypeNode,
@@ -226,6 +227,8 @@ export type StitchPlanNode =
         operation?: OperationTypeNode;
         /** Plan-time: gateway field named type is a leaf (LOCAL_ROOT_LEAF). */
         gatewayFieldIsLeaf?: boolean;
+        /** Plan-time: variables referenced by {@link clientFieldNode}. */
+        usedVariableNames?: readonly string[];
       };
       /** Nested hops after this Fetch completes (same dataflow barrier as Island). */
       continue?: StitchPlanNode;
@@ -319,6 +322,13 @@ export type StitchPlanNode =
       possibleParentTypenames?: readonly string[];
       /** Plan-time: Island field named type is a leaf (LOCAL_ROOT_LEAF). */
       gatewayFieldIsLeaf?: boolean;
+      /**
+       * Plan-time: variables referenced by {@link fieldNode} (+ fragment closure).
+       * Execute fills defaults without re-walking the AST.
+       */
+      usedVariableNames?: readonly string[];
+      /** Plan-time: named fragments reachable from {@link fieldNode}. */
+      usedFragmentNames?: readonly string[];
       fieldNode: FieldNode;
       /**
        * Nested Island: resolve the local field on every object at these paths
@@ -388,6 +398,8 @@ export interface StitchPlan {
   operation: OperationDefinitionNode;
   fragments: Record<string, FragmentDefinitionNode>;
   root: StitchPlanNode;
+  /** Operation root type name (Query/Mutation/Subscription) — plan-time. */
+  rootTypeName: string;
   /**
    * Precomputed schedule for `root` when it has no Condition. Execute rebuilds
    * from the selected branch when Condition is present. With `runIf`-only plans
@@ -410,6 +422,15 @@ export interface BackboneExecutionContext {
   document: DocumentNode;
   operation: OperationDefinitionNode;
   fragments: Record<string, FragmentDefinitionNode>;
+  /** Resolved once from {@link StitchPlan.rootTypeName} — no per-hop lookup. */
+  rootType: GraphQLObjectType;
+  /**
+   * Schema-wide typename membership from
+   * {@link StitchingInfo.possibleTypenamesByType} (sets for O(1) has).
+   */
+  typeConditionMembers: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Schema-wide abstract names from {@link StitchingInfo.abstractTypeNames}. */
+  abstractTypeNames: ReadonlySet<string>;
   variableValues: Record<string, any>;
   /**
    * Explicit client/wire values for raw subgraph hops (GQL17 `sources[].value`).

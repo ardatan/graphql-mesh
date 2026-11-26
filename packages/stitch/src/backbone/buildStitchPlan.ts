@@ -8,6 +8,7 @@ import {
   isObjectType,
   isUnionType,
   Kind,
+  visit,
   OperationTypeNode,
   type ArgumentNode,
   type DirectiveNode,
@@ -4849,7 +4850,8 @@ function compositeTypeKind(
 
 /**
  * `__typename`s that satisfy a declaring parent / entity type (abstract name
- * plus every possible concrete). Execute matches runtime parents by set.
+ * plus every possible concrete). Prefers schema-wide
+ * {@link StitchingInfo.possibleTypenamesByType}; falls back to schema walk.
  */
 function possibleTypenamesFor(
   schema: GraphQLSchema,
@@ -4857,6 +4859,11 @@ function possibleTypenamesFor(
 ): readonly string[] | undefined {
   if (!typeName) {
     return undefined;
+  }
+  const stamped = (schema.extensions?.stitchingInfo as StitchingInfo | undefined)
+    ?.possibleTypenamesByType?.[typeName];
+  if (stamped) {
+    return stamped;
   }
   const t = schema.getType(typeName);
   if (!t) {
@@ -4870,7 +4877,6 @@ function possibleTypenamesFor(
   }
   return undefined;
 }
-
 
 /** Plan-time: named output type of `parentType.fieldName` is a leaf. */
 function gatewayFieldIsLeaf(
@@ -4892,11 +4898,68 @@ function gatewayFieldIsLeaf(
   return isLeafType(getNamedType(field.type));
 }
 
+
+/** Variables referenced by a selection (no fragment expansion). */
+function collectSelectionVariableNames(node: SelectionNode): string[] {
+  const used = new Set<string>();
+  visit(node, {
+    Variable(v) {
+      used.add(v.name.value);
+    },
+  });
+  return [...used];
+}
+
+/**
+ * Variables + named fragments reachable from `field`, expanding fragment spreads
+ * via `fragments` (plan-time; execute does not re-walk).
+ */
+function collectFieldVariableAndFragmentNames(
+  field: FieldNode,
+  fragments: Record<string, FragmentDefinitionNode>,
+): { variableNames: string[]; fragmentNames: string[] } {
+  const usedVars = new Set<string>();
+  const usedFragments = new Set<string>();
+  const visited = new Set<string>();
+  const walkFragment = (name: string) => {
+    if (visited.has(name)) {
+      return;
+    }
+    visited.add(name);
+    const frag = fragments[name];
+    if (!frag) {
+      return;
+    }
+    usedFragments.add(name);
+    visit(frag, {
+      Variable(v) {
+        usedVars.add(v.name.value);
+      },
+      FragmentSpread(spread) {
+        walkFragment(spread.name.value);
+      },
+    });
+  };
+  visit(field, {
+    Variable(v) {
+      usedVars.add(v.name.value);
+    },
+    FragmentSpread(spread) {
+      walkFragment(spread.name.value);
+    },
+  });
+  return { variableNames: [...usedVars], fragmentNames: [...usedFragments] };
+}
+
 /**
  * Stamp plan-time type kind + possible `__typename`s onto hops so execute
  * does not re-classify GraphQL types on every hop.
  */
-function stampCompositeTypeKinds(schema: GraphQLSchema, node: StitchPlanNode): void {
+function stampCompositeTypeKinds(
+  schema: GraphQLSchema,
+  node: StitchPlanNode,
+  fragments: Record<string, FragmentDefinitionNode>,
+): void {
   if (node.kind === 'Fetch') {
     if (node.parentTypeName) {
       node.parentTypeKind = compositeTypeKind(schema, node.parentTypeName);
@@ -4915,9 +4978,12 @@ function stampCompositeTypeKinds(schema: GraphQLSchema, node: StitchPlanNode): v
         node.parentTypeName,
         node.resolveToWrite.clientFieldNode.name.value,
       );
+      node.resolveToWrite.usedVariableNames = collectSelectionVariableNames(
+        node.resolveToWrite.clientFieldNode,
+      );
     }
     if (node.continue) {
-      stampCompositeTypeKinds(schema, node.continue);
+      stampCompositeTypeKinds(schema, node.continue, fragments);
     }
     return;
   }
@@ -4929,8 +4995,11 @@ function stampCompositeTypeKinds(schema: GraphQLSchema, node: StitchPlanNode): v
       node.parentTypeName,
       node.fieldNode.name.value,
     );
+    const collected = collectFieldVariableAndFragmentNames(node.fieldNode, fragments);
+    node.usedVariableNames = collected.variableNames;
+    node.usedFragmentNames = collected.fragmentNames;
     if (node.continue) {
-      stampCompositeTypeKinds(schema, node.continue);
+      stampCompositeTypeKinds(schema, node.continue, fragments);
     }
     return;
   }
@@ -4945,16 +5014,16 @@ function stampCompositeTypeKinds(schema: GraphQLSchema, node: StitchPlanNode): v
   }
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
     for (const child of node.nodes) {
-      stampCompositeTypeKinds(schema, child);
+      stampCompositeTypeKinds(schema, child, fragments);
     }
     return;
   }
   if (node.kind === 'Condition') {
     if (node.ifClause) {
-      stampCompositeTypeKinds(schema, node.ifClause);
+      stampCompositeTypeKinds(schema, node.ifClause, fragments);
     }
     if (node.elseClause) {
-      stampCompositeTypeKinds(schema, node.elseClause);
+      stampCompositeTypeKinds(schema, node.elseClause, fragments);
     }
   }
 }
@@ -7770,6 +7839,7 @@ export function buildStitchPlan(
       operation,
       fragments,
       root: EMPTY_PARALLEL,
+      rootTypeName: getDefinedRootType(schema, operation.operation).name,
       variableDefaults: collectVariableDefaults(operation, schema),
       incomplete: true,
       incompleteReasons: ['Schema is not a stitched schema'],
@@ -7813,6 +7883,7 @@ export function buildStitchPlan(
       operation,
       fragments,
       root: EMPTY_PARALLEL,
+      rootTypeName: getDefinedRootType(schema, operation.operation).name,
       variableDefaults: collectVariableDefaults(operation, schema),
       incomplete: true,
       incompleteReasons: incompleteReasons.length ? incompleteReasons : [reason],
@@ -11014,7 +11085,7 @@ function buildCompletePlan(
   });
   // Final plan: no Sequence barriers — flat bag + dependsOn schedule.
   const root = flattenPlanControlFlow(withDocs);
-  stampCompositeTypeKinds(schema, root);
+  stampCompositeTypeKinds(schema, root, fragments);
   let schedule: StitchPlan['schedule'];
   if (!planHasCondition(root)) {
     const hops = [];
@@ -11027,6 +11098,7 @@ function buildCompletePlan(
     operation,
     fragments,
     root,
+    rootTypeName: rootType.name,
     schedule,
     variableDefaults: collectVariableDefaults(operation, schema),
     incomplete: incompleteReasons.length > 0,

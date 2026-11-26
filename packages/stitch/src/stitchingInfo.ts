@@ -623,10 +623,47 @@ export function addStitchingInfo<TContext = Record<string, any>>(
   stitchedSchema: GraphQLSchema,
   stitchingInfo: StitchingInfo<TContext>,
 ) {
+  stampSchemaPossibleTypes(stitchedSchema, stitchingInfo);
   stitchedSchema.extensions = {
     ...stitchedSchema.extensions,
     stitchingInfo,
   };
+}
+
+/**
+ * Schema-wide abstract/object → possible typenames (Hive Router-style).
+ * Stamped once when the gateway schema is ready; plan/execute reuse it.
+ */
+export function stampSchemaPossibleTypes(
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo<any> = schema.extensions?.stitchingInfo as StitchingInfo,
+): void {
+  if (stitchingInfo == null) {
+    return;
+  }
+  const possibleTypenamesByType: Record<string, readonly string[]> = Object.create(null);
+  const abstractTypeNames: string[] = [];
+  for (const type of Object.values(schema.getTypeMap())) {
+    if (type.name.startsWith('__')) {
+      continue;
+    }
+    if (isObjectType(type)) {
+      possibleTypenamesByType[type.name] = [type.name];
+      continue;
+    }
+    if (isAbstractType(type)) {
+      abstractTypeNames.push(type.name);
+      const concretes = schema.getPossibleTypes(type);
+      const names = new Array<string>(concretes.length + 1);
+      names[0] = type.name;
+      for (let i = 0; i < concretes.length; i++) {
+        names[i + 1] = concretes[i].name;
+      }
+      possibleTypenamesByType[type.name] = names;
+    }
+  }
+  stitchingInfo.possibleTypenamesByType = possibleTypenamesByType;
+  stitchingInfo.abstractTypeNames = abstractTypeNames;
 }
 
 export function selectionSetContainsTopLevelField(
