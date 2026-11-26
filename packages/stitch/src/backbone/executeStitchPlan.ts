@@ -3,7 +3,6 @@ import {
   getArgumentValues,
   getNamedType,
   GraphQLError,
-  isInterfaceType,
   isLeafType,
   isListType,
   isNonNullType,
@@ -757,9 +756,19 @@ function stampSubschema(
  * Concrete root/list payloads omit planner-injected `__typename` in the outbound
  * query; stamp the known object type so later entity hops can match parents.
  */
-function stampConcreteTypename(value: any, returnType: GraphQLOutputType): void {
+function stampConcreteTypename(
+  value: any,
+  returnType: GraphQLOutputType,
+  schema: GraphQLSchema,
+): void {
   const named = getNamedType(returnType);
-  if (!isObjectType(named)) {
+  // Prefer schema-wide composite stamp; only OBJECT gets a concrete typename.
+  const kind = getStitchingInfo(schema)?.compositeTypeKindByName?.[named.name];
+  if (kind != null) {
+    if (kind !== 'OBJECT') {
+      return;
+    }
+  } else if (!isObjectType(named)) {
     return;
   }
   if (value == null) {
@@ -767,7 +776,7 @@ function stampConcreteTypename(value: any, returnType: GraphQLOutputType): void 
   }
   if (Array.isArray(value)) {
     for (const item of value) {
-      stampConcreteTypename(item, named);
+      stampConcreteTypename(item, named, schema);
     }
     return;
   }
@@ -1570,21 +1579,13 @@ function resolveMergedTypename(
   if (!priorTypename || priorTypename === resultTypename) {
     return resultTypename;
   }
+  // Stamp-only — live payload names resolve via compositeTypeKindByName.
   const kinds = getStitchingInfo(schema)?.compositeTypeKindByName;
-  const priorKind =
-    kinds?.[priorTypename] ??
-    (isObjectType(schema.getType(priorTypename))
-      ? 'OBJECT'
-      : isInterfaceType(schema.getType(priorTypename))
-        ? 'INTERFACE'
-        : undefined);
-  const resultKind =
-    kinds?.[resultTypename] ??
-    (isObjectType(schema.getType(resultTypename))
-      ? 'OBJECT'
-      : isInterfaceType(schema.getType(resultTypename))
-        ? 'INTERFACE'
-        : undefined);
+  if (kinds == null) {
+    return resultTypename;
+  }
+  const priorKind = kinds[priorTypename];
+  const resultKind = kinds[resultTypename];
   if (priorKind === 'OBJECT' && resultKind === 'INTERFACE') {
     return priorTypename;
   }
@@ -3295,12 +3296,31 @@ function extractResolveToResultSegments(value: any, segments: string[]): any {
 }
 
 /**
+ * Named output is a leaf when absent from {@link StitchingInfo.compositeTypeKindByName}
+ * (scalars/enums are never stamped as composites). Unstamped schemas fall back
+ * to {@link isLeafType}.
+ */
+function isNamedOutputLeaf(
+  schema: GraphQLSchema,
+  named: { name: string; parseValue?: (v: any) => any },
+): boolean {
+  const kinds = getStitchingInfo(schema)?.compositeTypeKindByName;
+  if (kinds != null) {
+    return kinds[named.name] == null;
+  }
+  return isLeafType(named as any);
+}
+
+/**
  * Coerce a wire leaf extracted via `resultPath` (delegation parsed the wrapper
  * object only) into gateway-internal form before LOCAL_ROOT_LEAF marking.
+ *
+ * `isNonNullType` / `isListType` stay — wrapping unwrap on live type objects.
  */
 function coerceProjectedResolveToLeaf(
   value: any,
   returnType: GraphQLOutputType | undefined,
+  schema: GraphQLSchema,
 ): any {
   if (value == null || returnType == null) {
     return value;
@@ -3315,10 +3335,10 @@ function coerceProjectedResolveToLeaf(
     if (!Array.isArray(value)) {
       return value;
     }
-    return value.map(item => coerceProjectedResolveToLeaf(item, current.ofType));
+    return value.map(item => coerceProjectedResolveToLeaf(item, current.ofType, schema));
   }
   const named = getNamedType(current);
-  if (!isLeafType(named)) {
+  if (!isNamedOutputLeaf(schema, named)) {
     return value;
   }
   try {
@@ -3332,12 +3352,14 @@ function coerceProjectedResolveToLeaf(
  * Prepare an extracted resolveToWrite value: annotate composites for later
  * entity hops. Leaves from `delegateToSchema` are already gateway-internal
  * (delegation completed parseValue); do not parse again.
+ *
+ * `isNonNullType` / `isListType` stay — wrapping unwrap on live type objects.
  */
 function prepareResolveToWriteValue(
   value: any,
   returnType: GraphQLOutputType | undefined,
   subschema: Subschema,
-  _schema?: GraphQLSchema,
+  schema: GraphQLSchema,
 ): any {
   if (value == null || returnType == null) {
     if (value != null && typeof value === 'object') {
@@ -3346,21 +3368,21 @@ function prepareResolveToWriteValue(
     return value;
   }
   if (isNonNullType(returnType)) {
-    return prepareResolveToWriteValue(value, returnType.ofType, subschema, _schema);
+    return prepareResolveToWriteValue(value, returnType.ofType, subschema, schema);
   }
   if (isListType(returnType)) {
     if (!Array.isArray(value)) {
-      return prepareResolveToWriteValue(value, returnType.ofType, subschema, _schema);
+      return prepareResolveToWriteValue(value, returnType.ofType, subschema, schema);
     }
     return value.map(item =>
-      prepareResolveToWriteValue(item, returnType.ofType, subschema, _schema),
+      prepareResolveToWriteValue(item, returnType.ofType, subschema, schema),
     );
   }
-  if (isLeafType(getNamedType(returnType))) {
+  if (isNamedOutputLeaf(schema, getNamedType(returnType))) {
     return value;
   }
   const annotated = annotateValue(value, [], subschema);
-  stampConcreteTypename(annotated, returnType);
+  stampConcreteTypename(annotated, returnType, schema);
   return annotated;
 }
 
@@ -3630,7 +3652,12 @@ function executeFetchNode(
       }
       // Do not unwrapNullabilityAliases here — delegate already handled overlap
       // aliases; a second unwrap would rename client `_nullable_*` response keys.
-      let written = prepareResolveToWriteValue(harvested, gatewayFieldType, node.subschema);
+      let written = prepareResolveToWriteValue(
+        harvested,
+        gatewayFieldType,
+        node.subschema,
+        ctx.schema,
+      );
       // `resultPath` extraction yields wire leaves (delegation parsed the
       // wrapper object, not the projected child). Coerce once before marking
       // LOCAL_ROOT_LEAF so projection does not serialize wire as internal.
@@ -3640,7 +3667,7 @@ function executeFetchNode(
         gatewayFieldType != null &&
         node.resolveToWrite!.gatewayFieldIsLeaf
       ) {
-        written = coerceProjectedResolveToLeaf(written, gatewayFieldType);
+        written = coerceProjectedResolveToLeaf(written, gatewayFieldType, ctx.schema);
       }
       assignResolveToField(parent, written);
       // Root scalar resolveToWrite: mark LOCAL_ROOT_LEAF_KEYS like Island leaves
@@ -3795,7 +3822,7 @@ function executeFetchNode(
           const rootType = ctx.rootType;
           const fieldDef = rootType.getFields()[rootFieldNode.name.value];
           if (fieldDef) {
-            stampConcreteTypename(annotated, fieldDef.type);
+            stampConcreteTypename(annotated, fieldDef.type, ctx.schema);
           }
         }
         // Root data bag must carry OBJECT_SUBSCHEMA so projection treats Fetch
