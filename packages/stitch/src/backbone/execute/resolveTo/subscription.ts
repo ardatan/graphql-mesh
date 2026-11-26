@@ -4,6 +4,7 @@ import {
   GraphQLError,
   isAbstractType,
   isInterfaceType,
+  isLeafType,
   isObjectType,
   Kind,
   OperationTypeNode,
@@ -25,7 +26,6 @@ import {
   fakeRejectPromise,
   handleMaybePromise,
   isPromise,
-  mapAsyncIterator,
   type MaybePromise,
 } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../../getStitchingInfo.js';
@@ -55,7 +55,12 @@ function getContextPubSub(contextValue: unknown): MeshPubSubLike | undefined {
 
 function compileFilterBy(
   filterBy: string,
-): (root: unknown, args: Record<string, any>, context: unknown, info: unknown) => boolean {
+): (
+  root: unknown,
+  args: Record<string, any>,
+  context: unknown,
+  info: unknown,
+) => MaybePromise<unknown> {
   try {
     // Same expression surface as classic additionalResolvers pubsub filterBy.
     // eslint-disable-next-line no-new-func
@@ -64,7 +69,7 @@ function compileFilterBy(
       args: Record<string, any>,
       context: unknown,
       info: unknown,
-    ) => boolean;
+    ) => MaybePromise<unknown>;
   } catch (e) {
     throw new GraphQLError(
       `Error while parsing filterBy expression "${filterBy}" for @resolveTo(pubsubTopic): ${
@@ -84,13 +89,18 @@ function stampEventTypename(payload: unknown, fieldType: GraphQLOutputType | und
   if (payload == null || typeof payload !== 'object' || Array.isArray(payload)) {
     return payload;
   }
+  const named = fieldType == null ? undefined : getNamedType(fieldType);
+  // Leaf payloads (a Date for a custom scalar, JSON objects) go to their
+  // serializer as published: a record copy would lose internal slots.
+  if (named != null && isLeafType(named)) {
+    return payload;
+  }
   // Event-owned copy: in-memory pubsubs hand the same (possibly frozen) object
   // to every subscriber, and hydration writes into the record.
   const owned = cloneRecord(payload as Record<string, unknown>);
-  if (typeof owned.__typename === 'string' || fieldType == null) {
+  if (typeof owned.__typename === 'string' || named == null) {
     return owned;
   }
-  const named = getNamedType(fieldType);
   if (isObjectType(named) && !isAbstractType(named)) {
     owned.__typename = named.name;
   }
@@ -257,75 +267,97 @@ export function executeSubscription(
   const onEvent = (rawPayload: unknown): MaybePromise<ExecutionResult> =>
     applyEventAndContinue(node, ctx, info, rawPayload, field?.type);
 
-  // No filter: 1:1 map (mapAsyncIterator). filterBy must skip — custom pull.
-  if (!filterFn) {
-    return mapAsyncIterator(source, onEvent);
-  }
-
+  // One pull loop for filtered and unfiltered streams: events can resolve
+  // after return(), filterBy may be async, and a failed hydration ends the
+  // stream (closing the source) instead of leaking its listener.
   return {
     [Symbol.asyncIterator]() {
       const iter = source[Symbol.asyncIterator]();
       let closed = false;
 
-      const nextEvent = (): Promise<IteratorResult<ExecutionResult>> => {
-        if (closed) {
-          return fakePromise({ done: true, value: undefined as any });
-        }
-        const pull = (): MaybePromise<IteratorResult<ExecutionResult>> =>
-          handleMaybePromise(
-            () => iter.next(),
-            step => {
-              if (step.done) {
-                closed = true;
-                return { done: true as const, value: undefined as any };
-              }
-              // return() may land while this pull was pending: do not filter
-              // or hydrate for a consumer that already left.
-              if (closed) {
-                return { done: true as const, value: undefined as any };
-              }
-              if (!filterFn(step.value, args, ctx.contextValue, info)) {
-                // Skip filtered events (mapAsyncIterator is 1:1 and cannot drop).
-                return pull();
-              }
-              return handleMaybePromise(
-                () => onEvent(step.value),
-                value => ({ done: false as const, value }),
-              );
-            },
-          );
-        const result = pull();
-        return isPromise(result) ? result : fakePromise(result);
+      const done = (): IteratorResult<ExecutionResult> => ({
+        done: true,
+        value: undefined as any,
+      });
+
+      // Classic `withFilter`: await the predicate, accept only `true`, and
+      // treat a throwing / rejecting predicate as "skip".
+      const accepts = (event: unknown): MaybePromise<boolean> =>
+        filterFn == null
+          ? true
+          : handleMaybePromise(
+              () => filterFn(event, args, ctx.contextValue, info),
+              result => result === true,
+              () => false,
+            );
+
+      const closeSource = (): MaybePromise<unknown> =>
+        typeof iter.return === 'function' ? iter.return() : undefined;
+
+      const terminate = (err: unknown): MaybePromise<never> => {
+        closed = true;
+        return handleMaybePromise(
+          closeSource,
+          () => {
+            throw err;
+          },
+          () => {
+            throw err;
+          },
+        );
       };
 
+      const pull = (): MaybePromise<IteratorResult<ExecutionResult>> =>
+        handleMaybePromise(
+          () => iter.next(),
+          step => {
+            if (step.done) {
+              closed = true;
+              return done();
+            }
+            // return() may land while this pull was pending: do not filter or
+            // hydrate for a consumer that already left.
+            if (closed) {
+              return done();
+            }
+            return handleMaybePromise(
+              () => accepts(step.value),
+              accepted => {
+                if (closed) {
+                  return done();
+                }
+                if (!accepted) {
+                  return pull();
+                }
+                return handleMaybePromise(
+                  () => onEvent(step.value),
+                  value => ({ done: false as const, value }),
+                  terminate,
+                );
+              },
+            );
+          },
+        );
+
       return {
-        next: nextEvent,
+        next(): Promise<IteratorResult<ExecutionResult>> {
+          if (closed) {
+            return fakePromise(done());
+          }
+          const result = pull();
+          return isPromise(result) ? result : fakePromise(result);
+        },
         return(): Promise<IteratorResult<ExecutionResult>> {
           closed = true;
-          if (typeof iter.return === 'function') {
-            return fakePromise(
-              handleMaybePromise(
-                () => iter.return!(),
-                () => ({ done: true as const, value: undefined as any }),
-              ),
-            );
-          }
-          return fakePromise({ done: true, value: undefined as any });
+          return fakePromise(handleMaybePromise(closeSource, done));
         },
         throw(err: unknown): Promise<IteratorResult<ExecutionResult>> {
           closed = true;
-          const closeSource =
-            typeof iter.throw === 'function'
-              ? () => iter.throw!(err)
-              : typeof iter.return === 'function'
-                ? () => iter.return!()
-                : undefined;
-          if (closeSource == null) {
-            return fakeRejectPromise(err);
-          }
+          const closeWithThrow = (): MaybePromise<unknown> =>
+            typeof iter.throw === 'function' ? iter.throw(err) : closeSource();
           // Always release the source (listener / queue) before surfacing err.
           const rejectWithErr = () => fakeRejectPromise<IteratorResult<ExecutionResult>>(err);
-          return handleMaybePromise(closeSource, rejectWithErr, rejectWithErr) as Promise<
+          return handleMaybePromise(closeWithThrow, rejectWithErr, rejectWithErr) as Promise<
             IteratorResult<ExecutionResult>
           >;
         },

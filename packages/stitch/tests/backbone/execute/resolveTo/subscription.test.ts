@@ -1,4 +1,4 @@
-import { Kind, parse, type ExecutionResult } from 'graphql';
+import { GraphQLScalarType, Kind, parse, type ExecutionResult } from 'graphql';
 import { MemPubSub } from '@graphql-hive/pubsub';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { isAsyncIterable } from '@graphql-tools/utils';
@@ -212,7 +212,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     await iter.return?.();
   });
 
-  it('runs continue Fetch after the event for merged entity fields', async () => {
+  it('hydrates missing merged entity fields after the event', async () => {
     await using pubsub = new MemPubSub();
     const products = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
@@ -274,7 +274,8 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       }
     `);
 
-    // Plan should carry a continue hop for merged Product fields.
+    // The plan still carries a continue hop for merged Product fields (the
+    // executor hydrates missing fields instead of running it on stitched schemas).
     const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
     const plan = buildStitchPlan(schema, operation, {});
     const hop = findRootSubscription(plan.root) as Extract<
@@ -288,7 +289,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     const iter = result[Symbol.asyncIterator]();
 
     setTimeout(() => {
-      // Event carries only id; name/price come from merge Fetch continue.
+      // Event carries only id; name/price come from missing-field hydration.
       pubsub.publish('new_product', { id: '7' });
     }, 0);
 
@@ -442,7 +443,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
   });
 
   describe('event hydration', () => {
-    function makeEventSchema() {
+    function makeEventSchema(hooks: { onReview?: (id: string) => void } = {}) {
       const products = makeExecutableSchema({
         typeDefs: /* GraphQL */ `
           interface Event {
@@ -483,6 +484,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
           type Review {
             id: ID!
             content: String
+            rating: Int
           }
           type Query {
             reviewById(id: ID!): Review
@@ -490,14 +492,20 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         `,
         resolvers: {
           Query: {
-            reviewById: (_: unknown, { id }: { id: string }) => ({
-              id,
-              content: `content-${id}`,
-            }),
+            reviewById: (_: unknown, { id }: { id: string }) => {
+              hooks.onReview?.(id);
+              return { id, content: `content-${id}`, rating: 5 };
+            },
           },
         },
       });
       return stitchSchemas({
+        resolvers: {
+          Instant: new GraphQLScalarType({
+            name: 'Instant',
+            serialize: (value: unknown) => (value as Date).toISOString(),
+          }),
+        },
         subschemas: [
           { schema: products, name: 'products' },
           {
@@ -507,7 +515,12 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
               Review: {
                 selectionSet: '{ id }',
                 fieldName: 'reviewById',
-                args: ({ id }: { id: string }) => ({ id }),
+                args: ({ id }: { id: string }) => {
+                  if (id === 'bad') {
+                    throw new Error('review lookup failed');
+                  }
+                  return { id };
+                },
               },
             },
           },
@@ -521,7 +534,11 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
             type Subscription {
               newProduct: Product! @resolveTo(pubsubTopic: "new_product")
               newEvent: Event! @resolveTo(pubsubTopic: "new_event")
+              tick: Instant! @resolveTo(pubsubTopic: "tick")
+              fromEnvelope: Product! @resolveTo(pubsubTopic: "envelope", result: "envelope['item']")
+              gated: Product! @resolveTo(pubsubTopic: "new_product", filterBy: "context.gate(root)")
             }
+            scalar Instant
           `,
         ],
       });
@@ -784,6 +801,140 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       await iter.return?.();
       expect(getBackboneStatus(context)).not.toBe(BackboneStatus.EXECUTING);
     });
+
+    function scriptedSource(events: unknown[]) {
+      const ret = jest.fn(async () => ({ done: true as const, value: undefined }));
+      let next = 0;
+      const source = {
+        [Symbol.asyncIterator]: () => ({
+          next: async (): Promise<IteratorResult<unknown>> =>
+            next < events.length
+              ? { done: false, value: events[next++] }
+              : new Promise<IteratorResult<unknown>>(() => {}),
+          return: ret,
+        }),
+      };
+      return { pubsub: { subscribe: () => source }, ret };
+    }
+
+    it('passes object-valued scalar payloads to their serializer intact', async () => {
+      const tick = new Date('2026-01-02T03:04:05.000Z');
+      const event = await firstEvent(
+        /* GraphQL */ `
+          subscription {
+            tick
+          }
+        `,
+        'tick',
+        tick,
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({ tick: '2026-01-02T03:04:05.000Z' });
+    });
+
+    it('keeps aliases of one payload field from overwriting each other', async () => {
+      const event = await firstEvent(
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              a: review {
+                content
+              }
+              b: review {
+                rating
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '3', name: 'Desk', review: { id: '3' } },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: { id: '3', a: { content: 'content-3' }, b: { rating: 5 } },
+      });
+    });
+
+    it('supports classic quoted result paths', async () => {
+      const event = await firstEvent(
+        /* GraphQL */ `
+          subscription {
+            fromEnvelope {
+              id
+              name
+            }
+          }
+        `,
+        'envelope',
+        { envelope: { item: { id: '6', name: 'Boxed' } } },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({ fromEnvelope: { id: '6', name: 'Boxed' } });
+    });
+
+    it.each(['newProduct', 'gated'])(
+      'closes the source and rejects when hydration of %s fails',
+      async field => {
+        const { pubsub, ret } = scriptedSource([{ id: '8', review: { id: 'bad' } }]);
+        const executor = getBackboneExecutorBySchema(makeEventSchema());
+        const result = await executor({
+          document: parse(/* GraphQL */ `
+            subscription {
+              ${field} {
+                id
+                review {
+                  content
+                }
+              }
+            }
+          `),
+          context: { pubsub, gate: () => true },
+        });
+        assertAsyncIterable<ExecutionResult>(result);
+        const iter = result[Symbol.asyncIterator]();
+        await expect(iter.next()).rejects.toThrow('review lookup failed');
+        expect(ret).toHaveBeenCalledTimes(1);
+        await expect(iter.next()).resolves.toMatchObject({ done: true });
+      },
+    );
+
+    it('suppresses an unfiltered event that resolves after return()', async () => {
+      const onReview = jest.fn();
+      let resolveNext!: (value: IteratorResult<unknown>) => void;
+      const pubsub = {
+        subscribe: () => ({
+          [Symbol.asyncIterator]: () => ({
+            next: () =>
+              new Promise<IteratorResult<unknown>>(resolve => {
+                resolveNext = resolve;
+              }),
+            return: async () => ({ done: true as const, value: undefined }),
+          }),
+        }),
+      };
+      const executor = getBackboneExecutorBySchema(makeEventSchema({ onReview }));
+      const result = await executor({
+        document: parse(/* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              review {
+                content
+              }
+            }
+          }
+        `),
+        context: { pubsub },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      const pending = iter.next();
+      await iter.return?.();
+      resolveNext({ done: false, value: { id: '9', review: { id: '9' } } });
+      await expect(pending).resolves.toMatchObject({ done: true });
+      expect(onReview).not.toHaveBeenCalled();
+    });
   });
 
   describe('filterBy iterator lifecycle', () => {
@@ -865,6 +1016,48 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       resolveNext({ done: false, value: { id: '1' } });
       await expect(pending).resolves.toMatchObject({ done: true });
       expect(seen).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['an async predicate resolving to false', () => Promise.resolve(false), true],
+      ['a rejecting predicate', () => Promise.reject(new Error('nope')), true],
+      ['a non-true truthy result', () => 'yes', true],
+    ])('skips events when filterBy yields %s', async (_name, predicate, _unused) => {
+      const delivered: unknown[] = [];
+      const calls: unknown[] = [];
+      const events = [{ id: 'skipped' }, { id: 'kept' }];
+      const { pubsub } = (() => {
+        let next = 0;
+        return {
+          pubsub: {
+            subscribe: () => ({
+              [Symbol.asyncIterator]: () => ({
+                next: async (): Promise<IteratorResult<unknown>> =>
+                  next < events.length
+                    ? { done: false, value: events[next++] }
+                    : new Promise<IteratorResult<unknown>>(() => {}),
+                return: async () => ({ done: true as const, value: undefined }),
+              }),
+            }),
+          },
+        };
+      })();
+      const result = await makeFilteredExecutor()({
+        document,
+        context: {
+          pubsub,
+          seen: (root: { id: string }) => {
+            calls.push(root.id);
+            return root.id === 'kept' ? Promise.resolve(true) : predicate();
+          },
+        },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      delivered.push((await iter.next()).value);
+      await iter.return?.();
+      expect(calls).toEqual(['skipped', 'kept']);
+      expect(delivered).toEqual([{ data: { newProduct: { id: 'kept' } } }]);
     });
   });
 });

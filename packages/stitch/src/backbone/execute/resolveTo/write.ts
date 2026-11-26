@@ -44,23 +44,52 @@ export function resolveToHopReturnType(
 
 /**
  * Parse `@resolveTo(result:)` into path segments (`items[0]` / `items.0` →
- * `['items','0']`), matching plan-time wrapSelectionUnderResultPath.
+ * `['items','0']`), matching plan-time wrapSelectionUnderResultPath. Quoted
+ * bracket keys follow lodash `get` / classic resolvers: `envelope['item']` and
+ * `envelope["a.b"]` → `['envelope','item']` / `['envelope','a.b']`.
  */
 export function parseResolveToResultSegments(resultPath: string | undefined): string[] {
   if (resultPath == null || resultPath === '') {
     return [];
   }
   const out: string[] = [];
-  for (const chunk of resultPath.split('.')) {
-    if (!chunk.length) {
-      continue;
+  let ident = '';
+  const flush = () => {
+    if (ident.length) {
+      out.push(ident);
+      ident = '';
     }
-    const re = /([^[\]]+)|\[(\d+)\]/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(chunk))) {
-      out.push(m[1] ?? m[2]!);
+  };
+  for (let i = 0; i < resultPath.length; i++) {
+    const ch = resultPath[i]!;
+    if (ch === '.') {
+      flush();
+    } else if (ch === '[') {
+      flush();
+      const quote = resultPath[i + 1];
+      if (quote === "'" || quote === '"') {
+        const end = resultPath.indexOf(`${quote}]`, i + 2);
+        if (end !== -1) {
+          out.push(resultPath.slice(i + 2, end));
+          i = end + 1;
+          continue;
+        }
+      }
+      const end = resultPath.indexOf(']', i + 1);
+      if (end === -1) {
+        ident += resultPath.slice(i + 1);
+        break;
+      }
+      const inner = resultPath.slice(i + 1, end).trim();
+      if (inner.length) {
+        out.push(inner);
+      }
+      i = end;
+    } else if (ch !== ']') {
+      ident += ch;
     }
   }
+  flush();
   return out;
 }
 

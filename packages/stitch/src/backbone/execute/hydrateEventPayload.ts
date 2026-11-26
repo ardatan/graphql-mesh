@@ -133,7 +133,9 @@ function hydrateNestedSelections(
           () => hydrateEventPayload(objectValue[payloadKey], context, nestedInfo, stitchingInfo),
           hydrated => {
             if (hydrated !== objectValue[payloadKey]) {
-              writes.push([payloadKey, hydrated]);
+              // Per response key: aliases of the same payload field select
+              // different sub-fields and must not overwrite each other.
+              writes.push([responseKey, hydrated]);
             }
           },
         ),
