@@ -313,8 +313,11 @@ export type StitchPlanNode =
     }
   | {
       /**
-       * Subscription root `@resolveTo(pubsubTopic:)`: subscribe once, then run
-       * {@link continue} per event (Fetch/BatchFetch hydration on the payload).
+       * Subscription root `@resolveTo(pubsubTopic:)`: subscribe once, then per
+       * event hydrate the payload. Stitched gateway schemas (always the case for
+       * planner-produced hops) hydrate by missing-field merge so event leaves
+       * win; {@link continue} (Fetch/BatchFetch tree) only runs when the schema
+       * has no stitching info.
        */
       kind: 'Subscription';
       parentTypeName: string;

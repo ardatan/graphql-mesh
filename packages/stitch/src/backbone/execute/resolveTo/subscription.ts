@@ -9,8 +9,8 @@ import {
   OperationTypeNode,
   type ExecutionResult,
   type FieldNode,
-  type GraphQLFieldMap,
   type GraphQLInterfaceType,
+  type GraphQLNamedType,
   type GraphQLObjectType,
   type GraphQLOutputType,
   type GraphQLResolveInfo,
@@ -84,18 +84,17 @@ function stampEventTypename(payload: unknown, fieldType: GraphQLOutputType | und
   if (payload == null || typeof payload !== 'object' || Array.isArray(payload)) {
     return payload;
   }
-  const obj = payload as Record<string, unknown>;
-  if (typeof obj.__typename === 'string') {
-    return payload;
-  }
-  if (fieldType == null) {
-    return payload;
+  // Event-owned copy: in-memory pubsubs hand the same (possibly frozen) object
+  // to every subscriber, and hydration writes into the record.
+  const owned = cloneRecord(payload as Record<string, unknown>);
+  if (typeof owned.__typename === 'string' || fieldType == null) {
+    return owned;
   }
   const named = getNamedType(fieldType);
   if (isObjectType(named) && !isAbstractType(named)) {
-    return { ...obj, __typename: named.name };
+    owned.__typename = named.name;
   }
-  return payload;
+  return owned;
 }
 
 /** Unwrap Parallel/Condition wrappers to the root Subscription hop, if any. */
@@ -158,6 +157,29 @@ function buildSubscribeInfoStub(
 }
 
 /**
+ * Shallow own-property copy that keeps prototype, symbols and non-enumerable
+ * annotations (ExternalObject markers) and drops frozen / read-only flags, so
+ * hydration can write into an event-owned record without touching the
+ * publisher's object (shared across subscribers by in-memory pubsubs).
+ */
+function cloneRecord(value: Record<string, unknown>): Record<string, unknown> {
+  const out = Object.create(Object.getPrototypeOf(value));
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
+    descriptor.configurable = true;
+    if ('value' in descriptor) {
+      descriptor.writable = true;
+    }
+    Object.defineProperty(out, key, descriptor);
+  }
+  return out;
+}
+
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+/**
  * Classic pubsub walks nested fields through defaultMergedResolver after the
  * root payload resolve. Backbone Subscription finalizes the data bag without
  * that walk — so Product-level resolveLocalFieldResult alone leaves nested
@@ -177,11 +199,11 @@ function hydrateSubscriptionFieldValue(
       stitchingInfo.mergedTypes[returnTypeName] != null
         ? resolveLocalFieldResult(value, context, info, stitchingInfo, provided)
         : value,
-    hydrated => hydrateNestedMergedSelections(hydrated, context, info, stitchingInfo),
+    hydrated => hydrateNestedSelections(hydrated, context, info, stitchingInfo),
   );
 }
 
-function hydrateNestedMergedSelections(
+function hydrateNestedSelections(
   value: unknown,
   context: Record<string, any>,
   info: GraphQLResolveInfo,
@@ -191,138 +213,189 @@ function hydrateNestedMergedSelections(
     return value;
   }
   if (Array.isArray(value)) {
-    const mapped = value.map(item =>
-      hydrateNestedMergedSelections(item, context, info, stitchingInfo),
-    );
-    if (mapped.some(isPromise)) {
-      return Promise.all(mapped);
-    }
-    return mapped;
+    // resolveLocalFieldResult maps lists to per-item (possibly pending) values.
+    const settle = (items: unknown[]): MaybePromise<unknown[]> => {
+      const mapped = items.map(item => hydrateNestedSelections(item, context, info, stitchingInfo));
+      return mapped.some(isPromise) ? Promise.all(mapped) : mapped;
+    };
+    return value.some(isPromise) ? Promise.all(value).then(settle) : settle(value);
   }
-
-  const parentType = getNamedType(info.returnType);
-  if (!isObjectType(parentType) && !isInterfaceType(parentType)) {
+  if (isPromise(value)) {
     return value;
   }
 
-  const objectValue = value as Record<string, unknown>;
-  const fields = parentType.getFields();
-  const selections = info.fieldNodes.flatMap(fn => fn.selectionSet?.selections ?? []);
-  return applyNestedSelectionHydration(
-    objectValue,
-    selections,
-    parentType,
-    fields,
-    context,
-    info,
-    stitchingInfo,
+  const concreteType = resolveConcreteType(
+    info.schema,
+    getNamedType(info.returnType),
+    value as Record<string, unknown>,
   );
-}
-
-function applyNestedSelectionHydration(
-  objectValue: Record<string, unknown>,
-  selections: readonly SelectionNode[],
-  parentType: GraphQLObjectType | GraphQLInterfaceType,
-  fields: GraphQLFieldMap<any, any>,
-  context: Record<string, any>,
-  info: GraphQLResolveInfo,
-  stitchingInfo: StitchingInfo,
-): MaybePromise<Record<string, unknown>> {
+  if (concreteType == null) {
+    return value;
+  }
+  const objectValue = value as Record<string, unknown>;
+  const fieldNodes = collectCompositeFieldNodes(
+    info.fieldNodes.flatMap(fieldNode => fieldNode.selectionSet?.selections ?? []),
+    concreteType,
+    info,
+  );
+  const fields = concreteType.getFields();
+  const writes: Array<[string, unknown]> = [];
   let chain: MaybePromise<void>;
-  const thenVoid = (step: () => MaybePromise<unknown>): void => {
-    chain = handleMaybePromise(
-      () => chain,
-      () => handleMaybePromise(step, () => undefined),
-    );
-  };
-  for (const selection of selections) {
-    if (selection.kind === Kind.INLINE_FRAGMENT) {
-      const cond = selection.typeCondition?.name.value;
-      if (cond != null && cond !== parentType.name) {
-        // Concrete fragment on a different type — skip (event is stamped concrete).
-        continue;
-      }
-      thenVoid(() =>
-        applyNestedSelectionHydration(
-          objectValue,
-          selection.selectionSet.selections,
-          parentType,
-          fields,
-          context,
-          info,
-          stitchingInfo,
-        ),
-      );
-      continue;
-    }
-    if (selection.kind === Kind.FRAGMENT_SPREAD) {
-      const fragment = info.fragments[selection.name.value];
-      if (fragment == null) {
-        continue;
-      }
-      const cond = fragment.typeCondition.name.value;
-      if (cond !== parentType.name) {
-        continue;
-      }
-      thenVoid(() =>
-        applyNestedSelectionHydration(
-          objectValue,
-          fragment.selectionSet.selections,
-          parentType,
-          fields,
-          context,
-          info,
-          stitchingInfo,
-        ),
-      );
-      continue;
-    }
-    if (selection.kind !== Kind.FIELD || selection.selectionSet == null) {
-      continue;
-    }
-    const field = fields[selection.name.value];
+  for (const fieldNode of fieldNodes) {
+    const field = fields[fieldNode.name.value];
     if (field == null) {
       continue;
     }
-    const namedReturn = getNamedType(field.type);
-    if (
-      (!isObjectType(namedReturn) &&
-        !isInterfaceType(namedReturn) &&
-        !isAbstractType(namedReturn)) ||
-      stitchingInfo.mergedTypes[namedReturn.name] == null
-    ) {
-      continue;
-    }
-    const responseKey = selection.alias?.value ?? selection.name.value;
-    if (!Object.prototype.hasOwnProperty.call(objectValue, responseKey)) {
+    const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
+    // Publishers cannot know subscriber aliases: payload is keyed by schema
+    // field name, the alias only names the response position.
+    const payloadKey = hasOwn(objectValue, responseKey)
+      ? responseKey
+      : hasOwn(objectValue, fieldNode.name.value)
+        ? fieldNode.name.value
+        : undefined;
+    if (payloadKey == null || objectValue[payloadKey] == null) {
       continue;
     }
     const nestedInfo = buildNestedSubscribeInfo(
       info,
-      selection,
-      parentType,
+      fieldNode,
+      concreteType,
       field.type,
       responseKey,
     );
-    thenVoid(() =>
-      handleMaybePromise(
-        () =>
-          hydrateSubscriptionFieldValue(
-            objectValue[responseKey],
-            context,
-            nestedInfo,
-            stitchingInfo,
-          ),
-        hydrated => {
-          objectValue[responseKey] = hydrated;
-        },
-      ),
+    const previous = chain;
+    chain = handleMaybePromise(
+      () => previous,
+      () =>
+        handleMaybePromise(
+          () =>
+            hydrateSubscriptionFieldValue(
+              objectValue[payloadKey],
+              context,
+              nestedInfo,
+              stitchingInfo,
+            ),
+          hydrated => {
+            if (hydrated !== objectValue[payloadKey]) {
+              writes.push([payloadKey, hydrated]);
+            }
+          },
+        ),
     );
   }
   return handleMaybePromise(
     () => chain,
-    () => objectValue,
+    () => {
+      if (!writes.length) {
+        return objectValue;
+      }
+      const owned = cloneRecord(objectValue);
+      for (const [key, hydrated] of writes) {
+        owned[key] = hydrated;
+      }
+      return owned;
+    },
   );
+}
+
+/**
+ * Concrete object type of an event record: the declared object type, or the
+ * event's `__typename` when the field returns an interface / union. Without a
+ * usable `__typename`, interfaces fall back to their own fields; unions yield
+ * nothing to walk.
+ */
+function resolveConcreteType(
+  schema: GraphQLSchema,
+  declared: GraphQLNamedType,
+  value: Record<string, unknown>,
+): GraphQLObjectType | GraphQLInterfaceType | undefined {
+  if (isObjectType(declared)) {
+    return declared;
+  }
+  if (!isAbstractType(declared)) {
+    return undefined;
+  }
+  const typename = value.__typename;
+  if (typeof typename === 'string') {
+    const candidate = schema.getType(typename);
+    if (isObjectType(candidate) && schema.isSubType(declared, candidate)) {
+      return candidate;
+    }
+  }
+  return isInterfaceType(declared) ? declared : undefined;
+}
+
+function fragmentApplies(
+  schema: GraphQLSchema,
+  typeConditionName: string | undefined,
+  concreteType: GraphQLObjectType | GraphQLInterfaceType,
+): boolean {
+  if (typeConditionName == null) {
+    return true;
+  }
+  const condition = schema.getType(typeConditionName);
+  if (condition == null) {
+    return false;
+  }
+  if (condition === concreteType) {
+    return true;
+  }
+  if (isObjectType(concreteType)) {
+    return isAbstractType(condition) && schema.isSubType(condition, concreteType);
+  }
+  return (
+    isInterfaceType(condition) && concreteType.getInterfaces().some(i => i.name === condition.name)
+  );
+}
+
+/**
+ * Composite field selections (response key deduped, sub-selections merged)
+ * that apply to the event's concrete type, flattening fragments.
+ */
+function collectCompositeFieldNodes(
+  selections: readonly SelectionNode[],
+  concreteType: GraphQLObjectType | GraphQLInterfaceType,
+  info: GraphQLResolveInfo,
+  into = new Map<string, FieldNode>(),
+): FieldNode[] {
+  for (const selection of selections) {
+    if (selection.kind === Kind.FIELD) {
+      if (selection.selectionSet == null) {
+        continue;
+      }
+      const responseKey = selection.alias?.value ?? selection.name.value;
+      const existing = into.get(responseKey);
+      into.set(
+        responseKey,
+        existing?.selectionSet == null
+          ? selection
+          : {
+              ...existing,
+              selectionSet: {
+                kind: Kind.SELECTION_SET,
+                selections: [
+                  ...existing.selectionSet.selections,
+                  ...selection.selectionSet.selections,
+                ],
+              },
+            },
+      );
+    } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+      if (fragmentApplies(info.schema, selection.typeCondition?.name.value, concreteType)) {
+        collectCompositeFieldNodes(selection.selectionSet.selections, concreteType, info, into);
+      }
+    } else {
+      const fragment = info.fragments[selection.name.value];
+      if (
+        fragment != null &&
+        fragmentApplies(info.schema, fragment.typeCondition.name.value, concreteType)
+      ) {
+        collectCompositeFieldNodes(fragment.selectionSet.selections, concreteType, info, into);
+      }
+    }
+  }
+  return [...into.values()];
 }
 
 function buildNestedSubscribeInfo(
@@ -351,30 +424,36 @@ function buildNestedSubscribeInfo(
  * Write one event payload under `responseKey`, hydrate missing entity fields
  * (classic pubsub merge: keep event leaves, fetch only missing / nested), and
  * finalize. Shared by the 1:1 map path and the filterBy skip loop.
+ *
+ * Each event owns its root bag: overlapping `next()` calls hydrate and
+ * finalize independently.
  */
 function applyEventAndContinue(
   node: SubscriptionNode,
-  ctx: BackboneExecutionContext,
+  baseCtx: BackboneExecutionContext,
   info: GraphQLResolveInfo,
   rawPayload: unknown,
   fieldType: GraphQLOutputType | undefined,
 ): MaybePromise<ExecutionResult> {
   const payload = stampEventTypename(extractResolveToResult(rawPayload, node.result), fieldType);
-  // Fresh root bag per event (continue hops write relative to parent).
-  ctx.data = {};
-  ctx.errors = [];
-  ctx.entityByRepHash = new Map();
-  ctx.abortRemainingHops = false;
-  ctx.data[node.responseKey] = payload;
+  const ctx: BackboneExecutionContext = {
+    ...baseCtx,
+    data: { [node.responseKey]: payload },
+    errors: [],
+    entityByRepHash: new Map(),
+    entityForks: undefined,
+    abortRemainingHops: false,
+  };
 
   setBackboneStatus(ctx.contextValue, BackboneStatus.EXECUTING);
   return handleMaybePromise(
     () => {
-      // Prefer missing-field hydration so event payload leaves win (e.g. edfs
-      // publishes name/price; only review needs entity resolution). Planned
-      // continue Fetches re-fetch owned leaves and overwrite the event.
-      // Recurse into nested merged stubs (Review.content) — classic pubsub did
-      // this via graphql-js + defaultMergedResolver after the root resolve.
+      // Missing-field hydration keeps event payload leaves (e.g. edfs publishes
+      // name/price; only review needs entity resolution) and recurses into
+      // nested merged stubs (Review.content) like classic pubsub did through
+      // graphql-js + defaultMergedResolver. The planned `continue` Fetch tree
+      // re-fetches owned leaves and would overwrite the event, so it only runs
+      // for schemas without stitching info.
       const stitchingInfo = getStitchingInfo(ctx.schema);
       if (stitchingInfo != null) {
         return handleMaybePromise(
@@ -465,6 +544,11 @@ export function executeSubscription(
                 closed = true;
                 return { done: true as const, value: undefined as any };
               }
+              // return() may land while this pull was pending: do not filter
+              // or hydrate for a consumer that already left.
+              if (closed) {
+                return { done: true as const, value: undefined as any };
+              }
               if (!filterFn(step.value, args, ctx.contextValue, info)) {
                 // Skip filtered events (mapAsyncIterator is 1:1 and cannot drop).
                 return pull();
@@ -495,20 +579,20 @@ export function executeSubscription(
         },
         throw(err: unknown): Promise<IteratorResult<ExecutionResult>> {
           closed = true;
-          if (typeof iter.throw === 'function') {
-            return fakePromise(
-              handleMaybePromise(
-                () => iter.throw!(err),
-                () => {
-                  throw err;
-                },
-                () => {
-                  throw err;
-                },
-              ),
-            );
+          const closeSource =
+            typeof iter.throw === 'function'
+              ? () => iter.throw!(err)
+              : typeof iter.return === 'function'
+                ? () => iter.return!()
+                : undefined;
+          if (closeSource == null) {
+            return fakeRejectPromise(err);
           }
-          return fakeRejectPromise(err);
+          // Always release the source (listener / queue) before surfacing err.
+          const rejectWithErr = () => fakeRejectPromise<IteratorResult<ExecutionResult>>(err);
+          return handleMaybePromise(closeSource, rejectWithErr, rejectWithErr) as Promise<
+            IteratorResult<ExecutionResult>
+          >;
         },
         [Symbol.asyncIterator]() {
           return this;

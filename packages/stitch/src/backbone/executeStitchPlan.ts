@@ -5634,10 +5634,6 @@ export function executeStitchPlan(
     request.context != null && typeof request.context === 'object'
       ? request.context
       : Object.create(null);
-  // Let root proxying / defaultMergedResolver know Island resolvers must use
-  // originals while the plan runs (WeakMap — no Symbol on caller context).
-  setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
-
   const ctx: BackboneExecutionContext = {
     schema,
     document: request.document,
@@ -5658,11 +5654,15 @@ export function executeStitchPlan(
 
   const subscriptionRoot = findRootSubscription(plan.root);
   if (subscriptionRoot != null && plan.operation.operation === 'subscription') {
-    // Subscription hop yields an AsyncIterable; per-event continue hydrates via
-    // executeDataflowPlan. Status flips to HYDRATED after each event.
+    // Subscription hop yields an AsyncIterable; status flips EXECUTING ->
+    // HYDRATED per event inside executeSubscription (never left EXECUTING on
+    // the caller's context when the stream ends before the first event).
     return executeSubscription(schema, plan, subscriptionRoot, ctx);
   }
 
+  // Let root proxying / defaultMergedResolver know Island resolvers must use
+  // originals while the plan runs (WeakMap — no Symbol on caller context).
+  setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
   return handleMaybePromise(
     () => executeDataflowPlan(plan.root, ctx, plan.schedule),
     () => finalizeRootResult(ctx),

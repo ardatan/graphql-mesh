@@ -2,6 +2,7 @@ import { Kind, parse, type ExecutionResult } from 'graphql';
 import { MemPubSub } from '@graphql-hive/pubsub';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { isAsyncIterable } from '@graphql-tools/utils';
+import { BackboneStatus, getBackboneStatus } from '../../../../src/backbone/backboneStatus';
 import { findRootSubscription } from '../../../../src/backbone/execute/resolveTo/subscription';
 import {
   buildStitchPlan,
@@ -438,5 +439,432 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     });
 
     await iter.return?.();
+  });
+
+  describe('event hydration', () => {
+    function makeEventSchema() {
+      const products = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          interface Event {
+            id: ID!
+          }
+          type ProductEvent implements Event {
+            id: ID!
+            review: Review
+          }
+          type OtherEvent implements Event {
+            id: ID!
+            note: String
+          }
+          type Review {
+            id: ID!
+          }
+          type Details {
+            review: Review
+          }
+          type Product {
+            id: ID!
+            name: String!
+            review: Review
+            details: Details
+          }
+          type Query {
+            productById(id: ID!): Product
+          }
+        `,
+        resolvers: {
+          Query: {
+            productById: (_: unknown, { id }: { id: string }) => ({ id, name: `p-${id}` }),
+          },
+        },
+      });
+      const reviews = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Review {
+            id: ID!
+            content: String
+          }
+          type Query {
+            reviewById(id: ID!): Review
+          }
+        `,
+        resolvers: {
+          Query: {
+            reviewById: (_: unknown, { id }: { id: string }) => ({
+              id,
+              content: `content-${id}`,
+            }),
+          },
+        },
+      });
+      return stitchSchemas({
+        subschemas: [
+          { schema: products, name: 'products' },
+          {
+            schema: reviews,
+            name: 'reviews',
+            merge: {
+              Review: {
+                selectionSet: '{ id }',
+                fieldName: 'reviewById',
+                args: ({ id }: { id: string }) => ({ id }),
+              },
+            },
+          },
+        ],
+        typeDefs: [
+          RESOLVE_TO_TYPEDEFS,
+          /* GraphQL */ `
+            extend schema {
+              subscription: Subscription
+            }
+            type Subscription {
+              newProduct: Product! @resolveTo(pubsubTopic: "new_product")
+              newEvent: Event! @resolveTo(pubsubTopic: "new_event")
+            }
+          `,
+        ],
+      });
+    }
+
+    async function firstEvent(
+      document: string,
+      topic: string,
+      payload: unknown,
+      context: Record<string, any> = {},
+    ) {
+      await using pubsub = new MemPubSub();
+      const executor = getBackboneExecutorBySchema(makeEventSchema());
+      const result = await executor({
+        document: parse(document),
+        context: { pubsub, ...context },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      setTimeout(() => pubsub.publish(topic, payload), 0);
+      const next = await iter.next();
+      await iter.return?.();
+      return next.value as ExecutionResult;
+    }
+
+    it('hydrates an aliased nested field from the publisher field name', async () => {
+      const event = await firstEvent(
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              r: review {
+                id
+                content
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '7', name: 'Desk', review: { id: '7' } },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: { id: '7', r: { id: '7', content: 'content-7' } },
+      });
+    });
+
+    it('reaches merged descendants through non-merged intermediate objects', async () => {
+      const event = await firstEvent(
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              details {
+                review {
+                  id
+                  content
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '8', name: 'Desk', details: { review: { id: '8' } } },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: { id: '8', details: { review: { id: '8', content: 'content-8' } } },
+      });
+    });
+
+    it('uses the event concrete __typename for abstract selections', async () => {
+      const document = /* GraphQL */ `
+        subscription {
+          newEvent {
+            id
+            ... on ProductEvent {
+              review {
+                id
+                content
+              }
+            }
+            ... on OtherEvent {
+              note
+            }
+          }
+        }
+      `;
+      const productEvent = await firstEvent(document, 'new_event', {
+        __typename: 'ProductEvent',
+        id: '1',
+        review: { id: '1' },
+      });
+      expect(productEvent.errors).toBeUndefined();
+      expect(productEvent.data).toEqual({
+        newEvent: { id: '1', review: { id: '1', content: 'content-1' } },
+      });
+
+      const otherEvent = await firstEvent(document, 'new_event', {
+        __typename: 'OtherEvent',
+        id: '2',
+        note: 'n',
+      });
+      expect(otherEvent.data).toEqual({ newEvent: { id: '2', note: 'n' } });
+    });
+
+    it('does not mutate frozen or shared publisher payloads', async () => {
+      await using pubsub = new MemPubSub();
+      const executor = getBackboneExecutorBySchema(makeEventSchema());
+      const document = parse(/* GraphQL */ `
+        subscription {
+          newProduct {
+            id
+            review {
+              id
+              content
+            }
+          }
+        }
+      `);
+      const open = async () => {
+        const result = await executor({ document, context: { pubsub } });
+        assertAsyncIterable<ExecutionResult>(result);
+        return result[Symbol.asyncIterator]();
+      };
+      const [a, b] = [await open(), await open()];
+      const payload = Object.freeze({
+        __typename: 'Product',
+        id: '9',
+        name: 'Desk',
+        review: Object.freeze({ id: '9' }),
+      });
+      setTimeout(() => pubsub.publish('new_product', payload), 0);
+      const [first, second] = await Promise.all([a.next(), b.next()]);
+      for (const step of [first, second]) {
+        expect(step.value).toMatchObject({
+          data: { newProduct: { id: '9', review: { id: '9', content: 'content-9' } } },
+        });
+      }
+      expect(payload.review).toEqual({ id: '9' });
+      expect(Object.keys(payload)).toEqual(['__typename', 'id', 'name', 'review']);
+      await a.return?.();
+      await b.return?.();
+    });
+
+    it('keeps overlapping next() calls on their own event payload', async () => {
+      await using pubsub = new MemPubSub();
+      const slow = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Review {
+            id: ID!
+            content: String
+          }
+          type Query {
+            reviewById(id: ID!): Review
+          }
+        `,
+        resolvers: {
+          Query: {
+            reviewById: async (_: unknown, { id }: { id: string }) => {
+              await new Promise(resolve => setTimeout(resolve, id === '1' ? 40 : 1));
+              return { id, content: `content-${id}` };
+            },
+          },
+        },
+      });
+      const base = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Review {
+            id: ID!
+          }
+          type Product {
+            id: ID!
+            review: Review
+          }
+          type Query {
+            _empty: String
+          }
+        `,
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          { schema: base, name: 'base' },
+          {
+            schema: slow,
+            name: 'slow',
+            merge: {
+              Review: {
+                selectionSet: '{ id }',
+                fieldName: 'reviewById',
+                args: ({ id }: { id: string }) => ({ id }),
+              },
+            },
+          },
+        ],
+        typeDefs: [
+          RESOLVE_TO_TYPEDEFS,
+          /* GraphQL */ `
+            extend schema {
+              subscription: Subscription
+            }
+            type Subscription {
+              newProduct: Product! @resolveTo(pubsubTopic: "new_product")
+              filtered: Product! @resolveTo(pubsubTopic: "new_product", filterBy: "true")
+            }
+          `,
+        ],
+      });
+      const executor = getBackboneExecutorBySchema(schema);
+      for (const field of ['newProduct', 'filtered']) {
+        const result = await executor({
+          document: parse(/* GraphQL */ `
+            subscription {
+              ${field} {
+                id
+                review {
+                  id
+                  content
+                }
+              }
+            }
+          `),
+          context: { pubsub },
+        });
+        assertAsyncIterable<ExecutionResult>(result);
+        const iter = result[Symbol.asyncIterator]();
+        const p1 = iter.next();
+        const p2 = iter.next();
+        setTimeout(() => {
+          pubsub.publish('new_product', { id: '1', review: { id: '1' } });
+          pubsub.publish('new_product', { id: '2', review: { id: '2' } });
+        }, 0);
+        const results = await Promise.all([p1, p2]);
+        const ids = results.map(r => (r.value as any).data[field].id).sort();
+        expect(ids).toEqual(['1', '2']);
+        for (const r of results) {
+          const data = (r.value as any).data[field];
+          expect(data.review).toEqual({ id: data.id, content: `content-${data.id}` });
+        }
+        await iter.return?.();
+      }
+    });
+
+    it('does not leave the caller context EXECUTING when the stream ends early', async () => {
+      await using pubsub = new MemPubSub();
+      const executor = getBackboneExecutorBySchema(makeEventSchema());
+      const context: Record<string, any> = { pubsub };
+      const result = await executor({
+        document: parse(/* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+            }
+          }
+        `),
+        context,
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      await iter.return?.();
+      expect(getBackboneStatus(context)).not.toBe(BackboneStatus.EXECUTING);
+    });
+  });
+
+  describe('filterBy iterator lifecycle', () => {
+    function makeFilteredExecutor() {
+      const products = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Product {
+            id: ID!
+          }
+          type Query {
+            _empty: String
+          }
+        `,
+      });
+      const schema = stitchSchemas({
+        subschemas: [{ schema: products, name: 'products' }],
+        typeDefs: [
+          RESOLVE_TO_TYPEDEFS,
+          /* GraphQL */ `
+            extend schema {
+              subscription: Subscription
+            }
+            type Subscription {
+              newProduct: Product! @resolveTo(pubsubTopic: "t", filterBy: "context.seen(root)")
+            }
+          `,
+        ],
+      });
+      return getBackboneExecutorBySchema(schema);
+    }
+
+    const document = parse(/* GraphQL */ `
+      subscription {
+        newProduct {
+          id
+        }
+      }
+    `);
+
+    it('closes a source without throw() before surfacing the error', async () => {
+      const ret = jest.fn(async () => ({ done: true as const, value: undefined }));
+      const source = {
+        [Symbol.asyncIterator]: () => ({
+          next: () => new Promise<IteratorResult<unknown>>(() => {}),
+          return: ret,
+        }),
+      };
+      const result = await makeFilteredExecutor()({
+        document,
+        context: { pubsub: { subscribe: () => source }, seen: () => true },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      const boom = new Error('boom');
+      await expect(iter.throw!(boom)).rejects.toBe(boom);
+      expect(ret).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips filtering and hydration when return() lands during a pending pull', async () => {
+      let resolveNext!: (value: IteratorResult<unknown>) => void;
+      const seen = jest.fn(() => true);
+      const source = {
+        [Symbol.asyncIterator]: () => ({
+          next: () =>
+            new Promise<IteratorResult<unknown>>(resolve => {
+              resolveNext = resolve;
+            }),
+          return: async () => ({ done: true as const, value: undefined }),
+        }),
+      };
+      const result = await makeFilteredExecutor()({
+        document,
+        context: { pubsub: { subscribe: () => source }, seen },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      const pending = iter.next();
+      await iter.return?.();
+      resolveNext({ done: false, value: { id: '1' } });
+      await expect(pending).resolves.toMatchObject({ done: true });
+      expect(seen).not.toHaveBeenCalled();
+    });
   });
 });

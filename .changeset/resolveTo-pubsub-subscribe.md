@@ -3,7 +3,7 @@
 '@graphql-mesh/fusion-runtime': patch
 ---
 
-Subscription `@resolveTo(pubsubTopic:)` is a first-class stitch backbone hop (`Subscription`): the backbone executor subscribes via Mesh `context.pubsub` (topic transport), applies optional `filterBy` / `result`, then runs the planned `continue` Fetch/BatchFetch tree per event for entity hydration.
+Subscription `@resolveTo(pubsubTopic:)` is a first-class stitch backbone hop (`Subscription`): the backbone executor subscribes via Mesh `context.pubsub` (topic transport), and applies optional `filterBy` / `result`. For each event on a stitched gateway schema it hydrates only the missing entity fields (nested merged types included) and keeps the event's payload leaves; schemas without stitching info run the planned `continue` Fetch/BatchFetch tree instead.
 
 **Migration**
 
