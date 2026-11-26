@@ -3102,12 +3102,7 @@ function planLocalFieldIsland(
   // Batch `@resolveTo` (`keysArg` / `keyField` / `valueKeyField`) still needs
   // classic additionalResolvers (argsFromKeys + value-key remapping). First-class
   // resolveToWrite is per-parent only — leave those as Island.
-  if (
-    resolveTo &&
-    !resolveTo.keysArg &&
-    !resolveTo.keyField &&
-    !resolveTo.valueKeyField
-  ) {
+  if (resolveTo && !resolveTo.keysArg && !resolveTo.keyField && !resolveTo.valueKeyField) {
     const subschema = findSubschemaByName(stitchingInfo, resolveTo.sourceName);
     // Prefer the field as it exists on the transport subgraph. Encapsulate
     // stamps `_encapsulated_<sourceName>_<field>` on the gateway; the remote

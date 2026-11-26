@@ -1320,10 +1320,7 @@ describe('stitching backbone', () => {
     expect(plan.incompleteReasons).toEqual([]);
     const findAuthorNode = (n: any): any => {
       if (!n) return null;
-      if (
-        (n.kind === 'Island' || n.kind === 'Fetch') &&
-        n.fieldNode?.name?.value === 'author'
-      ) {
+      if ((n.kind === 'Island' || n.kind === 'Fetch') && n.fieldNode?.name?.value === 'author') {
         return n;
       }
       if (n.continue) {
