@@ -29,11 +29,11 @@ import {
   type MaybePromise,
 } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../../getStitchingInfo.js';
-import { resolveLocalFieldResult } from '../../../resolveLocalFieldResult.js';
 import { asGetArgumentValuesVariables } from '../../../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from '../../backboneStatus.js';
 import { executeDataflowPlan, finalizeRootResult } from '../../executeStitchPlan.js';
 import type { BackboneExecutionContext, StitchPlan, StitchPlanNode } from '../../types.js';
+import { cloneRecord, hydrateEventPayload } from '../hydrateEventPayload.js';
 import { extractResolveToResult } from './write.js';
 
 type SubscriptionNode = Extract<StitchPlanNode, { kind: 'Subscription' }>;
@@ -142,7 +142,6 @@ function buildSubscribeInfoStub(
   const parentType = getDefinedRootType(schema, OperationTypeNode.SUBSCRIPTION);
   const field = parentType.getFields()[node.fieldNode.name.value];
   return {
-    ...(ctx.infoStub as GraphQLResolveInfo),
     fieldName: node.fieldNode.name.value,
     fieldNodes: [node.fieldNode],
     returnType: field?.type ?? (undefined as any),
@@ -153,271 +152,7 @@ function buildSubscribeInfoStub(
     rootValue: ctx.rootValue,
     operation: ctx.operation,
     variableValues: ctx.variableValues as GraphQLResolveInfo['variableValues'],
-  };
-}
-
-/**
- * Shallow own-property copy that keeps prototype, symbols and non-enumerable
- * annotations (ExternalObject markers) and drops frozen / read-only flags, so
- * hydration can write into an event-owned record without touching the
- * publisher's object (shared across subscribers by in-memory pubsubs).
- */
-function cloneRecord(value: Record<string, unknown>): Record<string, unknown> {
-  const out = Object.create(Object.getPrototypeOf(value));
-  for (const key of Reflect.ownKeys(value)) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
-    descriptor.configurable = true;
-    if ('value' in descriptor) {
-      descriptor.writable = true;
-    }
-    Object.defineProperty(out, key, descriptor);
-  }
-  return out;
-}
-
-function hasOwn(value: object, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
-}
-
-/**
- * Classic pubsub walks nested fields through defaultMergedResolver after the
- * root payload resolve. Backbone Subscription finalizes the data bag without
- * that walk — so Product-level resolveLocalFieldResult alone leaves nested
- * stubs (e.g. review: { id }) without Review.content. Recurse like the
- * gateway default: missing-field merge per nested merged return type.
- */
-function hydrateSubscriptionFieldValue(
-  value: unknown,
-  context: Record<string, any>,
-  info: GraphQLResolveInfo,
-  stitchingInfo: StitchingInfo,
-): MaybePromise<unknown> {
-  const returnTypeName = getNamedType(info.returnType).name;
-  const provided = stitchingInfo.localFields?.get(returnTypeName);
-  return handleMaybePromise(
-    () =>
-      stitchingInfo.mergedTypes[returnTypeName] != null
-        ? resolveLocalFieldResult(value, context, info, stitchingInfo, provided)
-        : value,
-    hydrated => hydrateNestedSelections(hydrated, context, info, stitchingInfo),
-  );
-}
-
-function hydrateNestedSelections(
-  value: unknown,
-  context: Record<string, any>,
-  info: GraphQLResolveInfo,
-  stitchingInfo: StitchingInfo,
-): MaybePromise<unknown> {
-  if (value == null || typeof value !== 'object') {
-    return value;
-  }
-  if (Array.isArray(value)) {
-    // resolveLocalFieldResult maps lists to per-item (possibly pending) values.
-    const settle = (items: unknown[]): MaybePromise<unknown[]> => {
-      const mapped = items.map(item => hydrateNestedSelections(item, context, info, stitchingInfo));
-      return mapped.some(isPromise) ? Promise.all(mapped) : mapped;
-    };
-    return value.some(isPromise) ? Promise.all(value).then(settle) : settle(value);
-  }
-  if (isPromise(value)) {
-    return value;
-  }
-
-  const concreteType = resolveConcreteType(
-    info.schema,
-    getNamedType(info.returnType),
-    value as Record<string, unknown>,
-  );
-  if (concreteType == null) {
-    return value;
-  }
-  const objectValue = value as Record<string, unknown>;
-  const fieldNodes = collectCompositeFieldNodes(
-    info.fieldNodes.flatMap(fieldNode => fieldNode.selectionSet?.selections ?? []),
-    concreteType,
-    info,
-  );
-  const fields = concreteType.getFields();
-  const writes: Array<[string, unknown]> = [];
-  let chain: MaybePromise<void>;
-  for (const fieldNode of fieldNodes) {
-    const field = fields[fieldNode.name.value];
-    if (field == null) {
-      continue;
-    }
-    const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
-    // Publishers cannot know subscriber aliases: payload is keyed by schema
-    // field name, the alias only names the response position.
-    const payloadKey = hasOwn(objectValue, responseKey)
-      ? responseKey
-      : hasOwn(objectValue, fieldNode.name.value)
-        ? fieldNode.name.value
-        : undefined;
-    if (payloadKey == null || objectValue[payloadKey] == null) {
-      continue;
-    }
-    const nestedInfo = buildNestedSubscribeInfo(
-      info,
-      fieldNode,
-      concreteType,
-      field.type,
-      responseKey,
-    );
-    const previous = chain;
-    chain = handleMaybePromise(
-      () => previous,
-      () =>
-        handleMaybePromise(
-          () =>
-            hydrateSubscriptionFieldValue(
-              objectValue[payloadKey],
-              context,
-              nestedInfo,
-              stitchingInfo,
-            ),
-          hydrated => {
-            if (hydrated !== objectValue[payloadKey]) {
-              writes.push([payloadKey, hydrated]);
-            }
-          },
-        ),
-    );
-  }
-  return handleMaybePromise(
-    () => chain,
-    () => {
-      if (!writes.length) {
-        return objectValue;
-      }
-      const owned = cloneRecord(objectValue);
-      for (const [key, hydrated] of writes) {
-        owned[key] = hydrated;
-      }
-      return owned;
-    },
-  );
-}
-
-/**
- * Concrete object type of an event record: the declared object type, or the
- * event's `__typename` when the field returns an interface / union. Without a
- * usable `__typename`, interfaces fall back to their own fields; unions yield
- * nothing to walk.
- */
-function resolveConcreteType(
-  schema: GraphQLSchema,
-  declared: GraphQLNamedType,
-  value: Record<string, unknown>,
-): GraphQLObjectType | GraphQLInterfaceType | undefined {
-  if (isObjectType(declared)) {
-    return declared;
-  }
-  if (!isAbstractType(declared)) {
-    return undefined;
-  }
-  const typename = value.__typename;
-  if (typeof typename === 'string') {
-    const candidate = schema.getType(typename);
-    if (isObjectType(candidate) && schema.isSubType(declared, candidate)) {
-      return candidate;
-    }
-  }
-  return isInterfaceType(declared) ? declared : undefined;
-}
-
-function fragmentApplies(
-  schema: GraphQLSchema,
-  typeConditionName: string | undefined,
-  concreteType: GraphQLObjectType | GraphQLInterfaceType,
-): boolean {
-  if (typeConditionName == null) {
-    return true;
-  }
-  const condition = schema.getType(typeConditionName);
-  if (condition == null) {
-    return false;
-  }
-  if (condition === concreteType) {
-    return true;
-  }
-  if (isObjectType(concreteType)) {
-    return isAbstractType(condition) && schema.isSubType(condition, concreteType);
-  }
-  return (
-    isInterfaceType(condition) && concreteType.getInterfaces().some(i => i.name === condition.name)
-  );
-}
-
-/**
- * Composite field selections (response key deduped, sub-selections merged)
- * that apply to the event's concrete type, flattening fragments.
- */
-function collectCompositeFieldNodes(
-  selections: readonly SelectionNode[],
-  concreteType: GraphQLObjectType | GraphQLInterfaceType,
-  info: GraphQLResolveInfo,
-  into = new Map<string, FieldNode>(),
-): FieldNode[] {
-  for (const selection of selections) {
-    if (selection.kind === Kind.FIELD) {
-      if (selection.selectionSet == null) {
-        continue;
-      }
-      const responseKey = selection.alias?.value ?? selection.name.value;
-      const existing = into.get(responseKey);
-      into.set(
-        responseKey,
-        existing?.selectionSet == null
-          ? selection
-          : {
-              ...existing,
-              selectionSet: {
-                kind: Kind.SELECTION_SET,
-                selections: [
-                  ...existing.selectionSet.selections,
-                  ...selection.selectionSet.selections,
-                ],
-              },
-            },
-      );
-    } else if (selection.kind === Kind.INLINE_FRAGMENT) {
-      if (fragmentApplies(info.schema, selection.typeCondition?.name.value, concreteType)) {
-        collectCompositeFieldNodes(selection.selectionSet.selections, concreteType, info, into);
-      }
-    } else {
-      const fragment = info.fragments[selection.name.value];
-      if (
-        fragment != null &&
-        fragmentApplies(info.schema, fragment.typeCondition.name.value, concreteType)
-      ) {
-        collectCompositeFieldNodes(fragment.selectionSet.selections, concreteType, info, into);
-      }
-    }
-  }
-  return [...into.values()];
-}
-
-function buildNestedSubscribeInfo(
-  parentInfo: GraphQLResolveInfo,
-  fieldNode: FieldNode,
-  parentType: GraphQLObjectType | GraphQLInterfaceType,
-  returnType: GraphQLOutputType,
-  responseKey: string,
-): GraphQLResolveInfo {
-  return {
-    ...parentInfo,
-    fieldName: fieldNode.name.value,
-    fieldNodes: [fieldNode],
-    returnType,
-    // ResolveInfo.parentType is typed as object; interface parents still work at runtime.
-    parentType: parentType as GraphQLObjectType,
-    path: {
-      prev: parentInfo.path,
-      key: responseKey,
-      typename: parentType.name,
-    },
-  };
+  } as unknown as GraphQLResolveInfo;
 }
 
 /**
@@ -458,7 +193,7 @@ function applyEventAndContinue(
       if (stitchingInfo != null) {
         return handleMaybePromise(
           () =>
-            hydrateSubscriptionFieldValue(
+            hydrateEventPayload(
               ctx.data[node.responseKey],
               ctx.contextValue as Record<string, any>,
               info,
