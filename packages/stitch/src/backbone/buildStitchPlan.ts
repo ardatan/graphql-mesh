@@ -12,6 +12,7 @@ import {
   OperationTypeNode,
   type ArgumentNode,
   type DirectiveNode,
+  type DocumentNode,
   type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLInterfaceType,
@@ -4969,10 +4970,46 @@ function collectFieldVariableAndFragmentNames(
  * Stamp plan-time type kind + possible `__typename`s onto hops so execute
  * does not re-classify GraphQL types on every hop.
  */
+/**
+ * One-field query document for root `__schema` / `__type` Islands (stock
+ * introspection via createDefaultExecutor).
+ */
+function buildIntrospectionIslandDocument(
+  fieldNode: FieldNode,
+  operation: OperationDefinitionNode,
+  fragments: Record<string, FragmentDefinitionNode>,
+  usedVariableNames: readonly string[],
+  usedFragmentNames: readonly string[],
+): DocumentNode {
+  const usedVarSet = new Set(usedVariableNames);
+  const variableDefinitions = (operation.variableDefinitions ?? []).filter(def =>
+    usedVarSet.has(def.variable.name.value),
+  );
+  const fragmentDefs = usedFragmentNames
+    .map(name => fragments[name])
+    .filter((f): f is FragmentDefinitionNode => f != null);
+  return {
+    kind: Kind.DOCUMENT,
+    definitions: [
+      {
+        kind: Kind.OPERATION_DEFINITION,
+        operation: OperationTypeNode.QUERY,
+        ...(variableDefinitions.length ? { variableDefinitions } : {}),
+        selectionSet: {
+          kind: Kind.SELECTION_SET,
+          selections: [fieldNode],
+        },
+      },
+      ...fragmentDefs,
+    ],
+  };
+}
+
 function stampCompositeTypeKinds(
   schema: GraphQLSchema,
   node: StitchPlanNode,
   fragments: Record<string, FragmentDefinitionNode>,
+  operation: OperationDefinitionNode,
 ): void {
   if (node.kind === 'Fetch') {
     if (node.parentTypeName) {
@@ -4997,7 +5034,7 @@ function stampCompositeTypeKinds(
       );
     }
     if (node.continue) {
-      stampCompositeTypeKinds(schema, node.continue, fragments);
+      stampCompositeTypeKinds(schema, node.continue, fragments, operation);
     }
     return;
   }
@@ -5012,8 +5049,18 @@ function stampCompositeTypeKinds(
     const collected = collectFieldVariableAndFragmentNames(node.fieldNode, fragments);
     node.usedVariableNames = collected.variableNames;
     node.usedFragmentNames = collected.fragmentNames;
+    const fieldName = node.fieldNode.name.value;
+    if (fieldName === '__schema' || fieldName === '__type') {
+      node.introspectionDocument = buildIntrospectionIslandDocument(
+        node.fieldNode,
+        operation,
+        fragments,
+        collected.variableNames,
+        collected.fragmentNames,
+      );
+    }
     if (node.continue) {
-      stampCompositeTypeKinds(schema, node.continue, fragments);
+      stampCompositeTypeKinds(schema, node.continue, fragments, operation);
     }
     return;
   }
@@ -5028,16 +5075,16 @@ function stampCompositeTypeKinds(
   }
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
     for (const child of node.nodes) {
-      stampCompositeTypeKinds(schema, child, fragments);
+      stampCompositeTypeKinds(schema, child, fragments, operation);
     }
     return;
   }
   if (node.kind === 'Condition') {
     if (node.ifClause) {
-      stampCompositeTypeKinds(schema, node.ifClause, fragments);
+      stampCompositeTypeKinds(schema, node.ifClause, fragments, operation);
     }
     if (node.elseClause) {
-      stampCompositeTypeKinds(schema, node.elseClause, fragments);
+      stampCompositeTypeKinds(schema, node.elseClause, fragments, operation);
     }
   }
 }
@@ -11099,7 +11146,7 @@ function buildCompletePlan(
   });
   // Final plan: no Sequence barriers — flat bag + dependsOn schedule.
   const root = flattenPlanControlFlow(withDocs);
-  stampCompositeTypeKinds(schema, root, fragments);
+  stampCompositeTypeKinds(schema, root, fragments, operation);
   let schedule: StitchPlan['schedule'];
   if (!planHasCondition(root)) {
     const hops = [];

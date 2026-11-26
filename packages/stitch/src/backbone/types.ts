@@ -335,6 +335,11 @@ export type StitchPlanNode =
       usedVariableNames?: readonly string[];
       /** Plan-time: named fragments reachable from {@link fieldNode}. */
       usedFragmentNames?: readonly string[];
+      /**
+       * Plan-time document for root `__schema` / `__type` Islands (passed to
+       * createDefaultExecutor). Built once so execute does not rebuild AST.
+       */
+      introspectionDocument?: DocumentNode;
       fieldNode: FieldNode;
       /**
        * Nested Island: resolve the local field on every object at these paths

@@ -4461,32 +4461,36 @@ function executeIslandNode(
     if (parentType !== rootType || ctx.operation.operation !== 'query') {
       return;
     }
-    const usedVarSet = new Set(node.usedVariableNames ?? []);
-    const variableDefinitions = (ctx.operation.variableDefinitions ?? []).filter(def =>
-      usedVarSet.has(def.variable.name.value),
-    );
-    const fragmentDefs = (node.usedFragmentNames ?? [])
-      .map(name => ctx.fragments[name])
-      .filter((f): f is NonNullable<typeof f> => f != null);
-    const miniDoc: DocumentNode = {
-      kind: Kind.DOCUMENT,
-      definitions: [
-        {
-          kind: Kind.OPERATION_DEFINITION,
-          operation: OperationTypeNode.QUERY,
-          ...(variableDefinitions.length ? { variableDefinitions } : {}),
-          selectionSet: {
-            kind: Kind.SELECTION_SET,
-            selections: [node.fieldNode],
+    // Prefer plan-time stamp; rebuild only for older unstamped plans.
+    let document = node.introspectionDocument;
+    if (!document) {
+      const usedVarSet = new Set(node.usedVariableNames ?? []);
+      const variableDefinitions = (ctx.operation.variableDefinitions ?? []).filter(def =>
+        usedVarSet.has(def.variable.name.value),
+      );
+      const fragmentDefs = (node.usedFragmentNames ?? [])
+        .map(name => ctx.fragments[name])
+        .filter((f): f is NonNullable<typeof f> => f != null);
+      document = {
+        kind: Kind.DOCUMENT,
+        definitions: [
+          {
+            kind: Kind.OPERATION_DEFINITION,
+            operation: OperationTypeNode.QUERY,
+            ...(variableDefinitions.length ? { variableDefinitions } : {}),
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [node.fieldNode],
+            },
           },
-        },
-        ...fragmentDefs,
-      ],
-    };
+          ...fragmentDefs,
+        ],
+      };
+    }
     return handleMaybePromise(
       () =>
         createDefaultExecutor(ctx.schema)({
-          document: miniDoc,
+          document,
           variables: ctx.variableValues,
           context: ctx.contextValue,
           rootValue: ctx.rootValue,
