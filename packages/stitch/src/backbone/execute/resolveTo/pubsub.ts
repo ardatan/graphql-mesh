@@ -11,7 +11,14 @@ import {
 } from 'graphql';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { getDefinedRootType } from '@graphql-tools/utils';
-import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import {
+  fakePromise,
+  fakeRejectPromise,
+  handleMaybePromise,
+  isPromise,
+  mapAsyncIterator,
+  type MaybePromise,
+} from '@whatwg-node/promise-helpers';
 import { asGetArgumentValuesVariables } from '../../../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from '../../backboneStatus.js';
 import { executeDataflowPlan, finalizeRootResult } from '../../executeStitchPlan.js';
@@ -139,13 +146,42 @@ function buildSubscribeInfoStub(
 }
 
 /**
+ * Write one event payload under `responseKey`, run continue (sync-friendly),
+ * and finalize. Shared by the 1:1 map path and the filterBy skip loop.
+ */
+function applyEventAndContinue(
+  node: SubscriptionNode,
+  ctx: BackboneExecutionContext,
+  rawPayload: unknown,
+  fieldType: GraphQLOutputType | undefined,
+): MaybePromise<ExecutionResult> {
+  const payload = stampEventTypename(extractResolveToResult(rawPayload, node.result), fieldType);
+  // Fresh root bag per event (continue hops write relative to parent).
+  ctx.data = {};
+  ctx.errors = [];
+  ctx.entityByRepHash = new Map();
+  ctx.abortRemainingHops = false;
+  ctx.data[node.responseKey] = payload;
+
+  setBackboneStatus(ctx.contextValue, BackboneStatus.EXECUTING);
+  return handleMaybePromise(
+    () => (node.continue ? executeDataflowPlan(node.continue, ctx) : undefined),
+    () => finalizeRootResult(ctx),
+    undefined,
+    () => {
+      setBackboneStatus(ctx.contextValue, BackboneStatus.HYDRATED);
+    },
+  );
+}
+
+/**
  * Subscribe once, then per event write the payload under `responseKey`, run
  * {@link SubscriptionNode.continue} (entity Fetch/BatchFetch hydration), and
  * yield a projected {@link ExecutionResult}.
  */
 export function executeSubscription(
   schema: GraphQLSchema,
-  plan: StitchPlan,
+  _plan: StitchPlan,
   node: SubscriptionNode,
   ctx: BackboneExecutionContext,
 ): AsyncIterable<ExecutionResult> {
@@ -176,65 +212,80 @@ export function executeSubscription(
   };
   const topic = stringInterpolator.parse(node.pubsubTopic, resolverData);
   const filterFn = node.filterBy ? compileFilterBy(node.filterBy) : undefined;
-
   const source = pubsub.subscribe(topic);
+
+  const onEvent = (rawPayload: unknown): MaybePromise<ExecutionResult> =>
+    applyEventAndContinue(node, ctx, rawPayload, field?.type);
+
+  // No filter: 1:1 map (mapAsyncIterator). filterBy must skip — custom pull.
+  if (!filterFn) {
+    return mapAsyncIterator(source, onEvent);
+  }
 
   return {
     [Symbol.asyncIterator]() {
       const iter = source[Symbol.asyncIterator]();
       let closed = false;
 
-      const nextEvent = async (): Promise<IteratorResult<ExecutionResult>> => {
+      const nextEvent = (): Promise<IteratorResult<ExecutionResult>> => {
         if (closed) {
-          return { done: true, value: undefined as any };
+          return fakePromise({ done: true, value: undefined as any });
         }
-        for (;;) {
-          const step = await iter.next();
-          if (step.done) {
-            closed = true;
-            return { done: true, value: undefined as any };
-          }
-          let payload = step.value;
-          if (filterFn && !filterFn(payload, args, ctx.contextValue, info)) {
-            continue;
-          }
-          payload = stampEventTypename(extractResolveToResult(payload, node.result), field?.type);
-
-          // Fresh root bag per event (continue hops write relative to parent).
-          ctx.data = {};
-          ctx.errors = [];
-          ctx.entityByRepHash = new Map();
-          ctx.abortRemainingHops = false;
-          ctx.data[node.responseKey] = payload;
-
-          setBackboneStatus(ctx.contextValue, BackboneStatus.EXECUTING);
-          try {
-            if (node.continue) {
-              await Promise.resolve(executeDataflowPlan(node.continue, ctx));
-            }
-          } finally {
-            setBackboneStatus(ctx.contextValue, BackboneStatus.HYDRATED);
-          }
-
-          return { done: false, value: finalizeRootResult(ctx) };
-        }
+        const pull = (): MaybePromise<IteratorResult<ExecutionResult>> =>
+          handleMaybePromise(
+            () => iter.next(),
+            step => {
+              if (step.done) {
+                closed = true;
+                return { done: true as const, value: undefined as any };
+              }
+              if (!filterFn(step.value, args, ctx.contextValue, info)) {
+                // Skip filtered events (mapAsyncIterator is 1:1 and cannot drop).
+                return pull();
+              }
+              return handleMaybePromise(
+                () => onEvent(step.value),
+                value => ({ done: false as const, value }),
+              );
+            },
+          );
+        const result = pull();
+        return isPromise(result) ? result : fakePromise(result);
       };
 
       return {
         next: nextEvent,
-        async return() {
+        return(): Promise<IteratorResult<ExecutionResult>> {
           closed = true;
           if (typeof iter.return === 'function') {
-            await iter.return();
+            return fakePromise(
+              handleMaybePromise(
+                () => iter.return!(),
+                () => ({ done: true as const, value: undefined as any }),
+              ),
+            );
           }
-          return { done: true, value: undefined as any };
+          return fakePromise({ done: true, value: undefined as any });
         },
-        async throw(err: unknown) {
+        throw(err: unknown): Promise<IteratorResult<ExecutionResult>> {
           closed = true;
           if (typeof iter.throw === 'function') {
-            await iter.throw(err);
+            return fakePromise(
+              handleMaybePromise(
+                () => iter.throw!(err),
+                () => {
+                  throw err;
+                },
+                () => {
+                  throw err;
+                },
+              ),
+            );
           }
-          throw err;
+          return fakeRejectPromise(err);
+        },
+        [Symbol.asyncIterator]() {
+          return this;
         },
       };
     },
@@ -250,13 +301,5 @@ export function applySubscriptionEventPayload(
 ): MaybePromise<ExecutionResult> {
   const parentType = getDefinedRootType(schema, 'subscription');
   const field = parentType.getFields()[node.fieldNode.name.value];
-  const value = stampEventTypename(extractResolveToResult(payload, node.result), field?.type);
-  ctx.data = {};
-  ctx.errors = [];
-  ctx.entityByRepHash = new Map();
-  ctx.data[node.responseKey] = value;
-  return handleMaybePromise(
-    () => (node.continue ? executeDataflowPlan(node.continue, ctx) : undefined),
-    () => finalizeRootResult(ctx),
-  );
+  return applyEventAndContinue(node, ctx, payload, field?.type);
 }
