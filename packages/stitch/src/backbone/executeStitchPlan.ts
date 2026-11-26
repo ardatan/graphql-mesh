@@ -5550,12 +5550,14 @@ function isIntegerPathSegment(seg: string): boolean {
 
 function deepSetPath(obj: Record<string, any>, path: string, value: any): void {
   const parts = path.split('.');
-  if (parts.some(seg => !isSafePathSegment(seg))) {
-    return;
-  }
+  // Inline dangerous-key checks at every write so CodeQL js/prototype-pollution-utility
+  // sees the guard (helper-only early returns are often missed by the query).
   let cur: any = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     const seg = parts[i]!;
+    if (seg === '__proto__' || seg === 'constructor' || seg === 'prototype') {
+      return;
+    }
     const nextSeg = parts[i + 1]!;
     const next = cur[seg];
     // Integer next → prefer array (dset list parity), but keep an existing
@@ -5584,7 +5586,11 @@ function deepSetPath(obj: Record<string, any>, path: string, value: any): void {
     }
     cur = cur[seg];
   }
-  cur[parts[parts.length - 1]!] = value;
+  const last = parts[parts.length - 1]!;
+  if (last === '__proto__' || last === 'constructor' || last === 'prototype') {
+    return;
+  }
+  cur[last] = value;
 }
 
 /**
