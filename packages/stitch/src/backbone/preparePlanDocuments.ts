@@ -778,7 +778,7 @@ export function preparePlanDocuments(
       elseClause: root.elseClause ? preparePlanDocuments(root.elseClause, options) : undefined,
     };
   }
-  if (root.kind === 'Island') {
+  if (root.kind === 'Island' || root.kind === 'PubSubSubscribe') {
     return root.continue
       ? {
           ...root,

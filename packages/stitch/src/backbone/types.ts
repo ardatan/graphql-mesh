@@ -310,6 +310,22 @@ export type StitchPlanNode =
       condition: string;
       ifClause?: StitchPlanNode;
       elseClause?: StitchPlanNode;
+    }
+  | {
+      /**
+       * Subscription root `@resolveTo(pubsubTopic:)`: subscribe once, then run
+       * {@link continue} per event (Fetch/BatchFetch hydration on the payload).
+       */
+      kind: 'PubSubSubscribe';
+      parentTypeName: string;
+      fieldNode: FieldNode;
+      responseKey: string;
+      /** Topic template (Mesh string interpolator). */
+      pubsubTopic: string;
+      filterBy?: string;
+      /** Optional valuesFromResults path on the payload. */
+      result?: string;
+      continue?: StitchPlanNode;
     };
 
 /** Shared empty fragments map (incomplete plans / stub ResolveInfo). */

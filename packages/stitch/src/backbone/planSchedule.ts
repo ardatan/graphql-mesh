@@ -28,6 +28,13 @@ export function collectExecutableHops(
   variableValues: Record<string, any>,
   variableDefaults?: Record<string, any>,
 ): void {
+  if (node.kind === 'PubSubSubscribe') {
+    // Subscribe hop itself is not a dataflow ScheduledHop — continue runs per event.
+    if (node.continue) {
+      collectExecutableHops(node.continue, out, variableValues, variableDefaults);
+    }
+    return;
+  }
   if (node.kind === 'Fetch' || node.kind === 'BatchFetch' || node.kind === 'Island') {
     out.push(node);
     if (
@@ -58,7 +65,10 @@ export function planHasCondition(node: StitchPlanNode): boolean {
     return true;
   }
   if (
-    (node.kind === 'Island' || node.kind === 'Fetch' || node.kind === 'BatchFetch') &&
+    (node.kind === 'Island' ||
+      node.kind === 'Fetch' ||
+      node.kind === 'BatchFetch' ||
+      node.kind === 'PubSubSubscribe') &&
     node.continue
   ) {
     return planHasCondition(node.continue);
