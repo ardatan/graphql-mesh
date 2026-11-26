@@ -1236,6 +1236,114 @@ describe('stitching backbone', () => {
     });
   });
 
+  // Batch `@resolveTo` (`keysArg`/`keyField`/`valueKeyField`) still needs
+  // classic additionalResolvers — first-class resolveToWrite is per-parent only.
+  it('plans batch @resolveTo (keysArg) as Island, not resolveToWrite Fetch', async () => {
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          authors(ids: [ID]): [Author]
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: () => [{ id: '1', name: 'Jane Doe' }],
+        },
+      },
+    });
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          title: String!
+          authorId: ID!
+        }
+        type Query {
+          book(id: ID!): Book
+        }
+      `,
+      resolvers: {
+        Query: {
+          book: () => ({ id: '0', title: 'Lorem Ipsum', authorId: '1' }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+        { name: 'books', schema: books, executor: createDefaultExecutor(books) },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Book {
+          author: Author
+        }
+      `,
+      resolvers: {
+        Book: {
+          author: () => null,
+        },
+      },
+    });
+    const bookType = schema.getType('Book') as any;
+    const field = bookType.getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'authors',
+            keyField: 'authorId',
+            keysArg: 'ids',
+          },
+        ],
+      },
+    };
+
+    const document = parse(/* GraphQL */ `
+      {
+        book(id: "0") {
+          id
+          author {
+            id
+            name
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    const findAuthorNode = (n: any): any => {
+      if (!n) return null;
+      if (
+        (n.kind === 'Island' || n.kind === 'Fetch') &&
+        n.fieldNode?.name?.value === 'author'
+      ) {
+        return n;
+      }
+      if (n.continue) {
+        const c = findAuthorNode(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findAuthorNode(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const authorNode = findAuthorNode(plan.root);
+    expect(authorNode).toBeTruthy();
+    expect(authorNode.kind).toBe('Island');
+    expect(authorNode.resolveToWrite).toBeUndefined();
+  });
+
   // reproduction-9435: gateway-local field under a non-local list path
   // (TargetQuery.targets[] -> TargetType.complexDataItem @resolveTo).
   it('plans deeper locals under non-local nested list paths', async () => {

@@ -2845,6 +2845,10 @@ interface ResolveToPlanConfig {
   sourceFieldName: string;
   sourceArgs?: Record<string, string>;
   result?: string;
+  /** Batch join: pack parent `keyField` values under `keysArg` (classic path). */
+  keyField?: string;
+  keysArg?: string;
+  valueKeyField?: string;
 }
 
 function readResolveToConfig(
@@ -3095,7 +3099,15 @@ function planLocalFieldIsland(
     return gate.clauses.length ? stampRunIf(island, gate.clauses) : island;
   }
 
-  if (resolveTo) {
+  // Batch `@resolveTo` (`keysArg` / `keyField` / `valueKeyField`) still needs
+  // classic additionalResolvers (argsFromKeys + value-key remapping). First-class
+  // resolveToWrite is per-parent only — leave those as Island.
+  if (
+    resolveTo &&
+    !resolveTo.keysArg &&
+    !resolveTo.keyField &&
+    !resolveTo.valueKeyField
+  ) {
     const subschema = findSubschemaByName(stitchingInfo, resolveTo.sourceName);
     // Prefer the field as it exists on the transport subgraph. Encapsulate
     // stamps `_encapsulated_<sourceName>_<field>` on the gateway; the remote
