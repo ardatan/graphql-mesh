@@ -1,20 +1,21 @@
 import { getDirectiveExtensions } from '@graphql-tools/utils';
 import type { ResolveToPlanConfig } from './config.js';
 
-export type PubSubResolveToConfig = {
+/** Transport args from `@resolveTo(pubsubTopic: …)` (not the Subscription hop itself). */
+export type ResolveToPubSubTopicConfig = {
   pubsubTopic: string;
   filterBy?: string;
   result?: string;
 };
 
 /**
- * `@resolveTo(pubsubTopic:)` — subscription subscribe hop.
+ * Read `@resolveTo(pubsubTopic:)` transport config for a Subscription hop.
  * Does not require the Fetch source trio (`sourceName` / `sourceTypeName` /
  * `sourceFieldName`).
  */
-export function readPubSubResolveToConfig(
+export function readResolveToPubSubTopicConfig(
   field: { extensions?: unknown; astNode?: unknown } | undefined,
-): PubSubResolveToConfig | undefined {
+): ResolveToPubSubTopicConfig | undefined {
   if (field == null) {
     return undefined;
   }

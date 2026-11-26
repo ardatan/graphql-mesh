@@ -69,7 +69,7 @@ import {
   resolveToRssRemapsForField,
   type PlanCtx,
 } from './plan/resolveTo/deps.js';
-import { readPubSubResolveToConfig } from './plan/resolveTo/pubsub.js';
+import { readResolveToPubSubTopicConfig } from './plan/resolveTo/pubsubTopic.js';
 import { buildPlanSchedule, collectExecutableHops, planHasCondition } from './planSchedule.js';
 import { flattenPlanControlFlow } from './planShape.js';
 import { preparePlanDocuments } from './preparePlanDocuments.js';
@@ -3068,7 +3068,7 @@ function planContinueAfterLocalField(
 }
 
 /**
- * Continue after a PubSub event payload. The event is not produced by any
+ * Continue after a Subscription event payload. The event is not produced by any
  * subgraph, so every merge entry point may need to hydrate missing fields —
  * unlike {@link planContinueAfterLocalField}, which assumes a source subschema
  * (and yields nothing when a single owner leaves `targetSubschemas` empty).
@@ -5205,8 +5205,8 @@ function planRootField(
   // Subscription `@resolveTo(pubsubTopic:)` → first-class Subscription hop.
   if (operation.operation === 'subscription') {
     const field = rootType.getFields()[fieldName];
-    const pubsub = readPubSubResolveToConfig(field);
-    if (pubsub) {
+    const topicConfig = readResolveToPubSubTopicConfig(field);
+    if (topicConfig) {
       const responseKey = fieldNode.alias?.value ?? fieldName;
       const childPath = [responseKey];
       // Event payload is external (no source subschema) — plan merge Fetches
@@ -5229,9 +5229,9 @@ function planRootField(
         parentTypeName: rootType.name,
         fieldNode,
         responseKey,
-        pubsubTopic: pubsub.pubsubTopic,
-        filterBy: pubsub.filterBy,
-        result: pubsub.result,
+        pubsubTopic: topicConfig.pubsubTopic,
+        filterBy: topicConfig.filterBy,
+        result: topicConfig.result,
         continue: continuePlan,
       };
     }

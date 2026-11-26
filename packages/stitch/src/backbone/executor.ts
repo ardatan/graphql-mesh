@@ -17,7 +17,7 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
 import { buildStitchPlan } from './buildStitchPlan.js';
-import { planHasSubscription } from './execute/resolveTo/pubsub.js';
+import { planHasSubscription } from './execute/resolveTo/subscription.js';
 import { COERCED_VARIABLE_VALUES, executeStitchPlan } from './executeStitchPlan.js';
 import { projectDataToOperation } from './projectResult.js';
 import { ensureVariableValue } from './runIf.js';
@@ -200,7 +200,7 @@ export function executor(
     (result: ExecutionResult | AsyncIterable<ExecutionResult>) => {
       if (isAsyncIterable(result)) {
         // Subscription: project each event before yielding (1:1; filterBy skip
-        // stays in execute/resolveTo/pubsub — mapAsyncIterator cannot drop).
+        // stays in execute/resolveTo/subscription — mapAsyncIterator cannot drop).
         return mapAsyncIterator(result, (event: ExecutionResult) => {
           const handoff = (event as any)[COERCED_VARIABLE_VALUES] as
             Record<string, any> | undefined;

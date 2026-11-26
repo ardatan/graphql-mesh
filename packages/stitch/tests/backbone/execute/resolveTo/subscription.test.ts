@@ -2,7 +2,7 @@ import { Kind, parse, type ExecutionResult } from 'graphql';
 import { MemPubSub } from '@graphql-hive/pubsub';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { isAsyncIterable } from '@graphql-tools/utils';
-import { findRootSubscription } from '../../../../src/backbone/execute/resolveTo/pubsub';
+import { findRootSubscription } from '../../../../src/backbone/execute/resolveTo/subscription';
 import {
   buildStitchPlan,
   getBackboneExecutorBySchema,
