@@ -1550,6 +1550,8 @@ function annotateValue(
 
 /**
  * Prefer concrete object __typename over @interfaceObject interface names.
+ * Must run at execute: both names come from live hop payloads. Schema kinds
+ * come from {@link StitchingInfo.compositeTypeKindByName} (plan-time stamp).
  */
 function resolveMergedTypename(
   priorTypename: string | undefined,
@@ -1562,12 +1564,25 @@ function resolveMergedTypename(
   if (!priorTypename || priorTypename === resultTypename) {
     return resultTypename;
   }
-  const priorType = schema.getType(priorTypename);
-  const resultType = schema.getType(resultTypename);
-  if (isObjectType(priorType) && isInterfaceType(resultType)) {
+  const kinds = getStitchingInfo(schema)?.compositeTypeKindByName;
+  const priorKind =
+    kinds?.[priorTypename] ??
+    (isObjectType(schema.getType(priorTypename))
+      ? 'OBJECT'
+      : isInterfaceType(schema.getType(priorTypename))
+        ? 'INTERFACE'
+        : undefined);
+  const resultKind =
+    kinds?.[resultTypename] ??
+    (isObjectType(schema.getType(resultTypename))
+      ? 'OBJECT'
+      : isInterfaceType(schema.getType(resultTypename))
+        ? 'INTERFACE'
+        : undefined);
+  if (priorKind === 'OBJECT' && resultKind === 'INTERFACE') {
     return priorTypename;
   }
-  if (isInterfaceType(priorType) && isObjectType(resultType)) {
+  if (priorKind === 'INTERFACE' && resultKind === 'OBJECT') {
     return resultTypename;
   }
   return resultTypename;
