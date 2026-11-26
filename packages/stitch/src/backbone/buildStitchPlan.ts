@@ -3748,7 +3748,93 @@ function planLocalFieldIslandsFromSelections(
       ),
     );
   }
-  return mergeOverlappingLocalFieldHops(schema, islands);
+  return unionAbstractResolveToSelectionsOntoConcrete(
+    schema,
+    mergeOverlappingLocalFieldHops(schema, islands),
+  );
+}
+
+/**
+ * Different-source abstract/concrete resolveToWrite hops stay separate (Book
+ * keeps bookAuthor; Node keeps nodeAuthor). Execute suppresses the abstract
+ * hop for concrete parents — so the concrete hop must already carry the union
+ * of both selections (Node `author { id }` + Book `author { name }` → Book
+ * requests both via bookAuthor). Same-source / same-selection stays a no-op.
+ */
+function unionAbstractResolveToSelectionsOntoConcrete(
+  schema: GraphQLSchema,
+  nodes: StitchPlanNode[],
+): StitchPlanNode[] {
+  type ResolveToFetch = Extract<StitchPlanNode, { kind: 'Fetch' }> & {
+    resolveToWrite: NonNullable<Extract<StitchPlanNode, { kind: 'Fetch' }>['resolveToWrite']>;
+  };
+  const rtwFetches = nodes.filter(
+    (n): n is ResolveToFetch => n.kind === 'Fetch' && n.resolveToWrite != null,
+  );
+  if (rtwFetches.length < 2) {
+    return nodes;
+  }
+  const out = nodes.slice();
+  for (let ci = 0; ci < out.length; ci++) {
+    const concrete = out[ci]!;
+    if (concrete.kind !== 'Fetch' || !concrete.resolveToWrite?.clientFieldNode) {
+      continue;
+    }
+    const concreteParent = concrete.parentTypeName;
+    const concreteType = concreteParent ? schema.getType(concreteParent) : undefined;
+    if (!concreteType || !isObjectType(concreteType)) {
+      continue;
+    }
+    let absorbed = concrete;
+    for (const abstract of rtwFetches) {
+      if (abstract === concrete) {
+        continue;
+      }
+      if (abstract.resolveToWrite.responseKey !== concrete.resolveToWrite.responseKey) {
+        continue;
+      }
+      const abstractParent = abstract.parentTypeName;
+      const abstractType = abstractParent ? schema.getType(abstractParent) : undefined;
+      if (!abstractType || !isAbstractType(abstractType)) {
+        continue;
+      }
+      if (!schema.isSubType(abstractType, concreteType)) {
+        continue;
+      }
+      // Same contract already merged; only absorb across different sources.
+      const aKey = localFieldHopContractKey(abstract);
+      const cKey = localFieldHopContractKey(absorbed);
+      if (aKey != null && aKey === cKey) {
+        continue;
+      }
+      if (!abstract.resolveToWrite.clientFieldNode) {
+        continue;
+      }
+      const mergedClient = mergeFieldNodes(
+        clientFieldWithOccurrenceRunIfGates(absorbed),
+        clientFieldWithOccurrenceRunIfGates(abstract),
+      );
+      const resultPath = absorbed.resolveToWrite.resultPath;
+      const sourceSelection = wrapSelectionUnderResultPath(mergedClient.selectionSet, resultPath);
+      absorbed = {
+        ...absorbed,
+        rootField: absorbed.rootField
+          ? {
+              ...absorbed.rootField,
+              selectionSet: sourceSelection,
+            }
+          : absorbed.rootField,
+        resolveToWrite: {
+          ...absorbed.resolveToWrite,
+          clientFieldNode: mergedClient,
+        },
+      };
+    }
+    if (absorbed !== concrete) {
+      out[ci] = absorbed;
+    }
+  }
+  return out;
 }
 
 /**

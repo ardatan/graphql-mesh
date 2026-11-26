@@ -4,8 +4,11 @@ import type { StitchingInfo } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import {
+  buildPlanSchedule,
   buildStitchPlan,
   coalesceFetchKey,
+  collectExecutableHops,
+  executeStitchPlan,
   getBackboneExecutorBySchema,
   type StitchPlanNode,
 } from '../../src/backbone/index';
@@ -2678,6 +2681,386 @@ describe('stitching backbone', () => {
     });
     expect(bookAuthorIds).toEqual(['9']);
     expect(nodeAuthorIds).toEqual(['1']);
+  });
+
+  it('unions Node+Book author selections onto bookAuthor when sources differ', async () => {
+    // Node requests author { id }; Book requests author { name }. Execute
+    // suppresses nodeAuthor for Book — bookAuthor must still return both.
+    const bookAuthorIds: string[] = [];
+    const nodeAuthorIds: string[] = [];
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          bookAuthor(id: ID!): Author
+          nodeAuthor(id: ID!): Author
+        }
+      `,
+      resolvers: {
+        Query: {
+          bookAuthor: (_: unknown, { id }: { id: string }) => {
+            bookAuthorIds.push(id);
+            return { id, name: `bookAuthor-${id}` };
+          },
+          nodeAuthor: (_: unknown, { id }: { id: string }) => {
+            nodeAuthorIds.push(id);
+            return { id, name: `nodeAuthor-${id}` };
+          },
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+      ],
+      typeDefs: /* GraphQL */ `
+        interface Node {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Book implements Node {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Magazine implements Node {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          items: [Node]
+        }
+      `,
+      resolvers: {
+        Query: {
+          items: () => [
+            { __typename: 'Book', id: 'b', authorId: '1' },
+            { __typename: 'Magazine', id: 'm', authorId: '2' },
+          ],
+        },
+        Node: { __resolveType: (o: { __typename: string }) => o.__typename },
+        Book: { author: () => null },
+        Magazine: { author: () => null },
+      },
+    });
+    for (const [typeName, sourceFieldName] of [
+      ['Book', 'bookAuthor'],
+      ['Node', 'nodeAuthor'],
+    ] as const) {
+      const type = schema.getType(typeName) as any;
+      const field = type.getFields().author;
+      field.extensions = {
+        ...field.extensions,
+        directives: {
+          resolveTo: [
+            {
+              sourceName: 'authors',
+              sourceTypeName: 'Query',
+              sourceFieldName,
+              sourceArgs: { id: '{root.authorId}' },
+            },
+          ],
+        },
+      };
+    }
+    const document = parse(/* GraphQL */ `
+      {
+        items {
+          ... on Node {
+            id
+            author {
+              id
+            }
+          }
+          ... on Book {
+            author {
+              name
+            }
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findAuthorFetches = (n: any, acc: any[] = []): any[] => {
+      if (!n) return acc;
+      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'author') acc.push(n);
+      if (n.continue) findAuthorFetches(n.continue, acc);
+      if (n.nodes) for (const c of n.nodes) findAuthorFetches(c, acc);
+      if (n.kind === 'Condition') {
+        if (n.ifClause) findAuthorFetches(n.ifClause, acc);
+        if (n.elseClause) findAuthorFetches(n.elseClause, acc);
+      }
+      return acc;
+    };
+    const bookHop = findAuthorFetches(plan.root).find((h: any) => h.parentTypeName === 'Book');
+    const printed = print(bookHop.rootField.selectionSet);
+    expect(printed).toContain('id');
+    expect(printed).toContain('name');
+
+    const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      items: [
+        { id: 'b', author: { id: '1', name: 'bookAuthor-1' } },
+        { id: 'm', author: { id: '2' } },
+      ],
+    });
+    expect(bookAuthorIds).toEqual(['1']);
+    expect(nodeAuthorIds).toEqual(['2']);
+  });
+
+  it('does not treat Condition ifClause concrete hop as active when else arm is taken', async () => {
+    // Legacy Condition in planRoot: Book resolveToWrite only in ifClause.
+    // When the variable is false the scheduler takes elseClause — Node must
+    // still write Book via nodeAuthor (lookup must not see the untaken arm).
+    const bookAuthorIds: string[] = [];
+    const nodeAuthorIds: string[] = [];
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          bookAuthor(id: ID!): Author
+          nodeAuthor(id: ID!): Author
+        }
+      `,
+      resolvers: {
+        Query: {
+          bookAuthor: (_: unknown, { id }: { id: string }) => {
+            bookAuthorIds.push(id);
+            return { id, name: `bookAuthor-${id}` };
+          },
+          nodeAuthor: (_: unknown, { id }: { id: string }) => {
+            nodeAuthorIds.push(id);
+            return { id, name: `nodeAuthor-${id}` };
+          },
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+      ],
+      typeDefs: /* GraphQL */ `
+        interface Node {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Book implements Node {
+          id: ID!
+          authorId: ID!
+          author: Author
+        }
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          items: [Node]
+        }
+      `,
+      resolvers: {
+        Query: {
+          items: () => [{ __typename: 'Book', id: 'b', authorId: '1' }],
+        },
+        Node: { __resolveType: (o: { __typename: string }) => o.__typename },
+        Book: { author: () => null },
+      },
+    });
+    for (const [typeName, sourceFieldName] of [
+      ['Book', 'bookAuthor'],
+      ['Node', 'nodeAuthor'],
+    ] as const) {
+      const type = schema.getType(typeName) as any;
+      const field = type.getFields().author;
+      field.extensions = {
+        ...field.extensions,
+        directives: {
+          resolveTo: [
+            {
+              sourceName: 'authors',
+              sourceTypeName: 'Query',
+              sourceFieldName,
+              sourceArgs: { id: '{root.authorId}' },
+            },
+          ],
+        },
+      };
+    }
+    const document = parse(/* GraphQL */ `
+      query ($useBookSource: Boolean) {
+        items {
+          ... on Node {
+            id
+            author {
+              name
+            }
+          }
+          ... on Book {
+            author {
+              name
+            }
+          }
+        }
+      }
+    `);
+    const basePlan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const wrapBookAuthorInCondition = (n: StitchPlanNode): StitchPlanNode => {
+      if (
+        n.kind === 'Fetch' &&
+        n.resolveToWrite?.responseKey === 'author' &&
+        n.parentTypeName === 'Book'
+      ) {
+        return {
+          kind: 'Condition',
+          condition: 'useBookSource',
+          ifClause: n,
+        };
+      }
+      if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+        return { ...n, nodes: n.nodes.map(wrapBookAuthorInCondition) };
+      }
+      if ((n.kind === 'Fetch' || n.kind === 'Island') && n.continue) {
+        return { ...n, continue: wrapBookAuthorInCondition(n.continue) };
+      }
+      return n;
+    };
+    const root = wrapBookAuthorInCondition(basePlan.root);
+    const hops: any[] = [];
+    collectExecutableHops(root, hops, { useBookSource: false }, basePlan.variableDefaults);
+    const plan = {
+      ...basePlan,
+      root,
+      schedule: buildPlanSchedule(hops),
+    };
+    const result = await executeStitchPlan(schema, plan, {
+      document,
+      variables: { useBookSource: false },
+      context: {},
+    });
+    expect(result.errors).toBeUndefined();
+    expect((result.data as any)?.items?.[0]?.author?.name).toBe('nodeAuthor-1');
+    expect(bookAuthorIds).toEqual([]);
+    expect(nodeAuthorIds).toEqual(['1']);
+
+    // When ifClause is selected, Book still uses bookAuthor (Node suppressed).
+    bookAuthorIds.length = 0;
+    nodeAuthorIds.length = 0;
+    const hopsIf: any[] = [];
+    collectExecutableHops(root, hopsIf, { useBookSource: true }, basePlan.variableDefaults);
+    const planIf = {
+      ...basePlan,
+      root,
+      schedule: buildPlanSchedule(hopsIf),
+    };
+    const resultIf = await executeStitchPlan(schema, planIf, {
+      document,
+      variables: { useBookSource: true },
+      context: {},
+    });
+    expect(resultIf.errors).toBeUndefined();
+    expect((resultIf.data as any)?.items?.[0]?.author?.name).toBe('bookAuthor-1');
+    expect(bookAuthorIds).toEqual(['1']);
+    expect(nodeAuthorIds).toEqual([]);
+  });
+
+  it('strips resultPath after gateway prefix when alias shares the projection name', async () => {
+    // Alias `profile: book` + projected result:`profile` — first-match strip
+    // would remove the gateway alias and leave an extra `profile` in the path.
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Profile {
+          profile: Profile
+          name: String!
+        }
+        type Author {
+          id: ID!
+          profile: Profile
+        }
+        type Wrapper {
+          profile: Author
+        }
+        type Query {
+          wrapped(id: ID!): Wrapper
+        }
+      `,
+      resolvers: {
+        Query: {
+          wrapped: () => ({
+            profile: { id: '1', profile: { name: null } },
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          authorId: ID!
+          projected: Author
+        }
+        type Author {
+          id: ID!
+          profile: Profile
+        }
+        type Profile {
+          profile: Profile
+          name: String!
+        }
+        type Query {
+          book: Book
+        }
+      `,
+      resolvers: {
+        Query: { book: () => ({ id: 'b1', authorId: '1', projected: null }) },
+        Book: { projected: () => null },
+      },
+    });
+    const field = (schema.getType('Book') as any).getFields().projected;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'wrapped',
+            sourceArgs: { id: '{root.authorId}' },
+            result: 'profile',
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        profile: book {
+          projected {
+            profile {
+              name
+            }
+          }
+        }
+      }
+    `);
+    const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
+    const paths = (result.errors ?? []).map(e => (e as GraphQLError).path?.join('.'));
+    expect(paths).toContain('profile.projected.profile.name');
+    expect(paths.some(p => p === 'profile.projected.profile.profile.name')).toBe(false);
   });
 
   it('replaces seeded parent property on first Island write (no mergeRootValues)', async () => {

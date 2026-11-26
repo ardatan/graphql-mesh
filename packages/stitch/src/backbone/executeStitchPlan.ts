@@ -876,10 +876,34 @@ function errorPathSuffixUnder(
   }
   let path: ReadonlyArray<string | number> = original;
   if (resultPathSegments?.length) {
-    for (let start = 0; start <= original.length - resultPathSegments.length; start++) {
-      if (resultPathSegments.every((seg, i) => String(original[start + i]) === seg)) {
-        path = [...original.slice(0, start), ...original.slice(start + resultPathSegments.length)];
+    // Prefer stripping after the known gateway/delegation prefix (`basePath`)
+    // so an aliased root that shares a name with `resultPath` is not removed
+    // (e.g. `profile.projected.profile…` with result:`profile`).
+    let stripped = false;
+    for (let start = 0; start <= original.length - basePath.length; start++) {
+      if (!basePath.every((seg, i) => original[start + i] === seg)) {
+        continue;
+      }
+      const afterBase = start + basePath.length;
+      if (
+        afterBase + resultPathSegments.length <= original.length &&
+        resultPathSegments.every((seg, i) => String(original[afterBase + i]) === seg)
+      ) {
+        path = [
+          ...original.slice(0, afterBase),
+          ...original.slice(afterBase + resultPathSegments.length),
+        ];
+        stripped = true;
         break;
+      }
+    }
+    if (!stripped) {
+      // Source-relative paths often omit the gateway prefix — first match.
+      for (let start = 0; start <= original.length - resultPathSegments.length; start++) {
+        if (resultPathSegments.every((seg, i) => String(original[start + i]) === seg)) {
+          path = [...original.slice(0, start), ...original.slice(start + resultPathSegments.length)];
+          break;
+        }
       }
     }
   }
@@ -2072,6 +2096,10 @@ function forkEntityAtGatewayPath(
       clone = child.slice();
     } else if (typeof child === 'object') {
       clone = { ...child };
+      // PLAN_RESOLVED_KEYS is non-enumerable — same as the leaf fork above.
+      // Without it a later dual-write on this ancestor clone replaces instead
+      // of merging (e.g. loses author.id written before the contextual fork).
+      copyPlanResolvedFields(child, clone);
       if (OBJECT_SUBSCHEMA_SYMBOL in child) {
         clone[OBJECT_SUBSCHEMA_SYMBOL as any] = (child as any)[OBJECT_SUBSCHEMA_SYMBOL];
       }
@@ -3385,6 +3413,7 @@ function executeFetchNode(
             sourceField,
             clientFieldNode,
             node.subschema,
+            node.resolveToWrite?.operation,
           ) &&
           planHasActiveConcreteResolveToWrite(
             ctx,
@@ -5021,11 +5050,11 @@ function planHasActiveConcreteResolveToWrite(
         stack.push(c);
       }
     } else if (n.kind === 'Condition') {
-      if (n.ifClause) {
-        stack.push(n.ifClause);
-      }
-      if (n.elseClause) {
-        stack.push(n.elseClause);
+      // Same arm selection as collectExecutableHops / the scheduler.
+      const value = ensureVariableValue(ctx.variableValues, n.condition, ctx.variableDefaults);
+      const taken = value === true ? n.ifClause : n.elseClause;
+      if (taken) {
+        stack.push(taken);
       }
     } else if ('continue' in n && n.continue) {
       stack.push(n.continue);
@@ -5040,6 +5069,29 @@ function planHasActiveConcreteResolveToWrite(
  * `_encapsulated_<sourceName>_`). Also treat a different `sourceName` vs hop
  * subschema as a different source.
  */
+function resolveToSourceTypeNameAsOperation(
+  sourceTypeName: string | undefined,
+  subschema: Subschema,
+): OperationTypeNode | undefined {
+  if (!sourceTypeName) {
+    return undefined;
+  }
+  if (sourceTypeName === 'Query' || sourceTypeName === 'Mutation' || sourceTypeName === 'Subscription') {
+    return sourceTypeName.toLowerCase() as OperationTypeNode;
+  }
+  const ss = subschema.schema;
+  if (ss.getQueryType()?.name === sourceTypeName) {
+    return OperationTypeNode.QUERY;
+  }
+  if (ss.getMutationType()?.name === sourceTypeName) {
+    return OperationTypeNode.MUTATION;
+  }
+  if (ss.getSubscriptionType()?.name === sourceTypeName) {
+    return OperationTypeNode.SUBSCRIPTION;
+  }
+  return undefined;
+}
+
 function clientFieldHasDifferentResolveToSource(
   parent: Record<string, any>,
   declaringType: GraphQLInterfaceType,
@@ -5047,6 +5099,7 @@ function clientFieldHasDifferentResolveToSource(
   hopRootField: FieldNode,
   clientFieldNode: FieldNode | undefined,
   hopSubschema: Subschema,
+  hopOperation?: OperationTypeNode,
 ): boolean {
   const tn = parent.__typename;
   if (tn == null || tn === declaringType.name) {
@@ -5062,7 +5115,11 @@ function clientFieldHasDifferentResolveToSource(
     return false;
   }
   const dirs = getDirectiveExtensions<{
-    resolveTo: { sourceName?: string; sourceFieldName?: string };
+    resolveTo: {
+      sourceName?: string;
+      sourceTypeName?: string;
+      sourceFieldName?: string;
+    };
   }>(field as any);
   const concreteResolveTo = dirs?.resolveTo?.[0];
   const concreteSource = concreteResolveTo?.sourceFieldName;
@@ -5075,6 +5132,17 @@ function clientFieldHasDifferentResolveToSource(
     concreteResolveTo.sourceName !== hopSubschema.name
   ) {
     return true;
+  }
+  // Query vs Mutation (incl. renamed roots) with the same field name are
+  // different sources — match planner identity via sourceTypeName / operation.
+  if (hopOperation) {
+    const concreteOp = resolveToSourceTypeNameAsOperation(
+      concreteResolveTo.sourceTypeName,
+      hopSubschema,
+    );
+    if (concreteOp != null && concreteOp !== hopOperation) {
+      return true;
+    }
   }
   const encPrefix = `_encapsulated_${concreteResolveTo.sourceName ?? ''}_`;
   const normalizedConcreteSource = concreteSource.startsWith(encPrefix)
