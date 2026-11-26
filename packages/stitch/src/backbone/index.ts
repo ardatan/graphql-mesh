@@ -2,6 +2,7 @@ export { executor, getBackboneExecutorBySchema } from './executor.js';
 export { defaultMergedResolver } from './defaultMergedResolver.js';
 export {
   buildStitchPlan,
+  coalesceFetchKey,
   collapseSameSubschemaEntityFetchesForTest,
   entityBatchKey,
   expandBatchFetchForTest,

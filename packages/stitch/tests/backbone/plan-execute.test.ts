@@ -1,10 +1,11 @@
-import { parse, print } from 'graphql';
+import { Kind, OperationTypeNode, parse, print } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import {
   buildStitchPlan,
+  coalesceFetchKey,
   getBackboneExecutorBySchema,
   type StitchPlanNode,
 } from '../../src/backbone/index';
@@ -1236,6 +1237,160 @@ describe('stitching backbone', () => {
         { id: 'empty', complexDataItem: null },
       ],
     });
+  });
+
+  it('coalesceFetchKey distinguishes resolveToWrite Fetches that differ only in clientFieldNode args', () => {
+    // Reachable after plan transforms / Parallel exact-dedup: same remote root
+    // field, same responseKey + argsFromFieldArgs map, different client args
+    // (executor reads values from clientFieldNode, not the map alone).
+    const subschema = { name: 'authors' } as any;
+    const rootField = {
+      kind: Kind.FIELD,
+      name: { kind: Kind.NAME, value: 'authors' },
+    };
+    const baseWrite = {
+      responseKey: 'author',
+      argsFromFieldArgs: { ids: 'id' },
+      resultPath: undefined,
+      operation: OperationTypeNode.QUERY,
+    };
+    const clientA = parse(/* GraphQL */ `
+      {
+        author(id: "1") {
+          id
+        }
+      }
+    `).definitions[0] as any;
+    const clientB = parse(/* GraphQL */ `
+      {
+        author(id: "2") {
+          id
+        }
+      }
+    `).definitions[0] as any;
+    const fieldA = clientA.selectionSet.selections[0];
+    const fieldB = clientB.selectionSet.selections[0];
+    const fetchA: StitchPlanNode = {
+      kind: 'Fetch',
+      subschema,
+      rootField,
+      selectionSet: { kind: Kind.SELECTION_SET, selections: [] },
+      flattenPaths: [['books']],
+      parentTypeName: 'Book',
+      resolveToWrite: { ...baseWrite, clientFieldNode: fieldA },
+    };
+    const fetchB: StitchPlanNode = {
+      kind: 'Fetch',
+      subschema,
+      rootField,
+      selectionSet: { kind: Kind.SELECTION_SET, selections: [] },
+      flattenPaths: [['books']],
+      parentTypeName: 'Book',
+      resolveToWrite: { ...baseWrite, clientFieldNode: fieldB },
+    };
+    expect(coalesceFetchKey(fetchA as any)).not.toEqual(coalesceFetchKey(fetchB as any));
+    expect(coalesceFetchKey(fetchA as any)).toEqual(
+      coalesceFetchKey({
+        ...fetchA,
+        resolveToWrite: { ...fetchA.resolveToWrite!, clientFieldNode: fieldA },
+      } as any),
+    );
+  });
+
+  it('keeps @resolveTo with dotted {root.a.b} sourceArgs on Island', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+        }
+        type Query {
+          complexData(id: String!): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          complexData: () => ({ key: 'k' }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Target {
+          id: String
+          account: TargetAccount
+          complexDataItem: Item
+        }
+        type TargetAccount {
+          id: String
+        }
+        extend type Query {
+          targets: [Target]
+        }
+      `,
+      resolvers: {
+        Query: {
+          targets: () => [{ id: 'full', account: { id: 'acc1' } }],
+        },
+        Target: {
+          complexDataItem: () => null,
+        },
+      },
+    });
+    const targetType = schema.getType('Target') as any;
+    const field = targetType.getFields().complexDataItem;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'complexData',
+            sourceArgs: { id: '{root.account.id}' },
+          },
+        ],
+      },
+    };
+
+    const document = parse(/* GraphQL */ `
+      {
+        targets {
+          complexDataItem {
+            key
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findComplex = (n: any): any => {
+      if (!n) return null;
+      if (
+        (n.kind === 'Island' || n.kind === 'Fetch') &&
+        n.fieldNode?.name?.value === 'complexDataItem'
+      ) {
+        return n;
+      }
+      if (n.continue) {
+        const c = findComplex(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findComplex(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const node = findComplex(plan.root);
+    expect(node?.kind).toBe('Island');
   });
 
   it('keeps @resolveTo with {context.*} / literal sourceArgs on Island', async () => {

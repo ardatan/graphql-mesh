@@ -3176,6 +3176,13 @@ function executeFetchNode(
         gatewayField = declaringType.getFields()[clientFieldNode.name.value];
       }
       if (gatewayField) {
+        // Match Island / transform-root: apply operation-variable defaults
+        // before reading client field args for `{args.*}`.
+        ensureUsedVariableValues(
+          collectUsedVariableNames(clientFieldNode),
+          ctx.variableValues,
+          ctx.variableDefaults,
+        );
         fieldArgs = getArgumentValues(
           gatewayField as any,
           clientFieldNode,
@@ -3184,6 +3191,32 @@ function executeFetchNode(
       }
     }
     const clientFieldName = clientFieldNode?.name.value ?? sourceField.name.value;
+    /** Write value + resolved marker onto parent and any contextual forks. */
+    const assignResolveToField = (parent: Record<string, any>, fieldValue: any) => {
+      const apply = (obj: Record<string, any>) => {
+        obj[responseKey] = fieldValue;
+        markPlanResolvedField(obj, responseKey);
+      };
+      apply(parent);
+      const forksMap = ctx.entityForks;
+      if (!forksMap) {
+        return;
+      }
+      const seenForks = new Set<Record<string, any>>([parent]);
+      const queue = [...(forksMap.get(parent) ?? [])];
+      while (queue.length) {
+        const fork = queue.shift()!;
+        if (seenForks.has(fork)) {
+          continue;
+        }
+        seenForks.add(fork);
+        apply(fork);
+        const next = forksMap.get(fork);
+        if (next?.length) {
+          queue.push(...next);
+        }
+      }
+    };
     const writeResolveTo = (
       parent: Record<string, any>,
       gatewayPath: Array<string | number>,
@@ -3204,16 +3237,15 @@ function executeFetchNode(
             extensions: gqlErr.extensions,
           }),
         );
-        parent[responseKey] = null;
-        markPlanResolvedField(parent, responseKey);
+        assignResolveToField(parent, null);
         if (parent === ctx.data) {
           maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
         }
         return;
       }
-      parent[responseKey] = extractResolveToResult(unwrapNullabilityAliases(value), resultPath);
-      markPlanResolvedField(parent, responseKey);
-      if (parent === ctx.data && parent[responseKey] == null) {
+      const written = extractResolveToResult(unwrapNullabilityAliases(value), resultPath);
+      assignResolveToField(parent, written);
+      if (parent === ctx.data && written == null) {
         maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
       }
     };
@@ -3268,8 +3300,7 @@ function executeFetchNode(
               extensions: gqlErr.extensions,
             }),
           );
-          parent[responseKey] = null;
-          markPlanResolvedField(parent, responseKey);
+          assignResolveToField(parent, null);
           if (parent === ctx.data) {
             maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
           }

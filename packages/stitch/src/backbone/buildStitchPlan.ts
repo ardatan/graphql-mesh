@@ -2878,6 +2878,14 @@ function findSubschemaByName(
   return undefined;
 }
 
+/**
+ * Flat single-segment templates only (`{root.id}`, `{args.id}`).
+ * Dotted paths (`{root.account.id}`) are not supported by resolveToWrite
+ * (executor does `parent[key]`, not deep get).
+ */
+const FLAT_ROOT_ARG_TEMPLATE = /^\{root\.([A-Za-z_][\w]*)\}$/;
+const FLAT_ARGS_ARG_TEMPLATE = /^\{args\.([A-Za-z_][\w]*)\}$/;
+
 /** Map `@resolveTo(sourceArgs: { id: "{root.id}" })` -> `{ id: "id" }`. */
 function argsFromParentTemplates(
   sourceArgs: Record<string, string> | undefined,
@@ -2890,7 +2898,7 @@ function argsFromParentTemplates(
     if (typeof expr !== 'string') {
       continue;
     }
-    const m = /^\{root\.([^}]+)\}$/.exec(expr);
+    const m = FLAT_ROOT_ARG_TEMPLATE.exec(expr);
     if (m?.[1]) {
       out[argName] = m[1];
     }
@@ -2910,7 +2918,7 @@ function argsFromFieldArgTemplates(
     if (typeof expr !== 'string') {
       continue;
     }
-    const m = /^\{args\.([^}]+)\}$/.exec(expr);
+    const m = FLAT_ARGS_ARG_TEMPLATE.exec(expr);
     if (m?.[1]) {
       out[argName] = m[1];
     }
@@ -2919,8 +2927,8 @@ function argsFromFieldArgTemplates(
 }
 
 /**
- * First-class resolveToWrite only delivers `{root.*}` / `{args.*}` templates.
- * Literals, `{context.*}`, `{env.*}`, etc. stay on the Island / classic path.
+ * First-class resolveToWrite only delivers flat `{root.id}` / `{args.id}`.
+ * Literals, `{context.*}`, `{env.*}`, and dotted `{root.a.b}` stay Island.
  */
 function sourceArgsSupportedByResolveToWrite(
   sourceArgs: Record<string, string> | undefined,
@@ -2932,7 +2940,7 @@ function sourceArgsSupportedByResolveToWrite(
     if (typeof expr !== 'string') {
       return false;
     }
-    if (/^\{root\.[^}]+\}$/.test(expr) || /^\{args\.[^}]+\}$/.test(expr)) {
+    if (FLAT_ROOT_ARG_TEMPLATE.test(expr) || FLAT_ARGS_ARG_TEMPLATE.test(expr)) {
       continue;
     }
     return false;
@@ -5904,12 +5912,22 @@ function subschemaObjectId(subschema: object): string {
   return id;
 }
 
+/** Stable fingerprint of client field args for resolveToWrite coalesce keys. */
+function clientFieldArgsIdentity(fieldNode: FieldNode | undefined): string {
+  if (!fieldNode?.arguments?.length) {
+    return '';
+  }
+  return JSON.stringify(fieldNode.arguments.map(a => [a.name.value, a.value]));
+}
+
 /**
  * Stable identity for coalescing sibling/adjacent Fetches (includes path).
  * Uses subschema object identity + runIf so same-name clones or distinct
  * gates are not dropped by Parallel `seenExact` before entityBatchKey.
+ *
+ * @internal Exported for resolveToWrite coalesce regressions.
  */
-function coalesceFetchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): string | null {
+export function coalesceFetchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): string | null {
   const sub = subschemaObjectId(node.subschema as object);
   const gate = runIfKey(node.runIf);
   const paths = node.flattenPaths;
@@ -5920,13 +5938,15 @@ function coalesceFetchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): str
     const rk = node.rootField.alias?.value ?? node.rootField.name.value;
     let key = `r:${sub}:${rk}|${gate}`;
     // resolveToWrite hops share the remote root field name but write distinct
-    // gateway contracts (response key / args / parent path / type).
+    // gateway contracts (response key / args maps / client arg values / path).
     if (node.resolveToWrite) {
       key += `|rtw:${node.resolveToWrite.responseKey}:${node.parentTypeName ?? ''}:${(paths ?? [])
         .map(p => p.join('\0'))
         .join('/')}:${JSON.stringify(node.resolveToWrite.argsFromParent ?? null)}:${JSON.stringify(
         node.resolveToWrite.argsFromFieldArgs ?? null,
-      )}:${node.resolveToWrite.resultPath ?? ''}:${node.resolveToWrite.operation ?? ''}`;
+      )}:${clientFieldArgsIdentity(node.resolveToWrite.clientFieldNode)}:${
+        node.resolveToWrite.resultPath ?? ''
+      }:${node.resolveToWrite.operation ?? ''}`;
     }
     return key;
   }
