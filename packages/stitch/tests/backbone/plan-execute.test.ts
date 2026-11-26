@@ -1243,57 +1243,64 @@ describe('stitching backbone', () => {
     // Reachable after plan transforms / Parallel exact-dedup: same remote root
     // field, same responseKey + argsFromFieldArgs map, different client args
     // (executor reads values from clientFieldNode, not the map alone).
+    type FetchNode = Extract<StitchPlanNode, { kind: 'Fetch' }>;
     const subschema = { name: 'authors' } as any;
-    const rootField = {
+    const rootField: import('graphql').FieldNode = {
       kind: Kind.FIELD,
       name: { kind: Kind.NAME, value: 'authors' },
+    };
+    const emptySelectionSet: import('graphql').SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [],
     };
     const baseWrite = {
       responseKey: 'author',
       argsFromFieldArgs: { ids: 'id' },
-      resultPath: undefined,
+      resultPath: undefined as string | undefined,
       operation: OperationTypeNode.QUERY,
     };
-    const clientA = parse(/* GraphQL */ `
-      {
-        author(id: "1") {
-          id
+    const fieldA = (
+      parse(/* GraphQL */ `
+        {
+          author(id: "1") {
+            id
+          }
         }
-      }
-    `).definitions[0] as any;
-    const clientB = parse(/* GraphQL */ `
-      {
-        author(id: "2") {
-          id
+      `).definitions[0] as any
+    ).selectionSet.selections[0];
+    const fieldB = (
+      parse(/* GraphQL */ `
+        {
+          author(id: "2") {
+            id
+          }
         }
-      }
-    `).definitions[0] as any;
-    const fieldA = clientA.selectionSet.selections[0];
-    const fieldB = clientB.selectionSet.selections[0];
-    const fetchA: StitchPlanNode = {
-      kind: 'Fetch',
+      `).definitions[0] as any
+    ).selectionSet.selections[0];
+    const fetchA = {
+      kind: 'Fetch' as const,
       subschema,
       rootField,
-      selectionSet: { kind: Kind.SELECTION_SET, selections: [] },
+      selectionSet: emptySelectionSet,
       flattenPaths: [['books']],
       parentTypeName: 'Book',
       resolveToWrite: { ...baseWrite, clientFieldNode: fieldA },
-    };
-    const fetchB: StitchPlanNode = {
-      kind: 'Fetch',
+    } satisfies FetchNode;
+    const fetchB = {
+      kind: 'Fetch' as const,
       subschema,
       rootField,
-      selectionSet: { kind: Kind.SELECTION_SET, selections: [] },
+      selectionSet: emptySelectionSet,
       flattenPaths: [['books']],
       parentTypeName: 'Book',
       resolveToWrite: { ...baseWrite, clientFieldNode: fieldB },
-    };
-    expect(coalesceFetchKey(fetchA as any)).not.toEqual(coalesceFetchKey(fetchB as any));
-    expect(coalesceFetchKey(fetchA as any)).toEqual(
+    } satisfies FetchNode;
+    expect(coalesceFetchKey(fetchA)).not.toEqual(coalesceFetchKey(fetchB));
+    expect(coalesceFetchKey(fetchA)).toEqual(
       coalesceFetchKey({
         ...fetchA,
-        resolveToWrite: { ...fetchA.resolveToWrite!, clientFieldNode: fieldA },
-      } as any),
+        resolveToWrite: { ...fetchA.resolveToWrite, clientFieldNode: fieldA },
+      }),
     );
   });
 
