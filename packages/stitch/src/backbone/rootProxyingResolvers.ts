@@ -96,7 +96,20 @@ function fieldErrorsForKey(
   if (!errors?.length) {
     return [];
   }
-  return errors.filter(error => !error.path?.length || error.path[0] === responseKey);
+  const matched = errors.filter(error => !error.path?.length || error.path[0] === responseKey);
+  // Nested hops can report the same path twice; AggregateError would join
+  // messages and drop extensions (nested errors suite).
+  const seen = new Set<string>();
+  const deduped: GraphQLError[] = [];
+  for (const error of matched) {
+    const key = `${error.message}\0${(error.path ?? []).join('.')}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    deduped.push(error);
+  }
+  return deduped;
 }
 
 /**

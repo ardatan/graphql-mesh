@@ -245,24 +245,14 @@ const reportedErrors = new WeakSet<GraphQLError>();
 
 function reportUnpathedErrorsViaNull(unpathedErrors: Array<GraphQLError>) {
   if (unpathedErrors.length) {
-    const unreportedErrors: Array<GraphQLError> = [];
+    // Emit one error per null leaf so each path keeps its own message and
+    // extensions (AggregateError joins messages and drops extensions).
+    // Remaining unpathed errors stay unreported for later null leaves.
     for (const error of unpathedErrors) {
       if (!reportedErrors.has(error)) {
-        unreportedErrors.push(error);
         reportedErrors.add(error);
+        return locatedError(error, undefined, error.path);
       }
-    }
-
-    if (unreportedErrors.length) {
-      const unreportedError = unreportedErrors[0];
-      if (unreportedErrors.length === 1 && unreportedError) {
-        return locatedError(unreportedError, undefined, unreportedError.path);
-      }
-
-      return new AggregateError(
-        unreportedErrors.map(e => locatedError(e, undefined, e.path)),
-        unreportedErrors.map(error => error.message).join(', \n'),
-      );
     }
   }
 
