@@ -43,6 +43,8 @@ if (process.env.LEAK_TEST) {
   // Large compose suites retain Apollo/federation process-lifetime handles.
   testMatch.push('!**/packages/fusion/composition/tests/mesh-join-supergraph.test.ts');
   testMatch.push('!**/packages/fusion/composition/tests/connectors.spec.ts');
+  // Native @graphql-hive/router-query-planner leaves a CustomGC open handle.
+  testMatch.push('!**/packages/federation/tests/backbone/fold-gates.test.ts');
 }
 
 testMatch.push(process.env.INTEGRATION_TEST ? '!**/packages/**' : '!**/examples/**');

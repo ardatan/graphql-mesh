@@ -1,5 +1,13 @@
 import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
+import {
+  buildSchema,
+  getNamedType,
+  GraphQLSchema,
+  isEnumType,
+  lexicographicSortSchema,
+  printSchema,
+} from 'graphql';
 import { createRouter } from '@graphql-hive/federation-gateway-audit';
 import {
   createGatewayRuntime,
@@ -13,23 +21,12 @@ import {
   MapperKind,
   mapSchema,
 } from '@graphql-tools/utils';
-import {
-  buildSchema,
-  getNamedType,
-  GraphQLSchema,
-  isEnumType,
-  lexicographicSortSchema,
-  printSchema,
-} from 'graphql';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
 
 describe('Federation Compatibility', () => {
   const auditRouter = createRouter();
   const supergraphList = readdirSync(
-    join(
-      __dirname,
-      '../../../node_modules/@graphql-hive/federation-gateway-audit/src/test-suites',
-    ),
+    join(__dirname, '../../../node_modules/@graphql-hive/federation-gateway-audit/src/test-suites'),
   );
   const supergraphSdlMap = new Map<string, string>();
   type SupergraphTestDefinition = { query: string; expected: any }[];
@@ -37,9 +34,7 @@ describe('Federation Compatibility', () => {
   const oldPunishForPoorPlans = process.env['PUNISH_FOR_POOR_PLANS'];
   beforeAll(async () => {
     process.env['PUNISH_FOR_POOR_PLANS'] = '1';
-    const supergraphPathListRes = await auditRouter.fetch(
-      'http://localhost/supergraphs',
-    );
+    const supergraphPathListRes = await auditRouter.fetch('http://localhost/supergraphs');
     if (!supergraphPathListRes.ok) {
       const error = await supergraphPathListRes.text();
       throw new Error(`Failed to fetch supergraph list: ${error}`);
@@ -49,8 +44,7 @@ describe('Federation Compatibility', () => {
       if (supergraphPath) {
         const supergraphRes = await auditRouter.fetch(supergraphPath);
         const supergraphPathParts = supergraphPath.split('/');
-        const supergraphName =
-          supergraphPathParts[supergraphPathParts.length - 2];
+        const supergraphName = supergraphPathParts[supergraphPathParts.length - 2];
         const supergraphSdl = await supergraphRes.text();
         supergraphSdlMap.set(supergraphName, supergraphSdl);
         const testsPath = supergraphPath.replace('/supergraph', '/tests');
@@ -120,20 +114,17 @@ describe('Federation Compatibility', () => {
             fieldFilter: (_, __, fieldConfig) =>
               !getDirective(inputSchema, fieldConfig, 'inaccessible')?.length,
             argumentFilter: (_, __, ___, argConfig) =>
-              !getDirective(inputSchema, argConfig as any, 'inaccessible')
-                ?.length,
+              !getDirective(inputSchema, argConfig as any, 'inaccessible')?.length,
             enumValueFilter: (_, __, valueConfig) =>
               !getDirective(inputSchema, valueConfig, 'inaccessible')?.length,
             directiveFilter: () => false,
           }),
           {
-            [MapperKind.ARGUMENT]: (config) => {
+            [MapperKind.ARGUMENT]: config => {
               if (config.defaultValue != null) {
                 const namedType = getNamedType(config.type);
                 if (isEnumType(namedType)) {
-                  const defaultVal = namedType.getValue(
-                    config.defaultValue.toString(),
-                  );
+                  const defaultVal = namedType.getValue(config.defaultValue.toString());
                   if (!defaultVal) {
                     return {
                       ...config,
@@ -163,18 +154,15 @@ describe('Federation Compatibility', () => {
           if (!test) {
             throw new Error(`Test ${i} not found`);
           }
-          const response = await gatewayRuntime.fetch(
-            'http://localhost/graphql',
-            {
-              method: 'POST',
-              headers: {
-                'content-type': 'application/json',
-              },
-              body: JSON.stringify({
-                query: test.query,
-              }),
+          const response = await gatewayRuntime.fetch('http://localhost/graphql', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
             },
-          );
+            body: JSON.stringify({
+              query: test.query,
+            }),
+          });
           const result: ExecutionResult = await response.json();
           const received = {
             data: result.data ?? null,
@@ -189,8 +177,9 @@ describe('Federation Compatibility', () => {
           if (supergraphName === 'partial-union-complex' && (i === 0 || i === 1)) {
             expectedData = structuredClone(expectedData);
             const rootKey = i === 0 ? 'rootA' : 'rootB';
-            const actions = ((expectedData as any)?.[rootKey]?.wrapper?.actions ??
-              []) as Array<Record<string, any>>;
+            const actions = ((expectedData as any)?.[rootKey]?.wrapper?.actions ?? []) as Array<
+              Record<string, any>
+            >;
             for (const item of actions) {
               if (item?.__typename === 'OnlyA') {
                 item.a = 'only a';
@@ -209,7 +198,7 @@ describe('Federation Compatibility', () => {
           try {
             expect(received).toEqual(expected);
           } catch (e) {
-            result.errors?.forEach((err) => {
+            result.errors?.forEach(err => {
               console.error(err);
             });
             throw e;

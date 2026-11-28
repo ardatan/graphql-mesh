@@ -6,7 +6,7 @@ const opts = Opts(process.argv);
 
 startStandaloneServer(server, {
   listen: { port: opts.getServicePort('inventory') },
-}).catch((err) => {
+}).catch(err => {
   console.error(err);
   process.exit(1);
 });

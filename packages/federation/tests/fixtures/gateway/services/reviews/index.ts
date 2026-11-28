@@ -6,7 +6,7 @@ const opts = Opts(process.argv);
 
 startStandaloneServer(server, {
   listen: { port: opts.getServicePort('reviews') },
-}).catch((err) => {
+}).catch(err => {
   console.error(err);
   process.exit(1);
 });

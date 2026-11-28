@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { getStitchedSchemaFromSupergraphSdl } from '../src/index';
 import { DocumentNode, print } from 'graphql';
+import { getStitchedSchemaFromSupergraphSdl } from '../src/index';
 
 it('split subgraphs correctly', () => {
   const supergraphSdl = readFileSync(

@@ -357,10 +357,7 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
           // Subscription must NOT take this path — missing keys fall through
           // to local / previous resolvers (Comment.post → Post.title merge
           // still runs above when the key is present).
-          if (
-            !skipTypeMerging &&
-            info?.operation?.operation !== 'subscription'
-          ) {
+          if (!skipTypeMerging && info?.operation?.operation !== 'subscription') {
             return classicDefaultMergedResolver(parent, args, context, info);
           }
           // Missing key: rethrow unpathed subgraph errors (shared-root non-null).

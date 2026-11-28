@@ -3800,8 +3800,7 @@ function requiresTreeNeedsExternalFollowUp(
     return false;
   }
   const parentType =
-    subschema.transformedSchema.getType(parentTypeName) ??
-    subschema.schema.getType(parentTypeName);
+    subschema.transformedSchema.getType(parentTypeName) ?? subschema.schema.getType(parentTypeName);
   if (!parentType || !('getFields' in parentType)) {
     return false;
   }
