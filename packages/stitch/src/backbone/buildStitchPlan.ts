@@ -277,6 +277,338 @@ function fieldAvailableOnSubschema(
   return false;
 }
 
+/** Merge-key field names for a concrete/abstract type from stitching info. */
+function mergeKeyNamesForType(
+  typeName: string,
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+): Set<string> {
+  const keys = new Set<string>();
+  const addFrom = (name: string) => {
+    const info = stitchingInfo.mergedTypes[name];
+    if (!info) return;
+    for (const ss of info.selectionSets.values()) {
+      for (const k of ss.selections) {
+        if (k.kind === Kind.FIELD && k.name.value !== '__typename') {
+          keys.add(k.name.value);
+        }
+      }
+    }
+  };
+  addFrom(typeName);
+  const t = schema.getType(typeName);
+  if (t && isAbstractType(t)) {
+    for (const pt of schema.getPossibleTypes(t)) {
+      addFrom(pt.name);
+    }
+  }
+  return keys;
+}
+
+/** True when `typeName` (or a possible type) participates in type merging. */
+function isEntityBoundaryType(
+  typeName: string,
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+): boolean {
+  if (stitchingInfo.mergedTypes[typeName]) {
+    return true;
+  }
+  const t = schema.getType(typeName);
+  if (t && isAbstractType(t)) {
+    return schema.getPossibleTypes(t).some(pt => !!stitchingInfo.mergedTypes[pt.name]);
+  }
+  return false;
+}
+
+/**
+ * Under an entity-boundary nested selection, keep only `__typename`, merge
+ * keys, and non-computed fields local to `subschema`. External fields and
+ * nested computed fields are planned as separate hops by appendNestedForFields.
+ */
+function shallowEntityBoundarySelections(
+  selectionSet: SelectionSetNode,
+  subschema: Subschema,
+  typeName: string,
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+): SelectionSetNode {
+  const mergeKeys = mergeKeyNamesForType(typeName, schema, stitchingInfo);
+  const type = schema.getType(typeName);
+  const kept: SelectionNode[] = [];
+  let hasTypename = false;
+
+  const keepField = (fieldSel: FieldNode, ownerTypeName: string): void => {
+    const nestedName = fieldSel.name.value;
+    if (nestedName === '__typename') {
+      hasTypename = true;
+      kept.push(fieldSel);
+      return;
+    }
+    if (mergeKeys.has(nestedName)) {
+      kept.push(fieldSel.selectionSet ? { ...fieldSel, selectionSet: undefined } : fieldSel);
+      return;
+    }
+    // Computed on any merged concrete that owns this field under the boundary.
+    const ownerMerged = stitchingInfo.mergedTypes[ownerTypeName];
+    const computedOnOwner =
+      subschema.merge?.[ownerTypeName]?.fields?.[nestedName]?.computed === true;
+    if (computedOnOwner) {
+      return;
+    }
+    // Also skip if computed on a possible type when owner is abstract.
+    const ownerGw = schema.getType(ownerTypeName);
+    if (ownerGw && isAbstractType(ownerGw)) {
+      for (const pt of schema.getPossibleTypes(ownerGw)) {
+        if (subschema.merge?.[pt.name]?.fields?.[nestedName]?.computed) {
+          return;
+        }
+      }
+    }
+    if (
+      !fieldAvailableOnSubschema(subschema, ownerTypeName, nestedName) &&
+      !(
+        ownerGw &&
+        isAbstractType(ownerGw) &&
+        schema
+          .getPossibleTypes(ownerGw)
+          .some(pt => fieldAvailableOnSubschema(subschema, pt.name, nestedName))
+      )
+    ) {
+      return;
+    }
+    if (!fieldSel.selectionSet) {
+      kept.push(fieldSel);
+      return;
+    }
+    // Resolve nested return type for further shallowing.
+    let nestedReturnName: string | undefined;
+    if (isObjectType(ownerGw) || isInterfaceType(ownerGw)) {
+      const f = ownerGw.getFields()[nestedName];
+      if (f) nestedReturnName = getNamedType(f.type).name;
+    } else if (ownerGw && isAbstractType(ownerGw)) {
+      for (const pt of schema.getPossibleTypes(ownerGw)) {
+        const f = pt.getFields()[nestedName];
+        if (f) {
+          nestedReturnName = getNamedType(f.type).name;
+          break;
+        }
+      }
+    }
+    if (nestedReturnName) {
+      kept.push({
+        ...fieldSel,
+        selectionSet: shallowMergedNestedSelections(
+          fieldSel.selectionSet,
+          subschema,
+          nestedReturnName,
+          schema,
+          stitchingInfo,
+        ),
+      });
+    } else {
+      kept.push({ ...fieldSel, selectionSet: undefined });
+    }
+  };
+
+  for (const nested of selectionSet.selections) {
+    if (nested.kind === Kind.FIELD) {
+      keepField(nested, typeName);
+      continue;
+    }
+    if (nested.kind === Kind.INLINE_FRAGMENT) {
+      const cond = nested.typeCondition?.name.value ?? typeName;
+      const inner = shallowEntityBoundarySelections(
+        nested.selectionSet,
+        subschema,
+        cond,
+        schema,
+        stitchingInfo,
+      );
+      if (inner.selections.length) {
+        kept.push({ ...nested, selectionSet: inner });
+      }
+      continue;
+    }
+    // Fragment spreads: keep as-is (rare in planned selections).
+    kept.push(nested);
+  }
+
+  // Inject merge keys so follow-up hops can identify the nested object.
+  if (type && !isUnionType(type)) {
+    const keptNames = new Set(
+      kept
+        .filter((s): s is FieldNode => s.kind === Kind.FIELD)
+        .map(s => s.name.value),
+    );
+    for (const key of mergeKeys) {
+      if (!keptNames.has(key)) {
+        kept.push({
+          kind: Kind.FIELD,
+          name: { kind: Kind.NAME, value: key },
+        });
+      }
+    }
+    if (!hasTypename) {
+      kept.unshift({
+        kind: Kind.FIELD,
+        name: { kind: Kind.NAME, value: '__typename' },
+      });
+    }
+  } else if (type && isUnionType(type)) {
+    // Unions: ensure each merged concrete has a key-bearing inline fragment.
+    const presentConds = new Set<string>();
+    for (const s of kept) {
+      if (s.kind === Kind.INLINE_FRAGMENT && s.typeCondition) {
+        presentConds.add(s.typeCondition.name.value);
+      }
+    }
+    for (const pt of schema.getPossibleTypes(type)) {
+      if (!stitchingInfo.mergedTypes[pt.name]) continue;
+      const ptKeys = mergeKeyNamesForType(pt.name, schema, stitchingInfo);
+      if (!ptKeys.size) continue;
+      if (!presentConds.has(pt.name)) {
+        kept.push({
+          kind: Kind.INLINE_FRAGMENT,
+          typeCondition: { kind: Kind.NAMED_TYPE, name: { kind: Kind.NAME, value: pt.name } },
+          selectionSet: selectionSetOf([
+            { kind: Kind.FIELD, name: { kind: Kind.NAME, value: '__typename' } },
+            ...[...ptKeys].map(
+              (k): FieldNode => ({
+                kind: Kind.FIELD,
+                name: { kind: Kind.NAME, value: k },
+              }),
+            ),
+          ]),
+        });
+      } else {
+        // Ensure keys exist inside existing fragment.
+        const fragIdx = kept.findIndex(
+          s =>
+            s.kind === Kind.INLINE_FRAGMENT &&
+            s.typeCondition?.name.value === pt.name,
+        );
+        if (fragIdx >= 0) {
+          const frag = kept[fragIdx] as Extract<SelectionNode, { kind: Kind.INLINE_FRAGMENT }>;
+          const inner = [...frag.selectionSet.selections];
+          const names = new Set(
+            inner
+              .filter((s): s is FieldNode => s.kind === Kind.FIELD)
+              .map(s => s.name.value),
+          );
+          for (const k of ptKeys) {
+            if (!names.has(k)) {
+              inner.push({ kind: Kind.FIELD, name: { kind: Kind.NAME, value: k } });
+            }
+          }
+          if (![...names].includes('__typename')) {
+            inner.unshift({
+              kind: Kind.FIELD,
+              name: { kind: Kind.NAME, value: '__typename' },
+            });
+          }
+          kept[fragIdx] = { ...frag, selectionSet: selectionSetOf(inner) };
+        }
+      }
+    }
+    if (!hasTypename && !kept.some(s => s.kind === Kind.FIELD && s.name.value === '__typename')) {
+      kept.unshift({
+        kind: Kind.FIELD,
+        name: { kind: Kind.NAME, value: '__typename' },
+      });
+    }
+  }
+
+  return selectionSetOf(kept);
+}
+
+/**
+ * For entity Fetches: under nested merged / abstract entity-boundary return
+ * types, keep only `__typename`, merge keys, and non-computed fields local to
+ * `subschema`. External fields and nested computed fields are planned as
+ * separate hops.
+ */
+function shallowMergedNestedSelections(
+  selectionSet: SelectionSetNode,
+  subschema: Subschema,
+  parentTypeName: string,
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+): SelectionSetNode {
+  const parentType = schema.getType(parentTypeName);
+  if (
+    !parentType ||
+    (!isObjectType(parentType) && !isInterfaceType(parentType) && !isUnionType(parentType))
+  ) {
+    return selectionSet;
+  }
+  // Union parents: only inline fragments / typename; rewrite each fragment.
+  if (isUnionType(parentType)) {
+    return shallowEntityBoundarySelections(
+      selectionSet,
+      subschema,
+      parentTypeName,
+      schema,
+      stitchingInfo,
+    );
+  }
+  const next: SelectionNode[] = [];
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      const cond = sel.typeCondition?.name.value ?? parentTypeName;
+      next.push({
+        ...sel,
+        selectionSet: shallowMergedNestedSelections(
+          sel.selectionSet,
+          subschema,
+          cond,
+          schema,
+          stitchingInfo,
+        ),
+      });
+      continue;
+    }
+    if (sel.kind !== Kind.FIELD || !sel.selectionSet) {
+      next.push(sel);
+      continue;
+    }
+    const field = parentType.getFields()[sel.name.value];
+    if (!field) {
+      next.push(sel);
+      continue;
+    }
+    const namedReturn = getNamedType(field.type);
+    if (!isObjectType(namedReturn) && !isInterfaceType(namedReturn) && !isUnionType(namedReturn)) {
+      next.push(sel);
+      continue;
+    }
+    if (!isEntityBoundaryType(namedReturn.name, schema, stitchingInfo)) {
+      next.push({
+        ...sel,
+        selectionSet: shallowMergedNestedSelections(
+          sel.selectionSet,
+          subschema,
+          namedReturn.name,
+          schema,
+          stitchingInfo,
+        ),
+      });
+      continue;
+    }
+    next.push({
+      ...sel,
+      selectionSet: shallowEntityBoundarySelections(
+        sel.selectionSet,
+        subschema,
+        namedReturn.name,
+        schema,
+        stitchingInfo,
+      ),
+    });
+  }
+  return selectionSetOf(next);
+}
+
 /** Merge two field nodes that share a response key (union nested selections). */
 function mergeFieldNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
   if (!incoming.selectionSet) {
@@ -2179,11 +2511,22 @@ function planMergedTypeFollowUps(
   for (const delegationMap of delegationMaps) {
     const parallel: StitchPlanNode[] = [];
     for (const [targetSubschema, selectionSet] of delegationMap) {
+      // Shallow nested merged/computed selections: a computed `next { value
+      // next { id } }` hop must not ask the owning subgraph to resolve nested
+      // `value` (other subgraph) or nested `next` (needs its own value dep).
+      // Those are planned as separate entity hops by appendNestedForFields.
+      const shallowed = shallowMergedNestedSelections(
+        selectionSet,
+        targetSubschema,
+        typeName,
+        schema,
+        stitchingInfo,
+      );
       parallel.push({
         kind: 'Fetch',
         subschema: targetSubschema,
         entityTypeName: typeName,
-        selectionSet: ensureTypename(selectionSet),
+        selectionSet: ensureTypename(shallowed),
         flattenPaths: [flattenPath],
       });
     }
@@ -3118,6 +3461,8 @@ function planRootField(
   // still unavailable): plan nested entity hops for the unavailable remainder
   // without re-fetching the already-covered field.
   const partialUnavailableFollowUps: StitchPlanNode[] = [];
+  /** Nested merge-key bridges (e.g. `major { id }`) for union/abstract hops. */
+  const nestedMergeKeyBridges: SelectionNode[] = [];
   if (returnType && fieldNode.selectionSet) {
     for (const p of usedPartitions) {
       const availNames = new Set(
@@ -3353,6 +3698,41 @@ function planRootField(
             );
             if (child) {
               partialUnavailableFollowUps.push(child);
+              // Union/abstract merge keys are not fields on the union SDL —
+              // request them under this field from local concretes (StubMajor.id).
+              const keyFields: FieldNode[] = [];
+              const seenKeys = new Set<string>();
+              const tryAddKey = (name: string) => {
+                if (name === '__typename' || seenKeys.has(name)) {
+                  return;
+                }
+                const localOk = schema
+                  .getPossibleTypes(namedReturn)
+                  .some(c => fieldAvailableOnSubschema(p.owner, c.name, name));
+                if (!localOk) {
+                  return;
+                }
+                seenKeys.add(name);
+                keyFields.push({
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: name },
+                });
+              };
+              for (const ss of absMerged.selectionSets.values()) {
+                for (const k of ss.selections) {
+                  if (k.kind === Kind.FIELD) {
+                    tryAddKey(k.name.value);
+                  }
+                }
+              }
+              if (keyFields.length) {
+                nestedMergeKeyBridges.push({
+                  kind: Kind.FIELD,
+                  name: sel.name,
+                  alias: sel.alias,
+                  selectionSet: selectionSetOf(keyFields),
+                });
+              }
               continue;
             }
           }
@@ -3620,7 +4000,11 @@ function planRootField(
     rooted: StitchPlanNode,
     followUp: StitchPlanNode | null,
   ): StitchPlanNode => {
-    const parts: StitchPlanNode[] = [rooted];
+    let withKeys = rooted;
+    if (nestedMergeKeyBridges.length) {
+      withKeys = injectSelectionsIntoRootFetches(rooted, nestedMergeKeyBridges);
+    }
+    const parts: StitchPlanNode[] = [withKeys];
     const prereq = nestedPrereqNode();
     if (prereq) {
       parts.push(prereq);

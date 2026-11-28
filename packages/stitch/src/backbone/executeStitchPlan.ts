@@ -5,6 +5,7 @@ import {
   isInterfaceType,
   isNullableType,
   isObjectType,
+  isUnionType,
   Kind,
   OperationTypeNode,
   visit,
@@ -119,11 +120,14 @@ function selectionSatisfiedByDeep(
   selectionSet: SelectionSetNode,
   schema?: GraphQLSchema,
 ): boolean {
+  let sawApplicableSelection = false;
+  let sawTypeConditionedFragment = false;
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.FIELD) {
       if (sel.name.value === '__typename') {
         continue;
       }
+      sawApplicableSelection = true;
       const key = sel.alias?.value ?? sel.name.value;
       if (value[key] === undefined) {
         return false;
@@ -154,6 +158,7 @@ function selectionSatisfiedByDeep(
       }
     } else if (sel.kind === Kind.INLINE_FRAGMENT) {
       if (sel.typeCondition) {
+        sawTypeConditionedFragment = true;
         const tn = value.__typename;
         if (tn != null && tn !== sel.typeCondition.name.value) {
           // @interfaceObject parents still carry the interface __typename until
@@ -166,12 +171,19 @@ function selectionSatisfiedByDeep(
           continue;
         }
       }
+      sawApplicableSelection = true;
       if (!selectionSatisfiedBy(value, sel.selectionSet, schema)) {
         return false;
       }
     } else {
       return false;
     }
+  }
+  // Stub concretes (StubMajor) under a union selection of only
+  // `... on MajorSuccess` / `... on MajorError` match no fragment — not
+  // satisfied; the merge hop must still run.
+  if (sawTypeConditionedFragment && !sawApplicableSelection) {
+    return false;
   }
   return true;
 }
@@ -304,11 +316,27 @@ function representationHash(
     // Scope by subgraph + type + key (entity-reuse representation hash).
     return `${sub}::${entityTypeName}::${identity}`;
   }
-  // Classic stitching merge (`args` / selectionSet) — hash the merge args
-  // or key fields so same-rep parents share one fetch.
+  // Classic stitching merge (`args` / selectionSet) — hash key fields from
+  // selectionSet so we do not invoke user `args()` (call-count sensitive;
+  // also may be expensive). Fall back to args() only when no selectionSet.
   const mergeConfig = hopSubschema.merge?.[entityTypeName];
   if (!mergeConfig) {
     return null;
+  }
+  if (mergeConfig.selectionSet != null) {
+    const keyFields: Record<string, any> = {};
+    const ss =
+      typeof mergeConfig.selectionSet === 'string'
+        ? mergeConfig.selectionSet
+        : undefined;
+    if (typeof ss === 'string') {
+      for (const part of ss.replace(/[{}]/g, ' ').split(/\s+/)) {
+        if (part && part !== '__typename') {
+          keyFields[part] = parent[part];
+        }
+      }
+    }
+    return `${sub}::${entityTypeName}::keys:${JSON.stringify(keyFields)}`;
   }
   if (typeof mergeConfig.args === 'function') {
     try {
@@ -1390,6 +1418,12 @@ function executeFetchNode(
     if (p.__typename === node.entityTypeName) {
       return true;
     }
+    // Union merges (Major @merge): stubs from another subgraph (StubMajor) sit
+    // at the flatten path with a member __typename that is not the union name.
+    // Accept every parent at the path — path scoping is the Cast.
+    if (isUnionType(entityType)) {
+      return true;
+    }
     // Typeless parents: only valid for @interfaceObject interface hops.
     // Concrete Cast (Cat vs Dog) must not claim every typeless list item.
     if (p.__typename == null) {
@@ -1419,7 +1453,6 @@ function executeFetchNode(
 
   // Always-on entity reuse (queries): copy by rep-hash / parent leaves, skip HTTP.
   if (entityReuseAllowed(ctx)) {
-    const before = parents.length;
     parents = parents.filter(
       p =>
         !tryReuseEntityIntoParent(ctx, node.subschema, node.entityTypeName!, p, node.selectionSet),
@@ -1436,8 +1469,9 @@ function executeFetchNode(
   }
 
   const type = ctx.schema.getType(node.entityTypeName);
-  // Object types and @interfaceObject interfaces both carry merge resolvers.
-  if (!isObjectType(type) && !isInterfaceType(type)) {
+  // Object types, @interfaceObject interfaces, and merged unions (Major) all
+  // carry merge resolvers.
+  if (!isObjectType(type) && !isInterfaceType(type) && !isUnionType(type)) {
     return;
   }
 
