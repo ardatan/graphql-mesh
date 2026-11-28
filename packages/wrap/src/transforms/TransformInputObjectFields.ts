@@ -1,8 +1,11 @@
 import {
+  astFromValue,
   getNamedType,
+  isInputObjectType,
   isInputType,
   Kind,
   typeFromAST,
+  valueFromAST,
   visit,
   visitWithTypeInfo,
   type DocumentNode,
@@ -42,6 +45,8 @@ export default class TransformInputObjectFields<
   private readonly inputObjectNodeTransformer: InputObjectNodeTransformer | undefined;
 
   private transformedSchema: GraphQLSchema | undefined;
+  /** Pre-filter schema — needed so variable injection can valueFromAST fields removed from the public schema. */
+  private originalSchema: GraphQLSchema | undefined;
   private mapping: Record<string, Record<string, string>>;
 
   constructor(
@@ -69,6 +74,7 @@ export default class TransformInputObjectFields<
     originalWrappingSchema: GraphQLSchema,
     _subschemaConfig: SubschemaConfig<any, any, any, TContext>,
   ): GraphQLSchema {
+    this.originalSchema = originalWrappingSchema;
     this.transformedSchema = mapSchema(originalWrappingSchema, {
       [MapperKind.INPUT_OBJECT_FIELD]: (inputFieldConfig, fieldName, typeName) => {
         const transformedInputField = this.inputFieldTransformer(
@@ -124,6 +130,8 @@ export default class TransformInputObjectFields<
           if (!isInputType(varType)) {
             continue;
           }
+          const inputObjectNodeTransformer = this.inputObjectNodeTransformer;
+          const originalSchema = this.originalSchema;
           variableValues[varName] = transformInputValue(
             varType,
             variableValues[varName],
@@ -139,6 +147,21 @@ export default class TransformInputObjectFields<
                     newValue[newFieldName] = originalValue[field.name];
                   } else {
                     newValue[field.name] = originalValue[field.name];
+                  }
+                }
+              }
+              // Proxying often hoists input literals into variables, so the
+              // OBJECT AST visitor never sees them — apply the node transformer
+              // on the JS value via the original (pre-filter) input type.
+              if (inputObjectNodeTransformer != null && originalSchema != null) {
+                const originalType = originalSchema.getType(type.name);
+                if (isInputObjectType(originalType)) {
+                  const asAst = astFromValue(newValue, originalType);
+                  if (asAst?.kind === Kind.OBJECT) {
+                    const next = inputObjectNodeTransformer(type.name, asAst, originalRequest);
+                    if (next != null) {
+                      return valueFromAST(next, originalType);
+                    }
                   }
                 }
               }

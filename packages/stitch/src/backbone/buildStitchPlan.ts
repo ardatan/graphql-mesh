@@ -3642,8 +3642,10 @@ export function buildStitchPlan(
 
   const previousPlanningContext = planningContext;
   // Labels-only bag (not full request context) for override handlers.
-  planningContext =
-    activeLabels != null ? { [OVERRIDE_LABELS_CONTEXT_KEY]: activeLabels } : undefined;
+  // Always set so progressive-override field handlers run; empty Set = all labels off.
+  planningContext = {
+    [OVERRIDE_LABELS_CONTEXT_KEY]: activeLabels != null ? activeLabels : new Set<string>(),
+  };
   try {
     return buildCompletePlan(schema, stitchingInfo, operation, fragments, {}, incompleteReasons);
   } catch (err) {

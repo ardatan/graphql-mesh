@@ -72,13 +72,15 @@ function getCachedPlan(schema: GraphQLSchema, request: ExecutionRequest): Stitch
       incompleteReasons: ['Missing operation'],
     };
   }
+  // Gateway owns which labels are active (sets OVERRIDE_LABELS_CONTEXT_KEY).
+  // Stitch only reads the bag for plan cache + override field handlers.
   const activeLabelsRaw = request.context?.[OVERRIDE_LABELS_CONTEXT_KEY];
-  const activeLabels: Iterable<string> | undefined =
+  const activeLabels: Iterable<string> =
     activeLabelsRaw != null && typeof (activeLabelsRaw as any)[Symbol.iterator] === 'function'
       ? (activeLabelsRaw as Iterable<string>)
-      : undefined;
+      : new Set<string>();
   const operationName = request.operationName ?? '';
-  const sortedLabels = activeLabels != null ? [...activeLabels].map(String).sort().join(',') : '';
+  const sortedLabels = [...activeLabels].map(String).sort().join(',');
   const key = `${operationName}::${sortedLabels}`;
 
   let byDocument = plansBySchema.get(schema);

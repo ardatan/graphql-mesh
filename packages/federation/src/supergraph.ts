@@ -77,8 +77,6 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import {
-  createComplementaryPercentOverrideHandlers,
-  extractPercentageFromLabel,
   filterDirectivesByGraph,
   filterInternalFieldsAndTypes,
   getArgsFromKeysForFederation,
@@ -86,7 +84,6 @@ import {
   getKeyFnForFederation,
   getNamedTypeNode,
   parseJoinDirective,
-  progressiveOverridePossibilityHandler,
   type ProgressiveOverrideHandler,
 } from './utils.js';
 
@@ -169,8 +166,6 @@ export interface GetStitchingOptionsFromSupergraphSdlOpts {
   batchDelegateOptions?: MergedTypeConfig['dataLoaderOptions'];
 
   handleProgressiveOverride?: ProgressiveOverrideHandler;
-
-  getRng?: () => number;
 
   /**
    * Mutate the filtered public schema before backbone root proxies attach.
@@ -439,9 +434,8 @@ export function getStitchingOptionsFromSupergraphSdl(
                     from: overrideFromSubgraph,
                     label: overrideLabel,
                   });
-                  if (!overrideLabel.startsWith('percent(')) {
-                    overrideLabels.add(overrideLabel);
-                  }
+                  // Gateway resolves which labels (incl. percent(x)) are active per request.
+                  overrideLabels.add(overrideLabel);
                   const oppositeKey =
                     subgraphNameToEnumId.get(overrideFromSubgraph) ??
                     constantCase(overrideFromSubgraph);
@@ -991,11 +985,6 @@ export function getStitchingOptionsFromSupergraphSdl(
     }
   }
   const subschemas: SubschemaConfig[] = [];
-  // Shared across destination/source subgraphs so percent decisions stay complementary.
-  const complementaryPercentHandlersByKey = new Map<
-    string,
-    ReturnType<typeof createComplementaryPercentOverrideHandlers>
-  >();
   for (const [subgraphName, endpoint] of subgraphEndpointMap) {
     const mergeConfig: SubschemaConfig['merge'] = {};
     const typeNameKeyMap = typeNameKeysBySubgraphMap.get(subgraphName);
@@ -1775,17 +1764,6 @@ export function getStitchingOptionsFromSupergraphSdl(
         },
       });
     }
-    // Complementary percent decisions are shared across destination (override TO)
-    // and source (override FROM) for the same field/label so exactly one accepts.
-    function getComplementaryHandlers(key: string, possibility: number) {
-      let handlers = complementaryPercentHandlersByKey.get(key);
-      if (!handlers) {
-        handlers = createComplementaryPercentOverrideHandlers(possibility, opts.getRng);
-        complementaryPercentHandlersByKey.set(key, handlers);
-      }
-      return handlers;
-    }
-
     const progressiveOverrideInfosForSubgraph = progressiveOverrideInfos.get(subgraphName);
     if (progressiveOverrideInfosForSubgraph != null) {
       for (const [typeName, fieldInfos] of progressiveOverrideInfosForSubgraph) {
@@ -1804,19 +1782,20 @@ export function getStitchingOptionsFromSupergraphSdl(
           }
 
           const label = fieldInfo.label;
-          const percent = extractPercentageFromLabel(label);
-          if (percent != null) {
-            const possibility = percent / 100;
-            const handlers = getComplementaryHandlers(
-              `${typeName}.${fieldInfo.field}:${label}`,
-              possibility,
-            );
-            fieldConfig.override = handlers.destination;
-          } else if (opts.handleProgressiveOverride) {
-            const progressiveOverrideHandler = opts.handleProgressiveOverride;
-            fieldConfig.override = (context, info) =>
-              progressiveOverrideHandler(label, context, info);
-          }
+          // Destination wins when gateway put this label in the active set.
+          const labelsKey = Symbol.for('hive.gateway.overrideLabels');
+          fieldConfig.override = (context: any) => {
+            const active = context?.[labelsKey];
+            if (active == null || typeof active[Symbol.iterator] !== 'function') {
+              return false;
+            }
+            for (const enabled of active) {
+              if (enabled === label) {
+                return true;
+              }
+            }
+            return false;
+          };
         }
       }
     }
@@ -1839,19 +1818,20 @@ export function getStitchingOptionsFromSupergraphSdl(
           }
 
           const label = fieldInfo.label;
-          const percent = extractPercentageFromLabel(label);
-          if (percent != null) {
-            const possibility = percent / 100;
-            const handlers = getComplementaryHandlers(
-              `${typeName}.${fieldInfo.field}:${label}`,
-              possibility,
-            );
-            fieldConfig.override = handlers.source;
-          } else if (opts.handleProgressiveOverride) {
-            const progressiveOverrideHandler = opts.handleProgressiveOverride;
-            fieldConfig.override = (context, info) =>
-              !progressiveOverrideHandler(label, context, info);
-          }
+          // Source keeps the field when the destination label is inactive.
+          const labelsKey = Symbol.for('hive.gateway.overrideLabels');
+          fieldConfig.override = (context: any) => {
+            const active = context?.[labelsKey];
+            if (active == null || typeof active[Symbol.iterator] !== 'function') {
+              return true;
+            }
+            for (const enabled of active) {
+              if (enabled === label) {
+                return false;
+              }
+            }
+            return true;
+          };
         }
       }
     }

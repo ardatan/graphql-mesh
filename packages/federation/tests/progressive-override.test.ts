@@ -1,26 +1,31 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse, print } from 'graphql';
+import { buildSubgraphSchema } from '@apollo/subgraph';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { addMocksToSchema } from '@graphql-tools/mock';
+import { getStitchedSchemaFromLocalSchemas } from './getStitchedSchemaFromLocalSchemas';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
 import { extractPercentageFromLabel } from '../src/utils';
 
-/** Matches gateway #2734: suite skipped without gateway-testing rewrite. */
-function createGatewayTester(_opts: any): any {
-  throw new Error('progressive-override suite is skipped');
+/** Gateway sets which override labels are active for this request. */
+const OVERRIDE_LABELS_CONTEXT_KEY = Symbol.for('hive.gateway.overrideLabels');
+
+function contextWithLabels(...labels: string[]) {
+  return {
+    [OVERRIDE_LABELS_CONTEXT_KEY]: new Set(labels),
+  };
 }
 
-describe.skip('Progressive Override', () => {
+describe('Progressive Override', () => {
   describe('Label processing', () => {
     it('from the root level', async () => {
-      await using gw = createGatewayTester({
-        subgraphs: [
-          {
-            name: 'a',
-            schema: {
-              typeDefs: /* GraphQL */ `
+      const schema = await getStitchedSchemaFromLocalSchemas({
+        localSchemas: {
+          a: buildSubgraphSchema([
+            {
+              typeDefs: parse(/* GraphQL */ `
                 type Query {
                   foo: Foo
                 }
@@ -37,7 +42,7 @@ describe.skip('Progressive Override', () => {
                   ) {
                   query: Query
                 }
-              `,
+              `),
               resolvers: {
                 Query: {
                   foo() {
@@ -49,16 +54,15 @@ describe.skip('Progressive Override', () => {
                 },
               },
             },
-          },
-          {
-            name: 'b',
-            schema: {
-              typeDefs: /* GraphQL */ `
+          ]),
+          b: buildSubgraphSchema([
+            {
+              typeDefs: parse(/* GraphQL */ `
                 type Foo @key(fields: "id") {
                   id: ID!
                   value: String
                 }
-              `,
+              `),
               resolvers: {
                 Foo: {
                   value(parent: any) {
@@ -67,28 +71,27 @@ describe.skip('Progressive Override', () => {
                 },
               },
             },
-          },
-        ],
-        progressiveOverride(label, context) {
-          return context.headers['x-label'] === label;
+          ]),
         },
       });
 
-      await expect(
-        gw.execute({
-          query: /* GraphQL */ `
-            {
-              foo {
-                id
-                value
-              }
-            }
-          `,
-          headers: {
-            'x-label': 'take_a',
-          },
+      const document = parse(/* GraphQL */ `
+        {
+          foo {
+            id
+            value
+          }
+        }
+      `);
+
+      // Gateway resolved header x-label=take_a → activeLabels { take_a }
+      expect(
+        await normalizedExecutor({
+          schema,
+          document,
+          contextValue: contextWithLabels('take_a'),
         }),
-      ).resolves.toEqual({
+      ).toEqual({
         data: {
           foo: {
             id: '1',
@@ -97,19 +100,14 @@ describe.skip('Progressive Override', () => {
         },
       });
 
-      await expect(
-        gw.execute({
-          query: /* GraphQL */ `
-            {
-              foo {
-                id
-                value
-              }
-            }
-          `,
-          // no headers, use defaults
+      // No active labels → source (B) keeps value
+      expect(
+        await normalizedExecutor({
+          schema,
+          document,
+          contextValue: contextWithLabels(),
         }),
-      ).resolves.toEqual({
+      ).toEqual({
         data: {
           foo: {
             id: '1',
@@ -118,14 +116,14 @@ describe.skip('Progressive Override', () => {
         },
       });
     });
+
     describe('from a nested level', () => {
-      function useGw() {
-        return createGatewayTester({
-          subgraphs: [
-            {
-              name: 'a',
-              schema: {
-                typeDefs: /* GraphQL */ `
+      async function buildGw() {
+        return getStitchedSchemaFromLocalSchemas({
+          localSchemas: {
+            a: buildSubgraphSchema([
+              {
+                typeDefs: parse(/* GraphQL */ `
                   type Query {
                     foo: Foo
                   }
@@ -137,8 +135,7 @@ describe.skip('Progressive Override', () => {
                   type Bar @key(fields: "id") {
                     id: ID!
                   }
-                `,
-
+                `),
                 resolvers: {
                   Query: {
                     foo() {
@@ -150,11 +147,10 @@ describe.skip('Progressive Override', () => {
                   },
                 },
               },
-            },
-            {
-              name: 'b',
-              schema: {
-                typeDefs: /* GraphQL */ `
+            ]),
+            b: buildSubgraphSchema([
+              {
+                typeDefs: parse(/* GraphQL */ `
                   type Foo @key(fields: "id") {
                     id: ID!
                     bar: Bar
@@ -164,7 +160,7 @@ describe.skip('Progressive Override', () => {
                     bValue: String
                     value: String
                   }
-                `,
+                `),
                 resolvers: {
                   Foo: {
                     bar(parent: any) {
@@ -188,11 +184,10 @@ describe.skip('Progressive Override', () => {
                   },
                 },
               },
-            },
-            {
-              name: 'c',
-              schema: {
-                typeDefs: /* GraphQL */ `
+            ]),
+            c: buildSubgraphSchema([
+              {
+                typeDefs: parse(/* GraphQL */ `
                   type Query {
                     _: Boolean
                   }
@@ -208,7 +203,7 @@ describe.skip('Progressive Override', () => {
                     ) {
                     query: Query
                   }
-                `,
+                `),
                 resolvers: {
                   Bar: {
                     __resolveReference(parent: any) {
@@ -225,37 +220,35 @@ describe.skip('Progressive Override', () => {
                   },
                 },
               },
-            },
-          ],
-          progressiveOverride(label, context) {
-            return context.headers['x-label'] === label;
+            ]),
           },
         });
       }
 
-      it('overrides if the flag is true', async () => {
-        await using gw = useGw();
+      const nestedDocument = parse(/* GraphQL */ `
+        query {
+          foo {
+            id
+            bar {
+              id
+              bValue
+              cValue
+              value
+            }
+          }
+        }
+      `);
 
-        await expect(
-          gw.execute({
-            query: /* GraphQL */ `
-              query {
-                foo {
-                  id
-                  bar {
-                    id
-                    bValue
-                    cValue
-                    value
-                  }
-                }
-              }
-            `,
-            headers: {
-              'x-label': 'take_c',
-            },
+      it('overrides if the flag is true', async () => {
+        const schema = await buildGw();
+
+        expect(
+          await normalizedExecutor({
+            schema,
+            document: nestedDocument,
+            contextValue: contextWithLabels('take_c'),
           }),
-        ).resolves.toEqual({
+        ).toEqual({
           data: {
             foo: {
               id: '1',
@@ -269,26 +262,17 @@ describe.skip('Progressive Override', () => {
           },
         });
       });
+
       it('does not override if the flag is false', async () => {
-        await using gw = useGw();
-        await expect(
-          gw.execute({
-            query: /* GraphQL */ `
-              query {
-                foo {
-                  id
-                  bar {
-                    id
-                    bValue
-                    cValue
-                    value
-                  }
-                }
-              }
-            `,
-            // no headers, use defaults
+        const schema = await buildGw();
+
+        expect(
+          await normalizedExecutor({
+            schema,
+            document: nestedDocument,
+            contextValue: contextWithLabels(),
           }),
-        ).resolves.toEqual({
+        ).toEqual({
           data: {
             foo: {
               id: '1',
@@ -304,6 +288,7 @@ describe.skip('Progressive Override', () => {
       });
     });
   });
+
   describe('percent(x) parsing', () => {
     it('support integers', () => {
       expect(extractPercentageFromLabel('percent(10)')).toBe(10);
@@ -329,13 +314,13 @@ describe.skip('Progressive Override', () => {
       );
     });
   });
+
   describe('simple-progressive-overrides', () => {
     it('progressive_override_percentage_test', async () => {
       const plan: {
         subgraph: string;
         query: string;
       }[] = [];
-      let rng: number = 0;
       const schema = getStitchedSchemaFromSupergraphSdl({
         supergraphSdl: readFileSync(
           join(__dirname, './fixtures/simple-progressive-overrides.supergraph.graphql'),
@@ -360,7 +345,6 @@ describe.skip('Progressive Override', () => {
           };
         },
         batch: true,
-        getRng: () => rng,
       });
       const document = parse(/* GraphQL */ `
         query {
@@ -372,39 +356,33 @@ describe.skip('Progressive Override', () => {
           }
         }
       `);
-      // Set rng to 0.5
-      // @override(label: "percentage(75)")
-      rng = 0.5;
 
+      // Gateway: rng 0.5 < 0.75 → percent(75) active
       await normalizedExecutor({
         schema,
         document,
-        contextValue: {},
+        contextValue: contextWithLabels('percent(75)'),
       });
 
-      // Bun needs the stringify
       expect(JSON.stringify(plan)).toMatchSnapshot();
 
-      plan.splice(0, plan.length); // clear the plan
+      plan.splice(0, plan.length);
 
-      // Set rng to 0.9
-      rng = 0.9;
-
+      // Gateway: rng 0.9 >= 0.75 → percent(75) inactive
       await normalizedExecutor({
         schema,
         document,
-        contextValue: {},
+        contextValue: contextWithLabels(),
       });
 
-      // Bun needs the stringify
       expect(JSON.stringify(plan)).toMatchSnapshot();
     });
+
     it('progressive_override_label_test', async () => {
       const plan: {
         subgraph: string;
         query: string;
       }[] = [];
-      let label = '';
       const schema = getStitchedSchemaFromSupergraphSdl({
         supergraphSdl: readFileSync(
           join(__dirname, './fixtures/simple-progressive-overrides.supergraph.graphql'),
@@ -428,9 +406,6 @@ describe.skip('Progressive Override', () => {
             return executor(executionRequest);
           };
         },
-        handleProgressiveOverride(labelArg: string) {
-          return labelArg === label;
-        },
         batch: true,
       });
       const document = parse(/* GraphQL */ `
@@ -441,31 +416,24 @@ describe.skip('Progressive Override', () => {
         }
       `);
 
-      // @override(label: "feed_in_b")
-      // Set label to 'feed_in_b'
-      label = 'feed_in_b';
-
+      // Gateway resolved feed_in_b → active
       await normalizedExecutor({
         schema,
         document,
-        contextValue: {},
+        contextValue: contextWithLabels('feed_in_b'),
       });
 
-      // Bun needs the stringify
       expect(JSON.stringify(plan)).toMatchSnapshot();
 
-      plan.splice(0, plan.length); // clear the plan
+      plan.splice(0, plan.length);
 
-      // Set label to 'different_flag'
-      label = 'different_flag';
-
+      // Different flag → feed_in_b inactive
       await normalizedExecutor({
         schema,
         document,
-        contextValue: {},
+        contextValue: contextWithLabels(),
       });
 
-      // Bun needs the stringify
       expect(JSON.stringify(plan)).toMatchSnapshot();
     });
   });
