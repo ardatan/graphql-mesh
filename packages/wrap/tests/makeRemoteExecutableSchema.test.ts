@@ -1,6 +1,6 @@
 import { buildSchema, graphql, GraphQLSchema, parse, print } from 'graphql';
 import { subscribe } from '@graphql-tools/executor';
-import { ExecutionResult } from '@graphql-tools/utils';
+import { type ExecutionResult } from '@graphql-tools/utils';
 import {
   makeSchemaRemote,
   propertySchema,

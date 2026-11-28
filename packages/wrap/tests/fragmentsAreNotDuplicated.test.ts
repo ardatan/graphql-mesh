@@ -1,7 +1,7 @@
 import { graphql } from 'graphql';
 import { addMocksToSchema } from '@graphql-tools/mock';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { ExecutionResult } from '@graphql-tools/utils';
+import { type ExecutionResult } from '@graphql-tools/utils';
 import { wrapSchema } from '../src/index.js';
 
 describe('Merging schemas', () => {

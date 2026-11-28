@@ -1,4 +1,4 @@
-import { ASTNode, DefinitionNode, DocumentNode, parse, print } from 'graphql';
+import { parse, print, type ASTNode, type DefinitionNode, type DocumentNode } from 'graphql';
 import { diff } from 'jest-diff';
 import { compareNodes } from '@graphql-tools/utils';
 

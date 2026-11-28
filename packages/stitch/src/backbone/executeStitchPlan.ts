@@ -512,6 +512,83 @@ function locateRootFieldErrors(
   });
 }
 
+/** Build a graphql-js response path linked list from path segments. */
+function responsePathFromSegments(
+  segments: ReadonlyArray<string | number>,
+  leafTypename?: string,
+): { prev: any; key: string | number; typename?: string } | undefined {
+  let path: { prev: any; key: string | number; typename?: string } | undefined;
+  for (let i = 0; i < segments.length; i++) {
+    path = {
+      prev: path,
+      key: segments[i]!,
+      typename: i === segments.length - 1 ? leafTypename : undefined,
+    };
+  }
+  return path;
+}
+
+/**
+ * `delegateToSchema` / checkResultAndHandleErrors embeds GraphQLError leaves in
+ * the returned object tree. Classic graphql-js completion reports those; the
+ * backbone projects them to `null` without touching `ctx.errors`. Lift them out
+ * so nested Island errors (Booking.error under Property.bookings) surface.
+ */
+function harvestEmbeddedErrors(
+  value: any,
+  path: ReadonlyArray<string | number>,
+  errors: Error[],
+): any {
+  if (value == null) {
+    return value;
+  }
+  if (value instanceof Error) {
+    if (value instanceof GraphQLError && value.path?.length) {
+      errors.push(value);
+    } else if (value instanceof GraphQLError) {
+      errors.push(
+        new GraphQLError(value.message, {
+          originalError: value.originalError ?? value,
+          nodes: value.nodes,
+          source: value.source,
+          positions: value.positions,
+          path: path as ReadonlyArray<string | number>,
+          extensions: value.extensions,
+        }),
+      );
+    } else {
+      errors.push(
+        new GraphQLError(value.message, {
+          originalError: value,
+          path: path as ReadonlyArray<string | number>,
+        }),
+      );
+    }
+    return null;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      value[i] = harvestEmbeddedErrors(value[i], [...path, i] as Array<string | number>, errors);
+    }
+    return value;
+  }
+  if (typeof value === 'object') {
+    // Only walk plain / ExternalObject records — skip Date, Buffer, etc.
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      return value;
+    }
+    for (const key of Object.keys(value)) {
+      value[key] = harvestEmbeddedErrors(
+        value[key],
+        [...path, key] as Array<string | number>,
+        errors,
+      );
+    }
+  }
+  return value;
+}
+
 function isGraphQLErrorLike(err: unknown): err is GraphQLError {
   return (
     err instanceof GraphQLError ||
@@ -1422,6 +1499,10 @@ function executeIslandNode(
       return;
     }
     const jobs = parents.map(parent => {
+      // Prefer the first flatten path as the gateway path prefix so
+      // checkResultAndHandleErrors relocates nested subgraph errors onto
+      // `propertyById.bookings.*` rather than a bare `bookings.*`.
+      const pathSegments: Array<string | number> = [...(flattenPaths[0] ?? []), responseKey];
       const info = {
         ...(ctx.infoStub as any),
         schema: ctx.schema,
@@ -1432,16 +1513,12 @@ function executeIslandNode(
         fragments: ctx.fragments,
         operation: ctx.operation,
         variableValues: ctx.variableValues,
-        path: {
-          typename: node.parentTypeName,
-          key: responseKey,
-          prev: undefined,
-        },
+        path: responsePathFromSegments(pathSegments, node.parentTypeName),
       };
       return handleMaybePromise(
         () => resolve!(parent, args, ctx.contextValue, info),
         result => {
-          parent[responseKey] = result;
+          parent[responseKey] = harvestEmbeddedErrors(result, pathSegments, ctx.errors);
         },
         err => {
           ctx.errors.push(errorFromIslandThrow(err, responseKey, node.fieldNode));
@@ -1455,6 +1532,7 @@ function executeIslandNode(
   }
 
   // Root Island: write into ctx.data[responseKey].
+  const rootPathSegments: Array<string | number> = [responseKey];
   const info = {
     ...(ctx.infoStub as any),
     schema: ctx.schema,
@@ -1465,13 +1543,13 @@ function executeIslandNode(
     fragments: ctx.fragments,
     operation: ctx.operation,
     variableValues: ctx.variableValues,
-    path: { typename: rootType.name, key: responseKey, prev: undefined },
+    path: responsePathFromSegments(rootPathSegments, rootType.name),
   };
 
   return handleMaybePromise(
     () => resolve!(ctx.rootValue, args, ctx.contextValue, info),
     result => {
-      ctx.data[responseKey] = result;
+      ctx.data[responseKey] = harvestEmbeddedErrors(result, rootPathSegments, ctx.errors);
       // Resolver returned null for a NonNull mutation root (no throw): same
       // abort as Fetch writeRootResult / Island rejection path.
       maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, fieldName);

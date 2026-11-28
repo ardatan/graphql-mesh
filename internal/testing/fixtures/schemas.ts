@@ -1,16 +1,16 @@
 import {
   GraphQLError,
   GraphQLInterfaceType,
-  GraphQLResolveInfo,
   GraphQLScalarType,
   GraphQLSchema,
   Kind,
-  ValueNode,
+  type GraphQLResolveInfo,
+  type ValueNode,
 } from 'graphql';
 import { MemPubSub } from '@graphql-hive/pubsub';
-import { createDefaultExecutor, SubschemaConfig } from '@graphql-tools/delegate';
+import { createDefaultExecutor, type SubschemaConfig } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { IResolvers, SyncExecutor } from '@graphql-tools/utils';
+import { type IResolvers, type SyncExecutor } from '@graphql-tools/utils';
 import { schemaFromExecutor } from '@graphql-tools/wrap';
 
 export type Location = {

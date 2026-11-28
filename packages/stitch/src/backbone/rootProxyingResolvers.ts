@@ -112,6 +112,57 @@ function fieldErrorsForKey(
   return deduped;
 }
 
+/** Attach one error onto an object's UNPATHED_ERRORS_SYMBOL list. */
+function pushUnpathedError(target: object, error: GraphQLError): void {
+  const existing = (target as any)[UNPATHED_ERRORS_SYMBOL] as GraphQLError[] | undefined;
+  if (existing?.length) {
+    existing.push(error);
+  } else {
+    annotateExternalObject(target, [error], undefined, Object.create(null));
+  }
+}
+
+/**
+ * Stamp plan errors onto the object that owns each null leaf.
+ * Deep paths (`propertyById.bookings.0.error`) must land on the booking
+ * object — stamping everything on the root makes `reportUnpathedErrorsViaNull`
+ * only fire for root-level null leaves (Property.error), never Booking.error.
+ */
+function stampFieldErrorsOnTree(
+  value: Record<string, any>,
+  responseKey: string | number,
+  errors: readonly GraphQLError[],
+): void {
+  for (const error of errors) {
+    if (error.extensions?.[CRITICAL_ERROR]) {
+      continue;
+    }
+    const path = error.path;
+    if (!path?.length || path[0] !== responseKey) {
+      pushUnpathedError(value, error);
+      continue;
+    }
+    // path: [responseKey] → whole-field; [responseKey, leaf] → root object;
+    // [responseKey, …, parent, leaf] → navigate to parent object.
+    if (path.length <= 2) {
+      pushUnpathedError(value, error);
+      continue;
+    }
+    let target: any = value;
+    for (let i = 1; i < path.length - 1; i++) {
+      target = target?.[path[i] as string | number];
+      if (target == null) {
+        break;
+      }
+    }
+    if (target != null && typeof target === 'object') {
+      pushUnpathedError(target, error);
+    } else {
+      pushUnpathedError(value, error);
+    }
+  }
+}
+
 /**
  * Surface backbone plan errors through stock graphql-js field resolution:
  * - null field value -> throw (graphql-js nulls + records the error)
@@ -131,15 +182,7 @@ function applyBackboneResult(
     throw new AggregateError(fieldErrors, fieldErrors.map(e => e.message).join(',\n'));
   }
   if (fieldErrors.length && value != null && typeof value === 'object' && !Array.isArray(value)) {
-    const clientErrors = fieldErrors.filter(error => !error.extensions?.[CRITICAL_ERROR]);
-    if (clientErrors.length) {
-      const existing = (value as any)[UNPATHED_ERRORS_SYMBOL] as GraphQLError[] | undefined;
-      if (existing?.length) {
-        existing.push(...clientErrors);
-      } else {
-        annotateExternalObject(value, clientErrors, undefined, Object.create(null));
-      }
-    }
+    stampFieldErrorsOnTree(value, responseKey, fieldErrors);
   }
   return value;
 }

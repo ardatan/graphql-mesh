@@ -1,4 +1,4 @@
-import { GraphQLSchema, Kind, OperationTypeNode, parse, SelectionSetNode } from 'graphql';
+import { GraphQLSchema, Kind, OperationTypeNode, parse, type SelectionSetNode } from 'graphql';
 import { delegateToSchema } from '@graphql-tools/delegate';
 import { execute } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';

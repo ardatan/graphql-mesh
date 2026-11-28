@@ -289,6 +289,30 @@ function mergeFieldNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
 }
 
 /**
+ * Collapse same alias/name/args FieldNodes from overlapping fragments into one
+ * (e.g. `bookings { id }` + `bookings { customer }` → single merged selection).
+ * Island execute overwrites by response key, so unmerged duplicates lose leaves.
+ */
+function mergeFieldNodesByResponseKey(fieldNodes: readonly FieldNode[]): FieldNode[] {
+  if (fieldNodes.length < 2) {
+    return fieldNodes.length ? [...fieldNodes] : [];
+  }
+  const byKey = new Map<string, FieldNode>();
+  const order: string[] = [];
+  for (const fn of fieldNodes) {
+    const key = fieldNodeKey(fn);
+    const prev = byKey.get(key);
+    if (prev) {
+      byKey.set(key, mergeFieldNodes(prev, fn));
+    } else {
+      byKey.set(key, fn);
+      order.push(key);
+    }
+  }
+  return order.map(k => byKey.get(k)!);
+}
+
+/**
  * Concrete types that may appear under `parentTypeName` on this subgraph.
  * Mirrors Hive QP FetchGraph: interface parents only list subgraph implementers;
  * union parents list subgraph members (even if they don't implement a sibling
@@ -1826,7 +1850,9 @@ function planLocalFieldIslands(
 ): StitchPlanNode[] {
   const islands: StitchPlanNode[] = [];
   const parentType = schema.getType(parentTypeName);
-  for (const fieldNode of fieldNodes) {
+  // Overlapping fragments yield multiple FieldNodes for the same response key;
+  // merge before emitting Islands so delegateToSchema sees the full selection.
+  for (const fieldNode of mergeFieldNodesByResponseKey(fieldNodes)) {
     if (fieldNode.name.value === '__typename') {
       continue;
     }
@@ -1924,6 +1950,11 @@ function planMergedTypeFollowUps(
   if (!mergedTypeInfo?.delegationPlanBuilder) {
     return null;
   }
+
+  // Collapse overlapping-fragment FieldNodes (bookings { id } + bookings
+  // { customer }) before Islands / entity hops so selections are not lost when
+  // optimizeStitchPlanNode would otherwise keep only the first Island.
+  fieldNodes = mergeFieldNodesByResponseKey(fieldNodes);
 
   // delegationPlanBuilder / getFieldsNotInSubschema use collectSubFields, which
   // reads nested selections off parent field nodes. Wrap the merged-type fields
@@ -5531,7 +5562,7 @@ function optimizeStitchPlanNode(
     }
     coalesced.push(...rest);
   } else {
-    const seenIslands = new Set<string>();
+    const seenIslands = new Map<string, number>();
     for (const child of flat) {
       if (child.kind === 'Island') {
         const ik = `${child.parentTypeName}.${child.fieldNode.name.value}::${islandFlattenPaths(
@@ -5539,10 +5570,28 @@ function optimizeStitchPlanNode(
         )
           .map(p => p.join('\0'))
           .join('/')}::${child.fieldNode.alias?.value ?? ''}`;
-        if (seenIslands.has(ik)) {
+        const existingIdx = seenIslands.get(ik);
+        if (existingIdx != null) {
+          // Same local field from overlapping fragments: merge selections
+          // instead of dropping the later Island (would lose customer, etc.).
+          const existing = coalesced[existingIdx] as Extract<StitchPlanNode, { kind: 'Island' }>;
+          const mergedContinue =
+            existing.continue && child.continue
+              ? ({
+                  kind: 'Parallel' as const,
+                  nodes: [existing.continue, child.continue],
+                } satisfies StitchPlanNode)
+              : (existing.continue ?? child.continue);
+          coalesced[existingIdx] = {
+            ...existing,
+            fieldNode: mergeFieldNodes(existing.fieldNode, child.fieldNode),
+            continue: mergedContinue
+              ? optimizeStitchPlanNode(mergedContinue, stitchingInfo)
+              : undefined,
+          };
           continue;
         }
-        seenIslands.add(ik);
+        seenIslands.set(ik, coalesced.length);
       }
       const prev = coalesced[coalesced.length - 1];
       if (child.kind === 'Fetch' && prev?.kind === 'Fetch') {

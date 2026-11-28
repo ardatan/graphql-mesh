@@ -1,21 +1,21 @@
 import { inspect } from 'util';
 import {
-  ASTNode,
-  EnumTypeDefinitionNode,
-  ExecutionResult,
   GraphQLEnumType,
   GraphQLInputObjectType,
   GraphQLInterfaceType,
   GraphQLObjectType,
   GraphQLScalarType,
   GraphQLUnionType,
-  InputObjectTypeDefinitionNode,
-  InterfaceTypeDefinitionNode,
-  ListValueNode,
-  NamedTypeNode,
-  ObjectTypeDefinitionNode,
-  ScalarTypeDefinitionNode,
-  UnionTypeDefinitionNode,
+  type ASTNode,
+  type EnumTypeDefinitionNode,
+  type ExecutionResult,
+  type InputObjectTypeDefinitionNode,
+  type InterfaceTypeDefinitionNode,
+  type ListValueNode,
+  type NamedTypeNode,
+  type ObjectTypeDefinitionNode,
+  type ScalarTypeDefinitionNode,
+  type UnionTypeDefinitionNode,
 } from 'graphql';
 import { isAsyncIterable } from '@graphql-tools/utils';
 

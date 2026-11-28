@@ -1,4 +1,4 @@
-import { graphql, GraphQLNamedType, GraphQLSchema } from 'graphql';
+import { graphql, GraphQLSchema, type GraphQLNamedType } from 'graphql';
 import { assertSome } from '@graphql-tools/utils';
 import { FilterTypes, wrapSchema } from '@graphql-tools/wrap';
 import { bookingSchema } from '@internal/testing/fixtures/schemas';

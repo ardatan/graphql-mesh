@@ -1,10 +1,10 @@
 import {
   graphql,
-  GraphQLFieldConfigMap,
-  GraphQLFieldResolver,
   GraphQLNonNull,
   GraphQLObjectType,
   GraphQLSchema,
+  type GraphQLFieldConfigMap,
+  type GraphQLFieldResolver,
 } from 'graphql';
 import { addMocksToSchema } from '@graphql-tools/mock';
 import { makeExecutableSchema } from '@graphql-tools/schema';

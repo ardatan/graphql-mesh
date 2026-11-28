@@ -5,11 +5,11 @@ import {
   GraphQLSchema,
   Kind,
   OperationTypeNode,
-  SelectionSetNode,
+  type SelectionSetNode,
 } from 'graphql';
 import { defaultMergedResolver, delegateToSchema } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { Executor } from '@graphql-tools/utils';
+import { type Executor } from '@graphql-tools/utils';
 import { ExtractField, TransformQuery, WrapQuery, wrapSchema } from '@graphql-tools/wrap';
 
 function createError<T>(message: string, extra?: T) {
