@@ -118,14 +118,18 @@ function readParentField(
 }
 
 function hydrateIfMerged(value: any, context: Record<string, any>, info: GraphQLResolveInfo): any {
-  // Backbone plan already hydrated the tree — do not re-enter classic
+  // Backbone plan already hydrated ExternalObjects — do not re-enter classic
   // resolveLocalFieldResult / mergeFields (would drop alias keys / re-fetch).
-  if (
-    context != null &&
-    typeof context === 'object' &&
-    ((context as any)[BACKBONE_HYDRATED] || (context as any)[BACKBONE_EXECUTING])
-  ) {
-    return value;
+  // Plain stubs from property-only locals (e.g. PersonCreated.person → `{ id }`)
+  // still need hydration when the plan could not emit a merge continue (single
+  // owning subschema → empty targetSubschemas for that source).
+  if (context != null && typeof context === 'object') {
+    if ((context as any)[BACKBONE_HYDRATED]) {
+      return value;
+    }
+    if ((context as any)[BACKBONE_EXECUTING] && isExternalObject(value)) {
+      return value;
+    }
   }
   const stitchingInfo = info.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
   if (stitchingInfo == null || value == null) {

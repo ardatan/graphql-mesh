@@ -226,7 +226,10 @@ function resolveOne<TContext extends Record<string, any>>(
   if (providedFields?.size) {
     // Local field resolvers are excluded from the required selection, but
     // their declared selectionSet dependencies (fieldNodesByField) must still
-    // be hydrated when absent from the parent.
+    // be hydrated when absent from the parent. Skip `__typename` — merge always
+    // stamps it on the payload, and injecting it as a "missing" dep spuriously
+    // delegates when the payload + local resolvers already cover the request.
+    // Also skip deps already present on the value (e.g. merge-key `id`).
     const dependencySelections: SelectionNode[] = [];
     const fieldDeps = stitchingInfo.fieldNodesByField?.[typeName];
     selections = selections.filter(selection => {
@@ -236,6 +239,13 @@ function resolveOne<TContext extends Record<string, any>>(
       const deps = fieldDeps?.[selection.name.value];
       if (deps?.length) {
         for (const dep of deps) {
+          if (dep.name.value === '__typename') {
+            continue;
+          }
+          const depKey = dep.alias?.value ?? dep.name.value;
+          if (Object.prototype.hasOwnProperty.call(objectValue, depKey)) {
+            continue;
+          }
           dependencySelections.push(dep);
         }
       }

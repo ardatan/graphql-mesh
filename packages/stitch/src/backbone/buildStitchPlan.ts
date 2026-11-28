@@ -491,22 +491,36 @@ function expandAbstractSelectionsForSubschema(
         available.push(sel);
         continue;
       }
-      // Hive QP: abstract fields are planned per concrete. A field on the
-      // interface SDL may be @override'd away from a local concrete (Post.
-      // createdAt on A vs ImagePost) - only emit where the concrete has it.
+      // Hive QP: abstract fields are planned per concrete when ownership
+      // differs across implementers (@override). When the field exists on the
+      // abstract itself and every local concrete can fetch it, keep the plain
+      // field — avoids unneeded `... on Movie_Type { title }` wraps.
       const concretes = concretesOnSubschema(subschema, parentTypeName, gatewaySchema);
       if (concretes.length) {
+        const onAbstract = fieldFetchableOnSubschema(
+          stitchingInfo,
+          subschema,
+          parentTypeName,
+          sel.name.value,
+          providedFieldNames,
+        );
+        const concreteFetchable = concretes.map(concrete =>
+          fieldFetchableOnSubschema(
+            stitchingInfo,
+            subschema,
+            concrete.name,
+            sel.name.value,
+            providedFieldNames,
+          ),
+        );
+        if (onAbstract && concreteFetchable.every(Boolean)) {
+          available.push(sel);
+          continue;
+        }
         let anyLocal = false;
-        for (const concrete of concretes) {
-          if (
-            fieldFetchableOnSubschema(
-              stitchingInfo,
-              subschema,
-              concrete.name,
-              sel.name.value,
-              providedFieldNames,
-            )
-          ) {
+        for (let i = 0; i < concretes.length; i++) {
+          const concrete = concretes[i]!;
+          if (concreteFetchable[i]) {
             pushConcreteFields(concrete.name, [sel]);
             anyLocal = true;
           } else {
@@ -607,10 +621,45 @@ function expandAbstractSelectionsForSubschema(
             subschema.transformedSchema.getType(parentTypeName) ??
             subschema.schema.getType(parentTypeName);
           if (isUnionType(parentSub)) {
-            // Under a union, Hive expands sibling interfaces onto union members
-            // that implement them in the supergraph (Oven gets Node.id on A even
-            // though Oven does not implement Node locally).
-            targets = concretes.filter(c => impl.has(c.name));
+            // Under a union: concrete-expand gateway implementers that are union
+            // members but do NOT implement the iface locally (Oven), then keep
+            // `... on Node` for local implementers (Toaster). Order matches
+            // classic prepareGatewayDocument (Oven before Node).
+            const subCond = subschema.transformedSchema.getType(cond);
+            const localImplNames = isInterfaceType(subCond)
+              ? new Set(subschema.transformedSchema.getPossibleTypes(subCond).map(t => t.name))
+              : new Set<string>();
+            targets = concretes.filter(c => impl.has(c.name) && !localImplNames.has(c.name));
+            for (const concrete of targets) {
+              const flattened = flattenOntoConcrete(concrete.name, sel.selectionSet.selections);
+              if (flattened.length) {
+                pushConcreteFields(concrete.name, flattened);
+              }
+            }
+            if (isInterfaceType(subCond)) {
+              const nested = partitionSelectionsForSubschema(
+                subschema,
+                cond,
+                sel.selectionSet,
+                fragments,
+                providedFieldNames,
+                stitchingInfo,
+                gatewaySchema,
+                providesOrigin,
+              );
+              if (nested.available.length) {
+                available.push({
+                  ...sel,
+                  selectionSet: selectionSetOf(nested.available),
+                });
+              }
+              for (const u of nested.unavailable) {
+                unavailable.push(u);
+              }
+            } else if (!targets.length) {
+              unavailable.push(sel);
+            }
+            continue;
           } else {
             // Under an interface parent, only local implementers are spreadable.
             const subCond = subschema.transformedSchema.getType(cond);
@@ -3472,7 +3521,12 @@ function planRootField(
     const interfaceHasTargets =
       absMerged?.targetSubschemas != null && absMerged.targetSubschemas.size > 0;
 
-    if (interfaceHasTargets && isInterfaceType(returnType)) {
+    // Unions with merge entry points (e.g. Major @merge) need the same
+    // abstract-type hop as interface-objects: plan on the union itself and
+    // pass `... on Member` fragments as extraSelections. Concrete-only fan-out
+    // fails when members like MajorSuccess have no targetSubschemas from the
+    // stub source (StubMajor), while Major.delegationPlanBuilder still hops.
+    if (interfaceHasTargets && (isInterfaceType(returnType) || isUnionType(returnType))) {
       const interfaceFields: FieldNode[] = [];
       const concreteFragments: SelectionNode[] = [];
       let clientHasConcreteFragments = false;
