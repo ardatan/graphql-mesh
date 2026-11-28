@@ -1,8 +1,9 @@
+import { parse } from 'graphql';
 import { execute } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { TransformCompositeFields, wrapSchema } from '@graphql-tools/wrap';
 import { assertSingleExecutionValue } from '@internal/testing';
-import { parse } from 'graphql';
+
 const baseSchema = makeExecutableSchema({
   typeDefs: /* GraphQL */ `
     type Product {
@@ -80,7 +81,7 @@ describe('TransformCompositeFields', () => {
         new TransformCompositeFields(
           (_typeName, _fieldName, fieldConfig) => fieldConfig,
           undefined,
-          (obj) => {
+          obj => {
             dataObjects.push(obj.__typename);
             if (obj._id) obj._id = obj._id.toUpperCase();
             return obj;
@@ -111,7 +112,7 @@ describe('TransformCompositeFields', () => {
         new TransformCompositeFields(
           (_typeName, _fieldName, fieldConfig) => fieldConfig,
           undefined,
-          (data) => data,
+          data => data,
         ),
       ],
     });

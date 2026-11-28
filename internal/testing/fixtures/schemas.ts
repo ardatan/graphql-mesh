@@ -1,11 +1,3 @@
-import { MemPubSub } from '@graphql-hive/pubsub';
-import {
-  createDefaultExecutor,
-  SubschemaConfig,
-} from '@graphql-tools/delegate';
-import { makeExecutableSchema } from '@graphql-tools/schema';
-import { IResolvers, SyncExecutor } from '@graphql-tools/utils';
-import { schemaFromExecutor } from '@graphql-tools/wrap';
 import {
   GraphQLError,
   GraphQLInterfaceType,
@@ -15,6 +7,11 @@ import {
   Kind,
   ValueNode,
 } from 'graphql';
+import { MemPubSub } from '@graphql-hive/pubsub';
+import { createDefaultExecutor, SubschemaConfig } from '@graphql-tools/delegate';
+import { makeExecutableSchema } from '@graphql-tools/schema';
+import { IResolvers, SyncExecutor } from '@graphql-tools/utils';
+import { schemaFromExecutor } from '@graphql-tools/wrap';
 
 export type Location = {
   name: string;
@@ -167,9 +164,7 @@ export const sampleData: {
 
 function coerceString(value: any): string {
   if (Array.isArray(value)) {
-    throw new TypeError(
-      `String cannot represent an array value: [${String(value)}]`,
-    );
+    throw new TypeError(`String cannot represent an array value: [${String(value)}]`);
   }
   return String(value);
 }
@@ -553,10 +548,7 @@ const bookingResolvers: IResolvers = {
   },
 
   Mutation: {
-    addBooking(
-      _parent,
-      { input: { propertyId, customerId, startTime, endTime } },
-    ) {
+    addBooking(_parent, { input: { propertyId, customerId, startTime, endTime } }) {
       return {
         id: 'newId',
         propertyId,

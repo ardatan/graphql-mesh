@@ -1,8 +1,8 @@
+import { parse } from 'graphql';
 import { execute, isIncrementalResult } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { assertSome } from '@graphql-tools/utils';
 import { wrapSchema } from '@graphql-tools/wrap';
-import { parse } from 'graphql';
 import RenameObjectFieldArguments from '../src/transforms/RenameObjectFieldArguments.js';
 
 describe('RenameObjectFieldArguments', () => {

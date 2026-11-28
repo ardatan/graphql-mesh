@@ -1,14 +1,15 @@
+import { OperationTypeNode, print } from 'graphql';
 import { createRequest } from '@graphql-tools/delegate';
 import { parseSelectionSet } from '@graphql-tools/utils';
-import { OperationTypeNode, print } from 'graphql';
 import '@internal/testing/to-be-similar-gql-doc';
+
 function removeLocations(value: any): any {
   if (value == null) {
     return value;
   }
 
   if (Array.isArray(value)) {
-    return value.map((v) => removeLocations(v));
+    return value.map(v => removeLocations(v));
   } else if (typeof value === 'object') {
     const newValue: any = {};
     for (const key in value) {

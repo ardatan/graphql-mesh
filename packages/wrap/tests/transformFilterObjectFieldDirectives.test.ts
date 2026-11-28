@@ -1,5 +1,6 @@
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { FilterObjectFieldDirectives, wrapSchema } from '@graphql-tools/wrap';
+
 describe('FilterObjectFieldDirectives', () => {
   test('removes unmatched field directives', async () => {
     const schema = makeExecutableSchema({
@@ -19,8 +20,7 @@ describe('FilterObjectFieldDirectives', () => {
       schema,
       transforms: [
         new FilterObjectFieldDirectives(
-          (dirName: string, dirValue: any) =>
-            dirName === 'keep' && dirValue.arg !== 1,
+          (dirName: string, dirValue: any) => dirName === 'keep' && dirValue.arg !== 1,
         ),
       ],
     });

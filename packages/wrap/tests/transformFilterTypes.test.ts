@@ -1,15 +1,14 @@
+import { graphql, GraphQLNamedType, GraphQLSchema } from 'graphql';
 import { assertSome } from '@graphql-tools/utils';
 import { FilterTypes, wrapSchema } from '@graphql-tools/wrap';
 import { bookingSchema } from '@internal/testing/fixtures/schemas';
-import { graphql, GraphQLNamedType, GraphQLSchema } from 'graphql';
+
 describe('FilterTypes', () => {
   let schema: GraphQLSchema;
   beforeAll(() => {
     const typeNames = ['ID', 'String', 'DateTime', 'Query', 'Booking'];
     const transforms = [
-      new FilterTypes(
-        (type: GraphQLNamedType) => typeNames.indexOf(type.name) >= 0,
-      ),
+      new FilterTypes((type: GraphQLNamedType) => typeNames.indexOf(type.name) >= 0),
     ];
     schema = wrapSchema({
       schema: bookingSchema,
@@ -64,8 +63,6 @@ describe('FilterTypes', () => {
     expect(result.errors).toBeDefined();
     assertSome(result.errors);
     expect(result.errors.length).toBe(1);
-    expect(result.errors[0]?.message).toBe(
-      'Cannot query field "customer" on type "Booking".',
-    );
+    expect(result.errors[0]?.message).toBe('Cannot query field "customer" on type "Booking".');
   });
 });

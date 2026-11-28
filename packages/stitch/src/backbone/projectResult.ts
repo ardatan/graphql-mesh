@@ -62,6 +62,35 @@ function copyExternalObjectAnnotations(from: object, to: Record<string, any>): v
 }
 
 /**
+ * Fetch execution stamps OBJECT_SUBSCHEMA_SYMBOL onto every plain object,
+ * including JSON-scalar payloads. Identity leaf serialize would otherwise
+ * leak those symbols to clients — clone enumerable own keys only.
+ */
+function stripExternalAnnotationsForClient(value: any): any {
+  if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(stripExternalAnnotationsForClient);
+  }
+  if (
+    !(OBJECT_SUBSCHEMA_SYMBOL in value) &&
+    !(FIELD_SUBSCHEMA_MAP_SYMBOL in value) &&
+    !(UNPATHED_ERRORS_SYMBOL in value)
+  ) {
+    return value;
+  }
+  if (!isPlainObject(value)) {
+    return value;
+  }
+  const out: Record<string, any> = Object.create(null);
+  for (const key of Object.keys(value as object)) {
+    out[key] = stripExternalAnnotationsForClient((value as Record<string, any>)[key]);
+  }
+  return out;
+}
+
+/**
  * Project execution data down to the client operation selection set.
  * Drops planning-only fields such as unrequested `__typename`.
  */
@@ -127,7 +156,7 @@ function projectValue(
   // (otherwise `{...date}` becomes `{}` and odata DateTime fields go empty).
   if (runtimeType && isLeafType(runtimeType)) {
     try {
-      return runtimeType.serialize(value);
+      return stripExternalAnnotationsForClient(runtimeType.serialize(value));
     } catch {
       return null;
     }

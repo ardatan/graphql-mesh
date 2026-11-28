@@ -1,8 +1,9 @@
+import { astFromValue, graphql, GraphQLString, Kind, parse } from 'graphql';
 import { execute, isIncrementalResult } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { assertSome } from '@graphql-tools/utils';
 import { FilterInputObjectFields, wrapSchema } from '@graphql-tools/wrap';
-import { astFromValue, graphql, GraphQLString, Kind, parse } from 'graphql';
+
 describe('FilterInputObjectFields', () => {
   const schema = makeExecutableSchema({
     typeDefs: /* GraphQL */ `
@@ -33,8 +34,7 @@ describe('FilterInputObjectFields', () => {
     schema,
     transforms: [
       new FilterInputObjectFields(
-        (typeName, fieldName) =>
-          typeName !== 'InputObject' || fieldName !== 'field2',
+        (typeName, fieldName) => typeName !== 'InputObject' || fieldName !== 'field2',
         (typeName, inputObjectNode) => {
           if (typeName === 'InputObject') {
             const value = astFromValue('field2', GraphQLString);

@@ -2,6 +2,7 @@ import { makeExecutableSchema } from '@graphql-tools/schema';
 import { assertSome } from '@graphql-tools/utils';
 import { RemoveObjectFieldDirectives, wrapSchema } from '@graphql-tools/wrap';
 import { assertGraphQLObjectType } from '@internal/testing';
+
 describe('RemoveObjectFieldDirectives', () => {
   const originalSchema = makeExecutableSchema({
     typeDefs: /* GraphQL */ `
@@ -58,9 +59,7 @@ describe('RemoveObjectFieldDirectives', () => {
   test('removes directives by argument', async () => {
     const transformedSchema = wrapSchema({
       schema: originalSchema,
-      transforms: [
-        new RemoveObjectFieldDirectives(/.+/, { arg: 'remove this' }),
-      ],
+      transforms: [new RemoveObjectFieldDirectives(/.+/, { arg: 'remove this' })],
     });
 
     const Test = transformedSchema.getType('Test');

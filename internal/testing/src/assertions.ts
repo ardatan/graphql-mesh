@@ -1,5 +1,4 @@
 import { inspect } from 'util';
-import { isAsyncIterable } from '@graphql-tools/utils';
 import {
   ASTNode,
   EnumTypeDefinitionNode,
@@ -18,42 +17,33 @@ import {
   ScalarTypeDefinitionNode,
   UnionTypeDefinitionNode,
 } from 'graphql';
+import { isAsyncIterable } from '@graphql-tools/utils';
 
-export function assertGraphQLObjectType(
-  input: unknown,
-): asserts input is GraphQLObjectType {
+export function assertGraphQLObjectType(input: unknown): asserts input is GraphQLObjectType {
   if (input instanceof GraphQLObjectType) {
     return;
   }
   throw new Error('Expected GraphQLObjectType.');
 }
-export function assertGraphQLEnumType(
-  input: unknown,
-): asserts input is GraphQLEnumType {
+export function assertGraphQLEnumType(input: unknown): asserts input is GraphQLEnumType {
   if (input instanceof GraphQLEnumType) {
     return;
   }
   throw new Error('Expected GraphQLObjectType.');
 }
-export function assertGraphQLScalerType(
-  input: unknown,
-): asserts input is GraphQLScalarType {
+export function assertGraphQLScalerType(input: unknown): asserts input is GraphQLScalarType {
   if (input instanceof GraphQLScalarType) {
     return;
   }
   throw new Error('Expected GraphQLScalerType.');
 }
-export function assertGraphQLInterfaceType(
-  input: unknown,
-): asserts input is GraphQLInterfaceType {
+export function assertGraphQLInterfaceType(input: unknown): asserts input is GraphQLInterfaceType {
   if (input instanceof GraphQLInterfaceType) {
     return;
   }
   throw new Error('Expected GraphQLInterfaceType.');
 }
-export function assertGraphQLUnionType(
-  input: unknown,
-): asserts input is GraphQLUnionType {
+export function assertGraphQLUnionType(input: unknown): asserts input is GraphQLUnionType {
   if (input instanceof GraphQLUnionType) {
     return;
   }
@@ -100,9 +90,7 @@ export function assertUnionTypeDefinitionNode(
   }
   throw new Error(`Expected InterfaceTypeDefinitionNode. Got ${input.kind}`);
 }
-export function assertNamedTypeNode(
-  input: ASTNode,
-): asserts input is NamedTypeNode {
+export function assertNamedTypeNode(input: ASTNode): asserts input is NamedTypeNode {
   if (input.kind === 'NamedType') {
     return;
   }
@@ -124,28 +112,20 @@ export function assertInputObjectTypeDefinitionNode(
   }
   throw new Error(`Expected InputObjectTypeDefinitionNode. Got ${input.kind}`);
 }
-export function assertListValueNode(
-  input: ASTNode,
-): asserts input is ListValueNode {
+export function assertListValueNode(input: ASTNode): asserts input is ListValueNode {
   if (input.kind === 'ListValue') {
     return;
   }
   throw new Error(`Expected ListValueNode. Got ${input.kind}`);
 }
 
-export function assertSingleExecutionValue(
-  input: unknown,
-): asserts input is ExecutionResult {
+export function assertSingleExecutionValue(input: unknown): asserts input is ExecutionResult {
   if (isAsyncIterable(input)) {
-    throw new Error(
-      'Expected single execution value, but received AsyncIterable.',
-    );
+    throw new Error('Expected single execution value, but received AsyncIterable.');
   }
 }
 
-export function assertAsyncIterable(
-  value: any,
-): asserts value is AsyncIterable<unknown> {
+export function assertAsyncIterable(value: any): asserts value is AsyncIterable<unknown> {
   if (typeof value?.[Symbol.asyncIterator] !== 'function') {
     throw new Error(`Expected AsyncIterable, but received ${inspect(value)}.`);
   }

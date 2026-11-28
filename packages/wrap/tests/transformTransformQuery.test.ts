@@ -1,7 +1,7 @@
+import { Kind, OperationTypeNode, parse } from 'graphql';
 import { delegateToSchema } from '@graphql-tools/delegate';
 import { execute } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { Kind, OperationTypeNode, parse } from 'graphql';
 import { TransformQuery } from '../src';
 
 describe('TransformQuery', () => {
@@ -69,7 +69,7 @@ describe('TransformQuery', () => {
                       ],
                     };
                   },
-                  resultTransformer: (result) => result.addressZip,
+                  resultTransformer: result => result.addressZip,
                 }),
               ],
             });
@@ -144,7 +144,7 @@ describe('TransformQuery', () => {
               transforms: [
                 new TransformQuery({
                   path: ['fooContainer'],
-                  queryTransformer: (subTree) => ({
+                  queryTransformer: subTree => ({
                     kind: Kind.SELECTION_SET,
                     selections: [
                       {
@@ -154,7 +154,7 @@ describe('TransformQuery', () => {
                       },
                     ],
                   }),
-                  resultTransformer: (result) => result.foo,
+                  resultTransformer: result => result.foo,
                 }),
               ],
             });

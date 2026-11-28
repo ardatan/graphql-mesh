@@ -1,16 +1,4 @@
 import {
-  defaultMergedResolver,
-  delegateToSchema,
-} from '@graphql-tools/delegate';
-import { makeExecutableSchema } from '@graphql-tools/schema';
-import { Executor } from '@graphql-tools/utils';
-import {
-  ExtractField,
-  TransformQuery,
-  WrapQuery,
-  wrapSchema,
-} from '@graphql-tools/wrap';
-import {
   graphql,
   GraphQLError,
   GraphQLScalarType,
@@ -19,6 +7,11 @@ import {
   OperationTypeNode,
   SelectionSetNode,
 } from 'graphql';
+import { defaultMergedResolver, delegateToSchema } from '@graphql-tools/delegate';
+import { makeExecutableSchema } from '@graphql-tools/schema';
+import { Executor } from '@graphql-tools/utils';
+import { ExtractField, TransformQuery, WrapQuery, wrapSchema } from '@graphql-tools/wrap';
+
 function createError<T>(message: string, extra?: T) {
   const error = new Error(message);
   Object.assign(error, extra);
@@ -44,8 +37,8 @@ describe('transforms', () => {
         TestScalar: new GraphQLScalarType({
           name: 'TestScalar',
           description: undefined,
-          serialize: (value) => (value as string).slice(1),
-          parseValue: (value) => `_${value as string}`,
+          serialize: value => (value as string).slice(1),
+          parseValue: value => `_${value as string}`,
           parseLiteral: (ast: any) => `_${ast.value as string}`,
         }),
         Query: {
@@ -287,7 +280,7 @@ describe('transforms', () => {
                       selectionSet: subtree,
                     }),
                     // how to process the data result at path
-                    (result) => result?.address,
+                    result => result?.address,
                   ),
                 ],
               });
@@ -523,9 +516,7 @@ describe('transforms', () => {
                   new TransformQuery({
                     // path at which to apply wrapping and extracting
                     path: ['userById'],
-                    queryTransformer: (
-                      subtree: SelectionSetNode | undefined,
-                    ) => ({
+                    queryTransformer: (subtree: SelectionSetNode | undefined) => ({
                       kind: Kind.SELECTION_SET,
                       selections: [
                         {
@@ -542,8 +533,8 @@ describe('transforms', () => {
                       ],
                     }),
                     // how to process the data result at path
-                    resultTransformer: (result) => result?.address,
-                    errorPathTransformer: (path) => path.slice(1),
+                    resultTransformer: result => result?.address,
+                    errorPathTransformer: path => path.slice(1),
                   }),
                 ],
               });
@@ -561,9 +552,7 @@ describe('transforms', () => {
                   new TransformQuery({
                     // longer path, useful when transforming paginated results
                     path: ['usersByIds', 'nodes'],
-                    queryTransformer: (
-                      subtree: SelectionSetNode | undefined,
-                    ) => ({
+                    queryTransformer: (subtree: SelectionSetNode | undefined) => ({
                       // same query transformation as above
                       kind: Kind.SELECTION_SET,
                       selections: [
@@ -578,9 +567,8 @@ describe('transforms', () => {
                       ],
                     }),
                     // how to process the data result at path
-                    resultTransformer: (result) =>
-                      result.map((u: any) => u.address),
-                    errorPathTransformer: (path) => path.slice(1),
+                    resultTransformer: result => result.map((u: any) => u.address),
+                    errorPathTransformer: path => path.slice(1),
                   }),
                 ],
               });
@@ -596,9 +584,7 @@ describe('transforms', () => {
                 transforms: [
                   new TransformQuery({
                     path: ['userById'],
-                    queryTransformer: (
-                      subtree: SelectionSetNode | undefined,
-                    ) => ({
+                    queryTransformer: (subtree: SelectionSetNode | undefined) => ({
                       kind: Kind.SELECTION_SET,
                       selections: [
                         {
@@ -611,8 +597,8 @@ describe('transforms', () => {
                         },
                       ],
                     }),
-                    resultTransformer: (result) => result?.address,
-                    errorPathTransformer: (path) => path.slice(1),
+                    resultTransformer: result => result?.address,
+                    errorPathTransformer: path => path.slice(1),
                   }),
                 ],
               });
@@ -828,11 +814,7 @@ describe('transforms', () => {
     });
 
     expect(result.data).toEqual({
-      companies: [
-        { country: null },
-        { country: { name: null } },
-        { country: { name: 'France' } },
-      ],
+      companies: [{ country: null }, { country: { name: null } }, { country: { name: 'France' } }],
     });
     expect(result.errors?.[0]?.message).toBe('Country not found');
   });

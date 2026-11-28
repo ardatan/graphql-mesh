@@ -99,6 +99,8 @@ const ESM_PACKAGES = [
   'is-plain-obj',
   // multipart e2es (defer/stream ports from Gateway)
   'meros',
+  // stitch reproductions suite
+  'array-shuffle',
 ];
 
 /** @type {import('jest').Config} */

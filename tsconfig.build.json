@@ -18,6 +18,7 @@
     "*.spec.ts",
     "*.test.ts",
     "examples/**/*",
-    "e2e/**/*"
+    "e2e/**/*",
+    "internal/**"
   ]
 }

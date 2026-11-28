@@ -5,9 +5,9 @@ import { buildSubgraphSchema } from '@apollo/subgraph';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { addMocksToSchema } from '@graphql-tools/mock';
-import { getStitchedSchemaFromLocalSchemas } from './getStitchedSchemaFromLocalSchemas';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
 import { extractPercentageFromLabel } from '../src/utils';
+import { getStitchedSchemaFromLocalSchemas } from './getStitchedSchemaFromLocalSchemas';
 
 /** Gateway sets which override labels are active for this request. */
 const OVERRIDE_LABELS_CONTEXT_KEY = Symbol.for('hive.gateway.overrideLabels');

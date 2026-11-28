@@ -77,7 +77,9 @@
       // Hive-ported unit suites + federation fixtures.
       "@internal/testing": ["./internal/testing/src/index.ts"],
       "@internal/testing/fixtures/schemas": ["./internal/testing/fixtures/schemas.ts"],
-      "@internal/testing/to-be-similar-gql-doc": ["./internal/testing/src/to-be-similar-gql-doc.ts"],
+      "@internal/testing/to-be-similar-gql-doc": [
+        "./internal/testing/src/to-be-similar-gql-doc.ts"
+      ],
       "@e2e/printed-sdl": ["./e2e/utils/printedSdl.ts"],
       "@e2e/tenv": ["./e2e/utils/tenv.ts"],
       "grafast": ["./typings/grafast.d.ts"],

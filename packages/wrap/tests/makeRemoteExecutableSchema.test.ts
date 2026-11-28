@@ -1,3 +1,4 @@
+import { buildSchema, graphql, GraphQLSchema, parse, print } from 'graphql';
 import { subscribe } from '@graphql-tools/executor';
 import { ExecutionResult } from '@graphql-tools/utils';
 import {
@@ -8,7 +9,6 @@ import {
   subscriptionSchema,
 } from '@internal/testing/fixtures/schemas';
 import { fakePromise } from '@whatwg-node/promise-helpers';
-import { buildSchema, graphql, GraphQLSchema, parse, print } from 'graphql';
 import { wrapSchema } from '../src/index.js';
 
 describe('remote queries', () => {
@@ -100,10 +100,7 @@ describe('remote subscriptions', () => {
 
     const payload = sub.next();
 
-    await subscriptionPubSub.publish(
-      subscriptionPubSubTrigger,
-      mockNotification,
-    );
+    await subscriptionPubSub.publish(subscriptionPubSubTrigger, mockNotification);
 
     expect(await payload).toEqual({
       done: false,
@@ -128,7 +125,7 @@ describe('remote subscriptions', () => {
 
     let notificationCnt = 0;
     const sub1 = fakePromise(subscribe({ schema, document: subscription }));
-    sub1.then(async (results) => {
+    sub1.then(async results => {
       for await (const result of results as AsyncIterable<ExecutionResult>) {
         expect(result).toHaveProperty('data');
         expect(result.data).toEqual(mockNotification);
@@ -137,14 +134,14 @@ describe('remote subscriptions', () => {
     });
 
     const sub2 = fakePromise(subscribe({ schema, document: subscription }));
-    sub2.then(async (results) => {
+    sub2.then(async results => {
       for await (const result of results as AsyncIterable<ExecutionResult>) {
         expect(result).toHaveProperty('data');
         expect(result.data).toEqual(mockNotification);
       }
     });
 
-    return new Promise<void>((done) => {
+    return new Promise<void>(done => {
       Promise.all([sub1, sub2]).then(() => {
         subscriptionPubSub.publish(subscriptionPubSubTrigger, mockNotification);
         subscriptionPubSub.publish(subscriptionPubSubTrigger, mockNotification);

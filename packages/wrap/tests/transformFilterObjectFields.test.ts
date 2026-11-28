@@ -1,6 +1,7 @@
+import { GraphQLObjectType } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { FilterObjectFields, wrapSchema } from '@graphql-tools/wrap';
-import { GraphQLObjectType } from 'graphql';
+
 describe('FilterObjectFields', () => {
   test('works', async () => {
     const schema = makeExecutableSchema({
@@ -19,11 +20,7 @@ describe('FilterObjectFields', () => {
 
     const transformedSchema = wrapSchema({
       schema,
-      transforms: [
-        new FilterObjectFields(
-          (_typeName, fieldName) => !fieldName.startsWith('a'),
-        ),
-      ],
+      transforms: [new FilterObjectFields((_typeName, fieldName) => !fieldName.startsWith('a'))],
     });
 
     const widget = transformedSchema.getType('Widget') as GraphQLObjectType;

@@ -1,9 +1,7 @@
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import {
-  RemoveObjectFieldsWithDeprecation,
-  wrapSchema,
-} from '@graphql-tools/wrap';
+import { RemoveObjectFieldsWithDeprecation, wrapSchema } from '@graphql-tools/wrap';
 import { assertGraphQLObjectType } from '@internal/testing';
+
 describe('RemoveObjectFieldsWithDeprecation', () => {
   const originalSchema = makeExecutableSchema({
     typeDefs: /* GraphQL */ `

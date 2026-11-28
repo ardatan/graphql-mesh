@@ -5734,8 +5734,11 @@ function buildCompletePlan(
     operation.selectionSet,
     fragments,
   )) {
+    // Mixed ops: omit introspection roots from the plan — graphql-js resolves
+    // `__schema`/`__type` via stock introspection. Pure introspection never
+    // reaches the planner (executor createDefaultExecutor path). Marking the
+    // whole plan incomplete here used to break `color` + `__type` queries.
     if (fieldNode.name.value === '__schema' || fieldNode.name.value === '__type') {
-      incompleteReasons.push('Introspection requires schema execute');
       continue;
     }
     if (isUnconditionallyOmittedBySkipInclude(fieldNode)) {

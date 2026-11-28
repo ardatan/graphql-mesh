@@ -1,10 +1,11 @@
+import { parse } from 'graphql';
 import { delegateToSchema } from '@graphql-tools/delegate';
 import { execute, isIncrementalResult } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { stitchSchemas } from '@graphql-tools/stitch';
 import { assertSome } from '@graphql-tools/utils';
 import { RenameInputObjectFields, wrapSchema } from '@graphql-tools/wrap';
-import { parse } from 'graphql';
+
 describe('RenameInputObjectFields', () => {
   test('renaming with arguments works', async () => {
     const schema = makeExecutableSchema({

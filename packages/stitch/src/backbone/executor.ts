@@ -15,22 +15,34 @@ import { executeStitchPlan } from './executeStitchPlan.js';
 import { projectDataToOperation } from './projectResult.js';
 import type { StitchPlan } from './types.js';
 
-/** Full SDL introspection - schema execute (Hive also special-cases these). */
+/**
+ * Pure schema introspection only (`__schema` / `__type` / `__typename` roots).
+ * Mixed docs (e.g. `color` + `__type`) must use the stitch plan — treating any
+ * `__type` as introspection would `createDefaultExecutor` → re-enter root
+ * proxies → stack overflow.
+ */
 function isSchemaIntrospectionOperation(request: ExecutionRequest): boolean {
+  let sawIntrospection = false;
+  let sawOther = false;
   for (const def of request.document.definitions) {
     if (def.kind !== Kind.OPERATION_DEFINITION) {
       continue;
     }
     for (const sel of def.selectionSet.selections) {
       if (sel.kind !== Kind.FIELD) {
+        // Root fragments / spreads → not a pure introspection op.
+        sawOther = true;
         continue;
       }
-      if (sel.name.value === '__schema' || sel.name.value === '__type') {
-        return true;
+      const name = sel.name.value;
+      if (name === '__schema' || name === '__type' || name === '__typename') {
+        sawIntrospection = true;
+      } else {
+        sawOther = true;
       }
     }
   }
-  return false;
+  return sawIntrospection && !sawOther;
 }
 
 function documentHasDeferOrStream(request: ExecutionRequest): boolean {

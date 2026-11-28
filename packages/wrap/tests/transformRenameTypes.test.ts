@@ -1,9 +1,10 @@
+import { GraphQLSchema, parse } from 'graphql';
 import { execute } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { stitchSchemas } from '@graphql-tools/stitch';
 import { RenameTypes, wrapSchema } from '@graphql-tools/wrap';
 import { propertySchema } from '@internal/testing/fixtures/schemas';
-import { GraphQLSchema, parse } from 'graphql';
+
 describe('RenameTypes', () => {
   describe('rename type', () => {
     let schema: GraphQLSchema;
@@ -180,7 +181,7 @@ describe('RenameTypes', () => {
         {
           schema: downstreamSchema,
           transforms: [
-            new RenameTypes((typeName) => {
+            new RenameTypes(typeName => {
               // Rename DateTime scalar to Datetime (lowercase 't')
               if (typeName === 'DateTime') return 'Datetime';
               return typeName;

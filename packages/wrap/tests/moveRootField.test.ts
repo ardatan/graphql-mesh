@@ -1,7 +1,7 @@
+import { buildSchema, OperationTypeNode, parse } from 'graphql';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { printSchemaWithDirectives } from '@graphql-tools/utils';
-import { buildSchema, OperationTypeNode, parse } from 'graphql';
 import { MoveRootField } from '../src/transforms/MoveRootField';
 import { wrapSchema } from '../src/wrapSchema';
 

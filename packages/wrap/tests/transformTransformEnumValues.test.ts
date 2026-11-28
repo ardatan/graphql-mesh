@@ -1,10 +1,11 @@
+import { buildSchema, parse, printType } from 'graphql';
 import { delegateToSchema } from '@graphql-tools/delegate';
 import { execute, isIncrementalResult } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { stitchSchemas } from '@graphql-tools/stitch';
 import { printSchemaWithDirectives } from '@graphql-tools/utils';
 import { TransformEnumValues, wrapSchema } from '@graphql-tools/wrap';
-import { buildSchema, parse, printType } from 'graphql';
+
 describe('TransformEnumValues', () => {
   test('works', async () => {
     const schema = makeExecutableSchema({
@@ -27,10 +28,7 @@ describe('TransformEnumValues', () => {
     const transformedSchema = wrapSchema({
       schema,
       transforms: [
-        new TransformEnumValues((_typeName, _externalValue, valueConfig) => [
-          'UNO',
-          valueConfig,
-        ]),
+        new TransformEnumValues((_typeName, _externalValue, valueConfig) => ['UNO', valueConfig]),
       ],
     });
 
@@ -69,10 +67,7 @@ describe('TransformEnumValues', () => {
     const transformedSchema = wrapSchema({
       schema,
       transforms: [
-        new TransformEnumValues((_typeName, _externalValue, valueConfig) => [
-          'UNO',
-          valueConfig,
-        ]),
+        new TransformEnumValues((_typeName, _externalValue, valueConfig) => ['UNO', valueConfig]),
       ],
     });
 
@@ -190,10 +185,8 @@ describe('TransformEnumValues', () => {
       `,
       resolvers: {
         Query: {
-          image: (_root, { id }) =>
-            images.find((image) => image.id === parseInt(id)),
-          imageByType: (_root, { type }) =>
-            images.filter((image) => image.type === type),
+          image: (_root, { id }) => images.find(image => image.id === parseInt(id)),
+          imageByType: (_root, { type }) => images.filter(image => image.type === type),
         },
       },
     });
@@ -223,11 +216,11 @@ describe('TransformEnumValues', () => {
         Image: {
           path: {
             selectionSet: '{ id type }',
-            resolve: (parent) => `/${parent.id}.${parent.type}`,
+            resolve: parent => `/${parent.id}.${parent.type}`,
           },
           newTypeField: {
             selectionSet: '{ type }',
-            resolve: (parent) => parent.type,
+            resolve: parent => parent.type,
           },
         },
         Query: {
@@ -251,7 +244,7 @@ describe('TransformEnumValues', () => {
               context,
               info,
             });
-            return images.find((image) => image.id === args.id);
+            return images.find(image => image.id === args.id);
           },
         },
       },

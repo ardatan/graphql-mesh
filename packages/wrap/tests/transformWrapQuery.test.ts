@@ -1,14 +1,9 @@
+import { GraphQLSchema, Kind, OperationTypeNode, parse, SelectionSetNode } from 'graphql';
 import { delegateToSchema } from '@graphql-tools/delegate';
 import { execute } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { WrapQuery } from '@graphql-tools/wrap';
-import {
-  GraphQLSchema,
-  Kind,
-  OperationTypeNode,
-  parse,
-  SelectionSetNode,
-} from 'graphql';
+
 describe('WrapQuery', () => {
   let data: any;
   let subschema: GraphQLSchema;
@@ -75,7 +70,7 @@ describe('WrapQuery', () => {
                   (subtree: SelectionSetNode) => {
                     const newSelectionSet: SelectionSetNode = {
                       kind: Kind.SELECTION_SET,
-                      selections: subtree.selections.map((selection) => {
+                      selections: subtree.selections.map(selection => {
                         // just append fragments, not interesting for this
                         // test
                         if (
@@ -101,7 +96,7 @@ describe('WrapQuery', () => {
                     return newSelectionSet;
                   },
                   // how to process the data result at path
-                  (result) => ({
+                  result => ({
                     streetAddress: result.addressStreetAddress,
                     zip: result.addressZip,
                   }),
@@ -110,7 +105,7 @@ describe('WrapQuery', () => {
                 new WrapQuery(
                   ['userById', 'zip'],
                   (subtree: SelectionSetNode) => subtree,
-                  (result) => result,
+                  result => result,
                 ),
               ],
             });

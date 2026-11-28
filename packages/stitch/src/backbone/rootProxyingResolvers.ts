@@ -171,12 +171,16 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
         // @defer/@stream: classic incremental execute. The backbone executor
         // falls back to schemaExecutor for these, which would re-enter this
         // proxy and recurse forever if we ran the plan here.
+        // Same for schema introspection roots if they were ever attached as
+        // fields — keep previousResolve so createDefaultExecutor cannot loop.
         if (
-          info?.operation?.selectionSet &&
-          (selectionHasDeferOrStream(info.operation.selectionSet.selections) ||
-            Object.values(info.fragments ?? {}).some(f =>
-              selectionHasDeferOrStream(f.selectionSet.selections),
-            ))
+          info?.fieldName === '__schema' ||
+          info?.fieldName === '__type' ||
+          (info?.operation?.selectionSet &&
+            (selectionHasDeferOrStream(info.operation.selectionSet.selections) ||
+              Object.values(info.fragments ?? {}).some(f =>
+                selectionHasDeferOrStream(f.selectionSet.selections),
+              )))
         ) {
           return previousResolve(root, args, context, info);
         }

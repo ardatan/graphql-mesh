@@ -1,7 +1,8 @@
+import { graphql } from 'graphql';
 import { addMocksToSchema } from '@graphql-tools/mock';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { RenameRootTypes, wrapSchema } from '@graphql-tools/wrap';
-import { graphql } from 'graphql';
+
 describe('RenameRootTypes', () => {
   test('should work', async () => {
     let subschema = makeExecutableSchema({
@@ -29,9 +30,7 @@ describe('RenameRootTypes', () => {
 
     const schema = wrapSchema({
       schema: subschema,
-      transforms: [
-        new RenameRootTypes((name) => (name === 'QueryRoot' ? 'Query' : name)),
-      ],
+      transforms: [new RenameRootTypes(name => (name === 'QueryRoot' ? 'Query' : name))],
     });
 
     const result = await graphql({

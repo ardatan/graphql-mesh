@@ -1,6 +1,7 @@
+import { graphql } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { RenameRootFields, wrapSchema } from '@graphql-tools/wrap';
-import { graphql } from 'graphql';
+
 describe('RenameRootFields', () => {
   test('works', async () => {
     const schema = makeExecutableSchema({
@@ -24,9 +25,7 @@ describe('RenameRootFields', () => {
     const transformedSchema = wrapSchema({
       schema,
       transforms: [
-        new RenameRootFields((_typeName, fieldName) =>
-          fieldName.replace(/^name/, 'title'),
-        ),
+        new RenameRootFields((_typeName, fieldName) => fieldName.replace(/^name/, 'title')),
       ],
     });
 

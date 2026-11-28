@@ -1,3 +1,11 @@
+import {
+  graphql,
+  GraphQLFieldConfigMap,
+  GraphQLFieldResolver,
+  GraphQLNonNull,
+  GraphQLObjectType,
+  GraphQLSchema,
+} from 'graphql';
 import { addMocksToSchema } from '@graphql-tools/mock';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import {
@@ -7,14 +15,6 @@ import {
   mapSchema,
   modifyObjectFields,
 } from '@graphql-tools/utils';
-import {
-  graphql,
-  GraphQLFieldConfigMap,
-  GraphQLFieldResolver,
-  GraphQLNonNull,
-  GraphQLObjectType,
-  GraphQLSchema,
-} from 'graphql';
 import { RenameTypes, wrapSchema } from '../src/index.js';
 
 // see https://github.com/gatsbyjs/gatsby/blob/master/packages/gatsby-source-graphql/src/transforms.js
@@ -154,7 +154,7 @@ describe('Gatsby transforms', () => {
       schema,
       transforms: [
         new StripNonQueryTransform(),
-        new RenameTypes((name) => `CountriesQuery_${name}`),
+        new RenameTypes(name => `CountriesQuery_${name}`),
         new NamespaceUnderFieldTransform({
           typeName: 'CountriesQuery',
           fieldName: 'countries',
