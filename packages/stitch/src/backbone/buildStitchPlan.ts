@@ -1042,6 +1042,56 @@ function partitionSelectionsForSubschema(
           subschema.schema.getType(typeCondition);
         const parentType =
           subschema.transformedSchema.getType(typeName) ?? subschema.schema.getType(typeName);
+        const gwCond = gatewaySchema?.getType(typeCondition);
+        // Gateway-only interface under a subgraph union (Vehicle + `... on Node`
+        // when Node is added via stitch typeDefs): expand onto union members
+        // that implement the interface on the gateway (Hive QP parity).
+        if (
+          condType == null &&
+          isUnionType(parentType) &&
+          isInterfaceType(gwCond) &&
+          gatewaySchema != null
+        ) {
+          const impl = new Set(gatewaySchema.getPossibleTypes(gwCond).map(t => t.name));
+          for (const concrete of parentType.getTypes()) {
+            if (!isObjectType(concrete) || !impl.has(concrete.name)) {
+              continue;
+            }
+            const nested = partitionSelectionsForSubschema(
+              subschema,
+              concrete.name,
+              selection.selectionSet,
+              fragments,
+              providedFieldNames,
+              stitchingInfo,
+              gatewaySchema,
+              providesOrigin,
+            );
+            if (nested.available.length) {
+              available.push({
+                kind: Kind.INLINE_FRAGMENT,
+                typeCondition: {
+                  kind: Kind.NAMED_TYPE,
+                  name: { kind: Kind.NAME, value: concrete.name },
+                },
+                directives: selection.directives,
+                selectionSet: selectionSetOf(nested.available),
+              });
+            }
+            if (nested.unavailable.length) {
+              unavailable.push({
+                kind: Kind.INLINE_FRAGMENT,
+                typeCondition: {
+                  kind: Kind.NAMED_TYPE,
+                  name: { kind: Kind.NAME, value: concrete.name },
+                },
+                directives: selection.directives,
+                selectionSet: selectionSetOf(nested.unavailable),
+              });
+            }
+          }
+          continue;
+        }
         let typeOnSubschema = typeCondition === typeName || condType != null;
         // Object parents cannot host fragments on a different object type
         // (book: Book cannot take `... on Song`).
@@ -1094,6 +1144,59 @@ function partitionSelectionsForSubschema(
           continue;
         }
         const typeCondition = fragment.typeCondition.name.value;
+        const condType =
+          subschema.transformedSchema.getType(typeCondition) ??
+          subschema.schema.getType(typeCondition);
+        const parentType =
+          subschema.transformedSchema.getType(typeName) ?? subschema.schema.getType(typeName);
+        const gwCond = gatewaySchema?.getType(typeCondition);
+        // Same gateway-only interface expansion as inline fragments above.
+        if (
+          condType == null &&
+          isUnionType(parentType) &&
+          isInterfaceType(gwCond) &&
+          gatewaySchema != null
+        ) {
+          const impl = new Set(gatewaySchema.getPossibleTypes(gwCond).map(t => t.name));
+          for (const concrete of parentType.getTypes()) {
+            if (!isObjectType(concrete) || !impl.has(concrete.name)) {
+              continue;
+            }
+            const nested = partitionSelectionsForSubschema(
+              subschema,
+              concrete.name,
+              fragment.selectionSet,
+              fragments,
+              providedFieldNames,
+              stitchingInfo,
+              gatewaySchema,
+              providesOrigin,
+            );
+            if (nested.available.length) {
+              available.push({
+                kind: Kind.INLINE_FRAGMENT,
+                typeCondition: {
+                  kind: Kind.NAMED_TYPE,
+                  name: { kind: Kind.NAME, value: concrete.name },
+                },
+                directives: [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+                selectionSet: selectionSetOf(nested.available),
+              });
+            }
+            if (nested.unavailable.length) {
+              unavailable.push({
+                kind: Kind.INLINE_FRAGMENT,
+                typeCondition: {
+                  kind: Kind.NAMED_TYPE,
+                  name: { kind: Kind.NAME, value: concrete.name },
+                },
+                directives: [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+                selectionSet: selectionSetOf(nested.unavailable),
+              });
+            }
+          }
+          continue;
+        }
         const nested = partitionSelectionsForSubschema(
           subschema,
           typeCondition,
