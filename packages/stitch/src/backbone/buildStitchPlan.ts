@@ -184,6 +184,32 @@ function allKnownSubschemas(stitchingInfo: StitchingInfo): Subschema[] {
   return out;
 }
 
+/**
+ * Canonical root-field ownership (mergeDefinitions): prefer
+ * `merge.Query.fields.field.canonical`, else `merge.Query.canonical`, else all
+ * owners. Without this, Parallel Fetches to every owner let the last write win.
+ */
+function preferCanonicalRootOwners(
+  owners: Subschema[],
+  rootTypeName: string,
+  fieldName: string,
+): Subschema[] {
+  if (owners.length <= 1) {
+    return owners;
+  }
+  const byField = owners.filter(
+    owner => owner.merge?.[rootTypeName]?.fields?.[fieldName]?.canonical,
+  );
+  if (byField.length) {
+    return byField;
+  }
+  const byType = owners.filter(owner => owner.merge?.[rootTypeName]?.canonical);
+  if (byType.length) {
+    return byType;
+  }
+  return owners;
+}
+
 function findOwningSubschemasForRootField(
   stitchingInfo: StitchingInfo,
   operation: OperationDefinitionNode['operation'],
@@ -1100,7 +1126,11 @@ function partitionSelectionsForSubschema(
             ]),
           });
         }
-        if (nested.unavailable.length && nested.available.length) {
+        // Always surface unavailable nested selections for later entity hops —
+        // even when *all* nested selections are foreign (Major stubs with only
+        // `... on MajorSuccess` / `... on MajorError`). Requiring
+        // `nested.available.length` dropped those hops and left `major: {}`.
+        if (nested.unavailable.length) {
           unavailable.push({
             ...selection,
             selectionSet: selectionSetOf(nested.unavailable),
@@ -2243,7 +2273,95 @@ function planMergedTypeFollowUps(
       }
 
       // Nested abstract (Review.product -> Product): fan out Book/Magazine hops.
+      // Unions/interfaces with their own merge entry points (Major @merge): hop
+      // on the abstract type and pass `... on Member` as extraSelections —
+      // concrete-only fan-out fails when members lack targetSubschemas from the
+      // stub source (StubMajor) while the union's delegationPlanBuilder hops.
       if (isAbstractType(namedReturn) && fieldNode.selectionSet) {
+        const absMerged = stitchingInfo.mergedTypes[namedReturn.name];
+        const absHasTargets =
+          absMerged?.targetSubschemas != null && absMerged.targetSubschemas.size > 0;
+
+        if (absHasTargets) {
+          const absKey = nestedKey(namedReturn.name, childPath);
+          if (!plannedNestedKeys.has(absKey)) {
+            const interfaceFields: FieldNode[] = [];
+            const concreteFragments: SelectionNode[] = [];
+            for (const sel of fieldNode.selectionSet.selections) {
+              if (sel.kind === Kind.FIELD) {
+                if (sel.name.value !== '__typename') {
+                  interfaceFields.push(sel);
+                }
+              } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+                const cond = sel.typeCondition?.name.value;
+                if (!cond) {
+                  continue;
+                }
+                const nested = flattenToFieldNodes(sel.selectionSet.selections, fragments).filter(
+                  fn => fn.name.value !== '__typename',
+                );
+                if (!nested.length) {
+                  continue;
+                }
+                if (cond === namedReturn.name) {
+                  interfaceFields.push(...nested);
+                } else {
+                  concreteFragments.push({
+                    ...sel,
+                    selectionSet: selectionSetOf(nested),
+                  });
+                }
+              } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+                const fragment = fragments[sel.name.value];
+                if (!fragment) {
+                  continue;
+                }
+                const cond = fragment.typeCondition.name.value;
+                const nested = flattenToFieldNodes(fragment.selectionSet.selections, fragments).filter(
+                  fn => fn.name.value !== '__typename',
+                );
+                if (!nested.length) {
+                  continue;
+                }
+                if (cond === namedReturn.name) {
+                  interfaceFields.push(...nested);
+                } else {
+                  concreteFragments.push({
+                    kind: Kind.INLINE_FRAGMENT,
+                    typeCondition: fragment.typeCondition,
+                    selectionSet: selectionSetOf(nested),
+                  });
+                }
+              }
+            }
+            let childPlan: StitchPlanNode | null = null;
+            for (const candidate of sourcesToTry) {
+              childPlan = planMergedTypeFollowUps(
+                schema,
+                stitchingInfo,
+                namedReturn.name,
+                candidate,
+                interfaceFields,
+                fragments,
+                variableValues,
+                childPath,
+                incompleteReasons,
+                concreteFragments,
+              );
+              if (childPlan) {
+                break;
+              }
+            }
+            if (childPlan) {
+              plannedNestedKeys.add(absKey);
+              stages.push(childPlan);
+              continue;
+            }
+          } else {
+            continue;
+          }
+        }
+
         const nestedFollowUps: StitchPlanNode[] = [];
         for (const concrete of schema.getPossibleTypes(namedReturn)) {
           if (!stitchingInfo.mergedTypes[concrete.name]) {
@@ -2588,7 +2706,11 @@ function planRootField(
     };
   }
 
-  const allOwners = findOwningSubschemasForRootField(stitchingInfo, operation.operation, fieldName);
+  const allOwners = preferCanonicalRootOwners(
+    findOwningSubschemasForRootField(stitchingInfo, operation.operation, fieldName),
+    rootType.name,
+    fieldName,
+  );
   // Progressive override on the root field (Query.feed @override(label:)):
   // drop owners whose override handler says the field is inactive.
   const owners =
@@ -2796,7 +2918,9 @@ function planRootField(
             ]),
           };
         }
-        if (nested.unavailable.length && nested.available.length) {
+        // Same as partitionSelectionsForSubschema: keep all-unavailable nested
+        // selections so abstract merge hops (union Major, etc.) still plan.
+        if (nested.unavailable.length) {
           unavailable.push({
             ...sel,
             selectionSet: selectionSetOf(nested.unavailable),

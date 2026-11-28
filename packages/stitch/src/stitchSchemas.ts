@@ -16,6 +16,7 @@ import {
 } from 'graphql';
 import {
   defaultMergedResolver as classicDefaultMergedResolver,
+  getReceiver,
   getSubschema,
   getUnpathedErrors,
   isExternalObject,
@@ -329,7 +330,25 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
         if (parent != null && isExternalObject(parent)) {
           const responseKey = info.fieldNodes[0]?.alias?.value ?? info.fieldName;
           const skipTypeMerging = !needsClassicTypeMerging(info);
-          if (Object.prototype.hasOwnProperty.call(parent, responseKey)) {
+          // Nested @stream under SubschemaConfig.defer: initial payload may
+          // only include initialCount items. Classic DMR yields the rest via
+          // IncrementalReceiver.streamList — must run even when the key is
+          // already present with a partial list.
+          const streamReceiver = getReceiver(parent);
+          if (
+            streamReceiver &&
+            info?.fieldNodes?.some((fn: { directives?: readonly { name: { value: string } }[] }) =>
+              fn.directives?.some(d => d.name.value === 'stream'),
+            )
+          ) {
+            return streamReceiver.streamList(info);
+          }
+          // visitResult / MapLeafValues can materialize deferred keys as
+          // own-properties set to `undefined` before patches arrive — treat
+          // those as missing so classic DMR can refetch / wait on the receiver.
+          const hasUsableKey = (key: string) =>
+            Object.prototype.hasOwnProperty.call(parent, key) && parent[key] !== undefined;
+          if (hasUsableKey(responseKey)) {
             return resolveExternalValue(
               parent[responseKey],
               getUnpathedErrors(parent),
@@ -340,7 +359,7 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
               skipTypeMerging,
             );
           }
-          if (Object.prototype.hasOwnProperty.call(parent, info.fieldName)) {
+          if (hasUsableKey(info.fieldName)) {
             return resolveExternalValue(
               parent[info.fieldName],
               getUnpathedErrors(parent),
