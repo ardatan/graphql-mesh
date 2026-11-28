@@ -1,6 +1,7 @@
 import {
   defaultFieldResolver,
   getNamedType,
+  GraphQLError,
   type GraphQLFieldResolver,
   type GraphQLResolveInfo,
 } from 'graphql';
@@ -13,6 +14,18 @@ import {
   type StitchingInfo,
 } from '@graphql-tools/delegate';
 import { resolveLocalFieldResult } from '../resolveLocalFieldResult.js';
+
+function flattenResponsePath(
+  path: GraphQLResolveInfo['path'] | undefined,
+): Array<string | number> {
+  const segments: Array<string | number> = [];
+  let cur: typeof path = path;
+  while (cur) {
+    segments.push(cur.key);
+    cur = cur.prev as typeof path;
+  }
+  return segments.reverse();
+}
 
 /** Same symbols as rootProxyingResolvers / stitchSchemas hydration wrap. */
 const BACKBONE_EXECUTING = Symbol.for('graphql-tools.stitch.backboneExecuting');
@@ -82,16 +95,26 @@ function readParentField(
     return defaultFieldResolver(parent, args, context, info);
   }
 
-  // Missing leaf on ExternalObject: still run resolveExternalValue so stamped
-  // UNPATHED_ERRORS / merge failures surface (classic DMR parity). Returning
-  // undefined lets graphql-js emit a generic nullability error instead.
-  return resolveExternalValue(
-    undefined,
-    getUnpathedErrors(parent),
-    getSubschema(parent, responseKey),
-    context,
-    info,
+  // Missing leaf on ExternalObject: surface stamped UNPATHED_ERRORS (merge
+  // failures / "no thing") with gateway field locations. Subgraph nullability
+  // bubbles alone fall through as `undefined` so graphql-js re-emits
+  // "Cannot return null…" with client query locations (proxies errors on object).
+  const unpathed = getUnpathedErrors(parent);
+  if (!unpathed?.length) {
+    return undefined;
+  }
+  const mergeFailure = unpathed.find(
+    e => !String(e?.message ?? '').includes('Cannot return null for non-nullable field'),
   );
+  if (!mergeFailure) {
+    return undefined;
+  }
+  throw new GraphQLError(mergeFailure.message, {
+    nodes: info.fieldNodes,
+    path: flattenResponsePath(info.path),
+    originalError: mergeFailure instanceof Error ? mergeFailure : undefined,
+    extensions: mergeFailure.extensions,
+  });
 }
 
 function hydrateIfMerged(value: any, context: Record<string, any>, info: GraphQLResolveInfo): any {

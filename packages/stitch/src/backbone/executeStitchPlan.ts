@@ -491,10 +491,12 @@ function locateRootFieldErrors(
   errors: readonly GraphQLError[],
   responseKey: string,
   fieldNode: FieldNode,
+  /** Merge-key leaves to skip when expanding whole-root errors (keep `fail`, skip `id`). */
+  skipLeafKeys: readonly string[] = [],
 ): GraphQLError[] {
-  const leafKeys = fieldNode.selectionSet
-    ? leafResponseKeysFromSelection(fieldNode.selectionSet)
-    : [];
+  const leafKeys = (
+    fieldNode.selectionSet ? leafResponseKeysFromSelection(fieldNode.selectionSet) : []
+  ).filter(k => !skipLeafKeys.includes(k));
   const expandWholeRootError = (gqlError: GraphQLError): GraphQLError[] => {
     // Shared-root Parallel: a subgraph throw at `[userById]` must land on the
     // leaves this hop selected (`['userById','fail']`), not the entity root —
@@ -723,14 +725,18 @@ function pushMergeFailureErrors(
   const leaves = leafResponseKeysFromSelection(selectionSet);
   const targets = leaves.length ? leaves : [flattenPath.at(-1)].filter(x => x != null);
   const message = err instanceof Error ? err.message : String(err);
-  const extensions = err instanceof GraphQLError ? err.extensions : undefined;
+  const gqlErr = err instanceof GraphQLError ? err : undefined;
   for (const leaf of targets) {
     const path = [...flattenPath, leaf as string | number];
     ctx.errors.push(
       new GraphQLError(message, {
         originalError: err instanceof Error ? err : undefined,
+        // Keep subgraph locations/nodes (proxies errors on object).
+        nodes: gqlErr?.nodes,
+        source: gqlErr?.source,
+        positions: gqlErr?.positions,
         path,
-        extensions,
+        extensions: gqlErr?.extensions,
       }),
     );
   }
@@ -1224,8 +1230,29 @@ function executeFetchNode(
     const rootFieldNode = node.rootField;
     const writeRootResult = (value: any, errors: readonly GraphQLError[] = []) => {
       if (errors.length) {
+        // Skip merge-key leaves when expanding whole-root throws so shared-root
+        // Parallel failures land on payload fields (`fail`) not keys (`id`).
+        const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+        const fieldDef = rootType.getFields()[rootFieldNode.name.value];
+        const returnTypeName = fieldDef ? getNamedType(fieldDef.type).name : undefined;
+        const mergeSel =
+          returnTypeName != null
+            ? node.subschema.merge?.[returnTypeName]?.selectionSet
+            : undefined;
+        const skipKeys =
+          typeof mergeSel === 'string'
+            ? mergeSel
+                .replace(/[{}]/g, ' ')
+                .split(/\s+/)
+                .filter(k => k && k !== '__typename')
+            : [];
         ctx.errors.push(
-          ...locateRootFieldErrors(errors as GraphQLError[], responseKey, rootFieldNode),
+          ...locateRootFieldErrors(
+            errors as GraphQLError[],
+            responseKey,
+            rootFieldNode,
+            skipKeys,
+          ),
         );
       }
       if (value !== undefined) {
