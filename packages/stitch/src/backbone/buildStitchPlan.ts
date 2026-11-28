@@ -1613,6 +1613,13 @@ function collectFieldsForConcreteType(
         const cond = fragment.typeCondition.name.value;
         if (cond === concrete.name || cond === abstractType.name) {
           visit(fragment.selectionSet.selections, cond === concrete.name || underConcreteFragment);
+        } else {
+          // `...NodeFragment` on Node under a Vehicle union: apply when the
+          // concrete implements that interface (same as inline `... on Node`).
+          const t = schema.getType(cond);
+          if (isInterfaceType(t) && concrete.getInterfaces().some(i => i.name === cond)) {
+            visit(fragment.selectionSet.selections, true);
+          }
         }
       }
     }
@@ -3602,6 +3609,33 @@ function planRootField(
       incompleteReasons,
     );
     return sequenceRootFollowUps(rooted, followUp);
+  }
+
+  // Non-merged object returns still need gateway-local field Islands
+  // (additionalResolvers with selectionSet deps). Otherwise the root Fetch
+  // returns raw subgraph values, projection strips dep fields (`age`), and
+  // graphql-js re-invokes the local resolve without them.
+  if (
+    returnTypeName &&
+    returnType &&
+    (isObjectType(returnType) || isInterfaceType(returnType)) &&
+    withDeps.length
+  ) {
+    const localIslands = planLocalFieldIslands(
+      schema,
+      stitchingInfo,
+      returnTypeName,
+      withDeps,
+      fragments,
+      variableValues,
+      [responseKey],
+      incompleteReasons,
+    );
+    if (localIslands.length) {
+      const followUp: StitchPlanNode =
+        localIslands.length === 1 ? localIslands[0]! : { kind: 'Parallel', nodes: localIslands };
+      return sequenceRootFollowUps(rootNode, followUp);
+    }
   }
 
   return sequenceRootFollowUps(rootNode, null);

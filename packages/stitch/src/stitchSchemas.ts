@@ -450,25 +450,25 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
         continue;
       }
       const namedType = getNamedType(field.type);
-      if (stitchingInfo.mergedTypes[namedType.name] == null) {
-        continue;
-      }
       const originalResolve = typeof existing === 'function' ? existing : existing?.resolve;
       // Property-only locals use schema defaultFieldResolver (includes
       // resolveLocalFieldResult). Only wrap real user resolvers.
       if (originalResolve == null) {
         continue;
       }
+      const returnsMergedType = stitchingInfo.mergedTypes[namedType.name] != null;
       const namedTypeResolvers = resolvers[namedType.name];
       const providedFields =
-        namedTypeResolvers != null && typeof namedTypeResolvers === 'object'
+        returnsMergedType && namedTypeResolvers != null && typeof namedTypeResolvers === 'object'
           ? new Set(
               Object.keys(namedTypeResolvers).filter(fieldName => !fieldName.startsWith('__')),
             )
           : undefined;
       // After Island hydration, graphql-js re-walks and would re-invoke user
       // resolvers without selectionSet deps - short-circuit via the gateway
-      // default. Otherwise run the user resolve then hydrate.
+      // default. Wrap leaf locals too (User.name + selectionSet: '{ age }'),
+      // not only fields that return merged types.
+      // Otherwise run the user resolve then hydrate merged returns.
       const wrappedResolve = (parent: any, args: any, context: any, info: any) => {
         if (
           parent != null &&
@@ -488,7 +488,10 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
         }
         return handleMaybePromise(
           () => originalResolve(parent, args, context, info),
-          result => resolveLocalFieldResult(result, context, info, stitchingInfo, providedFields),
+          result =>
+            returnsMergedType
+              ? resolveLocalFieldResult(result, context, info, stitchingInfo, providedFields)
+              : result,
         );
       };
       if (existing != null && typeof existing === 'object') {
