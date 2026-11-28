@@ -199,13 +199,9 @@ export default class HoistField<
         wrappedType = new GraphQLList(wrappedType);
       }
       newTargetField.type = wrappedType;
-
-      // Root hoists already delegate once via the proxying resolver; only
-      // non-root parents need per-list-item extraction from the parent value.
-      if (!hoistingToRootField) {
-        const resolver = newTargetField.resolve;
-        newTargetField.resolve = createListItemResolver(resolver, listDepth);
-      }
+      // Nested list paths are flattened onto the hoisted response key by
+      // unwrapValue (transformResult). Keep defaultMergedResolver / proxying
+      // resolve — createListItemResolver assumed the parent *was* the list.
     }
 
     newSchema = appendObjectFields(newSchema, this.typeName, {
@@ -241,21 +237,6 @@ export default class HoistField<
   }
 }
 
-function createListItemResolver(
-  resolver: GraphQLFieldResolver<any, any>,
-  depth: number,
-): GraphQLFieldResolver<any, any> {
-  if (depth <= 0) {
-    return resolver;
-  }
-  const inner = createListItemResolver(resolver, depth - 1);
-  return (parent, args, context, info) =>
-    Promise.all(
-      (Object.keys(parent) as string[])
-        .filter(key => !isNaN(parseInt(key, 10)))
-        .map(key => inner(parent[key], args, context, info)),
-    );
-}
 
 function argsSuffix(
   arguments_: ReadonlyArray<ArgumentNode> | undefined,
@@ -397,7 +378,28 @@ export function unwrapValue(
   for (const wrapperKey of wrapperKeys) {
     const unwrapped = unwrapObject(originalValue[wrapperKey], alias, wrapperAliases);
     delete originalValue[wrapperKey];
-    if (unwrapped != null && typeof unwrapped === 'object' && !Array.isArray(unwrapped)) {
+    if (unwrapped == null) {
+      continue;
+    }
+    if (Array.isArray(unwrapped)) {
+      // List hoist: unwrapObject returns `[{ clientKey: leaf }, ...]` (renameFieldNode
+      // aliases the leaf to the hoisted response key). Collect each key into an array
+      // on the parent — Object.assign would skip arrays and leave the field empty.
+      const sample = unwrapped.find(
+        (item: any) => item != null && typeof item === 'object' && !Array.isArray(item),
+      ) as Record<string, any> | undefined;
+      if (sample != null) {
+        for (const key of Object.keys(sample)) {
+          originalValue[key] = unwrapped.map((item: any) =>
+            item != null && typeof item === 'object' ? item[key] : null,
+          );
+        }
+      } else {
+        // Scalar/null list (no object elements) — nothing to merge by key.
+      }
+      continue;
+    }
+    if (typeof unwrapped === 'object') {
       Object.assign(originalValue, unwrapped);
     }
   }

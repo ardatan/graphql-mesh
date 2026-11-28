@@ -2218,12 +2218,14 @@ function planLocalFieldIsland(
 
     // Non-merged return (Foo.bar -> Bar): still plan nested local Islands
     // (Bar.foo). Skip when merge continue already covered nested locals.
+    // Use selection-preserving walk so abstract returns (Node) still find
+    // concrete gateway-local fields under type conditions.
     if (!continuePlan && (isObjectType(returnType) || isInterfaceType(returnType))) {
-      const nestedIslands = planLocalFieldIslands(
+      const nestedIslands = planLocalFieldIslandsFromSelections(
         schema,
         stitchingInfo,
         returnType.name,
-        nestedFields,
+        fieldNode.selectionSet.selections,
         fragments,
         variableValues,
         childPath,
@@ -2325,11 +2327,11 @@ function planNestedRootTypeIslands(
         }
       }
       if (!continuePlan && (isObjectType(returnType) || isInterfaceType(returnType))) {
-        const localIslands = planLocalFieldIslands(
+        const localIslands = planLocalFieldIslandsFromSelections(
           schema,
           stitchingInfo,
           returnType.name,
-          nestedFields,
+          fieldNode.selectionSet.selections,
           fragments,
           variableValues,
           childPath,
@@ -2349,6 +2351,78 @@ function planNestedRootTypeIslands(
       flattenPaths: [flattenPath],
       continue: continuePlan,
     });
+  }
+  return islands;
+}
+
+/**
+ * Like `planLocalFieldIslands`, but walks original selections so inline /
+ * named fragment type conditions are preserved. Needed when a local Island
+ * returns an abstract type (e.g. Query.node → Node) and gateway-local link
+ * fields live on concrete implementors (`Properties_Property.bookings`).
+ * `flattenToFieldNodes` drops those conditions and planning against the
+ * interface/union never sees the concrete locals.
+ */
+function planLocalFieldIslandsFromSelections(
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+  parentTypeName: string,
+  selections: readonly SelectionNode[],
+  fragments: Record<string, FragmentDefinitionNode>,
+  variableValues: Record<string, any>,
+  flattenPath: PathSegment[],
+  incompleteReasons: string[],
+): StitchPlanNode[] {
+  const fieldNodes: FieldNode[] = [];
+  const islands: StitchPlanNode[] = [];
+  for (const selection of selections) {
+    if (selection.kind === Kind.FIELD) {
+      fieldNodes.push(selection);
+    } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+      const cond = selection.typeCondition?.name.value ?? parentTypeName;
+      islands.push(
+        ...planLocalFieldIslandsFromSelections(
+          schema,
+          stitchingInfo,
+          cond,
+          selection.selectionSet.selections,
+          fragments,
+          variableValues,
+          flattenPath,
+          incompleteReasons,
+        ),
+      );
+    } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
+      const fragment = fragments[selection.name.value];
+      if (fragment) {
+        islands.push(
+          ...planLocalFieldIslandsFromSelections(
+            schema,
+            stitchingInfo,
+            fragment.typeCondition.name.value,
+            fragment.selectionSet.selections,
+            fragments,
+            variableValues,
+            flattenPath,
+            incompleteReasons,
+          ),
+        );
+      }
+    }
+  }
+  if (fieldNodes.length) {
+    islands.push(
+      ...planLocalFieldIslands(
+        schema,
+        stitchingInfo,
+        parentTypeName,
+        fieldNodes,
+        fragments,
+        variableValues,
+        flattenPath,
+        incompleteReasons,
+      ),
+    );
   }
   return islands;
 }
@@ -2390,6 +2464,32 @@ function planLocalFieldIslands(
       );
       continue;
     }
+    // Abstract parent + concrete-only local (field not on the interface): look
+    // up which possible type owns the gateway-local field and plan against it.
+    if (
+      parentType &&
+      isAbstractType(parentType) &&
+      !isLocalField(stitchingInfo.localFields, parentTypeName, fieldNode.name.value)
+    ) {
+      const owner = schema
+        .getPossibleTypes(parentType)
+        .find(pt => isLocalField(stitchingInfo.localFields, pt.name, fieldNode.name.value));
+      if (owner) {
+        islands.push(
+          planLocalFieldIsland(
+            schema,
+            stitchingInfo,
+            owner.name,
+            fieldNode,
+            fragments,
+            variableValues,
+            flattenPath,
+            incompleteReasons,
+          ),
+        );
+        continue;
+      }
+    }
     // Non-local nested object/list (TargetQuery.targets -> TargetType): still
     // plan deeper gateway-local fields (TargetType.complexDataItem @resolveTo).
     // collectEntitiesAtPath expands list segments so flattenPaths stay index-free.
@@ -2409,6 +2509,23 @@ function planLocalFieldIslands(
     }
     const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
     const childPath = [...flattenPath, responseKey];
+    // Preserve fragment type conditions (abstract returns) so concrete
+    // gateway-local fields under `... on Concrete` are still planned.
+    if (isAbstractType(namedReturn)) {
+      islands.push(
+        ...planLocalFieldIslandsFromSelections(
+          schema,
+          stitchingInfo,
+          namedReturn.name,
+          fieldNode.selectionSet.selections,
+          fragments,
+          variableValues,
+          childPath,
+          incompleteReasons,
+        ),
+      );
+      continue;
+    }
     const nestedFieldNodes = flattenToFieldNodes(fieldNode.selectionSet.selections, fragments);
     // Merged return types: only emit Islands for gateway-local fields on that
     // type. Entity hops stay with planMergedTypeFollowUps / appendNestedForFields;
@@ -3023,12 +3140,14 @@ function planRootField(
       // plan nested local Islands (SubgraphA.foo) the same way nested
       // planLocalFieldIsland does — otherwise the root Island leaves a string
       // typename and projectDataToOperation returns `"SubgraphA": "Query"`.
+      // Selection-preserving walk keeps `... on Concrete { localField }` so
+      // abstract Island returns (Query.node → Node) still plan link resolvers.
       if (!continuePlan && (isObjectType(returnType) || isInterfaceType(returnType))) {
-        const nestedIslands = planLocalFieldIslands(
+        const nestedIslands = planLocalFieldIslandsFromSelections(
           schema,
           stitchingInfo,
           returnType.name,
-          nestedFields,
+          fieldNode.selectionSet.selections,
           fragments,
           variableValues,
           [responseKey],
@@ -4449,7 +4568,9 @@ function planRootField(
     (isObjectType(returnType) || isInterfaceType(returnType)) &&
     withDeps.length
   ) {
-    const localIslands = planLocalFieldIslands(
+    // withDeps are FieldNodes (SelectionNodes); FromSelections still handles
+    // abstract parents via the concrete-owner fallback inside planLocalFieldIslands.
+    const localIslands = planLocalFieldIslandsFromSelections(
       schema,
       stitchingInfo,
       returnTypeName,
