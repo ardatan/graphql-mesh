@@ -1,7 +1,7 @@
 import { GraphQLSchema, parse, print } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { normalizedExecutor } from '@graphql-tools/executor';
-import { ExecutionRequest } from '@graphql-tools/utils';
+import type { ExecutionRequest } from '@graphql-tools/utils';
 import { getStitchedSchemaFromLocalSchemas } from './getStitchedSchemaFromLocalSchemas';
 
 async function execute(localSchemas: Record<string, GraphQLSchema>, query: string) {

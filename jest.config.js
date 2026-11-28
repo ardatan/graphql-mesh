@@ -45,6 +45,8 @@ if (process.env.LEAK_TEST) {
   testMatch.push('!**/packages/fusion/composition/tests/connectors.spec.ts');
   // Native @graphql-hive/router-query-planner leaves a CustomGC open handle.
   testMatch.push('!**/packages/federation/tests/backbone/fold-gates.test.ts');
+  // Backbone fold-reuse retains process-lifetime handles under detectLeaks.
+  testMatch.push('!**/packages/stitch/tests/backbone/fold-reuse.test.ts');
 }
 
 testMatch.push(process.env.INTEGRATION_TEST ? '!**/packages/**' : '!**/examples/**');

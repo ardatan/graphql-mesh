@@ -1,6 +1,7 @@
 import { GraphQLSchema } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
-import { ExecutionRequest, ExecutionResult, getDocumentNodeFromSchema } from '@graphql-tools/utils';
+import { getDocumentNodeFromSchema } from '@graphql-tools/utils';
+import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { composeServices } from '@theguild/federation-composition';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';

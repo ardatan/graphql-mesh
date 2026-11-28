@@ -1,11 +1,13 @@
-import { FormattedExecutionResult, GraphQLError, parse } from 'graphql';
+import { GraphQLError, parse } from 'graphql';
+import type { FormattedExecutionResult } from 'graphql';
 import { createYoga } from 'graphql-yoga';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { dispose } from '@graphql-mesh/utils';
 import { AsyncDisposableStack } from '@whatwg-node/disposablestack';
 import { fetch } from '@whatwg-node/fetch';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/index';
-import { composeLocalSchemasWithApollo, createDisposableServer, DisposableServer } from './helpers';
+import { composeLocalSchemasWithApollo, createDisposableServer } from './helpers';
+import type { DisposableServer } from './helpers';
 
 describe('Yoga gateway - subgraph unavailable', () => {
   describe('subgraph2 is unavailable', () => {

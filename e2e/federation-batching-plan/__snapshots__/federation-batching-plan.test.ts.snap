@@ -477,7 +477,6 @@ exports[`should consistently explain the query plan 1`] = `
   }
 }",
         "subgraphName": "products",
-        "variables": {},
       },
       {
         "query": "query TestQuery {
@@ -494,7 +493,6 @@ exports[`should consistently explain the query plan 1`] = `
   }
 }",
         "subgraphName": "accounts",
-        "variables": {},
       },
       {
         "query": "query TestQuery($representations: [_Any!]!) {

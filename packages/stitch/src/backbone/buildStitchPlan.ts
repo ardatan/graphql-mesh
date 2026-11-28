@@ -6257,9 +6257,30 @@ function tryCoalesceOverlappingEntityFetches(
     if (!coversAll) {
       continue;
     }
-    const strictlyWider = annotated.some(
-      o => o !== cand && [...o.set].every(n => cand.set.has(n)) && cand.set.size > o.set.size,
-    );
+    // Wider when possibles are a strict superset, or when an abstract
+    // (interface/union) covers a concrete with the same possible set —
+    // Product possibles === Book possibles === {Book} still needs one
+    // covering Product hop (fold-reuse). Same concrete twice (Post||Post)
+    // stays split: neither side is abstract.
+    const strictlyWider = annotated.some(o => {
+      if (o === cand) {
+        return false;
+      }
+      if (![...o.set].every(n => cand.set.has(n))) {
+        return false;
+      }
+      if (cand.set.size > o.set.size) {
+        return true;
+      }
+      const candAbstract = !cand.set.has(cand.f.entityTypeName!);
+      const oConcrete = o.set.has(o.f.entityTypeName!);
+      return (
+        candAbstract &&
+        oConcrete &&
+        cand.f.entityTypeName !== o.f.entityTypeName &&
+        cand.set.size === o.set.size
+      );
+    });
     if (!strictlyWider) {
       continue;
     }

@@ -1,7 +1,7 @@
-import { ExecutionResult, GraphQLError, parse } from 'graphql';
+import { GraphQLError, parse } from 'graphql';
+import type { ExecutionResult } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { normalizedExecutor } from '@graphql-tools/executor';
-import { ExecutionRequest } from '@graphql-tools/utils';
 import { getStitchedSchemaFromLocalSchemas } from './getStitchedSchemaFromLocalSchemas';
 import { assertAsyncIterable } from './helpers';
 
@@ -159,14 +159,7 @@ describe('Shared Root Fields', () => {
         },
       },
     ]);
-    const onSubgraphExecuteFn =
-      jest.fn<
-        (
-          subgraph: string,
-          executionRequest: ExecutionRequest,
-          result: ExecutionResult | AsyncIterable<ExecutionResult>,
-        ) => void
-      >();
+    const onSubgraphExecuteFn = jest.fn();
     const gatewaySchema = await getStitchedSchemaFromLocalSchemas({
       localSchemas: {
         SUBGRAPHA,
@@ -251,14 +244,7 @@ describe('Shared Root Fields', () => {
         },
       },
     ]);
-    const onSubgraphExecuteFn =
-      jest.fn<
-        (
-          subgraph: string,
-          executionRequest: ExecutionRequest,
-          result: ExecutionResult | AsyncIterable<ExecutionResult>,
-        ) => void
-      >();
+    const onSubgraphExecuteFn = jest.fn();
     const gatewaySchema = await getStitchedSchemaFromLocalSchemas({
       localSchemas: {
         SUBGRAPHA,

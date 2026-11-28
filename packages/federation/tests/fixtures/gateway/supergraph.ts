@@ -1,4 +1,4 @@
-import { DocumentNode, GraphQLSchema } from 'graphql';
+import type { DocumentNode, GraphQLSchema } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { composeLocalSchemasWithApollo } from '../../helpers';
 import { accounts, inventory, products, reviews } from './services';

@@ -9,18 +9,10 @@ import {
   printSchema,
 } from 'graphql';
 import { createRouter } from '@graphql-hive/federation-gateway-audit';
-import {
-  createGatewayRuntime,
-  GatewayRuntime,
-  useCustomFetch,
-} from '@graphql-hive/gateway-runtime';
-import {
-  ExecutionResult,
-  filterSchema,
-  getDirective,
-  MapperKind,
-  mapSchema,
-} from '@graphql-tools/utils';
+import { createGatewayRuntime, useCustomFetch } from '@graphql-hive/gateway-runtime';
+import type { GatewayRuntime } from '@graphql-hive/gateway-runtime';
+import { filterSchema, getDirective, MapperKind, mapSchema } from '@graphql-tools/utils';
+import type { ExecutionResult } from '@graphql-tools/utils';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
 
 describe('Federation Compatibility', () => {
@@ -39,7 +31,7 @@ describe('Federation Compatibility', () => {
       const error = await supergraphPathListRes.text();
       throw new Error(`Failed to fetch supergraph list: ${error}`);
     }
-    const supergraphPathList = await supergraphPathListRes.json();
+    const supergraphPathList = (await supergraphPathListRes.json()) as string[];
     for (const supergraphPath of supergraphPathList) {
       if (supergraphPath) {
         const supergraphRes = await auditRouter.fetch(supergraphPath);
@@ -49,7 +41,7 @@ describe('Federation Compatibility', () => {
         supergraphSdlMap.set(supergraphName, supergraphSdl);
         const testsPath = supergraphPath.replace('/supergraph', '/tests');
         const testsRes = await auditRouter.fetch(testsPath);
-        const testsContent = await testsRes.json();
+        const testsContent = (await testsRes.json()) as SupergraphTestDefinition;
         supergraphTestMap.set(supergraphName, testsContent);
       }
     }
