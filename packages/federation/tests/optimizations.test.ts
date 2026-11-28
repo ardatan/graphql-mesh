@@ -847,40 +847,44 @@ it('deduplicates the required fields from @key if they exists in the original qu
 
   expect(subgraphCalls[0]?.subgraphName).toBe('SUBGRAPHB');
   expect(print(parse(subgraphCalls[0]!.query))).toBe(
-    print(parse(/* GraphQL */ `
-      mutation {
-        buyBook(input: { bookUpc: "test" }) {
-          book {
-            __typename
-            upc
-            otherUpc
-            shop {
+    print(
+      parse(/* GraphQL */ `
+        mutation {
+          buyBook(input: { bookUpc: "test" }) {
+            book {
               __typename
-              id
+              upc
+              otherUpc
+              shop {
+                __typename
+                id
+              }
             }
           }
         }
-      }
-    `)),
+      `),
+    ),
   );
 
   expect(subgraphCalls[1]?.subgraphName).toBe('SUBGRAPHA');
   expect(print(parse(subgraphCalls[1]!.query))).toBe(
-    print(parse(/* GraphQL */ `
-      query ($representations: [_Any!]!) {
-        _entities(representations: $representations) {
-          __typename
-          ... on Shop {
-            name
-            location {
-              address1
-              city
-              state
+    print(
+      parse(/* GraphQL */ `
+        query ($representations: [_Any!]!) {
+          _entities(representations: $representations) {
+            __typename
+            ... on Shop {
+              name
+              location {
+                address1
+                city
+                state
+              }
             }
           }
         }
-      }
-    `)),
+      `),
+    ),
   );
 });
 
