@@ -288,16 +288,21 @@ function promoteInterfaceDeprecationsFromImplementations(
         continue;
       }
       const ifaceConfig = ifaceType.toConfig();
+      // gql17 toConfig() fields are GraphQLFieldNormalizedConfig — rebuild via a
+      // plain FieldConfig map so deprecationReason assignment typechecks.
+      const fields: Record<string, GraphQLFieldConfig<any, any>> = {
+        ...ifaceConfig.fields,
+      };
       let changed = false;
-      for (const fieldName of Object.keys(ifaceConfig.fields)) {
+      for (const fieldName of Object.keys(fields)) {
         const objectField = objectFields[fieldName];
-        const ifaceField = ifaceConfig.fields[fieldName] as GraphQLFieldConfig<any, any> | undefined;
+        const ifaceField = fields[fieldName];
         if (
           objectField?.deprecationReason != null &&
           ifaceField != null &&
           ifaceField.deprecationReason == null
         ) {
-          ifaceConfig.fields[fieldName] = {
+          fields[fieldName] = {
             ...ifaceField,
             deprecationReason: objectField.deprecationReason,
           };
@@ -305,7 +310,10 @@ function promoteInterfaceDeprecationsFromImplementations(
         }
       }
       if (changed) {
-        typeMap[iface.name] = new GraphQLInterfaceType(ifaceConfig);
+        typeMap[iface.name] = new GraphQLInterfaceType({
+          ...ifaceConfig,
+          fields,
+        });
       }
     }
   }
