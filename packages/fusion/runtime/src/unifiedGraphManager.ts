@@ -34,6 +34,36 @@ export type TransportEntryAdditions = {
  */
 export const OVERRIDE_LABELS_CONTEXT_KEY: unique symbol = Symbol.for('hive.gateway.overrideLabels');
 
+/**
+ * Default gateway progressive-override for `percent(x)` labels when the caller
+ * did not supply `handleProgressiveOverride`. Honors `PROGRESSIVE_OVERRIDE_RNG`
+ * (Hive gateway e2e) else `Math.random()`. Named labels stay inactive unless
+ * the gateway handler enables them.
+ */
+function defaultPercentOverrideHandler(label: string, _context: any): boolean {
+  if (!label.startsWith('percent(') || !label.endsWith(')')) {
+    return false;
+  }
+  const match = /^percent\((\d+(?:\.\d+)?)\)$/.exec(label);
+  const percentageStr = match?.[1];
+  if (!percentageStr) {
+    return false;
+  }
+  const parsed = parseFloat(percentageStr);
+  if (Number.isNaN(parsed) || parsed < 0 || parsed > 100) {
+    return false;
+  }
+  const rngEnv = globalThis.process?.env?.PROGRESSIVE_OVERRIDE_RNG;
+  let rng = Math.random();
+  if (rngEnv != null && rngEnv !== '') {
+    const seeded = parseFloat(rngEnv);
+    if (!Number.isNaN(seeded) && seeded >= 0 && seeded < 1) {
+      rng = seeded;
+    }
+  }
+  return rng < parsed / 100;
+}
+
 export function ensureSchema(source: GraphQLSchema | DocumentNode | string) {
   if (isSchema(source)) {
     return source;
@@ -843,8 +873,13 @@ export class UnifiedGraphManager<TContext> implements AsyncDisposable {
             (ctx as any)[key] = value;
           }
         }
-        const handleProgressiveOverride = this.opts.handleProgressiveOverride;
-        if (handleProgressiveOverride && this.overrideLabels) {
+        // Gateway owns active labels: populate OVERRIDE_LABELS_CONTEXT_KEY so
+        // stitch/federation fieldConfig.override + backbone plan cache see them.
+        // Default percent(x) uses PROGRESSIVE_OVERRIDE_RNG / Math.random when the
+        // caller did not supply handleProgressiveOverride (Hive gateway e2e).
+        if (this.overrideLabels) {
+          const handleProgressiveOverride =
+            this.opts.handleProgressiveOverride ?? defaultPercentOverrideHandler;
           const labels = new Set<string>();
           (ctx as any)[OVERRIDE_LABELS_CONTEXT_KEY] = labels;
           const jobs$: MaybePromise<void>[] = [];

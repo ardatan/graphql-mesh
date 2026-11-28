@@ -1835,6 +1835,114 @@ function planLocalFieldIsland(
 }
 
 /**
+ * Cross-schema nested Query/Mutation fields (nestedRootTypes): entity merge has
+ * no entry points for root types, so planMergedTypeFollowUps returns null.
+ * Emit Islands that re-delegate each uncovered root field via the wrap proxy
+ * (possiblyNestedProxyingResolver) onto the parent object at `flattenPath`.
+ */
+function planNestedRootTypeIslands(
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+  parentTypeName: string,
+  fieldNodes: readonly FieldNode[],
+  fragments: Record<string, FragmentDefinitionNode>,
+  variableValues: Record<string, any>,
+  flattenPath: PathSegment[],
+  incompleteReasons: string[],
+): StitchPlanNode[] {
+  const parentType = schema.getType(parentTypeName);
+  if (!isObjectType(parentType)) {
+    return [];
+  }
+  const queryType = schema.getQueryType();
+  const mutationType = schema.getMutationType();
+  if (parentType !== queryType && parentType !== mutationType) {
+    return [];
+  }
+  const islands: StitchPlanNode[] = [];
+  for (const fieldNode of mergeFieldNodesByResponseKey(fieldNodes)) {
+    if (fieldNode.name.value === '__typename') {
+      continue;
+    }
+    if (!parentType.getFields()[fieldNode.name.value]) {
+      continue;
+    }
+    let continuePlan: StitchPlanNode | undefined;
+    if (fieldNode.selectionSet) {
+      const field = parentType.getFields()[fieldNode.name.value]!;
+      const returnType = getNamedType(field.type);
+      const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
+      const childPath = [...flattenPath, responseKey];
+      const nestedFields = flattenToFieldNodes(fieldNode.selectionSet.selections, fragments);
+      if (isObjectType(returnType) && (returnType === queryType || returnType === mutationType)) {
+        // Nested root again (schema2Query { schema1Boolean }): recurse so
+        // cross-schema leaves under the nested root also get Islands.
+        const nested = planNestedRootTypeIslands(
+          schema,
+          stitchingInfo,
+          returnType.name,
+          nestedFields,
+          fragments,
+          variableValues,
+          childPath,
+          incompleteReasons,
+        );
+        if (nested.length === 1) {
+          continuePlan = nested[0];
+        } else if (nested.length > 1) {
+          continuePlan = { kind: 'Sequence', nodes: nested };
+        }
+      } else if (
+        (isObjectType(returnType) || isAbstractType(returnType)) &&
+        stitchingInfo.mergedTypes[returnType.name]
+      ) {
+        const merged = stitchingInfo.mergedTypes[returnType.name]!;
+        const someSource = merged.targetSubschemas.keys().next().value as Subschema | undefined;
+        if (someSource) {
+          continuePlan =
+            planMergedTypeFollowUps(
+              schema,
+              stitchingInfo,
+              returnType.name,
+              someSource,
+              nestedFields,
+              fragments,
+              variableValues,
+              childPath,
+              incompleteReasons,
+            ) ?? undefined;
+        }
+      }
+      if (!continuePlan && (isObjectType(returnType) || isInterfaceType(returnType))) {
+        const localIslands = planLocalFieldIslands(
+          schema,
+          stitchingInfo,
+          returnType.name,
+          nestedFields,
+          fragments,
+          variableValues,
+          childPath,
+          incompleteReasons,
+        );
+        if (localIslands.length === 1) {
+          continuePlan = localIslands[0];
+        } else if (localIslands.length > 1) {
+          continuePlan = { kind: 'Sequence', nodes: localIslands };
+        }
+      }
+    }
+    islands.push({
+      kind: 'Island',
+      parentTypeName,
+      fieldNode,
+      flattenPaths: [flattenPath],
+      continue: continuePlan,
+    });
+  }
+  return islands;
+}
+
+/**
  * Emit Islands for gateway-local fields among `fieldNodes` on `parentTypeName`.
  * Used for nested `@resolveTo` / additionalResolvers under a Fetch path.
  */
@@ -3731,7 +3839,7 @@ function planRootField(
       });
     }
 
-    const followUp = planMergedTypeFollowUps(
+    let followUp = planMergedTypeFollowUps(
       schema,
       stitchingInfo,
       returnTypeName,
@@ -3742,6 +3850,30 @@ function planRootField(
       [responseKey],
       incompleteReasons,
     );
+    // Keyless nested Query/Mutation: no entity resolvers, so plan Islands that
+    // re-delegate cross-schema root fields onto the parent (nestedRootTypes).
+    if (
+      !followUp &&
+      returnType &&
+      isObjectType(returnType) &&
+      (returnType === schema.getQueryType() || returnType === schema.getMutationType())
+    ) {
+      const nestedRootIslands = planNestedRootTypeIslands(
+        schema,
+        stitchingInfo,
+        returnTypeName,
+        followUpFieldNodes,
+        fragments,
+        variableValues,
+        [responseKey],
+        incompleteReasons,
+      );
+      if (nestedRootIslands.length === 1) {
+        followUp = nestedRootIslands[0]!;
+      } else if (nestedRootIslands.length > 1) {
+        followUp = { kind: 'Sequence', nodes: nestedRootIslands };
+      }
+    }
     return sequenceRootFollowUps(rooted, followUp);
   }
 
@@ -3834,9 +3966,30 @@ export function buildStitchPlan(
   }
 }
 
+/**
+ * Stable subschema identity for Fetch coalesce/union keys.
+ * Named subschemas (federation clones) keep `name` so same-name computed
+ * isolation can still union. Unnamed stitch fixtures must not collapse to
+ * `''` — products+inventory Product hops would share `|Product|` and
+ * `tryUnionEntityFetches` would drop the products hop.
+ */
+const anonSubschemaIds = new WeakMap<object, string>();
+let anonSubschemaSeq = 0;
+function subschemaIdentityKey(subschema: { name?: string | null }): string {
+  if (subschema.name) {
+    return subschema.name;
+  }
+  let id = anonSubschemaIds.get(subschema as object);
+  if (!id) {
+    id = `anon:${++anonSubschemaSeq}`;
+    anonSubschemaIds.set(subschema as object, id);
+  }
+  return id;
+}
+
 /** Stable identity for coalescing sibling/adjacent Fetches (includes path). */
 function coalesceFetchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): string | null {
-  const sub = node.subschema.name ?? '';
+  const sub = subschemaIdentityKey(node.subschema);
   const paths = node.flattenPaths;
   if (node.entityTypeName && paths?.length) {
     return `e:${sub}:${node.entityTypeName}:${paths.map(p => p.join('\0')).join('/')}`;
@@ -3876,7 +4029,7 @@ function entityBatchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): strin
   if (!node.flattenPaths?.length) {
     return null;
   }
-  return `${node.subschema.name ?? ''}|${node.entityTypeName}|${selectionSetKey(node.selectionSet)}|${runIfKey(node.runIf)}`;
+  return `${subschemaIdentityKey(node.subschema)}|${node.entityTypeName}|${selectionSetKey(node.selectionSet)}|${runIfKey(node.runIf)}`;
 }
 
 /** Same subgraph entity (selection/path ignored) - candidate for field union. */
@@ -3887,7 +4040,7 @@ function entityTypeKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): string
   if (!fetchFlattenPaths(node).length) {
     return null;
   }
-  return `${node.subschema.name ?? ''}|${node.entityTypeName}|${runIfKey(node.runIf)}`;
+  return `${subschemaIdentityKey(node.subschema)}|${node.entityTypeName}|${runIfKey(node.runIf)}`;
 }
 
 function fieldResponseKey(field: FieldNode): string {

@@ -82,7 +82,16 @@ function readParentField(
     return defaultFieldResolver(parent, args, context, info);
   }
 
-  return undefined;
+  // Missing leaf on ExternalObject: still run resolveExternalValue so stamped
+  // UNPATHED_ERRORS / merge failures surface (classic DMR parity). Returning
+  // undefined lets graphql-js emit a generic nullability error instead.
+  return resolveExternalValue(
+    undefined,
+    getUnpathedErrors(parent),
+    getSubschema(parent, responseKey),
+    context,
+    info,
+  );
 }
 
 function hydrateIfMerged(value: any, context: Record<string, any>, info: GraphQLResolveInfo): any {

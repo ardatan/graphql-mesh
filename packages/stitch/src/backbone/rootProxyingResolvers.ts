@@ -1,10 +1,10 @@
 import {
   defaultFieldResolver,
+  GraphQLError,
   isObjectType,
   Kind,
   type DocumentNode,
   type FragmentDefinitionNode,
-  type GraphQLError,
   type GraphQLFieldResolver,
   type GraphQLSchema,
   type OperationDefinitionNode,
@@ -169,12 +169,32 @@ function stampFieldErrorsOnTree(
  * - partial object -> stamp UNPATHED_ERRORS so nested merged resolvers report
  *   them via resolveExternalValue (classic parity)
  */
+function asThrowableGraphQLError(error: GraphQLError | Error | Record<string, any>): GraphQLError {
+  if (error instanceof GraphQLError) {
+    return error;
+  }
+  if (error instanceof Error) {
+    return new GraphQLError(error.message, { originalError: error });
+  }
+  // Plain executor payloads `{ message, path, extensions }` — graphql-js would
+  // wrap as "Unexpected error value" if thrown as-is.
+  const message =
+    typeof (error as any)?.message === 'string' ? (error as any).message : String(error);
+  return new GraphQLError(message, {
+    path: Array.isArray((error as any)?.path) ? (error as any).path : undefined,
+    extensions:
+      (error as any)?.extensions != null && typeof (error as any).extensions === 'object'
+        ? (error as any).extensions
+        : undefined,
+  });
+}
+
 function applyBackboneResult(
   result: { data?: Record<string, any> | null; errors?: GraphQLError[] } | null,
   responseKey: string | number,
 ): any {
   const value = result?.data?.[responseKey as string];
-  const fieldErrors = fieldErrorsForKey(result?.errors, responseKey);
+  const fieldErrors = fieldErrorsForKey(result?.errors, responseKey).map(asThrowableGraphQLError);
   if (fieldErrors.length && value == null) {
     if (fieldErrors.length === 1) {
       throw fieldErrors[0];
@@ -238,6 +258,11 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
                 selectionHasDeferOrStream(f.selectionSet.selections),
               )))
         ) {
+          return previousResolve(root, args, context, info);
+        }
+        // Nested Query/Mutation fields (nestedRootTypes, RenameRootTypes) must
+        // not re-enter the plan — path.prev means we are not at operation root.
+        if (info?.path?.prev != null) {
           return previousResolve(root, args, context, info);
         }
         const responseKey = info.path.key;

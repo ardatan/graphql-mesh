@@ -261,7 +261,10 @@ type Subscription {wave:String}
 
     const firstErrorWithStack = String(errorLogSpy.mock.calls[0][0]);
     expect(firstErrorWithStack).toContain('This is an error');
-    expect(firstErrorWithStack).toContain('at Object.throwMe (');
+    // Backbone Island invokes the user resolve unbound (same as graphql-js
+    // executeField). Arrow property resolvers show `at throwMe`; method
+    // shorthand can show `at Object.throwMe`.
+    expect(firstErrorWithStack).toMatch(/at (Object\.)?throwMe \(/);
   });
 
   it('prints errors with stack traces of the original errors in development', async () => {
@@ -312,7 +315,7 @@ type Subscription {wave:String}
       stack: string[];
     };
     expect(serializedOriginalError?.message).toContain('This is an error');
-    expect(serializedOriginalError?.stack).toContain('at Object.throwMe (');
+    expect(serializedOriginalError?.stack).toMatch(/at (Object\.)?throwMe \(/);
   });
 
   it('generated consistent schema', async () => {

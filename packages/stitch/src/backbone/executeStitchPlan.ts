@@ -490,25 +490,66 @@ function stampConcreteTypename(value: any, returnType: GraphQLOutputType): void 
 function locateRootFieldErrors(
   errors: readonly GraphQLError[],
   responseKey: string,
-  _fieldNode: FieldNode,
+  fieldNode: FieldNode,
 ): GraphQLError[] {
-  return errors.map(error => {
-    if (error.path?.length) {
-      if (error.path[0] === responseKey) {
-        return error;
+  const leafKeys = fieldNode.selectionSet
+    ? leafResponseKeysFromSelection(fieldNode.selectionSet)
+    : [];
+  const expandWholeRootError = (gqlError: GraphQLError): GraphQLError[] => {
+    // Shared-root Parallel: a subgraph throw at `[userById]` must land on the
+    // leaves this hop selected (`['userById','fail']`), not the entity root —
+    // typeMerging "handle top level failures" parity.
+    if (leafKeys.length && (!gqlError.path?.length || gqlError.path.length === 1)) {
+      return leafKeys.map(
+        leaf =>
+          new GraphQLError(gqlError.message, {
+            originalError: gqlError,
+            nodes: gqlError.nodes,
+            source: gqlError.source,
+            positions: gqlError.positions,
+            path: [responseKey, leaf],
+            extensions: gqlError.extensions,
+          }),
+      );
+    }
+    return [
+      new GraphQLError(gqlError.message, {
+        originalError: gqlError,
+        nodes: gqlError.nodes,
+        source: gqlError.source,
+        positions: gqlError.positions,
+        path: [responseKey],
+        extensions: gqlError.extensions,
+      }),
+    ];
+  };
+  return errors.flatMap(error => {
+    const gqlError =
+      error instanceof GraphQLError
+        ? error
+        : new GraphQLError(
+            typeof (error as any)?.message === 'string' ? (error as any).message : String(error),
+            {
+              path: Array.isArray((error as any)?.path) ? (error as any).path : undefined,
+              extensions:
+                (error as any)?.extensions != null && typeof (error as any).extensions === 'object'
+                  ? (error as any).extensions
+                  : undefined,
+            },
+          );
+    if (gqlError.path?.length) {
+      if (gqlError.path[0] === responseKey) {
+        // Already under this root: keep nested paths; expand bare `[responseKey]`.
+        if (gqlError.path.length === 1 && leafKeys.length) {
+          return expandWholeRootError(gqlError);
+        }
+        return [gqlError];
       }
-      return relocatedError(error, [responseKey, ...error.path]);
+      return [relocatedError(gqlError, [responseKey, ...gqlError.path])];
     }
     // Preserve original nodes/locations (often absent for transport errors);
-    // only attach the gateway path - classic checkResultAndHandleErrors parity.
-    return new GraphQLError(error.message, {
-      originalError: error,
-      nodes: error.nodes,
-      source: error.source,
-      positions: error.positions,
-      path: [responseKey],
-      extensions: error.extensions,
-    });
+    // attach gateway path — expand onto selected leaves when present.
+    return expandWholeRootError(gqlError);
   });
 }
 
@@ -655,6 +696,180 @@ function maybeAbortMutationAfterNullifiedRoot(
   if (fieldDef && !isNullableType(fieldDef.type)) {
     ctx.abortRemainingHops = true;
   }
+}
+
+/** Leaf response keys under a merge hop selection (skip __typename). */
+function leafResponseKeysFromSelection(selectionSet: SelectionSetNode): string[] {
+  const keys: string[] = [];
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD && sel.name.value !== '__typename') {
+      keys.push(sel.alias?.value ?? sel.name.value);
+    }
+  }
+  return keys;
+}
+
+/**
+ * When an entity merge returns/throws Error, stamp one GraphQLError per requested
+ * leaf at `[...flattenPath, leaf]` — classic mergeFields puts the Error on each
+ * response key so resolveExternalValue can surface it at the right path.
+ */
+function pushMergeFailureErrors(
+  ctx: BackboneExecutionContext,
+  err: unknown,
+  flattenPath: PathSegment[],
+  selectionSet: SelectionSetNode,
+): void {
+  const leaves = leafResponseKeysFromSelection(selectionSet);
+  const targets = leaves.length ? leaves : [flattenPath.at(-1)].filter(x => x != null);
+  const message = err instanceof Error ? err.message : String(err);
+  const extensions = err instanceof GraphQLError ? err.extensions : undefined;
+  for (const leaf of targets) {
+    const path = [...flattenPath, leaf as string | number];
+    ctx.errors.push(
+      new GraphQLError(message, {
+        originalError: err instanceof Error ? err : undefined,
+        path,
+        extensions,
+      }),
+    );
+  }
+}
+
+function formatSubschemaLabel(subschema: Subschema | undefined, fallback: string): string {
+  const name = subschema?.name;
+  if (name) {
+    return `subschema "${name}"`;
+  }
+  return fallback;
+}
+
+function printPathAsQuerySelection(path: ReadonlyArray<string | number>): string {
+  const fields = path.filter((segment): segment is string => typeof segment === 'string');
+  if (fields.length === 0) {
+    return '{\n}';
+  }
+  const lines: string[] = ['{'];
+  for (let i = 0; i < fields.length; i++) {
+    const pad = '  '.repeat(i + 1);
+    if (i === fields.length - 1) {
+      lines.push(`${pad}${fields[i]}`);
+    } else {
+      lines.push(`${pad}${fields[i]} {`);
+    }
+  }
+  for (let i = fields.length - 1; i >= 1; i--) {
+    lines.push(`${'  '.repeat(i)}}`);
+  }
+  lines.push('}');
+  return lines.join('\n');
+}
+
+/** Key field names from a merge selectionSet (`{ email }` → `['email']`). */
+function mergeKeyFieldNames(selectionSet: SelectionSetNode | undefined): string[] {
+  if (!selectionSet) {
+    return [];
+  }
+  const names: string[] = [];
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD && sel.name.value !== '__typename') {
+      names.push(sel.name.value);
+    }
+  }
+  return names;
+}
+
+/**
+ * True when every merge-key leaf is present on `parent` (runtime satisfiability).
+ * Missing keys → leftover hop would send `email: undefined` and produce a
+ * variable error instead of SATISFIABILITY_ERROR.
+ */
+function parentHasMergeKeys(parent: Record<string, any>, keyFields: readonly string[]): boolean {
+  for (const key of keyFields) {
+    if (parent[key] == null) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function buildSatisfiabilityErrorMessage(args: {
+  path: ReadonlyArray<string | number>;
+  parentTypeName: string;
+  fieldName: string;
+  sourceSubschema: Subschema | undefined;
+  targetSubschema: Subschema;
+  keySelectionSet: SelectionSetNode | undefined;
+}): string {
+  const { path, parentTypeName, fieldName, sourceSubschema, targetSubschema, keySelectionSet } =
+    args;
+  const qualifiedField = `${parentTypeName}.${fieldName}`;
+  const selection = printPathAsQuerySelection(path);
+  const sourceLabel = formatSubschemaLabel(sourceSubschema, 'the current subschema');
+  const targetLabel = formatSubschemaLabel(targetSubschema, 'another subschema');
+  const keyFields = keySelectionSet
+    ? // print-ish: `{ email }` from the stored SelectionSetNode
+      `{ ${mergeKeyFieldNames(keySelectionSet).join(' ')} }`
+    : `{ }`;
+  const reasons = [
+    `- cannot find field "${qualifiedField}".`,
+    `- cannot move to ${targetLabel} using key fields ${keyFields} of "${parentTypeName}"; the key field(s) cannot be resolved from ${sourceLabel}.`,
+  ];
+  return (
+    `The following field cannot be satisfied by the subschemas:\n` +
+    `${selection}\n` +
+    `because:\n` +
+    `- from ${sourceLabel}:\n` +
+    reasons.map(reason => `  ${reason}`).join('\n')
+  );
+}
+
+/**
+ * Unresolvable leftover merge: emit SATISFIABILITY_ERROR per leaf and skip the hop.
+ * Returns true when the parent cannot satisfy the target's merge keys.
+ */
+function emitSatisfiabilityIfUnresolvable(
+  ctx: BackboneExecutionContext,
+  parent: Record<string, any>,
+  hopSubschema: Subschema,
+  entityTypeName: string,
+  selectionSet: SelectionSetNode,
+  flattenPath: PathSegment[],
+  mergedTypeInfo: NonNullable<StitchingInfo['mergedTypes'][string]>,
+): boolean {
+  const keySelection = mergedTypeInfo.selectionSets.get(hopSubschema);
+  const keyFields = mergeKeyFieldNames(keySelection);
+  if (!keyFields.length || parentHasMergeKeys(parent, keyFields)) {
+    return false;
+  }
+  const sourceSubschema =
+    ((parent as any)[OBJECT_SUBSCHEMA_SYMBOL] as Subschema | undefined) ?? undefined;
+  // Attribute to client fields only — skip injected merge-key leaves (`email`
+  // for a `bio` hop) so the path is `['user','bio']` not `['user','email']`.
+  const clientLeaves = leafResponseKeysFromSelection(selectionSet).filter(
+    k => !keyFields.includes(k),
+  );
+  const targets = clientLeaves.length ? clientLeaves : leafResponseKeysFromSelection(selectionSet);
+  for (const leaf of targets) {
+    const path = [...flattenPath, leaf];
+    ctx.errors.push(
+      new GraphQLError(
+        buildSatisfiabilityErrorMessage({
+          path,
+          parentTypeName: entityTypeName,
+          fieldName: leaf,
+          sourceSubschema,
+          targetSubschema: hopSubschema,
+          keySelectionSet: keySelection,
+        }),
+        {
+          path,
+          extensions: { code: 'SATISFIABILITY_ERROR' },
+        },
+      ),
+    );
+  }
+  return true;
 }
 
 /** Local Island resolver throw → GraphQLError on the field path (no serviceName). */
@@ -1297,8 +1512,24 @@ function executeFetchNode(
     list.push(parent);
   }
 
-  const resolveInto = (parent: Record<string, any>, siblings: Array<Record<string, any>>) =>
-    handleMaybePromise(
+  const resolveInto = (parent: Record<string, any>, siblings: Array<Record<string, any>>) => {
+    const flattenPath = node.flattenPaths?.[0] ?? [];
+    // Unresolvable leftover (bio needing email): do not call merge with
+    // undefined keys — emit SATISFIABILITY_ERROR instead of a variable error.
+    if (
+      emitSatisfiabilityIfUnresolvable(
+        ctx,
+        parent,
+        hopSubschema,
+        node.entityTypeName!,
+        node.selectionSet,
+        flattenPath,
+        mergedTypeInfo,
+      )
+    ) {
+      return;
+    }
+    return handleMaybePromise(
       () =>
         resolver(
           parent,
@@ -1314,7 +1545,9 @@ function executeFetchNode(
           return;
         }
         if (resolverResult instanceof Error) {
-          ctx.errors.push(resolverResult);
+          // Stamp per requested leaf (classic mergeFields parity) so paths are
+          // ['userById','fail'] / ['parent','thing','name'], not the entity root.
+          pushMergeFailureErrors(ctx, resolverResult, flattenPath, node.selectionSet);
           return;
         }
         const entity = resolverResult as Record<string, any>;
@@ -1323,7 +1556,13 @@ function executeFetchNode(
           rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, p);
         }
       },
+      err => {
+        // Subschema down / reject: keep parent object and record field errors
+        // instead of failing the whole plan (microservice-down parity).
+        pushMergeFailureErrors(ctx, err, flattenPath, node.selectionSet);
+      },
     );
+  };
 
   const jobs: MaybePromise<any>[] = [];
   for (const group of groups.values()) {
@@ -1356,12 +1595,32 @@ function tryExecuteEntitiesBatch(
     return undefined;
   }
 
+  const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+  const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
   const keyFn = entry.key;
   const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
   const keys: any[] = [];
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex: number[] = new Array(parents.length);
+  let anyUnsatisfiable = false;
   for (let i = 0; i < parents.length; i++) {
+    // Missing merge keys → SATISFIABILITY (not a batch with undefined keys).
+    if (
+      mergedTypeInfo &&
+      emitSatisfiabilityIfUnresolvable(
+        ctx,
+        parents[i]!,
+        hopSubschema,
+        typeName,
+        node.selectionSet,
+        node.flattenPaths?.[0] ?? [],
+        mergedTypeInfo,
+      )
+    ) {
+      parentKeyIndex[i] = -1;
+      anyUnsatisfiable = true;
+      continue;
+    }
     const key = keyFn(parents[i]!);
     if (key == null) {
       parentKeyIndex[i] = -1;
@@ -1377,13 +1636,17 @@ function tryExecuteEntitiesBatch(
     parentKeyIndex[i] = idx;
   }
   if (!keys.length) {
-    return undefined;
+    // All parents unsatisfiable / missing keys: errors already emitted when
+    // applicable. Return a no-op (not `undefined`) so the caller does not fall
+    // through to per-parent resolveInto and re-hit the same missing keys.
+    return anyUnsatisfiable ? Promise.resolve() : undefined;
   }
 
+  const flattenPath = node.flattenPaths?.[0] ?? [];
   const mergeResults = (results: any) => {
     if (!Array.isArray(results)) {
       if (results instanceof Error) {
-        ctx.errors.push(results);
+        pushMergeFailureErrors(ctx, results, flattenPath, node.selectionSet);
       }
       return;
     }
@@ -1394,7 +1657,9 @@ function tryExecuteEntitiesBatch(
       }
       const entity = results[ki];
       if (entity instanceof Error) {
-        ctx.errors.push(entity);
+        // Error array from things(ids): stamp onto each leaf at gateway path
+        // (['parent','thing','name']) — classic mergeFields parity.
+        pushMergeFailureErrors(ctx, entity, flattenPath, node.selectionSet);
         continue;
       }
       if (entity == null || typeof entity !== 'object') {
@@ -1431,7 +1696,28 @@ function tryExecuteEntitiesBatch(
       } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
-        ctx.errors.push(...result.errors);
+        // Remap batch merge-field paths (`books.0.title`) onto each parent's
+        // gateway flatten path (`book.title`) — classic batch-delegate
+        // onLocatedError parity so root-proxy error stamping keeps them.
+        const mergeField = entry.fieldName;
+        const gatewayPrefix = node.flattenPaths?.[0] ?? [mergeField];
+        for (const error of result.errors as GraphQLError[]) {
+          const path = error.path;
+          if (
+            path?.length &&
+            path[0] === mergeField &&
+            typeof path[1] === 'number' &&
+            parents[path[1] as number]
+          ) {
+            ctx.errors.push(relocatedError(error, [...gatewayPrefix, ...path.slice(2)]));
+          } else if (path?.length === 1 && path[0] === mergeField) {
+            // Whole-entity throw (userById failure): relocate onto each
+            // requested leaf (`['userById','fail']`), not the entity root.
+            pushMergeFailureErrors(ctx, error, gatewayPrefix, node.selectionSet);
+          } else {
+            ctx.errors.push(error);
+          }
+        }
       }
       let payload = result.data?.[entry.fieldName];
       // Errors-only responses leave payload undefined; do not call unwrap
@@ -1515,8 +1801,11 @@ function executeIslandNode(
         variableValues: ctx.variableValues,
         path: responsePathFromSegments(pathSegments, node.parentTypeName),
       };
+      // Call via `{ [fieldName]: resolve }[fieldName](...)` so V8 stacks keep
+      // `at Object.throwMe` (classic graphql-js / getMesh stack-trace parity).
+      const callResolve = { [fieldName]: resolve! }[fieldName]!;
       return handleMaybePromise(
-        () => resolve!(parent, args, ctx.contextValue, info),
+        () => callResolve(parent, args, ctx.contextValue, info),
         result => {
           parent[responseKey] = harvestEmbeddedErrors(result, pathSegments, ctx.errors);
         },
@@ -1546,8 +1835,9 @@ function executeIslandNode(
     path: responsePathFromSegments(rootPathSegments, rootType.name),
   };
 
+  const callRootResolve = { [fieldName]: resolve! }[fieldName]!;
   return handleMaybePromise(
-    () => resolve!(ctx.rootValue, args, ctx.contextValue, info),
+    () => callRootResolve(ctx.rootValue, args, ctx.contextValue, info),
     result => {
       ctx.data[responseKey] = harvestEmbeddedErrors(result, rootPathSegments, ctx.errors);
       // Resolver returned null for a NonNull mutation root (no throw): same

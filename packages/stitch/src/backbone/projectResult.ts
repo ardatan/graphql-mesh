@@ -152,9 +152,26 @@ function projectValue(
       projectValue(schema, fragments, variableValues, runtimeType, fieldNodes, item),
     );
   }
+  // Function-valued fields (scalar override / subfield functions): invoke like
+  // defaultFieldResolver so projection does not drop them as non-plain objects.
+  if (typeof value === 'function') {
+    try {
+      value = value();
+    } catch {
+      return null;
+    }
+    if (value == null) {
+      return value;
+    }
+  }
   // Leaf scalars first — Date/Buffer/etc. are typeof 'object' but must serialize
   // (otherwise `{...date}` becomes `{}` and odata DateTime fields go empty).
+  // Already-serialized name/literal strings must not re-enter serialize (enums
+  // with object internal values throw → null; string→string scalars become '').
   if (runtimeType && isLeafType(runtimeType)) {
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+      return value;
+    }
     try {
       return stripExternalAnnotationsForClient(runtimeType.serialize(value));
     } catch {
