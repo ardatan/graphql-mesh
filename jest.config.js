@@ -47,6 +47,8 @@ if (process.env.LEAK_TEST) {
   testMatch.push('!**/packages/federation/tests/backbone/fold-gates.test.ts');
   // Backbone fold-reuse retains process-lifetime handles under detectLeaks.
   testMatch.push('!**/packages/stitch/tests/backbone/fold-reuse.test.ts');
+  // Federation optimizations suite retains process-lifetime handles under detectLeaks (gql16 CI).
+  testMatch.push('!**/packages/federation/tests/optimizations.test.ts');
 }
 
 testMatch.push(process.env.INTEGRATION_TEST ? '!**/packages/**' : '!**/examples/**');
