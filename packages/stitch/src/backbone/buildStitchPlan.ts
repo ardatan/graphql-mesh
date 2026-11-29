@@ -27,6 +27,7 @@ import { buildPlanSchedule, collectExecutableHops, planHasCondition } from './pl
 import { flattenPlanControlFlow } from './planShape.js';
 import { preparePlanDocuments } from './preparePlanDocuments.js';
 import {
+  andRunIf,
   collectVariableDefaults,
   flattenConditionsToRunIf,
   orRunIf,
@@ -7765,22 +7766,29 @@ function wrapRootFieldWithRunIf(field: FieldNode, plan: StitchPlanNode): StitchP
   return stampRunIf(plan, gate.clauses);
 }
 
-/** Assign `runIf` onto every hop (does not AND with existing — replaces). */
+/**
+ * AND `runIf` onto every hop (and BatchFetch aliases). Nested Island/hop gates
+ * (e.g. `badge @include($inner)` under `viewer @include($outer)`) must stay —
+ * replacing would drop `$inner` and run the hop whenever `$outer` alone is true.
+ */
 function assignRunIfDeep(node: StitchPlanNode, runIf: StitchRunIf | undefined): StitchPlanNode {
   if (node.kind === 'Fetch') {
-    return { ...node, runIf };
+    return { ...node, runIf: andRunIf(node.runIf, runIf) };
   }
   if (node.kind === 'BatchFetch') {
     return {
       ...node,
-      runIf,
-      aliases: node.aliases.map(a => ({ ...a, runIf })),
+      runIf: andRunIf(node.runIf, runIf),
+      aliases: node.aliases.map(a => ({
+        ...a,
+        runIf: andRunIf(a.runIf, runIf),
+      })),
     };
   }
   if (node.kind === 'Island') {
     return {
       ...node,
-      runIf,
+      runIf: andRunIf(node.runIf, runIf),
       continue: node.continue ? assignRunIfDeep(node.continue, runIf) : undefined,
     };
   }
@@ -7920,9 +7928,11 @@ function buildCompletePlan(
       continue;
     }
     const cleaned = stripOwnSkipIncludeDirectives(fieldNode);
+    // Introspection: group by response key + args (+ remaining directives).
+    // Skip/include are stripped on `cleaned` so `$a`/`$b` still OR-coalesce.
     const key =
       fieldNode.name.value === '__schema' || fieldNode.name.value === '__type'
-        ? `intro:${fieldNode.name.value}:${directivesIdentity(fieldNode.directives)}`
+        ? `intro:${fieldNodeKey(cleaned)}:${directivesIdentity(cleaned.directives)}`
         : fieldNodeKey(cleaned);
     const list = rootOccs.get(key);
     if (list) {
@@ -7935,21 +7945,6 @@ function buildCompletePlan(
   for (const key of rootOrder) {
     const occurrences = rootOccs.get(key)!;
     const first = occurrences[0]!;
-    // Mixed ops: plan introspection roots as Islands so `__type`/`__schema`
-    // resolve alongside ordinary fields. Pure introspection never reaches the
-    // planner (executor createDefaultExecutor path).
-    if (first.name.value === '__schema' || first.name.value === '__type') {
-      const rootType = getDefinedRootType(schema, operation.operation);
-      const cleaned = stripOwnSkipIncludeDirectives(first);
-      rootNodes.push(
-        wrapRootOccurrencesWithOrRunIf(occurrences, {
-          kind: 'Island',
-          parentTypeName: rootType.name,
-          fieldNode: cleaned,
-        }),
-      );
-      continue;
-    }
     // Merge cleaned selections across occurrences; OR their gates on the hop.
     let mergedCleaned = stripOwnSkipIncludeDirectives(first);
     for (let i = 1; i < occurrences.length; i++) {
@@ -7957,6 +7952,20 @@ function buildCompletePlan(
         mergedCleaned,
         stripOwnSkipIncludeDirectives(occurrences[i]!),
       );
+    }
+    // Mixed ops: plan introspection roots as Islands so `__type`/`__schema`
+    // resolve alongside ordinary fields. Pure introspection never reaches the
+    // planner (executor createDefaultExecutor path).
+    if (first.name.value === '__schema' || first.name.value === '__type') {
+      const rootType = getDefinedRootType(schema, operation.operation);
+      rootNodes.push(
+        wrapRootOccurrencesWithOrRunIf(occurrences, {
+          kind: 'Island',
+          parentTypeName: rootType.name,
+          fieldNode: mergedCleaned,
+        }),
+      );
+      continue;
     }
     const planned = planRootField(
       schema,
