@@ -3027,7 +3027,7 @@ export function executeStitchPlan(
 
   // Live map: defaults / Yoga `undefined` ghosts are handled on first read via
   // `ensureVariableValue` (Condition / runIf / hop binds / Island args).
-  const requestVariables = request.variables ?? {};
+  const requestVariables: Record<string, any> = { ...(request.variables ?? {}) };
   const variableValues: Record<string, any> = { ...requestVariables };
   const suppliedVariableNames = new Set<string>();
   for (const name of Object.keys(requestVariables)) {

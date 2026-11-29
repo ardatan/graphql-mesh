@@ -40,6 +40,9 @@ import { copyPlanResolvedFields, PLAN_RESOLVED_KEYS } from './planResolvedFields
 /** Same key executeStitchPlan / rootProxy use for local Island root leaves. */
 const LOCAL_ROOT_LEAF_KEYS = Symbol.for('graphql-tools.stitch.localRootLeafKeys');
 
+/** Local root Island already produced wire form — do not serialize again. */
+const ALREADY_SERIALIZED = Symbol.for('graphql-tools.stitch.alreadySerialized');
+
 function isPlainObject(value: object): boolean {
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
@@ -100,6 +103,49 @@ function stripExternalAnnotationsForClient(value: any): any {
     out[key] = stripExternalAnnotationsForClient((value as Record<string, any>)[key]);
   }
   return out;
+}
+
+function pushProjectionError(
+  errors: GraphQLError[] | undefined,
+  err: unknown,
+  fieldNodes: FieldNode[],
+  responsePath: ReadonlyArray<string | number>,
+): void {
+  if (!errors) {
+    return;
+  }
+  if (err instanceof GraphQLError) {
+    errors.push(
+      err.path?.length
+        ? err
+        : new GraphQLError(err.message, {
+            nodes: err.nodes,
+            path: responsePath.length ? [...responsePath] : undefined,
+            originalError: err.originalError ?? err,
+            extensions: err.extensions,
+          }),
+    );
+  } else {
+    errors.push(
+      new GraphQLError(err instanceof Error ? err.message : String(err), {
+        nodes: fieldNodes,
+        path: responsePath.length ? [...responsePath] : undefined,
+        originalError: err instanceof Error ? err : undefined,
+      }),
+    );
+  }
+}
+
+/** List-item nullability: `[T]!` items may be null; `[T!]!` items may not. */
+function listItemTypeIsNullable(fieldType: GraphQLOutputType | undefined): boolean {
+  if (fieldType == null) {
+    return true;
+  }
+  const listType = getNullableType(fieldType);
+  if (!isListType(listType)) {
+    return true;
+  }
+  return !isNonNullType(listType.ofType);
 }
 
 /**
@@ -171,30 +217,12 @@ export function projectDataToOperation(
         field ?? null,
         contextValue,
         [responseKey],
+        errors,
       );
     } catch (err) {
       projected[responseKey] = null;
       if (errors) {
-        if (err instanceof GraphQLError) {
-          errors.push(
-            err.path?.length
-              ? err
-              : new GraphQLError(err.message, {
-                  nodes: err.nodes,
-                  path: [responseKey],
-                  originalError: err.originalError ?? err,
-                  extensions: err.extensions,
-                }),
-          );
-        } else {
-          errors.push(
-            new GraphQLError(err instanceof Error ? err.message : String(err), {
-              nodes: fieldNodes,
-              path: [responseKey],
-              originalError: err instanceof Error ? err : undefined,
-            }),
-          );
-        }
+        pushProjectionError(errors, err, fieldNodes, [responseKey]);
       } else if (err instanceof GraphQLError) {
         throw err;
       } else {
@@ -465,19 +493,34 @@ function projectValue(
       ? value[responseKey]
       : value[nestedFieldNode.name.value];
     const fromSubgraph = OBJECT_SUBSCHEMA_SYMBOL in value;
-    projected[responseKey] = projectValue(
-      schema,
-      fragments,
-      variableValues,
-      field ? getNamedType(field.type) : undefined,
-      nestedFieldNodes,
-      raw,
-      fromSubgraph,
-      value,
-      field ?? null,
-      contextValue,
-      [...responsePath, responseKey],
-    );
+    const nestedPath = [...responsePath, responseKey];
+    try {
+      projected[responseKey] = projectValue(
+        schema,
+        fragments,
+        variableValues,
+        field ? getNamedType(field.type) : undefined,
+        nestedFieldNodes,
+        raw,
+        fromSubgraph,
+        value,
+        field ?? null,
+        contextValue,
+        nestedPath,
+        errors,
+      );
+    } catch (err) {
+      // Nullable nested field: null only this key so siblings (e.g. viewer.name)
+      // survive. Non-null bubbles to the parent response position.
+      if (field && isNonNullType(field.type)) {
+        throw err;
+      }
+      projected[responseKey] = null;
+      pushProjectionError(errors, err, nestedFieldNodes, nestedPath);
+      if (!errors) {
+        throw err;
+      }
+    }
   }
   // Abstract parent fields need __typename for graphql-js resolveType even when
   // the client selection only used inline fragments (no explicit __typename).
@@ -496,9 +539,9 @@ function projectValue(
     });
   }
   // Local (non-ExternalObject) parents still need unselected own props for
-  // downstream resolvers (e.g. `_id` for inherited Node.id). Do not copy keys
-  // that are schema fields — those must run their resolvers (avoid double
-  // `User:${name}` application when `name` was already a raw parent prop).
+  // downstream resolvers (e.g. `_id` for inherited Node.id). Keep them
+  // non-enumerable so direct-executor clients only see selected schema fields
+  // (e.g. do not leak `internalNotes`).
   if (!(OBJECT_SUBSCHEMA_SYMBOL in value)) {
     const fieldMap = objectType.getFields();
     for (const key of Object.keys(value as object)) {
@@ -506,7 +549,12 @@ function projectValue(
         continue;
       }
       if (!Object.prototype.hasOwnProperty.call(projected, key) && !isDangerousObjectKey(key)) {
-        projected[key] = (value as Record<string, any>)[key];
+        Object.defineProperty(projected, key, {
+          value: (value as Record<string, any>)[key],
+          enumerable: false,
+          writable: true,
+          configurable: true,
+        });
       }
     }
   }
@@ -528,6 +576,7 @@ function projectInterfaceObjectValue(
   value: Record<string, any>,
   contextValue?: any,
   responsePath: ReadonlyArray<string | number> = [],
+  errors?: GraphQLError[],
 ): Record<string, any> {
   const projected = Object.create(null);
   const abstractFields =

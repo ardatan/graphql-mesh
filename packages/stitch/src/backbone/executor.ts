@@ -106,7 +106,7 @@ function resolveInfoForProgressiveOverride(
     fragments: {},
     rootValue: request.rootValue,
     variableValues: request.variables ?? {},
-  } as GraphQLResolveInfo;
+  } as unknown as GraphQLResolveInfo;
 }
 
 /**
