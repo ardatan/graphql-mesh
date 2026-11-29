@@ -872,6 +872,12 @@ export function bindContextSelectionPathForFlattenPath(
   parentDepth: number,
   operation: OperationDefinitionNode,
   fragments?: Record<string, FragmentDefinitionNode>,
+  /**
+   * Shared across sequential context args on the same provider selections so
+   * re-prediction of `{ x }` / `{ x }` keeps distinct aliases (`__mesh_ctx_x`
+   * then `__mesh_ctx_x_1`) instead of both landing on the same key.
+   */
+  allocatedOccupied?: Set<string>,
 ): StitchContextPathSegment[] {
   const providerSelections = selectionsAtFlattenPrefix(
     operation.selectionSet.selections,
@@ -880,8 +886,9 @@ export function bindContextSelectionPathForFlattenPath(
     fragments,
   );
   // Strip prior ResponseKeys then re-apply for this path's provider selections.
+  // Pass `allocatedOccupied` so later CAs see earlier predictions.
   const keysOnly = stripBridgeResponseKeys(selectionPath);
-  return applyBridgeResponseKeys(keysOnly, providerSelections, fragments);
+  return applyBridgeResponseKeys(keysOnly, providerSelections, fragments, allocatedOccupied);
 }
 
 function stripBridgeResponseKeys(path: StitchContextPathSegment[]): StitchContextPathSegment[] {
@@ -989,14 +996,14 @@ function adaptBridgeForAbstractProviderPath(
         })
       : concreteProviders;
   const wrapOver = owners.length ? owners : concreteProviders;
-  return wrapOver.map(p => ({
-    kind: Kind.INLINE_FRAGMENT as const,
+  return wrapOver.map((p): SelectionNode => ({
+    kind: Kind.INLINE_FRAGMENT,
     typeCondition: {
-      kind: Kind.NAMED_TYPE as const,
-      name: { kind: Kind.NAME as const, value: p },
+      kind: Kind.NAMED_TYPE,
+      name: { kind: Kind.NAME, value: p },
     },
     selectionSet: {
-      kind: Kind.SELECTION_SET as const,
+      kind: Kind.SELECTION_SET,
       selections: [bridge],
     },
   }));

@@ -1599,6 +1599,115 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     expect(payload).not.toMatch(/"code"\s*:\s*"u2"/);
   });
 
+  it('execute rebind keeps distinct ResponseKeys for x then x_1 bridges', async () => {
+    // Bridges for `x` then `x_1` with client aliases `x: id`, `x_1: id`, and
+    // `__mesh_ctx_x: id`. Injection assigns `__mesh_ctx_x_1` to `x` and
+    // `__mesh_ctx_x_1_1` to `x_1`. Execute rebind must share allocation — without
+    // it both args can read `__mesh_ctx_x_1` and the `x_1` value is lost.
+    const { makeExecutableSchema } = await import('@graphql-tools/schema');
+    const { stitchSchemas } = await import('@graphql-tools/stitch');
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          x: String
+          x_1: String
+          transactions: [Transaction]
+        }
+        type Transaction {
+          id: ID!
+          amount(code: String): Int
+          fee(code: String): Int
+        }
+        type Query {
+          users: [User]
+          transactionById(id: ID!): Transaction
+        }
+      `,
+      resolvers: {
+        Query: {
+          users: () => [
+            {
+              id: 'u1',
+              x: 'USD',
+              x_1: 'EUR',
+              transactions: [{ id: 't1' }],
+            },
+          ],
+          transactionById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        Transaction: {
+          amount: (_: unknown, { code }: { code?: string }) => (code === 'USD' ? 100 : 0),
+          fee: (_: unknown, { code }: { code?: string }) => (code === 'EUR' ? 5 : 0),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: subgraph,
+          executor: createDefaultExecutor(subgraph),
+          merge: {
+            Transaction: {
+              selectionSet: '{ id }',
+              fieldName: 'transactionById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                amount: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'userContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ x }',
+                    },
+                  ],
+                },
+                fee: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'userContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ x_1 }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { userContext: ['User'] },
+    });
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(`{
+        users {
+          x: id
+          x_1: id
+          __mesh_ctx_x: id
+          transactions { amount fee }
+        }
+      }`),
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      users: [
+        {
+          x: 'u1',
+          x_1: 'u1',
+          __mesh_ctx_x: 'u1',
+          transactions: [{ amount: 100, fee: 5 }],
+        },
+      ],
+    });
+  });
+
   it('type-conditioned context branches are alternatives', () => {
     const path = parseContextSelectionPath(
       '{ ... on User { currency } ... on Other { otherCurrency } }',

@@ -1532,9 +1532,10 @@ function mergeEntityValues(existing: any, incoming: any): any {
  * `Object.assign(target, mergeDeep([target, entity]))` for nested payloads;
  * leaf-only hops skip mergeDeep and assign fields directly.
  *
- * When `ctx.entityForks` lists shallow forks of `parent` (contextual hops),
- * the same resolver payload is merged into each fork so ordinary fields are
- * not lost if the fork ran before this write.
+ * When `ctx.entityForks` lists forks of `parent` (contextual hops), the same
+ * resolver payload is merged into every reachable fork — including chains
+ * (`bag0 → bag1 → bag2`) so a delayed ordinary Fetch that captured `bag0`
+ * still updates the live clone.
  */
 function mergeEntityIntoParent(
   parent: Record<string, any>,
@@ -1544,10 +1545,22 @@ function mergeEntityIntoParent(
   ctx?: BackboneExecutionContext,
 ): void {
   mergeEntityIntoParentOne(parent, resolverResult, schema, subschema);
-  const forks = ctx?.entityForks?.get(parent);
-  if (forks?.length) {
-    for (const fork of forks) {
-      mergeEntityIntoParentOne(fork, resolverResult, schema, subschema);
+  const forksMap = ctx?.entityForks;
+  if (!forksMap) {
+    return;
+  }
+  const seen = new Set<Record<string, any>>([parent]);
+  const queue = [...(forksMap.get(parent) ?? [])];
+  while (queue.length) {
+    const fork = queue.shift()!;
+    if (seen.has(fork)) {
+      continue;
+    }
+    seen.add(fork);
+    mergeEntityIntoParentOne(fork, resolverResult, schema, subschema);
+    const next = forksMap.get(fork);
+    if (next?.length) {
+      queue.push(...next);
     }
   }
 }
@@ -2019,6 +2032,9 @@ function tryExecuteEntitiesBatchWithContext(
       }
       matchedEntityCount++;
       const contextVars: Record<string, unknown> = {};
+      // Shared across sequential CAs for this entity path so re-bound
+      // ResponseKeys stay distinct when two args select the same bridge field.
+      const allocatedBridgeKeys = new Set<string>();
       for (const ca of contextArguments) {
         // Per-entity nearest provider (not the Fetch's representative parentDepth)
         // so coalesced paths at different depths still get the right ancestor.
@@ -2036,6 +2052,7 @@ function tryExecuteEntitiesBatchWithContext(
           providerDepth,
           ctx.operation,
           ctx.fragments,
+          allocatedBridgeKeys,
         );
         const value =
           ancestor === undefined
