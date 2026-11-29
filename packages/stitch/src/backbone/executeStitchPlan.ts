@@ -460,7 +460,49 @@ function rememberEntityForReuse(
     ctx.entityByRepHash = new Map();
   }
   // Store a shallow snapshot of current parent fields for later copy.
-  ctx.entityByRepHash.set(hash, { ...parent });
+  // Prefer the richer snapshot when the same rep was already seeded (root +
+  // later entity hop) so a partial overwrite cannot drop covered leaves.
+  const prior = ctx.entityByRepHash.get(hash);
+  ctx.entityByRepHash.set(hash, prior ? { ...prior, ...parent } : { ...parent });
+}
+
+/**
+ * Seed entity-reuse cache from root Query/Mutation field results so later
+ * `_entities` hops for the same rep (overlapping IDs across roots vs nested
+ * paths) can skip HTTP. Only top-level return objects are seeded — nested
+ * foreign stubs in the same payload are incomplete keys from other subgraphs.
+ */
+function seedEntityReuseFromRootValue(
+  ctx: BackboneExecutionContext,
+  hopSubschema: Subschema,
+  value: unknown,
+  returnType: GraphQLOutputType | undefined,
+): void {
+  if (!entityReuseAllowed(ctx) || value == null || returnType == null) {
+    return;
+  }
+  const named = getNamedType(returnType);
+  if (!isObjectType(named) && !isInterfaceType(named) && !isUnionType(named)) {
+    return;
+  }
+  const items = Array.isArray(value) ? value : [value];
+  for (const item of items) {
+    if (item == null || typeof item !== 'object' || Array.isArray(item)) {
+      continue;
+    }
+    const record = item as Record<string, any>;
+    const typeName =
+      typeof record.__typename === 'string'
+        ? record.__typename
+        : isObjectType(named)
+          ? named.name
+          : undefined;
+    if (!typeName) {
+      continue;
+    }
+    // representationHash no-ops when this subschema does not merge `typeName`.
+    rememberEntityForReuse(ctx, hopSubschema, typeName, record);
+  }
 }
 
 /**
@@ -1550,6 +1592,13 @@ function executeFetchNode(
           ctx.data[responseKey] = mergeRootValues(ctx.data[responseKey], annotated);
         } else {
           ctx.data[responseKey] = annotated;
+        }
+        // Root Query results (users / topProducts) share entity IDs with later
+        // nested stubs — seed reuse so overlapping `_entities` hops skip HTTP.
+        {
+          const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+          const fieldDef = rootType.getFields()[rootFieldNode.name.value];
+          seedEntityReuseFromRootValue(ctx, node.subschema, annotated, fieldDef?.type);
         }
       } else if (errors.length && !(responseKey in ctx.data)) {
         // Subgraph down / errors-only result: expose null for the root key

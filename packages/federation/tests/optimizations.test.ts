@@ -170,13 +170,61 @@ describe('Optimizations', () => {
     });
     expect((dedupeResult as { errors?: unknown }).errors).toBeUndefined();
     expect(serviceCallCnt).toMatchObject({
-      accounts: 2,
+      // Root `users` / `topProducts` seed entity-reuse; nested author/product
+      // stubs reuse the same IDs (fixture is a closed set) so accounts/products
+      // each get one HTTP — not a second `_entities` round trip.
+      accounts: 1,
       // Computed fields coalesce inventory @requires into one hop.
       inventory: 1,
-      products: 2,
+      products: 1,
       // BatchFetch coalesces User.reviews + Product.reviews into one hop.
       reviews: 1,
     });
+  });
+
+  it('root Query fetches seed entity reuse across overlapping nested IDs', async () => {
+    // Narrower query: root users + nested author under products must not
+    // re-hit accounts when author IDs ⊆ users().
+    const query = /* GraphQL */ `
+      query {
+        users {
+          id
+          username
+          name
+        }
+        topProducts {
+          upc
+          name
+          price
+          weight
+          reviews {
+            id
+            body
+            author {
+              id
+              username
+              name
+            }
+          }
+        }
+      }
+    `;
+    const result = await normalizedExecutor({
+      schema,
+      document: parse(query),
+    });
+    expect((result as { errors?: unknown }).errors).toBeUndefined();
+    expect(result).toMatchObject({
+      data: {
+        users: expect.any(Array),
+        topProducts: expect.any(Array),
+      },
+    });
+    // Nested authors are ids 1/2 — same as root users. Without root→entity
+    // reuse seeding, accounts would be 2 (root + `_entities`).
+    expect(serviceCallCnt['accounts']).toBe(1);
+    expect(serviceCallCnt['products']).toBe(1);
+    expect(serviceCallCnt['reviews']).toBe(1);
   });
 });
 
