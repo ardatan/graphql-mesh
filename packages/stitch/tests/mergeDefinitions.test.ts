@@ -1,9 +1,16 @@
-import { graphql, type GraphQLObjectType, printSchema } from 'graphql';
+import { graphql, printSchema, type GraphQLObjectType } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { stitchSchemas } from '@graphql-tools/stitch';
 import { stitchingDirectives } from '@graphql-tools/stitching-directives';
 import { getDirective } from '@graphql-tools/utils';
-import { assertGraphQLEnumType, assertGraphQLInputObjectType, assertGraphQLInterfaceType, assertGraphQLObjectType, assertGraphQLScalerType, assertGraphQLUnionType } from '@internal/testing';
+import {
+  assertGraphQLEnumType,
+  assertGraphQLInputObjectType,
+  assertGraphQLInterfaceType,
+  assertGraphQLObjectType,
+  assertGraphQLScalerType,
+  assertGraphQLUnionType,
+} from '@internal/testing';
 
 describe('merge canonical types', () => {
   const firstSchema = makeExecutableSchema({

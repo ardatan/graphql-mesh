@@ -1,4 +1,10 @@
-import { graphql, GraphQLError, locatedError, OperationTypeNode, type GraphQLResolveInfo } from 'graphql';
+import {
+  graphql,
+  GraphQLError,
+  locatedError,
+  OperationTypeNode,
+  type GraphQLResolveInfo,
+} from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { stitchSchemas } from '@graphql-tools/stitch';
 import { relocatedError, type ExecutionResult } from '@graphql-tools/utils';

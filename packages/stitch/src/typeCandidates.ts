@@ -1,8 +1,8 @@
 import {
   GraphQLInterfaceType,
   isDirective,
-  isIntrospectionType,
   isInterfaceType,
+  isIntrospectionType,
   isNamedType,
   isObjectType,
   isSpecifiedScalarType,

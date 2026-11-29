@@ -427,13 +427,10 @@ test('does not inline enum arguments as quoted strings when the delegated field 
     `),
     variableValues,
   );
-  expect(print(requestInl.document)).toMatchInlineSnapshot(`
-    "mutation {
-      createThing(input: { name: "x", color: RED }) {
-        id
-      }
-    }"
-  `);
+  // gql16 prints `{name:` / gql17 `{ name:` — normalize whitespace.
+  expect(print(requestInl.document).replace(/\s+/g, ' ').trim()).toBe(
+    'mutation { createThing(input: {name: "x", color: RED}) { id } }',
+  );
 });
 
 test('keeps the original variable definition when it is still used inside a fragment', () => {

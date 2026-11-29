@@ -875,25 +875,30 @@ export class UnifiedGraphManager<TContext> implements AsyncDisposable {
         }
         // Gateway owns active labels: populate OVERRIDE_LABELS_CONTEXT_KEY so
         // stitch/federation fieldConfig.override + backbone plan cache see them.
-        // Default percent(x) uses PROGRESSIVE_OVERRIDE_RNG / Math.random when the
-        // caller did not supply handleProgressiveOverride (Hive gateway e2e).
+        // Built-in percent(x) (PROGRESSIVE_OVERRIDE_RNG / Math.random) always
+        // applies; a custom handleProgressiveOverride can enable additional labels.
         if (this.overrideLabels) {
-          const handleProgressiveOverride =
-            this.opts.handleProgressiveOverride ?? defaultPercentOverrideHandler;
+          const customHandler = this.opts.handleProgressiveOverride;
           const labels = new Set<string>();
           (ctx as any)[OVERRIDE_LABELS_CONTEXT_KEY] = labels;
           const jobs$: MaybePromise<void>[] = [];
           for (const label of this.overrideLabels) {
-            const result$ = handleProgressiveOverride(label, ctx);
             const handleResult = (shouldEnable: boolean) => {
               if (shouldEnable) {
                 labels.add(label);
               }
             };
-            if (isPromise(result$)) {
-              jobs$.push(result$.then(handleResult));
+            const decide = (customEnabled: boolean) =>
+              handleResult(customEnabled || defaultPercentOverrideHandler(label, ctx));
+            if (customHandler) {
+              const result$ = customHandler(label, ctx);
+              if (isPromise(result$)) {
+                jobs$.push(result$.then(decide));
+              } else {
+                decide(result$);
+              }
             } else {
-              handleResult(result$);
+              handleResult(defaultPercentOverrideHandler(label, ctx));
             }
           }
           if (jobs$.length > 0) {

@@ -1,4 +1,12 @@
-import { getOperationAST, isObjectType, Kind, parse, print, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
+import {
+  getOperationAST,
+  isObjectType,
+  Kind,
+  parse,
+  print,
+  type FragmentDefinitionNode,
+  type SelectionSetNode,
+} from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { parseSelectionSet } from '@graphql-tools/utils';
 import { extractUnavailableFields, subtractSelectionSets } from '../src/extractUnavailableFields';

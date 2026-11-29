@@ -602,8 +602,11 @@ exports[`should consistently explain the query plan 1`] = `
                     upc
                   }
                 }
+                id
               }
+              id
             }
+            id
           }
         }
       }
@@ -637,7 +640,9 @@ exports[`should consistently explain the query plan 1`] = `
                 upc
               }
             }
+            id
           }
+          id
         }
       }
     }

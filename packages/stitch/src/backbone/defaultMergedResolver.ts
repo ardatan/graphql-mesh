@@ -15,9 +15,7 @@ import {
 } from '@graphql-tools/delegate';
 import { resolveLocalFieldResult } from '../resolveLocalFieldResult.js';
 
-function flattenResponsePath(
-  path: GraphQLResolveInfo['path'] | undefined,
-): Array<string | number> {
+function flattenResponsePath(path: GraphQLResolveInfo['path'] | undefined): Array<string | number> {
   const segments: Array<string | number> = [];
   let cur: typeof path = path;
   while (cur) {

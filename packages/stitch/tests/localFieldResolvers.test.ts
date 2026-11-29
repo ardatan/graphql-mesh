@@ -1,4 +1,4 @@
-import { type ExecutionResult, graphql, parse, subscribe } from 'graphql';
+import { graphql, parse, subscribe, type ExecutionResult } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { stitchSchemas } from '../src/stitchSchemas.js';
 

@@ -1,11 +1,22 @@
 import { setTimeout } from 'timers/promises';
-import { GraphQLList, type GraphQLObjectType, Kind, OperationTypeNode, parse } from 'graphql';
+import { GraphQLList, Kind, OperationTypeNode, parse, type GraphQLObjectType } from 'graphql';
 import _ from 'lodash';
 import { batchDelegateToSchema } from '@graphql-tools/batch-delegate';
 import { executorFromSchema, normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { asArray, type ExecutionResult, isAsyncIterable, mergeDeep } from '@graphql-tools/utils';
-import { HoistField, MapLeafValues, PruneSchema, RenameObjectFields, RenameRootFields, RenameRootTypes, RenameTypes, TransformCompositeFields, TransformQuery, WrapFields } from '@graphql-tools/wrap';
+import { asArray, isAsyncIterable, mergeDeep, type ExecutionResult } from '@graphql-tools/utils';
+import {
+  HoistField,
+  MapLeafValues,
+  PruneSchema,
+  RenameObjectFields,
+  RenameRootFields,
+  RenameRootTypes,
+  RenameTypes,
+  TransformCompositeFields,
+  TransformQuery,
+  WrapFields,
+} from '@graphql-tools/wrap';
 import { stitchSchemas } from '../src/index.js';
 
 function mergeIncrementalResults(values: ExecutionResult[]) {

@@ -876,6 +876,7 @@ it('deduplicates the required fields from @key if they exists in the original qu
             ... on Shop {
               name
               location {
+                __typename
                 address1
                 city
                 state

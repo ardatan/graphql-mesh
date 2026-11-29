@@ -237,7 +237,6 @@ export default class HoistField<
   }
 }
 
-
 function argsSuffix(
   arguments_: ReadonlyArray<ArgumentNode> | undefined,
   level: number,

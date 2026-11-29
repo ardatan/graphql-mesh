@@ -325,10 +325,7 @@ function representationHash(
   }
   if (mergeConfig.selectionSet != null) {
     const keyFields: Record<string, any> = {};
-    const ss =
-      typeof mergeConfig.selectionSet === 'string'
-        ? mergeConfig.selectionSet
-        : undefined;
+    const ss = typeof mergeConfig.selectionSet === 'string' ? mergeConfig.selectionSet : undefined;
     if (typeof ss === 'string') {
       for (const part of ss.replace(/[{}]/g, ' ').split(/\s+/)) {
         if (part && part !== '__typename') {
@@ -526,10 +523,15 @@ function locateRootFieldErrors(
     fieldNode.selectionSet ? leafResponseKeysFromSelection(fieldNode.selectionSet) : []
   ).filter(k => !skipLeafKeys.includes(k));
   const expandWholeRootError = (gqlError: GraphQLError): GraphQLError[] => {
-    // Shared-root Parallel: a subgraph throw at `[userById]` must land on the
-    // leaves this hop selected (`['userById','fail']`), not the entity root —
-    // typeMerging "handle top level failures" parity.
-    if (leafKeys.length && (!gqlError.path?.length || gqlError.path.length === 1)) {
+    // Shared-root Parallel / typeMerging: only expand onto payload leaves when
+    // this hop has merge keys (`skipLeafKeys`) — e.g. throw at `[userById]` →
+    // `['userById','fail']`, not `['userById','id']`. Plain root fetches
+    // (OpenAPI/connect) keep a single error at `[responseKey]`.
+    if (
+      skipLeafKeys.length > 0 &&
+      leafKeys.length &&
+      (!gqlError.path?.length || gqlError.path.length === 1)
+    ) {
       return leafKeys.map(
         leaf =>
           new GraphQLError(gqlError.message, {
@@ -1264,9 +1266,7 @@ function executeFetchNode(
         const fieldDef = rootType.getFields()[rootFieldNode.name.value];
         const returnTypeName = fieldDef ? getNamedType(fieldDef.type).name : undefined;
         const mergeSel =
-          returnTypeName != null
-            ? node.subschema.merge?.[returnTypeName]?.selectionSet
-            : undefined;
+          returnTypeName != null ? node.subschema.merge?.[returnTypeName]?.selectionSet : undefined;
         const skipKeys =
           typeof mergeSel === 'string'
             ? mergeSel
@@ -1275,12 +1275,7 @@ function executeFetchNode(
                 .filter(k => k && k !== '__typename')
             : [];
         ctx.errors.push(
-          ...locateRootFieldErrors(
-            errors as GraphQLError[],
-            responseKey,
-            rootFieldNode,
-            skipKeys,
-          ),
+          ...locateRootFieldErrors(errors as GraphQLError[], responseKey, rootFieldNode, skipKeys),
         );
       }
       if (value !== undefined) {

@@ -3,7 +3,12 @@ import { batchDelegateToSchema } from '@graphql-tools/batch-delegate';
 import { delegateToSchema } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { assertSome, type IResolvers } from '@graphql-tools/utils';
-import { bookingSchema, type Property, propertySchema, sampleData } from '@internal/testing/fixtures/schemas';
+import {
+  bookingSchema,
+  propertySchema,
+  sampleData,
+  type Property,
+} from '@internal/testing/fixtures/schemas';
 import { stitchSchemas } from '../src/stitchSchemas.js';
 
 describe('delegateToSchema ', () => {

@@ -3,10 +3,10 @@ import _ from 'lodash';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { stitchSchemas } from '@graphql-tools/stitch';
-import { asArray, type ExecutionResult, isAsyncIterable, mergeDeep } from '@graphql-tools/utils';
+import { asArray, isAsyncIterable, mergeDeep, type ExecutionResult } from '@graphql-tools/utils';
 import { FilterRootFields, RenameRootFields, wrapSchema } from '@graphql-tools/wrap';
 import { delegateToSchema } from '../src/delegateToSchema.js';
-import { type DelegationContext, Subschema } from '../src/index.js';
+import { Subschema, type DelegationContext } from '../src/index.js';
 
 function assertSome<T>(input: T): asserts input is Exclude<T, null | undefined> {
   if (input == null) {

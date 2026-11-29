@@ -1,5 +1,15 @@
-import { type FieldNode, type GraphQLResolveInfo, Kind, type OperationDefinitionNode, parse } from 'graphql';
-import { type MergedTypeResolver, type StitchingInfo, UNPATHED_ERRORS_SYMBOL } from '@graphql-tools/delegate';
+import {
+  Kind,
+  parse,
+  type FieldNode,
+  type GraphQLResolveInfo,
+  type OperationDefinitionNode,
+} from 'graphql';
+import {
+  UNPATHED_ERRORS_SYMBOL,
+  type MergedTypeResolver,
+  type StitchingInfo,
+} from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { parseSelectionSet } from '@graphql-tools/utils';
 import { resolveLocalFieldResult } from '../src/resolveLocalFieldResult.js';

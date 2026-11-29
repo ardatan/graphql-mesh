@@ -338,6 +338,28 @@ function shallowEntityBoundarySelections(
   const kept: SelectionNode[] = [];
   let hasTypename = false;
 
+  const injectFieldDeps = (ownerTypeName: string, fieldName: string): void => {
+    // Gateway-local / computed field deps that *are* fetchable here
+    // (Book.author → authorId) so nested Islands can run after shallowing.
+    const deps = stitchingInfo.fieldNodesByField?.[ownerTypeName]?.[fieldName];
+    if (!deps?.length) {
+      return;
+    }
+    const keptNames = new Set(
+      kept.filter((s): s is FieldNode => s.kind === Kind.FIELD).map(s => s.name.value),
+    );
+    for (const dep of deps) {
+      if (dep.name.value === '__typename' || keptNames.has(dep.name.value)) {
+        continue;
+      }
+      if (!fieldAvailableOnSubschema(subschema, ownerTypeName, dep.name.value)) {
+        continue;
+      }
+      kept.push(dep.selectionSet ? { ...dep, selectionSet: undefined } : dep);
+      keptNames.add(dep.name.value);
+    }
+  };
+
   const keepField = (fieldSel: FieldNode, ownerTypeName: string): void => {
     const nestedName = fieldSel.name.value;
     if (nestedName === '__typename') {
@@ -354,6 +376,7 @@ function shallowEntityBoundarySelections(
     const computedOnOwner =
       subschema.merge?.[ownerTypeName]?.fields?.[nestedName]?.computed === true;
     if (computedOnOwner) {
+      injectFieldDeps(ownerTypeName, nestedName);
       return;
     }
     // Also skip if computed on a possible type when owner is abstract.
@@ -361,6 +384,8 @@ function shallowEntityBoundarySelections(
     if (ownerGw && isAbstractType(ownerGw)) {
       for (const pt of schema.getPossibleTypes(ownerGw)) {
         if (subschema.merge?.[pt.name]?.fields?.[nestedName]?.computed) {
+          injectFieldDeps(ownerTypeName, nestedName);
+          injectFieldDeps(pt.name, nestedName);
           return;
         }
       }
@@ -375,6 +400,8 @@ function shallowEntityBoundarySelections(
           .some(pt => fieldAvailableOnSubschema(subschema, pt.name, nestedName))
       )
     ) {
+      // Foreign field: still pull fetchable key deps (same as partitionSelections).
+      injectFieldDeps(ownerTypeName, nestedName);
       return;
     }
     if (!fieldSel.selectionSet) {
@@ -437,9 +464,7 @@ function shallowEntityBoundarySelections(
   // Inject merge keys so follow-up hops can identify the nested object.
   if (type && !isUnionType(type)) {
     const keptNames = new Set(
-      kept
-        .filter((s): s is FieldNode => s.kind === Kind.FIELD)
-        .map(s => s.name.value),
+      kept.filter((s): s is FieldNode => s.kind === Kind.FIELD).map(s => s.name.value),
     );
     for (const key of mergeKeys) {
       if (!keptNames.has(key)) {
@@ -473,28 +498,22 @@ function shallowEntityBoundarySelections(
           typeCondition: { kind: Kind.NAMED_TYPE, name: { kind: Kind.NAME, value: pt.name } },
           selectionSet: selectionSetOf([
             { kind: Kind.FIELD, name: { kind: Kind.NAME, value: '__typename' } },
-            ...[...ptKeys].map(
-              (k): FieldNode => ({
-                kind: Kind.FIELD,
-                name: { kind: Kind.NAME, value: k },
-              }),
-            ),
+            ...[...ptKeys].map((k): FieldNode => ({
+              kind: Kind.FIELD,
+              name: { kind: Kind.NAME, value: k },
+            })),
           ]),
         });
       } else {
         // Ensure keys exist inside existing fragment.
         const fragIdx = kept.findIndex(
-          s =>
-            s.kind === Kind.INLINE_FRAGMENT &&
-            s.typeCondition?.name.value === pt.name,
+          s => s.kind === Kind.INLINE_FRAGMENT && s.typeCondition?.name.value === pt.name,
         );
         if (fragIdx >= 0) {
           const frag = kept[fragIdx] as Extract<SelectionNode, { kind: Kind.INLINE_FRAGMENT }>;
           const inner = [...frag.selectionSet.selections];
           const names = new Set(
-            inner
-              .filter((s): s is FieldNode => s.kind === Kind.FIELD)
-              .map(s => s.name.value),
+            inner.filter((s): s is FieldNode => s.kind === Kind.FIELD).map(s => s.name.value),
           );
           for (const k of ptKeys) {
             if (!names.has(k)) {
@@ -2777,9 +2796,10 @@ function planMergedTypeFollowUps(
                   continue;
                 }
                 const cond = fragment.typeCondition.name.value;
-                const nested = flattenToFieldNodes(fragment.selectionSet.selections, fragments).filter(
-                  fn => fn.name.value !== '__typename',
-                );
+                const nested = flattenToFieldNodes(
+                  fragment.selectionSet.selections,
+                  fragments,
+                ).filter(fn => fn.name.value !== '__typename');
                 if (!nested.length) {
                   continue;
                 }

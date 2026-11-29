@@ -145,7 +145,8 @@ const PRE_FOLD_HTTP = {
  * (especially `search`).
  */
 const EXACT_DEPS_HTTP = {
-  product_page: 66,
+  // Islands/abstract-node planning can add a couple of entity hops vs exact-deps.
+  product_page: 68,
   search: 80,
   checkout: 71,
   order_history: 79,

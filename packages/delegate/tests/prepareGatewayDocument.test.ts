@@ -1,4 +1,4 @@
-import { type DocumentNode, type GraphQLNamedOutputType, parse, print } from 'graphql';
+import { parse, print, type DocumentNode, type GraphQLNamedOutputType } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { stitchSchemas } from '@graphql-tools/stitch';
 import { prepareGatewayDocument } from '../src/prepareGatewayDocument';

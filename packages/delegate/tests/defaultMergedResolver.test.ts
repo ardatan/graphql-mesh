@@ -1,4 +1,10 @@
-import { GraphQLString, parse, type FieldNode, type GraphQLResolveInfo, type OperationDefinitionNode } from 'graphql';
+import {
+  GraphQLString,
+  parse,
+  type FieldNode,
+  type GraphQLResolveInfo,
+  type OperationDefinitionNode,
+} from 'graphql';
 import { defaultMergedResolver } from '../src/defaultMergedResolver.js';
 import { annotateExternalObject } from '../src/mergeFields.js';
 

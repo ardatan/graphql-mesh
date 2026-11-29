@@ -1,4 +1,4 @@
-import { type IntValueNode, type FieldNode, type SelectionNode, type ValueNode } from 'graphql';
+import { type FieldNode, type IntValueNode, type SelectionNode, type ValueNode } from 'graphql';
 import { assertSome, parseSelectionSet } from '@graphql-tools/utils';
 import { forwardArgsToSelectionSet } from '../src/index.js';
 

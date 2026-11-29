@@ -110,21 +110,20 @@ describe('Error handling', () => {
     if (isAsyncIterable(result)) {
       throw new Error('Expected result to be an ExecutionResult');
     }
-    expect(result).toEqual({
-      data: {
-        foo: {
-          id: '1',
-          bar: null,
-          baz: 'Baz',
-        },
+    expect(result.data).toEqual({
+      foo: {
+        id: '1',
+        bar: null,
+        baz: 'Baz',
       },
-      errors: [
-        expect.objectContaining({
-          message: 'A failed',
-          path: ['foo'],
-        }),
-      ],
     });
+    // Backbone stamps the failed subgraph error onto the unavailable leaf (bar).
+    expect(result.errors).toEqual([
+      expect.objectContaining({
+        message: 'A failed',
+        path: ['foo', 'bar'],
+      }),
+    ]);
   });
   it('merges errors from shared root fields', async () => {
     aResult = new Error('A failed');

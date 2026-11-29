@@ -1,17 +1,18 @@
 import {
   assertValidSchema,
-  type FieldNode,
   graphql,
-  type GraphQLFieldConfig,
-  type GraphQLNamedType,
   GraphQLScalarType,
-  type GraphQLSchema,
   graphqlSync,
+  version as graphqlVersion,
   isSpecifiedScalarType,
   Kind,
   OperationTypeNode,
   parse,
   printSchema,
+  type FieldNode,
+  type GraphQLFieldConfig,
+  type GraphQLNamedType,
+  type GraphQLSchema,
 } from 'graphql';
 import { delegateToSchema, type SubschemaConfig } from '@graphql-tools/delegate';
 import { execute, subscribe } from '@graphql-tools/executor';
@@ -457,12 +458,14 @@ describe('optional arguments', () => {
   // See https://github.com/graphql/graphql-js/issues/2533
   // graphql-js 17+ omits `undefined` variable values (same as omitting the
   // variable), so `args.arg` is absent and `args.arg === undefined` is true.
+  // graphql-js 16 keeps the key, so the resolver sees a defined (nullish) arg.
   it('may not work as expected when explicitly passing in an undefined value', async () => {
     const query = /* GraphQL */ `
       query test($arg: Arg) {
         test(arg: $arg)
       }
     `;
+    const undefinedArgIsAbsent = parseInt(graphqlVersion, 10) >= 17;
 
     const originalResult = await graphql({
       schema,
@@ -470,7 +473,7 @@ describe('optional arguments', () => {
       variableValues: { arg: undefined },
     });
     assertSome(originalResult.data);
-    expect(originalResult.data['test']).toEqual(true);
+    expect(originalResult.data['test']).toEqual(undefinedArgIsAbsent);
 
     const stitchedResult = await graphql({
       schema: stitchedSchema,
@@ -478,7 +481,7 @@ describe('optional arguments', () => {
       variableValues: { arg: undefined },
     });
     assertSome(stitchedResult.data);
-    expect(stitchedResult.data['test']).toEqual(true);
+    expect(stitchedResult.data['test']).toEqual(undefinedArgIsAbsent);
   });
 });
 
