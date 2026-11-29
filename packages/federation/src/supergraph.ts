@@ -2268,7 +2268,9 @@ export function getStitchingOptionsFromSupergraphSdl(
         overrideLabels?: Iterable<string>;
         handleProgressiveOverride?: ProgressiveOverrideHandler;
       };
-      const installProgressiveOverrideMeta = (info: ProgressiveOverrideStitchingInfo | undefined) => {
+      const installProgressiveOverrideMeta = (
+        info: ProgressiveOverrideStitchingInfo | undefined,
+      ) => {
         if (info == null) {
           return;
         }
@@ -2282,8 +2284,7 @@ export function getStitchingOptionsFromSupergraphSdl(
       // Install on the pre-hook object first: if a replacement omits stitchingInfo,
       // stitch restores this original metadata (gateway labels stay authoritative).
       const originalInfo = schema.extensions?.stitchingInfo as
-        | ProgressiveOverrideStitchingInfo
-        | undefined;
+        ProgressiveOverrideStitchingInfo | undefined;
       installProgressiveOverrideMeta(originalInfo);
 
       let next = filterInternalFieldsAndTypes(schema);
@@ -2292,8 +2293,7 @@ export function getStitchingOptionsFromSupergraphSdl(
       }
       // Also wire any replacement stitchingInfo the hook kept or created.
       const stitchingInfo = next.extensions?.stitchingInfo as
-        | ProgressiveOverrideStitchingInfo
-        | undefined;
+        ProgressiveOverrideStitchingInfo | undefined;
       if (stitchingInfo != null && stitchingInfo !== originalInfo) {
         installProgressiveOverrideMeta(stitchingInfo);
       }

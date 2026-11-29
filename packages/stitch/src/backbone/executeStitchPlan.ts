@@ -46,13 +46,13 @@ import {
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { asGetArgumentValuesVariables } from '../variableValues.js';
 import { getBatchedMergeEntry } from './mergeEntry.js';
+import { markPlanResolvedField } from './planResolvedFields.js';
 import {
   buildPlanSchedule,
   collectExecutableHops,
   freshWaits,
   type ScheduledHop,
 } from './planSchedule.js';
-import { markPlanResolvedField } from './planResolvedFields.js';
 import { BACKBONE_EXECUTING, getOriginalRootResolve } from './rootProxyingResolvers.js';
 import { ensureVariableValue, evaluateRunIf } from './runIf.js';
 import type {
@@ -71,9 +71,7 @@ const BACKBONE_HYDRATED = Symbol.for('graphql-tools.stitch.backboneHydrated');
  * (GraphQL 17 `variableValues.sources` keys). Root proxies set this so coerced
  * defaults are not treated as client-supplied for raw hop forwarding.
  */
-export const SUPPLIED_VARIABLE_NAMES = Symbol.for(
-  'graphql-tools.stitch.suppliedVariableNames',
-);
+export const SUPPLIED_VARIABLE_NAMES = Symbol.for('graphql-tools.stitch.suppliedVariableNames');
 
 /**
  * Names present on the inbound request before on-demand default fill.
@@ -98,8 +96,7 @@ function shouldForwardRawHopVariable(ctx: BackboneExecutionContext, name: string
     return true;
   }
   return !(
-    ctx.variableDefaults != null &&
-    Object.prototype.hasOwnProperty.call(ctx.variableDefaults, name)
+    ctx.variableDefaults != null && Object.prototype.hasOwnProperty.call(ctx.variableDefaults, name)
   );
 }
 
@@ -361,15 +358,13 @@ function copySelectionFromCached(
         if (tn != null && tn !== sel.typeCondition.name.value) {
           const runtime = schema?.getType(tn);
           const condition = schema?.getType(sel.typeCondition.name.value);
-          if (
-            !(
-              schema != null &&
-              runtime != null &&
-              condition != null &&
-              isObjectType(runtime) &&
-              isTypeSubTypeOf(schema, runtime, condition)
-            )
-          ) {
+          if (!(
+            schema != null &&
+            runtime != null &&
+            condition != null &&
+            isObjectType(runtime) &&
+            isTypeSubTypeOf(schema, runtime, condition)
+          )) {
             continue;
           }
         }
@@ -3061,9 +3056,7 @@ export function executeStitchPlan(
   const variableValues: Record<string, any> = { ...requestVariables };
   const suppliedVariableNames = new Set<string>();
   const suppliedFromRequest = (request as any)[SUPPLIED_VARIABLE_NAMES] as
-    | ReadonlyArray<string>
-    | ReadonlySet<string>
-    | undefined;
+    ReadonlyArray<string> | ReadonlySet<string> | undefined;
   if (suppliedFromRequest) {
     for (const name of suppliedFromRequest) {
       suppliedVariableNames.add(name);

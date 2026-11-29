@@ -276,6 +276,18 @@ function errorsMatchingResponsePath(
   });
 }
 
+function locateForNullLeaf(error: GraphQLError): GraphQLError {
+  return locatedError(error, undefined, error.path);
+}
+
+function aggregateLocated(errors: Array<GraphQLError>): GraphQLError | AggregateError {
+  const located = errors.map(locateForNullLeaf);
+  if (located.length === 1) {
+    return located[0]!;
+  }
+  return new AggregateError(located, located.map(error => error.message).join(', \n'));
+}
+
 function reportUnpathedErrorsViaNull(unpathedErrors: Array<GraphQLError>) {
   if (!unpathedErrors.length) {
     return null;
@@ -293,26 +305,28 @@ function reportUnpathedErrorsViaNull(unpathedErrors: Array<GraphQLError>) {
   const pathed = unreported.filter(e => e.path != null && e.path.length > 0);
   const genuinelyUnpathed = unreported.filter(e => e.path == null || e.path.length === 0);
 
-  // Pathed errors: one locatedError per null leaf so each path keeps extensions.
-  if (pathed.length) {
-    const first = pathed[0]!;
-    reportedErrors.add(first);
-    return locatedError(first, undefined, first.path);
+  // Genuinely unpathed leftovers cannot be claimed by a later distinct path —
+  // flush all of them now (alone or alongside the first matching pathed error)
+  // so none are silently dropped when there is only one null leaf.
+  // @graphql-tools/executor expands AggregateError into per-error response
+  // entries (message + extensions); stock graphql-js joins the wrapper message.
+  if (genuinelyUnpathed.length) {
+    for (const error of genuinelyUnpathed) {
+      reportedErrors.add(error);
+    }
+    if (pathed.length) {
+      const first = pathed[0]!;
+      reportedErrors.add(first);
+      return aggregateLocated([first, ...genuinelyUnpathed]);
+    }
+    return aggregateLocated(genuinelyUnpathed);
   }
 
-  // Genuinely unpathed leftovers cannot be claimed by a later distinct path —
-  // flush all now so none are silently dropped when there is only one null leaf.
-  for (const error of genuinelyUnpathed) {
-    reportedErrors.add(error);
-  }
-  if (genuinelyUnpathed.length === 1) {
-    const only = genuinelyUnpathed[0]!;
-    return locatedError(only, undefined, only.path);
-  }
-  return new AggregateError(
-    genuinelyUnpathed.map(e => locatedError(e, undefined, e.path)),
-    genuinelyUnpathed.map(error => error.message).join(', \n'),
-  );
+  // Pathed-only: one locatedError per null leaf so each path keeps extensions;
+  // remaining pathed errors stay for later null leaves.
+  const first = pathed[0]!;
+  reportedErrors.add(first);
+  return locateForNullLeaf(first);
 }
 
 function getReturnType(info: GraphQLResolveInfo | undefined): GraphQLOutputType {

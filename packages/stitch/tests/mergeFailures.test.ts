@@ -154,9 +154,7 @@ describe('merge failures', () => {
       source: '{ parent { thing { name desc id } } }',
     });
     assertSome(stitchedResult.errors);
-    expect(
-      stitchedResult.errors.map(e => ({ message: e.message, path: e.path })),
-    ).toEqual([
+    expect(stitchedResult.errors.map(e => ({ message: e.message, path: e.path }))).toEqual([
       { message: 'no thing', path: ['parent', 'thing', 'name'] },
       { message: 'no thing', path: ['parent', 'thing', 'desc'] },
     ]);

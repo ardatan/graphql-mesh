@@ -22,8 +22,8 @@ import {
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import { memoize2, type ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import { executor } from './executor.js';
 import { SUPPLIED_VARIABLE_NAMES } from './executeStitchPlan.js';
+import { executor } from './executor.js';
 
 /** Set on context while backbone execute runs so root Islands skip proxying. */
 export const BACKBONE_EXECUTING = Symbol.for('graphql-tools.stitch.backboneExecuting');

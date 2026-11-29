@@ -10,20 +10,13 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Kind, parse } from 'graphql';
-import {
-  buildStitchPlan,
-  collectExecutableHops,
-  type StitchPlanNode,
-} from '@graphql-tools/stitch';
-import { getStitchedSchemaFromSupergraphSdl } from '@graphql-tools/federation';
 import { bench, describe, expect } from 'vitest';
-import { benchConfig } from '../benchConfig';
+import { getStitchedSchemaFromSupergraphSdl } from '@graphql-tools/federation';
+import { buildStitchPlan, collectExecutableHops, type StitchPlanNode } from '@graphql-tools/stitch';
 import { QUERIES } from '../../packages/federation/tests/fixtures/planning-large/queries.js';
+import { benchConfig } from '../benchConfig';
 
-const FIXTURE_DIR = join(
-  process.cwd(),
-  'packages/federation/tests/fixtures/planning-large',
-);
+const FIXTURE_DIR = join(process.cwd(), 'packages/federation/tests/fixtures/planning-large');
 const PLANNING_LARGE_SDL = readFileSync(join(FIXTURE_DIR, 'supergraph.graphql'), 'utf8');
 const HOPS_OUT = join(process.cwd(), 'bench/planning-large-hops.json');
 

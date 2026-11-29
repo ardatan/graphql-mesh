@@ -275,11 +275,7 @@ export interface StitchingInfo<TContext = Record<string, any>> {
    * request-derived stand-in that still exposes `operation`).
    * Return `true` to enable the label; promises are not awaited.
    */
-  handleProgressiveOverride?: (
-    label: string,
-    context: any,
-    info: GraphQLResolveInfo,
-  ) => boolean;
+  handleProgressiveOverride?: (label: string, context: any, info: GraphQLResolveInfo) => boolean;
 }
 
 export interface ExternalObject<TContext = Record<string, any>> {

@@ -85,9 +85,7 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
       const hasDeferredSlow = values.some((chunk: any) =>
         (chunk?.incremental ?? []).some(
           (p: any) =>
-            Array.isArray(p.path) &&
-            p.path[0] === 'something' &&
-            p.data?.slowField === 'slow',
+            Array.isArray(p.path) && p.path[0] === 'something' && p.data?.slowField === 'slow',
         ),
       );
       expect(hasDeferredSlow).toBe(true);

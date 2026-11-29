@@ -1378,7 +1378,7 @@ bookingById(id: "b1") {
           bookingSchema != null &&
           'schema' in bookingSchema &&
           (bookingSchema as { schema?: unknown }).schema != null
-            ? ((bookingSchema as { schema: import('graphql').GraphQLSchema }).schema)
+            ? (bookingSchema as { schema: import('graphql').GraphQLSchema }).schema
             : (bookingSchema as import('graphql').GraphQLSchema);
         const inputBooking = inputSchema.getType('Booking') as GraphQLObjectType | undefined;
         // Remote introspected schemas never had isTypeOf — only assert removal

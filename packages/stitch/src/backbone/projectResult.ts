@@ -40,9 +40,6 @@ import { copyPlanResolvedFields, PLAN_RESOLVED_KEYS } from './planResolvedFields
 /** Same key executeStitchPlan / rootProxy use for local Island root leaves. */
 const LOCAL_ROOT_LEAF_KEYS = Symbol.for('graphql-tools.stitch.localRootLeafKeys');
 
-/** Local root Island already produced wire form — do not serialize again. */
-const ALREADY_SERIALIZED = Symbol.for('graphql-tools.stitch.alreadySerialized');
-
 function isPlainObject(value: object): boolean {
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
@@ -281,8 +278,7 @@ function projectValue(
   if (Array.isArray(value)) {
     // Advance the output type one list level so [[Item!]] nullability is
     // checked against Item!, not the outer list's item type.
-    const listType =
-      fieldConfig?.type != null ? getNullableType(fieldConfig.type) : undefined;
+    const listType = fieldConfig?.type != null ? getNullableType(fieldConfig.type) : undefined;
     const itemFieldConfig =
       listType != null && isListType(listType)
         ? { ...fieldConfig!, type: listType.ofType }
@@ -376,11 +372,6 @@ function projectValue(
       } catch {
         return null;
       }
-    }
-    // Already-serialized local root Island wire: do not serialize again;
-    // still strip ExternalObject annotations for clients.
-    if (value != null && typeof value === 'object' && ALREADY_SERIALIZED in value) {
-      return stripExternalAnnotationsForClient(value);
     }
     // Subgraph JSON is already wire-format for primitives. Local custom
     // scalars (e.g. EpochMillis number → ISO) must serialize for direct

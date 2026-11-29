@@ -165,7 +165,12 @@ function nestedDepsExistOnTarget(
       if (
         !frag ||
         !fragmentTypeOverlapsParent(schema, type, frag.typeCondition.name.value) ||
-        !nestedDepsExistOnTarget(frag.selectionSet, frag.typeCondition.name.value, schema, fragments)
+        !nestedDepsExistOnTarget(
+          frag.selectionSet,
+          frag.typeCondition.name.value,
+          schema,
+          fragments,
+        )
       ) {
         return false;
       }

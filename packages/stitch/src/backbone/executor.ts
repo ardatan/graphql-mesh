@@ -140,10 +140,7 @@ function resolveStandaloneActiveLabels(
     | undefined;
   const overrideLabels =
     stitchingInfo?.overrideLabels ??
-    (schema.extensions?.overrideLabels as
-      | ReadonlySet<string>
-      | readonly string[]
-      | undefined);
+    (schema.extensions?.overrideLabels as ReadonlySet<string> | readonly string[] | undefined);
   const handler = stitchingInfo?.handleProgressiveOverride;
   if (overrideLabels == null || handler == null) {
     return [];
