@@ -324,6 +324,345 @@ describe('stitching backbone', () => {
     expect(badgeCalls).toBe(0);
   });
 
+  it('keeps occurrence gates on Island subfields after coalesce (label@$a / details@$b)', async () => {
+    let labelCalls = 0;
+    let detailsCalls = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: authors,
+          executor: createDefaultExecutor(authors),
+          merge: {
+            User: {
+              fieldName: 'userById',
+              args: (originalResult: { id: string }) => ({
+                id: originalResult.id,
+              }),
+              selectionSet: '{ id }',
+            },
+          },
+          batch: true,
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Badge {
+          label: String
+          details: String
+        }
+        type Viewer {
+          badge: Badge
+        }
+        extend type Query {
+          viewer: Viewer
+        }
+      `,
+      resolvers: {
+        Query: {
+          viewer: () => ({}),
+        },
+        Viewer: {
+          badge: () => ({}),
+        },
+        Badge: {
+          label: () => {
+            labelCalls += 1;
+            return 'gold';
+          },
+          details: () => {
+            detailsCalls += 1;
+            return 'vip';
+          },
+        },
+      },
+    });
+
+    const document = parse(/* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        viewer {
+          ... @include(if: $a) {
+            badge {
+              label
+            }
+          }
+          ... @include(if: $b) {
+            badge {
+              details
+            }
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    const collectIslands = (n: StitchPlanNode, out: StitchPlanNode[] = []): StitchPlanNode[] => {
+      if (n.kind === 'Island') {
+        out.push(n);
+        if (n.continue) {
+          collectIslands(n.continue, out);
+        }
+      } else if (n.kind === 'Sequence' || n.kind === 'Parallel') {
+        for (const c of n.nodes) {
+          collectIslands(c, out);
+        }
+      } else if (n.kind === 'Condition') {
+        if (n.ifClause) {
+          collectIslands(n.ifClause, out);
+        }
+        if (n.elseClause) {
+          collectIslands(n.elseClause, out);
+        }
+      }
+      return out;
+    };
+    const badgeIslands = collectIslands(plan.root).filter(
+      i => i.kind === 'Island' && i.fieldNode.name.value === 'badge',
+    );
+    expect(badgeIslands).toHaveLength(1);
+    const printed = print((badgeIslands[0] as any).fieldNode);
+    expect(printed).toMatch(/@include\(if: \$a\)/);
+    expect(printed).toMatch(/@include\(if: \$b\)/);
+    expect(printed).toMatch(/label/);
+    expect(printed).toMatch(/details/);
+
+    const executor = getBackboneExecutorBySchema(schema);
+
+    labelCalls = 0;
+    detailsCalls = 0;
+    const onlyA = await exec(executor, {
+      document,
+      variables: { a: true, b: false },
+      context: {},
+    });
+    expect(onlyA.errors).toBeUndefined();
+    expect(onlyA.data).toEqual({ viewer: { badge: { label: 'gold' } } });
+    expect(labelCalls).toBe(1);
+    expect(detailsCalls).toBe(0);
+
+    labelCalls = 0;
+    detailsCalls = 0;
+    const onlyB = await exec(executor, {
+      document,
+      variables: { a: false, b: true },
+      context: {},
+    });
+    expect(onlyB.errors).toBeUndefined();
+    expect(onlyB.data).toEqual({ viewer: { badge: { details: 'vip' } } });
+    expect(labelCalls).toBe(0);
+    expect(detailsCalls).toBe(1);
+
+    labelCalls = 0;
+    detailsCalls = 0;
+    const neither = await exec(executor, {
+      document,
+      variables: { a: false, b: false },
+      context: {},
+    });
+    expect(neither.errors).toBeUndefined();
+    expect(neither.data).toEqual({ viewer: {} });
+    expect(labelCalls + detailsCalls).toBe(0);
+  });
+
+  it('foreign entity field dual @include: OR runIf; both-false skips foreign resolver', async () => {
+    let emailCalls = 0;
+    const authorsLocal = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          email: String
+        }
+        type Query {
+          userById(id: ID!): User
+        }
+      `,
+      resolvers: {
+        Query: {
+          userById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        User: {
+          email: () => {
+            emailCalls += 1;
+            return 'e@example.com';
+          },
+        },
+      },
+    });
+    const chirpsLocal = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          chirps: [String]
+        }
+        type Query {
+          userById(id: ID!): User
+        }
+      `,
+      resolvers: {
+        Query: {
+          userById: (_: unknown, { id }: { id: string }) => ({
+            id,
+            chirps: ['c1'],
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: chirpsLocal,
+          executor: createDefaultExecutor(chirpsLocal),
+          merge: {
+            User: {
+              fieldName: 'userById',
+              args: (originalResult: { id: string }) => ({ id: originalResult.id }),
+              selectionSet: '{ id }',
+            },
+          },
+          batch: true,
+        },
+        {
+          schema: authorsLocal,
+          executor: createDefaultExecutor(authorsLocal),
+          merge: {
+            User: {
+              fieldName: 'userById',
+              args: (originalResult: { id: string }) => ({ id: originalResult.id }),
+              selectionSet: '{ id }',
+            },
+          },
+          batch: true,
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        userById(id: "1") {
+          id
+          ... @include(if: $a) {
+            email
+          }
+          ... @include(if: $b) {
+            email
+          }
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+
+    emailCalls = 0;
+    const onlyA = await exec(executor, {
+      document,
+      variables: { a: true, b: false },
+      context: {},
+    });
+    expect(onlyA.errors).toBeUndefined();
+    expect(onlyA.data).toEqual({
+      userById: { id: '1', email: 'e@example.com' },
+    });
+    expect(emailCalls).toBeGreaterThanOrEqual(1);
+
+    emailCalls = 0;
+    const onlyB = await exec(executor, {
+      document,
+      variables: { a: false, b: true },
+      context: {},
+    });
+    expect(onlyB.errors).toBeUndefined();
+    expect(onlyB.data).toEqual({
+      userById: { id: '1', email: 'e@example.com' },
+    });
+    expect(emailCalls).toBeGreaterThanOrEqual(1);
+
+    emailCalls = 0;
+    const neither = await exec(executor, {
+      document,
+      variables: { a: false, b: false },
+      context: {},
+    });
+    expect(neither.errors).toBeUndefined();
+    expect(neither.data).toEqual({ userById: { id: '1' } });
+    expect(emailCalls).toBe(0);
+  });
+
+  it('root coalesce keeps occurrence gates on mutation subfields', async () => {
+    let sawA = 0;
+    let sawB = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type UpdateResult {
+                a: String
+                b: String
+              }
+              type Mutation {
+                update: UpdateResult
+              }
+              type Query {
+                _empty: String
+              }
+            `,
+            resolvers: {
+              Mutation: {
+                update: () => ({
+                  get a() {
+                    sawA += 1;
+                    return 'A';
+                  },
+                  get b() {
+                    sawB += 1;
+                    return 'B';
+                  },
+                }),
+              },
+            },
+          }),
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      mutation ($a: Boolean!, $b: Boolean!) {
+        ... @include(if: $a) {
+          update {
+            a
+          }
+        }
+        ... @include(if: $b) {
+          update {
+            b
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    const executor = getBackboneExecutorBySchema(schema);
+
+    sawA = 0;
+    sawB = 0;
+    const onlyB = await exec(executor, {
+      document,
+      variables: { a: false, b: true },
+      context: {},
+    });
+    expect(onlyB.errors).toBeUndefined();
+    expect(onlyB.data).toEqual({ update: { b: 'B' } });
+    expect(sawA).toBe(0);
+    expect(sawB).toBe(1);
+
+    sawA = 0;
+    sawB = 0;
+    const onlyA = await exec(executor, {
+      document,
+      variables: { a: true, b: false },
+      context: {},
+    });
+    expect(onlyA.errors).toBeUndefined();
+    expect(onlyA.data).toEqual({ update: { a: 'A' } });
+    expect(sawA).toBe(1);
+    expect(sawB).toBe(0);
+  });
+
   it('ANDs nested same-name @include ($outer fragment + $inner field) across flatten', async () => {
     // `... @include(if:$outer) { badge @include(if:$inner) }` — both gates apply.
     // Flatten must not drop $outer when the field already has @include.

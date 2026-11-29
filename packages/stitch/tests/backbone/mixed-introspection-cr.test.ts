@@ -96,4 +96,29 @@ describe('mixed introspection (CR 04ea4644)', () => {
       data: { color: 'yellow', __type: { name: 'Query', kind: 'OBJECT' } },
     });
   });
+
+  test('repeated __type same args merges selections (no loc-split overwrite)', async () => {
+    const a = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          color: String
+        }
+      `,
+      resolvers: { Query: { color: () => 'cyan' } },
+    });
+    const schema = stitchSchemas({ subschemas: [{ schema: a }] });
+    const result = await exec(getBackboneExecutorBySchema(schema), {
+      document: parse(`{
+        color
+        __type(name: "Query") { name }
+        __type(name: "Query") { kind }
+      }`),
+      variables: {},
+      context: {},
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result).toEqual({
+      data: { color: 'cyan', __type: { name: 'Query', kind: 'OBJECT' } },
+    });
+  });
 });

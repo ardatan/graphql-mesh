@@ -17,6 +17,7 @@ import {
   type OperationDefinitionNode,
   type SelectionNode,
   type SelectionSetNode,
+  type ValueNode,
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { handleOverrideByDelegation, leftOverByDelegationPlan } from '@graphql-tools/delegate';
@@ -2006,6 +2007,144 @@ function stampSkipIncludeOntoFields(
   });
 }
 
+/** Build `@include`/`@skip` AST from a single runIf AND-group. */
+function directivesFromRunIfClauses(clauses: readonly StitchRunIfClause[]): DirectiveNode[] {
+  return clauses.map(c => ({
+    kind: Kind.DIRECTIVE,
+    name: { kind: Kind.NAME, value: c.equals ? 'include' : 'skip' },
+    arguments: [
+      {
+        kind: Kind.ARGUMENT,
+        name: { kind: Kind.NAME, value: 'if' },
+        value: { kind: Kind.VARIABLE, name: { kind: Kind.NAME, value: c.variable } },
+      },
+    ],
+  }));
+}
+
+/**
+ * Wrap selections in nested inline fragments (one gate per location) so an
+ * occurrence's `@include`/`@skip` stays on its subfields after Island/root merge.
+ */
+function wrapSelectionsWithGateDirectives(
+  selections: readonly SelectionNode[],
+  dirs: readonly DirectiveNode[],
+): SelectionSetNode {
+  let set = selectionSetOf(selections);
+  for (let i = dirs.length - 1; i >= 0; i--) {
+    set = {
+      kind: Kind.SELECTION_SET,
+      selections: [
+        {
+          kind: Kind.INLINE_FRAGMENT,
+          directives: [dirs[i]!],
+          selectionSet: set,
+        },
+      ],
+    };
+  }
+  return set;
+}
+
+/**
+ * Re-attach a single-AND-group Island `runIf` onto nested selections as gated
+ * inline fragments before coalesce merge (keeps OR on the Island for the
+ * shared resolver call).
+ */
+function fieldNodeWithOccurrenceRunIfGates(
+  island: Extract<StitchPlanNode, { kind: 'Island' }>,
+): FieldNode {
+  const fn = island.fieldNode;
+  const runIf = island.runIf;
+  if (!fn.selectionSet || !runIf?.length || runIf.length !== 1) {
+    return fn;
+  }
+  const dirs = directivesFromRunIfClauses(runIf[0]!);
+  if (!dirs.length) {
+    return fn;
+  }
+  return {
+    ...fn,
+    selectionSet: wrapSelectionsWithGateDirectives(fn.selectionSet.selections, dirs),
+  };
+}
+
+/**
+ * Root occurrence: strip own skip/include from the field, stamp them onto
+ * nested selections so `update { a }` under `$a` and `update { b }` under `$b`
+ * keep gated subfields after merge.
+ */
+function rootOccurrenceForMerge(occ: FieldNode): FieldNode {
+  const cleaned = stripOwnSkipIncludeDirectives(occ);
+  const gate = skipIncludeGateFromDirectives(occ.directives);
+  if ('omit' in gate || !gate.clauses.length || !cleaned.selectionSet) {
+    return cleaned;
+  }
+  const dirs = directivesFromRunIfClauses(gate.clauses);
+  if (!dirs.length) {
+    return cleaned;
+  }
+  return {
+    ...cleaned,
+    selectionSet: wrapSelectionsWithGateDirectives(cleaned.selectionSet.selections, dirs),
+  };
+}
+
+/**
+ * OR of skip/include gates across `originals` that contribute fields in
+ * `selectionSet`. Ungated field → always run (`undefined`). Used so foreign
+ * entity Fetches after restamp (multi-gate leave ungated) still skip when
+ * every gate is false.
+ */
+function runIfForRestampedForeignFetch(
+  selectionSet: SelectionSetNode,
+  originals: readonly FieldNode[],
+): StitchRunIf | undefined {
+  const byKey = new Map<string, FieldNode[]>();
+  for (const f of originals) {
+    const k = f.alias?.value ?? f.name.value;
+    const list = byKey.get(k);
+    if (list) {
+      list.push(f);
+    } else {
+      byKey.set(k, [f]);
+    }
+  }
+  let fetchDnf: StitchRunIf | undefined;
+  let sawGated = false;
+  for (const sel of selectionSet.selections) {
+    if (sel.kind !== Kind.FIELD || sel.name.value === '__typename') {
+      continue;
+    }
+    const k = sel.alias?.value ?? sel.name.value;
+    const origs = byKey.get(k);
+    if (!origs?.length) {
+      // Selection without gated originals — must always fetch.
+      return undefined;
+    }
+    let fieldDnf: StitchRunIf | undefined;
+    let any = false;
+    for (const o of origs) {
+      const gate = skipIncludeGateFromDirectives(o.directives);
+      if ('omit' in gate) {
+        continue;
+      }
+      if (!gate.clauses.length) {
+        return undefined;
+      }
+      const group: StitchRunIf = [gate.clauses];
+      fieldDnf = !any ? group : orRunIf(fieldDnf, group);
+      any = true;
+    }
+    if (!any) {
+      continue;
+    }
+    fetchDnf = !sawGated ? fieldDnf : orRunIf(fetchDnf, fieldDnf);
+    sawGated = true;
+  }
+  return sawGated ? fetchDnf : undefined;
+}
+
 /**
  * GraphQL forbids repeating `@skip`/`@include` on one location. When planning
  * stamped multiple same-name gates onto a field, rewrite into nested inline
@@ -2139,12 +2278,36 @@ function flattenToFieldNodes(
  * `prepareGatewayDocument` does via `fieldNodesByField` - e.g. requesting
  * `nickname` also pulls `email` so the next entity hop has its key.
  */
+/** Argument/value identity without AST `loc` (parser locations must not split keys). */
+function valueNodeIdentity(value: ValueNode): unknown {
+  switch (value.kind) {
+    case Kind.VARIABLE:
+      return { var: value.name.value };
+    case Kind.INT:
+    case Kind.FLOAT:
+    case Kind.STRING:
+    case Kind.BOOLEAN:
+    case Kind.ENUM:
+      return value.value;
+    case Kind.NULL:
+      return null;
+    case Kind.LIST:
+      return value.values.map(valueNodeIdentity);
+    case Kind.OBJECT:
+      return Object.fromEntries(
+        value.fields.map(f => [f.name.value, valueNodeIdentity(f.value)]),
+      );
+    default:
+      return value.kind;
+  }
+}
+
 /** Stable identity for a field node including alias + arguments (requires keys). */
 function fieldNodeKey(field: FieldNode): string {
   const alias = field.alias?.value;
   const name = field.name.value;
   const args = field.arguments?.length
-    ? JSON.stringify(field.arguments.map(a => [a.name.value, a.value]))
+    ? JSON.stringify(field.arguments.map(a => [a.name.value, valueNodeIdentity(a.value)]))
     : '';
   return `${alias ?? ''}:${name}:${args}`;
 }
@@ -3200,12 +3363,16 @@ function planMergedTypeFollowUps(
       // those directives — re-stamp from the originals so `$a` vs `$b` absorb
       // keys stay distinct after DPB.
       const restamped = restampSkipIncludeFromOriginals(shallowed, fieldNodes);
+      const ensured = ensureTypename(restamped);
       parallel.push({
         kind: 'Fetch',
         subschema: targetSubschema,
         entityTypeName: typeName,
-        selectionSet: ensureTypename(restamped),
+        selectionSet: ensured,
         flattenPaths: [flattenPath],
+        // Multi-gate restamp leaves fields ungated — OR originals onto runIf
+        // so both-false skips the foreign resolver (not only projection).
+        runIf: runIfForRestampedForeignFetch(ensured, fieldNodes),
       });
     }
     if (parallel.length === 1) {
@@ -7459,7 +7626,13 @@ function optimizeStitchPlanNode(
               : (existing.continue ?? child.continue);
           coalesced[existingIdx] = {
             ...existing,
-            fieldNode: mergeFieldNodes(existing.fieldNode, child.fieldNode),
+            // Stamp each occurrence's runIf onto nested selections (gated
+            // inline fragments) before merge so `$a`→label / `$b`→details
+            // keep their gates; Island runIf stays OR for the shared call.
+            fieldNode: mergeFieldNodes(
+              fieldNodeWithOccurrenceRunIfGates(existing),
+              fieldNodeWithOccurrenceRunIfGates(child),
+            ),
             // Dual @include fragments on the same field: keep either gate (OR).
             runIf: orRunIf(existing.runIf, child.runIf),
             continue: mergedContinue
@@ -7945,13 +8118,12 @@ function buildCompletePlan(
   for (const key of rootOrder) {
     const occurrences = rootOccs.get(key)!;
     const first = occurrences[0]!;
-    // Merge cleaned selections across occurrences; OR their gates on the hop.
-    let mergedCleaned = stripOwnSkipIncludeDirectives(first);
+    // Merge selections; stamp each occurrence's gate onto nested subfields so
+    // `... @include($a) { update { a } }` / `... @include($b) { update { b } }`
+    // keep gated leaves after coalesce (hop runIf still ORs the roots).
+    let mergedCleaned = rootOccurrenceForMerge(first);
     for (let i = 1; i < occurrences.length; i++) {
-      mergedCleaned = mergeFieldNodes(
-        mergedCleaned,
-        stripOwnSkipIncludeDirectives(occurrences[i]!),
-      );
+      mergedCleaned = mergeFieldNodes(mergedCleaned, rootOccurrenceForMerge(occurrences[i]!));
     }
     // Mixed ops: plan introspection roots as Islands so `__type`/`__schema`
     // resolve alongside ordinary fields. Pure introspection never reaches the
@@ -9053,11 +9225,12 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
       }
     }
     if (!removed) {
-      // 4) Prefer dropping reverse edges where the waiter is a key parent of the
-      //    dep (parent waits on child) — breaks cycles without stranding leaves.
+      // 4) One-way reverse only: waiter is key parent of dep, but dep is NOT a
+      //    key parent of the waiter. Mutual A↔B key-parents go to pass 5
+      //    (sole-producer checks) — a blind drop strands nested leaves (f4).
       outer4: for (const i of stuckCycle) {
         for (const j of preds[i]!) {
-          if (sameScc(i, j) && isKeyParentEdge(j, i)) {
+          if (sameScc(i, j) && isKeyParentEdge(j, i) && !isKeyParentEdge(i, j)) {
             markDrop(i, j);
             removed = true;
             break outer4;
@@ -9066,10 +9239,8 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
       }
     }
     if (!removed) {
-      // 5) Last resort: never drop a sole/key-parent edge for a consumer path
-      // (many-plans f12→f15/f46/f105 at n0.n4). Prefer non-key-parent, then
-      // key-parents with an alternate still present. Do NOT absolute-drop a
-      // remaining key-parent — that strands nested leaves (f4).
+      // 5) Prefer non-key-parent, then key-parents with an alternate still present.
+      // Do NOT absolute-drop a remaining key-parent — that strands nested leaves (f4).
       const keyParentCount = (i: number, path: PathSegment[]): number => {
         let n = 0;
         for (const j of preds[i]!) {
@@ -9220,6 +9391,21 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
           return false;
         };
         removed = consider(true) || consider(false);
+      }
+    }
+    if (!removed) {
+      // 6) Still stuck after sole-producer-safe passes: drop one reverse edge
+      // even if mutual key-parent. Leaving the cycle overflows scheduling
+      // (many-plans). Prefer reverse parent→child waits so consumer→producer
+      // key edges remain whenever a reverse edge exists.
+      outer6: for (const i of stuckCycle) {
+        for (const j of preds[i]!) {
+          if (sameScc(i, j) && isKeyParentEdge(j, i)) {
+            markDrop(i, j);
+            removed = true;
+            break outer6;
+          }
+        }
       }
     }
     if (!removed) {
