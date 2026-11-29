@@ -33,7 +33,7 @@ function bioInfo(): GraphQLResolveInfo {
     rootValue: {},
     operation: {} as any,
     variableValues: {},
-  } as GraphQLResolveInfo;
+  } as unknown as GraphQLResolveInfo;
 }
 
 describe('composite completion', () => {

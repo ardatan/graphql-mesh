@@ -50,7 +50,8 @@ function sortRecursive(a: ASTNode) {
     ) {
       // Recurse into object-valued children (e.g. selectionSet, type, defaultValue)
       // so nested argument order normalizes the same as top-level arrays.
-      sortRecursive(attrValue as ASTNode);
+      // `loc` is Location (also an object); cast via unknown for the kind guard.
+      sortRecursive(attrValue as unknown as ASTNode);
     }
   }
 }
