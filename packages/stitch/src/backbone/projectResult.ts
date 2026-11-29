@@ -206,8 +206,13 @@ export function projectDataToOperation(
       }
       // Fall through to projectValue with fromSubgraph=false so leaf serialize runs.
     }
+    // Fetch-stamped root bags are fromSubgraph; local Island root leaves are not
+    // (even when the bag also carries OBJECT_SUBSCHEMA from a sibling Fetch).
     const fromSubgraph =
-      data != null && typeof data === 'object' && OBJECT_SUBSCHEMA_SYMBOL in data;
+      data != null &&
+      typeof data === 'object' &&
+      OBJECT_SUBSCHEMA_SYMBOL in data &&
+      !localRootLeafKeys?.has(responseKey);
     try {
       projected[responseKey] = projectValue(
         schema,

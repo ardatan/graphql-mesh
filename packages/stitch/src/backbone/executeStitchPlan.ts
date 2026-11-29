@@ -1111,7 +1111,7 @@ function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
     }
   }
 
-  // Preserve non-enumerable local-leaf key set across `{ ...ctx.data }`.
+  // Preserve symbols `{ ...ctx.data }` drops (local-leaf keys + Fetch subschema).
   const localLeafKeys = (ctx.data as any)[LOCAL_ROOT_LEAF_KEYS] as Set<string> | undefined;
   if (localLeafKeys?.size) {
     Object.defineProperty(data, LOCAL_ROOT_LEAF_KEYS, {
@@ -1120,6 +1120,15 @@ function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
       configurable: true,
       writable: true,
     });
+  }
+  if (OBJECT_SUBSCHEMA_SYMBOL in (ctx.data as object)) {
+    (data as any)[OBJECT_SUBSCHEMA_SYMBOL] = (ctx.data as any)[OBJECT_SUBSCHEMA_SYMBOL];
+  }
+  if (FIELD_SUBSCHEMA_MAP_SYMBOL in (ctx.data as object)) {
+    (data as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] = (ctx.data as any)[FIELD_SUBSCHEMA_MAP_SYMBOL];
+  }
+  if (UNPATHED_ERRORS_SYMBOL in (ctx.data as object)) {
+    (data as any)[UNPATHED_ERRORS_SYMBOL] = (ctx.data as any)[UNPATHED_ERRORS_SYMBOL];
   }
 
   const result: ExecutionResult = {};
@@ -1533,6 +1542,10 @@ function executeFetchNode(
             stampConcreteTypename(annotated, fieldDef.type);
           }
         }
+        // Root data bag must carry OBJECT_SUBSCHEMA so projection treats Fetch
+        // root leaves (including scalars) as wire — annotateValue cannot stamp
+        // primitives. Local Island keys still force fromSubgraph=false in projection.
+        stampSubschema(ctx.data, node.subschema);
         if (responseKey in ctx.data) {
           ctx.data[responseKey] = mergeRootValues(ctx.data[responseKey], annotated);
         } else {

@@ -247,9 +247,11 @@ function resolveExternalList<TContext extends Record<string, any>>(
 const reportedErrors = new WeakSet<GraphQLError>();
 
 /**
- * Keep errors with no path, plus located errors on this field or its
- * ancestors/descendants (aliases + list indices). Sibling located errors
- * (same parent, different key) must not be attributed to an unrelated null leaf.
+ * Keep errors with no path, located errors on this field or its
+ * ancestors/descendants (aliases + list indices), and foreign/invalid paths
+ * that diverge at the root (e.g. `_entities.7.name` under `object.field1`).
+ * Sibling located errors (same parent, different key) must not be attributed
+ * to an unrelated null leaf.
  */
 function errorsMatchingResponsePath(
   errors: Array<GraphQLError>,
@@ -265,11 +267,12 @@ function errorsMatchingResponsePath(
       return true;
     }
     // Accept when one path is a prefix of the other (exact / ancestor /
-    // descendant). Divergent keys at any index are siblings — reject.
+    // descendant). Divergent keys after a shared parent are siblings — reject.
+    // Diverging at index 0 is a foreign/invalid path — keep so it still surfaces.
     const n = Math.min(ep.length, fieldPath.length);
     for (let i = 0; i < n; i++) {
       if (ep[i] !== fieldPath[i]) {
-        return false;
+        return i === 0;
       }
     }
     return true;
