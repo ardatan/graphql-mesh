@@ -193,6 +193,38 @@ export function orRunIf(
   return simplifyRunIf([...left, ...right]);
 }
 
+/**
+ * Negate a DNF gate: ¬(∨ᵢ ∧ⱼ cᵢⱼ). Used so a later mutation root slot for the
+ * same response key runs only when earlier slots' gates were inactive.
+ */
+export function negateRunIf(dnf: StitchRunIf): StitchRunIf {
+  if (isNeverRunIf(dnf)) {
+    // ¬never = always
+    return [];
+  }
+  if (!dnf.length) {
+    // ¬always = never
+    return neverRunIf();
+  }
+  // ¬(g1 ∨ g2 ∨ …) = ¬g1 ∧ ¬g2 ∧ …
+  // ¬(c1 ∧ c2 ∧ …) = ¬c1 ∨ ¬c2 ∨ …
+  let acc: StitchRunIf | undefined;
+  for (const group of dnf) {
+    if (!group.length) {
+      // Empty AND-group is always-true inside the OR → whole DNF always → ¬ = never
+      return neverRunIf();
+    }
+    const negGroup: StitchRunIf = group.map(c => [
+      { variable: c.variable, equals: !c.equals },
+    ]);
+    acc = acc == null ? negGroup : andRunIf(acc, negGroup);
+    if (acc == null || isNeverRunIf(acc)) {
+      return neverRunIf();
+    }
+  }
+  return acc ?? neverRunIf();
+}
+
 /** Stamp/merge: AND (nested @skip/@include stack). */
 export function mergeRunIf(
   a: StitchRunIf | StitchRunIfClause[] | undefined,

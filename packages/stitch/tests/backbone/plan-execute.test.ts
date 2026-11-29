@@ -486,6 +486,8 @@ describe('stitching backbone', () => {
         },
       },
     });
+    // Distinct client-facing root so email cannot be fetched from the same
+    // root hop — must go through the authors User merge entry (entity Fetch).
     const chirpsLocal = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type User {
@@ -493,12 +495,12 @@ describe('stitching backbone', () => {
           chirps: [String]
         }
         type Query {
-          userById(id: ID!): User
+          chirpUser(id: ID!): User
         }
       `,
       resolvers: {
         Query: {
-          userById: (_: unknown, { id }: { id: string }) => ({
+          chirpUser: (_: unknown, { id }: { id: string }) => ({
             id,
             chirps: ['c1'],
           }),
@@ -512,7 +514,8 @@ describe('stitching backbone', () => {
           executor: createDefaultExecutor(chirpsLocal),
           merge: {
             User: {
-              fieldName: 'userById',
+              // Authors owns the merge entry; chirps only provides the root.
+              fieldName: 'chirpUser',
               args: (originalResult: { id: string }) => ({ id: originalResult.id }),
               selectionSet: '{ id }',
             },
@@ -535,7 +538,7 @@ describe('stitching backbone', () => {
     });
     const document = parse(/* GraphQL */ `
       query ($a: Boolean!, $b: Boolean!) {
-        userById(id: "1") {
+        chirpUser(id: "1") {
           id
           ... @include(if: $a) {
             email
@@ -546,6 +549,25 @@ describe('stitching backbone', () => {
         }
       }
     `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    const entityEmailFetches: any[] = [];
+    const walk = (n: any) => {
+      if (!n || typeof n !== 'object') return;
+      if (
+        n.kind === 'Fetch' &&
+        n.entityTypeName === 'User' &&
+        JSON.stringify(n.selectionSet ?? '').includes('email')
+      ) {
+        entityEmailFetches.push(n);
+      }
+      if (Array.isArray(n.nodes)) n.nodes.forEach(walk);
+      if (n.continue) walk(n.continue);
+    };
+    walk(plan.root);
+    expect(entityEmailFetches.length).toBeGreaterThanOrEqual(1);
+    expect(entityEmailFetches.some((f: any) => f.runIf != null)).toBe(true);
+
     const executor = getBackboneExecutorBySchema(schema);
 
     emailCalls = 0;
@@ -556,7 +578,7 @@ describe('stitching backbone', () => {
     });
     expect(onlyA.errors).toBeUndefined();
     expect(onlyA.data).toEqual({
-      userById: { id: '1', email: 'e@example.com' },
+      chirpUser: { id: '1', email: 'e@example.com' },
     });
     expect(emailCalls).toBeGreaterThanOrEqual(1);
 
@@ -568,7 +590,7 @@ describe('stitching backbone', () => {
     });
     expect(onlyB.errors).toBeUndefined();
     expect(onlyB.data).toEqual({
-      userById: { id: '1', email: 'e@example.com' },
+      chirpUser: { id: '1', email: 'e@example.com' },
     });
     expect(emailCalls).toBeGreaterThanOrEqual(1);
 
@@ -579,8 +601,120 @@ describe('stitching backbone', () => {
       context: {},
     });
     expect(neither.errors).toBeUndefined();
-    expect(neither.data).toEqual({ userById: { id: '1' } });
+    expect(neither.data).toEqual({ chirpUser: { id: '1' } });
     expect(emailCalls).toBe(0);
+  });
+
+  it('mutation order follows first active occurrence (gated increment, reset, increment)', async () => {
+    // Spec CollectFields: when $early=false, reset runs before the late increment.
+    const order: string[] = [];
+    let value = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Mutation {
+                increment: Int
+                reset: Int
+              }
+              type Query {
+                _empty: String
+              }
+            `,
+            resolvers: {
+              Mutation: {
+                increment: () => {
+                  order.push('increment');
+                  value += 1;
+                  return value;
+                },
+                reset: () => {
+                  order.push('reset');
+                  value = 0;
+                  return value;
+                },
+              },
+            },
+          }),
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      mutation ($early: Boolean!) {
+        increment @include(if: $early)
+        reset
+        increment
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+
+    order.length = 0;
+    value = 0;
+    const lateOnly = await exec(executor, {
+      document,
+      variables: { early: false },
+      context: {},
+    });
+    expect(lateOnly.errors).toBeUndefined();
+    expect(order).toEqual(['reset', 'increment']);
+    expect(lateOnly.data).toEqual({ reset: 0, increment: 1 });
+
+    order.length = 0;
+    value = 0;
+    const both = await exec(executor, {
+      document,
+      variables: { early: true },
+      context: {},
+    });
+    expect(both.errors).toBeUndefined();
+    // Both active → one increment call at the first occurrence (before reset).
+    expect(order).toEqual(['increment', 'reset']);
+    expect(both.data).toEqual({ increment: 1, reset: 0 });
+  });
+
+  it('mutation coalesce ignores argument order when grouping occurrences', async () => {
+    let calls = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Mutation {
+                increment(by: Int, limit: Int): Int
+                noop: Int
+              }
+              type Query {
+                _empty: String
+              }
+            `,
+            resolvers: {
+              Mutation: {
+                increment: (_: unknown, { by }: { by?: number }) => {
+                  calls += 1;
+                  return by ?? 1;
+                },
+                noop: () => 0,
+              },
+            },
+          }),
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      mutation {
+        increment(by: 1, limit: 10)
+        noop
+        increment(limit: 10, by: 1)
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    calls = 0;
+    const result = await exec(executor, { document, variables: {}, context: {} });
+    expect(result.errors).toBeUndefined();
+    // Same arg set (order-insensitive) → one increment call despite intervening noop.
+    expect(calls).toBe(1);
+    expect(result.data).toEqual({ increment: 1, noop: 0 });
   });
 
   it('root coalesce keeps occurrence gates on mutation subfields', async () => {
@@ -661,6 +795,84 @@ describe('stitching backbone', () => {
     expect(onlyA.data).toEqual({ update: { a: 'A' } });
     expect(sawA).toBe(1);
     expect(sawB).toBe(0);
+  });
+
+  it('abstract mutation result keeps occurrence gates on concrete selections', async () => {
+    let sawA = 0;
+    let sawB = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              interface UpdateResult {
+                id: ID!
+              }
+              type ConcreteUpdate implements UpdateResult {
+                id: ID!
+                a: String
+                b: String
+              }
+              type Mutation {
+                update: UpdateResult
+              }
+              type Query {
+                _empty: String
+              }
+            `,
+            resolvers: {
+              UpdateResult: {
+                __resolveType: () => 'ConcreteUpdate',
+              },
+              Mutation: {
+                update: () => ({
+                  id: '1',
+                  get a() {
+                    sawA += 1;
+                    return 'A';
+                  },
+                  get b() {
+                    sawB += 1;
+                    return 'B';
+                  },
+                }),
+              },
+            },
+          }),
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      mutation ($a: Boolean!, $b: Boolean!) {
+        ... @include(if: $a) {
+          update {
+            ... on ConcreteUpdate {
+              a
+            }
+          }
+        }
+        ... @include(if: $b) {
+          update {
+            ... on ConcreteUpdate {
+              b
+            }
+          }
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+
+    sawA = 0;
+    sawB = 0;
+    const onlyB = await exec(executor, {
+      document,
+      variables: { a: false, b: true },
+      context: {},
+    });
+    expect(onlyB.errors).toBeUndefined();
+    expect(onlyB.data).toEqual({ update: { b: 'B' } });
+    expect(sawA).toBe(0);
+    expect(sawB).toBe(1);
   });
 
   it('ANDs nested same-name @include ($outer fragment + $inner field) across flatten', async () => {

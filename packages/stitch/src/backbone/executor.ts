@@ -54,23 +54,46 @@ function isSchemaIntrospectionOperation(
   return sawIntrospection && !sawOther;
 }
 
+/**
+ * True when the *selected* operation (or a fragment reachable from it) uses
+ * `@defer` / `@stream`. Unrelated operations / unreachable fragments must not
+ * force the default-executor incremental path.
+ */
 function documentHasDeferOrStream(request: ExecutionRequest): boolean {
-  for (const def of request.document.definitions) {
-    if (def.kind !== Kind.OPERATION_DEFINITION && def.kind !== Kind.FRAGMENT_DEFINITION) {
-      continue;
+  const operation = getOperationASTFromRequest(request);
+  if (operation == null) {
+    return false;
+  }
+  const fragments = getFragmentsFromDocument(request.document);
+  const visitedFrags = new Set<string>();
+  const stack = [...operation.selectionSet.selections];
+  const hasIncremental = (directives: readonly { name: { value: string } }[] | undefined) =>
+    directives?.some(d => d.name.value === 'defer' || d.name.value === 'stream') === true;
+
+  if (hasIncremental(operation.directives)) {
+    return true;
+  }
+  while (stack.length) {
+    const sel = stack.pop()!;
+    if (hasIncremental('directives' in sel ? sel.directives : undefined)) {
+      return true;
     }
-    const stack = [...def.selectionSet.selections];
-    while (stack.length) {
-      const sel = stack.pop()!;
-      if (
-        'directives' in sel &&
-        sel.directives?.some(d => d.name.value === 'defer' || d.name.value === 'stream')
-      ) {
+    if ((sel.kind === Kind.FIELD || sel.kind === Kind.INLINE_FRAGMENT) && sel.selectionSet) {
+      stack.push(...sel.selectionSet.selections);
+    } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+      const name = sel.name.value;
+      if (visitedFrags.has(name)) {
+        continue;
+      }
+      visitedFrags.add(name);
+      const frag = fragments[name];
+      if (!frag) {
+        continue;
+      }
+      if (hasIncremental(frag.directives)) {
         return true;
       }
-      if ((sel.kind === Kind.FIELD || sel.kind === Kind.INLINE_FRAGMENT) && sel.selectionSet) {
-        stack.push(...sel.selectionSet.selections);
-      }
+      stack.push(...frag.selectionSet.selections);
     }
   }
   return false;

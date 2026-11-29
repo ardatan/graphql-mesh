@@ -31,6 +31,9 @@ import {
   andRunIf,
   collectVariableDefaults,
   flattenConditionsToRunIf,
+  isNeverRunIf,
+  negateRunIf,
+  neverRunIf,
   orRunIf,
   runIfKey,
   stampRunIf,
@@ -834,7 +837,12 @@ function expandAbstractSelectionsForSubschema(
     return new Set([...(providedFieldNames ?? []), ...typed]);
   };
 
-  const pushConcreteFields = (concreteName: string, fieldSelections: readonly SelectionNode[]) => {
+  const pushConcreteFields = (
+    concreteName: string,
+    fieldSelections: readonly SelectionNode[],
+    /** Preserve occurrence `@skip`/`@include` when expanding abstract parents. */
+    gateDirectives?: readonly DirectiveNode[],
+  ) => {
     const nested = partitionSelectionsForSubschema(
       subschema,
       concreteName,
@@ -846,6 +854,7 @@ function expandAbstractSelectionsForSubschema(
       gatewaySchema,
       providesOrigin,
     );
+    const dirs = gateDirectives?.length ? [...gateDirectives] : undefined;
     if (nested.available.length) {
       available.push({
         kind: Kind.INLINE_FRAGMENT,
@@ -853,6 +862,7 @@ function expandAbstractSelectionsForSubschema(
           kind: Kind.NAMED_TYPE,
           name: { kind: Kind.NAME, value: concreteName },
         },
+        directives: dirs,
         selectionSet: selectionSetOf(nested.available),
       });
     }
@@ -863,6 +873,7 @@ function expandAbstractSelectionsForSubschema(
           kind: Kind.NAMED_TYPE,
           name: { kind: Kind.NAME, value: concreteName },
         },
+        directives: dirs,
         selectionSet: selectionSetOf(nested.unavailable),
       });
     }
@@ -1032,7 +1043,7 @@ function expandAbstractSelectionsForSubschema(
 
       if (isObjectType(gwCond)) {
         if (canSpreadOnSubschema(subschema, parentTypeName, cond)) {
-          pushConcreteFields(cond, sel.selectionSet.selections);
+          pushConcreteFields(cond, sel.selectionSet.selections, sel.directives);
         } else if (
           // @interfaceObject: concrete absent / not spreadable, but the
           // interface parent is here - keep interface-owned fields on this hop.
@@ -1097,7 +1108,7 @@ function expandAbstractSelectionsForSubschema(
             for (const concrete of targets) {
               const flattened = flattenOntoConcrete(concrete.name, sel.selectionSet.selections);
               if (flattened.length) {
-                pushConcreteFields(concrete.name, flattened);
+                pushConcreteFields(concrete.name, flattened, sel.directives);
               }
             }
             if (isInterfaceType(subCond)) {
@@ -1145,7 +1156,7 @@ function expandAbstractSelectionsForSubschema(
         for (const concrete of targets) {
           const flattened = flattenOntoConcrete(concrete.name, sel.selectionSet.selections);
           if (flattened.length) {
-            pushConcreteFields(concrete.name, flattened);
+            pushConcreteFields(concrete.name, flattened, sel.directives);
           }
         }
         continue;
@@ -2292,12 +2303,20 @@ function valueNodeIdentity(value: ValueNode): unknown {
     case Kind.NULL:
       return null;
     case Kind.LIST:
+      // List element order is significant — do not sort.
       return value.values.map(valueNodeIdentity);
     case Kind.OBJECT:
+      // Input object field order is insignificant — sort by name.
       return Object.fromEntries(
-        value.fields.map(f => [f.name.value, valueNodeIdentity(f.value)]),
+        [...value.fields]
+          .sort((a, b) => (a.name.value < b.name.value ? -1 : a.name.value > b.name.value ? 1 : 0))
+          .map(f => [f.name.value, valueNodeIdentity(f.value)]),
       );
   }
+}
+
+function compareArgName(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /** Stable identity for a field node including alias + arguments (requires keys). */
@@ -2305,7 +2324,11 @@ function fieldNodeKey(field: FieldNode): string {
   const alias = field.alias?.value;
   const name = field.name.value;
   const args = field.arguments?.length
-    ? JSON.stringify(field.arguments.map(a => [a.name.value, valueNodeIdentity(a.value)]))
+    ? JSON.stringify(
+        [...field.arguments]
+          .sort((a, b) => compareArgName(a.name.value, b.name.value))
+          .map(a => [a.name.value, valueNodeIdentity(a.value)]),
+      )
     : '';
   return `${alias ?? ''}:${name}:${args}`;
 }
@@ -8006,6 +8029,62 @@ function wrapRootOccurrencesWithOrRunIf(
 }
 
 /**
+ * OR of skip/include gates across occurrences.
+ * `'always'` = ungated occurrence; `'omit'` = every occurrence unconditionally skipped.
+ */
+function orOccurrenceGates(
+  occurrences: readonly FieldNode[],
+): StitchRunIf | 'always' | 'omit' {
+  let dnf: StitchRunIf | undefined;
+  let sawGate = false;
+  for (const field of occurrences) {
+    const gate = skipIncludeGateFromDirectives(field.directives);
+    if ('omit' in gate) {
+      continue;
+    }
+    if (!gate.clauses.length) {
+      return 'always';
+    }
+    const group: StitchRunIf = [gate.clauses];
+    dnf = !sawGate ? group : orRunIf(dnf, group);
+    sawGate = true;
+  }
+  if (!sawGate) {
+    return 'omit';
+  }
+  return dnf ?? 'omit';
+}
+
+/**
+ * Mutation slot gate: run this contiguous group only when its own gate holds
+ * and no earlier same-key occurrence was active (CollectFields first-active order).
+ */
+function mutationSlotRunIf(
+  contiguous: readonly FieldNode[],
+  earlier: readonly FieldNode[],
+): StitchRunIf | undefined | 'omit' {
+  const cont = orOccurrenceGates(contiguous);
+  if (cont === 'omit') {
+    return 'omit';
+  }
+  const early = earlier.length ? orOccurrenceGates(earlier) : 'omit';
+  if (early === 'always') {
+    // An earlier ungated occurrence always wins CollectFields position.
+    return neverRunIf();
+  }
+  if (cont === 'always') {
+    if (early === 'omit') {
+      return undefined;
+    }
+    return negateRunIf(early);
+  }
+  if (early === 'omit') {
+    return cont;
+  }
+  return andRunIf(cont, negateRunIf(early));
+}
+
+/**
  * Plan-time vars that keep every `@skip`/`@include` selection present so one
  * document plan covers all runtime maps. Nested directives stay on the AST and
  * are evaluated by the subgraph (or by runIf at roots).
@@ -8088,9 +8167,9 @@ function buildCompletePlan(
   const planVars = variablesForcingSkipIncludePresent(operation, fragments, variableValues);
   planCtx.planVars = planVars;
   // Group by response key so `... @include(if: $a) { increment }` +
-  // `... @include(if: $b) { increment }` is one mutation/query hop with OR gates.
-  const rootOccs = new Map<string, FieldNode[]>();
-  const rootOrder: string[] = [];
+  // `... @include(if: $b) { increment }` is one hop with OR gates (queries),
+  // or CollectFields-ordered mutation slots (first *active* occurrence).
+  const rootFields: FieldNode[] = [];
   for (const fieldNode of collectRootFieldNodesPreservingSkipInclude(
     operation.selectionSet,
     fragments,
@@ -8098,56 +8177,135 @@ function buildCompletePlan(
     if (isUnconditionallyOmittedBySkipInclude(fieldNode)) {
       continue;
     }
+    rootFields.push(fieldNode);
+  }
+  const rootKeyOf = (fieldNode: FieldNode): string => {
     const cleaned = stripOwnSkipIncludeDirectives(fieldNode);
-    // Introspection: group by response key + args (+ remaining directives).
-    // Skip/include are stripped on `cleaned` so `$a`/`$b` still OR-coalesce.
-    const key =
-      fieldNode.name.value === '__schema' || fieldNode.name.value === '__type'
-        ? `intro:${fieldNodeKey(cleaned)}:${directivesIdentity(cleaned.directives)}`
-        : fieldNodeKey(cleaned);
+    return fieldNode.name.value === '__schema' || fieldNode.name.value === '__type'
+      ? `intro:${fieldNodeKey(cleaned)}:${directivesIdentity(cleaned.directives)}`
+      : fieldNodeKey(cleaned);
+  };
+  const rootOccs = new Map<string, FieldNode[]>();
+  for (const fieldNode of rootFields) {
+    const key = rootKeyOf(fieldNode);
     const list = rootOccs.get(key);
     if (list) {
       list.push(fieldNode);
     } else {
       rootOccs.set(key, [fieldNode]);
-      rootOrder.push(key);
     }
   }
-  for (const key of rootOrder) {
-    const occurrences = rootOccs.get(key)!;
+
+  const planMergedRoot = (
+    key: string,
+    occurrences: FieldNode[],
+    slotRunIf: StitchRunIf | undefined | 'omit',
+  ) => {
+    if (slotRunIf === 'omit' || (slotRunIf != null && isNeverRunIf(slotRunIf))) {
+      return;
+    }
     const first = occurrences[0]!;
-    // Merge selections; stamp each occurrence's gate onto nested subfields so
-    // `... @include($a) { update { a } }` / `... @include($b) { update { b } }`
-    // keep gated leaves after coalesce (hop runIf still ORs the roots).
     let mergedCleaned = rootOccurrenceForMerge(first);
     for (let i = 1; i < occurrences.length; i++) {
       mergedCleaned = mergeFieldNodes(mergedCleaned, rootOccurrenceForMerge(occurrences[i]!));
     }
-    // Mixed ops: plan introspection roots as Islands so `__type`/`__schema`
-    // resolve alongside ordinary fields. Pure introspection never reaches the
-    // planner (executor createDefaultExecutor path).
+    let planned: StitchPlanNode;
     if (first.name.value === '__schema' || first.name.value === '__type') {
       const rootType = getDefinedRootType(schema, operation.operation);
-      rootNodes.push(
-        wrapRootOccurrencesWithOrRunIf(occurrences, {
-          kind: 'Island',
-          parentTypeName: rootType.name,
-          fieldNode: mergedCleaned,
-        }),
+      planned = {
+        kind: 'Island',
+        parentTypeName: rootType.name,
+        fieldNode: mergedCleaned,
+      };
+    } else {
+      planned = planRootField(
+        schema,
+        stitchingInfo,
+        operation,
+        mergedCleaned,
+        fragments,
+        planCtx.planVars,
+        planCtx,
+        incompleteReasons,
       );
-      continue;
     }
-    const planned = planRootField(
-      schema,
-      stitchingInfo,
-      operation,
-      mergedCleaned,
-      fragments,
-      planCtx.planVars,
-      planCtx,
-      incompleteReasons,
-    );
-    rootNodes.push(wrapRootOccurrencesWithOrRunIf(occurrences, planned));
+    if (slotRunIf === undefined || (Array.isArray(slotRunIf) && slotRunIf.length === 0)) {
+      // Undefined / empty DNF = always for this slot.
+      rootNodes.push(planned);
+    } else {
+      rootNodes.push(assignRunIfDeep(planned, slotRunIf));
+    }
+  };
+
+  if (operation.operation === 'mutation') {
+    // Contiguous same-key runs become Sequence slots. Non-contiguous repeats
+    // get exclusion runIf so order follows the first *active* occurrence while
+    // both-active still executes the field once (CollectFields merge).
+    const scheduledCount = new Map<string, number>();
+    let i = 0;
+    while (i < rootFields.length) {
+      const key = rootKeyOf(rootFields[i]!);
+      let j = i;
+      while (j + 1 < rootFields.length && rootKeyOf(rootFields[j + 1]!) === key) {
+        j++;
+      }
+      const contiguous = rootFields.slice(i, j + 1);
+      const allOccs = rootOccs.get(key)!;
+      const already = scheduledCount.get(key) ?? 0;
+      const earlier = allOccs.slice(0, already);
+      // First slot: OR(contiguous). Later slots: contiguous ∧ ¬earlier so the
+      // hop runs at the first *active* document position (CollectFields order).
+      planMergedRoot(key, allOccs, mutationSlotRunIf(contiguous, earlier));
+      scheduledCount.set(key, already + contiguous.length);
+      i = j + 1;
+    }
+  } else {
+    // Queries: coalesce all occurrences of a key at first-document position.
+    const rootOrder: string[] = [];
+    const seen = new Set<string>();
+    for (const fieldNode of rootFields) {
+      const key = rootKeyOf(fieldNode);
+      if (!seen.has(key)) {
+        seen.add(key);
+        rootOrder.push(key);
+      }
+    }
+    for (const key of rootOrder) {
+      const occurrences = rootOccs.get(key)!;
+      rootNodes.push(
+        wrapRootOccurrencesWithOrRunIf(
+          occurrences,
+          (() => {
+            const first = occurrences[0]!;
+            let mergedCleaned = rootOccurrenceForMerge(first);
+            for (let i = 1; i < occurrences.length; i++) {
+              mergedCleaned = mergeFieldNodes(
+                mergedCleaned,
+                rootOccurrenceForMerge(occurrences[i]!),
+              );
+            }
+            if (first.name.value === '__schema' || first.name.value === '__type') {
+              const rootType = getDefinedRootType(schema, operation.operation);
+              return {
+                kind: 'Island' as const,
+                parentTypeName: rootType.name,
+                fieldNode: mergedCleaned,
+              };
+            }
+            return planRootField(
+              schema,
+              stitchingInfo,
+              operation,
+              mergedCleaned,
+              fragments,
+              planCtx.planVars,
+              planCtx,
+              incompleteReasons,
+            );
+          })(),
+        ),
+      );
+    }
   }
 
   if (!rootNodes.length && incompleteReasons.length === 0) {
