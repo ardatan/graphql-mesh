@@ -110,20 +110,24 @@ describe('Error handling', () => {
     if (isAsyncIterable(result)) {
       throw new Error('Expected result to be an ExecutionResult');
     }
-    expect(result.data).toEqual({
-      foo: {
-        id: '1',
-        bar: null,
-        baz: 'Baz',
+    expect(result).toEqual({
+      data: {
+        foo: {
+          id: '1',
+          bar: null,
+          baz: 'Baz',
+        },
       },
+      // Backbone attributes the failed subgraph field onto the unavailable leaf
+      // (`bar`) rather than the shared root object (`foo`) — more precise than
+      // classic stitching's entity-root path.
+      errors: [
+        expect.objectContaining({
+          message: 'A failed',
+          path: ['foo', 'bar'],
+        }),
+      ],
     });
-    // Backbone stamps the failed subgraph error onto the unavailable leaf (bar).
-    expect(result.errors).toEqual([
-      expect.objectContaining({
-        message: 'A failed',
-        path: ['foo', 'bar'],
-      }),
-    ]);
   });
   it('merges errors from shared root fields', async () => {
     aResult = new Error('A failed');

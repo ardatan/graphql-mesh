@@ -185,7 +185,7 @@ describe('Yoga gateway - subgraph unavailable', () => {
           subgraph2: null,
         },
       });
-      // Soften request.body/path — backbone nests under subgraph2 vs classic root path.
+      // Soften request.body - backbone plan documents may differ from classic.
       expect(result.errors).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -197,8 +197,7 @@ describe('Yoga gateway - subgraph unavailable', () => {
                 body: expect.stringContaining('testNestedField{subgraph2{'),
               }),
             }),
-            // Classic: ['testNestedField']; some plans nest under subgraph2.
-            path: expect.arrayContaining(['testNestedField']),
+            path: ['testNestedField'],
           }),
         ]),
       );
@@ -240,7 +239,7 @@ describe('Yoga gateway - subgraph unavailable', () => {
                 body: expect.stringContaining('testNestedField{subgraph2{'),
               }),
             }),
-            path: expect.arrayContaining(['testNestedField']),
+            path: ['testNestedField'],
           }),
         ]),
       );

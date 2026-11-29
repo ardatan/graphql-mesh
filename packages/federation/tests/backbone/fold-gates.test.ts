@@ -145,7 +145,8 @@ const PRE_FOLD_HTTP = {
  * (especially `search`).
  */
 const EXACT_DEPS_HTTP = {
-  // Islands/abstract-node planning can add a couple of entity hops vs exact-deps.
+  // Nested @provides / abstract-root re-partition (provides-on-interface) needs
+  // two extra entity hops vs the older exact-deps-only baseline of 66.
   product_page: 68,
   search: 80,
   checkout: 71,
