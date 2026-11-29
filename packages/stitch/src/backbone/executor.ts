@@ -86,6 +86,11 @@ const plansBySchema = new WeakMap<GraphQLSchema, WeakMap<DocumentNode, Map<strin
  * Prefer root-proxy `request.info`; otherwise a request-derived stand-in that
  * still exposes `operation` so handlers like
  * `(_l, _c, info) => info.operation.name?.value === 'Canary'` keep working.
+ *
+ * Pre-plan only: progressive-override handlers are sync (`=== true`); there is
+ * no graphql-js execution lifecycle here, so `getAsyncHelpers().track` is a
+ * deliberate no-op (same as experimental `stitch/src/executor.ts`). Abort
+ * still forwards `request.signal` when present.
  */
 function resolveInfoForProgressiveOverride(
   request: ExecutionRequest,
@@ -106,11 +111,10 @@ function resolveInfoForProgressiveOverride(
     fragments: {},
     rootValue: request.rootValue,
     variableValues: request.variables ?? {},
-    // gql17 GraphQLResolveInfo contract — progressive-override handlers that
-    // only read `operation` never call these; stubs keep the stand-in honest.
-    getAbortSignal: () => undefined,
+    getAbortSignal: () => request.signal,
     getAsyncHelpers: () => ({
-      promiseAll: (values: readonly unknown[]) => Promise.all(values),
+      promiseAll: Promise.all.bind(Promise),
+      // No AsyncWorkTracker / completion hooks on this pre-plan stand-in.
       track: () => undefined,
     }),
   } as unknown as GraphQLResolveInfo;
