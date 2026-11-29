@@ -1934,10 +1934,10 @@ function tryExecuteEntitiesBatchWithContext(
       variableDefinitions: [
         ...(ctx.operation.variableDefinitions ?? []),
         ...contextArguments.map(ca => ({
-          kind: Kind.VARIABLE_DEFINITION as const,
+          kind: Kind.VARIABLE_DEFINITION,
           variable: {
-            kind: Kind.VARIABLE as const,
-            name: { kind: Kind.NAME as const, value: ca.variableName },
+            kind: Kind.VARIABLE,
+            name: { kind: Kind.NAME, value: ca.variableName },
           },
           type: parseTypeString(ca.type),
         })),
