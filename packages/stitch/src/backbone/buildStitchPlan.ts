@@ -715,7 +715,11 @@ function mergeFieldNodesByResponseKey(fieldNodes: readonly FieldNode[]): FieldNo
   const byKey = new Map<string, FieldNode>();
   const order: string[] = [];
   for (const fn of fieldNodes) {
-    const key = fieldNodeKey(fn);
+    // Keep skip/include gate identity in the key so
+    // `badge @include(if: $a)` and `badge @include(if: $b)` stay distinct
+    // until Island coalesce can OR their runIf (response-key-only merge would
+    // keep only the second gate and skip when $a && !$b).
+    const key = `${fieldNodeKey(fn)}:${directivesIdentity(fn.directives)}`;
     const prev = byKey.get(key);
     if (prev) {
       byKey.set(key, mergeFieldNodes(prev, fn));
@@ -1821,6 +1825,37 @@ function partitionSelectionsForSubschema(
  * @provides-covered leaves from unavailable remnants so owner hops fetch
  * keys only.
  */
+/**
+ * Restrict `available` to unconditional fields plus arms for `concreteName`.
+ * Sibling concretes (Book vs Magazine) must not contribute coverage when
+ * stripping a remnant for the other arm.
+ */
+function availableSelectionsForConcrete(
+  available: readonly SelectionNode[],
+  concreteName: string | undefined,
+): SelectionNode[] {
+  if (concreteName == null) {
+    return [...available];
+  }
+  const out: SelectionNode[] = [];
+  for (const a of available) {
+    if (a.kind === Kind.FIELD) {
+      out.push(a);
+      continue;
+    }
+    if (a.kind !== Kind.INLINE_FRAGMENT) {
+      continue;
+    }
+    const on = a.typeCondition?.name.value;
+    if (on == null) {
+      out.push(a);
+    } else if (on === concreteName) {
+      out.push(...a.selectionSet.selections);
+    }
+  }
+  return out;
+}
+
 /** Collect nested selections under `fieldName` across available siblings. */
 function selectionsUnderFieldName(
   available: readonly SelectionNode[],
@@ -4281,10 +4316,11 @@ function planRootField(
             // Nested leaves covered by root @provides (Media.publisher.name) or
             // already on available must not re-fetch via owner Book hop.
             // Recurse so deep remnants survive under a covered composite name.
+            const availableForArm = availableSelectionsForConcrete(p.available, concreteName);
             if (!isFieldCovered(fn.name.value, concreteName)) {
               const stripped = stripCoveredRemnantField(
                 fn,
-                p.available,
+                availableForArm,
                 providedAtConcrete,
                 rootProvidesSS,
                 concreteName,
@@ -4302,7 +4338,7 @@ function planRootField(
             }
             const stripped = stripCoveredRemnantField(
               fn,
-              p.available,
+              availableForArm,
               providedAtConcrete,
               rootProvidesSS,
               concreteName,
@@ -7598,26 +7634,38 @@ function tryBatchWithinSequence(
 
 /**
  * Expand root selections without evaluating `@skip`/`@include` (runIf path).
- * Fragment spreads / inline fragments are flattened to field nodes.
+ * Fragment spreads / inline fragments are flattened to field nodes, stamping
+ * inherited fragment gates onto fields so `wrapRootFieldWithRunIf` sees them.
  */
 function collectRootFieldNodesPreservingSkipInclude(
   selectionSet: SelectionSetNode,
   fragments: Record<string, FragmentDefinitionNode>,
+  inheritedGates?: readonly DirectiveNode[],
 ): FieldNode[] {
   const out: FieldNode[] = [];
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.FIELD) {
-      out.push(sel);
+      out.push(
+        ...(inheritedGates?.length ? stampSkipIncludeOntoFields([sel], inheritedGates) : [sel]),
+      );
       continue;
     }
     if (sel.kind === Kind.INLINE_FRAGMENT) {
-      out.push(...collectRootFieldNodesPreservingSkipInclude(sel.selectionSet, fragments));
+      const gates = [...(inheritedGates ?? []), ...(sel.directives ?? [])];
+      out.push(...collectRootFieldNodesPreservingSkipInclude(sel.selectionSet, fragments, gates));
       continue;
     }
     if (sel.kind === Kind.FRAGMENT_SPREAD) {
       const frag = fragments[sel.name.value];
       if (frag) {
-        out.push(...collectRootFieldNodesPreservingSkipInclude(frag.selectionSet, fragments));
+        const gates = [
+          ...(inheritedGates ?? []),
+          ...(frag.directives ?? []),
+          ...(sel.directives ?? []),
+        ];
+        out.push(
+          ...collectRootFieldNodesPreservingSkipInclude(frag.selectionSet, fragments, gates),
+        );
       }
     }
   }
@@ -8803,11 +8851,10 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
       } else if (jNeedsI && !iNeedsJ) {
         markDrop(i, j);
       } else if (iNeedsJ && jNeedsI) {
-        if (maxPathLen(i) >= maxPathLen(j)) {
-          markDrop(j, i);
-        } else {
-          markDrop(i, j);
-        }
+        // Both are key-parent edges: do not drop by depth here — a depth tie
+        // can remove the sole producer for a consumer flatten path. Leave the
+        // mutual waits for the later protected SCC passes, which only break
+        // cycles while preserving last path-parent / key edges.
       } else {
         // Neither is a key parent: drop the shallower→deeper wait.
         if (maxPathLen(i) >= maxPathLen(j)) {

@@ -610,6 +610,8 @@ describe('Progressive Override', () => {
 
     // Invoke destination/source field overrides with no labels bag — must
     // consult live stitchingInfo handler (not the captured initial false).
+    // Select closures by subgraph identity (not by returned boolean) so a
+    // swapped capture cannot pass the direct assertions.
     const fooMerged = stitchingInfo?.mergedTypes?.Foo;
     let destOverride: ((context: any, info: any) => boolean) | undefined;
     let sourceOverride: ((context: any, info: any) => boolean) | undefined;
@@ -617,10 +619,10 @@ describe('Progressive Override', () => {
       for (const sub of fooMerged.targetSubschemas.keys()) {
         const ov = sub.merge?.Foo?.fields?.value?.override;
         if (typeof ov !== 'function') continue;
-        const info = { schema };
-        const on = ov({}, info);
-        if (on === true) destOverride = ov;
-        if (on === false) sourceOverride = ov;
+        const name = String(sub.name ?? '');
+        // `A` owns `@override(from: "b")` (destination); `B` is the source.
+        if (name === 'A') destOverride = ov;
+        if (name === 'B') sourceOverride = ov;
       }
     }
     expect(destOverride).toBeDefined();

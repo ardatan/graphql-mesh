@@ -2026,12 +2026,14 @@ function executeFetchNode(
 
   // Dedupe same-rep parents within this hop (classic args merges have no
   // argsFromKeys batch path). Resolve once per representation hash, fan out.
-  const groups = new Map<string, Array<Record<string, any>>>();
-  const unhashed: Array<Record<string, any>> = [];
-  for (const parent of parents) {
-    const hash = representationHash(parent, hopSubschema, node.entityTypeName!);
+  // Keep each sibling's gatewayPath so failures report every affected path
+  // (['books', 0, 'title'] and ['books', 1, 'title']), not only flattenPaths[0].
+  const groups = new Map<string, ParentWithGatewayPath[]>();
+  const unhashed: ParentWithGatewayPath[] = [];
+  for (const pp of parentsWithPaths) {
+    const hash = representationHash(pp.parent, hopSubschema, node.entityTypeName!);
     if (!hash) {
-      unhashed.push(parent);
+      unhashed.push(pp);
       continue;
     }
     let list = groups.get(hash);
@@ -2039,14 +2041,13 @@ function executeFetchNode(
       list = [];
       groups.set(hash, list);
     }
-    list.push(parent);
+    list.push(pp);
   }
 
-  const resolveInto = (parent: Record<string, any>, siblings: Array<Record<string, any>>) => {
-    const flattenPath = node.flattenPaths?.[0] ?? [];
+  const resolveInto = (primary: ParentWithGatewayPath, siblings: ParentWithGatewayPath[]) => {
     const keyFields = mergeKeyFieldNames(mergedTypeInfo.selectionSets.get(hopSubschema));
     // Explicit null-keys from a prior hop: skip without SATISFIABILITY_ERROR.
-    if (keyFields.length && parentHasNullMergeKey(parent, keyFields)) {
+    if (keyFields.length && parentHasNullMergeKey(primary.parent, keyFields)) {
       return;
     }
     // Unresolvable leftover (bio needing email): do not call merge with
@@ -2054,11 +2055,11 @@ function executeFetchNode(
     if (
       emitSatisfiabilityIfUnresolvable(
         ctx,
-        parent,
+        primary.parent,
         hopSubschema,
         node.entityTypeName!,
         node.selectionSet,
-        flattenPath,
+        primary.gatewayPath,
         mergedTypeInfo,
       )
     ) {
@@ -2067,7 +2068,7 @@ function executeFetchNode(
     return handleMaybePromise(
       () =>
         resolver(
-          parent,
+          primary.parent,
           ctx.contextValue,
           info,
           hopSubschema,
@@ -2078,7 +2079,7 @@ function executeFetchNode(
       resolverResult => {
         if (resolverResult == null || typeof resolverResult !== 'object') {
           const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
-          for (const p of siblings) {
+          for (const { parent: p } of siblings) {
             markNullEntityKeys(
               p,
               hopSubschema,
@@ -2090,13 +2091,14 @@ function executeFetchNode(
           return;
         }
         if (resolverResult instanceof Error) {
-          // Stamp per requested leaf (classic mergeFields parity) so paths are
-          // ['userById','fail'] / ['parent','thing','name'], not the entity root.
-          pushMergeFailureErrors(ctx, resolverResult, flattenPath, node.selectionSet);
+          // Stamp per requested leaf at every grouped gateway path.
+          for (const { gatewayPath } of siblings) {
+            pushMergeFailureErrors(ctx, resolverResult, gatewayPath, node.selectionSet);
+          }
           return;
         }
         const entity = resolverResult as Record<string, any>;
-        for (const p of siblings) {
+        for (const { parent: p } of siblings) {
           mergeEntityIntoParent(p, entity, ctx.schema, node.subschema);
           rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, p);
         }
@@ -2104,7 +2106,9 @@ function executeFetchNode(
       err => {
         // Subschema down / reject: keep parent object and record field errors
         // instead of failing the whole plan (microservice-down parity).
-        pushMergeFailureErrors(ctx, err, flattenPath, node.selectionSet);
+        for (const { gatewayPath } of siblings) {
+          pushMergeFailureErrors(ctx, err, gatewayPath, node.selectionSet);
+        }
       },
     );
   };
@@ -2113,8 +2117,8 @@ function executeFetchNode(
   for (const group of groups.values()) {
     jobs.push(resolveInto(group[0]!, group));
   }
-  for (const parent of unhashed) {
-    jobs.push(resolveInto(parent, [parent]));
+  for (const pp of unhashed) {
+    jobs.push(resolveInto(pp, [pp]));
   }
 
   return handleMaybePromise(
@@ -3165,7 +3169,14 @@ function executeBatchFetchNode(
   const mixedEntityTypes = activeAliases.some(
     a => a.entityTypeName !== activeAliases[0]!.entityTypeName,
   );
-  if (node.document && (allLeafOnly || mixedEntityTypes)) {
+  // Raw document unions every alias's selection; runIf only filters which
+  // aliases contribute keys. Partial activity must use parallel Fetch so an
+  // inactive same-type alias is not selected (and cannot append errors).
+  if (
+    node.document &&
+    activeAliases.length === node.aliases.length &&
+    (allLeafOnly || mixedEntityTypes)
+  ) {
     const prepared: BatchAliasPrep[] = [];
     const allKeys: any[] = [];
     let canRawBatch = true;

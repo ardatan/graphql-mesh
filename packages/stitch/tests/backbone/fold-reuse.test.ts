@@ -1114,6 +1114,8 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
   });
 
   it('does not merge lifted same-selection Fetches across same-name subschema clones', () => {
+    // Final-plan identity coverage (independent root branches; no post-join
+    // Sequence, so liftTrailingInventoryPastParallelJoin is not exercised).
     // Two subschemas both named "inventory" — object identity must keep
     // Book/Magazine hops from collapsing via name-only identity keys.
     const books = makeExecutableSchema({
