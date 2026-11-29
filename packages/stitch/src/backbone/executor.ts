@@ -18,11 +18,7 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { buildStitchPlan } from './buildStitchPlan.js';
-import {
-  buildDualVariableBags,
-  COERCED_VARIABLE_VALUES,
-  executeStitchPlan,
-} from './executeStitchPlan.js';
+import { COERCED_VARIABLE_VALUES, executeStitchPlan } from './executeStitchPlan.js';
 import { projectDataToOperation } from './projectResult.js';
 import { ensureVariableValue } from './runIf.js';
 import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type StitchPlan } from './types.js';
@@ -283,20 +279,17 @@ export function executor(
       // ExecutionResult.errors (unavailable-subgraph). Root-proxy requests
       // (`request.info`) keep local root leaves gateway-internal; direct
       // executor clients receive serialized wire values.
-      // Reuse execute's coerced bag (handoff) — do not rebuild / re-parseValue.
-      // Coerce-failure results also hand off (empty bag) so valid scalars are
-      // not parseValue'd a second time during a doomed rebuild.
+      // Reuse execute's coerced bag (handoff) — never call buildDualVariableBags
+      // again. Coerce-failure also hands off an empty bag so valid scalars are
+      // not parseValue'd a second time. Missing handoff → raw request vars
+      // (no second coerce); executeStitchPlan always attaches the Symbol.
       const handoff = (result as any)[COERCED_VARIABLE_VALUES] as Record<string, any> | undefined;
       if (handoff != null) {
         delete (result as any)[COERCED_VARIABLE_VALUES];
       }
-      const projectionVars: Record<string, any> =
-        handoff != null
-          ? { ...handoff }
-          : (() => {
-              const bags = buildDualVariableBags(schema, operation, request);
-              return bags.ok ? { ...bags.coerced } : { ...(request.variables ?? {}) };
-            })();
+      const projectionVars: Record<string, any> = {
+        ...(handoff != null ? handoff : (request.variables ?? {})),
+      };
       for (const def of operation.variableDefinitions ?? []) {
         ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
       }

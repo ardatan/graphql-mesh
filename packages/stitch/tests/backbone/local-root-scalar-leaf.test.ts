@@ -433,6 +433,8 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
   });
 
   it('local Island parseValue once across execute + projection handoff', async () => {
+    // buildDualVariableBags runs once in executeStitchPlan; executor projection
+    // reuses COERCED_VARIABLE_VALUES (no second build / parseValue).
     let parseCount = 0;
     const Counted = new GraphQLScalarType({
       name: 'Counted',
