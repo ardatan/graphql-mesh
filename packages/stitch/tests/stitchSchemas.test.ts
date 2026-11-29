@@ -339,7 +339,7 @@ for (const {
   property: propertySchema,
   product: productSchema,
   booking: bookingSchema,
-} of testCombinations.slice(0, -1)) {
+} of testCombinations) {
   describe('merging ' + combinationName, () => {
     const stitchedSchema = stitchSchemas({
       subschemas: [
@@ -1533,6 +1533,10 @@ bookingById(id: "b1") {
               test1: jsonTest(input: { foo: "bar" })
               test2: jsonTest(input: 5)
               test3: jsonTest(input: "6")
+              color
+              linkTest {
+                test
+              }
             }
           `,
         });
@@ -1542,6 +1546,8 @@ bookingById(id: "b1") {
             test1: { foo: 'bar' },
             test2: 5,
             test3: '6',
+            color: 'RED',
+            linkTest: { test: 'test' },
           },
         };
         expect(stitchedResult).toEqual(expected);
@@ -2354,6 +2360,12 @@ bookingById(id: "b1") {
         const flattenedTransactionsData: any = result.data['flattenedTransactions'];
         expect(flattenedTransactionsData.page.length).toBe(2);
         expect(flattenedTransactionsData.page[1].debt).toBeDefined();
+        expect(flattenedTransactionsData.page[1].debt.debtInstallmentPlan).toEqual([
+          {
+            category: 'Cat-A',
+            installments: ['A1', 'A2'],
+          },
+        ]);
       });
 
       test('aliases', async () => {
@@ -2632,6 +2644,7 @@ bookingById(id: "b1") {
           }),
         ].map(removeLocations);
 
+        expect(errorsWithoutLocations).toHaveLength(expectedErrors.length);
         for (let i = 0; i < expectedErrors.length; i++) {
           expect(errorsWithoutLocations[i]).toMatchObject({
             message: expectedErrors[i].message,

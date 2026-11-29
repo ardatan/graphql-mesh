@@ -1,12 +1,22 @@
-import { valueFromASTUntyped, type OperationDefinitionNode } from 'graphql';
+import {
+  isInputType,
+  typeFromAST,
+  valueFromAST,
+  valueFromASTUntyped,
+  type GraphQLSchema,
+  type OperationDefinitionNode,
+} from 'graphql';
 import type { StitchPlanNode, StitchRunIf, StitchRunIfClause } from './types.js';
 
 /**
  * Operation variable defaults from the document AST (plan-time). Execute fills
  * a missing name into the live `variableValues` map on first read.
+ * When `schema` is provided, defaults are coerced with their declared input
+ * types (e.g. a scalar default for a list type becomes a single-element list).
  */
 export function collectVariableDefaults(
   operation: OperationDefinitionNode,
+  schema?: GraphQLSchema,
 ): Record<string, any> | undefined {
   let defaults: Record<string, any> | undefined;
   for (const def of operation.variableDefinitions ?? []) {
@@ -14,9 +24,21 @@ export function collectVariableDefaults(
       continue;
     }
     if (!defaults) {
-      defaults = {};
+      // Prototype-safe so names like `__proto__` stay data properties.
+      defaults = Object.create(null);
     }
     const name = def.variable.name.value;
+    if (schema != null) {
+      const inputType = typeFromAST(schema, def.type);
+      if (inputType != null && isInputType(inputType)) {
+        try {
+          defaults[name] = valueFromAST(def.defaultValue, inputType, defaults);
+          continue;
+        } catch {
+          // Fall through to untyped coercion.
+        }
+      }
+    }
     defaults[name] = valueFromASTUntyped(def.defaultValue, defaults);
   }
   return defaults;
@@ -25,21 +47,26 @@ export function collectVariableDefaults(
 /**
  * Resolve one variable, writing a plan default into `variableValues` once when
  * the name is missing/undefined. Drops lingering `undefined` entries (Yoga).
+ * Own-property checks only — inherited values must not override defaults;
+ * explicit `false` / `null` remain valid.
  */
 export function ensureVariableValue(
   variableValues: Record<string, any>,
   name: string,
   defaults?: Record<string, any>,
 ): any {
-  if (variableValues[name] !== undefined) {
-    return variableValues[name];
+  if (Object.prototype.hasOwnProperty.call(variableValues, name)) {
+    const own = variableValues[name];
+    if (own !== undefined) {
+      return own;
+    }
   }
-  const fallback = defaults?.[name];
-  if (fallback !== undefined) {
+  if (defaults != null && Object.prototype.hasOwnProperty.call(defaults, name)) {
+    const fallback = defaults[name];
     variableValues[name] = fallback;
     return fallback;
   }
-  if (name in variableValues) {
+  if (Object.prototype.hasOwnProperty.call(variableValues, name)) {
     delete variableValues[name];
   }
   return undefined;

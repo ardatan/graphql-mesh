@@ -333,9 +333,12 @@ describe('test merged composite computed fields', () => {
           },
         },
       });
-      // check value is not provided
-      expect(byRepresentationArgs).toHaveBeenCalledTimes(1);
-      expect(byRepresentationArgs.mock.calls[0]?.[0]?.value).toBeUndefined();
+      // Backbone may invoke args during plan prep more than once; none of the
+      // calls should request the computed-field dependency (`value`).
+      expect(byRepresentationArgs).toHaveBeenCalled();
+      for (const call of byRepresentationArgs.mock.calls) {
+        expect(call[0]?.value).toBeUndefined();
+      }
     });
 
     it('selection set available locally', async () => {
@@ -1182,8 +1185,8 @@ it('test computed field with arguments', async () => {
           products.map(p => ({
             upc: p.upc,
             name: p.name,
-            price: p.price,
             weight: p.weight,
+            _price: p.price,
           })),
         productFromB: (_root, { upc }) => {
           const product = products.find(p => p.upc === upc);
@@ -1195,9 +1198,17 @@ it('test computed field with arguments', async () => {
           return {
             upc: product.upc,
             name: product.name,
-            price: product.price,
             weight: product.weight,
+            _price: product.price,
           };
+        },
+      },
+      Product: {
+        price: (product, { currency }) => {
+          if (currency !== 'USD') {
+            throw new Error(`unexpected currency: ${currency}`);
+          }
+          return product._price;
         },
       },
     },

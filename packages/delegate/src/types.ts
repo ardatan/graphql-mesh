@@ -260,6 +260,22 @@ export interface StitchingInfo<TContext = Record<string, any>> {
    * nodes for these.
    */
   localFields: Map<string, Set<string>>;
+  /**
+   * Progressive-override labels from the supergraph (incl. `percent(x)`).
+   * Backbone consults these only when the request has no gateway
+   * `hive.gateway.overrideLabels` bag.
+   */
+  overrideLabels?: Iterable<string>;
+  /**
+   * Standalone progressive-override handler. Evaluated before plan-cache
+   * lookup when no gateway label set is on the request context; ignored when
+   * the gateway bag is present (including an empty Set).
+   */
+  handleProgressiveOverride?: (
+    label: string,
+    context: any,
+    info?: any,
+  ) => boolean | Promise<boolean>;
 }
 
 export interface ExternalObject<TContext = Record<string, any>> {

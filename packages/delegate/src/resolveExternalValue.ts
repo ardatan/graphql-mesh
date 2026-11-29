@@ -247,7 +247,7 @@ function reportUnpathedErrorsViaNull(unpathedErrors: Array<GraphQLError>) {
   if (unpathedErrors.length) {
     // Emit one error per null leaf so each path keeps its own message and
     // extensions (AggregateError joins messages and drops extensions).
-    // Remaining unpathed errors stay unreported for later null leaves.
+    // Remaining unpathed errors stay for later null leaves.
     for (const error of unpathedErrors) {
       if (!reportedErrors.has(error)) {
         reportedErrors.add(error);

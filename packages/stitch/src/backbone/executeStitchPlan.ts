@@ -1,8 +1,12 @@
 import {
   getArgumentValues,
   getNamedType,
+  getNullableType,
   GraphQLError,
+  isEnumType,
   isInterfaceType,
+  isLeafType,
+  isListType,
   isNullableType,
   isObjectType,
   isUnionType,
@@ -40,6 +44,7 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { asGetArgumentValuesVariables } from '../variableValues.js';
+import { createCompactResultMap } from './compactResultMap.js';
 import { getBatchedMergeEntry } from './mergeEntry.js';
 import {
   buildPlanSchedule,
@@ -59,6 +64,33 @@ import type {
 
 /** Same key as stitchSchemas wrap - skip classic mergeFields after plan hop. */
 const BACKBONE_HYDRATED = Symbol.for('graphql-tools.stitch.backboneHydrated');
+
+/**
+ * Local Island resolvers return gateway-internal leaf values. Root proxies run
+ * `toGatewayInternalValue` (parseValue) on every root leaf. Serialize local
+ * *scalar* leaves first so parseValue receives external form once. Enums stay
+ * internal (`projectDataToOperation` serializes them when not from subgraph).
+ */
+function serializeLocalRootLeafValue(value: any, returnType: GraphQLOutputType): any {
+  if (value == null) {
+    return value;
+  }
+  const type = getNullableType(returnType);
+  if (isLeafType(type)) {
+    if (isEnumType(type)) {
+      return value;
+    }
+    try {
+      return type.serialize(value);
+    } catch {
+      return null;
+    }
+  }
+  if (isListType(type) && Array.isArray(value)) {
+    return value.map(item => serializeLocalRootLeafValue(item, type.ofType));
+  }
+  return value;
+}
 
 /**
  * Cached shape of an entity selection for reuse checks. Leaf-only hops use the
@@ -476,7 +508,7 @@ function stampSubschema(
   (object as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
   if ((object as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] == null) {
     // Per-object map: mergeFields writes responseKey -> subschema entries.
-    (object as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] = Object.create(null);
+    (object as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] = createCompactResultMap();
   }
   if ((object as any)[UNPATHED_ERRORS_SYMBOL] == null) {
     (object as any)[UNPATHED_ERRORS_SYMBOL] = errors?.length ? [...errors] : [];
@@ -1463,6 +1495,11 @@ function executeFetchNode(
       const hopSubschema = node.subschema;
       const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
       const fieldDef = rootType.getFields()[rootFieldNode.name.value];
+      ensureUsedVariableValues(
+        collectUsedVariableNames(rootFieldNode),
+        ctx.variableValues,
+        ctx.variableDefaults,
+      );
       const args = fieldDef
         ? getArgumentValues(
             fieldDef,
@@ -1981,6 +2018,46 @@ function executeIslandNode(
     return;
   }
 
+  // `__schema` / `__type` are not on `getFields()` — resolve via stock
+  // introspection (createDefaultExecutor) so mixed ops keep these roots.
+  // Safe: meta-fields are never root-proxied, so this cannot re-enter the plan.
+  if (fieldName === '__schema' || fieldName === '__type') {
+    const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+    if (parentType !== rootType || ctx.operation.operation !== 'query') {
+      return;
+    }
+    const miniDoc: DocumentNode = {
+      kind: Kind.DOCUMENT,
+      definitions: [
+        {
+          kind: Kind.OPERATION_DEFINITION,
+          operation: OperationTypeNode.QUERY,
+          selectionSet: {
+            kind: Kind.SELECTION_SET,
+            selections: [node.fieldNode],
+          },
+        },
+      ],
+    };
+    return handleMaybePromise(
+      () =>
+        createDefaultExecutor(ctx.schema)({
+          document: miniDoc,
+          variables: ctx.variableValues,
+          context: ctx.contextValue,
+          rootValue: ctx.rootValue,
+        }) as MaybePromise<ExecutionResult>,
+      (result: ExecutionResult) => {
+        if (result.errors?.length) {
+          ctx.errors.push(...result.errors);
+        }
+        if (result.data != null && responseKey in result.data) {
+          ctx.data[responseKey] = result.data[responseKey];
+        }
+      },
+    );
+  }
+
   const field = parentType.getFields()[fieldName];
   if (!field?.resolve) {
     return;
@@ -2073,7 +2150,8 @@ function executeIslandNode(
   return handleMaybePromise(
     () => callRootResolve(ctx.rootValue, args, ctx.contextValue, info),
     result => {
-      ctx.data[responseKey] = harvestEmbeddedErrors(result, rootPathSegments, ctx.errors);
+      const harvested = harvestEmbeddedErrors(result, rootPathSegments, ctx.errors);
+      ctx.data[responseKey] = serializeLocalRootLeafValue(harvested, field.type);
       // Resolver returned null for a NonNull mutation root (no throw): same
       // abort as Fetch writeRootResult / Island rejection path.
       maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, fieldName);
@@ -2281,12 +2359,11 @@ export function executeDataflowPlan(
   let sawAsync = false;
   let failed = false;
   let pumping = false;
-  let resolveAll!: () => void;
-  let rejectAll!: (err: unknown) => void;
-  const allDone = new Promise<void>((resolve, reject) => {
-    resolveAll = resolve;
-    rejectAll = reject;
-  });
+  const {
+    promise: allDone,
+    resolve: resolveAll,
+    reject: rejectAll,
+  } = Promise.withResolvers<void>();
 
   const tryFinish = () => {
     if (settled) {
@@ -2835,14 +2912,9 @@ export function executeStitchPlan(
       ? plan.fragments
       : getFragmentsFromDocument(request.document);
 
-  // Live map: defaults from the plan are written in on first read (Condition /
-  // runIf / hop args). Drop Yoga's undefined placeholders without filling defaults.
+  // Live map: defaults / Yoga `undefined` ghosts are handled on first read via
+  // `ensureVariableValue` (Condition / runIf / hop binds / Island args).
   const variableValues: Record<string, any> = { ...(request.variables ?? {}) };
-  for (const key of Object.keys(variableValues)) {
-    if (variableValues[key] === undefined) {
-      delete variableValues[key];
-    }
-  }
 
   const contextValue =
     request.context != null && typeof request.context === 'object'

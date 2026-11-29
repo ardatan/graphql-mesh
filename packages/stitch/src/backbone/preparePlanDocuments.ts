@@ -6,6 +6,7 @@ import {
   isUnionType,
   Kind,
   visit,
+  type DirectiveNode,
   type DocumentNode,
   type FieldNode,
   type GraphQLObjectType,
@@ -70,6 +71,7 @@ export function filterSelectionSetForSubschema(
     {
       typeCondition: { name: { value: string } };
       selectionSet: SelectionSetNode;
+      directives?: readonly DirectiveNode[];
     }
   >,
   fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
@@ -104,15 +106,26 @@ export function filterSelectionSetForSubschema(
         // Fragment/inline on the union itself (`... on PublisherType`): expand
         // in place so nested member fragments survive filtering.
         if (!on || on === typeName) {
-          pushFiltered(
-            filterSelectionSetForSubschema(
-              sel.selectionSet,
-              typeName,
-              schema,
-              fragments,
-              fieldNodesByField,
-            ),
+          const filtered = filterSelectionSetForSubschema(
+            sel.selectionSet,
+            typeName,
+            schema,
+            fragments,
+            fieldNodesByField,
           );
+          // Keep @include/@skip (etc.) on the union wrapper so expansion does
+          // not force subgraph work when the directive would skip the fragment.
+          if (sel.directives?.length) {
+            if (filtered.selections.length) {
+              next.push({
+                kind: Kind.INLINE_FRAGMENT,
+                directives: sel.directives,
+                selectionSet: filtered,
+              });
+            }
+          } else {
+            pushFiltered(filtered);
+          }
           continue;
         }
         if (!schema.getType(on) || !members.has(on)) {
@@ -141,15 +154,25 @@ export function filterSelectionSetForSubschema(
         }
         // `fragment Publisher on PublisherType` — not a union member; expand.
         if (on === typeName) {
-          pushFiltered(
-            filterSelectionSetForSubschema(
-              frag.selectionSet,
-              typeName,
-              schema,
-              fragments,
-              fieldNodesByField,
-            ),
+          const filtered = filterSelectionSetForSubschema(
+            frag.selectionSet,
+            typeName,
+            schema,
+            fragments,
+            fieldNodesByField,
           );
+          const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
+          if (directives.length) {
+            if (filtered.selections.length) {
+              next.push({
+                kind: Kind.INLINE_FRAGMENT,
+                directives,
+                selectionSet: filtered,
+              });
+            }
+          } else {
+            pushFiltered(filtered);
+          }
           continue;
         }
         if (!members.has(on)) {
@@ -163,12 +186,14 @@ export function filterSelectionSetForSubschema(
           fieldNodesByField,
         );
         if (filtered.selections.length) {
+          const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
           next.push({
             kind: Kind.INLINE_FRAGMENT,
             typeCondition: {
               kind: Kind.NAMED_TYPE,
               name: { kind: Kind.NAME, value: on },
             },
+            directives: directives.length ? directives : undefined,
             selectionSet: filtered,
           });
         }
@@ -219,10 +244,35 @@ export function filterSelectionSetForSubschema(
         pushDeps(fieldNodesByField?.[typeName]?.[name]);
         // Parent here always has getFields (object/interface). Unions are
         // filtered out above — only interfaces need concrete key-dep lookup
-        // (e.g. Product.sku → id on each implementing type).
+        // (e.g. Product.sku → id on each implementing type). Emit those deps
+        // inside `... on Concrete` so type-conditioned @requires (WorkAddress
+        // only) are not satisfied by bare interface keys on HomeAddress too.
         if (isInterfaceType(type) && fieldNodesByField) {
           for (const concrete of schema.getPossibleTypes(type)) {
-            pushDeps(fieldNodesByField[concrete.name]?.[name]);
+            const deps = fieldNodesByField[concrete.name]?.[name];
+            if (!deps?.length) {
+              continue;
+            }
+            const concreteFields = concrete.getFields();
+            const inner: FieldNode[] = [];
+            for (const dep of deps) {
+              if (dep.name.value === '__typename') {
+                continue;
+              }
+              if (concreteFields[dep.name.value] || fields[dep.name.value]) {
+                inner.push(dep);
+              }
+            }
+            if (inner.length) {
+              next.push({
+                kind: Kind.INLINE_FRAGMENT,
+                typeCondition: {
+                  kind: Kind.NAMED_TYPE,
+                  name: { kind: Kind.NAME, value: concrete.name },
+                },
+                selectionSet: { kind: Kind.SELECTION_SET, selections: inner },
+              });
+            }
           }
         }
         continue;
@@ -527,6 +577,7 @@ export function preparePlanDocuments(
       ...root,
       document: built?.document,
       variableNames: built?.clientVariableNames,
+      mergeVariableName: built?.mergeVariableName,
     };
   }
   if (root.kind === 'BatchFetch') {
@@ -556,15 +607,11 @@ export function preparePlanDocuments(
           e.fieldName === first.fieldName &&
           inferMergeArgName(e.argsFromKeys) === argName,
       );
-    const aliases: StitchBatchAlias[] = filteredAliases.map(a => ({
-      ...a,
-      representationsVariable: canBatchDoc ? argName! : undefined,
-    }));
     const built = canBatchDoc
       ? buildBatchedMergeDocument(
           schema,
           first!,
-          aliases.map(a => ({
+          filteredAliases.map(a => ({
             entityTypeName: a.entityTypeName,
             selectionSet: a.selectionSet,
           })),
@@ -572,11 +619,17 @@ export function preparePlanDocuments(
           operation,
         )
       : null;
+    const mergeVar = built?.mergeVariableName ?? (canBatchDoc ? argName! : undefined);
+    const aliases: StitchBatchAlias[] = filteredAliases.map(a => ({
+      ...a,
+      representationsVariable: mergeVar,
+    }));
     return {
       ...root,
       aliases,
       document: built?.document,
       variableNames: built?.clientVariableNames,
+      mergeVariableName: built?.mergeVariableName,
     };
   }
   return root;

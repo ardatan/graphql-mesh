@@ -172,7 +172,7 @@ const INACCESSIBLE_SPEC_PREFIX = 'https://specs.apollo.dev/inaccessible';
 function resolveInaccessibleDirectiveName(schema: GraphQLSchema): string {
   // getDirectiveExtensions already returns an array per directive name.
   const schemaDirs = getDirectiveExtensions<{
-    link: { url?: string; import?: unknown };
+    link: { url?: string; import?: unknown; as?: string };
   }>(schema, schema);
   const links = schemaDirs?.link;
   if (Array.isArray(links)) {
@@ -196,8 +196,9 @@ function resolveInaccessibleDirectiveName(schema: GraphQLSchema): string {
             }
           }
         }
-        // Spec linked without an explicit import still uses @inaccessible.
-        return 'inaccessible';
+        // Spec linked without a matching import: Link `as` renames the directive.
+        const linkAs = link.as != null && link.as !== '' ? String(link.as).replace(/^@/, '') : '';
+        return linkAs || 'inaccessible';
       }
     }
   }

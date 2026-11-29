@@ -157,7 +157,10 @@ describe('Unions and Inline Fragments', () => {
         }
       }
     `;
-    majorQuery = async () => ({ id: 'COMM.1231', code: 'NOT_FOUND' });
+    majorQuery = async (args: { id: string }) => ({
+      id: args.id,
+      code: 'NOT_FOUND',
+    });
     const result = await graphql({
       schema: stitchedSchema,
       source: query,

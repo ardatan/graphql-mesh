@@ -1,6 +1,7 @@
 import {
   buildSchema,
   GraphQLDirective,
+  GraphQLSchema,
   GraphQLString,
   Kind,
   parse,
@@ -424,6 +425,131 @@ describe('CodeRabbit stitch regressions', () => {
       );
       expect(type).toBe('User');
       expect(type).not.toBe('Node');
+    });
+  });
+
+  describe('merge arg variable collision (68f71bace7)', () => {
+    it('renames the generated merge variable when the client already claims that name', async () => {
+      const { buildBatchedMergeDocument } = await import('../src/backbone/mergeEntry.js');
+      const schema = buildSchema(/* GraphQL */ `
+        scalar _Any
+        type Product {
+          id: ID!
+          name: String
+        }
+        type Query {
+          _entities(representations: [_Any!]!): [Product]!
+        }
+      `);
+      const operation = parse(/* GraphQL */ `
+        query ($representations: Boolean!) {
+          product {
+            name @include(if: $representations)
+          }
+        }
+      `).definitions[0] as OperationDefinitionNode;
+      const built = buildBatchedMergeDocument(
+        schema,
+        {
+          fieldName: '_entities',
+          key: (p: any) => p.id,
+          argsFromKeys: (keys: readonly any[]) => ({ representations: keys }),
+        },
+        [
+          {
+            entityTypeName: 'Product',
+            selectionSet: parseSelectionSet('{ name @include(if: $representations) }'),
+          },
+        ],
+        'Q',
+        operation,
+      );
+      expect(built).not.toBeNull();
+      expect(built!.mergeVariableName).toBe('_stitch_representations');
+      expect(built!.clientVariableNames).toEqual(['representations']);
+      const op = built!.document.definitions[0] as OperationDefinitionNode;
+      const varNames = op.variableDefinitions!.map(d => d.variable.name.value);
+      expect(varNames).toEqual(['_stitch_representations', 'representations']);
+      const arg = (op.selectionSet.selections[0] as any).arguments[0];
+      expect(arg.name.value).toBe('representations');
+      expect(arg.value.name.value).toBe('_stitch_representations');
+    });
+  });
+
+  describe('local field dependency completeness (531f2c5cc7)', () => {
+    it('hydrates when a composite dependency is only partially present', async () => {
+      const schema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Seller {
+            id: ID!
+            name: String
+          }
+          type Product {
+            id: ID!
+            seller: Seller
+            title: String
+          }
+          type Query {
+            product: Product
+          }
+        `,
+      });
+      const productType = schema.getType('Product')!;
+      const subschema = { merge: { Product: {} } } as any;
+      const resolver = jest.fn(async () => ({
+        id: '1',
+        seller: { id: 's1', name: 'Ada' },
+        title: 'Desk',
+      }));
+      const sellerNameDep = parseSelectionSet('{ seller { name } }').selections[0]!;
+      const stitchingInfo = {
+        mergedTypes: {
+          Product: {
+            selectionSets: new Map([[subschema, parseSelectionSet('{ id }')]]),
+            resolvers: new Map([[subschema, resolver]]),
+            entryPointSelectionSets: undefined,
+            fieldSelectionSets: new Map(),
+          },
+        },
+        fieldNodesByField: {
+          Product: {
+            title: [sellerNameDep],
+          },
+        },
+      } as unknown as StitchingInfo;
+
+      await resolveLocalFieldResult(
+        { id: '1', seller: { id: 's1' }, title: 'Desk' },
+        {},
+        {
+          fieldName: 'product',
+          fieldNodes: [parseSelectionSet('{ product { title seller { name } } }').selections[0]],
+          returnType: productType,
+          parentType: schema.getQueryType()!,
+          fragments: {},
+          variableValues: {},
+          schema: { extensions: { stitchingInfo }, getType: schema.getType.bind(schema) },
+        } as any,
+        stitchingInfo,
+        new Set(['title']),
+      );
+      expect(resolver).toHaveBeenCalled();
+    });
+  });
+
+  describe('onStitchedSchema retains stitchingInfo (75224b02a5)', () => {
+    it('restores stitchingInfo when the hook returns a schema without it', () => {
+      const schema = stitchSchemas({
+        subschemas: [{ schema: buildSchema('type Query { hello: String }') }],
+        onStitchedSchema(s) {
+          const { stitchingInfo: _drop, ...rest } = s.extensions ?? {};
+          return new GraphQLSchema({
+            ...s.toConfig(),
+            extensions: rest,
+          });
+        },
+      });
+      expect(schema.extensions?.stitchingInfo).toBeDefined();
     });
   });
 });

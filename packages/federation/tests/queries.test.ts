@@ -41,6 +41,7 @@ it('should not do a fragment spread on a union', () => {
     `),
   });
 
+  expect(queries).toHaveLength(2);
   expect(queries[0]).toMatchInlineSnapshot(`
     "{
       fooBar {

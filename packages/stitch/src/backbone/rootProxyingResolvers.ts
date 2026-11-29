@@ -1,11 +1,15 @@
 import {
   defaultFieldResolver,
+  getNullableType,
   GraphQLError,
+  isLeafType,
+  isListType,
   isObjectType,
   Kind,
   type DocumentNode,
   type FragmentDefinitionNode,
   type GraphQLFieldResolver,
+  type GraphQLOutputType,
   type GraphQLSchema,
   type OperationDefinitionNode,
   type SelectionNode,
@@ -18,6 +22,7 @@ import {
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import { memoize2, type ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import { createCompactResultMap } from './compactResultMap.js';
 import { executor } from './executor.js';
 
 /** Set on context while backbone execute runs so root Islands skip proxying. */
@@ -30,27 +35,22 @@ const backboneRootProxies = new WeakSet<object>();
 /** Pre-proxy root resolve for Islands — keyed by field object, no field mutation. */
 const originalResolveByField = new WeakMap<object, GraphQLFieldResolver<any, any>>();
 
-/** Per-request plan result/promise — keyed by context, no context mutation. */
-const planResultByContext = new WeakMap<object, any>();
-const planPromiseByContext = new WeakMap<object, MaybePromise<any>>();
-
 /**
- * WeakMap key for sibling root fields in one execute.
- * Prefer `context` (yoga / callers always pass an object). When callers omit
- * `contextValue`, graphql-js still shares one `info.variableValues` object
- * across sibling resolvers — use that so we do not crash WeakMap and still
- * share one plan (duplicate hops otherwise).
+ * Per-execution identity for sibling root fields. Prefer graphql-js
+ * `variableValues` (allocated per execute, shared by siblings) so a reused
+ * application `context` cannot join another request's pending/completed plan.
+ * Fall back to context only when variableValues is absent.
  */
 function planCacheKey(context: unknown, info: { variableValues?: unknown }): object | undefined {
-  if (context != null && (typeof context === 'object' || typeof context === 'function')) {
-    return context as object;
-  }
   const variableValues = info.variableValues;
   if (
     variableValues != null &&
     (typeof variableValues === 'object' || typeof variableValues === 'function')
   ) {
     return variableValues as object;
+  }
+  if (context != null && (typeof context === 'object' || typeof context === 'function')) {
+    return context as object;
   }
   return undefined;
 }
@@ -114,12 +114,18 @@ function fieldErrorsForKey(
 
 /** Attach one error onto an object's UNPATHED_ERRORS_SYMBOL list. */
 function pushUnpathedError(target: object, error: GraphQLError): void {
-  const existing = (target as any)[UNPATHED_ERRORS_SYMBOL] as GraphQLError[] | undefined;
-  if (existing?.length) {
-    existing.push(error);
-  } else {
-    annotateExternalObject(target, [error], undefined, Object.create(null));
+  // Distinguish empty annotated arrays from unannotated objects so we keep
+  // OBJECT_SUBSCHEMA_SYMBOL / FIELD_SUBSCHEMA_MAP_SYMBOL when already set.
+  if (UNPATHED_ERRORS_SYMBOL in (target as object)) {
+    const existing = (target as any)[UNPATHED_ERRORS_SYMBOL] as GraphQLError[] | undefined;
+    if (Array.isArray(existing)) {
+      existing.push(error);
+    } else {
+      (target as any)[UNPATHED_ERRORS_SYMBOL] = [error];
+    }
+    return;
   }
+  annotateExternalObject(target, [error], undefined, createCompactResultMap());
 }
 
 /**
@@ -201,8 +207,64 @@ function applyBackboneResult(
     }
     throw new AggregateError(fieldErrors, fieldErrors.map(e => e.message).join(',\n'));
   }
-  if (fieldErrors.length && value != null && typeof value === 'object' && !Array.isArray(value)) {
-    stampFieldErrorsOnTree(value, responseKey, fieldErrors);
+  if (fieldErrors.length && value != null && typeof value === 'object') {
+    if (Array.isArray(value)) {
+      // List-valued roots: whole-root → array; whole-item / field-in-item → item.
+      for (const error of fieldErrors) {
+        if (error.extensions?.[CRITICAL_ERROR]) {
+          continue;
+        }
+        const path = error.path;
+        if (!path?.length || path[0] !== responseKey || path.length === 1) {
+          pushUnpathedError(value, error);
+          continue;
+        }
+        let target: any = value;
+        // path.length === 2 → item at path[1]; longer → parent of the leaf.
+        const last = path.length === 2 ? path.length : path.length - 1;
+        for (let i = 1; i < last; i++) {
+          target = target?.[path[i] as string | number];
+          if (target == null) {
+            break;
+          }
+        }
+        if (target != null && typeof target === 'object') {
+          pushUnpathedError(target, error);
+        } else {
+          pushUnpathedError(value, error);
+        }
+      }
+    } else {
+      stampFieldErrorsOnTree(value, responseKey, fieldErrors);
+    }
+  }
+  return value;
+}
+
+/**
+ * Convert root leaf values to gateway-internal form before graphql-js completes
+ * the field — same as classic `resolveExternalValue` for leaf types.
+ *
+ * Contract: `value` must already be external (serialized). Delegated Fetch
+ * payloads arrive that way; local root Island *scalars* are serialized in
+ * `executeStitchPlan` first; local enums are externalized by
+ * `projectDataToOperation`. Always `parseValue` once here — never serialize
+ * here (that would double-transform delegated externals).
+ */
+function toGatewayInternalValue(value: any, returnType: GraphQLOutputType): any {
+  if (value == null) {
+    return value;
+  }
+  const type = getNullableType(returnType);
+  if (isLeafType(type)) {
+    try {
+      return type.parseValue(value);
+    } catch {
+      return null;
+    }
+  }
+  if (isListType(type) && Array.isArray(value)) {
+    return value.map(item => toGatewayInternalValue(item, type.ofType));
   }
   return value;
 }
@@ -222,6 +284,11 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
     return schema;
   }
   schemasWithRootProxying.add(schema);
+
+  // Per-schema plan caches so concurrent schemas cannot join each other's plans
+  // even when falling back to a shared application context key.
+  const planResultByExecution = new WeakMap<object, any>();
+  const planPromiseByExecution = new WeakMap<object, MaybePromise<any>>();
 
   for (const op of ['query', 'mutation'] as const) {
     const rootType = op === 'query' ? schema.getQueryType() : schema.getMutationType();
@@ -273,13 +340,16 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
         // topProducts and schedules a duplicate inventory mergeFields hop.
         // Root Islands call getOriginalRootResolve() so they do not hit this.
         if (cacheKey) {
-          const cached = planResultByContext.get(cacheKey);
+          const cached = planResultByExecution.get(cacheKey);
           if (cached != null) {
-            return applyBackboneResult(cached, responseKey);
+            return toGatewayInternalValue(
+              applyBackboneResult(cached, responseKey),
+              info.returnType,
+            );
           }
         }
 
-        let pending = cacheKey ? planPromiseByContext.get(cacheKey) : undefined;
+        let pending = cacheKey ? planPromiseByExecution.get(cacheKey) : undefined;
         if (!pending) {
           // GraphQL 17: info.variableValues is `{ coerced, sources }` — unwrap
           // so File/upload scalars and other runtime values reach subgraphs
@@ -299,18 +369,19 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
             () => executor(request),
             result => {
               if (cacheKey) {
-                planResultByContext.set(cacheKey, result);
+                planResultByExecution.set(cacheKey, result);
               }
               return result;
             },
           );
           if (cacheKey) {
-            planPromiseByContext.set(cacheKey, pending);
+            planPromiseByExecution.set(cacheKey, pending);
           }
         }
         return handleMaybePromise(
           () => pending,
-          result => applyBackboneResult(result, responseKey),
+          result =>
+            toGatewayInternalValue(applyBackboneResult(result, responseKey), info.returnType),
         );
       };
       backboneRootProxies.add(proxy);

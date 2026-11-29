@@ -91,6 +91,12 @@ export type StitchPlanNode =
        */
       variableNames?: readonly string[];
       /**
+       * Variable name for the merge field argument in {@link document}.
+       * May differ from the GraphQL argument name when a client variable
+       * already claimed that name.
+       */
+      mergeVariableName?: string;
+      /**
        * When set, hop runs only if any DNF AND-group matches `variableValues`.
        * Root `@skip`/`@include` stamp runIf so the hop set stays cacheable.
        */
@@ -120,6 +126,11 @@ export type StitchPlanNode =
        * Execute binds these from `variableValues` with `argsFromKeys`.
        */
       variableNames?: readonly string[];
+      /**
+       * Variable name for the merge field argument in {@link document}.
+       * May differ from the GraphQL argument name on collision.
+       */
+      mergeVariableName?: string;
       /** Hop-level gate (DNF); also checked before any alias work. */
       runIf?: StitchRunIf;
       reuseFrom?: string[];
@@ -212,4 +223,9 @@ export interface BackboneExecutionContext {
    * classic stitching parity (no further side effects once data is null).
    */
   abortRemainingHops?: boolean;
+  /**
+   * Shared-root Parallel recovery: expand whole-root errors onto selected
+   * payload leaves. Ordinary root fetches keep errors at the root key.
+   */
+  expandRootErrorsToLeaves?: boolean;
 }

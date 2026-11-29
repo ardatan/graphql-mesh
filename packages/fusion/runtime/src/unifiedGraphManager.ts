@@ -606,7 +606,14 @@ export class UnifiedGraphManager<TContext> implements AsyncDisposable {
             }
           }
 
-          this.overrideLabels = overrideLabels;
+          // Materialize once: a one-shot Iterable would be exhausted on the
+          // first getContext pass and leave later requests with no labels.
+          this.overrideLabels =
+            overrideLabels == null
+              ? undefined
+              : overrideLabels instanceof Set
+                ? overrideLabels
+                : new Set(overrideLabels);
 
           const previousGeneration = this.currentGeneration;
           const previousUnifiedGraph = this.lastLoadedUnifiedGraph;
@@ -875,8 +882,8 @@ export class UnifiedGraphManager<TContext> implements AsyncDisposable {
         }
         // Gateway owns active labels: populate OVERRIDE_LABELS_CONTEXT_KEY so
         // stitch/federation fieldConfig.override + backbone plan cache see them.
-        // Built-in percent(x) (PROGRESSIVE_OVERRIDE_RNG / Math.random) always
-        // applies; a custom handleProgressiveOverride can enable additional labels.
+        // Built-in percent(x) applies only when no custom handler is set; a custom
+        // handleProgressiveOverride owns the decision entirely (including false).
         if (this.overrideLabels) {
           const customHandler = this.opts.handleProgressiveOverride;
           const labels = new Set<string>();
@@ -888,14 +895,12 @@ export class UnifiedGraphManager<TContext> implements AsyncDisposable {
                 labels.add(label);
               }
             };
-            const decide = (customEnabled: boolean) =>
-              handleResult(customEnabled || defaultPercentOverrideHandler(label, ctx));
             if (customHandler) {
               const result$ = customHandler(label, ctx);
               if (isPromise(result$)) {
-                jobs$.push(result$.then(decide));
+                jobs$.push(result$.then(handleResult));
               } else {
-                decide(result$);
+                handleResult(result$);
               }
             } else {
               handleResult(defaultPercentOverrideHandler(label, ctx));

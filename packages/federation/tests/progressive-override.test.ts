@@ -117,6 +117,128 @@ describe('Progressive Override', () => {
       });
     });
 
+    it('standalone handleProgressiveOverride before plan cache (no gateway bag)', async () => {
+      const localSchemas = {
+        a: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              type Query {
+                foo: Foo
+              }
+
+              type Foo @key(fields: "id") {
+                id: ID!
+                value: String @override(from: "b", label: "canary")
+              }
+
+              extend schema
+                @link(
+                  url: "https://specs.apollo.dev/federation/v2.7"
+                  import: ["@key", "@override"]
+                ) {
+                query: Query
+              }
+            `),
+            resolvers: {
+              Query: {
+                foo() {
+                  return {
+                    id: '1',
+                    value: 'Value from A for id: 1',
+                  };
+                },
+              },
+            },
+          },
+        ]),
+        b: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              type Foo @key(fields: "id") {
+                id: ID!
+                value: String
+              }
+            `),
+            resolvers: {
+              Foo: {
+                value(parent: any) {
+                  return `Value from B for id: ${parent.id}`;
+                },
+              },
+            },
+          },
+        ]),
+      };
+
+      const document = parse(/* GraphQL */ `
+        {
+          foo {
+            id
+            value
+          }
+        }
+      `);
+
+      // No OVERRIDE_LABELS_CONTEXT_KEY: standalone callback must win at plan time.
+      const schemaOn = await getStitchedSchemaFromLocalSchemas({
+        localSchemas,
+        handleProgressiveOverride: () => true,
+      });
+      expect(
+        await normalizedExecutor({
+          schema: schemaOn,
+          document,
+          contextValue: {},
+        }),
+      ).toEqual({
+        data: {
+          foo: {
+            id: '1',
+            value: 'Value from A for id: 1',
+          },
+        },
+      });
+
+      const schemaOff = await getStitchedSchemaFromLocalSchemas({
+        localSchemas,
+        handleProgressiveOverride: () => false,
+      });
+      expect(
+        await normalizedExecutor({
+          schema: schemaOff,
+          document,
+          contextValue: {},
+        }),
+      ).toEqual({
+        data: {
+          foo: {
+            id: '1',
+            value: 'Value from B for id: 1',
+          },
+        },
+      });
+
+      // Explicit empty gateway bag stays authoritative over a true standalone handler.
+      const schemaGatewayWins = await getStitchedSchemaFromLocalSchemas({
+        localSchemas,
+        handleProgressiveOverride: () => true,
+      });
+      expect(
+        await normalizedExecutor({
+          schema: schemaGatewayWins,
+          document,
+          contextValue: contextWithLabels(),
+        }),
+      ).toEqual({
+        data: {
+          foo: {
+            id: '1',
+            value: 'Value from B for id: 1',
+          },
+        },
+      });
+    });
+
     describe('from a nested level', () => {
       async function buildGw() {
         return getStitchedSchemaFromLocalSchemas({

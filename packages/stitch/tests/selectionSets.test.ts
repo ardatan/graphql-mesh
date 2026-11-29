@@ -30,6 +30,7 @@ describe('delegateToSchema ', () => {
       query BookingCoordinates($bookingId: ID!) {
         bookingById(id: $bookingId) {
           property {
+            id
             location {
               coordinates
             }
@@ -90,6 +91,7 @@ describe('delegateToSchema ', () => {
       data: {
         bookingById: {
           property: {
+            id: 'p1',
             location: {
               coordinates: sampleData.Property['p1']?.location.coordinates,
             },

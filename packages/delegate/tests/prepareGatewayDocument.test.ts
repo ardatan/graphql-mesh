@@ -87,7 +87,7 @@ describe('prepareGatewayDocument', () => {
         },
       },
       {
-        schema: userSchema,
+        schema: postSchema,
         merge: {
           User: {
             selectionSet: '{ id }',
@@ -177,7 +177,7 @@ describe('prepareGatewayDocument', () => {
           },
         },
         {
-          schema: userSchema,
+          schema: postSchema,
           merge: {
             User: {
               selectionSet: '{ id }',

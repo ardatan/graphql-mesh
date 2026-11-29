@@ -106,7 +106,7 @@ describe('merging using type merging', () => {
     const userByIdData: any = result.data['userById'];
     expect(userByIdData.__typename).toBe('User');
     expect(userByIdData.chirps[1].id).not.toBe(null);
-    expect(userByIdData.chirps[1].text).not.toBe(null);
+    expect(typeof userByIdData.chirps[1].textAlias).toBe('string');
     expect(userByIdData.chirps[1].author.email).not.toBe(null);
   });
 
@@ -164,10 +164,13 @@ describe('merging using type merging', () => {
       ],
     });
 
+    // Selecting fields owned by both subgraphs requires the keyless Stats merge
+    // rather than serving the selection from a single root owner.
     const query = /* GraphQL */ `
       query {
         stats {
           totalChirps
+          totalUsers
         }
       }
     `;
@@ -180,11 +183,12 @@ describe('merging using type merging', () => {
     expect(result.errors).toBeUndefined();
     assertSome(result.data);
     const statsData: any = result.data['stats'];
-    expect(statsData.totalChirps).not.toBe(null);
+    expect(typeof statsData.totalChirps).toBe('number');
+    expect(typeof statsData.totalUsers).toBe('number');
   });
 
   test('handle top level failures on subschema queries', async () => {
-    let userSchema = makeExecutableSchema({
+    const userSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type User {
           id: ID!
@@ -194,9 +198,12 @@ describe('merging using type merging', () => {
           userById(id: ID!): User
         }
       `,
+      resolvers: {
+        Query: {
+          userById: () => ({ id: '5', email: 'healthy@example.com' }),
+        },
+      },
     });
-
-    userSchema = addMocksToSchema({ schema: userSchema });
 
     const failureSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
@@ -261,7 +268,9 @@ describe('merging using type merging', () => {
     });
 
     expect(result.errors).not.toBeUndefined();
-    expect(result.data).toMatchObject({ userById: { fail: null } });
+    expect(result.data).toMatchObject({
+      userById: { id: '5', email: 'healthy@example.com', fail: null },
+    });
     expect(result.errors).toMatchObject([
       {
         message: 'failure message',
@@ -618,7 +627,7 @@ describe('merging using type merging when renaming', () => {
     const userByIdData: any = result.data['User_userById'];
     expect(userByIdData.__typename).toBe('Gateway_User');
     expect(userByIdData.chirps[1].id).not.toBe(null);
-    expect(userByIdData.chirps[1].text).not.toBe(null);
+    expect(typeof userByIdData.chirps[1].textAlias).toBe('string');
     expect(userByIdData.chirps[1].author.email).not.toBe(null);
   });
   it('union merge', async () => {

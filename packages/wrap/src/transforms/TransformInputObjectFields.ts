@@ -1,20 +1,26 @@
 import {
   astFromValue,
   getNamedType,
+  getNullableType,
   isInputObjectType,
   isInputType,
+  isLeafType,
+  isListType,
   Kind,
   typeFromAST,
-  valueFromAST,
+  valueFromASTUntyped,
   visit,
   visitWithTypeInfo,
   type DocumentNode,
   type FragmentDefinitionNode,
+  type GraphQLInputObjectType,
+  type GraphQLInputType,
   type GraphQLSchema,
   type NamedTypeNode,
   type ObjectFieldNode,
   type ObjectValueNode,
   type OperationDefinitionNode,
+  type ValueNode,
 } from 'graphql';
 import {
   getTypeInfo,
@@ -36,6 +42,103 @@ import {
 
 interface TransformInputObjectFieldsTransformationContext extends Record<string, any> {}
 
+/**
+ * Convert a transformed input AST back to JS without scalar parseLiteral /
+ * input coercion. Opaque custom scalars (e.g. JSON whose parseLiteral returns
+ * the AST node) must stay in external form for variables; injected String /
+ * variable leaves still resolve via valueFromASTUntyped.
+ */
+function jsFromTransformedInputAst(
+  node: ValueNode,
+  type: GraphQLInputType,
+  originalJs: unknown,
+  variables: Record<string, any> | undefined,
+): unknown {
+  if (node.kind === Kind.NULL) {
+    return null;
+  }
+  if (node.kind === Kind.VARIABLE) {
+    return variables?.[node.name.value];
+  }
+
+  const nullableType = getNullableType(type);
+
+  if (isListType(nullableType)) {
+    const itemType = nullableType.ofType;
+    if (node.kind !== Kind.LIST) {
+      return [
+        jsFromTransformedInputAst(
+          node,
+          itemType,
+          Array.isArray(originalJs) ? originalJs[0] : originalJs,
+          variables,
+        ),
+      ];
+    }
+    return node.values.map((value, index) =>
+      jsFromTransformedInputAst(
+        value,
+        itemType,
+        Array.isArray(originalJs) ? originalJs[index] : undefined,
+        variables,
+      ),
+    );
+  }
+
+  if (isInputObjectType(nullableType)) {
+    if (node.kind !== Kind.OBJECT) {
+      return valueFromASTUntyped(node, variables);
+    }
+    return jsFromTransformedInputObject(node, nullableType, originalJs, variables);
+  }
+
+  // SCALAR / ENUM leaf — prefer the pre-transform JS value when present so
+  // opaque scalars are not re-coerced; otherwise untyped AST (injected leaves).
+  if (originalJs !== undefined) {
+    return originalJs;
+  }
+  return valueFromASTUntyped(node, variables);
+}
+
+function jsFromTransformedInputObject(
+  node: ObjectValueNode,
+  type: GraphQLInputObjectType,
+  originalJs: unknown,
+  variables: Record<string, any> | undefined,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = Object.create(null);
+  const fields = type.getFields();
+  const originalObj =
+    originalJs != null && typeof originalJs === 'object' && !Array.isArray(originalJs)
+      ? (originalJs as Record<string, unknown>)
+      : undefined;
+
+  for (const fieldNode of node.fields) {
+    const fieldName = fieldNode.name.value;
+    const field = fields[fieldName];
+    if (field == null) {
+      continue;
+    }
+    const hadOriginal =
+      originalObj != null && Object.prototype.hasOwnProperty.call(originalObj, fieldName);
+    const named = getNamedType(field.type);
+
+    if (isLeafType(named) && hadOriginal && fieldNode.value.kind !== Kind.VARIABLE) {
+      result[fieldName] = originalObj![fieldName];
+      continue;
+    }
+
+    result[fieldName] = jsFromTransformedInputAst(
+      fieldNode.value,
+      field.type,
+      hadOriginal ? originalObj![fieldName] : undefined,
+      variables,
+    );
+  }
+
+  return result;
+}
+
 export default class TransformInputObjectFields<
   TContext = Record<string, any>,
 > implements Transform<TransformInputObjectFieldsTransformationContext, TContext> {
@@ -45,7 +148,7 @@ export default class TransformInputObjectFields<
   private readonly inputObjectNodeTransformer: InputObjectNodeTransformer | undefined;
 
   private transformedSchema: GraphQLSchema | undefined;
-  /** Pre-filter schema — needed so variable injection can valueFromAST fields removed from the public schema. */
+  /** Pre-filter schema — needed so variable injection can rebuild fields removed from the public schema. */
   private originalSchema: GraphQLSchema | undefined;
   private mapping: Record<string, Record<string, string>>;
 
@@ -156,13 +259,26 @@ export default class TransformInputObjectFields<
               if (inputObjectNodeTransformer != null && originalSchema != null) {
                 const originalType = originalSchema.getType(type.name);
                 if (isInputObjectType(originalType)) {
-                  const asAst = astFromValue(newValue, originalType);
+                  let asAst: ReturnType<typeof astFromValue>;
+                  try {
+                    // Opaque custom scalars (e.g. JSON object values) throw here.
+                    asAst = astFromValue(newValue, originalType);
+                  } catch {
+                    asAst = undefined;
+                  }
                   if (asAst?.kind === Kind.OBJECT) {
                     const next = inputObjectNodeTransformer(type.name, asAst, originalRequest);
                     if (next != null) {
-                      return valueFromAST(next, originalType);
+                      return jsFromTransformedInputObject(
+                        next,
+                        originalType,
+                        newValue,
+                        originalRequest.variables,
+                      );
                     }
                   }
+                  // Keep remapped JS values when AST conversion fails or the
+                  // transformer returns undefined/null.
                 }
               }
               return newValue;

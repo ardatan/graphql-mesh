@@ -170,6 +170,8 @@ export interface GetStitchingOptionsFromSupergraphSdlOpts {
   /**
    * Mutate the filtered public schema before backbone root proxies attach.
    * Runs after `filterInternalFieldsAndTypes`, before the single attach.
+   * Replacements must keep `extensions.stitchingInfo` (stitch restores it when
+   * omitted; see stitch `onStitchedSchema` contract).
    */
   onStitchedSchema?(schema: GraphQLSchema): GraphQLSchema | void;
 }
@@ -1634,8 +1636,7 @@ export function getStitchingOptionsFromSupergraphSdl(
     }
     let executor: Executor = buildHTTPExecutor({
       endpoint,
-      // Subgraph error extensions include request method/body (gateway backbone PR parity).
-      exposeHTTPDetailsInExtensions: true,
+      // Callers opt into request/body leakage via httpExecutorOpts.
       ...httpExecutorOpts,
     });
     if (globalThis.process?.env?.DEBUG) {
@@ -1784,10 +1785,14 @@ export function getStitchingOptionsFromSupergraphSdl(
           const label = fieldInfo.label;
           // Destination wins when gateway put this label in the active set.
           const labelsKey = Symbol.for('hive.gateway.overrideLabels');
-          fieldConfig.override = (context: any) => {
+          const progressiveOverrideHandler = opts.handleProgressiveOverride;
+          fieldConfig.override = (context: any, info) => {
             const active = context?.[labelsKey];
             if (active == null || typeof active[Symbol.iterator] !== 'function') {
-              return false;
+              // Standalone federation: no gateway labels bag — consult callback.
+              return progressiveOverrideHandler
+                ? progressiveOverrideHandler(label, context, info)
+                : false;
             }
             for (const enabled of active) {
               if (enabled === label) {
@@ -1820,10 +1825,14 @@ export function getStitchingOptionsFromSupergraphSdl(
           const label = fieldInfo.label;
           // Source keeps the field when the destination label is inactive.
           const labelsKey = Symbol.for('hive.gateway.overrideLabels');
-          fieldConfig.override = (context: any) => {
+          const progressiveOverrideHandler = opts.handleProgressiveOverride;
+          fieldConfig.override = (context: any, info) => {
             const active = context?.[labelsKey];
             if (active == null || typeof active[Symbol.iterator] !== 'function') {
-              return true;
+              // Standalone federation: complementary to destination callback.
+              return progressiveOverrideHandler
+                ? !progressiveOverrideHandler(label, context, info)
+                : true;
             }
             for (const enabled of active) {
               if (enabled === label) {
@@ -2239,6 +2248,7 @@ export function getStitchingOptionsFromSupergraphSdl(
   }
 
   const userOnStitchedSchema = opts.onStitchedSchema;
+  const progressiveOverrideHandler = opts.handleProgressiveOverride;
   return {
     subschemas,
     typeDefs: additionalTypeDefs,
@@ -2257,6 +2267,22 @@ export function getStitchingOptionsFromSupergraphSdl(
       let next = filterInternalFieldsAndTypes(schema);
       if (userOnStitchedSchema) {
         next = userOnStitchedSchema(next) || next;
+      }
+      // Wire standalone progressive-override onto stitchingInfo so the backbone
+      // can evaluate labels before plan-cache lookup when no gateway bag is set.
+      const stitchingInfo = next.extensions?.stitchingInfo as
+        | {
+            overrideLabels?: Iterable<string>;
+            handleProgressiveOverride?: ProgressiveOverrideHandler;
+          }
+        | undefined;
+      if (stitchingInfo != null) {
+        if (overrideLabels.size) {
+          stitchingInfo.overrideLabels = overrideLabels;
+        }
+        if (progressiveOverrideHandler != null) {
+          stitchingInfo.handleProgressiveOverride = progressiveOverrideHandler;
+        }
       }
       return next;
     },

@@ -137,29 +137,35 @@ describe('Subscriptions in Federation', () => {
     });
     assertAsyncIterable(asyncIterable);
     const asyncIterator = asyncIterable[Symbol.asyncIterator]();
-    const commentAddedPayload$ = asyncIterator.next();
-    const mutationResult = await normalizedExecutor({
-      schema,
-      document: parse(/* GraphQL */ `
-        mutation {
-          addComment(postId: "1", content: "New comment") {
-            id
-            content
-            post {
+    try {
+      const commentAddedPayload$ = asyncIterator.next();
+      const mutationResult = await normalizedExecutor({
+        schema,
+        document: parse(/* GraphQL */ `
+          mutation {
+            addComment(postId: "1", content: "New comment") {
               id
-              title
+              content
+              post {
+                id
+                title
+              }
             }
           }
-        }
-      `),
-    });
-    assertSingleExecutionValue(mutationResult);
-    const commentAddedPayload = await commentAddedPayload$;
-    expect(commentAddedPayload?.value?.data?.commentAdded).toEqual(
-      mutationResult.data?.['addComment'],
-    );
-    expect(commentAddedPayload?.value?.data?.commentAdded?.post).toEqual(
-      posts.find(post => post.id === '1'),
-    );
+        `),
+      });
+      assertSingleExecutionValue(mutationResult);
+      expect(mutationResult.errors).toBeUndefined();
+      const expectedComment = {
+        id: '2',
+        content: 'New comment',
+        post: posts.find(post => post.id === '1'),
+      };
+      expect(mutationResult.data?.['addComment']).toEqual(expectedComment);
+      const commentAddedPayload = await commentAddedPayload$;
+      expect(commentAddedPayload?.value?.data?.commentAdded).toEqual(expectedComment);
+    } finally {
+      await asyncIterator.return?.();
+    }
   });
 });

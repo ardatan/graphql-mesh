@@ -20,6 +20,14 @@ function sortRecursive(a: ASTNode) {
     if (attrValue instanceof Array) {
       if (attrValue.length === 1) {
         sortRecursive(attrValue[0]);
+        continue;
+      }
+      // Directive order is significant for some serializers/comparisons — keep it.
+      if (attrStr === 'directives') {
+        for (const child of attrValue) {
+          sortRecursive(child);
+        }
+        continue;
       }
       attrValue.sort((b: ASTNode, c: ASTNode) => {
         sortRecursive(b);

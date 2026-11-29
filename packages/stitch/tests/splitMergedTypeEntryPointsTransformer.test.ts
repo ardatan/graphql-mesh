@@ -29,6 +29,8 @@ describe('splitMergedTypeEntryPointsTransformer', () => {
   });
 
   it('raises for entryPoints with selectionSet, fieldName, or resolver', () => {
+    const conflictMessage =
+      'Merged type Product may not define entryPoints in addition to selectionSet, fieldName, or resolve';
     expect(() => {
       splitMergedTypeEntryPointsTransformer({
         schema,
@@ -39,7 +41,7 @@ describe('splitMergedTypeEntryPointsTransformer', () => {
           },
         },
       });
-    }).toThrow();
+    }).toThrow(conflictMessage);
 
     expect(() => {
       splitMergedTypeEntryPointsTransformer({
@@ -51,7 +53,7 @@ describe('splitMergedTypeEntryPointsTransformer', () => {
           },
         },
       });
-    }).toThrow();
+    }).toThrow(conflictMessage);
 
     expect(() => {
       splitMergedTypeEntryPointsTransformer({
@@ -63,7 +65,7 @@ describe('splitMergedTypeEntryPointsTransformer', () => {
           },
         },
       });
-    }).toThrow();
+    }).toThrow(conflictMessage);
   });
 
   it('keeps multiple entryPoints on one subschema (no clones)', () => {

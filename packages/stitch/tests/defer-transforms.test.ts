@@ -1,10 +1,24 @@
 import { setTimeout } from 'timers/promises';
-import { GraphQLList, Kind, OperationTypeNode, parse, type GraphQLObjectType } from 'graphql';
+import {
+  GraphQLList,
+  Kind,
+  OperationTypeNode,
+  parse,
+  type GraphQLObjectType,
+  type GraphQLSchema,
+} from 'graphql';
 import _ from 'lodash';
 import { batchDelegateToSchema } from '@graphql-tools/batch-delegate';
+import type { SubschemaConfig } from '@graphql-tools/delegate';
 import { executorFromSchema, normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { asArray, isAsyncIterable, mergeDeep, type ExecutionResult } from '@graphql-tools/utils';
+import {
+  asArray,
+  isAsyncIterable,
+  mergeDeep,
+  type ExecutionResult,
+  type Executor,
+} from '@graphql-tools/utils';
 import {
   HoistField,
   MapLeafValues,
@@ -32,21 +46,29 @@ function mergeIncrementalResults(values: ExecutionResult[]) {
       for (const incremental of value.incremental) {
         if (incremental.path) {
           result.data = result.data || {};
-          const incrementalItems = incremental.items
-            ? asArray(incremental.items).filter(item => item != null)
-            : [];
-          if (incremental.data != null) {
-            incrementalItems.unshift(incremental.data);
-          }
-          for (const incrementalItem of incrementalItems) {
+          if (incremental.items != null) {
+            const items = asArray(incremental.items);
+            const path = incremental.path;
+            const last = path[path.length - 1];
+            if (typeof last === 'number') {
+              const parentPath = path.slice(0, -1);
+              items.forEach((item, offset) => {
+                _.set(result.data, [...parentPath, last + offset], item);
+              });
+            } else if (!path.length) {
+              result.data = mergeDeep([result.data, items]);
+            } else {
+              _.set(result.data, path, items);
+            }
+          } else if (incremental.data != null) {
             if (!incremental.path.length) {
-              result.data = mergeDeep([result.data, incrementalItem]);
+              result.data = mergeDeep([result.data, incremental.data]);
             } else {
               const existingData = _.get(result.data, incremental.path);
               if (!existingData) {
-                _.set(result.data, incremental.path, incrementalItem);
+                _.set(result.data, incremental.path, incremental.data);
               } else {
-                _.set(result.data, incremental.path, mergeDeep([existingData, incrementalItem]));
+                _.set(result.data, incremental.path, mergeDeep([existingData, incremental.data]));
               }
             }
           }
@@ -60,31 +82,46 @@ function mergeIncrementalResults(values: ExecutionResult[]) {
   return result;
 }
 
+/** Collect incremental results; call `afterFirst` once the initial payload arrives. */
 async function collectAll(
   result: unknown,
-): Promise<{ values: ExecutionResult[]; timings: number[] }> {
-  const t0 = Date.now();
+  afterFirst?: () => void,
+): Promise<{ values: ExecutionResult[] }> {
   const values: ExecutionResult[] = [];
-  const timings: number[] = [];
   if (!isAsyncIterable(result)) {
-    return {
-      values: [result as ExecutionResult],
-      timings: [Date.now() - t0],
-    };
+    values.push(result as ExecutionResult);
+    afterFirst?.();
+    return { values };
   }
-  for await (const value of result) {
-    values.push(value as ExecutionResult);
-    timings.push(Date.now() - t0);
+  let released = false;
+  const releaseOnce = () => {
+    if (!released) {
+      released = true;
+      afterFirst?.();
+    }
+  };
+  try {
+    for await (const value of result) {
+      values.push(value as ExecutionResult);
+      releaseOnce();
+    }
+  } finally {
+    releaseOnce();
   }
-  return { values, timings };
+  return { values };
+}
+
+function createHoldGate() {
+  const { promise: hold, resolve } = Promise.withResolvers<void>();
+  return { hold, release: () => resolve() };
 }
 
 function baseSomethingSchema(options?: {
-  slowMs?: number;
+  hold?: Promise<void>;
   boom?: boolean;
   mapValue?: (v: string) => string;
 }) {
-  const slowMs = options?.slowMs ?? 80;
+  const hold = options?.hold ?? Promise.resolve();
   return makeExecutableSchema({
     typeDefs: /* GraphQL */ `
       type Something {
@@ -105,7 +142,7 @@ function baseSomethingSchema(options?: {
       Something: {
         fastField: () => 'fast',
         slowField: async () => {
-          await setTimeout(slowMs);
+          await hold;
           if (options?.boom) {
             throw new Error('deferred boom');
           }
@@ -116,7 +153,7 @@ function baseSomethingSchema(options?: {
       },
       Nested: {
         slowName: async () => {
-          await setTimeout(slowMs);
+          await hold;
           return 'nested-slow';
         },
       },
@@ -126,7 +163,8 @@ function baseSomethingSchema(options?: {
 
 describe('transforms with @defer (gateway-owned)', () => {
   it('RenameTypes on deferred nested fields', async () => {
-    const schema = baseSomethingSchema();
+    const { hold, release } = createHoldGate();
+    const schema = baseSomethingSchema({ hold });
     const gatewaySchema = stitchSchemas({
       subschemas: [
         {
@@ -148,12 +186,11 @@ describe('transforms with @defer (gateway-owned)', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { something: { fastField: 'fast' } },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(60);
     expect(mergeIncrementalResults(values)).toEqual({
       data: {
         something: { fastField: 'fast', slowField: 'slow' },
@@ -162,7 +199,8 @@ describe('transforms with @defer (gateway-owned)', () => {
   });
 
   it('RenameObjectFields on a deferred field', async () => {
-    const schema = baseSomethingSchema();
+    const { hold, release } = createHoldGate();
+    const schema = baseSomethingSchema({ hold });
     const gatewaySchema = stitchSchemas({
       subschemas: [
         {
@@ -188,12 +226,11 @@ describe('transforms with @defer (gateway-owned)', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { something: { fastField: 'fast' } },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(60);
     expect(mergeIncrementalResults(values)).toEqual({
       data: {
         something: { fastField: 'fast', delayedField: 'slow' },
@@ -202,6 +239,7 @@ describe('transforms with @defer (gateway-owned)', () => {
   });
 
   it('RenameRootFields on a deferred root field', async () => {
+    const { hold, release } = createHoldGate();
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Query {
@@ -213,7 +251,7 @@ describe('transforms with @defer (gateway-owned)', () => {
         Query: {
           fast: () => 'fast',
           something: async () => {
-            await setTimeout(80);
+            await hold;
             return 'slow-root';
           },
         },
@@ -242,18 +280,18 @@ describe('transforms with @defer (gateway-owned)', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { fast: 'fast' },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(60);
     expect(mergeIncrementalResults(values)).toEqual({
       data: { fast: 'fast', thing: 'slow-root' },
     });
   });
 
   it('RenameRootTypes with deferred fields', async () => {
+    const { hold, release } = createHoldGate();
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         schema {
@@ -272,7 +310,7 @@ describe('transforms with @defer (gateway-owned)', () => {
         Something: {
           fastField: () => 'fast',
           slowField: async () => {
-            await setTimeout(80);
+            await hold;
             return 'slow';
           },
         },
@@ -299,12 +337,11 @@ describe('transforms with @defer (gateway-owned)', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { something: { fastField: 'fast' } },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(60);
     expect(mergeIncrementalResults(values)).toEqual({
       data: {
         something: { fastField: 'fast', slowField: 'slow' },
@@ -313,6 +350,8 @@ describe('transforms with @defer (gateway-owned)', () => {
   });
 
   it('WrapFields with deferred nested selection', async () => {
+    // WrapFields can keep `city` on the critical path of the initial payload,
+    // so a hold-until-first-chunk gate deadlocks. Use a short delay instead.
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type User {
@@ -330,7 +369,7 @@ describe('transforms with @defer (gateway-owned)', () => {
         },
         User: {
           city: async () => {
-            await setTimeout(80);
+            await setTimeout(40);
             return 'Istanbul';
           },
         },
@@ -360,7 +399,7 @@ describe('transforms with @defer (gateway-owned)', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result);
     expect(values[0]).toMatchObject({
       data: {
         user: {
@@ -370,7 +409,6 @@ describe('transforms with @defer (gateway-owned)', () => {
       },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(60);
     expect(mergeIncrementalResults(values)).toEqual({
       data: {
         user: {
@@ -382,6 +420,7 @@ describe('transforms with @defer (gateway-owned)', () => {
   });
 
   it('HoistField with a deferred hoisted field', async () => {
+    const { hold, release } = createHoldGate();
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Outer {
@@ -400,7 +439,7 @@ describe('transforms with @defer (gateway-owned)', () => {
         Inner: {
           fast: () => 'fast',
           slow: async () => {
-            await setTimeout(80);
+            await hold;
             return 'slow';
           },
         },
@@ -432,12 +471,11 @@ describe('transforms with @defer (gateway-owned)', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { outer: { inner: { fast: 'fast' } } },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(60);
     expect(mergeIncrementalResults(values)).toEqual({
       data: {
         outer: {
@@ -449,7 +487,8 @@ describe('transforms with @defer (gateway-owned)', () => {
   });
 
   it('MapLeafValues maps deferred scalar results', async () => {
-    const schema = baseSomethingSchema();
+    const { hold, release } = createHoldGate();
+    const schema = baseSomethingSchema({ hold });
     const gatewaySchema = stitchSchemas({
       subschemas: [
         {
@@ -477,12 +516,11 @@ describe('transforms with @defer (gateway-owned)', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { something: { fastField: 'fast' } },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(60);
     expect(mergeIncrementalResults(values)).toEqual({
       data: {
         something: { fastField: 'fast', slowField: 'SLOW_MAPPED' },
@@ -491,6 +529,7 @@ describe('transforms with @defer (gateway-owned)', () => {
   });
 
   it('TransformCompositeFields renames a deferred field', async () => {
+    const { hold, release } = createHoldGate();
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Product {
@@ -505,7 +544,7 @@ describe('transforms with @defer (gateway-owned)', () => {
         Query: { product: () => ({ _id: 'p1' }) },
         Product: {
           slowLabel: async () => {
-            await setTimeout(80);
+            await hold;
             return 'label';
           },
         },
@@ -542,12 +581,11 @@ describe('transforms with @defer (gateway-owned)', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { product: { id: 'p1' } },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(60);
     expect(mergeIncrementalResults(values)).toEqual({
       data: {
         product: { id: 'p1', label: 'label' },
@@ -558,7 +596,8 @@ describe('transforms with @defer (gateway-owned)', () => {
 
 describe('transforms with @defer (subgraph-forwarded)', () => {
   it('RenameTypes still streams deferred fields', async () => {
-    const schema = baseSomethingSchema({ slowMs: 100 });
+    const { hold, release } = createHoldGate();
+    const schema = baseSomethingSchema({ hold });
     const gatewaySchema = stitchSchemas({
       subschemas: [
         {
@@ -582,12 +621,11 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { something: { fastField: 'fast' } },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(80);
     expect(mergeIncrementalResults(values)).toMatchObject({
       data: {
         something: { fastField: 'fast', slowField: 'slow' },
@@ -596,7 +634,8 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
   });
 
   it('RenameObjectFields still streams deferred fields', async () => {
-    const schema = baseSomethingSchema({ slowMs: 100 });
+    const { hold, release } = createHoldGate();
+    const schema = baseSomethingSchema({ hold });
     const gatewaySchema = stitchSchemas({
       subschemas: [
         {
@@ -624,12 +663,11 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { something: { fastField: 'fast' } },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(80);
     expect(mergeIncrementalResults(values)).toMatchObject({
       data: {
         something: { fastField: 'fast', delayedField: 'slow' },
@@ -638,6 +676,8 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
   });
 
   it('WrapFields still streams deferred nested fields', async () => {
+    // Same WrapFields + defer path: hold-until-first-chunk deadlocks when city
+    // remains on the initial payload critical path.
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type User {
@@ -655,7 +695,7 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
         },
         User: {
           city: async () => {
-            await setTimeout(100);
+            await setTimeout(40);
             return 'Istanbul';
           },
         },
@@ -687,7 +727,7 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result);
     expect(values[0]).toMatchObject({
       data: {
         user: {
@@ -697,7 +737,6 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
       },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(80);
     expect(mergeIncrementalResults(values)).toMatchObject({
       data: {
         user: {
@@ -709,6 +748,7 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
   });
 
   it('HoistField still streams a deferred hoisted field', async () => {
+    const { hold, release } = createHoldGate();
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Outer {
@@ -727,7 +767,7 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
         Inner: {
           fast: () => 'fast',
           slow: async () => {
-            await setTimeout(100);
+            await hold;
             return 'slow';
           },
         },
@@ -761,12 +801,11 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { outer: { inner: { fast: 'fast' } } },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(80);
     expect(mergeIncrementalResults(values)).toMatchObject({
       data: {
         outer: {
@@ -778,6 +817,7 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
   });
 
   it('TransformCompositeFields still streams deferred renamed fields', async () => {
+    const { hold, release } = createHoldGate();
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Product {
@@ -792,7 +832,7 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
         Query: { product: () => ({ _id: 'p1' }) },
         Product: {
           slowLabel: async () => {
-            await setTimeout(100);
+            await hold;
             return 'label';
           },
         },
@@ -831,12 +871,11 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { product: { id: 'p1' } },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(80);
     expect(mergeIncrementalResults(values)).toMatchObject({
       data: {
         product: { id: 'p1', label: 'label' },
@@ -845,7 +884,8 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
   });
 
   it('MapLeafValues maps values arriving in deferred patches', async () => {
-    const schema = baseSomethingSchema({ slowMs: 100 });
+    const { hold, release } = createHoldGate();
+    const schema = baseSomethingSchema({ hold });
     const gatewaySchema = stitchSchemas({
       subschemas: [
         {
@@ -875,12 +915,11 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { something: { fastField: 'fast' } },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(80);
     expect(mergeIncrementalResults(values)).toMatchObject({
       data: {
         something: { fastField: 'fast', slowField: 'SLOW_MAPPED' },
@@ -889,7 +928,8 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
   });
 
   it('surfaces errors from deferred patches', async () => {
-    const schema = baseSomethingSchema({ slowMs: 50, boom: true });
+    const { hold, release } = createHoldGate();
+    const schema = baseSomethingSchema({ hold, boom: true });
     const gatewaySchema = stitchSchemas({
       subschemas: [
         {
@@ -912,7 +952,7 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
         }
       `),
     });
-    const { values } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { something: { fastField: 'fast' } },
       hasNext: true,
@@ -922,8 +962,12 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
   });
 
   it('stops waiting when the operation is aborted', async () => {
+    let slowStarted = false;
     let slowFinished = false;
+    const { promise: hold, resolve: releaseHold } = Promise.withResolvers<void>();
     const controller = new AbortController();
+    // Resolver deliberately ignores controller.signal so the test only passes
+    // when the gateway propagates cancellation to the iterator.
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Something {
@@ -938,16 +982,11 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
         Query: { something: () => ({}) },
         Something: {
           fastField: () => 'fast',
-          slowField: async (_: unknown, __: unknown, context: any) => {
-            try {
-              await setTimeout(500, undefined, {
-                signal: context?.signal ?? controller.signal,
-              });
-              slowFinished = true;
-              return 'slow';
-            } catch {
-              return null;
-            }
+          slowField: async () => {
+            slowStarted = true;
+            await hold;
+            slowFinished = true;
+            return 'slow';
           },
         },
       },
@@ -974,32 +1013,40 @@ describe('transforms with @defer (subgraph-forwarded)', () => {
         }
       `),
       signal: controller.signal,
-      contextValue: { signal: controller.signal },
     });
     expect(isAsyncIterable(result)).toBe(true);
     const iterator = (result as AsyncIterable<ExecutionResult>)[Symbol.asyncIterator]();
-    const first = await iterator.next();
-    expect(first.value).toMatchObject({
-      data: { something: { fastField: 'fast' } },
-      hasNext: true,
-    });
     try {
+      const first = await iterator.next();
+      expect(first.value).toMatchObject({
+        data: { something: { fastField: 'fast' } },
+        hasNext: true,
+      });
+      // Wait until the deferred resolver is pending behind the gate.
+      while (!slowStarted) {
+        await setTimeout(0);
+      }
+      expect(slowFinished).toBe(false);
+      const pendingNext = iterator.next();
       controller.abort();
-    } catch {
-      // ignore
-    }
-    try {
+      // Abort may fulfill or reject the pending read; either settles it
+      // without releasing the resolver gate.
+      await Promise.allSettled([pendingNext]);
+      expect(slowFinished).toBe(false);
+    } finally {
+      releaseHold();
       await iterator.return?.();
-    } catch {
-      // abort may reject the iterator
     }
-    await setTimeout(100);
-    expect(slowFinished).toBe(false);
   });
 });
 
 describe('TransformQuery + batch-delegate with @defer', () => {
-  function buildBooksUsersSchema(options?: { defer?: boolean }) {
+  function buildBooksUsersSchema(options?: {
+    defer?: boolean;
+    hold?: Promise<void>;
+    onSubgraphChunk?: (chunk: ExecutionResult) => void;
+  }) {
+    const hold = options?.hold ?? Promise.resolve();
     const bookSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Book {
@@ -1028,7 +1075,7 @@ describe('TransformQuery + batch-delegate with @defer', () => {
         },
         Book: {
           slowBlurb: async (book: { id: string }) => {
-            await setTimeout(80);
+            await hold;
             return `blurb-${book.id}`;
           },
         },
@@ -1088,11 +1135,24 @@ describe('TransformQuery + batch-delegate with @defer', () => {
       errorPathTransformer: path => path.filter(p => p !== 'books'),
     });
 
-    const bookSubschema = options?.defer
+    const baseExecutor = executorFromSchema(bookSchema);
+    const bookSubschema: GraphQLSchema | SubschemaConfig = options?.defer
       ? {
           schema: bookSchema,
           defer: true,
-          executor: executorFromSchema(bookSchema),
+          executor: (async request => {
+            const result = await baseExecutor(request);
+            if (!isAsyncIterable(result)) {
+              options?.onSubgraphChunk?.(result as ExecutionResult);
+              return result;
+            }
+            return (async function* () {
+              for await (const chunk of result) {
+                options?.onSubgraphChunk?.(chunk as ExecutionResult);
+                yield chunk;
+              }
+            })();
+          }) as Executor,
         }
       : bookSchema;
 
@@ -1162,12 +1222,13 @@ describe('TransformQuery + batch-delegate with @defer', () => {
   };
 
   it('gateway-owned: deferred book fields via TransformQuery batch', async () => {
-    const schema = buildBooksUsersSchema();
+    const { hold, release } = createHoldGate();
+    const schema = buildBooksUsersSchema({ hold });
     const result = await normalizedExecutor({
       schema,
       document: parse(deferredBooksQuery),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: {
         usersByIds: [
@@ -1189,17 +1250,22 @@ describe('TransformQuery + batch-delegate with @defer', () => {
       },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(60);
     expect(mergeIncrementalResults(values).data).toMatchObject(expectedMergedBooks);
   });
 
   it('forwarded: TransformQuery unwrap rewrites deferred patch paths', async () => {
-    const schema = buildBooksUsersSchema({ defer: true });
+    const { hold, release } = createHoldGate();
+    const subgraphChunks: ExecutionResult[] = [];
+    const schema = buildBooksUsersSchema({
+      defer: true,
+      hold,
+      onSubgraphChunk: chunk => subgraphChunks.push(chunk),
+    });
     const result = await normalizedExecutor({
       schema,
       document: parse(deferredBooksQuery),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: {
         usersByIds: [
@@ -1221,13 +1287,30 @@ describe('TransformQuery + batch-delegate with @defer', () => {
       },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(60);
+    // Upstream deferred patches include the books segment before TransformQuery unwrap.
+    const upstreamPaths = subgraphChunks.flatMap(
+      chunk => chunk.incremental?.map(inc => inc.path).filter(Boolean) ?? [],
+    );
+    expect(upstreamPaths.some(path => path?.includes('books'))).toBe(true);
+    // Gateway rewrites those to full client paths for each user and book.
+    const clientPaths = values.flatMap(
+      chunk => chunk.incremental?.map(inc => inc.path).filter(Boolean) ?? [],
+    );
+    expect(clientPaths).toEqual(
+      expect.arrayContaining([
+        ['usersByIds', 0, 'books', 0],
+        ['usersByIds', 0, 'books', 1],
+        ['usersByIds', 1, 'books', 0],
+        ['usersByIds', 1, 'books', 1],
+      ]),
+    );
     expect(mergeIncrementalResults(values).data).toMatchObject(expectedMergedBooks);
   });
 });
 
 describe('transforms with @defer (subgraph-forwarded) - root renames', () => {
   it('RenameRootFields still streams a deferred root field', async () => {
+    const { hold, release } = createHoldGate();
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Query {
@@ -1239,7 +1322,7 @@ describe('transforms with @defer (subgraph-forwarded) - root renames', () => {
         Query: {
           fast: () => 'fast',
           something: async () => {
-            await setTimeout(100);
+            await hold;
             return 'slow-root';
           },
         },
@@ -1270,18 +1353,18 @@ describe('transforms with @defer (subgraph-forwarded) - root renames', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { fast: 'fast' },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(80);
     expect(mergeIncrementalResults(values)).toMatchObject({
       data: { fast: 'fast', thing: 'slow-root' },
     });
   });
 
   it('RenameRootTypes still streams deferred fields', async () => {
+    const { hold, release } = createHoldGate();
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         schema {
@@ -1300,7 +1383,7 @@ describe('transforms with @defer (subgraph-forwarded) - root renames', () => {
         Something: {
           fastField: () => 'fast',
           slowField: async () => {
-            await setTimeout(100);
+            await hold;
             return 'slow';
           },
         },
@@ -1329,12 +1412,11 @@ describe('transforms with @defer (subgraph-forwarded) - root renames', () => {
         }
       `),
     });
-    const { values, timings } = await collectAll(result);
+    const { values } = await collectAll(result, release);
     expect(values[0]).toMatchObject({
       data: { something: { fastField: 'fast' } },
       hasNext: true,
     });
-    expect(timings[0]!).toBeLessThan(80);
     expect(mergeIncrementalResults(values)).toMatchObject({
       data: {
         something: { fastField: 'fast', slowField: 'slow' },

@@ -34,6 +34,8 @@ import MapFields from './MapFields.js';
 
 interface HoistFieldTransformationContext extends Record<string, any> {
   wrapperAliases?: Set<string>;
+  /** Client response keys requested under this hoist (for empty-list results). */
+  hoistedResponseKeys?: Set<string>;
 }
 
 export default class HoistField<
@@ -85,14 +87,19 @@ export default class HoistField<
     this.transformer = new MapFields(
       {
         [typeName]: {
-          [newFieldName]: (fieldNode, _fragments, transformationContext) =>
-            wrapFieldNode(
+          [newFieldName]: (fieldNode, _fragments, transformationContext) => {
+            const ctx = transformationContext as HoistFieldTransformationContext;
+            // Client response key before rename (alias or hoisted field name).
+            const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
+            ctx.hoistedResponseKeys?.add(responseKey);
+            return wrapFieldNode(
               renameFieldNode(fieldNode, oldFieldName),
               pathToField,
               alias,
               argLevels,
-              transformationContext as HoistFieldTransformationContext,
-            ),
+              ctx,
+            );
+          },
         },
       },
       {
@@ -217,6 +224,7 @@ export default class HoistField<
     transformationContext: HoistFieldTransformationContext,
   ): ExecutionRequest {
     transformationContext.wrapperAliases = new Set();
+    transformationContext.hoistedResponseKeys = new Set();
     return this.transformer.transformRequest(
       originalRequest,
       delegationContext,
@@ -394,7 +402,15 @@ export function unwrapValue(
           );
         }
       } else {
-        // Scalar/null list (no object elements) — nothing to merge by key.
+        // Empty list (or scalar/null elements): set recorded hoisted keys to [].
+        const keys = transformationContext?.hoistedResponseKeys;
+        if (keys?.size) {
+          for (const key of keys) {
+            if (!(key in originalValue)) {
+              originalValue[key] = [];
+            }
+          }
+        }
       }
       continue;
     }

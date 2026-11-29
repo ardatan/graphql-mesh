@@ -10,14 +10,15 @@ import { optimizeDelegationMap } from '../src/createDelegationPlanBuilder';
  */
 describe('fragment handling in delegation optimization', () => {
   /**
-   * First test schema representing a basic User type with profile information.
-   * This schema lacks the email field in Profile to test partial field availability.
+   * First test schema with a User.handle field unavailable on schema2, so
+   * optimization cannot absorb every selection onto the second subschema.
    */
   const schema1 = makeExecutableSchema({
     typeDefs: /* GraphQL */ `
       type User {
         id: ID!
         name: String!
+        handle: String!
         profile: Profile!
       }
       type Profile {
@@ -31,8 +32,9 @@ describe('fragment handling in delegation optimization', () => {
   });
 
   /**
-   * Second test schema with an extended Profile type that includes an email field.
-   * Used to test fragment spreading across schemas with different capabilities.
+   * Second test schema with Profile.email (unavailable on schema1). A named
+   * fragment that selects profile { email } must stay on this subschema once
+   * the optimizer resolves the spread.
    */
   const schema2 = makeExecutableSchema({
     typeDefs: /* GraphQL */ `
@@ -57,14 +59,13 @@ describe('fragment handling in delegation optimization', () => {
 
   /**
    * Tests that the delegation map optimization correctly handles fragments
-   * by merging fragment fields into the appropriate subschema selections.
+   * by resolving spreads before deciding which subschema can absorb them.
    */
   it('should optimize delegation map considering fragments', () => {
-    // Define a fragment that selects basic User fields
     const fragments: Record<string, FragmentDefinitionNode> = {
-      UserFields: {
+      UserEmailProfile: {
         kind: Kind.FRAGMENT_DEFINITION,
-        name: { kind: Kind.NAME, value: 'UserFields' },
+        name: { kind: Kind.NAME, value: 'UserEmailProfile' },
         typeCondition: {
           kind: Kind.NAMED_TYPE,
           name: { kind: Kind.NAME, value: 'User' },
@@ -74,69 +75,61 @@ describe('fragment handling in delegation optimization', () => {
           selections: [
             {
               kind: Kind.FIELD,
-              name: { kind: Kind.NAME, value: 'id' },
-            },
-            {
-              kind: Kind.FIELD,
-              name: { kind: Kind.NAME, value: 'name' },
+              name: { kind: Kind.NAME, value: 'profile' },
+              selectionSet: {
+                kind: Kind.SELECTION_SET,
+                selections: [
+                  {
+                    kind: Kind.FIELD,
+                    name: { kind: Kind.NAME, value: 'email' },
+                  },
+                ],
+              },
             },
           ],
         },
       },
     };
 
-    // Set up initial delegation map with fragment spread and profile selection
     const delegationMap = new Map();
+    // Selection only available on schema1 — blocks absorbing schema1 into schema2.
     delegationMap.set(subschema1, {
       kind: Kind.SELECTION_SET,
       selections: [
         {
-          kind: Kind.FRAGMENT_SPREAD,
-          name: { kind: Kind.NAME, value: 'UserFields' },
+          kind: Kind.FIELD,
+          name: { kind: Kind.NAME, value: 'handle' },
         },
       ],
     });
+    // Fragment selects profile.email, only available on schema2.
     delegationMap.set(subschema2, {
       kind: Kind.SELECTION_SET,
       selections: [
         {
-          kind: Kind.FIELD,
-          name: { kind: Kind.NAME, value: 'profile' },
-          selectionSet: {
-            kind: Kind.SELECTION_SET,
-            selections: [
-              {
-                kind: Kind.FIELD,
-                name: { kind: Kind.NAME, value: 'email' },
-              },
-            ],
-          },
+          kind: Kind.FRAGMENT_SPREAD,
+          name: { kind: Kind.NAME, value: 'UserEmailProfile' },
         },
       ],
     });
 
     optimizeDelegationMap(delegationMap, 'User', fragments);
-    // Verify optimization results
-    expect(delegationMap.size).toBe(1);
+
+    // Fragment-aware optimization keeps both entries: handle cannot move to
+    // schema2, and resolving the spread keeps email on schema2.
+    expect(delegationMap.size).toBe(2);
+    expect(delegationMap.has(subschema1)).toBe(true);
     expect(delegationMap.has(subschema2)).toBe(true);
-    const schema2Selections = delegationMap.get(subschema2)!.selections;
-    expect(schema2Selections).toEqual([
+    expect(delegationMap.get(subschema1)!.selections).toEqual([
       {
         kind: Kind.FIELD,
-        name: { kind: Kind.NAME, value: 'profile' },
-        selectionSet: {
-          kind: Kind.SELECTION_SET,
-          selections: [
-            {
-              kind: Kind.FIELD,
-              name: { kind: Kind.NAME, value: 'email' },
-            },
-          ],
-        },
+        name: { kind: Kind.NAME, value: 'handle' },
       },
+    ]);
+    expect(delegationMap.get(subschema2)!.selections).toEqual([
       {
         kind: Kind.FRAGMENT_SPREAD,
-        name: { kind: Kind.NAME, value: 'UserFields' },
+        name: { kind: Kind.NAME, value: 'UserEmailProfile' },
       },
     ]);
   });

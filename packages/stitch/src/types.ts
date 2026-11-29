@@ -74,6 +74,10 @@ export interface IStitchSchemasOptions<TContext = Record<string, any>> extends O
    * Transform the stitched schema immediately before backbone root proxies are
    * installed. Federation uses this to filter join internals and run its user
    * `onStitchedSchema` hook before the single attach.
+   *
+   * Replacements must keep `extensions.stitchingInfo`. When a returned schema
+   * omits it, stitch restores the pre-hook metadata; callers that supply their
+   * own stitchingInfo leave that value unchanged.
    */
   onStitchedSchema?(schema: GraphQLSchema): GraphQLSchema | void;
 }

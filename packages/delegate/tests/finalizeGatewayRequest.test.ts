@@ -572,7 +572,9 @@ describe('finalizeGatewayRequest', () => {
       // (`description`), proving the lookup found the original selection
       // set via the field-name fallback rather than the synthetic alias.
       const aliasMatch = printed.match(/_nullable_entity:\s*entity\s*\{([^}]*)\}/);
-      expect(aliasMatch?.[1]).toMatch(/\bdescription\b/);
+      // Require two `description` selections: the client field and the
+      // @provides-injected copy (alias rewrite must not drop either).
+      expect(aliasMatch?.[1]?.match(/\bdescription\b/g)?.length).toBe(2);
       // And the unrequested @provides field (`name`) must NOT have been
       // injected on either branch.
       expect(printed).not.toMatch(/(?<!__type)\bname\b/);

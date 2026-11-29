@@ -1,5 +1,5 @@
 import { setTimeout } from 'timers/promises';
-import { parse } from 'graphql';
+import { parse, print } from 'graphql';
 import { executorFromSchema, normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { isAsyncIterable } from '@graphql-tools/utils';
@@ -8,6 +8,8 @@ import { stitchSchemas } from '../src/index.js';
 
 describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
   it('streams nested deferred fields from a defer-capable subgraph', async () => {
+    const { promise: slowGate, resolve: releaseSlow } = Promise.withResolvers<void>();
+    const subgraphRequests: string[] = [];
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Something {
@@ -23,59 +25,73 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
         Something: {
           fastField: () => 'fast',
           slowField: async () => {
-            await setTimeout(120);
+            await slowGate;
             return 'slow';
           },
         },
       },
     });
 
+    const baseExecutor = executorFromSchema(schema);
     const gatewaySchema = stitchSchemas({
       subschemas: [
         {
           schema,
           // Forward @defer; patches come back via IncrementalReceiver
           defer: true,
-          executor: executorFromSchema(schema),
+          executor: request => {
+            subgraphRequests.push(
+              typeof request.document === 'string' ? request.document : print(request.document),
+            );
+            return baseExecutor(request);
+          },
         },
       ],
     });
 
-    const t0 = Date.now();
-    const result = await normalizedExecutor({
-      schema: gatewaySchema,
-      document: parse(/* GraphQL */ `
-        query {
-          something {
-            fastField
-            ... @defer {
-              slowField
+    try {
+      const result = await normalizedExecutor({
+        schema: gatewaySchema,
+        document: parse(/* GraphQL */ `
+          query {
+            something {
+              fastField
+              ... @defer {
+                slowField
+              }
             }
           }
-        }
-      `),
-    });
+        `),
+      });
 
-    expect(isAsyncIterable(result)).toBe(true);
-    const values: Array<{ t: number; v: unknown }> = [];
-    for await (const v of result as AsyncIterable<unknown>) {
-      values.push({ t: Date.now() - t0, v });
+      expect(isAsyncIterable(result)).toBe(true);
+      const iterator = (result as AsyncIterable<unknown>)[Symbol.asyncIterator]();
+      const first = await iterator.next();
+      expect(first.value).toMatchObject({
+        data: { something: { fastField: 'fast' } },
+        hasNext: true,
+      });
+      // Subgraph must receive a forwarded @defer selection.
+      expect(subgraphRequests.some(q => q.includes('@defer'))).toBe(true);
+
+      releaseSlow();
+      const values: unknown[] = [first.value];
+      while (true) {
+        const next = await iterator.next();
+        if (next.done) break;
+        values.push(next.value);
+      }
+
+      const last = values.at(-1) as {
+        incremental?: Array<{ data?: { slowField?: string } }>;
+      };
+      expect(
+        last.incremental?.some(p => p.data?.slowField === 'slow') ||
+          (values.some((x: any) => x?.data?.something?.slowField === 'slow') as boolean),
+      ).toBe(true);
+    } finally {
+      releaseSlow();
     }
-
-    expect(values[0]?.v).toMatchObject({
-      data: { something: { fastField: 'fast' } },
-      hasNext: true,
-    });
-    expect(values[0]!.t).toBeLessThan(80);
-    expect(values.at(-1)!.t).toBeGreaterThanOrEqual(100);
-
-    const last = values.at(-1)!.v as {
-      incremental?: Array<{ data?: { slowField?: string } }>;
-    };
-    expect(
-      last.incremental?.some(p => p.data?.slowField === 'slow') ||
-        (values.some((x: any) => x.v?.data?.something?.slowField === 'slow') as boolean),
-    ).toBe(true);
   });
 
   it('streams nested list fields from a defer-capable subgraph', async () => {
@@ -226,12 +242,21 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
       hasNext: true,
     });
 
-    const merged: Array<{ id: string; label: string }> = [...(values[0]?.data?.box?.items ?? [])];
+    const merged: Array<{ id: string; label: string } | null | undefined> = [
+      ...(values[0]?.data?.box?.items ?? []),
+    ];
+    const seenIndexes = new Set<number>();
     for (const value of values.slice(1)) {
       for (const patch of value.incremental ?? []) {
-        if (patch.items) merged.push(...patch.items);
         expect(patch.path?.[0]).toBe('box');
         expect(patch.path?.[1]).toBe('items');
+        const startIndex = typeof patch.path?.[2] === 'number' ? patch.path[2] : merged.length;
+        expect(seenIndexes.has(startIndex)).toBe(false);
+        seenIndexes.add(startIndex);
+        const items = patch.items ?? [];
+        for (let i = 0; i < items.length; i++) {
+          merged[startIndex + i] = items[i];
+        }
       }
     }
     expect(merged).toEqual([
@@ -242,6 +267,7 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
   });
 
   it('delivers deferred fields for every item of a nested list', async () => {
+    const subgraphRequests: string[] = [];
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Item {
@@ -268,12 +294,18 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
       },
     });
 
+    const baseExecutor = executorFromSchema(schema);
     const gatewaySchema = stitchSchemas({
       subschemas: [
         {
           schema,
           defer: true,
-          executor: executorFromSchema(schema),
+          executor: request => {
+            subgraphRequests.push(
+              typeof request.document === 'string' ? request.document : print(request.document),
+            );
+            return baseExecutor(request);
+          },
         },
       ],
     });
@@ -304,6 +336,7 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
       values.push(v);
     }
 
+    expect(subgraphRequests.some(q => q.includes('@defer'))).toBe(true);
     expect(values[0]).toMatchObject({
       data: { box: { items: [{ id: '1' }, { id: '2' }, { id: '3' }] } },
       hasNext: true,
@@ -320,10 +353,8 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
   });
 
   it('delivers every patch when the subgraph sends several in one chunk', async () => {
-    let releaseSlowFields!: () => void;
-    const slowFieldsReleased = new Promise<void>(resolve => {
-      releaseSlowFields = resolve;
-    });
+    const { promise: slowFieldsReleased, resolve: releaseSlowFields } =
+      Promise.withResolvers<void>();
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Item {
@@ -627,10 +658,17 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
 
     it('with defer:true forwards nested @defer and delivers the merged field', async () => {
       const stitched = buildMergedObjectStitch();
+      const subgraphRequests: string[] = [];
+      const baseExecutor = executorFromSchema(stitched);
       const wrapped = wrapSchema({
         schema: stitched,
         defer: true,
-        executor: executorFromSchema(stitched),
+        executor: request => {
+          subgraphRequests.push(
+            typeof request.document === 'string' ? request.document : print(request.document),
+          );
+          return baseExecutor(request);
+        },
       });
 
       const result = await normalizedExecutor({
@@ -649,6 +687,7 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
       });
 
       const values = await collect(result);
+      expect(subgraphRequests.some(q => q.includes('@defer'))).toBe(true);
       expect(
         patchesOf(values).some(
           p => (p.data as { field2?: string } | undefined)?.field2 === 'field2',
@@ -819,10 +858,7 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
     });
 
     it('delivers every connection-node patch when several arrive in one chunk', async () => {
-      let release!: () => void;
-      const gate = new Promise<void>(resolve => {
-        release = resolve;
-      });
+      const { promise: gate, resolve: release } = Promise.withResolvers<void>();
       const stitched = buildConnectionStitch({ gateDescriptions: gate });
       const subgraphExecutor = executorFromSchema(stitched);
       const subgraphChunks: Array<{ incremental?: ReadonlyArray<unknown> }> = [];

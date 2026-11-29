@@ -225,10 +225,16 @@ export type BatchedMergeDocumentResult = {
   document: DocumentNode;
   /**
    * Client variables used by the selection (`@include`/`@skip`/field args),
-   * excluding the merge-arg name (`representations`). Execute binds these from
+   * excluding the merge-arg variable. Execute binds these from
    * `variableValues` alongside `argsFromKeys`.
    */
   clientVariableNames: readonly string[];
+  /**
+   * Variable name bound to the merge field argument. Matches the GraphQL
+   * argument name unless a client variable already uses that name, in which
+   * case a fresh `_stitch_*` name is chosen so client defs/uses stay intact.
+   */
+  mergeVariableName: string;
 };
 
 /**
@@ -268,18 +274,34 @@ export function buildBatchedMergeDocument(
   for (const a of aliases) {
     visit(a.selectionSet, {
       Variable(v) {
-        if (v.name.value !== argName) {
-          usedClientVars.add(v.name.value);
-        }
+        usedClientVars.add(v.name.value);
       },
     });
+  }
+  // Reserve selection uses + every operation-declared name so `_stitch_*`
+  // allocation cannot collide with an unused client variable either.
+  const reservedVariableNames = new Set(usedClientVars);
+  if (operation?.variableDefinitions?.length) {
+    for (const def of operation.variableDefinitions) {
+      reservedVariableNames.add(def.variable.name.value);
+    }
+  }
+  // GraphQL argument name stays `argName`; pick a free variable name when the
+  // client already claims `$argName` (e.g. `@include(if: $representations)`).
+  let mergeVariableName = argName;
+  if (reservedVariableNames.has(argName)) {
+    let i = 0;
+    do {
+      mergeVariableName = i === 0 ? `_stitch_${argName}` : `_stitch_${argName}_${i}`;
+      i++;
+    } while (reservedVariableNames.has(mergeVariableName));
   }
   const clientDefs: VariableDefinitionNode[] = [];
   const clientVariableNames: string[] = [];
   if (usedClientVars.size && operation?.variableDefinitions?.length) {
     for (const def of operation.variableDefinitions) {
       const name = def.variable.name.value;
-      if (usedClientVars.has(name) && name !== argName) {
+      if (usedClientVars.has(name) && name !== mergeVariableName) {
         clientDefs.push(def);
         clientVariableNames.push(name);
       }
@@ -291,7 +313,7 @@ export function buildBatchedMergeDocument(
       kind: Kind.VARIABLE_DEFINITION,
       variable: {
         kind: Kind.VARIABLE,
-        name: { kind: Kind.NAME, value: argName },
+        name: { kind: Kind.NAME, value: mergeVariableName },
       },
       type: typeToAST(argDef.type),
     },
@@ -318,7 +340,7 @@ export function buildBatchedMergeDocument(
                     name: { kind: Kind.NAME, value: argName },
                     value: {
                       kind: Kind.VARIABLE,
-                      name: { kind: Kind.NAME, value: argName },
+                      name: { kind: Kind.NAME, value: mergeVariableName },
                     },
                   },
                 ],
@@ -330,5 +352,6 @@ export function buildBatchedMergeDocument(
       ],
     },
     clientVariableNames,
+    mergeVariableName,
   };
 }

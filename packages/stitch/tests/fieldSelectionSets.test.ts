@@ -44,8 +44,9 @@ describe('type merging with only field selection sets', () => {
         _listings: (_root, args) => args.keys,
       },
       Listing: {
-        buyer: (_root, args) => ({ id: args.buyerId, userName: 'Bob' }),
-        seller: (_root, args) => ({ id: args.sellerId, userName: 'Tom' }),
+        // Merge keys arrive on the parent from `_listings`, not as field args.
+        buyer: parent => ({ id: parent.buyerId, userName: 'Bob' }),
+        seller: parent => ({ id: parent.sellerId, userName: 'Tom' }),
       },
     },
   });
@@ -87,9 +88,11 @@ describe('type merging with only field selection sets', () => {
           listing(id: 23) {
             id
             buyer {
+              id
               userName
             }
             seller {
+              id
               userName
             }
           }
@@ -102,9 +105,11 @@ describe('type merging with only field selection sets', () => {
         listing: {
           id: '1',
           buyer: {
+            id: '2',
             userName: 'Bob',
           },
           seller: {
+            id: '3',
             userName: 'Tom',
           },
         },

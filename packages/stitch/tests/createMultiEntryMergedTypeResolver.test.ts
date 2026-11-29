@@ -37,6 +37,8 @@ describe('createMultiEntryMergedTypeResolver', () => {
   });
 
   it('inherits parent argsFromKeys when building entry resolvers', async () => {
+    const byIdCalls: any[] = [];
+    const byUpcCalls: any[] = [];
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Product {
@@ -51,8 +53,16 @@ describe('createMultiEntryMergedTypeResolver', () => {
       `,
       resolvers: {
         Query: {
-          byId: () => [{ id: '1', name: 'from-id' }],
-          byUpc: () => [{ id: '1', upc: 'u1', name: 'from-upc' }],
+          byId: (_root, args) => {
+            byIdCalls.push(args);
+            expect(args).toEqual({ ids: ['1'] });
+            return [{ id: '1', name: 'from-id' }];
+          },
+          byUpc: (_root, args) => {
+            byUpcCalls.push(args);
+            expect(args).toEqual({ upcs: ['u1'] });
+            return [{ id: '1', upc: 'u1', name: 'from-upc' }];
+          },
         },
       },
     });
@@ -64,11 +74,12 @@ describe('createMultiEntryMergedTypeResolver', () => {
           selectionSet: '{ id }',
           fieldName: 'byId',
           key: (obj: { id?: string }) => obj.id,
+          // inherits parent argsFromKeys → { ids }
         },
         {
           selectionSet: '{ upc }',
           fieldName: 'byUpc',
-          // entry omits argsFromKeys on purpose - must inherit parent
+          // entry-level argsFromKeys takes precedence over parent
           argsFromKeys: keys => ({ upcs: keys }),
           key: (obj: { upc?: string }) => obj.upc,
         },
@@ -87,7 +98,7 @@ describe('createMultiEntryMergedTypeResolver', () => {
       rootValue: undefined,
       fieldName: 'product',
     } as any;
-    const result = await resolver!(
+    const upcResult = await resolver!(
       { upc: 'u1' },
       {},
       info,
@@ -97,11 +108,29 @@ describe('createMultiEntryMergedTypeResolver', () => {
       schema.getType('Product') as any,
       true,
     );
-    expect(result).toMatchObject({ name: 'from-upc' });
+    expect(upcResult).toMatchObject({ name: 'from-upc' });
+    expect(byUpcCalls.length).toBeGreaterThanOrEqual(1);
+
+    const idResult = await resolver!(
+      { id: '1' },
+      {},
+      info,
+      subschema,
+      selectionSet,
+      undefined,
+      schema.getType('Product') as any,
+      true,
+    );
+    expect(idResult).toMatchObject({ name: 'from-id' });
+    expect(byIdCalls.length).toBeGreaterThanOrEqual(1);
   });
 
   it('honors custom resolve on an entryPoint', async () => {
-    const custom = jest.fn(async () => ({ id: '1', name: 'custom' }));
+    let customCalls = 0;
+    const custom = async () => {
+      customCalls++;
+      return { id: '1', name: 'custom' };
+    };
     const resolver = createMultiEntryMergedTypeResolver({
       entryPoints: [
         {
@@ -151,7 +180,7 @@ describe('createMultiEntryMergedTypeResolver', () => {
       schema.getType('Product') as any,
       true,
     );
-    expect(custom).toHaveBeenCalled();
+    expect(customCalls).toBeGreaterThanOrEqual(1);
     expect(result).toEqual({ id: '1', name: 'custom' });
   });
 });

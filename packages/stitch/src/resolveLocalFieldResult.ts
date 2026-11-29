@@ -223,6 +223,7 @@ function resolveOne<TContext extends Record<string, any>>(
     return value;
   }
   let selections = info.fieldNodes.flatMap(fieldNode => fieldNode.selectionSet?.selections ?? []);
+  let skippedTypenameDep = false;
   if (providedFields?.size) {
     // Local field resolvers are excluded from the required selection, but
     // their declared selectionSet dependencies (fieldNodesByField) must still
@@ -240,10 +241,14 @@ function resolveOne<TContext extends Record<string, any>>(
       if (deps?.length) {
         for (const dep of deps) {
           if (dep.name.value === '__typename') {
+            skippedTypenameDep = true;
             continue;
           }
-          const depKey = dep.alias?.value ?? dep.name.value;
-          if (Object.prototype.hasOwnProperty.call(objectValue, depKey)) {
+          // Skip only when the dependency selection is fully present. Own
+          // properties set to undefined and partial nested objects (e.g.
+          // `seller: { id }` while deps need `seller { name }`) still hydrate.
+          const depMissing = getMissingSelections(objectValue, [dep], info.fragments);
+          if (!depMissing.length) {
             continue;
           }
           dependencySelections.push(dep);
@@ -257,6 +262,16 @@ function resolveOne<TContext extends Record<string, any>>(
   }
   const missingSelections = getMissingSelections(value, selections, info.fragments);
   if (!missingSelections.length) {
+    // No-fetch path: when we skipped a `__typename` dependency, stamp it on a
+    // copy (do not invent one for abstract return types).
+    if (
+      skippedTypenameDep &&
+      objectValue.__typename == null &&
+      !isAbstractType(returnType) &&
+      typeof typeName === 'string'
+    ) {
+      return { ...objectValue, __typename: typeName };
+    }
     return value;
   }
   const selectionSet: SelectionSetNode = {

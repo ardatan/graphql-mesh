@@ -13,33 +13,35 @@ import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { buildStitchPlan, coerceOperationVariables } from './buildStitchPlan.js';
 import { executeStitchPlan } from './executeStitchPlan.js';
 import { projectDataToOperation } from './projectResult.js';
+import { ensureVariableValue } from './runIf.js';
 import type { StitchPlan } from './types.js';
 
 /**
- * Pure schema introspection only (`__schema` / `__type` / `__typename` roots).
- * Mixed docs (e.g. `color` + `__type`) must use the stitch plan — treating any
- * `__type` as introspection would `createDefaultExecutor` → re-enter root
- * proxies → stack overflow.
+ * Pure schema introspection only (`__schema` / `__type` / `__typename` roots)
+ * on the selected operation. Mixed docs (e.g. `color` + `__type`) must use the
+ * stitch plan — treating any `__type` as introspection would
+ * `createDefaultExecutor` → re-enter root proxies → stack overflow.
+ * Returns false when no operation is selected.
  */
-function isSchemaIntrospectionOperation(request: ExecutionRequest): boolean {
+function isSchemaIntrospectionOperation(
+  operation: ReturnType<typeof getOperationASTFromRequest> | null | undefined,
+): boolean {
+  if (operation == null) {
+    return false;
+  }
   let sawIntrospection = false;
   let sawOther = false;
-  for (const def of request.document.definitions) {
-    if (def.kind !== Kind.OPERATION_DEFINITION) {
+  for (const sel of operation.selectionSet.selections) {
+    if (sel.kind !== Kind.FIELD) {
+      // Root fragments / spreads → not a pure introspection op.
+      sawOther = true;
       continue;
     }
-    for (const sel of def.selectionSet.selections) {
-      if (sel.kind !== Kind.FIELD) {
-        // Root fragments / spreads → not a pure introspection op.
-        sawOther = true;
-        continue;
-      }
-      const name = sel.name.value;
-      if (name === '__schema' || name === '__type' || name === '__typename') {
-        sawIntrospection = true;
-      } else {
-        sawOther = true;
-      }
+    const name = sel.name.value;
+    if (name === '__schema' || name === '__type' || name === '__typename') {
+      sawIntrospection = true;
+    } else {
+      sawOther = true;
     }
   }
   return sawIntrospection && !sawOther;
@@ -73,6 +75,46 @@ const OVERRIDE_LABELS_CONTEXT_KEY = Symbol.for('hive.gateway.overrideLabels');
 /** schema → document → Map keyed by `${operationName}::${sortedLabels}`. */
 const plansBySchema = new WeakMap<GraphQLSchema, WeakMap<DocumentNode, Map<string, StitchPlan>>>();
 
+/**
+ * When no gateway `OVERRIDE_LABELS_CONTEXT_KEY` bag is on the request, evaluate
+ * standalone `handleProgressiveOverride` against schema labels before planning.
+ * Sync `true` only; async/throwing handlers are treated as inactive for the key.
+ */
+function resolveStandaloneActiveLabels(
+  schema: GraphQLSchema,
+  context: Record<string, any> | undefined,
+): string[] {
+  const stitchingInfo = schema.extensions?.stitchingInfo as
+    | {
+        overrideLabels?: Iterable<string>;
+        handleProgressiveOverride?: (
+          label: string,
+          context: any,
+          info?: any,
+        ) => boolean | Promise<boolean>;
+      }
+    | undefined;
+  const overrideLabels =
+    stitchingInfo?.overrideLabels ??
+    (schema.extensions?.overrideLabels as Iterable<string> | undefined);
+  const handler = stitchingInfo?.handleProgressiveOverride;
+  if (overrideLabels == null || handler == null) {
+    return [];
+  }
+  const enabled: string[] = [];
+  for (const label of overrideLabels) {
+    try {
+      const on = handler(String(label), context ?? {}, undefined);
+      if (on === true) {
+        enabled.push(String(label));
+      }
+    } catch {
+      // ignore async/throwing handlers for the cache key
+    }
+  }
+  return enabled;
+}
+
 function getCachedPlan(schema: GraphQLSchema, request: ExecutionRequest): StitchPlan {
   const operation = getOperationASTFromRequest(request);
   if (!operation) {
@@ -84,15 +126,19 @@ function getCachedPlan(schema: GraphQLSchema, request: ExecutionRequest): Stitch
       incompleteReasons: ['Missing operation'],
     };
   }
-  // Gateway owns which labels are active (sets OVERRIDE_LABELS_CONTEXT_KEY).
-  // Stitch only reads the bag for plan cache + override field handlers.
+  // Gateway bag (OVERRIDE_LABELS_CONTEXT_KEY) is authoritative when present —
+  // including an empty Set (all labels off). When missing, evaluate standalone
+  // progressive-override handlers before plan-cache lookup so decisions land
+  // in the cache key and buildStitchPlan sees the same active set.
+  // Materialize once so one-shot iterators are not exhausted by the cache key
+  // before buildStitchPlan reads the same labels.
   const activeLabelsRaw = request.context?.[OVERRIDE_LABELS_CONTEXT_KEY];
-  const activeLabels: Iterable<string> =
+  const activeLabels: string[] =
     activeLabelsRaw != null && typeof (activeLabelsRaw as any)[Symbol.iterator] === 'function'
-      ? (activeLabelsRaw as Iterable<string>)
-      : new Set<string>();
+      ? [...(activeLabelsRaw as Iterable<string>)].map(String)
+      : resolveStandaloneActiveLabels(schema, request.context);
   const operationName = request.operationName ?? '';
-  const sortedLabels = [...activeLabels].map(String).sort().join(',');
+  const sortedLabels = [...activeLabels].sort().join(',');
   const key = `${operationName}::${sortedLabels}`;
 
   let byDocument = plansBySchema.get(schema);
@@ -134,15 +180,26 @@ export function executor(
   const operation = getOperationASTFromRequest(request);
 
   if (
-    isSchemaIntrospectionOperation(request) ||
+    isSchemaIntrospectionOperation(operation) ||
     (operation && operation.operation === 'subscription') ||
     documentHasDeferOrStream(request)
   ) {
     return createDefaultExecutor(activeSchema)(request);
   }
 
+  if (operation == null) {
+    return {
+      data: null,
+      errors: [
+        new GraphQLError('Could not determine the GraphQL operation to execute.', {
+          extensions: { code: 'BACKBONE_MISSING_OPERATION' },
+        }),
+      ],
+    };
+  }
+
   const plan = getCachedPlan(activeSchema, request);
-  const op = operation ?? plan.operation;
+  const op = operation;
   const coerced = coerceOperationVariables(op, request.variables ?? {});
   const requestWithCoercedVars: ExecutionRequest = {
     ...request,
@@ -167,15 +224,28 @@ export function executor(
       if (isAsyncIterable(result)) {
         return result;
       }
+      const projectionErrors: GraphQLError[] = [];
+      // Projection reads skip/include / args via getVariableValues — fill
+      // defaults and drop Yoga ghosts on-demand for every declared name.
+      for (const def of op.variableDefinitions ?? []) {
+        ensureVariableValue(coerced, def.variable.name.value, plan.variableDefaults);
+      }
+      const data = projectDataToOperation(
+        activeSchema,
+        op,
+        plan.fragments,
+        coerced,
+        result.data as any,
+        requestWithCoercedVars.context,
+        projectionErrors,
+      ) as any;
+      if (!projectionErrors.length) {
+        return { ...result, data };
+      }
       return {
         ...result,
-        data: projectDataToOperation(
-          activeSchema,
-          op,
-          plan.fragments,
-          coerced,
-          result.data as any,
-        ) as any,
+        data,
+        errors: [...(result.errors ?? []), ...projectionErrors],
       };
     },
   );

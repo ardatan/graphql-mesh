@@ -720,13 +720,21 @@ function lookupOriginalSelectionSet(
   // Filtering may drop an earlier sibling inline fragment, shifting indices
   // (`inline:Product:1` in the original map vs `inline:Product:0` on the
   // rewritten document). Match on type name only so `@provides` still injects.
+  // When several siblings normalize to the same path, refuse the ambiguous
+  // match so we do not inject fields from an excluded fragment.
   const normalized = normalizeProvidesPath(key);
   if (normalized !== key) {
+    let match: SelectionSetNode | undefined;
     for (const [path, ss] of selectionSetsByPath) {
-      if (normalizeProvidesPath(path) === normalized) {
-        return ss;
+      if (normalizeProvidesPath(path) !== normalized) {
+        continue;
       }
+      if (match !== undefined && match !== ss) {
+        return undefined;
+      }
+      match = ss;
     }
+    return match;
   }
   return undefined;
 }

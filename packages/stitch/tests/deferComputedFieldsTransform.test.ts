@@ -209,8 +209,20 @@ describe('deferComputedFieldsTransformer', () => {
     );
     const printed = print(result.document);
     expect(printed).toContain('aliasId');
-    // Literal `id` must still be injected for merge identity.
-    expect(printed).toMatch(/\bid\b/);
+    // Unaliased `id` merge key must still be injected (not only `aliasId: id`).
+    const hasUnaliasedId = (sels: readonly any[]): boolean => {
+      for (const s of sels) {
+        if (s.kind === 'Field' && s.name?.value === 'id' && s.alias == null) {
+          return true;
+        }
+        if (s.selectionSet && hasUnaliasedId(s.selectionSet.selections)) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const op = result.document.definitions.find((d: any) => d.kind === 'OperationDefinition');
+    expect(hasUnaliasedId(op?.selectionSet?.selections ?? [])).toBe(true);
     expect(printed).not.toContain('shippingEstimate');
   });
 });

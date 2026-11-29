@@ -320,14 +320,18 @@ describe('merge schemas through transforms', () => {
       document: subscription,
     })) as AsyncIterableIterator<ExecutionResult>;
 
-    const payload = sub.next();
+    try {
+      const payload = sub.next();
 
-    await subscriptionPubSub.publish(subscriptionPubSubTrigger, originalNotification);
+      await subscriptionPubSub.publish(subscriptionPubSubTrigger, originalNotification);
 
-    expect(await payload).toEqual({
-      done: false,
-      value: { data: transformedNotification },
-    });
+      expect(await payload).toEqual({
+        done: false,
+        value: { data: transformedNotification },
+      });
+    } finally {
+      await sub.return?.();
+    }
   });
 });
 
@@ -1601,7 +1605,9 @@ describe('interface resolver inheritance', () => {
         id: ({ _id }: { _id: number }) => `Node:${_id.toString()}`,
       },
       User: {
-        name: ({ name }: { name: string }) => `User:${name}`,
+        // Idempotent: backbone may resolve the leaf then GraphQL completion
+        // re-enters with the already-rewritten parent.name.
+        name: ({ name }: { name: string }) => (name.startsWith('User:') ? name : `User:${name}`),
       },
       Query: {
         user: () => user,
@@ -1776,9 +1782,9 @@ type Query {
     const query = '{ getTestScalar }';
     const response = await graphql({ schema: stitchedSchema, source: query });
 
-    // Subschema serialize(slice(1)) then gateway override serialize(slice(2))
-    // on the delegated leaf: '_test' → 'test' → 'st'.
-    expect(response.data?.['getTestScalar']).toBe('st');
+    // Subschema serializes '_test' → 'test'; gateway parseValue → '__test',
+    // then serialize(slice(2)) → 'test' (classic leaf parity).
+    expect(response.data?.['getTestScalar']).toBe('test');
   });
 
   test('can override scalars with new internal values when using default input types', async () => {
@@ -1798,7 +1804,8 @@ type Query {
           parseLiteral: (ast: any) => `_${ast.value as string}`,
         }),
         Query: {
-          getTestScalar: () => '_test',
+          // Echo the coerced input so the field default is observable.
+          getTestScalar: (_root, args) => args.input ?? '_test',
         },
       },
     });
@@ -1815,11 +1822,19 @@ type Query {
       },
     });
 
-    const query = '{ getTestScalar }';
-    const response = await graphql({ schema: stitchedSchema, source: query });
+    const defaultResponse = await graphql({
+      schema: stitchedSchema,
+      source: '{ getTestScalar }',
+    });
+    // Default input "test" → parseValue → "__test" → serialize(slice(2)) → "test"
+    expect(defaultResponse.data?.['getTestScalar']).toBe('test');
 
-    // Same sub→gateway leaf serialize chain as the previous override test.
-    expect(response.data?.['getTestScalar']).toBe('st');
+    const overrideResponse = await graphql({
+      schema: stitchedSchema,
+      source: '{ getTestScalar(input: "xyz") }',
+    });
+    // Explicit "xyz" → parseValue → "__xyz" → serialize(slice(2)) → "xyz"
+    expect(overrideResponse.data?.['getTestScalar']).toBe('xyz');
   });
 
   test('can use @include directives', async () => {

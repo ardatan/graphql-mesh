@@ -101,15 +101,32 @@ function readParentField(
   if (!unpathed?.length) {
     return undefined;
   }
-  const mergeFailure = unpathed.find(
-    e => !String(e?.message ?? '').includes('Cannot return null for non-nullable field'),
-  );
+  const fieldPath = flattenResponsePath(info.path);
+  const mergeFailure = unpathed.find(e => {
+    if (String(e?.message ?? '').includes('Cannot return null for non-nullable field')) {
+      return false;
+    }
+    // Located errors must match this field; unpathed (no path) may apply.
+    const ep = e?.path;
+    if (ep == null || ep.length === 0) {
+      return true;
+    }
+    if (ep.length !== fieldPath.length) {
+      return false;
+    }
+    for (let i = 0; i < ep.length; i++) {
+      if (ep[i] !== fieldPath[i]) {
+        return false;
+      }
+    }
+    return true;
+  });
   if (!mergeFailure) {
     return undefined;
   }
   throw new GraphQLError(mergeFailure.message, {
     nodes: info.fieldNodes,
-    path: flattenResponsePath(info.path),
+    path: fieldPath,
     originalError: mergeFailure instanceof Error ? mergeFailure : undefined,
     extensions: mergeFailure.extensions,
   });
@@ -122,11 +139,26 @@ function hydrateIfMerged(value: any, context: Record<string, any>, info: GraphQL
   // still need hydration when the plan could not emit a merge continue (single
   // owning subschema → empty targetSubschemas for that source).
   if (context != null && typeof context === 'object') {
-    if ((context as any)[BACKBONE_HYDRATED]) {
-      return value;
-    }
-    if ((context as any)[BACKBONE_EXECUTING] && isExternalObject(value)) {
-      return value;
+    // Prefer the in-flight execution marker so a leftover HYDRATED flag from a
+    // prior request on a reused context cannot skip stub hydration mid-plan.
+    if ((context as any)[BACKBONE_EXECUTING]) {
+      if (value == null) {
+        return value;
+      }
+      if (isExternalObject(value)) {
+        return value;
+      }
+      // Plain stubs still fall through to resolveLocalFieldResult below.
+    } else if ((context as any)[BACKBONE_HYDRATED]) {
+      // After the plan: skip re-hydration only for values the plan already
+      // completed (ExternalObjects). Plain stubs from property-only locals
+      // still need resolveLocalFieldResult.
+      if (value == null) {
+        return value;
+      }
+      if (isExternalObject(value)) {
+        return value;
+      }
     }
   }
   const stitchingInfo = info.schema.extensions?.stitchingInfo as StitchingInfo | undefined;

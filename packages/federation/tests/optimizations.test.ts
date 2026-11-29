@@ -53,9 +53,26 @@ describe('Optimizations', () => {
         }
       }
     `;
-    await normalizedExecutor({
+    const providesResult = await normalizedExecutor({
       schema,
       document: parse(query),
+    });
+    expect(providesResult).toMatchObject({
+      data: {
+        topProducts: expect.arrayContaining([
+          expect.objectContaining({
+            name: expect.any(String),
+            reviews: expect.arrayContaining([
+              expect.objectContaining({
+                body: expect.any(String),
+                author: expect.objectContaining({
+                  username: expect.any(String),
+                }),
+              }),
+            ]),
+          }),
+        ]),
+      },
     });
     expect(serviceCallCnt['accounts']).toBe(0);
   });
@@ -120,10 +137,17 @@ describe('Optimizations', () => {
         }
       }
     `;
-    await normalizedExecutor({
+    const dedupeResult = await normalizedExecutor({
       schema,
       document: parse(query),
     });
+    expect(dedupeResult).toMatchObject({
+      data: {
+        users: expect.any(Array),
+        topProducts: expect.any(Array),
+      },
+    });
+    expect((dedupeResult as { errors?: unknown }).errors).toBeUndefined();
     expect(serviceCallCnt).toMatchObject({
       accounts: 2,
       // Computed fields coalesce inventory @requires into one hop.
@@ -452,7 +476,7 @@ it('prevents recursively depending fields in case of multiple keys', async () =>
     document: parse(/* GraphQL */ `
       query {
         viewer {
-          booksContainer(input: $input) {
+          booksContainer {
             edges {
               cursor
               node {
@@ -492,7 +516,7 @@ it('prevents recursively depending fields in case of multiple keys', async () =>
     document: parse(/* GraphQL */ `
       query {
         viewer {
-          booksContainer(input: $input) {
+          booksContainer {
             edges {
               cursor
               node {

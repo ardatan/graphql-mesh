@@ -172,18 +172,21 @@ describe('Shared Root Fields', () => {
       schema: gatewaySchema,
       document: parse(/* GraphQL */ `
         mutation {
-          testMutation
+          a: testMutation
+          b: testMutation
         }
       `),
     });
 
     expect(result).toEqual({
       data: {
-        testMutation: 'testMutation',
+        a: 'testMutation',
+        b: 'testMutation',
       },
     });
 
-    expect(onSubgraphExecuteFn).toHaveBeenCalledTimes(1);
+    // Mutations are not batched: each alias is a separate subgraph request.
+    expect(onSubgraphExecuteFn).toHaveBeenCalledTimes(2);
   });
   it('should choose the best mutation root field', async () => {
     const SUBGRAPHA = buildSubgraphSchema([

@@ -10,7 +10,9 @@ import type {
   SelectionSetNode,
 } from 'graphql';
 import {
+  getArgumentValues,
   getNamedType,
+  GraphQLError,
   isAbstractType,
   isEnumType,
   isLeafType,
@@ -30,6 +32,8 @@ import {
   isDangerousObjectKey,
   shouldIncludeNode,
 } from '@graphql-tools/utils';
+import { asGetArgumentValuesVariables } from '../variableValues.js';
+import { createCompactResultMap } from './compactResultMap.js';
 
 function isPlainObject(value: object): boolean {
   const proto = Object.getPrototypeOf(value);
@@ -84,7 +88,7 @@ function stripExternalAnnotationsForClient(value: any): any {
   if (!isPlainObject(value)) {
     return value;
   }
-  const out: Record<string, any> = Object.create(null);
+  const out = createCompactResultMap();
   for (const key of Object.keys(value as object)) {
     out[key] = stripExternalAnnotationsForClient((value as Record<string, any>)[key]);
   }
@@ -101,6 +105,10 @@ export function projectDataToOperation(
   fragments: Record<string, FragmentDefinitionNode>,
   variableValues: Record<string, any>,
   data: Record<string, any> | null | undefined,
+  /** Optional gateway context for function-valued field resolution. */
+  contextValue?: any,
+  /** Collect projection-time field errors (function throws) when provided. */
+  errors?: GraphQLError[],
 ): Record<string, any> | null | undefined {
   if (data == null) {
     return data;
@@ -113,26 +121,65 @@ export function projectDataToOperation(
     rootType,
     operation.selectionSet,
   );
-  const projected: Record<string, any> = {};
+  // Prototype-safe record so absent keys cannot resolve through inheritance,
+  // and valid aliases such as `constructor: name` keep their projected values.
+  const projected = createCompactResultMap();
   for (const [responseKey, fieldNodes] of fields) {
-    if (!(responseKey in data)) {
-      continue;
-    }
-    // Drop prototype-polluting aliases (`constructor` / `__proto__` / …).
-    if (isDangerousObjectKey(responseKey)) {
-      projected[responseKey] = null;
+    if (!Object.prototype.hasOwnProperty.call(data, responseKey)) {
       continue;
     }
     const fieldNode = fieldNodes[0]!;
     const field = rootType.getFields()[fieldNode.name.value];
-    projected[responseKey] = projectValue(
-      schema,
-      fragments,
-      variableValues,
-      field ? getNamedType(field.type) : undefined,
-      fieldNodes,
-      data[responseKey],
-    );
+    const raw = data[responseKey];
+    const fromSubgraph =
+      data != null && typeof data === 'object' && OBJECT_SUBSCHEMA_SYMBOL in data;
+    try {
+      projected[responseKey] = projectValue(
+        schema,
+        fragments,
+        variableValues,
+        field ? getNamedType(field.type) : undefined,
+        fieldNodes,
+        raw,
+        fromSubgraph,
+        data,
+        field ?? null,
+        contextValue,
+        [responseKey],
+      );
+    } catch (err) {
+      projected[responseKey] = null;
+      if (errors) {
+        if (err instanceof GraphQLError) {
+          errors.push(
+            err.path?.length
+              ? err
+              : new GraphQLError(err.message, {
+                  nodes: err.nodes,
+                  path: [responseKey],
+                  originalError: err.originalError ?? err,
+                  extensions: err.extensions,
+                }),
+          );
+        } else {
+          errors.push(
+            new GraphQLError(err instanceof Error ? err.message : String(err), {
+              nodes: fieldNodes,
+              path: [responseKey],
+              originalError: err instanceof Error ? err : undefined,
+            }),
+          );
+        }
+      } else if (err instanceof GraphQLError) {
+        throw err;
+      } else {
+        throw new GraphQLError(err instanceof Error ? err.message : String(err), {
+          nodes: fieldNodes,
+          path: [responseKey],
+          originalError: err instanceof Error ? err : undefined,
+        });
+      }
+    }
   }
   return projected;
 }
@@ -144,37 +191,93 @@ function projectValue(
   runtimeType: GraphQLNamedType | undefined,
   fieldNodes: FieldNode[],
   value: any,
+  /**
+   * True when `value` came from a subgraph/ExternalObject payload (already wire
+   * JSON). False/undefined for local resolver results that still need serialize.
+   */
+  fromSubgraph?: boolean,
+  /** Parent object when resolving function-valued fields (defaultFieldResolver). */
+  parent?: Record<string, any>,
+  /** Field config for argument coercion when invoking function-valued fields. */
+  fieldConfig?: { args?: readonly any[]; type: GraphQLOutputType } | null,
+  /** Gateway context for function-valued field resolution. */
+  contextValue?: any,
+  /** Response path for function-throw errors. */
+  responsePath: ReadonlyArray<string | number> = [],
 ): any {
   if (value == null) {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map(item =>
-      projectValue(schema, fragments, variableValues, runtimeType, fieldNodes, item),
+    return value.map((item, index) =>
+      projectValue(
+        schema,
+        fragments,
+        variableValues,
+        runtimeType,
+        fieldNodes,
+        item,
+        fromSubgraph,
+        parent,
+        fieldConfig,
+        contextValue,
+        [...responsePath, index],
+      ),
     );
   }
-  // Function-valued fields (scalar override / subfield functions): invoke like
-  // defaultFieldResolver so projection does not drop them as non-plain objects.
+  // Function-valued fields: resolve like defaultFieldResolver with
+  // parent/args/context/info rather than invoking with no context.
   if (typeof value === 'function') {
+    const fieldNode = fieldNodes[0];
+    let args: Record<string, any> = {};
+    if (fieldConfig && fieldNode) {
+      try {
+        args = getArgumentValues(
+          fieldConfig as any,
+          fieldNode,
+          asGetArgumentValuesVariables(variableValues),
+        );
+      } catch {
+        args = {};
+      }
+    }
+    const info = {
+      fieldName: fieldNode?.name.value ?? responsePath.at(-1),
+      fieldNodes,
+      returnType: fieldConfig?.type,
+      schema,
+      variableValues,
+      path: undefined,
+    };
     try {
-      value = value();
-    } catch {
-      return null;
+      value =
+        parent != null
+          ? value.call(parent, args, contextValue, info)
+          : value(args, contextValue, info);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new GraphQLError(message, {
+        nodes: fieldNodes,
+        path: responsePath.length ? responsePath : undefined,
+        originalError: err instanceof Error ? err : undefined,
+      });
     }
     if (value == null) {
       return value;
     }
+    // Local function results are not subgraph wire values.
+    fromSubgraph = false;
   }
   // Leaf scalars first — Date/Buffer/etc. are typeof 'object' but must serialize
   // (otherwise `{...date}` becomes `{}` and odata DateTime fields go empty).
   // Enums: @inaccessible values stripped from the API schema (ANONYMOUS) must
   // null out. Subgraph JSON usually already sends the enum *name* string — keep
   // it when present on the schema; do not re-serialize names through
-  // `serialize` (object-valued enums throw → null). Internal object values still
-  // go through serialize → name. Other leaf primitives skip serialize.
+  // `serialize` (object-valued enums throw → null). Local resolver / internal
+  // object values still go through serialize → name.
   if (runtimeType && isLeafType(runtimeType)) {
     if (isEnumType(runtimeType)) {
-      if (typeof value === 'string') {
+      if (fromSubgraph && typeof value === 'string') {
         return runtimeType.getValue(value) ? value : null;
       }
       try {
@@ -183,12 +286,21 @@ function projectValue(
         return null;
       }
     }
-    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    // Scalars: string/boolean are already wire-format (subgraph JSON or
+    // pre-serialized locals). Numeric ID locals still serialize to string;
+    // other numeric scalars pass through. Non-primitives (Date, Buffer) serialize.
+    if (typeof value === 'string' || typeof value === 'boolean') {
+      return value;
+    }
+    if (typeof value === 'number' && runtimeType.name !== 'ID') {
       return value;
     }
     try {
       return stripExternalAnnotationsForClient(runtimeType.serialize(value));
     } catch {
+      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        return value;
+      }
       return null;
     }
   }
@@ -257,6 +369,8 @@ function projectValue(
       runtimeType,
       selectionSet,
       value,
+      contextValue,
+      responsePath,
     );
   }
   if (!objectType) {
@@ -272,19 +386,18 @@ function projectValue(
     objectType,
     selectionSet,
   );
-  const projected: Record<string, any> = {};
+  const projected = createCompactResultMap();
   for (const [responseKey, nestedFieldNodes] of fields) {
-    if (isDangerousObjectKey(responseKey)) {
-      projected[responseKey] = null;
-      continue;
-    }
     const nestedFieldNode = nestedFieldNodes[0]!;
     if (nestedFieldNode.name.value === '__typename') {
       projected[responseKey] = value[responseKey] ?? value.__typename ?? objectType.name;
       continue;
     }
     const field = objectType.getFields()[nestedFieldNode.name.value];
-    if (!(responseKey in value) && !(nestedFieldNode.name.value in value)) {
+    if (
+      !Object.prototype.hasOwnProperty.call(value, responseKey) &&
+      !Object.prototype.hasOwnProperty.call(value, nestedFieldNode.name.value)
+    ) {
       // GraphQL completion: unresolved nullable fields become null (e.g.
       // Book.author when the id-key hop returned null for that entity).
       if (field && !isNonNullType(field.type)) {
@@ -292,7 +405,10 @@ function projectValue(
       }
       continue;
     }
-    const raw = responseKey in value ? value[responseKey] : value[nestedFieldNode.name.value];
+    const raw = Object.prototype.hasOwnProperty.call(value, responseKey)
+      ? value[responseKey]
+      : value[nestedFieldNode.name.value];
+    const fromSubgraph = OBJECT_SUBSCHEMA_SYMBOL in value;
     projected[responseKey] = projectValue(
       schema,
       fragments,
@@ -300,6 +416,11 @@ function projectValue(
       field ? getNamedType(field.type) : undefined,
       nestedFieldNodes,
       raw,
+      fromSubgraph,
+      value,
+      field ?? null,
+      contextValue,
+      [...responsePath, responseKey],
     );
   }
   // Abstract parent fields need __typename for graphql-js resolveType even when
@@ -318,6 +439,21 @@ function projectValue(
       writable: true,
     });
   }
+  // Local (non-ExternalObject) parents still need unselected own props for
+  // downstream resolvers (e.g. `_id` for inherited Node.id). Do not copy keys
+  // that are schema fields — those must run their resolvers (avoid double
+  // `User:${name}` application when `name` was already a raw parent prop).
+  if (!(OBJECT_SUBSCHEMA_SYMBOL in value)) {
+    const fieldMap = objectType.getFields();
+    for (const key of Object.keys(value as object)) {
+      if (fieldMap[key] != null) {
+        continue;
+      }
+      if (!Object.prototype.hasOwnProperty.call(projected, key) && !isDangerousObjectKey(key)) {
+        projected[key] = (value as Record<string, any>)[key];
+      }
+    }
+  }
   copyExternalObjectAnnotations(value, projected);
   return projected;
 }
@@ -334,8 +470,10 @@ function projectInterfaceObjectValue(
   abstractType: NonNullable<ReturnType<typeof getNamedType>>,
   selectionSet: SelectionSetNode,
   value: Record<string, any>,
+  contextValue?: any,
+  responsePath: ReadonlyArray<string | number> = [],
 ): Record<string, any> {
-  const projected: Record<string, any> = {};
+  const projected = createCompactResultMap();
   const abstractFields =
     isAbstractType(abstractType) && 'getFields' in abstractType
       ? (abstractType as any).getFields()
@@ -343,19 +481,18 @@ function projectInterfaceObjectValue(
 
   const applyField = (fieldNode: FieldNode) => {
     const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
-    if (isDangerousObjectKey(responseKey)) {
-      projected[responseKey] = null;
-      return;
-    }
+    const hasResponseKey = Object.prototype.hasOwnProperty.call(value, responseKey);
+    const hasFieldName = Object.prototype.hasOwnProperty.call(value, fieldNode.name.value);
     if (fieldNode.name.value === '__typename') {
       projected[responseKey] = value.__typename ?? abstractType.name;
       return;
     }
-    if (!(responseKey in value) && !(fieldNode.name.value in value)) {
+    if (!hasResponseKey && !hasFieldName) {
       return;
     }
     const field = abstractFields[fieldNode.name.value];
-    const raw = responseKey in value ? value[responseKey] : value[fieldNode.name.value];
+    const raw = hasResponseKey ? value[responseKey] : value[fieldNode.name.value];
+    const fromSubgraph = OBJECT_SUBSCHEMA_SYMBOL in value;
     projected[responseKey] = projectValue(
       schema,
       fragments,
@@ -363,6 +500,11 @@ function projectInterfaceObjectValue(
       field?.type != null ? getNamedType(field.type as GraphQLOutputType) : undefined,
       [fieldNode],
       raw,
+      fromSubgraph,
+      value,
+      field ?? null,
+      contextValue,
+      [...responsePath, responseKey],
     );
   };
 

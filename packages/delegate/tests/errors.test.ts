@@ -100,7 +100,7 @@ describe('Errors', () => {
       `);
     });
 
-    test('should return multiple errors in ExecutionResult format', () => {
+    test('should return multiple errors as AggregateError', () => {
       const result = checkResultAndHandleErrors(
         {
           errors: [new GraphQLError('Test error'), new GraphQLError('Test error 2')],
@@ -110,7 +110,7 @@ describe('Errors', () => {
           info: fakeInfo,
         } as DelegationContext,
       );
-      expect(result.data).toBeUndefined();
+      expect(result).toBeInstanceOf(AggregateError);
       result.errors.forEach((error: any) => {
         expect(error).toBeInstanceOf(GraphQLError);
       });
@@ -132,7 +132,7 @@ describe('Errors', () => {
       `);
     });
 
-    test('should return multiple errors with extensions in ExecutionResult format', () => {
+    test('should return multiple errors with extensions as AggregateError', () => {
       const result = checkResultAndHandleErrors(
         {
           errors: [
@@ -153,7 +153,7 @@ describe('Errors', () => {
           info: fakeInfo,
         } as DelegationContext,
       );
-      expect(result.data).toBeUndefined();
+      expect(result).toBeInstanceOf(AggregateError);
       result.errors.forEach((error: any) => {
         expect(error).toBeInstanceOf(GraphQLError);
       });
@@ -181,7 +181,7 @@ describe('Errors', () => {
         `);
     });
 
-    test('should return multiple errors with original errors in ExecutionResult format', () => {
+    test('should return multiple errors with original errors as AggregateError', () => {
       const errors = [new GraphQLError('Error1'), new GraphQLError('Error2')];
       const result = checkResultAndHandleErrors(
         {
@@ -192,7 +192,7 @@ describe('Errors', () => {
           info: fakeInfo,
         } as DelegationContext,
       );
-      expect(result.data).toBeUndefined();
+      expect(result).toBeInstanceOf(AggregateError);
       result.errors.forEach((error: any) => {
         expect(error).toBeInstanceOf(GraphQLError);
       });
@@ -269,7 +269,7 @@ describe('Errors', () => {
           info: fakeInfo,
         } as DelegationContext,
       );
-      expect(result.data).toBeUndefined();
+      expect(result).toBeInstanceOf(AggregateError);
       result.errors.forEach((error: any) => {
         expect(error).toBeInstanceOf(GraphQLError);
       });

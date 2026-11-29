@@ -57,7 +57,7 @@ describe('merging using type merging', () => {
       _users: {
         type: new GraphQLList(accountsSchemaTypes.User),
         args: {
-          _keys: {
+          keys: {
             type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(accountsSchemaTypes._Key))),
           },
         },
@@ -407,7 +407,7 @@ describe('merging using type merging', () => {
       _products: {
         type: new GraphQLList(reviewsSchemaTypes.Product),
         args: {
-          productInput: { type: reviewsSchemaTypes.ProductInput },
+          input: { type: reviewsSchemaTypes.ProductInput },
         },
         resolve: (_root, { input }) => input.keys,
         extensions: {

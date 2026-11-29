@@ -20,7 +20,10 @@ describe('Variable Delegation', () => {
       resolvers: {
         Query: {
           test: (_, args) => {
-            // Returns the incoming variable value
+            // Distinguish omitted nested value from explicitly forwarded null.
+            if (!Object.prototype.hasOwnProperty.call(args.input, 'value')) {
+              return ['omitted'];
+            }
             return args.input.value;
           },
         },
@@ -117,9 +120,11 @@ describe('Variable Delegation', () => {
       },
     });
 
+    // Same operation shape as the explicit-null case, but omit `$value` so the
+    // input field default is delegated through the variable path.
     const document = parse(/* GraphQL */ `
-      query Test {
-        test(input: {})
+      query Test($value: [String!]) {
+        test(input: { value: $value })
       }
     `);
 
@@ -130,6 +135,7 @@ describe('Variable Delegation', () => {
     const stitchedResult = await normalizedExecutor({
       schema: stitchedSchema,
       document,
+      variableValues: {},
     });
 
     expect(stitchedResult).toEqual({

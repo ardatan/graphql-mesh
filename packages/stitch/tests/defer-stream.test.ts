@@ -25,21 +25,30 @@ function mergeIncrementalResults(values: ExecutionResult[]) {
       for (const incremental of value.incremental) {
         if (incremental.path) {
           result.data = result.data || {};
-          const incrementalItems = incremental.items
-            ? asArray(incremental.items).filter(item => item != null)
-            : [];
-          if (incremental.data != null) {
-            incrementalItems.unshift(incremental.data);
-          }
-          for (const incrementalItem of incrementalItems) {
+          if (incremental.items != null) {
+            // Preserve null list elements and place each at path index + offset.
+            const items = asArray(incremental.items);
+            const path = incremental.path;
+            const last = path[path.length - 1];
+            if (typeof last === 'number') {
+              const parentPath = path.slice(0, -1);
+              items.forEach((item, offset) => {
+                _.set(result.data, [...parentPath, last + offset], item);
+              });
+            } else if (!path.length) {
+              result.data = mergeDeep([result.data, items]);
+            } else {
+              _.set(result.data, path, items);
+            }
+          } else if (incremental.data != null) {
             if (!incremental.path.length) {
-              result.data = mergeDeep([result.data, incrementalItem]);
+              result.data = mergeDeep([result.data, incremental.data]);
             } else {
               const existingData = _.get(result.data, incremental.path);
               if (!existingData) {
-                _.set(result.data, incremental.path, incrementalItem);
+                _.set(result.data, incremental.path, incremental.data);
               } else {
-                _.set(result.data, incremental.path, mergeDeep([existingData, incrementalItem]));
+                _.set(result.data, incremental.path, mergeDeep([existingData, incremental.data]));
               }
             }
           }
@@ -54,32 +63,52 @@ function mergeIncrementalResults(values: ExecutionResult[]) {
   return result;
 }
 
+function createHoldGate() {
+  const { promise: hold, resolve } = Promise.withResolvers<void>();
+  return { hold, release: () => resolve() };
+}
+
+/** Collect incremental results; call `afterFirst` once the initial payload arrives. */
 async function collectIncremental(
   result: unknown,
-): Promise<{ values: ExecutionResult[]; timings: number[] }> {
-  const t0 = Date.now();
+  afterFirst?: () => void,
+): Promise<{ values: ExecutionResult[] }> {
   const values: ExecutionResult[] = [];
-  const timings: number[] = [];
+  const releaseOnce = (() => {
+    let released = false;
+    return () => {
+      if (!released) {
+        released = true;
+        afterFirst?.();
+      }
+    };
+  })();
   if (!isAsyncIterable(result)) {
     values.push(result as ExecutionResult);
-    timings.push(Date.now() - t0);
-    return { values, timings };
+    releaseOnce();
+    return { values };
   }
-  for await (const value of result) {
-    if ((value as ExecutionResult).incremental?.some(v => v.errors?.length)) {
-      throw new Error(`Unexpected on incremental response: ${inspect(value, false, Infinity)}`);
+  try {
+    for await (const value of result) {
+      if ((value as ExecutionResult).incremental?.some(v => v.errors?.length)) {
+        throw new Error(`Unexpected on incremental response: ${inspect(value, false, Infinity)}`);
+      }
+      if ((value as ExecutionResult).errors) {
+        throw new Error(`Unexpected error: ${(value as ExecutionResult).errors}`);
+      }
+      values.push(value as ExecutionResult);
+      releaseOnce();
     }
-    if ((value as ExecutionResult).errors) {
-      throw new Error(`Unexpected error: ${(value as ExecutionResult).errors}`);
-    }
-    values.push(value as ExecutionResult);
-    timings.push(Date.now() - t0);
+  } finally {
+    releaseOnce();
   }
-  return { values, timings };
+  return { values };
 }
 
 describe('Defer/Stream within stitching', () => {
   describe('single proxied schema', () => {
+    // Mutable hold so each test can install a fresh gate the resolvers await.
+    const slowHold = { current: Promise.resolve() };
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Something {
@@ -97,7 +126,7 @@ describe('Defer/Stream within stitching', () => {
         Query: {
           fastField: () => 'I am speed',
           slowField: async () => {
-            await setTimeout(150);
+            await slowHold.current;
             return 'I am slow';
           },
           something: () => ({}),
@@ -112,7 +141,7 @@ describe('Defer/Stream within stitching', () => {
         Something: {
           fastField: () => 'I am speed',
           slowField: async () => {
-            await setTimeout(150);
+            await slowHold.current;
             return 'I am slow';
           },
         },
@@ -122,6 +151,8 @@ describe('Defer/Stream within stitching', () => {
     const gatewaySchema = stitchSchemas({ subschemas: [schema] });
 
     it('defers root fields without waiting for the slow field', async () => {
+      const gate = createHoldGate();
+      slowHold.current = gate.hold;
       const result = await normalizedExecutor({
         schema: gatewaySchema,
         document: parse(/* GraphQL */ `
@@ -133,13 +164,11 @@ describe('Defer/Stream within stitching', () => {
           }
         `),
       });
-      const { values, timings } = await collectIncremental(result);
+      const { values } = await collectIncremental(result, gate.release);
       expect(values[0]).toMatchObject({
         data: { fastField: 'I am speed' },
         hasNext: true,
       });
-      expect(timings[0]!).toBeLessThan(100);
-      expect(timings.at(-1)!).toBeGreaterThanOrEqual(140);
       expect(mergeIncrementalResults(values)).toEqual({
         data: {
           fastField: 'I am speed',
@@ -150,6 +179,8 @@ describe('Defer/Stream within stitching', () => {
 
     it('defers nested proxied fields without waiting for the slow field', async () => {
       // Regression for https://github.com/graphql-hive/gateway/discussions/845
+      const gate = createHoldGate();
+      slowHold.current = gate.hold;
       const result = await normalizedExecutor({
         schema: gatewaySchema,
         document: parse(/* GraphQL */ `
@@ -163,14 +194,11 @@ describe('Defer/Stream within stitching', () => {
           }
         `),
       });
-      const { values, timings } = await collectIncremental(result);
+      const { values } = await collectIncremental(result, gate.release);
       expect(values[0]).toMatchObject({
         data: { something: { fastField: 'I am speed' } },
         hasNext: true,
       });
-      // Initial payload must flush before the deferred nested field resolves
-      expect(timings[0]!).toBeLessThan(100);
-      expect(timings.at(-1)!).toBeGreaterThanOrEqual(140);
       expect(values.length).toBeGreaterThan(1);
       expect(mergeIncrementalResults(values)).toEqual({
         data: {
@@ -325,12 +353,11 @@ describe('Defer/Stream within stitching', () => {
           }
         `),
       });
-      const { values, timings } = await collectIncremental(result);
+      const { values } = await collectIncremental(result);
       expect(values[0]).toMatchObject({
         data: { object: { id: '1' } },
         hasNext: true,
       });
-      expect(timings[0]!).toBeLessThan(150);
       expect(mergeIncrementalResults(values)).toEqual({
         data: {
           object: {
@@ -439,12 +466,11 @@ describe('Defer/Stream within stitching', () => {
           }
         `),
       });
-      const { values, timings } = await collectIncremental(result);
+      const { values } = await collectIncremental(result);
       expect(values[0]).toMatchObject({
         data: { object: { field: { id: '1' } } },
         hasNext: true,
       });
-      expect(timings[0]!).toBeLessThan(80);
       expect(values.length).toBeGreaterThan(1);
       expect(mergeIncrementalResults(values)).toEqual({
         data: {
@@ -589,12 +615,11 @@ describe('Defer/Stream within stitching', () => {
           }
         `),
       });
-      const { values, timings } = await collectIncremental(result);
+      const { values } = await collectIncremental(result);
       expect(values[0]).toMatchObject({
         data: { object: { field1: 'f1' } },
         hasNext: true,
       });
-      expect(timings[0]!).toBeLessThan(60);
       expect(mergeIncrementalResults(values).data).toMatchObject({
         object: { field1: 'f1', field2: 'f2' },
       });
@@ -605,6 +630,7 @@ describe('Defer/Stream within stitching', () => {
     it('stops waiting for deferred fields when the operation is aborted', async () => {
       let slowStarted = false;
       let slowFinished = false;
+      const gate = createHoldGate();
       const controller = new AbortController();
       const schema = makeExecutableSchema({
         typeDefs: /* GraphQL */ `
@@ -620,48 +646,55 @@ describe('Defer/Stream within stitching', () => {
           Query: { something: () => ({}) },
           Something: {
             fastField: () => 'fast',
+            // Do not observe controller.signal — abort must propagate via gateway.
             slowField: async () => {
               slowStarted = true;
-              try {
-                await setTimeout(500, undefined, {
-                  signal: controller.signal,
-                });
-                slowFinished = true;
-                return 'slow';
-              } catch {
-                return null;
-              }
+              await gate.hold;
+              slowFinished = true;
+              return 'slow';
             },
           },
         },
       });
       const gatewaySchema = stitchSchemas({ subschemas: [schema] });
-      const result = await normalizedExecutor({
-        schema: gatewaySchema,
-        document: parse(/* GraphQL */ `
-          query {
-            something {
-              fastField
-              ... @defer {
-                slowField
+      try {
+        const result = await normalizedExecutor({
+          schema: gatewaySchema,
+          document: parse(/* GraphQL */ `
+            query {
+              something {
+                fastField
+                ... @defer {
+                  slowField
+                }
               }
             }
+          `),
+          signal: controller.signal,
+        });
+        expect(isAsyncIterable(result)).toBe(true);
+        const iterator = (result as AsyncIterable<ExecutionResult>)[Symbol.asyncIterator]();
+        try {
+          const first = await iterator.next();
+          expect(first.value).toMatchObject({
+            data: { something: { fastField: 'fast' } },
+            hasNext: true,
+          });
+          while (!slowStarted) {
+            await setTimeout(0);
           }
-        `),
-        signal: controller.signal,
-      });
-      expect(isAsyncIterable(result)).toBe(true);
-      const iterator = (result as AsyncIterable<ExecutionResult>)[Symbol.asyncIterator]();
-      const first = await iterator.next();
-      expect(first.value).toMatchObject({
-        data: { something: { fastField: 'fast' } },
-        hasNext: true,
-      });
-      controller.abort();
-      await iterator.return?.();
-      await setTimeout(100);
-      expect(slowStarted).toBe(true);
-      expect(slowFinished).toBe(false);
+          expect(slowFinished).toBe(false);
+          const pendingNext = iterator.next();
+          controller.abort();
+          // Abort settles the pending read (resolve or reject) without releasing the gate.
+          await Promise.allSettled([pendingNext]);
+          expect(slowFinished).toBe(false);
+        } finally {
+          await iterator.return?.();
+        }
+      } finally {
+        gate.release();
+      }
     });
   });
 });

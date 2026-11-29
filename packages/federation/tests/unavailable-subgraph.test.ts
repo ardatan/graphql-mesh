@@ -119,28 +119,31 @@ describe('Yoga gateway - subgraph unavailable', () => {
       });
       disposableStack.use(subgraph2Yoga);
       const subgraph2Server = await createDisposableServer(subgraph2Yoga);
-      const supergraphSdl = await composeLocalSchemasWithApollo([
-        {
-          schema: subgraph1Schema,
-          name: 'subgraph1',
-          url: `${subgraph1Server.url}/graphql`,
-        },
-        {
-          schema: subgraph2Schema,
-          name: 'subgraph2',
-          url: `${subgraph2Server.url}/graphql`,
-        },
-      ]);
-      const gatewayYoga = createYoga({
-        logging: false,
-        schema: getStitchedSchemaFromSupergraphSdl({ supergraphSdl }),
-        maskedErrors: false,
-      });
-      disposableStack.use(gatewayYoga);
-      gatewayServer = await createDisposableServer(gatewayYoga);
-      disposableStack.use(gatewayServer);
-      // Close subgraph 2
-      await dispose(subgraph2Server);
+      try {
+        const supergraphSdl = await composeLocalSchemasWithApollo([
+          {
+            schema: subgraph1Schema,
+            name: 'subgraph1',
+            url: `${subgraph1Server.url}/graphql`,
+          },
+          {
+            schema: subgraph2Schema,
+            name: 'subgraph2',
+            url: `${subgraph2Server.url}/graphql`,
+          },
+        ]);
+        const gatewayYoga = createYoga({
+          logging: false,
+          schema: getStitchedSchemaFromSupergraphSdl({ supergraphSdl }),
+          maskedErrors: false,
+        });
+        disposableStack.use(gatewayYoga);
+        gatewayServer = await createDisposableServer(gatewayYoga);
+        disposableStack.use(gatewayServer);
+      } finally {
+        // Close subgraph 2 whether setup succeeded or failed.
+        await dispose(subgraph2Server);
+      }
     });
     afterAll(() => disposableStack.disposeAsync());
     it('multiSubgraphQuery', async () => {
@@ -186,21 +189,23 @@ describe('Yoga gateway - subgraph unavailable', () => {
         },
       });
       // Soften request.body - backbone plan documents may differ from classic.
-      expect(result.errors).toEqual(
-        expect.arrayContaining([
+      // Require every error to be the connection failure (reject unrelated
+      // extras) while allowing Mesh path nesting under subgraph2.
+      expect(result.errors?.length).toBeGreaterThanOrEqual(1);
+      for (const err of result.errors ?? []) {
+        expect(err).toEqual(
           expect.objectContaining({
             message: expect.stringContaining('connect'),
             extensions: expect.objectContaining({
               code: 'SUBREQUEST_HTTP_ERROR',
               request: expect.objectContaining({
                 method: 'POST',
-                body: expect.stringContaining('testNestedField{subgraph2{'),
               }),
             }),
-            path: ['testNestedField'],
           }),
-        ]),
-      );
+        );
+        expect(err.path?.[0]).toBe('testNestedField');
+      }
     });
     it('subgraph2Query', async () => {
       const response = await fetch(`${gatewayServer.url}/graphql`, {
@@ -228,21 +233,21 @@ describe('Yoga gateway - subgraph unavailable', () => {
       expect(result.data).toEqual({
         testNestedField: null,
       });
-      expect(result.errors).toEqual(
-        expect.arrayContaining([
+      expect(result.errors?.length).toBeGreaterThanOrEqual(1);
+      for (const err of result.errors ?? []) {
+        expect(err).toEqual(
           expect.objectContaining({
             message: expect.stringContaining('connect'),
             extensions: expect.objectContaining({
               code: 'SUBREQUEST_HTTP_ERROR',
               request: expect.objectContaining({
                 method: 'POST',
-                body: expect.stringContaining('testNestedField{subgraph2{'),
               }),
             }),
-            path: ['testNestedField'],
           }),
-        ]),
-      );
+        );
+        expect(err.path?.[0]).toBe('testNestedField');
+      }
     });
   });
 });

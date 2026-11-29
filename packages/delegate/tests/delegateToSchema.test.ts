@@ -245,6 +245,7 @@ describe('delegateToSchema', () => {
 
   test('should serialize enum arguments when delegating to a renamed mutation field', async () => {
     const delegatedDocuments: string[] = [];
+    const delegatedVariableValues: Array<Record<string, any>> = [];
     const innerSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         enum Color {
@@ -279,6 +280,7 @@ describe('delegateToSchema', () => {
       // @ts-expect-error typescript scares me sometimes
       executor: request => {
         delegatedDocuments.push(print(request.document));
+        delegatedVariableValues.push(request.variables ?? {});
         return { data: { _encapsulated_createThing: { id: '1' } } };
       },
     });
@@ -350,13 +352,21 @@ describe('delegateToSchema', () => {
     for (const delegated of delegatedDocuments) {
       expect(validate(innerSchema, parse(delegated))).toEqual([]);
     }
+    // Variables path: assert the outgoing payload carries the valid enum value
+    // (document validation alone does not cover variable payloads). The
+    // encapsulated field may rename the variable (e.g. `__encapsulated_…_input`).
+    const firstVars = delegatedVariableValues[0] ?? {};
+    const inputPayload = Object.values(firstVars).find(
+      v => v != null && typeof v === 'object' && 'color' in (v as object),
+    );
+    expect(inputPayload).toMatchObject({ name: 'x', color: 'RED' });
   });
 
   test('should work even where there are default fields', async () => {
     const innerSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Query {
-          test(input: String = "test"): String
+          test(input: String = "subgraph-default"): String
         }
       `,
       resolvers: {

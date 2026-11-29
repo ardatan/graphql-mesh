@@ -109,7 +109,7 @@ describe('basic stitching example', () => {
     assertSome(result.data);
     const userByIdData: any = result.data['userById'];
     expect(userByIdData.chirps[1].id).not.toBe(null);
-    expect(userByIdData.chirps[1].text).not.toBe(null);
+    expect(typeof userByIdData.chirps[1].textAlias).toBe('string');
     expect(userByIdData.chirps[1].author.email).not.toBe(null);
   });
 });
@@ -235,7 +235,7 @@ describe('stitching to interfaces', () => {
     assertSome(resultWithFragments.data);
     const nodeData: any = resultWithFragments.data['node'];
     expect(nodeData.chirps[1].id).not.toBe(null);
-    expect(nodeData.chirps[1].text).not.toBe(null);
+    expect(typeof nodeData.chirps[1].textAlias).toBe('string');
     expect(nodeData.chirps[1].author.email).not.toBe(null);
   });
 
@@ -246,6 +246,7 @@ describe('stitching to interfaces', () => {
           ... on User {
             chirps {
               id
+              textAlias: text
               author {
                 email
               }
@@ -264,7 +265,7 @@ describe('stitching to interfaces', () => {
     assertSome(resultWithoutFragments.data);
     const nodeData: any = resultWithoutFragments.data['node'];
     expect(nodeData.chirps[1].id).not.toBe(null);
-    expect(nodeData.chirps[1].text).not.toBe(null);
+    expect(typeof nodeData.chirps[1].textAlias).toBe('string');
     expect(nodeData.chirps[1].author.email).not.toBe(null);
   });
 });

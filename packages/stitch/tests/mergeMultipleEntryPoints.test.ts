@@ -4,6 +4,8 @@ import { assertSome } from '@graphql-tools/utils';
 import { stitchSchemas } from '../src/stitchSchemas.js';
 
 describe('merge on multiple keys', () => {
+  const vendorKeysSeen: Array<Array<{ id?: string; upc?: string }>> = [];
+
   const catalogSchema = makeExecutableSchema({
     typeDefs: /* GraphQL */ `
       type Product {
@@ -16,7 +18,8 @@ describe('merge on multiple keys', () => {
     `,
     resolvers: {
       Query: {
-        productsByUpc: () => [{ upc: '1', name: 'Table' }],
+        productsByUpc: (_root, { upcs }: { upcs: string[] }) =>
+          upcs.map(upc => (upc === '1' ? { upc: '1', name: 'Table' } : null)).filter(Boolean),
       },
     },
   });
@@ -38,7 +41,15 @@ describe('merge on multiple keys', () => {
     `,
     resolvers: {
       Query: {
-        productsByKey: () => [{ id: '101', upc: '1', price: 879 }],
+        productsByKey: (_root, { keys }: { keys: Array<{ id?: string; upc?: string }> }) => {
+          vendorKeysSeen.push(keys);
+          return keys.map(key => {
+            if (key.upc === '1' || key.id === '101') {
+              return { id: '101', upc: '1', price: 879 };
+            }
+            return null;
+          });
+        },
       },
     },
   });
@@ -55,7 +66,8 @@ describe('merge on multiple keys', () => {
     `,
     resolvers: {
       Query: {
-        productsById: () => [{ id: '101', reviews: ['works!'] }],
+        productsById: (_root, { ids }: { ids: string[] }) =>
+          ids.map(id => (id === '101' ? { id: '101', reviews: ['works!'] } : null)),
       },
     },
   });
@@ -118,6 +130,10 @@ describe('merge on multiple keys', () => {
     },
   ];
 
+  beforeEach(() => {
+    vendorKeysSeen.length = 0;
+  });
+
   test('works from middle join outward', async () => {
     const { data } = await graphql({
       schema: gatewaySchema,
@@ -154,6 +170,8 @@ describe('merge on multiple keys', () => {
     });
     assertSome(data);
     expect(data['productsByUpc']).toEqual(result);
+    // Catalog route joins vendor by UPC key.
+    expect(vendorKeysSeen.some(keys => keys.some(k => k.upc === '1'))).toBe(true);
   });
 
   test('works from id -> join -> upc', async () => {
@@ -173,5 +191,7 @@ describe('merge on multiple keys', () => {
     });
     assertSome(data);
     expect(data['productsById']).toEqual(result);
+    // Reviews route joins vendor by ID key.
+    expect(vendorKeysSeen.some(keys => keys.some(k => k.id === '101'))).toBe(true);
   });
 });

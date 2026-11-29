@@ -17,6 +17,7 @@ it('split subgraphs correctly', () => {
       return subgraphAST;
     },
   });
+  expect(Object.keys(subgraphAstMap).sort()).toEqual(['LISTINGS', 'PRODUCTS']);
   for (const subgraphName of Object.keys(subgraphAstMap).sort()) {
     const subgraphAst = subgraphAstMap[subgraphName]!;
     expect(print(subgraphAst)).toMatchSnapshot(subgraphName);

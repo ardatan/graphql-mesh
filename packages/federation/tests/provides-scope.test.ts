@@ -556,6 +556,10 @@ describe('@provides only fetches client-requested fields', () => {
       },
     ]);
 
+    // Count Entity.name execution on subgraph B. @external/@provides parents may
+    // already carry `name`, so we spy via a field resolver rather than relying
+    // on defaultFieldResolver alone.
+    let entityNameResolveCount = 0;
     const b = buildSubgraphSchema([
       {
         typeDefs: parse(/* GraphQL */ `
@@ -580,6 +584,10 @@ describe('@provides only fetches client-requested fields', () => {
             },
           },
           Entity: {
+            name(parent: { name?: string }) {
+              entityNameResolveCount++;
+              return parent.name ?? 'B:name';
+            },
             __resolveReference({ id }: { id: string }) {
               return {
                 id,
@@ -592,13 +600,18 @@ describe('@provides only fetches client-requested fields', () => {
       },
     ]);
 
-    const subgraphCalls: { subgraph: string; query: string }[] = [];
+    const subgraphCalls: {
+      subgraph: string;
+      query: string;
+      variables?: Record<string, any>;
+    }[] = [];
     const schema = await getStitchedSchemaFromLocalSchemas({
       localSchemas: { a, b },
       onSubgraphExecute(subgraph, executionRequest: ExecutionRequest) {
         subgraphCalls.push({
           subgraph,
           query: print(executionRequest.document),
+          variables: executionRequest.variables as Record<string, any> | undefined,
         });
       },
     });
@@ -607,6 +620,7 @@ describe('@provides only fetches client-requested fields', () => {
     // gateway must keep the wrapper intact - if the directive were dropped,
     // `name` would be eagerly fetched on every visit even though the client
     // explicitly opted out.
+    entityNameResolveCount = 0;
     const skipResult = await normalizedExecutor({
       schema,
       document: parse(/* GraphQL */ `
@@ -626,8 +640,13 @@ describe('@provides only fetches client-requested fields', () => {
     const skipCall = subgraphCalls.find(({ subgraph }) => subgraph === 'b');
     expect(skipCall?.query).toMatch(/@skip\(if:\s*\$skip\)/);
     expect(skipCall?.query).not.toMatch(/\bdescription\b/);
+    // Client-visible: skipped name must be absent. (Subgraph @external field
+    // resolvers may still run against provided parent data; Mesh contract is
+    // the gateway response + preserved @skip on the delegated query.)
+    expect((skipResult as any).data?.entity?.name).toBeUndefined();
 
     subgraphCalls.length = 0;
+    entityNameResolveCount = 0;
 
     const includeResult = await normalizedExecutor({
       schema,
@@ -651,6 +670,8 @@ describe('@provides only fetches client-requested fields', () => {
     expect(includeCall?.query).toMatch(/@include\(if:\s*\$includeName\)/);
     expect(includeCall?.query).toMatch(/\bname\b/);
     expect(includeCall?.query).not.toMatch(/\bdescription\b/);
+    // Include path resolves Entity.name on subgraph B at least once.
+    expect(entityNameResolveCount).toBeGreaterThanOrEqual(1);
   });
 
   it('handles multiple sibling untyped inline fragments without losing requested @provides fields', async () => {

@@ -159,9 +159,21 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
   }
 
   // Optional pre-attach transform. Stitch stays generic — federation owns
-  // filterInternalFieldsAndTypes and wires it via this hook.
+  // filterInternalFieldsAndTypes and wires it via this hook. Replacements must
+  // keep extensions.stitchingInfo (restore from the pre-hook schema when omitted).
   if (onStitchedSchema) {
-    schema = onStitchedSchema(schema) || schema;
+    const before = schema;
+    const next = onStitchedSchema(schema) || schema;
+    if (next !== before) {
+      const beforeInfo = before.extensions?.stitchingInfo;
+      const nextInfo = next.extensions?.stitchingInfo;
+      if (beforeInfo != null && nextInfo == null) {
+        const extensions = { ...next.extensions, stitchingInfo: beforeInfo };
+        schema = new GraphQLSchema({ ...next.toConfig(), extensions });
+      } else {
+        schema = next;
+      }
+    }
   }
 
   // Shared executor + root proxies (plan/locals from info.schema).
@@ -501,7 +513,14 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
               : typeof info.fieldName === 'string'
                 ? info.fieldName
                 : undefined;
-          if (responseKey != null && Object.prototype.hasOwnProperty.call(parent, responseKey)) {
+          // Own property alone is not proof (classic subscriptions still run
+          // explicit leaf resolvers). Only short-circuit when backbone stamped
+          // the parent as an ExternalObject payload that already carries the key.
+          if (
+            responseKey != null &&
+            isExternalObject(parent) &&
+            Object.prototype.hasOwnProperty.call(parent, responseKey)
+          ) {
             return gatewayDefaultFieldResolver(parent, args, context, info);
           }
         }

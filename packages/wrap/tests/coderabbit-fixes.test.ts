@@ -1,6 +1,7 @@
 import {
   buildSchema,
   GraphQLObjectType,
+  GraphQLScalarType,
   GraphQLSchema,
   Kind,
   OperationTypeNode,
@@ -10,6 +11,7 @@ import {
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { printSchemaWithDirectives } from '@graphql-tools/utils';
 import {
+  FilterInputObjectFields,
   FilterObjectFieldDirectives,
   HoistField,
   MapFields,
@@ -645,6 +647,212 @@ describe('wrap CodeRabbit fixes', () => {
       const newSchema = transform.transformSchema(schema, { schema } as any);
       expect((newSchema.getType('Bag') as any).getFields().toString).toBeDefined();
       expect((newSchema.getType('Bag') as any).getFields().text).toBeDefined();
+    });
+
+    it('preserves object-valued custom scalars in variables when astFromValue fails', () => {
+      const JSONScalar = new GraphQLScalarType({
+        name: 'JSON',
+        serialize: v => v,
+        parseValue: v => v,
+        parseLiteral: ast => ast,
+      });
+      const schema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          scalar JSON
+          input InputObject {
+            payload: JSON
+            tag: String
+          }
+          type Query {
+            test(argument: InputObject): JSON
+          }
+        `,
+        resolvers: {
+          JSON: JSONScalar,
+          Query: {
+            test: (_root, args) => args.argument,
+          },
+        },
+      });
+      const transform = new TransformInputObjectFields(
+        (typeName, fieldName, config) => {
+          if (typeName === 'InputObject' && fieldName === 'tag') {
+            return ['label', config];
+          }
+          return undefined;
+        },
+        undefined,
+        // Object transformer forces the astFromValue path used after variable hoist.
+        () => undefined,
+      );
+      transform.transformSchema(schema, { schema } as any);
+      const req = transform.transformRequest(
+        {
+          document: parse(/* GraphQL */ `
+            query ($arg: InputObject) {
+              test(argument: $arg)
+            }
+          `),
+          variables: {
+            arg: { payload: { x: 1 }, label: 'keep' },
+          },
+        },
+        {} as any,
+        {},
+      );
+      expect(req.variables?.arg).toEqual({ payload: { x: 1 }, tag: 'keep' });
+    });
+
+    it('FilterInputObjectFields still injects filtered String fields via variables', () => {
+      const schema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          input InputObject {
+            field1: String
+            field2: String
+          }
+          type Query {
+            test(argument: InputObject): String
+          }
+        `,
+      });
+      const transform = new FilterInputObjectFields(
+        (typeName, fieldName) => typeName !== 'InputObject' || fieldName !== 'field2',
+        (typeName, inputObjectNode) => {
+          if (typeName === 'InputObject') {
+            return {
+              ...inputObjectNode,
+              fields: [
+                ...inputObjectNode.fields,
+                {
+                  kind: Kind.OBJECT_FIELD,
+                  name: { kind: Kind.NAME, value: 'field2' },
+                  value: { kind: Kind.STRING, value: 'injected' },
+                },
+              ],
+            };
+          }
+          return undefined;
+        },
+      );
+      transform.transformSchema(schema, { schema } as any);
+      const req = transform.transformRequest(
+        {
+          document: parse(/* GraphQL */ `
+            query ($arg: InputObject) {
+              test(argument: $arg)
+            }
+          `),
+          variables: {
+            arg: { field1: 'a' },
+          },
+        },
+        {} as any,
+        {},
+      );
+      expect(req.variables?.arg).toEqual({ field1: 'a', field2: 'injected' });
+    });
+
+    it('keeps string-valued JSONScalar as a string after identity object transform', () => {
+      // parseLiteral returning the AST node makes valueFromAST yield a StringValueNode
+      // for payload: "x"; variables must keep the external string instead.
+      const JSONScalar = new GraphQLScalarType({
+        name: 'JSON',
+        serialize: v => v,
+        parseValue: v => v,
+        parseLiteral: ast => ast,
+      });
+      const schema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          scalar JSON
+          input InputObject {
+            payload: JSON
+          }
+          type Query {
+            test(argument: InputObject): JSON
+          }
+        `,
+        resolvers: {
+          JSON: JSONScalar,
+          Query: {
+            test: (_root, args) => args.argument,
+          },
+        },
+      });
+      const transform = new TransformInputObjectFields(
+        () => undefined,
+        undefined,
+        (_typeName, node) => node,
+      );
+      transform.transformSchema(schema, { schema } as any);
+      const req = transform.transformRequest(
+        {
+          document: parse(/* GraphQL */ `
+            query ($arg: InputObject) {
+              test(argument: $arg)
+            }
+          `),
+          variables: {
+            arg: { payload: 'x' },
+          },
+        },
+        {} as any,
+        {},
+      );
+      expect(req.variables?.arg).toEqual({ payload: 'x' });
+      expect(typeof (req.variables?.arg as any).payload).toBe('string');
+    });
+
+    it('resolves injected variable references when reconstructing input variables', () => {
+      const schema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          input InputObject {
+            field1: String
+            field2: String
+          }
+          type Query {
+            test(argument: InputObject): String
+          }
+        `,
+      });
+      const transform = new FilterInputObjectFields(
+        (typeName, fieldName) => typeName !== 'InputObject' || fieldName !== 'field2',
+        (typeName, inputObjectNode) => {
+          if (typeName === 'InputObject') {
+            return {
+              ...inputObjectNode,
+              fields: [
+                ...inputObjectNode.fields,
+                {
+                  kind: Kind.OBJECT_FIELD,
+                  name: { kind: Kind.NAME, value: 'field2' },
+                  value: {
+                    kind: Kind.VARIABLE,
+                    name: { kind: Kind.NAME, value: 'injected' },
+                  },
+                },
+              ],
+            };
+          }
+          return undefined;
+        },
+      );
+      transform.transformSchema(schema, { schema } as any);
+      const req = transform.transformRequest(
+        {
+          document: parse(/* GraphQL */ `
+            query ($arg: InputObject, $injected: String) {
+              test(argument: $arg)
+            }
+          `),
+          variables: {
+            arg: { field1: 'a' },
+            injected: 'from-var',
+          },
+        },
+        {} as any,
+        {},
+      );
+      expect(req.variables?.arg).toEqual({ field1: 'a', field2: 'from-var' });
     });
   });
 
