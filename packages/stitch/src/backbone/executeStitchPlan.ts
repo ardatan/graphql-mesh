@@ -2161,12 +2161,14 @@ function tryExecuteEntitiesBatchWithContext(
       if (entityResult == null || typeof entityResult !== 'object') {
         continue;
       }
+      // Do not pass ctx: contextual results must not propagate into forks of
+      // other context groups. Ordinary merges still pass ctx so late ordinary
+      // fields reach registered forks.
       mergeEntityIntoParent(
         prep.items[i]!.entity,
         entityResult as Record<string, any>,
         ctx.schema,
         node.subschema,
-        ctx,
       );
       rememberEntityForReuse(
         ctx,
@@ -2227,7 +2229,7 @@ function tryExecuteEntitiesBatchWithContext(
             aliased.responseKeys.map(() => counts),
           );
           if (unaliased.errors?.length) {
-            pushMappedContextBatchErrors(ctx, unaliased.errors, prepared, true);
+            pushMappedContextBatchErrors(ctx, unaliased.errors, prepared, true, mergeReturnsList);
           }
           const payload = unaliased.data?.[entry.fieldName];
           if (!Array.isArray(payload)) {
@@ -2271,7 +2273,7 @@ function tryExecuteEntitiesBatchWithContext(
           } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {
-            pushMappedContextBatchErrors(ctx, result.errors, [prep], false);
+            pushMappedContextBatchErrors(ctx, result.errors, [prep], false, mergeReturnsList);
           }
           mergeGroupResult(prep, result.data?.[entry.fieldName]);
         },
@@ -2569,7 +2571,8 @@ function pushContextEntityError(
  *
  * Singleton merge fields (`localeById(id:): Locale`) return errors as
  * `["localeById", …suffix]` with no numeric index — remap onto every parent
- * for that single key, preserving the suffix.
+ * for that single key, preserving the suffix. Identification uses the known
+ * merge return shape (`mergeReturnsList`), not key counts alone.
  */
 
 function pushMappedContextBatchErrors(
@@ -2577,6 +2580,7 @@ function pushMappedContextBatchErrors(
   errors: readonly GraphQLError[],
   prepared: ContextGroupPrep[],
   concatenated: boolean,
+  mergeReturnsList: boolean,
 ): void {
   for (const error of errors) {
     const path = error.path;
@@ -2584,21 +2588,34 @@ function pushMappedContextBatchErrors(
       ctx.errors.push(error);
       continue;
     }
-    // Singleton: ["localeById", "label"] — no list index at path[1].
+    // No list index at path[1]: singleton child path, or list-root failure.
     if (typeof path[1] !== 'number') {
-      const allSingleton = !concatenated && prepared.every(p => p.keys.length === 1);
-      if (!allSingleton) {
-        ctx.errors.push(error);
+      if (!mergeReturnsList) {
+        // Singleton: ["localeById", "label"] → every parent for the single key.
+        let mappedSingleton = false;
+        for (const prep of prepared) {
+          for (const item of prep.items) {
+            ctx.errors.push(relocatedError(error, [...item.gatewayPath, ...path.slice(1)]));
+            mappedSingleton = true;
+          }
+        }
+        if (!mappedSingleton) {
+          ctx.errors.push(error);
+        }
         continue;
       }
-      let mappedSingleton = false;
+      // List merge root failure: only parents whose keys were submitted.
+      let mappedListRoot = false;
       for (const prep of prepared) {
-        for (const item of prep.items) {
-          ctx.errors.push(relocatedError(error, [...item.gatewayPath, ...path.slice(1)]));
-          mappedSingleton = true;
+        for (let i = 0; i < prep.items.length; i++) {
+          if (prep.parentKeyIndex[i]! < 0) {
+            continue;
+          }
+          ctx.errors.push(relocatedError(error, [...prep.items[i]!.gatewayPath, ...path.slice(1)]));
+          mappedListRoot = true;
         }
       }
-      if (!mappedSingleton) {
+      if (!mappedListRoot) {
         ctx.errors.push(error);
       }
       continue;

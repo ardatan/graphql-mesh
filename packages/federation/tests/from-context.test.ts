@@ -3276,13 +3276,215 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
       }
     `);
     const op = doc.definitions[0] as any;
+    const stitchingInfo = schema.extensions?.stitchingInfo as any;
+    const injected = injectContextBridgesIntoSelections(
+      schema,
+      stitchingInfo,
+      'Query',
+      op.selectionSet.selections,
+    );
+    // Inspect AST: require an unconditional currency (aliased or not) under users.
+    const users = injected.find(
+      (s: any) => s.kind === Kind.FIELD && s.name.value === 'users',
+    ) as any;
+    expect(users?.selectionSet?.selections).toBeDefined();
+    const usersSels: any[] = users.selectionSet.selections;
+    const unconditionalCurrency = usersSels.filter((s: any) => {
+      if (s.kind !== Kind.FIELD) {
+        return false;
+      }
+      // Schema field currency, not gated on the field itself.
+      if (s.name.value !== 'currency') {
+        return false;
+      }
+      const dirs = s.directives ?? [];
+      return !dirs.some((d: any) => d.name.value === 'skip' || d.name.value === 'include');
+    });
+    expect(unconditionalCurrency.length).toBeGreaterThanOrEqual(1);
+    // Must not be only the occurrence inside the @skip fragment.
+    const skipFrag = usersSels.find(
+      (s: any) =>
+        s.kind === Kind.INLINE_FRAGMENT &&
+        (s.directives ?? []).some((d: any) => d.name.value === 'skip'),
+    );
+    expect(skipFrag).toBeDefined();
+    // Bridge field must be a direct sibling of the skip fragment, not inside it.
+    const currencyInsideSkip = (skipFrag.selectionSet?.selections ?? []).some(
+      (s: any) =>
+        s.kind === Kind.FIELD &&
+        s.name.value === 'currency' &&
+        unconditionalCurrency.some((u: any) => u === s),
+    );
+    expect(currencyInsideSkip).toBe(false);
+  });
+
+  it('typed context bridge is not suppressed by a @skip fragment on the same type', async () => {
+    const { makeExecutableSchema } = await import('@graphql-tools/schema');
+    const { stitchSchemas } = await import('@graphql-tools/stitch');
+    // Context selection is a typed bridge `... on User { currency }`. Client
+    // `@skip` on the same type must not suppress the unconditional bridge.
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        interface Account {
+          id: ID!
+          transactions: [Transaction]
+        }
+        type User implements Account {
+          id: ID!
+          currency: String
+          transactions: [Transaction]
+        }
+        type Other implements Account {
+          id: ID!
+          currency: String
+          transactions: [Transaction]
+        }
+        type Transaction {
+          id: ID!
+          amount(code: String): Int
+        }
+        type Query {
+          accounts: [Account]
+          transactionById(id: ID!): Transaction
+        }
+      `,
+      resolvers: {
+        Query: {
+          accounts: () => [
+            { __typename: 'User', id: 'u1', currency: 'USD', transactions: [{ id: 't1' }] },
+            { __typename: 'Other', id: 'o1', currency: 'EUR', transactions: [{ id: 't2' }] },
+          ],
+          transactionById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        Account: {
+          __resolveType: (obj: { __typename?: string }) => obj.__typename ?? 'User',
+        },
+        Transaction: {
+          amount: (_: unknown, { code }: { code?: string }) =>
+            code === 'USD' ? 100 : code === 'EUR' ? 90 : null,
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: subgraph,
+          executor: createDefaultExecutor(subgraph),
+          merge: {
+            Transaction: {
+              selectionSet: '{ id }',
+              fieldName: 'transactionById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                amount: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'accountContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ ... on User { currency } }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      // Account is the provider so typed `... on User { currency }` bridges attach
+      // at the accounts selection level (implementors alone would not match Account).
+      contextProviders: { accountContext: ['Account'] },
+    });
+    const stitchingInfo = schema.extensions?.stitchingInfo as any;
+    const doc = parse(/* GraphQL */ `
+      {
+        accounts {
+          ... on User @skip(if: true) {
+            currency
+          }
+          transactions {
+            amount
+          }
+        }
+      }
+    `);
+    const op = doc.definitions[0] as any;
+    const injected = injectContextBridgesIntoSelections(
+      schema,
+      stitchingInfo,
+      'Query',
+      op.selectionSet.selections,
+    );
+    const accounts = injected.find(
+      (s: any) => s.kind === Kind.FIELD && s.name.value === 'accounts',
+    ) as any;
+    const sels: any[] = accounts.selectionSet.selections;
+    // Unconditional typed bridge must appear outside the @skip fragment
+    // (interior may be aliased `__mesh_ctx_currency` when skip occupies `currency`).
+    const skipFrag = sels.find(
+      (s: any) =>
+        s.kind === Kind.INLINE_FRAGMENT &&
+        (s.directives ?? []).some((d: any) => d.name.value === 'skip'),
+    );
+    const unconditionalTypedBridge = sels.find(
+      (s: any) =>
+        s.kind === Kind.INLINE_FRAGMENT &&
+        s.typeCondition?.name.value === 'User' &&
+        s !== skipFrag &&
+        !(s.directives ?? []).some(
+          (d: any) => d.name.value === 'skip' || d.name.value === 'include',
+        ) &&
+        (s.selectionSet?.selections ?? []).some(
+          (c: any) => c.kind === Kind.FIELD && c.name.value === 'currency',
+        ),
+    );
+    expect(unconditionalTypedBridge).toBeDefined();
+    expect(skipFrag).toBeDefined();
+    expect(unconditionalTypedBridge).not.toBe(skipFrag);
+
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(`{
+        accounts {
+          ... on User @skip(if: true) {
+            currency
+          }
+          transactions { amount }
+        }
+      }`),
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    // User path still gets currency via the unconditional typed bridge.
+    expect(result.data).toEqual({
+      accounts: [{ transactions: [{ amount: 100 }] }, { transactions: [{ amount: null }] }],
+    });
+  });
+
+  it('nested fragments at the same object level reserve enclosing response keys', () => {
+    const schema = createGateway();
+    const doc = parse(/* GraphQL */ `
+      {
+        users {
+          __mesh_ctx_currency: id
+          ... on User {
+            ... on User {
+              currency: id
+              transactions {
+                amount
+              }
+            }
+          }
+        }
+      }
+    `);
+    const op = doc.definitions[0] as any;
     const printed = printInjected(schema, op.selectionSet.selections);
-    // Gated fragment occupies `currency` but cannot satisfy the bridge —
-    // an unconditional bridge (possibly aliased) must still be injected.
-    expect(printed).toMatch(/currency/);
-    // The injected bridge must not be only inside the @skip fragment.
-    expect(printed).toMatch(
-      /users\s*\{[\s\S]*?(?:__mesh_ctx_currency\s*:\s*)?currency[\s\S]*transactions/,
+    // Deepest merge must see enclosing `__mesh_ctx_currency` and allocate `_1`.
+    expect(printed).toMatch(/__mesh_ctx_currency_1\s*:\s*currency/);
+    expect(printed).not.toMatch(
+      /__mesh_ctx_currency\s*:\s*id[\s\S]*__mesh_ctx_currency\s*:\s*currency(?!_)/,
     );
   });
 
@@ -3423,8 +3625,9 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
         },
       ],
     });
-    // preferences lives only under the inline fragment; isoCode must still be merged in.
-    expect(printed).toMatch(/preferences\s*\{\s*(?:label\s+isoCode|isoCode\s+label)/);
+    // preferences lives only under a typed fragment (narrowing) — an
+    // unconditional bridge (natural or `__mesh_ctx_*`) must still request isoCode.
+    expect(printed).toMatch(/(?:__mesh_ctx_preferences\s*:\s*)?preferences\s*\{[^}]*isoCode/);
   });
 
   it('maps singleton merge errors onto the public field path', async () => {
@@ -3518,11 +3721,252 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
     const paths = (result.errors ?? []).map(e => e.path);
     // Must not leave the internal merge field name as the sole path prefix.
     expect(paths.some(p => p?.[0] === 'localeById')).toBe(false);
-    expect(
-      paths.some(
-        p =>
-          Array.isArray(p) && p.includes('orders') && p.includes('locale') && p.includes('label'),
-      ),
-    ).toBe(true);
+    expect(paths).toContainEqual(['users', 0, 'orders', 0, 'locale', 'label']);
+  });
+
+  it.each([
+    { name: 'original context group finishes last', delayUsdMs: 30, delayGbpMs: 0 },
+    { name: 'fork context group finishes last', delayUsdMs: 0, delayGbpMs: 30 },
+  ])(
+    'contextual writes do not leak across shared-parent forks ($name)',
+    async ({ delayUsdMs, delayGbpMs }) => {
+      const { makeExecutableSchema } = await import('@graphql-tools/schema');
+      const { stitchSchemas } = await import('@graphql-tools/stitch');
+      // Two bags share one Item object identity with different currencies → fork.
+      const sharedItem = { __typename: 'Item', id: 'i1' };
+      const subgraph = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Item {
+            id: ID!
+            title: String
+            label(code: String): String
+          }
+          type Bag {
+            id: ID!
+            currency: String
+            item: Item
+          }
+          type Query {
+            bags: [Bag]
+            itemById(id: ID!): Item
+          }
+        `,
+        resolvers: {
+          Query: {
+            bags: () => [
+              { id: 'b1', currency: 'USD', item: sharedItem },
+              { id: 'b2', currency: 'GBP', item: sharedItem },
+            ],
+            itemById: (_: unknown, { id }: { id: string }) => ({
+              __typename: 'Item',
+              id,
+              title: 'shared',
+            }),
+          },
+          Item: {
+            title: (i: { title?: string }) => i.title ?? 'shared',
+            label: (_: unknown, { code }: { code?: string }) => `label:${code}`,
+          },
+        },
+      });
+      const baseExec = createDefaultExecutor(subgraph);
+      const delayedExec: typeof baseExec = async req => {
+        const vars = (req.variables ?? {}) as Record<string, unknown>;
+        // Context variable name from merge is typically the arg name; inspect all.
+        const code = Object.values(vars).find(v => v === 'USD' || v === 'GBP');
+        const delay = code === 'USD' ? delayUsdMs : code === 'GBP' ? delayGbpMs : 0;
+        if (delay > 0) {
+          await new Promise(r => setTimeout(r, delay));
+        }
+        return baseExec(req);
+      };
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: subgraph,
+            executor: delayedExec,
+            merge: {
+              Item: {
+                selectionSet: '{ id }',
+                fieldName: 'itemById',
+                key: ({ id }: { id: string }) => id,
+                argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+                fields: {
+                  label: {
+                    selectionSet: '{ id }',
+                    computed: true,
+                    contextArguments: [
+                      {
+                        context: 'bagContext',
+                        name: 'code',
+                        type: 'String',
+                        selection: '{ currency }',
+                      },
+                    ],
+                  },
+                  // Ordinary field on a separate hop so we can delay it relative
+                  // to contextual forks (see next test).
+                  title: {
+                    selectionSet: '{ id }',
+                    computed: true,
+                  },
+                },
+              },
+            },
+          },
+        ],
+        contextProviders: { bagContext: ['Bag'] },
+      });
+      const result = (await getBackboneExecutorBySchema(schema)({
+        document: parse(`{
+          bags {
+            currency
+            item { label }
+          }
+        }`),
+      })) as ExecutionResult;
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        bags: [
+          { currency: 'USD', item: { label: 'label:USD' } },
+          { currency: 'GBP', item: { label: 'label:GBP' } },
+        ],
+      });
+    },
+  );
+
+  it('delayed ordinary Fetch still reaches forked shared parents', async () => {
+    const { makeExecutableSchema } = await import('@graphql-tools/schema');
+    const { stitchSchemas } = await import('@graphql-tools/stitch');
+    // Two subgraphs so ordinary `title` is a real entity Fetch (same-subgraph
+    // `computed: true` is stripped from the root selection and never re-hopped).
+    const sharedItem = { __typename: 'Item', id: 'i1' };
+    let releaseOrdinary!: () => void;
+    const ordinaryGate = new Promise<void>(resolve => {
+      releaseOrdinary = resolve;
+    });
+    let contextualStarted = 0;
+    const bagsSubgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          id: ID!
+          label(code: String): String
+        }
+        type Bag {
+          id: ID!
+          currency: String
+          item: Item
+        }
+        type Query {
+          bags: [Bag]
+          itemById(id: ID!): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          bags: () => [
+            { id: 'b1', currency: 'USD', item: sharedItem },
+            { id: 'b2', currency: 'GBP', item: sharedItem },
+          ],
+          itemById: (_: unknown, { id }: { id: string }) => {
+            contextualStarted++;
+            // Forks are registered before these requests fire; release the
+            // ordinary title hop once at least one context group is in flight.
+            if (contextualStarted >= 1) {
+              queueMicrotask(() => releaseOrdinary());
+            }
+            return { __typename: 'Item', id };
+          },
+        },
+        Item: {
+          label: (_: unknown, { code }: { code?: string }) => `label:${code}`,
+        },
+      },
+    });
+    const catalogSubgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          id: ID!
+          title: String
+        }
+        type Query {
+          itemsByIds(ids: [ID!]!): [Item]
+        }
+      `,
+      resolvers: {
+        Query: {
+          itemsByIds: async (_: unknown, { ids }: { ids: string[] }) => {
+            await ordinaryGate;
+            return ids.map(id => ({ __typename: 'Item', id, title: 'shared-title' }));
+          },
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: bagsSubgraph,
+          executor: createDefaultExecutor(bagsSubgraph),
+          merge: {
+            Item: {
+              selectionSet: '{ id }',
+              fieldName: 'itemById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                label: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'bagContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ currency }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+        {
+          schema: catalogSubgraph,
+          executor: createDefaultExecutor(catalogSubgraph),
+          merge: {
+            Item: {
+              selectionSet: '{ id }',
+              fieldName: 'itemsByIds',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ ids }),
+              fields: {
+                title: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { bagContext: ['Bag'] },
+    });
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(`{
+        bags {
+          currency
+          item { title label }
+        }
+      }`),
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    // Ordinary title must appear on BOTH positions even when contextual forks
+    // ran first; contextual labels must stay distinct per bag.
+    expect(result.data).toEqual({
+      bags: [
+        { currency: 'USD', item: { title: 'shared-title', label: 'label:USD' } },
+        { currency: 'GBP', item: { title: 'shared-title', label: 'label:GBP' } },
+      ],
+    });
   });
 });

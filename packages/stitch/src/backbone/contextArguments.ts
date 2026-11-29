@@ -6,6 +6,7 @@ import {
   isUnionType,
   Kind,
   parse,
+  print,
   type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLNamedType,
@@ -573,10 +574,12 @@ function findFieldSelectionByResponseKey(
  * Collect response keys (and unaliased schema field names that satisfy a
  * bridge) through fields, inline fragments, and named fragment spreads.
  *
- * Occupied keys include fields under `@skip`/`@include` fragments (the key may
- * appear when the gate is false/true). `seenUnaliased` only records fields that
- * are guaranteed to execute — enclosing fragment gates disqualify reuse as a
- * bridge provider.
+ * - `occupied`: every response key that might appear (including under `@skip`).
+ * - `unconditionalOccupied`: keys guaranteed to execute when their type
+ *   condition matches — gated `@skip`/`@include` fields are excluded so they
+ *   do not force `__mesh_ctx_*` aliases for an unconditional bridge.
+ * - `seenUnaliased`: unconditional unaliased fields that fully cover every
+ *   runtime type (typed/narrowing fragments and args disqualify reuse).
  */
 function collectResponseKeyOccupancy(
   selections: readonly SelectionNode[],
@@ -585,12 +588,25 @@ function collectResponseKeyOccupancy(
   fragments?: Record<string, FragmentDefinitionNode>,
   visitedFragments?: Set<string>,
   enclosingConditional = false,
+  enclosingNarrowed = false,
+  unconditionalOccupied?: Set<string>,
 ): void {
   const visited = visitedFragments ?? new Set<string>();
+  const uncOccupied = unconditionalOccupied ?? new Set<string>();
   for (const sel of selections) {
     if (sel.kind === Kind.FIELD) {
-      occupied.add(sel.alias?.value ?? sel.name.value);
-      if (sel.alias == null && !enclosingConditional && !fieldHasConditionalDirective(sel)) {
+      const responseKey = sel.alias?.value ?? sel.name.value;
+      occupied.add(responseKey);
+      const fieldConditional = enclosingConditional || fieldHasConditionalDirective(sel);
+      if (!fieldConditional) {
+        uncOccupied.add(responseKey);
+      }
+      if (
+        sel.alias == null &&
+        !fieldConditional &&
+        !enclosingNarrowed &&
+        !(sel.arguments && sel.arguments.length > 0)
+      ) {
         seenUnaliased.add(sel.name.value);
       }
       continue;
@@ -603,6 +619,8 @@ function collectResponseKeyOccupancy(
         fragments,
         visited,
         enclosingConditional || selectionHasConditionalDirective(sel),
+        enclosingNarrowed || sel.typeCondition != null,
+        uncOccupied,
       );
       continue;
     }
@@ -620,6 +638,9 @@ function collectResponseKeyOccupancy(
           fragments,
           visited,
           enclosingConditional || selectionHasConditionalDirective(sel),
+          // Named fragments always carry a type condition → narrowing.
+          true,
+          uncOccupied,
         );
       }
       visited.delete(sel.name.value);
@@ -632,6 +653,11 @@ function collectResponseKeyOccupancy(
  * `fieldName`, mirroring its allocation rules against current selections
  * (bridges are stamped onto the plan later; the client operation alone is
  * enough to reproduce the alias).
+ *
+ * Gated (`@skip`/`@include`) occupants alone do not force an alias — the
+ * bridge is unconditional and can use the natural name when the gate is off.
+ * Only unconditional occupants (`currency: id`, ungated fields) force
+ * `__mesh_ctx_*`.
  */
 function predictedBridgeResponseKey(
   selections: readonly SelectionNode[],
@@ -640,11 +666,21 @@ function predictedBridgeResponseKey(
 ): string {
   const occupied = new Set<string>();
   const seenUnaliased = new Set<string>();
-  collectResponseKeyOccupancy(selections, occupied, seenUnaliased, fragments);
+  const unconditionalOccupied = new Set<string>();
+  collectResponseKeyOccupancy(
+    selections,
+    occupied,
+    seenUnaliased,
+    fragments,
+    undefined,
+    false,
+    false,
+    unconditionalOccupied,
+  );
   if (seenUnaliased.has(fieldName)) {
     return fieldName;
   }
-  if (!occupied.has(fieldName)) {
+  if (!unconditionalOccupied.has(fieldName)) {
     return fieldName;
   }
   return allocateBridgeAlias(fieldName, occupied);
@@ -989,11 +1025,22 @@ export function injectContextBridgesIntoSelections(
     return [...selections];
   }
 
-  function inject(typeName: string, sels: readonly SelectionNode[]): SelectionNode[] {
+  /**
+   * @param enclosingOccupied Response keys already taken at this same GraphQL
+   * object (siblings above nested fragments). Carried into recursive fragment
+   * injects so a nested `... on User` cannot re-allocate `__mesh_ctx_currency`
+   * that an enclosing sibling already owns. Not carried into field children
+   * (those are a new object level).
+   */
+  function inject(
+    typeName: string,
+    sels: readonly SelectionNode[],
+    enclosingOccupied?: ReadonlySet<string>,
+  ): SelectionNode[] {
     // Response keys at this object level (including nested fragment fields) —
     // nested mergeBridgeFields must reserve against siblings so an enclosing
     // `__mesh_ctx_currency: id` is not reused inside `... on User { … }`.
-    const levelOccupied = new Set<string>();
+    const levelOccupied = new Set<string>(enclosingOccupied ?? []);
     const levelUnaliased = new Set<string>();
     collectResponseKeyOccupancy(sels, levelOccupied, levelUnaliased, fragments);
 
@@ -1006,7 +1053,8 @@ export function injectContextBridgesIntoSelections(
           selectionSet: {
             kind: Kind.SELECTION_SET,
             selections: mergeBridgeFields(
-              inject(on, sel.selectionSet.selections),
+              // Same object level — pass occupied keys through nested fragments.
+              inject(on, sel.selectionSet.selections, levelOccupied),
               bridgesFor(on),
               fragments,
               levelOccupied,
@@ -1031,7 +1079,7 @@ export function injectContextBridgesIntoSelections(
           selectionSet: {
             kind: Kind.SELECTION_SET,
             selections: mergeBridgeFields(
-              inject(on, frag.selectionSet.selections),
+              inject(on, frag.selectionSet.selections, levelOccupied),
               bridgesFor(on),
               fragments,
               levelOccupied,
@@ -1058,6 +1106,7 @@ export function injectContextBridgesIntoSelections(
         ...sel,
         selectionSet: {
           kind: Kind.SELECTION_SET,
+          // New object level — do not inherit this level's occupied keys.
           selections: mergeBridgeFields(
             inject(returnType.name, sel.selectionSet.selections),
             bridgesFor(returnType.name),
@@ -1124,30 +1173,50 @@ function selectionHasConditionalDirective(sel: FieldNode | SelectionNode): boole
   return (directives ?? []).some(d => d.name.value === 'skip' || d.name.value === 'include');
 }
 
-/** True when `alias` is `__mesh_ctx_<fieldName>` or `__mesh_ctx_<fieldName>_<n>`. */
-function isAllocatedBridgeAlias(alias: string, fieldName: string): boolean {
-  const base = `${CONTEXT_BRIDGE_ALIAS_PREFIX}${fieldName}`;
-  if (alias === base) {
-    return true;
-  }
-  if (alias.startsWith(`${base}_`)) {
-    return /^\d+$/.test(alias.slice(base.length + 1));
-  }
-  return false;
+/** Response key a field contributes under GraphQL field-aliasing rules. */
+function fieldResponseKey(field: FieldNode): string {
+  return field.alias?.value ?? field.name.value;
 }
 
 /**
- * A field satisfies a bridge when it is the unaliased schema field or an
- * allocated `__mesh_ctx_*` bridge for that field (not a client alias).
+ * Bridge fields from context selections currently strip arguments; a client
+ * field with arguments must not reuse that bridge (different runtime value).
  */
-function fieldProvidesBridge(field: FieldNode, fieldName: string): boolean {
-  if (field.name.value !== fieldName || fieldHasConditionalDirective(field)) {
+function fieldArgsMatchBridge(field: FieldNode, bridge: FieldNode): boolean {
+  const fieldArgs = field.arguments ?? [];
+  const bridgeArgs = bridge.arguments ?? [];
+  if (fieldArgs.length !== bridgeArgs.length) {
     return false;
   }
-  if (field.alias == null) {
+  if (fieldArgs.length === 0) {
     return true;
   }
-  return isAllocatedBridgeAlias(field.alias.value, fieldName);
+  const bridgeByName = new Map(bridgeArgs.map(a => [a.name.value, print(a.value)]));
+  for (const a of fieldArgs) {
+    if (bridgeByName.get(a.name.value) !== print(a.value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * A field satisfies a bridge only when its response key equals the predicted
+ * bridge ResponseKey (natural name or allocated `__mesh_ctx_*`), the schema
+ * field name matches, arguments match, and it is unconditional.
+ */
+function fieldProvidesBridge(
+  field: FieldNode,
+  bridge: FieldNode,
+  predictedResponseKey: string,
+): boolean {
+  if (field.name.value !== bridge.name.value || fieldHasConditionalDirective(field)) {
+    return false;
+  }
+  if (fieldResponseKey(field) !== predictedResponseKey) {
+    return false;
+  }
+  return fieldArgsMatchBridge(field, bridge);
 }
 
 /** Internal response-key prefix when a client field occupies the bridge key. */
@@ -1189,13 +1258,14 @@ export function pathSegmentMatchesContextKey(
 }
 
 /**
- * Merge nested bridge children into an existing bridge-providing field,
- * including fields nested inside unconditional inline fragments. Returns a
- * new selection list when a provider was found; otherwise `null`.
+ * Merge nested bridge children into an existing bridge-providing field.
+ * Walks typed fragments only when merging children into a field that already
+ * satisfied the predicted ResponseKey (caller verified satisfaction).
  */
 function mergeNestedIntoBridgeProvider(
   selections: readonly SelectionNode[],
   bridge: FieldNode,
+  predictedResponseKey: string,
   fragments?: Record<string, FragmentDefinitionNode>,
   enclosingConditional = false,
 ): SelectionNode[] | null {
@@ -1205,7 +1275,11 @@ function mergeNestedIntoBridgeProvider(
   let found = false;
   const mapSels = (sels: readonly SelectionNode[], conditional: boolean): SelectionNode[] =>
     sels.map(sel => {
-      if (sel.kind === Kind.FIELD && !conditional && fieldProvidesBridge(sel, bridge.name.value)) {
+      if (
+        sel.kind === Kind.FIELD &&
+        !conditional &&
+        fieldProvidesBridge(sel, bridge, predictedResponseKey)
+      ) {
         found = true;
         return {
           ...sel,
@@ -1236,7 +1310,6 @@ function mergeNestedIntoBridgeProvider(
         if (!frag) {
           return sel;
         }
-        // Expand so nested children can be merged under the providing field.
         const expanded: SelectionNode = {
           kind: Kind.INLINE_FRAGMENT,
           typeCondition: frag.typeCondition,
@@ -1258,58 +1331,60 @@ function mergeNestedIntoBridgeProvider(
 }
 
 /**
- * True when selections already contain a field that satisfies the bridge
- * (unaliased or allocated `__mesh_ctx_*`), walking unconditional fragments.
+ * True when selections contain a field whose response key equals the predicted
+ * bridge key. Natural (unaliased) fields inside typed fragments do not count —
+ * they may not cover every applicable provider. Prior `__mesh_ctx_*`
+ * injections inside typed fragments do count so outer merge does not
+ * double-inject.
  */
 function selectionsProvideBridge(
   selections: readonly SelectionNode[],
-  fieldName: string,
+  bridge: FieldNode,
+  predictedResponseKey: string,
   fragments?: Record<string, FragmentDefinitionNode>,
   enclosingConditional = false,
-  visitedFragments?: Set<string>,
 ): boolean {
-  const visited = visitedFragments ?? new Set<string>();
+  const predictedIsAlias = predictedResponseKey !== bridge.name.value;
   for (const sel of selections) {
     if (sel.kind === Kind.FIELD) {
-      if (!enclosingConditional && fieldProvidesBridge(sel, fieldName)) {
+      if (!enclosingConditional && fieldProvidesBridge(sel, bridge, predictedResponseKey)) {
         return true;
       }
       continue;
     }
     if (sel.kind === Kind.INLINE_FRAGMENT) {
+      if (sel.typeCondition != null && !predictedIsAlias) {
+        // Narrowing + natural key: not a full-coverage provider.
+        continue;
+      }
       if (
         selectionsProvideBridge(
           sel.selectionSet.selections,
-          fieldName,
+          bridge,
+          predictedResponseKey,
           fragments,
           enclosingConditional || selectionHasConditionalDirective(sel),
-          visited,
         )
       ) {
         return true;
       }
       continue;
     }
-    if (sel.kind === Kind.FRAGMENT_SPREAD && fragments) {
-      if (visited.has(sel.name.value)) {
-        continue;
-      }
-      visited.add(sel.name.value);
+    // Named fragment spreads always narrow by type condition.
+    if (sel.kind === Kind.FRAGMENT_SPREAD && fragments && predictedIsAlias) {
       const frag = fragments[sel.name.value];
       if (
         frag &&
         selectionsProvideBridge(
           frag.selectionSet.selections,
-          fieldName,
+          bridge,
+          predictedResponseKey,
           fragments,
           enclosingConditional || selectionHasConditionalDirective(sel),
-          visited,
         )
       ) {
-        visited.delete(sel.name.value);
         return true;
       }
-      visited.delete(sel.name.value);
     }
   }
   return false;
@@ -1317,15 +1392,14 @@ function selectionsProvideBridge(
 
 /**
  * Merge bridge fields into a selection set. An aliased client selection of the
- * same schema field (e.g. `localCurrency: currency`) does **not** satisfy the
- * bridge: the rewrite reads the unaliased response key `currency`. Conditional
- * (`@skip`/`@include`) unaliased fields also do not satisfy the bridge —
- * including fields gated only by an enclosing fragment directive.
+ * same schema field (e.g. `localCurrency: currency` or a bare client
+ * `__mesh_ctx_currency: currency`) does **not** satisfy the bridge unless its
+ * response key equals the predicted ResponseKey. Conditional / typed-fragment
+ * / argument-bearing fields also do not satisfy.
  * When the bridge response key is occupied by a different field
  * (`currency: id`), inject the bridge under `__mesh_ctx_<name>` instead.
- * Occupancy walks inline fragments and named fragment spreads so a nested
- * `currency: id` is not missed. `seedOccupied` carries enclosing sibling
- * response keys so nested fragment merges cannot reuse a client alias.
+ * `seedOccupied` carries enclosing sibling response keys so nested fragment
+ * merges cannot reuse a client alias.
  */
 function mergeBridgeFields(
   selections: readonly SelectionNode[],
@@ -1338,11 +1412,33 @@ function mergeBridgeFields(
   }
   const seenUnaliased = new Set<string>();
   const occupiedResponseKeys = seedOccupied ?? new Set<string>();
+  const unconditionalOccupied = new Set<string>(seedOccupied);
   const seenFragmentKeys = new Set<string>();
   let out: SelectionNode[] = [];
-  collectResponseKeyOccupancy(selections, occupiedResponseKeys, seenUnaliased, fragments);
+  collectResponseKeyOccupancy(
+    selections,
+    occupiedResponseKeys,
+    seenUnaliased,
+    fragments,
+    undefined,
+    false,
+    false,
+    unconditionalOccupied,
+  );
+  // Snapshot of unconditional keys from the client (+ enclosing seed) before
+  // any typed-bridge interiors are merged. Sibling typed bridges may share
+  // natural field names under different type conditions (`... on A|B { someField }`)
+  // and must not force each other onto `__mesh_ctx_*`.
+  const typedInteriorSeed = new Set(unconditionalOccupied);
   for (const sel of selections) {
-    if (sel.kind === Kind.INLINE_FRAGMENT && sel.typeCondition) {
+    // Only unconditional typed fragments satisfy a typed bridge. A client
+    // `... on User @skip(if: true) { currency }` must not suppress injection of
+    // an unconditional `... on User { currency }` context bridge.
+    if (
+      sel.kind === Kind.INLINE_FRAGMENT &&
+      sel.typeCondition &&
+      !selectionHasConditionalDirective(sel)
+    ) {
       seenFragmentKeys.add(bridgeSelectionKey(sel));
     }
     out.push(sel);
@@ -1352,7 +1448,33 @@ function mergeBridgeFields(
       const key = bridgeSelectionKey(b);
       if (!seenFragmentKeys.has(key)) {
         seenFragmentKeys.add(key);
-        out.push(b);
+        // Rewrite interior against client/seed occupancy only (copy) so a
+        // sibling `currency: id` forces `__mesh_ctx_currency` inside the
+        // fragment, while sibling typed bridges stay independent.
+        const interior = mergeBridgeFields(
+          [],
+          selectionNodesToBridgeFields(b.selectionSet.selections),
+          fragments,
+          new Set(typedInteriorSeed),
+        );
+        out.push({
+          ...b,
+          selectionSet: {
+            kind: Kind.SELECTION_SET,
+            selections: interior,
+          },
+        });
+        // Field bridges later at this level still see these keys as occupied.
+        collectResponseKeyOccupancy(
+          interior,
+          occupiedResponseKeys,
+          new Set(),
+          fragments,
+          undefined,
+          selectionHasConditionalDirective(b),
+          b.typeCondition != null,
+          unconditionalOccupied,
+        );
       }
       continue;
     }
@@ -1360,37 +1482,52 @@ function mergeBridgeFields(
       out.push(b);
       continue;
     }
-    // Already satisfied by an unaliased field, a prior nested injection, or an
-    // allocated `__mesh_ctx_*` bridge — merge required children into it.
-    if (seenUnaliased.has(b.name.value) || selectionsProvideBridge(out, b.name.value, fragments)) {
+    const predictedKey = seenUnaliased.has(b.name.value)
+      ? b.name.value
+      : !unconditionalOccupied.has(b.name.value)
+        ? b.name.value
+        : allocateBridgeAlias(b.name.value, occupiedResponseKeys);
+
+    // Satisfied only when a field's response key equals the predicted key
+    // (covers unaliased reuse and prior nested `__mesh_ctx_*` injection).
+    if (selectionsProvideBridge(out, b, predictedKey, fragments)) {
       if (b.selectionSet) {
-        const merged = mergeNestedIntoBridgeProvider(out, b, fragments);
+        const merged = mergeNestedIntoBridgeProvider(out, b, predictedKey, fragments);
         if (merged) {
           out = merged;
         } else {
-          // Provider lives only under a fragment we could not rewrite in place
-          // (should be rare after expansion); inject a sibling so children are
+          // Narrowed/fragment-only provider: inject sibling so children are
           // still requested — GraphQL merges same-key selections.
-          out.push(b);
-          occupiedResponseKeys.add(b.alias?.value ?? b.name.value);
+          const sibling: FieldNode =
+            predictedKey === b.name.value
+              ? b
+              : { ...b, alias: { kind: Kind.NAME, value: predictedKey } };
+          out.push(sibling);
+          occupiedResponseKeys.add(predictedKey);
+          unconditionalOccupied.add(predictedKey);
+          typedInteriorSeed.add(predictedKey);
+          if (predictedKey === b.name.value) {
+            seenUnaliased.add(b.name.value);
+          }
         }
       }
       continue;
     }
-    // Response-key collision with a different field (e.g. `currency: id`),
-    // or with a client field already using `__mesh_ctx_<name>`.
-    if (occupiedResponseKeys.has(b.name.value)) {
-      const aliasName = allocateBridgeAlias(b.name.value, occupiedResponseKeys);
+    if (predictedKey !== b.name.value) {
       const aliased: FieldNode = {
         ...b,
-        alias: { kind: Kind.NAME, value: aliasName },
+        alias: { kind: Kind.NAME, value: predictedKey },
       };
-      occupiedResponseKeys.add(aliasName);
+      occupiedResponseKeys.add(predictedKey);
+      unconditionalOccupied.add(predictedKey);
+      typedInteriorSeed.add(predictedKey);
       out.push(aliased);
       continue;
     }
     seenUnaliased.add(b.name.value);
     occupiedResponseKeys.add(b.name.value);
+    unconditionalOccupied.add(b.name.value);
+    typedInteriorSeed.add(b.name.value);
     out.push(b);
   }
   return out;
