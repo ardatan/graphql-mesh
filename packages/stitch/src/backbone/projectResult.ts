@@ -167,12 +167,16 @@ function projectValue(
   }
   // Leaf scalars first — Date/Buffer/etc. are typeof 'object' but must serialize
   // (otherwise `{...date}` becomes `{}` and odata DateTime fields go empty).
-  // Enums always go through serialize so @inaccessible values stripped from the
-  // API schema (ANONYMOUS/FAMILY) null out instead of leaking subgraph strings.
-  // Other already-serialized primitives skip serialize (string→string scalars
-  // would become '' / enums-with-object-values would throw → null incorrectly).
+  // Enums: @inaccessible values stripped from the API schema (ANONYMOUS) must
+  // null out. Subgraph JSON usually already sends the enum *name* string — keep
+  // it when present on the schema; do not re-serialize names through
+  // `serialize` (object-valued enums throw → null). Internal object values still
+  // go through serialize → name. Other leaf primitives skip serialize.
   if (runtimeType && isLeafType(runtimeType)) {
     if (isEnumType(runtimeType)) {
+      if (typeof value === 'string') {
+        return runtimeType.getValue(value) ? value : null;
+      }
       try {
         return runtimeType.serialize(value);
       } catch {

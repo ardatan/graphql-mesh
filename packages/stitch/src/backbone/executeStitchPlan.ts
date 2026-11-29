@@ -1117,6 +1117,24 @@ function mergeShareableArrays(existing: any[], incoming: any[]): any[] {
       out[i] = right;
       continue;
     }
+    // Exclusive union members (OnlyA ↔ OnlyB): keep first-writer. Do not apply
+    // this to entity hops — interfaceObject returns the interface name while the
+    // parent may already carry a concrete __typename (Store vs Location).
+    if (
+      left != null &&
+      right != null &&
+      typeof left === 'object' &&
+      typeof right === 'object' &&
+      !Array.isArray(left) &&
+      !Array.isArray(right)
+    ) {
+      const lt = (left as any).__typename;
+      const rt = (right as any).__typename;
+      if (lt != null && rt != null && lt !== rt) {
+        out[i] = left;
+        continue;
+      }
+    }
     out[i] = mergeEntityValues(left, right);
   }
   return out;
@@ -1145,19 +1163,22 @@ function mergeEntityValues(existing: any, incoming: any): any {
     const right = incoming as Record<string, any>;
     const lt = left.__typename as string | undefined;
     const rt = right.__typename as string | undefined;
-    if (lt != null && rt != null && lt !== rt) {
-      return existing;
-    }
     const out: Record<string, any> = { ...left };
     for (const key of Object.keys(right)) {
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
         continue;
       }
       if (key === '__typename') {
-        out[key] = rt ?? lt;
+        // Prefer an already-resolved concrete typename over interfaceObject.
+        out[key] = lt ?? rt;
         continue;
       }
       out[key] = mergeEntityValues(left[key], right[key]);
+    }
+    if (lt != null) {
+      out.__typename = lt;
+    } else if (rt != null) {
+      out.__typename = rt;
     }
     return out;
   }

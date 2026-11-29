@@ -3393,10 +3393,7 @@ function planRootField(
         // Query.media @provides(animals { id name }) → under animals, id/name
         // stay provided (provides-on-interface). Looking up Media.animals alone
         // misses that nested coverage.
-        const nestedProvidesSs = getNestedProvidesSelectionSet(
-          mediaProvidesOrigin,
-          sel.name.value,
-        );
+        const nestedProvidesSs = getNestedProvidesSelectionSet(mediaProvidesOrigin, sel.name.value);
         const fromNestedOrigin = nestedProvidesSs
           ? fieldNamesFromProvidesSelectionSet(nestedProvidesSs)
           : undefined;
@@ -3421,9 +3418,7 @@ function planRootField(
             fragments,
             stitchingInfo,
             schema,
-            effectiveNestedProvided.size
-              ? effectiveNestedProvided
-              : provided,
+            effectiveNestedProvided.size ? effectiveNestedProvided : provided,
             {
               parentTypeName: returnTypeName!,
               parentFieldName: sel.name.value,
