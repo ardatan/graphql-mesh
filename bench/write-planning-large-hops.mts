@@ -1,8 +1,8 @@
 /**
  * Hop-count sidecar for Bench sticky (visibility + gate).
  *
- * Same fixture + band math as unit fold-gates — no plan-time Hz. Sticky fails
- * if Mesh hops rise vs master or exceed ceil(Hive×1.15)+2.
+ * Same fixture as unit fold-gates — no plan-time Hz. Sticky fails if Mesh hops
+ * > master hops or Mesh hops > Hive Router QP hops (no ceil cushion).
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

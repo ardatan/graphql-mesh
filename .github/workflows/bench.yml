@@ -269,8 +269,8 @@ jobs:
                 '\n_No successful master Bench baseline — ratio gate skipped._\n';
             }
 
-            // Hop counts sticky + gate: fail if Mesh hops increase vs master, or
-            // exceed fold-gate ceiling ceil(Hive×1.15)+2. No cold plan Hz.
+            // Hop counts sticky + gate: fail if Mesh > master OR Mesh > Hive
+            // Router QP for that query. No ceil(Hive×1.15)+2 cushion. No cold plan Hz.
             function loadPlanningLargeHops(dir, runner) {
               const p = path.join(dir, `bench-results-${runner}`, 'planning-large-hops.json');
               if (!fs.existsSync(p)) return null;
@@ -290,26 +290,24 @@ jobs:
                 '',
                 '### planning-large hop counts',
                 '',
-                '| Query | Mesh hops | Hive Router QP | Ceiling | vs master Mesh |',
-                '|---|---:|---:|---:|---:|',
+                '| Query | Mesh hops | Hive Router QP | vs master Mesh |',
+                '|---|---:|---:|---:|',
               ];
               for (const [name, row] of Object.entries(hopsPr.queries)) {
                 const backbone = row.backbone;
                 const hive = row.hiveRouterRustQp;
-                const ceiling = row.ceiling;
                 const masterHop = hopsMaster?.queries?.[name]?.backbone;
                 let vs = '—';
                 let hopBad = false;
-                if (isFiniteNumber(backbone) && isFiniteNumber(ceiling) && backbone > ceiling) {
+                if (isFiniteNumber(backbone) && isFiniteNumber(hive) && backbone > hive) {
                   hopBad = true;
                   regressions.push(
-                    `${name}: Mesh ${backbone} hops > band ceiling ${ceiling} (Hive Router QP ${hive})`,
+                    `${name}: Mesh ${backbone} hops > Hive Router QP ${hive}`,
                   );
                 }
                 if (isFiniteNumber(backbone) && isFiniteNumber(masterHop)) {
                   const d = backbone - masterHop;
                   vs = `${backbone} vs ${masterHop} (${d >= 0 ? '+' : ''}${d})`;
-                  // Any hop increase vs master fails sticky (same spirit as Hz gate).
                   if (backbone > masterHop) {
                     hopBad = true;
                     regressions.push(
@@ -320,7 +318,7 @@ jobs:
                   vs = `${backbone} (no master hops baseline)`;
                 }
                 lines.push(
-                  `| \`${name}\` | ${backbone} | ${hive} | ${ceiling} | ${vs}${hopBad ? ' ❌' : ''} |`,
+                  `| \`${name}\` | ${backbone} | ${hive} | ${vs}${hopBad ? ' ❌' : ''} |`,
                 );
               }
               if (isFiniteNumber(hopsPr.maxRatio)) {
@@ -331,7 +329,7 @@ jobs:
               }
               lines.push(
                 '',
-                '_Hop gate: fail if Mesh hops increase vs master, or exceed ceil(Hive×1.15)+2. Unit fold-gates remain assert authority. No cold plan Hz._',
+                '_Hop gate: fail if Mesh hops > master hops, or Mesh hops > Hive Router QP hops. No cold plan Hz._',
               );
               hopsBlock = lines.join('\n');
             }
