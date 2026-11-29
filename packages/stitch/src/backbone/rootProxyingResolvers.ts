@@ -219,15 +219,27 @@ function applyBackboneResult(
           pushUnpathedError(value, error);
           continue;
         }
-        // Failed whole list item (`['items', 0]` → null): put the Error in the
-        // slot so graphql-js completion reports it at that index (siblings stay).
-        if (path.length === 2 && value[path[1] as number] == null) {
-          value[path[1] as number] = error;
-          continue;
+        // Failed list slot (`['items', 0]` or nested `['items', 0, 1]` → null):
+        // put the Error in that numeric slot so completion reports it (siblings stay).
+        const lastSeg = path[path.length - 1];
+        if (typeof lastSeg === 'number') {
+          let parentArr: any = value;
+          let ok = true;
+          for (let i = 1; i < path.length - 1; i++) {
+            parentArr = parentArr?.[path[i] as string | number];
+            if (parentArr == null) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok && Array.isArray(parentArr) && parentArr[lastSeg] == null) {
+            parentArr[lastSeg] = error;
+            continue;
+          }
         }
         let target: any = value;
-        // path.length === 2 → item at path[1]; longer → parent of the leaf.
-        const last = path.length === 2 ? path.length : path.length - 1;
+        // Walk to parent of the leaf for object-field errors inside list items.
+        const last = path.length - 1;
         for (let i = 1; i < last; i++) {
           target = target?.[path[i] as string | number];
           if (target == null) {
@@ -395,6 +407,8 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
             operationName: info.operation.name?.value,
             // Shared executor: omit schema → request.info.schema.
             info,
+            // Propagate client abort into proxied subgraph Fetches.
+            signal: typeof info.getAbortSignal === 'function' ? info.getAbortSignal() : undefined,
           };
           const vv = info.variableValues as
             | { sources?: Record<string, unknown>; coerced?: unknown }
@@ -408,9 +422,17 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
             (vv as { sources: unknown }).sources != null &&
             typeof (vv as { sources: unknown }).sources === 'object'
           ) {
-            (request as any)[SUPPLIED_VARIABLE_NAMES] = Object.keys(
-              (vv as { sources: Record<string, unknown> }).sources,
-            );
+            // GraphQL 17 may list signature-only sources for omitted defaults —
+            // only names with an own `value` were client-supplied (null counts).
+            const sources = (vv as { sources: Record<string, unknown> }).sources;
+            (request as any)[SUPPLIED_VARIABLE_NAMES] = Object.keys(sources).filter(name => {
+              const src = sources[name];
+              return (
+                src != null &&
+                typeof src === 'object' &&
+                Object.prototype.hasOwnProperty.call(src, 'value')
+              );
+            });
           }
           // Sync backbone results stay sync (fakePromise) - no Promise.resolve
           // microtask. Share one MaybePromise across sibling root fields.

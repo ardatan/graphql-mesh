@@ -135,9 +135,29 @@ type ReuseSelectionInfo = {
   leafOnly: boolean;
   /** Top-level response keys (excl. __typename); deep nests still listed. */
   topKeys: string[];
+  /** True when any selectable field carries arguments (not reuse-safe). */
+  hasArguments: boolean;
 };
 
 const reuseSelectionInfoCache = new WeakMap<SelectionSetNode, ReuseSelectionInfo>();
+
+function selectionHasArguments(selectionSet: SelectionSetNode): boolean {
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      if (sel.arguments?.length) {
+        return true;
+      }
+      if (sel.selectionSet && selectionHasArguments(sel.selectionSet)) {
+        return true;
+      }
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      if (selectionHasArguments(sel.selectionSet)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 function getReuseSelectionInfo(selectionSet: SelectionSetNode): ReuseSelectionInfo {
   const cached = reuseSelectionInfoCache.get(selectionSet);
@@ -160,7 +180,11 @@ function getReuseSelectionInfo(selectionSet: SelectionSetNode): ReuseSelectionIn
       leafOnly = false;
     }
   }
-  const info: ReuseSelectionInfo = { leafOnly, topKeys };
+  const info: ReuseSelectionInfo = {
+    leafOnly,
+    topKeys,
+    hasArguments: selectionHasArguments(selectionSet),
+  };
   reuseSelectionInfoCache.set(selectionSet, info);
   return info;
 }
@@ -192,6 +216,10 @@ function selectionSatisfiedByDeep(
     if (sel.kind === Kind.FIELD) {
       if (sel.name.value === '__typename') {
         continue;
+      }
+      // Argument-bearing fields are invocation-specific — never treat as reused.
+      if (sel.arguments?.length) {
+        return false;
       }
       sawApplicableSelection = true;
       const key = sel.alias?.value ?? sel.name.value;
@@ -278,6 +306,10 @@ function selectionSatisfiedBy(
     return false;
   }
   const info = getReuseSelectionInfo(selectionSet);
+  // Arg-bearing selections are invocation-specific — never reuse from cache.
+  if (info.hasArguments) {
+    return false;
+  }
   if (info.leafOnly) {
     return leafKeysSatisfied(value, info.topKeys);
   }
@@ -313,6 +345,10 @@ function copySelectionFromCached(
         if (parent.__typename == null && cached.__typename != null) {
           parent.__typename = cached.__typename;
         }
+        continue;
+      }
+      // Never copy arg-bearing fields from a prior invocation's cache.
+      if (sel.arguments?.length) {
         continue;
       }
       const key = sel.alias?.value ?? sel.name.value;
@@ -769,10 +805,18 @@ function harvestEmbeddedErrors(
     return null;
   }
   if (Array.isArray(value)) {
+    // Copy-on-write: never assign into resolver-owned / frozen arrays.
+    let out: any[] | null = null;
     for (let i = 0; i < value.length; i++) {
-      value[i] = harvestEmbeddedErrors(value[i], [...path, i] as Array<string | number>, errors);
+      const next = harvestEmbeddedErrors(value[i], [...path, i] as Array<string | number>, errors);
+      if (next !== value[i]) {
+        if (!out) {
+          out = value.slice();
+        }
+        out[i] = next;
+      }
     }
-    return value;
+    return out ?? value;
   }
   if (typeof value === 'object') {
     // Only walk plain / ExternalObject records — skip Date, Buffer, etc.
@@ -780,13 +824,22 @@ function harvestEmbeddedErrors(
     if (proto !== Object.prototype && proto !== null) {
       return value;
     }
-    for (const key of Object.keys(value)) {
-      value[key] = harvestEmbeddedErrors(
+    // Copy-on-write: frozen resolver records must not be mutated in place.
+    let out: Record<string, any> | null = null;
+    for (const key of Object.keys(value as object)) {
+      const next = harvestEmbeddedErrors(
         value[key],
         [...path, key] as Array<string | number>,
         errors,
       );
+      if (next !== value[key]) {
+        if (!out) {
+          out = Object.assign(Object.create(null), value) as Record<string, any>;
+        }
+        out[key] = next;
+      }
     }
+    return out ?? value;
   }
   return value;
 }

@@ -34,25 +34,6 @@ import {
 import type { PathSegment, StitchPlan, StitchPlanNode, StitchRunIfClause } from './types.js';
 
 /**
- * Fill omitted operation variables from their GraphQL default values so
- * `@skip`/`@include` and collectFields can evaluate without throwing.
- */
-/**
- * Shallow-copy request variables for execute / projection.
- * Do not strip Yoga `undefined` placeholders or fill defaults here — execute
- * fills defaults and drops ghosts on first read via `ensureVariableValue`.
- * Plan cache is variable-independent (`runIf` + forced skip/include); coercion
- * of declared defaults stays on-demand so unused names stay untouched.
- */
-export function coerceOperationVariables(
-  _operation: OperationDefinitionNode,
-  variableValues: Record<string, any>,
-): Record<string, any> {
-  void _operation;
-  return { ...variableValues };
-}
-
-/**
  * Aggressive (earliest-wave) fold only kicks in when the plan still has many
  * foldable entity hops after the safe exact-dependsOn pass. Federation-example
  * TestQuery stays under this threshold so continuous dispatch is preserved;
@@ -4852,10 +4833,19 @@ function selectionIdentity(sel: SelectionNode): string {
     const args = sel.arguments?.length
       ? JSON.stringify(sel.arguments.map(a => [a.name.value, a.value]))
       : '';
-    return `f:${sel.alias?.value ?? ''}:${sel.name.value}:${args}`;
+    const dirs = sel.directives?.length
+      ? JSON.stringify(sel.directives.map(d => d.name.value))
+      : '';
+    // Nested selections must participate — `details { name }` vs `details { code }`
+    // share the same field name/args and must not collapse into one Fetch path.
+    const nested = sel.selectionSet ? `{${selectionSetKey(sel.selectionSet)}}` : '';
+    return `f:${sel.alias?.value ?? ''}:${sel.name.value}:${args}:${dirs}${nested}`;
   }
   if (sel.kind === Kind.INLINE_FRAGMENT) {
-    return `i:${sel.typeCondition?.name.value ?? ''}`;
+    const dirs = sel.directives?.length
+      ? JSON.stringify(sel.directives.map(d => d.name.value))
+      : '';
+    return `i:${sel.typeCondition?.name.value ?? ''}:${dirs}{${selectionSetKey(sel.selectionSet)}}`;
   }
   if (sel.kind === Kind.FRAGMENT_SPREAD) {
     return `s:${sel.name.value}`;
@@ -6180,7 +6170,8 @@ function selectionNavigatesMergedEntity(
   schema: GraphQLSchema,
 ): boolean {
   const parent = schema.getType(parentTypeName);
-  if (!parent || (!isObjectType(parent) && !isInterfaceType(parent))) {
+  // Unions: walk `... on Member` via INLINE_FRAGMENT (no getFields on the union).
+  if (!parent || (!isObjectType(parent) && !isInterfaceType(parent) && !isUnionType(parent))) {
     return false;
   }
   for (const sel of ss.selections) {
@@ -6195,6 +6186,13 @@ function selectionNavigatesMergedEntity(
       continue;
     }
     if (sel.name.value === '__typename') {
+      continue;
+    }
+    if (isUnionType(parent)) {
+      // Unions have no fields — only fragments navigate; keep walking under parent.
+      if (selectionNavigatesMergedEntity(sel.selectionSet, parentTypeName, stitchingInfo, schema)) {
+        return true;
+      }
       continue;
     }
     const field = parent.getFields()[sel.name.value];
@@ -7047,6 +7045,11 @@ function buildCompletePlan(
     operation.selectionSet,
     fragments,
   )) {
+    // Literal @skip/@include first — including introspection — so omitted fields
+    // never create Islands. Variable gates stay on wrapRootFieldWithRunIf.
+    if (isUnconditionallyOmittedBySkipInclude(fieldNode)) {
+      continue;
+    }
     // Mixed ops: plan introspection roots as Islands so `__type`/`__schema`
     // resolve alongside ordinary fields. Pure introspection never reaches the
     // planner (executor createDefaultExecutor path).
@@ -7060,9 +7063,6 @@ function buildCompletePlan(
           fieldNode: cleaned,
         }),
       );
-      continue;
-    }
-    if (isUnconditionallyOmittedBySkipInclude(fieldNode)) {
       continue;
     }
     // runIf decides the root field; strip only own directives so nested

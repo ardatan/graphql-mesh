@@ -302,18 +302,50 @@ export function filterSelectionSetForSubschema(
           }
           continue;
         }
-        if (!schema.getType(on) || !members.has(on)) {
+        if (!schema.getType(on)) {
           continue;
         }
-        const filtered = filterSelectionSetForSubschema(
-          sel.selectionSet,
-          on,
-          schema,
-          fragments,
-          fieldNodesByField,
-        );
-        if (filtered.selections.length) {
-          next.push({ ...sel, selectionSet: filtered });
+        if (members.has(on)) {
+          const filtered = filterSelectionSetForSubschema(
+            sel.selectionSet,
+            on,
+            schema,
+            fragments,
+            fieldNodesByField,
+          );
+          if (filtered.selections.length) {
+            next.push({ ...sel, selectionSet: filtered });
+          }
+          continue;
+        }
+        // Overlapping interface (e.g. Named on union members): expand onto each
+        // overlapping concrete — same rule as nestedDepsExistOnTarget.
+        if (!fragmentTypeOverlapsParent(schema, type, on)) {
+          continue;
+        }
+        for (const memberName of members) {
+          const memberType = schema.getType(memberName);
+          if (!memberType || !fragmentTypeOverlapsParent(schema, memberType, on)) {
+            continue;
+          }
+          const filtered = filterSelectionSetForSubschema(
+            sel.selectionSet,
+            memberName,
+            schema,
+            fragments,
+            fieldNodesByField,
+          );
+          if (filtered.selections.length) {
+            next.push({
+              kind: Kind.INLINE_FRAGMENT,
+              typeCondition: {
+                kind: Kind.NAMED_TYPE,
+                name: { kind: Kind.NAME, value: memberName },
+              },
+              directives: sel.directives,
+              selectionSet: filtered,
+            });
+          }
         }
         continue;
       }
@@ -350,6 +382,35 @@ export function filterSelectionSetForSubschema(
           continue;
         }
         if (!members.has(on)) {
+          // Overlapping interface spread: expand onto concrete members.
+          if (!fragmentTypeOverlapsParent(schema, type, on)) {
+            continue;
+          }
+          const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
+          for (const memberName of members) {
+            const memberType = schema.getType(memberName);
+            if (!memberType || !fragmentTypeOverlapsParent(schema, memberType, on)) {
+              continue;
+            }
+            const filtered = filterSelectionSetForSubschema(
+              frag.selectionSet,
+              memberName,
+              schema,
+              fragments,
+              fieldNodesByField,
+            );
+            if (filtered.selections.length) {
+              next.push({
+                kind: Kind.INLINE_FRAGMENT,
+                typeCondition: {
+                  kind: Kind.NAMED_TYPE,
+                  name: { kind: Kind.NAME, value: memberName },
+                },
+                directives: directives.length ? directives : undefined,
+                selectionSet: filtered,
+              });
+            }
+          }
           continue;
         }
         const filtered = filterSelectionSetForSubschema(

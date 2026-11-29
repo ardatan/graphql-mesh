@@ -17,7 +17,7 @@ import {
   type Executor,
 } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
-import { buildStitchPlan, coerceOperationVariables } from './buildStitchPlan.js';
+import { buildStitchPlan } from './buildStitchPlan.js';
 import { executeStitchPlan } from './executeStitchPlan.js';
 import { projectDataToOperation } from './projectResult.js';
 import { ensureVariableValue } from './runIf.js';
@@ -253,11 +253,6 @@ export function executor(
 
   const plan = getCachedPlan(activeSchema, request);
   const op = operation;
-  const coerced = coerceOperationVariables(op, request.variables ?? {});
-  const requestWithCoercedVars: ExecutionRequest = {
-    ...request,
-    variables: coerced,
-  };
 
   if (plan.incomplete) {
     return {
@@ -272,7 +267,9 @@ export function executor(
   }
 
   return handleMaybePromise(
-    () => executeStitchPlan(activeSchema, plan, requestWithCoercedVars),
+    // executeStitchPlan shallow-copies variables into its own live map — pass
+    // the request through; no executor-level wrapper/copy.
+    () => executeStitchPlan(activeSchema, plan, request),
     (result: ExecutionResult) => {
       if (isAsyncIterable(result)) {
         return result;
@@ -282,18 +279,19 @@ export function executor(
       // (`request.info`) keep local root leaves gateway-internal; direct
       // executor clients receive serialized wire values.
       const projectionErrors: GraphQLError[] = [];
-      // Projection reads skip/include / args via getVariableValues — fill
-      // defaults and drop Yoga ghosts on-demand for every declared name.
+      // Projection-only bag: ensureVariableValue writes defaults / drops Yoga
+      // ghosts; execute's copy is gone after the plan returns.
+      const projectionVars = { ...(request.variables ?? {}) };
       for (const def of op.variableDefinitions ?? []) {
-        ensureVariableValue(coerced, def.variable.name.value, plan.variableDefaults);
+        ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
       }
       const data = projectDataToOperation(
         activeSchema,
         op,
         plan.fragments,
-        coerced,
+        projectionVars,
         result.data as any,
-        requestWithCoercedVars.context,
+        request.context,
         projectionErrors,
         request.info != null,
       ) as any;

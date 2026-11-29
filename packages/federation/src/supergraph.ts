@@ -2333,6 +2333,10 @@ export function getStitchedSchemaFromSupergraphSdl(opts: GetStitchedSchemaFromSu
   const filterOnStitchedSchema = stitchSchemasOpts.onStitchedSchema!;
   opts.onStitchingOptions?.(stitchSchemasOpts);
   const afterHook = stitchSchemasOpts.onStitchedSchema ?? filterOnStitchedSchema;
+  const progressiveOverrideLabels = (
+    stitchSchemasOpts.schemaExtensions as SchemaExtensions | undefined
+  )?.schemaExtensions?.overrideLabels as Set<string> | undefined;
+  const progressiveOverrideHandler = opts.handleProgressiveOverride;
 
   stitchSchemasOpts.onStitchedSchema = (schema: GraphQLSchema) => {
     let next = filterOnStitchedSchema(schema) || schema;
@@ -2341,15 +2345,31 @@ export function getStitchedSchemaFromSupergraphSdl(opts: GetStitchedSchemaFromSu
       if (userOnStitchedSchema) {
         next = userOnStitchedSchema(next) || next;
       }
-      return next;
+    } else {
+      // Replacement or wrap of the filter hook: user once, then the post-filter
+      // hook once. Non-delegating replacements receive the filtered schema;
+      // wraps that re-call filter see an already-filtered schema (idempotent).
+      if (userOnStitchedSchema) {
+        next = userOnStitchedSchema(next) || next;
+      }
+      next = afterHook(next) || next;
     }
-    // Replacement or wrap of the filter hook: user once, then the post-filter
-    // hook once. Non-delegating replacements receive the filtered schema;
-    // wraps that re-call filter see an already-filtered schema (idempotent).
-    if (userOnStitchedSchema) {
-      next = userOnStitchedSchema(next) || next;
+    // Hook may replace stitchingInfo — re-wire progressive-override metadata
+    // onto the final object (inner filter already stamped the pre-hook one).
+    const info = next.extensions?.stitchingInfo as
+      | {
+          overrideLabels?: Iterable<string>;
+          handleProgressiveOverride?: ProgressiveOverrideHandler;
+        }
+      | undefined;
+    if (info != null) {
+      if (progressiveOverrideLabels?.size) {
+        info.overrideLabels = progressiveOverrideLabels;
+      }
+      if (progressiveOverrideHandler != null) {
+        info.handleProgressiveOverride = progressiveOverrideHandler;
+      }
     }
-    next = afterHook(next) || next;
     return next;
   };
   return stitchSchemas(stitchSchemasOpts);
