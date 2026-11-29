@@ -531,35 +531,6 @@ exports[`should consistently explain the query plan 1`] = `
       {
         "query": "query TestQuery($representations: [_Any!]!) {
   _entities(representations: $representations) {
-    ... on Product {
-      __typename
-      name
-      price
-      weight
-    }
-  }
-}",
-        "subgraphName": "products",
-        "variables": {
-          "representations": [
-            {
-              "__typename": "Product",
-              "upc": "1",
-            },
-            {
-              "__typename": "Product",
-              "upc": "2",
-            },
-            {
-              "__typename": "Product",
-              "upc": "3",
-            },
-          ],
-        },
-      },
-      {
-        "query": "query TestQuery($representations: [_Any!]!) {
-  _entities(representations: $representations) {
     ... on User {
       __typename
       reviews {
@@ -670,30 +641,6 @@ exports[`should consistently explain the query plan 1`] = `
             {
               "__typename": "Product",
               "upc": "3",
-            },
-          ],
-        },
-      },
-      {
-        "query": "query TestQuery($representations: [_Any!]!) {
-  _entities(representations: $representations) {
-    ... on User {
-      __typename
-      username
-      name
-    }
-  }
-}",
-        "subgraphName": "accounts",
-        "variables": {
-          "representations": [
-            {
-              "__typename": "User",
-              "id": "1",
-            },
-            {
-              "__typename": "User",
-              "id": "2",
             },
           ],
         },
