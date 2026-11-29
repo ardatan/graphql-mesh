@@ -39,6 +39,7 @@ import {
   type PathSegment,
   type StitchPlan,
   type StitchPlanNode,
+  type StitchRunIf,
   type StitchRunIfClause,
 } from './types.js';
 
@@ -2048,19 +2049,39 @@ function restampSkipIncludeFromOriginals(
   selectionSet: SelectionSetNode,
   originals: FieldNode[],
 ): SelectionSetNode {
-  const byKey = new Map<string, FieldNode>();
+  // Multiple originals per response key (badge @include($a) + badge @include($b)):
+  // GraphQL AND of directives on one field cannot express OR across occurrences.
+  // Leave the field ungated here — hop/Island runIf carries the OR.
+  const byKey = new Map<string, FieldNode[]>();
   for (const f of originals) {
-    byKey.set(f.alias?.value ?? f.name.value, f);
+    const k = f.alias?.value ?? f.name.value;
+    const list = byKey.get(k);
+    if (list) {
+      list.push(f);
+    } else {
+      byKey.set(k, [f]);
+    }
   }
   let changed = false;
   const selections = selectionSet.selections.map(sel => {
     if (sel.kind !== Kind.FIELD) {
       return sel;
     }
-    const orig = byKey.get(sel.alias?.value ?? sel.name.value);
-    if (!orig) {
+    const origs = byKey.get(sel.alias?.value ?? sel.name.value);
+    if (!origs?.length) {
       return sel;
     }
+    const gateIds = new Set(
+      origs.map(o =>
+        directivesIdentity(
+          (o.directives ?? []).filter(d => d.name.value === 'skip' || d.name.value === 'include'),
+        ),
+      ),
+    );
+    if (gateIds.size > 1) {
+      return sel;
+    }
+    const orig = origs[0]!;
     const gates = (orig.directives ?? []).filter(
       d => d.name.value === 'skip' || d.name.value === 'include',
     );
@@ -7744,6 +7765,67 @@ function wrapRootFieldWithRunIf(field: FieldNode, plan: StitchPlanNode): StitchP
   return stampRunIf(plan, gate.clauses);
 }
 
+/** Assign `runIf` onto every hop (does not AND with existing — replaces). */
+function assignRunIfDeep(node: StitchPlanNode, runIf: StitchRunIf | undefined): StitchPlanNode {
+  if (node.kind === 'Fetch') {
+    return { ...node, runIf };
+  }
+  if (node.kind === 'BatchFetch') {
+    return {
+      ...node,
+      runIf,
+      aliases: node.aliases.map(a => ({ ...a, runIf })),
+    };
+  }
+  if (node.kind === 'Island') {
+    return {
+      ...node,
+      runIf,
+      continue: node.continue ? assignRunIfDeep(node.continue, runIf) : undefined,
+    };
+  }
+  if (node.kind === 'Condition') {
+    return {
+      ...node,
+      ifClause: node.ifClause ? assignRunIfDeep(node.ifClause, runIf) : undefined,
+      elseClause: node.elseClause ? assignRunIfDeep(node.elseClause, runIf) : undefined,
+    };
+  }
+  if (node.kind === 'Sequence' || node.kind === 'Parallel') {
+    return { kind: node.kind, nodes: node.nodes.map(n => assignRunIfDeep(n, runIf)) };
+  }
+  return node;
+}
+
+/**
+ * Same response-key root occurrences (`increment` under `$a` and `$b`) must
+ * become one hop with OR of their gates — GraphQL collects them as one field.
+ */
+function wrapRootOccurrencesWithOrRunIf(
+  occurrences: FieldNode[],
+  plan: StitchPlanNode,
+): StitchPlanNode {
+  let dnf: StitchRunIf | undefined;
+  let sawGate = false;
+  for (const field of occurrences) {
+    const gate = skipIncludeGateFromDirectives(field.directives);
+    if ('omit' in gate) {
+      continue;
+    }
+    if (!gate.clauses.length) {
+      // Unconditional occurrence → always run.
+      return plan;
+    }
+    const group: StitchRunIf = [gate.clauses];
+    dnf = !sawGate ? group : orRunIf(dnf, group);
+    sawGate = true;
+  }
+  if (!sawGate) {
+    return { kind: 'Parallel', nodes: [] };
+  }
+  return assignRunIfDeep(plan, dnf);
+}
+
 /**
  * Plan-time vars that keep every `@skip`/`@include` selection present so one
  * document plan covers all runtime maps. Nested directives stay on the AST and
@@ -7826,23 +7908,41 @@ function buildCompletePlan(
   // conditional selections while planning; subgraphs still see the directives.
   const planVars = variablesForcingSkipIncludePresent(operation, fragments, variableValues);
   planCtx.planVars = planVars;
+  // Group by response key so `... @include(if: $a) { increment }` +
+  // `... @include(if: $b) { increment }` is one mutation/query hop with OR gates.
+  const rootOccs = new Map<string, FieldNode[]>();
+  const rootOrder: string[] = [];
   for (const fieldNode of collectRootFieldNodesPreservingSkipInclude(
     operation.selectionSet,
     fragments,
   )) {
-    // Literal @skip/@include first — including introspection — so omitted fields
-    // never create Islands. Variable gates stay on wrapRootFieldWithRunIf.
     if (isUnconditionallyOmittedBySkipInclude(fieldNode)) {
       continue;
     }
+    const cleaned = stripOwnSkipIncludeDirectives(fieldNode);
+    const key =
+      fieldNode.name.value === '__schema' || fieldNode.name.value === '__type'
+        ? `intro:${fieldNode.name.value}:${directivesIdentity(fieldNode.directives)}`
+        : fieldNodeKey(cleaned);
+    const list = rootOccs.get(key);
+    if (list) {
+      list.push(fieldNode);
+    } else {
+      rootOccs.set(key, [fieldNode]);
+      rootOrder.push(key);
+    }
+  }
+  for (const key of rootOrder) {
+    const occurrences = rootOccs.get(key)!;
+    const first = occurrences[0]!;
     // Mixed ops: plan introspection roots as Islands so `__type`/`__schema`
     // resolve alongside ordinary fields. Pure introspection never reaches the
     // planner (executor createDefaultExecutor path).
-    if (fieldNode.name.value === '__schema' || fieldNode.name.value === '__type') {
+    if (first.name.value === '__schema' || first.name.value === '__type') {
       const rootType = getDefinedRootType(schema, operation.operation);
-      const cleaned = stripOwnSkipIncludeDirectives(fieldNode);
+      const cleaned = stripOwnSkipIncludeDirectives(first);
       rootNodes.push(
-        wrapRootFieldWithRunIf(fieldNode, {
+        wrapRootOccurrencesWithOrRunIf(occurrences, {
           kind: 'Island',
           parentTypeName: rootType.name,
           fieldNode: cleaned,
@@ -7850,20 +7950,25 @@ function buildCompletePlan(
       );
       continue;
     }
-    // runIf decides the root field; strip only own directives so nested
-    // @skip/@include remain for subgraph evaluation / provides-scope.
-    const cleaned = stripOwnSkipIncludeDirectives(fieldNode);
+    // Merge cleaned selections across occurrences; OR their gates on the hop.
+    let mergedCleaned = stripOwnSkipIncludeDirectives(first);
+    for (let i = 1; i < occurrences.length; i++) {
+      mergedCleaned = mergeFieldNodes(
+        mergedCleaned,
+        stripOwnSkipIncludeDirectives(occurrences[i]!),
+      );
+    }
     const planned = planRootField(
       schema,
       stitchingInfo,
       operation,
-      cleaned,
+      mergedCleaned,
       fragments,
       planCtx.planVars,
       planCtx,
       incompleteReasons,
     );
-    rootNodes.push(wrapRootFieldWithRunIf(fieldNode, planned));
+    rootNodes.push(wrapRootOccurrencesWithOrRunIf(occurrences, planned));
   }
 
   if (!rootNodes.length && incompleteReasons.length === 0) {
