@@ -748,21 +748,32 @@ function applyBridgeResponseKeys(
   allocatedOccupied?: Set<string>,
 ): StitchContextPathSegment[] {
   let current = selections;
-  const allocated = allocatedOccupied ?? new Set<string>();
+  // Occupancy is per GraphQL object level. Nested path segments (e.g.
+  // `{ profile { profile } }`) must not see the parent's response keys, or the
+  // inner field is forced onto `__mesh_ctx_*` while injection keeps the natural
+  // name. `allocatedOccupied` still accumulates top-level keys for sequential
+  // CAs against the same provider selections.
+  let levelAllocated = new Set<string>(allocatedOccupied);
+  let atProviderLevel = true;
   return path.map(seg => {
     if ('Alternatives' in seg) {
       // Typed alternatives (`... on A|B { someField }`) may share natural
       // response keys under different type conditions. Each alt starts from the
       // same pre-alternative snapshot so sibling branches do not force
-      // `__mesh_ctx_*` on each other; union keys into `allocated` only after
-      // all alternatives are rewritten (for later path segments / CAs).
-      const beforeAlts = new Set(allocated);
+      // `__mesh_ctx_*` on each other; only same-level keys sync back.
+      const beforeAlts = new Set(levelAllocated);
       const alternatives = seg.Alternatives.map(alt => {
         const altAllocated = new Set(beforeAlts);
         return applyBridgeResponseKeys(alt, current, fragments, altAllocated);
       });
       for (const alt of alternatives) {
-        collectResponseKeysFromPath(alt, allocated);
+        const top = firstLevelResponseKey(alt);
+        if (top) {
+          levelAllocated.add(top);
+          if (atProviderLevel) {
+            allocatedOccupied?.add(top);
+          }
+        }
       }
       return { Alternatives: alternatives };
     }
@@ -772,8 +783,11 @@ function applyBridgeResponseKeys(
     // Always stamp ResponseKey — including the natural field name — so the
     // reader never falls back to a bare `__mesh_ctx_*` client alias that
     // happens to share the prefix while the bridge is unaliased `currency`.
-    const responseKey = predictedBridgeResponseKey(current, seg.Key, fragments, allocated);
-    allocated.add(responseKey);
+    const responseKey = predictedBridgeResponseKey(current, seg.Key, fragments, levelAllocated);
+    levelAllocated.add(responseKey);
+    if (atProviderLevel) {
+      allocatedOccupied?.add(responseKey);
+    }
     const next: StitchContextPathSegment = { Key: seg.Key, ResponseKey: responseKey };
     if (responseKey === seg.Key) {
       // Unaliased field already present (or will be injected unaliased) —
@@ -793,26 +807,31 @@ function applyBridgeResponseKeys(
       // New aliased bridge — nested keys live only under that injection.
       current = [];
     }
+    // Nested object level: fresh occupancy (parent names must not leak).
+    levelAllocated = new Set<string>();
+    atProviderLevel = false;
     return next;
   });
 }
 
-/** Collect ResponseKey stamps from a rewritten bridge path into `into`. */
-function collectResponseKeysFromPath(path: StitchContextPathSegment[], into: Set<string>): void {
+/** Top-level ResponseKey of a rewritten bridge path (skips nested segments). */
+function firstLevelResponseKey(path: StitchContextPathSegment[]): string | undefined {
   for (const seg of path) {
     if ('Alternatives' in seg) {
       for (const alt of seg.Alternatives) {
-        collectResponseKeysFromPath(alt, into);
+        const top = firstLevelResponseKey(alt);
+        if (top) {
+          return top;
+        }
       }
       continue;
     }
     if ('TypenameEquals' in seg) {
       continue;
     }
-    if (seg.ResponseKey) {
-      into.add(seg.ResponseKey);
-    }
+    return seg.ResponseKey ?? seg.Key;
   }
+  return undefined;
 }
 
 /**

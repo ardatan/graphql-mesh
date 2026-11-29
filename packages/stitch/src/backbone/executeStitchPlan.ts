@@ -1920,6 +1920,21 @@ function forkEntityAtGatewayPath(
       if (UNPATHED_ERRORS_SYMBOL in child) {
         clone[UNPATHED_ERRORS_SYMBOL as any] = [...((child as any)[UNPATHED_ERRORS_SYMBOL] ?? [])];
       }
+      // Register ancestor clones as forks of the pre-COW object. An ordinary
+      // Fetch that captured the ancestor before this clone must still reach
+      // the live gateway path when it merges (only the leaf entity fork was
+      // registered above).
+      if (ctx) {
+        if (!ctx.entityForks) {
+          ctx.entityForks = new WeakMap();
+        }
+        const ancestorForks = ctx.entityForks.get(child);
+        if (ancestorForks) {
+          ancestorForks.push(clone);
+        } else {
+          ctx.entityForks.set(child, [clone]);
+        }
+      }
     } else {
       return fork;
     }
@@ -1962,11 +1977,16 @@ function tryExecuteEntitiesBatchWithContext(
           continue;
         }
         matched++;
-        pushContextEntityError(ctx, missing, {
-          ...locatedEntity,
-          groupKey: '',
-          contextVars: {},
-        });
+        pushContextEntityError(
+          ctx,
+          missing,
+          {
+            ...locatedEntity,
+            groupKey: '',
+            contextVars: {},
+          },
+          node.selectionSet,
+        );
       }
     }
     return matched > 0 ? Promise.resolve() : undefined;
@@ -2205,7 +2225,7 @@ function tryExecuteEntitiesBatchWithContext(
     if (!Array.isArray(entities)) {
       if (entities instanceof Error) {
         for (const item of prep.items) {
-          pushContextEntityError(ctx, entities, item);
+          pushContextEntityError(ctx, entities, item, node.selectionSet);
         }
         return;
       }
@@ -2228,7 +2248,7 @@ function tryExecuteEntitiesBatchWithContext(
       }
       const entityResult = entities[ki];
       if (entityResult instanceof Error) {
-        pushContextEntityError(ctx, entityResult, prep.items[i]!);
+        pushContextEntityError(ctx, entityResult, prep.items[i]!, node.selectionSet);
         continue;
       }
       if (entityResult == null || typeof entityResult !== 'object') {
@@ -2261,7 +2281,7 @@ function tryExecuteEntitiesBatchWithContext(
       if (prep.parentKeyIndex[i]! < 0) {
         continue;
       }
-      pushContextEntityError(ctx, error, prep.items[i]!);
+      pushContextEntityError(ctx, error, prep.items[i]!, node.selectionSet);
     }
     return null;
   };
@@ -2307,7 +2327,14 @@ function tryExecuteEntitiesBatchWithContext(
             aliased.responseKeys.map(() => counts),
           );
           if (unaliased.errors?.length) {
-            pushMappedContextBatchErrors(ctx, unaliased.errors, prepared, true, mergeReturnsList);
+            pushMappedContextBatchErrors(
+              ctx,
+              unaliased.errors,
+              prepared,
+              true,
+              mergeReturnsList,
+              node.selectionSet,
+            );
           }
           // When valuesFromResults is present, pass each group's full aliased
           // payload before key-count trimming so the callback can map extras
@@ -2366,7 +2393,14 @@ function tryExecuteEntitiesBatchWithContext(
           } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {
-            pushMappedContextBatchErrors(ctx, result.errors, [prep], false, mergeReturnsList);
+            pushMappedContextBatchErrors(
+              ctx,
+              result.errors,
+              [prep],
+              false,
+              mergeReturnsList,
+              node.selectionSet,
+            );
           }
           mergeGroupResult(prep, result.data?.[entry.fieldName]);
         },
@@ -2639,29 +2673,42 @@ function renameGroupVariables(
 /**
  * Map a subgraph entity Error onto each affected gateway response path.
  * Deduplicated representations emit one relocated error per parent position.
+ * Pathless failures expand onto each selected leaf response key (including
+ * aliases) so clients can identify which contextual fields failed.
  */
 
 function pushContextEntityError(
   ctx: BackboneExecutionContext,
   entityResult: Error,
   item: ContextLocatedEntity,
+  selectionSet?: SelectionSetNode,
 ): void {
+  const leaves = selectionSet ? leafResponseKeysFromSelection(selectionSet) : [];
+  const expandOntoLeaves = (error: GraphQLError) => {
+    if (leaves.length) {
+      for (const leaf of leaves) {
+        ctx.errors.push(relocatedError(error, [...item.gatewayPath, leaf]));
+      }
+      return;
+    }
+    ctx.errors.push(relocatedError(error, [...item.gatewayPath]));
+  };
+
   if (isGraphQLErrorLike(entityResult)) {
     const rest =
       entityResult.path?.length && typeof entityResult.path[1] === 'number'
         ? entityResult.path.slice(2)
         : (entityResult.path?.slice(1) ?? []);
-    ctx.errors.push(relocatedError(entityResult, [...item.gatewayPath, ...rest]));
+    if (rest.length) {
+      // Preserve subgraph child suffix (field / nested path).
+      ctx.errors.push(relocatedError(entityResult, [...item.gatewayPath, ...rest]));
+      return;
+    }
+    expandOntoLeaves(entityResult);
     return;
   }
-  // Pathless executor rejections (e.g. `new Error('connection reset')`) must
-  // still land on the public gateway path for the affected parent so clients
-  // can identify which contextual fields failed.
-  ctx.errors.push(
-    relocatedError(new GraphQLError(entityResult.message, { originalError: entityResult }), [
-      ...item.gatewayPath,
-    ]),
-  );
+  // Pathless executor rejections (e.g. `new Error('connection reset')`).
+  expandOntoLeaves(new GraphQLError(entityResult.message, { originalError: entityResult }));
 }
 
 /**
@@ -2681,11 +2728,49 @@ function pushMappedContextBatchErrors(
   prepared: ContextGroupPrep[],
   concatenated: boolean,
   mergeReturnsList: boolean,
+  selectionSet?: SelectionSetNode,
 ): void {
+  const leaves = selectionSet ? leafResponseKeysFromSelection(selectionSet) : [];
+  const relocateToParents = (
+    error: GraphQLError,
+    items: ContextLocatedEntity[],
+    suffix: ReadonlyArray<string | number>,
+  ) => {
+    for (const item of items) {
+      if (suffix.length) {
+        ctx.errors.push(relocatedError(error, [...item.gatewayPath, ...suffix]));
+        continue;
+      }
+      // Pathless / merge-root-only: expand onto each selected leaf response key
+      // (including aliases) so clients can identify the failed field.
+      if (leaves.length) {
+        for (const leaf of leaves) {
+          ctx.errors.push(relocatedError(error, [...item.gatewayPath, leaf]));
+        }
+      } else {
+        ctx.errors.push(relocatedError(error, [...item.gatewayPath]));
+      }
+    }
+  };
+
   for (const error of errors) {
     const path = error.path;
     if (!path?.length) {
-      ctx.errors.push(error);
+      // Truly pathless GraphQL errors — expand onto submitted parents' leaves.
+      const submitted: ContextLocatedEntity[] = [];
+      for (const prep of prepared) {
+        for (let i = 0; i < prep.items.length; i++) {
+          if (prep.parentKeyIndex[i]! < 0) {
+            continue;
+          }
+          submitted.push(prep.items[i]!);
+        }
+      }
+      if (submitted.length) {
+        relocateToParents(error, submitted, []);
+      } else {
+        ctx.errors.push(error);
+      }
       continue;
     }
     // No list index at path[1]: singleton child path, or list-root failure.
@@ -2694,10 +2779,11 @@ function pushMappedContextBatchErrors(
         // Singleton: ["localeById", "label"] → every parent for the single key.
         let mappedSingleton = false;
         for (const prep of prepared) {
-          for (const item of prep.items) {
-            ctx.errors.push(relocatedError(error, [...item.gatewayPath, ...path.slice(1)]));
-            mappedSingleton = true;
+          if (!prep.items.length) {
+            continue;
           }
+          relocateToParents(error, prep.items, path.slice(1));
+          mappedSingleton = true;
         }
         if (!mappedSingleton) {
           ctx.errors.push(error);
@@ -2705,17 +2791,18 @@ function pushMappedContextBatchErrors(
         continue;
       }
       // List merge root failure: only parents whose keys were submitted.
-      let mappedListRoot = false;
+      const submitted: ContextLocatedEntity[] = [];
       for (const prep of prepared) {
         for (let i = 0; i < prep.items.length; i++) {
           if (prep.parentKeyIndex[i]! < 0) {
             continue;
           }
-          ctx.errors.push(relocatedError(error, [...prep.items[i]!.gatewayPath, ...path.slice(1)]));
-          mappedListRoot = true;
+          submitted.push(prep.items[i]!);
         }
       }
-      if (!mappedListRoot) {
+      if (submitted.length) {
+        relocateToParents(error, submitted, path.slice(1));
+      } else {
         ctx.errors.push(error);
       }
       continue;
@@ -2735,11 +2822,15 @@ function pushMappedContextBatchErrors(
         continue;
       }
       const localIndex = concatenated ? keyIndex - offset : keyIndex;
+      const matched: ContextLocatedEntity[] = [];
       for (let i = 0; i < prep.items.length; i++) {
         if (prep.parentKeyIndex[i] !== localIndex) {
           continue;
         }
-        ctx.errors.push(relocatedError(error, [...prep.items[i]!.gatewayPath, ...path.slice(2)]));
+        matched.push(prep.items[i]!);
+      }
+      if (matched.length) {
+        relocateToParents(error, matched, path.slice(2));
         mapped = true;
       }
       break;

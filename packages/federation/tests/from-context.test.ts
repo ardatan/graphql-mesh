@@ -1944,6 +1944,101 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
       'Query',
       op.selectionSet.selections,
     );
+    // Both contextual owners' bridges must appear under the users selection
+    // (not merely somewhere else in the operation).
+    const users = injected.find(
+      (s: any) => s.kind === Kind.FIELD && s.name.value === 'users',
+    ) as any;
+    expect(users?.selectionSet?.selections).toBeDefined();
+    const underUsers = (users.selectionSet.selections as any[]).filter(
+      (s: any) =>
+        s.kind === Kind.FIELD && (s.name.value === 'currency' || s.name.value === 'locale'),
+    );
+    const names = new Set(underUsers.map((s: any) => s.name.value));
+    expect(names.has('currency')).toBe(true);
+    expect(names.has('locale')).toBe(true);
+  });
+
+  it('nested repeated field names keep natural ResponseKeys per object level', async () => {
+    // Context selection `{ profile { profile } }`: outer/inner share a name at
+    // different object levels. ResponseKey allocation must not force the inner
+    // field onto `__mesh_ctx_profile` or the context read returns null.
+    const { makeExecutableSchema } = await import('@graphql-tools/schema');
+    const { stitchSchemas } = await import('@graphql-tools/stitch');
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Profile {
+          profile: String
+        }
+        type User {
+          id: ID!
+          profile: Profile
+          transactions: [Transaction]
+        }
+        type Transaction {
+          id: ID!
+          amount(code: String): Int
+        }
+        type Query {
+          users: [User]
+          transactionById(id: ID!): Transaction
+        }
+      `,
+      resolvers: {
+        Query: {
+          users: () => [
+            {
+              id: 'u1',
+              profile: { profile: 'USD' },
+              transactions: [{ id: 't1' }],
+            },
+          ],
+          transactionById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        Transaction: {
+          amount: (_: unknown, { code }: { code?: string }) => (code === 'USD' ? 100 : 0),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: subgraph,
+          executor: createDefaultExecutor(subgraph),
+          merge: {
+            Transaction: {
+              selectionSet: '{ id }',
+              fieldName: 'transactionById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                amount: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'userContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ profile { profile } }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { userContext: ['User'] },
+    });
+    const stitchingInfo = schema.extensions?.stitchingInfo as any;
+    const op = parse(`{ users { transactions { amount } } }`).definitions[0] as any;
+    const injected = injectContextBridgesIntoSelections(
+      schema,
+      stitchingInfo,
+      'Query',
+      op.selectionSet.selections,
+    );
     const printed = print({
       kind: Kind.DOCUMENT,
       definitions: [
@@ -1954,9 +2049,17 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
         },
       ],
     });
-    // Both contextual owners' bridges must appear under users.
-    expect(printed).toMatch(/currency/);
-    expect(printed).toMatch(/locale/);
+    // Both levels keep the natural `profile` response key (no inner alias).
+    expect(printed).toMatch(/profile\s*\{\s*profile\s*\}/);
+    expect(printed).not.toMatch(/__mesh_ctx_profile/);
+
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(`{ users { transactions { amount } } }`),
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      users: [{ transactions: [{ amount: 100 }] }],
+    });
   });
 });
 

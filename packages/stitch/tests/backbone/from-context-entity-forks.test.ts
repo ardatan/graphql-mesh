@@ -192,11 +192,15 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
   );
 
   it('delayed ordinary Fetch still reaches forked shared parents', async () => {
-    let releaseOrdinary!: () => void;
-    const ordinaryGate = new Promise<void>(resolve => {
-      releaseOrdinary = resolve;
+    // Force ordinary to collect the shared parent BEFORE contextual forks:
+    // contextual executor waits until ordinary has started (and still sees the
+    // pre-fork shared Item). Ordinary then stays in flight while contextual forks.
+    let releaseContextual!: () => void;
+    const contextualGate = new Promise<void>(resolve => {
+      releaseContextual = resolve;
     });
-    let contextualStarted = 0;
+    let ordinaryStarted = false;
+    let ordinarySawSharedParent = false;
 
     const bagsSubgraph = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
@@ -217,13 +221,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       resolvers: {
         Query: {
           bags: () => [],
-          itemById: (_: unknown, { id }: { id: string }) => {
-            contextualStarted++;
-            if (contextualStarted >= 1) {
-              queueMicrotask(() => releaseOrdinary());
-            }
-            return { __typename: 'Item', id };
-          },
+          itemById: (_: unknown, { id }: { id: string }) => ({ __typename: 'Item', id }),
         },
         Item: {
           label: (_: unknown, { code }: { code?: string }) => `label:${code}`,
@@ -242,10 +240,8 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       `,
       resolvers: {
         Query: {
-          itemsByIds: async (_: unknown, { ids }: { ids: string[] }) => {
-            await ordinaryGate;
-            return ids.map(id => ({ __typename: 'Item', id, title: 'shared-title' }));
-          },
+          itemsByIds: (_: unknown, { ids }: { ids: string[] }) =>
+            ids.map(id => ({ __typename: 'Item', id, title: 'shared-title' })),
         },
       },
     });
@@ -313,7 +309,14 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     const labelHop = entityHops.find(
       h => h.kind === 'Fetch' && h.contextArguments?.length,
     ) as Extract<StitchPlanNode, { kind: 'Fetch' }>;
+    const titleHop = entityHops.find(
+      h =>
+        h.kind === 'Fetch' &&
+        h.entityTypeName === 'Item' &&
+        !(h as Extract<StitchPlanNode, { kind: 'Fetch' }>).contextArguments?.length,
+    ) as Extract<StitchPlanNode, { kind: 'Fetch' }>;
     expect(labelHop).toBeDefined();
+    expect(titleHop).toBeDefined();
     sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = labelHop.subschema;
 
     const ctx: BackboneExecutionContext = {
@@ -336,9 +339,31 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     };
     expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
 
+    // Parallel starts nodes in array order. Put ordinary first so it collects
+    // the shared parent before contextual prep forks.
+    const orderedHops = [titleHop, ...entityHops.filter(h => h !== titleHop)];
+
+    const titleBase = titleHop.subschema.executor!;
+    titleHop.subschema.executor = (async req => {
+      ordinaryStarted = true;
+      // Collected before fork: both positions still point at sharedItem.
+      ordinarySawSharedParent =
+        ctx.data.bags[0].item === sharedItem && ctx.data.bags[1].item === sharedItem;
+      releaseContextual();
+      await new Promise<void>(resolve => setTimeout(resolve, 30));
+      return titleBase(req);
+    }) as typeof titleBase;
+
+    const labelBase = labelHop.subschema.executor!;
+    labelHop.subschema.executor = (async req => {
+      await contextualGate;
+      expect(ordinaryStarted).toBe(true);
+      return labelBase(req);
+    }) as typeof labelBase;
+
     const isolatedRoot: StitchPlanNode = {
       kind: 'Parallel',
-      nodes: entityHops.map((hop, i) => ({
+      nodes: orderedHops.map((hop, i) => ({
         ...hop,
         id: `fork-${i}`,
         dependsOn: [],
@@ -348,6 +373,8 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
 
     await awaitPlan(executeDataflowPlan(isolatedRoot, ctx));
 
+    expect(ordinaryStarted).toBe(true);
+    expect(ordinarySawSharedParent).toBe(true);
     expect(ctx.errors).toEqual([]);
     expect(ctx.data.bags[0].item).not.toBe(ctx.data.bags[1].item);
     expect(ctx.data.bags[0].item).toMatchObject({
@@ -440,5 +467,313 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         { currency: 'GBP', item: { label: 'label:GBP' } },
       ],
     });
+  });
+
+  it('delayed ordinary ancestor Fetch still reaches COW-cloned Bags', async () => {
+    // Contextual Item fork COWs each Bag ancestor. Force the ordinary Bag hop
+    // to collect pre-clone Bags first; its delayed merge must still reach the
+    // live cloned ancestors via entityForks.
+    let releaseContextual!: () => void;
+    const contextualGate = new Promise<void>(resolve => {
+      releaseContextual = resolve;
+    });
+    let ordinaryStarted = false;
+    let ordinarySawOriginalBags = false;
+
+    const bagsSubgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          id: ID!
+          label(code: String): String
+        }
+        type Bag {
+          id: ID!
+          currency: String
+          item: Item
+        }
+        type Query {
+          bags: [Bag]
+          itemById(id: ID!): Item
+          bagById(id: ID!): Bag
+        }
+      `,
+      resolvers: {
+        Query: {
+          bags: () => [],
+          itemById: (_: unknown, { id }: { id: string }) => ({ __typename: 'Item', id }),
+          bagById: () => ({ __typename: 'Bag', id: 'unused' }),
+        },
+        Item: {
+          label: (_: unknown, { code }: { code?: string }) => `label:${code}`,
+        },
+      },
+    });
+    const tagsSubgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Bag {
+          id: ID!
+          tag: String
+        }
+        type Query {
+          bagsByIds(ids: [ID!]!): [Bag]
+        }
+      `,
+      resolvers: {
+        Query: {
+          bagsByIds: (_: unknown, { ids }: { ids: string[] }) =>
+            ids.map(id => ({ __typename: 'Bag', id, tag: `tag-${id}` })),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: bagsSubgraph,
+          executor: createDefaultExecutor(bagsSubgraph),
+          merge: {
+            Item: {
+              selectionSet: '{ id }',
+              fieldName: 'itemById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                label: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'bagContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ currency }',
+                    },
+                  ],
+                },
+              },
+            },
+            Bag: {
+              selectionSet: '{ id }',
+              fieldName: 'bagById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+            },
+          },
+        },
+        {
+          schema: tagsSubgraph,
+          executor: createDefaultExecutor(tagsSubgraph),
+          merge: {
+            Bag: {
+              selectionSet: '{ id }',
+              fieldName: 'bagsByIds',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ ids }),
+              fields: {
+                tag: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { bagContext: ['Bag'] },
+    });
+
+    const document = parse(`{
+      bags {
+        currency
+        tag
+        item { label }
+      }
+    }`);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+
+    const sharedItem: Record<string, any> = { __typename: 'Item', id: 'i1' };
+    const entityHops = collectEntityHops(plan.root);
+    const labelHop = entityHops.find(
+      h => h.kind === 'Fetch' && h.contextArguments?.length,
+    ) as Extract<StitchPlanNode, { kind: 'Fetch' }>;
+    expect(labelHop).toBeDefined();
+    sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = labelHop.subschema;
+
+    const bag1: Record<string, any> = {
+      __typename: 'Bag',
+      id: 'b1',
+      currency: 'USD',
+      item: sharedItem,
+    };
+    const bag2: Record<string, any> = {
+      __typename: 'Bag',
+      id: 'b2',
+      currency: 'GBP',
+      item: sharedItem,
+    };
+    const bagHop = entityHops.find(
+      h =>
+        h.kind === 'Fetch' &&
+        h.entityTypeName === 'Bag' &&
+        !(h as Extract<StitchPlanNode, { kind: 'Fetch' }>).contextArguments?.length,
+    ) as Extract<StitchPlanNode, { kind: 'Fetch' }>;
+    expect(bagHop).toBeDefined();
+    bag1[OBJECT_SUBSCHEMA_SYMBOL as any] = bagHop.subschema;
+    bag2[OBJECT_SUBSCHEMA_SYMBOL as any] = bagHop.subschema;
+
+    const ctx: BackboneExecutionContext = {
+      schema,
+      document,
+      operation: plan.operation,
+      fragments: plan.fragments,
+      variableValues: {},
+      contextValue: {},
+      rootValue: undefined,
+      data: { bags: [bag1, bag2] },
+      errors: [],
+      infoStub: {},
+      entityByRepHash: new Map(),
+    };
+    expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
+
+    // Parallel starts nodes in array order. Put the ordinary Bag hop first so
+    // it collects pre-clone Bags before contextual Item prep COWs ancestors.
+    const orderedHops = [bagHop, ...entityHops.filter(h => h !== bagHop)];
+
+    const bagBase = bagHop.subschema.executor!;
+    bagHop.subschema.executor = (async req => {
+      ordinaryStarted = true;
+      ordinarySawOriginalBags = ctx.data.bags[0] === bag1 && ctx.data.bags[1] === bag2;
+      releaseContextual();
+      await new Promise<void>(resolve => setTimeout(resolve, 30));
+      return bagBase(req);
+    }) as typeof bagBase;
+
+    const labelBase = labelHop.subschema.executor!;
+    labelHop.subschema.executor = (async req => {
+      await contextualGate;
+      expect(ordinaryStarted).toBe(true);
+      return labelBase(req);
+    }) as typeof labelBase;
+
+    const isolatedRoot: StitchPlanNode = {
+      kind: 'Parallel',
+      nodes: orderedHops.map((hop, i) => ({
+        ...hop,
+        id: `anc-${i}`,
+        dependsOn: [],
+        completesIds: [`anc-${i}`],
+      })),
+    };
+
+    await awaitPlan(executeDataflowPlan(isolatedRoot, ctx));
+
+    expect(ordinaryStarted).toBe(true);
+    expect(ordinarySawOriginalBags).toBe(true);
+    expect(ctx.errors).toEqual([]);
+    // First context group keeps bag1; the second COWs bag2 when forking Item.
+    // Delayed ordinary collected both pre-clone Bags — tag on the live clone
+    // proves ancestor forks were registered in entityForks.
+    expect(ctx.data.bags[0].item).not.toBe(ctx.data.bags[1].item);
+    expect(ctx.data.bags[1]).not.toBe(bag2);
+    expect(ctx.data.bags[0]).toMatchObject({
+      currency: 'USD',
+      tag: 'tag-b1',
+      item: { label: 'label:USD' },
+    });
+    expect(ctx.data.bags[1]).toMatchObject({
+      currency: 'GBP',
+      tag: 'tag-b2',
+      item: { label: 'label:GBP' },
+    });
+  });
+
+  it('pathless contextual executor rejection lands on each selected field response key', async () => {
+    const { getBackboneExecutorBySchema } = await import('../../src/backbone/index.js');
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          id: ID!
+          label(code: String): String
+          note(code: String): String
+        }
+        type Bag {
+          id: ID!
+          currency: String
+          item: Item
+        }
+        type Query {
+          bags: [Bag]
+          itemById(id: ID!): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          bags: () => [{ id: 'b1', currency: 'USD', item: { __typename: 'Item', id: 'i1' } }],
+          itemById: () => {
+            throw new Error('connection reset');
+          },
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: subgraph,
+          executor: createDefaultExecutor(subgraph),
+          merge: {
+            Item: {
+              selectionSet: '{ id }',
+              fieldName: 'itemById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                label: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'bagContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ currency }',
+                    },
+                  ],
+                },
+                note: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'bagContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ currency }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { bagContext: ['Bag'] },
+    });
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(`{
+        bags {
+          currency
+          item {
+            tag: label
+            note
+          }
+        }
+      }`),
+    })) as ExecutionResult;
+    const paths = (result.errors ?? []).map(e => e.path);
+    // Pathless rejection must name each selected leaf (alias `tag`, natural `note`).
+    expect(paths).toContainEqual(['bags', 0, 'item', 'tag']);
+    expect(paths).toContainEqual(['bags', 0, 'item', 'note']);
+    expect(paths.every(p => p && p[p.length - 1] !== 'item')).toBe(true);
   });
 });
