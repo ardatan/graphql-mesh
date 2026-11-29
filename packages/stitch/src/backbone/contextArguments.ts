@@ -943,6 +943,66 @@ function selectionStringToBridgeFields(selection: string): SelectionNode[] {
 }
 
 /**
+ * When a context bridge is noted against an abstract path type (interface /
+ * union) because a concrete provider can appear under it, wrap bare fields
+ * that are not defined on the abstract type in `... on Concrete { … }`.
+ * Otherwise injection would place `{ currency }` directly on `Account` when
+ * `currency` exists only on `User`.
+ */
+function adaptBridgeForAbstractProviderPath(
+  schema: GraphQLSchema,
+  pathTypeName: string,
+  providers: readonly string[],
+  bridge: SelectionNode,
+): SelectionNode[] {
+  const pathType = schema.getType(pathTypeName);
+  if (!pathType || !isAbstractType(pathType)) {
+    return [bridge];
+  }
+  // Already typed — keep as-is (typed bridges are the explicit contract).
+  if (bridge.kind === Kind.INLINE_FRAGMENT && bridge.typeCondition) {
+    return [bridge];
+  }
+  // Field defined on the interface itself can stay bare.
+  if (
+    bridge.kind === Kind.FIELD &&
+    isInterfaceType(pathType) &&
+    pathType.getFields()[bridge.name.value]
+  ) {
+    return [bridge];
+  }
+  const concreteProviders = providers.filter(p => {
+    const providerType = schema.getType(p);
+    return (
+      providerType != null && isObjectType(providerType) && schema.isSubType(pathType, providerType)
+    );
+  });
+  if (!concreteProviders.length) {
+    return [bridge];
+  }
+  // Prefer concretes that actually own the field when the bridge is a field.
+  const owners =
+    bridge.kind === Kind.FIELD
+      ? concreteProviders.filter(p => {
+          const t = schema.getType(p);
+          return t != null && isObjectType(t) && t.getFields()[bridge.name.value] != null;
+        })
+      : concreteProviders;
+  const wrapOver = owners.length ? owners : concreteProviders;
+  return wrapOver.map(p => ({
+    kind: Kind.INLINE_FRAGMENT as const,
+    typeCondition: {
+      kind: Kind.NAMED_TYPE as const,
+      name: { kind: Kind.NAME as const, value: p },
+    },
+    selectionSet: {
+      kind: Kind.SELECTION_SET as const,
+      selections: [bridge],
+    },
+  }));
+}
+
+/**
  * Bridge selections for injection onto a context provider. Typed inline
  * fragments are preserved so union/interface member paths keep their fields.
  */
@@ -1133,7 +1193,16 @@ export function injectContextBridgesIntoSelections(
             continue;
           }
           for (const bridge of selectionStringToBridgeFields(ca.selection)) {
-            noteBridge(provider, bridge);
+            // Abstract path (e.g. Account) matched via a concrete provider
+            // (User): never inject User-only fields bare onto the interface.
+            for (const adapted of adaptBridgeForAbstractProviderPath(
+              schema,
+              provider,
+              providers,
+              bridge,
+            )) {
+              noteBridge(provider, adapted);
+            }
           }
         }
       }

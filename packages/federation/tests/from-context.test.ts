@@ -3753,6 +3753,116 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
     });
   });
 
+  it('User-only context field on Account path injects typed bridge, not bare currency', async () => {
+    // Provider is concrete User; path type is interface Account; selection is
+    // bare `{ currency }` (User-only). Bridge must not place `currency` on
+    // Account — wrap as `... on User { currency }` and still execute.
+    const { makeExecutableSchema } = await import('@graphql-tools/schema');
+    const { stitchSchemas } = await import('@graphql-tools/stitch');
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        interface Account {
+          id: ID!
+          transactions: [Transaction]
+        }
+        type User implements Account {
+          id: ID!
+          currency: String
+          transactions: [Transaction]
+        }
+        type Other implements Account {
+          id: ID!
+          transactions: [Transaction]
+        }
+        type Transaction {
+          id: ID!
+          amount(code: String): Int
+        }
+        type Query {
+          accounts: [Account]
+          transactionById(id: ID!): Transaction
+        }
+      `,
+      resolvers: {
+        Query: {
+          accounts: () => [
+            { __typename: 'User', id: 'u1', currency: 'USD', transactions: [{ id: 't1' }] },
+            { __typename: 'Other', id: 'o1', transactions: [{ id: 't2' }] },
+          ],
+          transactionById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        Account: {
+          __resolveType: (obj: { __typename?: string }) => obj.__typename ?? 'User',
+        },
+        Transaction: {
+          amount: (_: unknown, { code }: { code?: string }) => (code === 'USD' ? 100 : null),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: subgraph,
+          executor: createDefaultExecutor(subgraph),
+          merge: {
+            Transaction: {
+              selectionSet: '{ id }',
+              fieldName: 'transactionById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                amount: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'userContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ currency }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { userContext: ['User'] },
+    });
+    const stitchingInfo = schema.extensions?.stitchingInfo as any;
+    const op = parse(`{ accounts { transactions { amount } } }`).definitions[0] as any;
+    const injected = injectContextBridgesIntoSelections(
+      schema,
+      stitchingInfo,
+      'Query',
+      op.selectionSet.selections,
+    );
+    const accounts = injected.find(
+      (s: any) => s.kind === Kind.FIELD && s.name.value === 'accounts',
+    ) as any;
+    const sels: any[] = accounts.selectionSet.selections;
+    // Must not inject bare `currency` on Account (field does not exist there).
+    expect(sels.some((s: any) => s.kind === Kind.FIELD && s.name.value === 'currency')).toBe(false);
+    const typedBridge = sels.find(
+      (s: any) =>
+        s.kind === Kind.INLINE_FRAGMENT &&
+        s.typeCondition?.name.value === 'User' &&
+        (s.selectionSet?.selections ?? []).some(
+          (c: any) => c.kind === Kind.FIELD && c.name.value === 'currency',
+        ),
+    );
+    expect(typedBridge).toBeDefined();
+
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(`{ accounts { transactions { amount } } }`),
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      accounts: [{ transactions: [{ amount: 100 }] }, { transactions: [{ amount: null }] }],
+    });
+  });
+
   it('nested fragments at the same object level reserve enclosing response keys', () => {
     const schema = createGateway();
     const doc = parse(/* GraphQL */ `
