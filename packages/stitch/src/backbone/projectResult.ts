@@ -228,12 +228,12 @@ export function projectDataToOperation(
         field ? getNamedType(field.type) : undefined,
         fieldNodes,
         raw,
+        result,
         fromSubgraph,
         data,
         field ?? null,
         contextValue,
         [responseKey],
-        result,
       );
     } catch (err) {
       projected[responseKey] = null;
@@ -262,6 +262,8 @@ function projectValue(
   runtimeType: GraphQLNamedType | undefined,
   fieldNodes: FieldNode[],
   value: any,
+  /** Execution result — projection errors are appended here. */
+  result: ExecutionResult,
   /**
    * True when `value` came from a subgraph/ExternalObject payload (already wire
    * JSON). False/undefined for local resolver results that still need serialize.
@@ -275,8 +277,6 @@ function projectValue(
   contextValue?: any,
   /** Response path for function-throw errors. */
   responsePath: ReadonlyArray<string | number> = [],
-  /** Execution result — projection errors are appended here. */
-  result: ExecutionResult,
 ): any {
   if (value == null) {
     return value;
@@ -299,12 +299,12 @@ function projectValue(
           runtimeType,
           fieldNodes,
           item,
+          result,
           fromSubgraph,
           parent,
           itemFieldConfig,
           contextValue,
           itemPath,
-          result,
         );
       } catch (err) {
         if (!listItemTypeIsNullable(fieldConfig?.type)) {
@@ -466,9 +466,9 @@ function projectValue(
       runtimeType,
       selectionSet,
       value,
+      result,
       contextValue,
       responsePath,
-      result,
     );
   }
   if (!objectType) {
@@ -518,12 +518,12 @@ function projectValue(
         field ? getNamedType(field.type) : undefined,
         nestedFieldNodes,
         raw,
+        result,
         fromSubgraph,
         value,
         field ?? null,
         contextValue,
         nestedPath,
-        result,
       );
     } catch (err) {
       // Nullable nested field: null only this key so siblings (e.g. viewer.name)
@@ -587,9 +587,9 @@ function projectInterfaceObjectValue(
   abstractType: NonNullable<ReturnType<typeof getNamedType>>,
   selectionSet: SelectionSetNode,
   value: Record<string, any>,
+  result: ExecutionResult,
   contextValue?: any,
   responsePath: ReadonlyArray<string | number> = [],
-  result: ExecutionResult,
 ): Record<string, any> {
   const projected = Object.create(null);
   const abstractFields =
@@ -621,12 +621,12 @@ function projectInterfaceObjectValue(
         field?.type != null ? getNamedType(field.type as GraphQLOutputType) : undefined,
         [fieldNode],
         raw,
+        result,
         fromSubgraph,
         value,
         field ?? null,
         contextValue,
         nestedPath,
-        result,
       );
     } catch (err) {
       if (field?.type != null && isNonNullType(field.type as GraphQLOutputType)) {

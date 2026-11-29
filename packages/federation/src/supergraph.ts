@@ -73,7 +73,6 @@ import {
   parseSelectionSet,
   type ASTVisitorKeyMap,
   type Executor,
-  type SchemaExtensions,
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import {
@@ -2237,18 +2236,7 @@ export function getStitchingOptionsFromSupergraphSdl(
       opts.onSubschemaConfig(subschema as FederationSubschemaConfig);
     }
   }
-  let schemaExtensions: SchemaExtensions | undefined;
-  if (overrideLabels.size) {
-    schemaExtensions = {
-      schemaExtensions: {
-        overrideLabels,
-      },
-      types: {},
-    };
-  }
-
   const userOnStitchedSchema = opts.onStitchedSchema;
-  const progressiveOverrideHandler = opts.handleProgressiveOverride;
   return {
     subschemas,
     typeDefs: additionalTypeDefs,
@@ -2261,41 +2249,17 @@ export function getStitchingOptionsFromSupergraphSdl(
       },
       fieldConfigMerger,
     },
-    schemaExtensions,
+    // First-class stitch opts — stitchSchemas copies onto stitchingInfo
+    // (no schemaExtensions write for progressive override).
+    ...(overrideLabels.size ? { overrideLabels } : {}),
+    ...(opts.handleProgressiveOverride != null
+      ? { handleProgressiveOverride: opts.handleProgressiveOverride }
+      : {}),
     // Filter join internals then user hook — stitch attaches proxies after this.
     onStitchedSchema(schema: GraphQLSchema) {
-      type ProgressiveOverrideStitchingInfo = {
-        overrideLabels?: Iterable<string>;
-        handleProgressiveOverride?: ProgressiveOverrideHandler;
-      };
-      const installProgressiveOverrideMeta = (
-        info: ProgressiveOverrideStitchingInfo | undefined,
-      ) => {
-        if (info == null) {
-          return;
-        }
-        if (overrideLabels.size) {
-          info.overrideLabels = overrideLabels;
-        }
-        if (progressiveOverrideHandler != null) {
-          info.handleProgressiveOverride = progressiveOverrideHandler;
-        }
-      };
-      // Install on the pre-hook object first: if a replacement omits stitchingInfo,
-      // stitch restores this original metadata (gateway labels stay authoritative).
-      const originalInfo = schema.extensions?.stitchingInfo as
-        ProgressiveOverrideStitchingInfo | undefined;
-      installProgressiveOverrideMeta(originalInfo);
-
       let next = filterInternalFieldsAndTypes(schema);
       if (userOnStitchedSchema) {
         next = userOnStitchedSchema(next) || next;
-      }
-      // Also wire any replacement stitchingInfo the hook kept or created.
-      const stitchingInfo = next.extensions?.stitchingInfo as
-        ProgressiveOverrideStitchingInfo | undefined;
-      if (stitchingInfo != null && stitchingInfo !== originalInfo) {
-        installProgressiveOverrideMeta(stitchingInfo);
       }
       return next;
     },
@@ -2322,23 +2286,28 @@ export interface GetStitchedSchemaFromSupergraphSdlOpts extends GetStitchingOpti
  * `localFields`. External post-stitch mapSchema is unsupported.
  */
 export function getStitchedSchemaFromSupergraphSdl(opts: GetStitchedSchemaFromSupergraphSdlOpts) {
-  // Build filter + progressive-override metadata without the user hook so we can
-  // guarantee filter once and opts.onStitchedSchema once after onStitchingOptions
-  // (wrap / restore / replace must not double-prefix root fields).
+  // Build filter without the user hook so we can guarantee filter once and
+  // opts.onStitchedSchema once after onStitchingOptions (wrap / restore /
+  // replace must not double-prefix root fields).
   const userOnStitchedSchema = opts.onStitchedSchema;
   const stitchSchemasOpts = getStitchingOptionsFromSupergraphSdl({
     ...opts,
     onStitchedSchema: undefined,
   });
   const filterOnStitchedSchema = stitchSchemasOpts.onStitchedSchema!;
-  // Capture before onStitchingOptions — that hook may replace schemaExtensions
-  // and drop the collected labels needed when re-wiring the final schema.
-  const progressiveOverrideLabels = (
-    stitchSchemasOpts.schemaExtensions as SchemaExtensions | undefined
-  )?.schemaExtensions?.overrideLabels as Set<string> | undefined;
+  // Capture progressive-override stitch opts before onStitchingOptions — that
+  // hook may replace the options object and drop labels/handler.
+  const progressiveOverrideLabels = stitchSchemasOpts.overrideLabels;
+  const progressiveOverrideHandler = stitchSchemasOpts.handleProgressiveOverride;
   opts.onStitchingOptions?.(stitchSchemasOpts);
+  // Restore after the hook so stitchSchemas still sees them on opts.
+  if (progressiveOverrideLabels != null) {
+    stitchSchemasOpts.overrideLabels = progressiveOverrideLabels;
+  }
+  if (progressiveOverrideHandler != null) {
+    stitchSchemasOpts.handleProgressiveOverride = progressiveOverrideHandler;
+  }
   const afterHook = stitchSchemasOpts.onStitchedSchema ?? filterOnStitchedSchema;
-  const progressiveOverrideHandler = opts.handleProgressiveOverride;
 
   stitchSchemasOpts.onStitchedSchema = (schema: GraphQLSchema) => {
     let next = filterOnStitchedSchema(schema) || schema;
@@ -2356,22 +2325,8 @@ export function getStitchedSchemaFromSupergraphSdl(opts: GetStitchedSchemaFromSu
       }
       next = afterHook(next) || next;
     }
-    // Hook may replace stitchingInfo — re-wire progressive-override metadata
-    // onto the final object (inner filter already stamped the pre-hook one).
-    const info = next.extensions?.stitchingInfo as
-      | {
-          overrideLabels?: Iterable<string>;
-          handleProgressiveOverride?: ProgressiveOverrideHandler;
-        }
-      | undefined;
-    if (info != null) {
-      if (progressiveOverrideLabels?.size) {
-        info.overrideLabels = progressiveOverrideLabels;
-      }
-      if (progressiveOverrideHandler != null) {
-        info.handleProgressiveOverride = progressiveOverrideHandler;
-      }
-    }
+    // Progressive-override labels/handler come from stitchSchemas opts →
+    // stitchingInfo (re-applied after this hook inside stitchSchemas).
     return next;
   };
   return stitchSchemas(stitchSchemasOpts);

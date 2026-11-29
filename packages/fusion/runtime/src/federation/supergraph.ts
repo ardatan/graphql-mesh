@@ -320,8 +320,11 @@ export const handleFederationSupergraph = function ({
     }
     return subgraph;
   }
-  const overrideLabels = executableUnifiedGraph.extensions?.overrideLabels as
-    Set<string> | undefined;
+  const overrideLabels = ((
+    executableUnifiedGraph.extensions?.stitchingInfo as
+      { overrideLabels?: ReadonlySet<string> | readonly string[] } | undefined
+  )?.overrideLabels ?? executableUnifiedGraph.extensions?.overrideLabels) as
+    Set<string> | readonly string[] | undefined;
 
   // @pubsubPublish is Mesh/fusion concern: wrap the backbone executor (do not
   // mapSchema Mutation fields - that replaces the schema and drops attach).

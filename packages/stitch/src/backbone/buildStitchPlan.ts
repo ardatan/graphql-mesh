@@ -6964,6 +6964,8 @@ function optimizeStitchPlanNode(
           coalesced[existingIdx] = {
             ...existing,
             fieldNode: mergeFieldNodes(existing.fieldNode, child.fieldNode),
+            // Dual @include fragments on the same field: keep either gate (OR).
+            runIf: orRunIf(existing.runIf, child.runIf),
             continue: mergedContinue
               ? optimizeStitchPlanNode(mergedContinue, stitchingInfo, planCtx)
               : undefined,
@@ -8052,7 +8054,7 @@ function expandFoldableToEntityFetches(hop: FoldableEntityHop): EntityFetchHop[]
   }));
 }
 
-function hopCompletesIdList(hop: FoldableEntityHop): string[] {
+function hopCompletesIdList(hop: { id?: string; completesIds?: string[] }): string[] {
   if (hop.completesIds?.length) {
     return [...hop.completesIds];
   }
@@ -8866,10 +8868,14 @@ function countFoldableEntityHops(root: StitchPlanNode): number {
  * True when unioning `group`'s dependsOn would create a cycle through a hop
  * outside the group (outside wait → … → group member). Folding would then
  * rely on stripDependsOnCycles to drop a wait and risk missing inputs.
+ *
+ * Walk every executable hop (entity Fetch / BatchFetch / Island / root Fetch):
+ * Island wait + continue-plan fetch can still close a cycle even when neither
+ * endpoint is a foldable entity hop.
  */
 function foldGroupWouldCreateDependsOnCycle(
   group: FoldableEntityHop[],
-  hopByCompletesId: Map<string, FoldableEntityHop>,
+  hopByCompletesId: Map<string, ExecutableHop>,
 ): boolean {
   const groupIds = new Set(group.flatMap(hopCompletesIdList));
   const outsideDeps = new Set<string>();
@@ -8939,8 +8945,9 @@ function foldEntityHopsByKey(
   }
 
   // completesId → hop for transitive wait walks outside a fold group.
-  const hopByCompletesId = new Map<string, FoldableEntityHop>();
-  for (const hop of foldable) {
+  // Index every executable hop so Island / root Fetch waits stay reachable.
+  const hopByCompletesId = new Map<string, ExecutableHop>();
+  for (const hop of allHops) {
     for (const id of hopCompletesIdList(hop)) {
       hopByCompletesId.set(id, hop);
     }

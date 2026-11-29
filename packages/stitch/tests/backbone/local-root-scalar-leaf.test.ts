@@ -1,5 +1,9 @@
-import { graphql, GraphQLScalarType, Kind } from 'graphql';
+import { graphql, GraphQLScalarType, Kind, parse } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
+import {
+  buildDualVariableBags,
+  WIRE_VARIABLE_VALUES,
+} from '../../src/backbone/executeStitchPlan.js';
 import { stitchSchemas } from '../../src/stitchSchemas.js';
 
 /**
@@ -176,5 +180,112 @@ describe('local root scalar leaf (CR toGatewayInternalValue)', () => {
     const result = await graphql({ schema, source: '{ now }' });
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ now: String(millis) });
+  });
+});
+
+describe('backbone dual-bag: asymmetric input scalar', () => {
+  /** serialize → string; parseValue accepts only numbers (reject wire re-entry). */
+  function asymInputScalar() {
+    return new GraphQLScalarType({
+      name: 'AsymInput',
+      serialize(value) {
+        if (typeof value !== 'number') {
+          throw new TypeError('AsymInput.serialize expects number');
+        }
+        return String(value);
+      },
+      parseValue(value) {
+        if (typeof value !== 'number') {
+          throw new TypeError('AsymInput.parseValue expects number');
+        }
+        return value;
+      },
+      parseLiteral(ast) {
+        if (ast.kind !== Kind.INT) {
+          throw new TypeError('AsymInput.parseLiteral expects int');
+        }
+        return Number(ast.value);
+      },
+    });
+  }
+
+  it('retains proxy coerced bag; does not re-coerce from serialize-back wire', () => {
+    const AsymInput = asymInputScalar();
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        scalar AsymInput
+        type Query {
+          f(x: AsymInput): String
+        }
+      `,
+      resolvers: { AsymInput },
+    });
+    const document = parse(/* GraphQL */ `
+      query ($x: AsymInput) {
+        f(x: $x)
+      }
+    `);
+    const operation = document.definitions[0] as any;
+    // Root-proxy shape: variables already coerced; wire is serialize-back ("7").
+    // Re-coercing from wire would throw (parseValue rejects strings).
+    const request: any = {
+      document,
+      variables: { x: 7 },
+      [WIRE_VARIABLE_VALUES]: { x: '7' },
+    };
+    const bags = buildDualVariableBags(schema, operation, request);
+    expect(bags.ok).toBe(true);
+    if (bags.ok !== true) {
+      return;
+    }
+    expect(bags.coerced.x).toBe(7);
+    expect(bags.wire.x).toBe('7');
+  });
+
+  it('Island local arg keeps runtime coerced value under root-proxy (no re-parse)', async () => {
+    const AsymInput = asymInputScalar();
+    let seenLocal: unknown;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ping: String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        scalar AsymInput
+        type Query {
+          local(x: AsymInput): String
+        }
+      `,
+      resolvers: {
+        AsymInput,
+        Query: {
+          local: (_: unknown, { x }: { x: unknown }) => {
+            seenLocal = x;
+            return 'ok';
+          },
+        },
+      },
+    });
+
+    const result = await graphql({
+      schema,
+      source: /* GraphQL */ `
+        query ($x: AsymInput) {
+          local(x: $x)
+        }
+      `,
+      variableValues: { x: 7 },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ local: 'ok' });
+    expect(seenLocal).toBe(7);
   });
 });

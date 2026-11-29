@@ -3312,19 +3312,27 @@ export function buildDualVariableBags(
   | { ok: false; errors: GraphQLError[] } {
   const requestVariables: Record<string, any> = { ...(request.variables ?? {}) };
   const wireAttached = (request as any)[WIRE_VARIABLE_VALUES] as Record<string, any> | undefined;
-  // Explicit wire from rootProxy (GQL17 sources / GQL16 serialize-back), else
-  // direct executor clients send wire JSON in request.variables.
-  const wire: Record<string, any> =
-    wireAttached != null ? { ...wireAttached } : { ...requestVariables };
 
+  // Root-proxy attaches explicit wire and leaves `request.variables` as the
+  // graphql-js coerced bag. Keep that coerced map — re-coercing from
+  // serialize-back wire breaks GQL16 asymmetric custom scalars (serialize
+  // output is not always a valid parseValue input).
+  if (wireAttached != null) {
+    return {
+      ok: true,
+      wire: { ...wireAttached },
+      coerced: requestVariables,
+    };
+  }
+
+  // Direct executor: `request.variables` is client/wire JSON — coerce once for
+  // Island / local getArgumentValues; hops still use the wire copy.
+  const wire: Record<string, any> = { ...requestVariables };
   const varDefs = operation.variableDefinitions ?? [];
   if (!varDefs.length) {
     return { ok: true, wire, coerced: { ...requestVariables } };
   }
 
-  // Coerce from wire so Island/local see runtime values (enum RED→1) while raw
-  // hops keep wire. Root-proxy already coerced for graphql-js; re-coercing from
-  // wire is idempotent for valid inputs.
   const coercedResult = coerceVariableValues(schema, varDefs, wire, { maxErrors: 50 });
   if (coercedResult.errors != null) {
     return { ok: false, errors: [...coercedResult.errors] };
@@ -3351,7 +3359,7 @@ export function executeStitchPlan(
   // Defaults / Yoga `undefined` ghosts are still handled on first read via
   // `ensureVariableValue` (Condition / runIf / hop binds / Island args).
   const bags = buildDualVariableBags(schema, plan.operation, request);
-  if (!bags.ok) {
+  if (bags.ok === false) {
     return { data: null, errors: bags.errors };
   }
   const variableValues: Record<string, any> = bags.coerced;

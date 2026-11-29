@@ -147,6 +147,7 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
     assertResolversPresent(schema, resolverValidationOptions);
   }
 
+  applyProgressiveOverrideOpts(stitchingInfo, options);
   addStitchingInfo(schema, stitchingInfo);
 
   if (schemaExtensions) {
@@ -175,8 +176,33 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
     }
   }
 
+  // Re-apply after onStitchedSchema so a replacement stitchingInfo still gets
+  // progressive-override metadata from stitch opts (federation no longer writes
+  // these via schemaExtensions / post-hook mutation).
+  applyProgressiveOverrideOpts(
+    schema.extensions?.stitchingInfo as StitchingInfo | undefined,
+    options,
+  );
+
   // Shared executor + root proxies (plan/locals from info.schema).
   return installRootProxyingResolvers(schema);
+}
+
+/** Copy progressive-override opts onto stitchingInfo (reusable collections only). */
+function applyProgressiveOverrideOpts(
+  stitchingInfo: StitchingInfo<any> | undefined,
+  options: Pick<IStitchSchemasOptions<any>, 'overrideLabels' | 'handleProgressiveOverride'>,
+): void {
+  if (stitchingInfo == null) {
+    return;
+  }
+  if (options.overrideLabels != null) {
+    stitchingInfo.overrideLabels =
+      options.overrideLabels instanceof Set ? options.overrideLabels : [...options.overrideLabels];
+  }
+  if (options.handleProgressiveOverride != null) {
+    stitchingInfo.handleProgressiveOverride = options.handleProgressiveOverride;
+  }
 }
 
 function stripCustomDirectiveUsages(types: GraphQLNamedType[]): void {

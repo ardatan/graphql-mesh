@@ -203,6 +203,127 @@ describe('stitching backbone', () => {
     });
   });
 
+  it('OR-merges Island runIf when dual @include fragments select the same local field', async () => {
+    let badgeCalls = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: authors,
+          executor: createDefaultExecutor(authors),
+          merge: {
+            User: {
+              fieldName: 'userById',
+              args: (originalResult: { id: string }) => ({
+                id: originalResult.id,
+              }),
+              selectionSet: '{ id }',
+            },
+          },
+          batch: true,
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Viewer {
+          badge: String
+        }
+        extend type Query {
+          viewer: Viewer
+        }
+      `,
+      resolvers: {
+        Query: {
+          viewer: () => ({}),
+        },
+        Viewer: {
+          badge: () => {
+            badgeCalls += 1;
+            return 'gold';
+          },
+        },
+      },
+    });
+
+    const document = parse(/* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        viewer {
+          ... @include(if: $a) {
+            badge
+          }
+          ... @include(if: $b) {
+            badge
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+
+    const collectIslands = (n: StitchPlanNode, out: StitchPlanNode[] = []): StitchPlanNode[] => {
+      if (n.kind === 'Island') {
+        out.push(n);
+        if (n.continue) {
+          collectIslands(n.continue, out);
+        }
+      } else if (n.kind === 'Sequence' || n.kind === 'Parallel') {
+        for (const c of n.nodes) {
+          collectIslands(c, out);
+        }
+      } else if (n.kind === 'Condition') {
+        if (n.ifClause) {
+          collectIslands(n.ifClause, out);
+        }
+        if (n.elseClause) {
+          collectIslands(n.elseClause, out);
+        }
+      }
+      return out;
+    };
+    const badgeIslands = collectIslands(plan.root).filter(
+      i => i.kind === 'Island' && i.fieldNode.name.value === 'badge',
+    );
+    // Same-field Islands merge; both fragment gates must survive as OR.
+    expect(badgeIslands).toHaveLength(1);
+    expect((badgeIslands[0] as any).runIf).toEqual(
+      expect.arrayContaining([
+        [{ variable: 'a', equals: true }],
+        [{ variable: 'b', equals: true }],
+      ]),
+    );
+    expect((badgeIslands[0] as any).runIf).toHaveLength(2);
+
+    const executor = getBackboneExecutorBySchema(schema);
+
+    badgeCalls = 0;
+    const onlyB = await exec(executor, {
+      document,
+      variables: { a: false, b: true },
+      context: {},
+    });
+    expect(onlyB.errors).toBeUndefined();
+    expect(onlyB.data).toEqual({ viewer: { badge: 'gold' } });
+    expect(badgeCalls).toBe(1);
+
+    badgeCalls = 0;
+    const onlyA = await exec(executor, {
+      document,
+      variables: { a: true, b: false },
+      context: {},
+    });
+    expect(onlyA.errors).toBeUndefined();
+    expect(onlyA.data).toEqual({ viewer: { badge: 'gold' } });
+    expect(badgeCalls).toBe(1);
+
+    badgeCalls = 0;
+    const neither = await exec(executor, {
+      document,
+      variables: { a: false, b: false },
+      context: {},
+    });
+    expect(neither.errors).toBeUndefined();
+    expect(neither.data).toEqual({ viewer: {} });
+    expect(badgeCalls).toBe(0);
+  });
+
   it('marks additionalResolvers as islands and still hydrates merge keys', async () => {
     const schema = stitchSchemas({
       subschemas: [

@@ -8,6 +8,7 @@ import {
   type GraphQLInterfaceType,
   type GraphQLNamedType,
   type GraphQLObjectType,
+  type GraphQLResolveInfo,
   type GraphQLSchema,
   type SelectionSetNode,
 } from 'graphql';
@@ -80,6 +81,16 @@ export interface IStitchSchemasOptions<TContext = Record<string, any>> extends O
    * own stitchingInfo leave that value unchanged.
    */
   onStitchedSchema?(schema: GraphQLSchema): GraphQLSchema | void;
+  /**
+   * Progressive-override labels from the supergraph (incl. `percent(x)`).
+   * Copied onto `extensions.stitchingInfo` — not written via `schemaExtensions`.
+   */
+  overrideLabels?: ReadonlySet<string> | readonly string[];
+  /**
+   * Standalone progressive-override handler. Copied onto `extensions.stitchingInfo`.
+   * Sync `true` enables the label; promises are not awaited.
+   */
+  handleProgressiveOverride?: (label: string, context: any, info: GraphQLResolveInfo) => boolean;
 }
 
 export type SubschemaConfigTransform<TContext = Record<string, any>> = (
