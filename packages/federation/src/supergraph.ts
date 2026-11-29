@@ -2268,7 +2268,7 @@ export function getStitchingOptionsFromSupergraphSdl(
 
 export type StitchingOptionsFromSupergraphSdl = Omit<
   ReturnType<typeof getStitchingOptionsFromSupergraphSdl>,
-  'typeDefs'
+  'typeDefs' | 'overrideLabels'
 > &
   Partial<IStitchSchemasOptions>;
 
@@ -2300,11 +2300,14 @@ export function getStitchedSchemaFromSupergraphSdl(opts: GetStitchedSchemaFromSu
   const progressiveOverrideLabels = stitchSchemasOpts.overrideLabels;
   const progressiveOverrideHandler = stitchSchemasOpts.handleProgressiveOverride;
   opts.onStitchingOptions?.(stitchSchemasOpts);
-  // Restore after the hook so stitchSchemas still sees them on opts.
-  if (progressiveOverrideLabels != null) {
+  // Restore only when the hook cleared them — keep hook replacements.
+  if (progressiveOverrideLabels != null && stitchSchemasOpts.overrideLabels == null) {
     stitchSchemasOpts.overrideLabels = progressiveOverrideLabels;
   }
-  if (progressiveOverrideHandler != null) {
+  if (
+    progressiveOverrideHandler != null &&
+    stitchSchemasOpts.handleProgressiveOverride == null
+  ) {
     stitchSchemasOpts.handleProgressiveOverride = progressiveOverrideHandler;
   }
   const afterHook = stitchSchemasOpts.onStitchedSchema ?? filterOnStitchedSchema;
