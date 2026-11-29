@@ -2297,8 +2297,6 @@ function valueNodeIdentity(value: ValueNode): unknown {
       return Object.fromEntries(
         value.fields.map(f => [f.name.value, valueNodeIdentity(f.value)]),
       );
-    default:
-      return value.kind;
   }
 }
 
