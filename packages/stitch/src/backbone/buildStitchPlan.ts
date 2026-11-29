@@ -461,6 +461,20 @@ function shallowEntityBoundarySelections(
     kept.push(nested);
   }
 
+  // Delegation planners strip gateway-local nested fields (Book.author) before
+  // shallow runs. Nested Islands still need those fields' key deps (authorId)
+  // on this Fetch — inject fieldNodesByField deps for localFields on this
+  // boundary even when the local field itself is absent from the selection.
+  const localNames = stitchingInfo.localFields?.get(typeName);
+  if (localNames?.size) {
+    for (const fieldName of localNames) {
+      if (fieldAvailableOnSubschema(subschema, typeName, fieldName)) {
+        continue;
+      }
+      injectFieldDeps(typeName, fieldName);
+    }
+  }
+
   // Inject merge keys so follow-up hops can identify the nested object.
   if (type && !isUnionType(type)) {
     const keptNames = new Set(
@@ -3299,9 +3313,14 @@ function planRootField(
     // queries stay valid (`... on Oven` under Node on A is stripped; `... on
     // Node { id }` under Product expands to Oven+Toaster).
     if (returnType && isAbstractType(returnType) && fieldNode.selectionSet) {
+      const rootProvidesSS =
+        stitchingInfo.mergedTypes[rootType.name]?.providedSelectionsByField?.get(owner)?.[
+          fieldName
+        ];
       const mediaProvidesOrigin: ProvidesOrigin = {
         parentTypeName: rootType.name,
         parentFieldName: fieldName,
+        providedSelectionSet: rootProvidesSS,
       };
       const expanded = expandAbstractSelectionsForSubschema(
         owner,
@@ -3330,6 +3349,20 @@ function planRootField(
           sel.name.value,
           owner,
         );
+        // Query.media @provides(animals { id name }) → under animals, id/name
+        // stay provided (provides-on-interface). Looking up Media.animals alone
+        // misses that nested coverage.
+        const nestedProvidesSs = getNestedProvidesSelectionSet(
+          mediaProvidesOrigin,
+          sel.name.value,
+        );
+        const fromNestedOrigin = nestedProvidesSs
+          ? fieldNamesFromProvidesSelectionSet(nestedProvidesSs)
+          : undefined;
+        const effectiveNestedProvided = new Set<string>([
+          ...nestedProvided,
+          ...(fromNestedOrigin ?? []),
+        ]);
         const fieldDef = (schema.getType(returnTypeName!) ??
           owner.transformedSchema.getType(returnTypeName!) ??
           owner.schema.getType(returnTypeName!)) as GraphQLObjectType | undefined;
@@ -3347,10 +3380,13 @@ function planRootField(
             fragments,
             stitchingInfo,
             schema,
-            nestedProvided.size ? nestedProvided : provided,
+            effectiveNestedProvided.size
+              ? effectiveNestedProvided
+              : provided,
             {
               parentTypeName: returnTypeName!,
               parentFieldName: sel.name.value,
+              providedSelectionSet: nestedProvidesSs,
             },
           );
           const idx = available.indexOf(sel);
@@ -3375,12 +3411,13 @@ function planRootField(
           nestedReturn.name,
           sel.selectionSet,
           fragments,
-          nestedProvided.size ? nestedProvided : provided,
+          effectiveNestedProvided.size ? effectiveNestedProvided : provided,
           stitchingInfo,
           schema,
           {
             parentTypeName: returnTypeName!,
             parentFieldName: sel.name.value,
+            providedSelectionSet: nestedProvidesSs,
           },
         );
         const idx = available.indexOf(sel);

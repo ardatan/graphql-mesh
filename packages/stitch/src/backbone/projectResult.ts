@@ -12,6 +12,7 @@ import type {
 import {
   getNamedType,
   isAbstractType,
+  isEnumType,
   isLeafType,
   isNonNullType,
   isObjectType,
@@ -166,9 +167,18 @@ function projectValue(
   }
   // Leaf scalars first — Date/Buffer/etc. are typeof 'object' but must serialize
   // (otherwise `{...date}` becomes `{}` and odata DateTime fields go empty).
-  // Already-serialized name/literal strings must not re-enter serialize (enums
-  // with object internal values throw → null; string→string scalars become '').
+  // Enums always go through serialize so @inaccessible values stripped from the
+  // API schema (ANONYMOUS/FAMILY) null out instead of leaking subgraph strings.
+  // Other already-serialized primitives skip serialize (string→string scalars
+  // would become '' / enums-with-object-values would throw → null incorrectly).
   if (runtimeType && isLeafType(runtimeType)) {
+    if (isEnumType(runtimeType)) {
+      try {
+        return runtimeType.serialize(value);
+      } catch {
+        return null;
+      }
+    }
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
       return value;
     }
