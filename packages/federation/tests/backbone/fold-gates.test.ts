@@ -2,6 +2,7 @@
  * Federation backbone fold coverage:
  * - wave-per-subgraph fold on a minimal dual-root inventory supergraph
  * - planning-large fetch-count gates vs the Hive Router Rust query planner
+ *   (sole hop-quality authority — no bench/sticky Hz for this fixture)
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
