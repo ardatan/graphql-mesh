@@ -37,7 +37,9 @@ export async function getStitchedSchemaFromLocalSchemas({
   composeWith?: 'apollo' | 'guild';
   ignoreRules?: string[];
   handleProgressiveOverride?: ProgressiveOverrideHandler;
-  onStitchingOptions?: Parameters<typeof getStitchedSchemaFromSupergraphSdl>[0]['onStitchingOptions'];
+  onStitchingOptions?: Parameters<
+    typeof getStitchedSchemaFromSupergraphSdl
+  >[0]['onStitchingOptions'];
 }): Promise<GraphQLSchema> {
   let supergraphSdl: string;
   if (composeWith === 'apollo') {

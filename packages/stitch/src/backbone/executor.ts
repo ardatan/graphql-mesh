@@ -286,9 +286,7 @@ export function executor(
       // Reuse execute's coerced bag (handoff) — do not rebuild / re-parseValue.
       // Coerce-failure results also hand off (empty bag) so valid scalars are
       // not parseValue'd a second time during a doomed rebuild.
-      const handoff = (result as any)[COERCED_VARIABLE_VALUES] as
-        | Record<string, any>
-        | undefined;
+      const handoff = (result as any)[COERCED_VARIABLE_VALUES] as Record<string, any> | undefined;
       if (handoff != null) {
         delete (result as any)[COERCED_VARIABLE_VALUES];
       }

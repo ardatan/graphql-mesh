@@ -4010,13 +4010,7 @@ function planRootField(
             c.name,
             schema,
           );
-          return fieldFetchableOnSubschema(
-            stitchingInfo,
-            p.owner,
-            c.name,
-            bareName,
-            providedForC,
-          );
+          return fieldFetchableOnSubschema(stitchingInfo, p.owner, c.name, bareName, providedForC);
         });
       });
       if (!resolvableOnSomeOwner) {
@@ -4203,10 +4197,9 @@ function planRootField(
           // `... on Product @include(if: $a)`. Without this, absorb collapses
           // `$a`/`$b` hops that only differ by the spread directive.
           const remnantFields: FieldNode[] = [];
-          const rootProvidesSS =
-            stitchingInfo.mergedTypes[rootType.name]?.providedSelectionsByField?.get(p.owner)?.[
-              fieldName
-            ];
+          const rootProvidesSS = stitchingInfo.mergedTypes[
+            rootType.name
+          ]?.providedSelectionsByField?.get(p.owner)?.[fieldName];
           for (const fn of stampSkipIncludeOntoFields(
             flattenToFieldNodes(sel.selectionSet.selections, fragments),
             sel.directives,
@@ -4240,20 +4233,14 @@ function planRootField(
               }
               const remaining: SelectionNode[] = [];
               for (const nested of field.selectionSet.selections) {
-                if (
-                  nested.kind === Kind.INLINE_FRAGMENT ||
-                  nested.kind === Kind.FRAGMENT_SPREAD
-                ) {
+                if (nested.kind === Kind.INLINE_FRAGMENT || nested.kind === Kind.FRAGMENT_SPREAD) {
                   remaining.push(nested);
                   continue;
                 }
                 if (nested.kind !== Kind.FIELD || nested.name.value === '__typename') {
                   continue;
                 }
-                if (
-                  providedNested.has(nested.name.value) ||
-                  fetchedNested.has(nested.name.value)
-                ) {
+                if (providedNested.has(nested.name.value) || fetchedNested.has(nested.name.value)) {
                   continue;
                 }
                 remaining.push(nested);
@@ -4491,12 +4478,14 @@ function planRootField(
         } else if (isObjectType(namedReturn) && stitchingInfo.mergedTypes[namedReturn.name]) {
           // Nested object remainder. Prefer a parent-entity hop (Hive QP:
           // Book ← author { name }), not a hop onto a non-merged child type.
-          // Drop leaves already fetched under this field on available / @provides.
+          // Strip leaves already fetched under this field on available / @provides.
+          // Do not drop a composite remnant (`author { email }`) just because the
+          // field name appears in available (`author { id }`) — that skipped the
+          // User email hop in classic typeMerging (chirps.author.email → null).
           const fetchedNested = nestedFieldNamesCoveredInAvailable(p.available, sel.name.value);
-          const rootProvidesSS =
-            stitchingInfo.mergedTypes[rootType.name]?.providedSelectionsByField?.get(p.owner)?.[
-              fieldName
-            ];
+          const rootProvidesSS = stitchingInfo.mergedTypes[
+            rootType.name
+          ]?.providedSelectionsByField?.get(p.owner)?.[fieldName];
           const nestedProvidesSs = getNestedProvidesSelectionSet(
             {
               parentTypeName: rootType.name,
@@ -4510,11 +4499,76 @@ function planRootField(
           const providedNested = nestedProvidesSs
             ? fieldNamesFromProvidesSelectionSet(nestedProvidesSs)
             : new Set<string>();
-          const nestedFields = flattenToFieldNodes(sel.selectionSet.selections, fragments).filter(
-            f =>
-              f.name.value === '__typename' ||
-              (!fetchedNested.has(f.name.value) && !providedNested.has(f.name.value)),
-          );
+          // Selections already under `sel` in available — used to strip leaves
+          // inside composite remnants (available `author { id }` vs remnant
+          // `author { email }`).
+          const availableUnderSel: SelectionNode[] = [];
+          for (const a of p.available) {
+            if (a.kind === Kind.FIELD && a.name.value === sel.name.value && a.selectionSet) {
+              availableUnderSel.push(...a.selectionSet.selections);
+            } else if (a.kind === Kind.INLINE_FRAGMENT) {
+              for (const f of a.selectionSet.selections) {
+                if (f.kind === Kind.FIELD && f.name.value === sel.name.value && f.selectionSet) {
+                  availableUnderSel.push(...f.selectionSet.selections);
+                }
+              }
+            }
+          }
+          const nestedFields: FieldNode[] = [];
+          for (const f of flattenToFieldNodes(sel.selectionSet.selections, fragments)) {
+            if (f.name.value === '__typename') {
+              nestedFields.push(f);
+              continue;
+            }
+            if (!f.selectionSet) {
+              if (fetchedNested.has(f.name.value) || providedNested.has(f.name.value)) {
+                continue;
+              }
+              nestedFields.push(f);
+              continue;
+            }
+            const leavesFetched = nestedFieldNamesCoveredInAvailable(
+              availableUnderSel,
+              f.name.value,
+            );
+            const childProvidesSs = getNestedProvidesSelectionSet(
+              nestedProvidesSs
+                ? {
+                    parentTypeName: namedReturn.name,
+                    parentFieldName: f.name.value,
+                    providedSelectionSet: nestedProvidesSs,
+                  }
+                : undefined,
+              f.name.value,
+              returnTypeName ?? undefined,
+              schema,
+            );
+            const leavesProvided = childProvidesSs
+              ? fieldNamesFromProvidesSelectionSet(childProvidesSs)
+              : new Set<string>();
+            const remaining: SelectionNode[] = [];
+            for (const nested of f.selectionSet.selections) {
+              if (nested.kind === Kind.INLINE_FRAGMENT || nested.kind === Kind.FRAGMENT_SPREAD) {
+                remaining.push(nested);
+                continue;
+              }
+              if (nested.kind !== Kind.FIELD) {
+                continue;
+              }
+              if (nested.name.value === '__typename') {
+                remaining.push(nested);
+                continue;
+              }
+              if (leavesFetched.has(nested.name.value) || leavesProvided.has(nested.name.value)) {
+                continue;
+              }
+              remaining.push(nested);
+            }
+            if (!remaining.some(n => n.kind !== Kind.FIELD || n.name.value !== '__typename')) {
+              continue;
+            }
+            nestedFields.push({ ...f, selectionSet: selectionSetOf(remaining) });
+          }
           if (!nestedFields.some(f => f.name.value !== '__typename')) {
             continue;
           }
@@ -4672,10 +4726,9 @@ function planRootField(
             // Nested leaves covered by this root field's @provides (e.g.
             // Query.media `... on Book { publisher { name } }`) are already on
             // the providing hop — do not schedule an owner fill hop for them.
-            const rootProvidesSS =
-              stitchingInfo.mergedTypes[rootType.name]?.providedSelectionsByField?.get(p.owner)?.[
-                fieldName
-              ];
+            const rootProvidesSS = stitchingInfo.mergedTypes[
+              rootType.name
+            ]?.providedSelectionsByField?.get(p.owner)?.[fieldName];
             const nestedProvidesSs = getNestedProvidesSelectionSet(
               {
                 parentTypeName: rootType.name,
@@ -5329,16 +5382,37 @@ function subschemaIdentityKey(subschema: { name?: string | null }): string {
   return id;
 }
 
-/** Stable identity for coalescing sibling/adjacent Fetches (includes path). */
+/**
+ * Object-identity ids for Fetch merge / exact-dedupe grouping. Named
+ * `subschemaIdentityKey` collapses same-name clones; seenExact / lift must
+ * keep those clones (and distinct runIf gates) separate.
+ */
+const mergeSubschemaObjectIds = new WeakMap<object, string>();
+let mergeSubschemaObjectSeq = 0;
+function subschemaObjectId(subschema: object): string {
+  let id = mergeSubschemaObjectIds.get(subschema);
+  if (!id) {
+    id = `obj:${++mergeSubschemaObjectSeq}`;
+    mergeSubschemaObjectIds.set(subschema, id);
+  }
+  return id;
+}
+
+/**
+ * Stable identity for coalescing sibling/adjacent Fetches (includes path).
+ * Uses subschema object identity + runIf so same-name clones or distinct
+ * gates are not dropped by Parallel `seenExact` before entityBatchKey.
+ */
 function coalesceFetchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): string | null {
-  const sub = subschemaIdentityKey(node.subschema);
+  const sub = subschemaObjectId(node.subschema as object);
+  const gate = runIfKey(node.runIf);
   const paths = node.flattenPaths;
   if (node.entityTypeName && paths?.length) {
-    return `e:${sub}:${node.entityTypeName}:${paths.map(p => p.join('\0')).join('/')}`;
+    return `e:${sub}:${node.entityTypeName}:${paths.map(p => p.join('\0')).join('/')}|${gate}`;
   }
   if (node.rootField) {
     const rk = node.rootField.alias?.value ?? node.rootField.name.value;
-    return `r:${sub}:${rk}`;
+    return `r:${sub}:${rk}|${gate}`;
   }
   return null;
 }
@@ -5378,23 +5452,6 @@ function selectionIdentity(sel: SelectionNode): string {
 
 function selectionSetKey(ss: SelectionSetNode): string {
   return ss.selections.map(selectionIdentity).join(',');
-}
-
-/**
- * Object-identity ids for Fetch merge / batch grouping. Named
- * `subschemaIdentityKey` collapses same-name clones (intentional for
- * tryUnionEntityFetches); mergeMultiPathFetches keeps only the first Fetch's
- * subschema, so batch/lift merges must keep clones separate.
- */
-const mergeSubschemaObjectIds = new WeakMap<object, string>();
-let mergeSubschemaObjectSeq = 0;
-function subschemaObjectId(subschema: object): string {
-  let id = mergeSubschemaObjectIds.get(subschema);
-  if (!id) {
-    id = `obj:${++mergeSubschemaObjectSeq}`;
-    mergeSubschemaObjectIds.set(subschema, id);
-  }
-  return id;
 }
 
 /**
@@ -7269,10 +7326,7 @@ function optimizeStitchPlanNode(
           list.push(f);
         }
         for (const compatGroup of byCompat.values()) {
-          if (
-            compatGroup.length > 1 &&
-            !pathsHaveNesting(compatGroup.flatMap(fetchFlattenPaths))
-          ) {
+          if (compatGroup.length > 1 && !pathsHaveNesting(compatGroup.flatMap(fetchFlattenPaths))) {
             afterUnion.push(mergeMultiPathFetches(compatGroup));
           } else {
             afterUnion.push(...compatGroup);

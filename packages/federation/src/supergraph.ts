@@ -1792,8 +1792,7 @@ export function getStitchingOptionsFromSupergraphSdl(
               // do not capture opts.handleProgressiveOverride at build time).
               const handler = (
                 info?.schema?.extensions?.stitchingInfo as
-                  | { handleProgressiveOverride?: ProgressiveOverrideHandler }
-                  | undefined
+                  { handleProgressiveOverride?: ProgressiveOverrideHandler } | undefined
               )?.handleProgressiveOverride;
               return handler ? handler(label, context, info) : false;
             }
@@ -1834,8 +1833,7 @@ export function getStitchingOptionsFromSupergraphSdl(
               // Live stitchingInfo handler — complementary to destination.
               const handler = (
                 info?.schema?.extensions?.stitchingInfo as
-                  | { handleProgressiveOverride?: ProgressiveOverrideHandler }
-                  | undefined
+                  { handleProgressiveOverride?: ProgressiveOverrideHandler } | undefined
               )?.handleProgressiveOverride;
               return handler ? !handler(label, context, info) : true;
             }
@@ -2310,10 +2308,7 @@ export function getStitchedSchemaFromSupergraphSdl(opts: GetStitchedSchemaFromSu
   if (progressiveOverrideLabels != null && stitchSchemasOpts.overrideLabels == null) {
     stitchSchemasOpts.overrideLabels = progressiveOverrideLabels;
   }
-  if (
-    progressiveOverrideHandler != null &&
-    stitchSchemasOpts.handleProgressiveOverride == null
-  ) {
+  if (progressiveOverrideHandler != null && stitchSchemasOpts.handleProgressiveOverride == null) {
     stitchSchemasOpts.handleProgressiveOverride = progressiveOverrideHandler;
   }
   const afterHook = stitchSchemasOpts.onStitchedSchema ?? filterOnStitchedSchema;

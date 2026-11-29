@@ -73,9 +73,7 @@ export const WIRE_VARIABLE_VALUES = Symbol.for('graphql-tools.stitch.wireVariabl
  * executor for projection so `parseValue` is not run a second time.
  * Non-enumerable on the result; cleared after projection reads it.
  */
-export const COERCED_VARIABLE_VALUES = Symbol.for(
-  'graphql-tools.stitch.coercedVariableValues',
-);
+export const COERCED_VARIABLE_VALUES = Symbol.for('graphql-tools.stitch.coercedVariableValues');
 
 const EMPTY_SUPPLIED_VARIABLE_NAMES: ReadonlySet<string> = new Set();
 

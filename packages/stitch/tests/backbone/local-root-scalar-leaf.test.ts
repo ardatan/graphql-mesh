@@ -1,4 +1,4 @@
-import { GraphQLScalarType, Kind, graphql, parse } from 'graphql';
+import { graphql, GraphQLScalarType, Kind, parse } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';

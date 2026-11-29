@@ -1060,4 +1060,114 @@ describe('backbone plan quality', () => {
     const counts = countFetches(plan.root);
     expect(counts.root).toBeGreaterThanOrEqual(2);
   });
+
+  it('plans nested chirps.author.email entity hop (typeMerging remnant)', () => {
+    // Available already has author { id } under chirps; remnant author { email }
+    // must not be dropped just because the field name `author` is covered.
+    const chirpSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Chirp {
+          id: ID!
+          author: User
+        }
+        type User {
+          id: ID!
+          chirps: [Chirp]
+        }
+        type Query {
+          userById(id: ID!): User
+        }
+      `,
+      resolvers: {
+        Query: {
+          userById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        User: {
+          chirps: (u: { id: string }) => [{ id: `c-${u.id}`, author: { id: u.id } }],
+        },
+        Chirp: {
+          author: (c: { author: { id: string } }) => c.author,
+        },
+      },
+    });
+    const authorSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          email: String
+        }
+        type Query {
+          userById(id: ID!): User
+        }
+      `,
+      resolvers: {
+        Query: {
+          userById: (_: unknown, { id }: { id: string }) => ({
+            id,
+            email: `${id}@ex.com`,
+          }),
+        },
+      },
+    });
+    const stitched = stitchSchemas({
+      subschemas: [
+        {
+          schema: chirpSchema,
+          executor: createDefaultExecutor(chirpSchema),
+          merge: {
+            User: {
+              fieldName: 'userById',
+              args: (o: { id: string }) => ({ id: o.id }),
+              selectionSet: '{ id }',
+            },
+          },
+          batch: true,
+        },
+        {
+          schema: authorSchema,
+          executor: createDefaultExecutor(authorSchema),
+          merge: {
+            User: {
+              fieldName: 'userById',
+              args: (o: { id: string }) => ({ id: o.id }),
+              selectionSet: '{ id }',
+            },
+          },
+          batch: true,
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      {
+        userById(id: "5") {
+          chirps {
+            id
+            author {
+              email
+            }
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    const fetches = listFetches(plan.root);
+    expect(fetches.some(f => f.includes('email'))).toBe(true);
+    function walkEntity(n: StitchPlanNode, out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>) {
+      if (n.kind === 'Fetch' && n.entityTypeName === 'User') out.push(n);
+      else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+        for (const c of n.nodes) walkEntity(c, out);
+      } else if (n.kind === 'Island' && n.continue) walkEntity(n.continue, out);
+    }
+    const entity: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
+    walkEntity(plan.root, entity);
+    expect(
+      entity.some(
+        f =>
+          JSON.stringify(f.flattenPaths).includes('chirps') &&
+          JSON.stringify(f.flattenPaths).includes('author') &&
+          print(f.selectionSet).includes('email'),
+      ),
+    ).toBe(true);
+  });
 });
