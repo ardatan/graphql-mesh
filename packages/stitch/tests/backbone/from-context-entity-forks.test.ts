@@ -688,10 +688,10 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     });
   });
 
-  it('ordinary merge reaches final clone in a bag0→bag1→bag2 fork chain', async () => {
-    // Multiple contextual forks under one ancestor can chain clones
-    // (bag0 → bag1 → bag2). An ordinary Fetch that captured bag0 must update
-    // the live bag2, not only the direct fork bag1.
+  it('ordinary merge reaches live Bag after multiple contextual forks under it', async () => {
+    // One Bag, one shared Item at three paths with distinct nearest providers
+    // (Bag / Mid / nested Mid). Two contextual forks COW the Bag into a chain
+    // bag0→bag1→bag2 while ordinary Bag.tag is in flight; tag must land on live bag2.
     let releaseContextual!: () => void;
     const contextualGate = new Promise<void>(resolve => {
       releaseContextual = resolve;
@@ -705,10 +705,19 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
           id: ID!
           label(code: String): String
         }
+        type Mid {
+          currency: String
+          item: Item
+        }
+        type Deep {
+          mid: Mid
+        }
         type Bag {
           id: ID!
           currency: String
           item: Item
+          mid: Mid
+          deep: Deep
         }
         type Query {
           bags: [Bag]
@@ -761,7 +770,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
                   computed: true,
                   contextArguments: [
                     {
-                      context: 'bagContext',
+                      context: 'currencyContext',
                       name: 'code',
                       type: 'String',
                       selection: '{ currency }',
@@ -797,7 +806,9 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
           },
         },
       ],
-      contextProviders: { bagContext: ['Bag'] },
+      // Bag and Mid both provide currency so each nested item path binds a
+      // distinct nearest ancestor (USD / GBP / EUR) and forks the shared Item.
+      contextProviders: { currencyContext: ['Bag', 'Mid'] },
     });
 
     const document = parse(`{
@@ -805,6 +816,16 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         currency
         tag
         item { label }
+        mid {
+          currency
+          item { label }
+        }
+        deep {
+          mid {
+            currency
+            item { label }
+          }
+        }
       }
     }`);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
@@ -825,11 +846,23 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     expect(bagHop).toBeDefined();
     sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = labelHop.subschema;
 
+    const midGbp: Record<string, any> = {
+      __typename: 'Mid',
+      currency: 'GBP',
+      item: sharedItem,
+    };
+    const midEur: Record<string, any> = {
+      __typename: 'Mid',
+      currency: 'EUR',
+      item: sharedItem,
+    };
     const bag0: Record<string, any> = {
       __typename: 'Bag',
       id: 'b1',
       currency: 'USD',
       item: sharedItem,
+      mid: midGbp,
+      deep: { __typename: 'Deep', mid: midEur },
     };
     bag0[OBJECT_SUBSCHEMA_SYMBOL as any] = bagHop.subschema;
 
@@ -855,18 +888,6 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       capturedBag0 = ctx.data.bags[0];
       expect(capturedBag0).toBe(bag0);
       releaseContextual();
-      // While ordinary is in flight, simulate two successive ancestor COWs
-      // under the same Bag: bag0 → bag1 → bag2 (live).
-      const bag1: Record<string, any> = { ...bag0, item: { ...sharedItem } };
-      const bag2: Record<string, any> = { ...bag1, item: { ...sharedItem, label: 'label:USD' } };
-      bag1[OBJECT_SUBSCHEMA_SYMBOL as any] = bag0[OBJECT_SUBSCHEMA_SYMBOL as any];
-      bag2[OBJECT_SUBSCHEMA_SYMBOL as any] = bag0[OBJECT_SUBSCHEMA_SYMBOL as any];
-      if (!ctx.entityForks) {
-        ctx.entityForks = new WeakMap();
-      }
-      ctx.entityForks.set(bag0, [bag1]);
-      ctx.entityForks.set(bag1, [bag2]);
-      ctx.data.bags[0] = bag2;
       await new Promise<void>(resolve => setTimeout(resolve, 30));
       return bagBase(req);
     }) as typeof bagBase;
@@ -892,14 +913,21 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
 
     expect(ordinaryStarted).toBe(true);
     expect(capturedBag0).toBe(bag0);
-    expect(ctx.data.bags[0]).not.toBe(bag0);
     expect(ctx.errors).toEqual([]);
-    // Live clone is bag2 — tag must land there via transitive entityForks walk.
+    // Contextual forks under the same Bag must have COW-chained the ancestor.
+    expect(ctx.data.bags[0]).not.toBe(bag0);
+    expect(ctx.entityForks?.get(bag0)?.length).toBeGreaterThanOrEqual(1);
+    const bag1 = ctx.entityForks!.get(bag0)![0]!;
+    expect(ctx.entityForks?.get(bag1)?.length).toBeGreaterThanOrEqual(1);
+    expect(ctx.data.bags[0]).toBe(ctx.entityForks!.get(bag1)![0]);
+    // Live ancestor must receive the delayed ordinary tag.
     expect(ctx.data.bags[0]).toMatchObject({
       currency: 'USD',
       tag: 'tag-b1',
-      item: { label: 'label:USD' },
     });
+    expect(ctx.data.bags[0].item.label).toBe('label:USD');
+    expect(ctx.data.bags[0].mid.item.label).toBe('label:GBP');
+    expect(ctx.data.bags[0].deep.mid.item.label).toBe('label:EUR');
   });
 
   it('pathless contextual executor rejection lands on each selected field response key', async () => {

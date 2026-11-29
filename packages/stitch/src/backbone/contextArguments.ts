@@ -365,6 +365,20 @@ export function getContextProviders(
 }
 
 /**
+ * Allocation key for one provider occurrence on a flatten path: the path
+ * prefix to that ancestor. User vs Cart (or two Carts on different branches)
+ * must not share ResponseKey prediction state — injection occupancy is
+ * per object level.
+ */
+export function providerOccurrenceAllocKey(
+  flattenPath: PathSegment[],
+  parentDepth: number,
+): string {
+  const prefixLen = Math.max(0, flattenPath.length - parentDepth);
+  return flattenPath.slice(0, prefixLen).map(String).join('\0');
+}
+
+/**
  * Build context rewrites for every `@fromContext` field in an entity selection
  * at `flattenPath`. Returns undefined when the hop has no contextual args.
  */
@@ -382,14 +396,18 @@ export function buildContextArgumentsForFetch(
     fragments?: Record<string, FragmentDefinitionNode>;
     /** Client variable names that must not collide with generated `__context_N`. */
     reservedVariableNames?: ReadonlySet<string>;
-    /** Shared across args so sequential ResponseKey allocations do not collide. */
-    allocatedBridgeKeys?: Set<string>;
+    /**
+     * Per provider-occurrence ResponseKey allocation. Sequential bridges on
+     * the same provider share a set; different ancestors (User vs Cart) do not.
+     */
+    allocatedBridgeKeysByProvider?: Map<string, Set<string>>;
   },
 ): StitchContextArgument[] | undefined {
   const typeNames = typeNamesAlongFlattenPath(schema, flattenPath, options);
   // typeNames includes root; last entry is the entity type at flattenPath.
   const out: StitchContextArgument[] = [];
-  const allocatedBridgeKeys = options?.allocatedBridgeKeys ?? new Set<string>();
+  const allocatedBridgeKeysByProvider =
+    options?.allocatedBridgeKeysByProvider ?? new Map<string, Set<string>>();
   collectContextArgsFromSelection(
     schema,
     stitchingInfo,
@@ -400,7 +418,7 @@ export function buildContextArgumentsForFetch(
     flattenPath,
     variableCounter,
     out,
-    { ...options, allocatedBridgeKeys },
+    { ...options, allocatedBridgeKeysByProvider },
   );
   return out.length ? out : undefined;
 }
@@ -420,7 +438,7 @@ function collectContextArgsFromSelection(
     operation?: OperationDefinitionNode;
     fragments?: Record<string, FragmentDefinitionNode>;
     reservedVariableNames?: ReadonlySet<string>;
-    allocatedBridgeKeys?: Set<string>;
+    allocatedBridgeKeysByProvider?: Map<string, Set<string>>;
   },
 ): void {
   for (const sel of selectionSet.selections) {
@@ -500,7 +518,7 @@ function resolveContextRewrite(
     operation?: OperationDefinitionNode;
     fragments?: Record<string, FragmentDefinitionNode>;
     reservedVariableNames?: ReadonlySet<string>;
-    allocatedBridgeKeys?: Set<string>;
+    allocatedBridgeKeysByProvider?: Map<string, Set<string>>;
   },
 ): StitchContextArgument | undefined {
   const providers = getContextProviders(schema, stitchingInfo, ca.context);
@@ -524,11 +542,23 @@ function resolveContextRewrite(
         flattenPath.length - parentDepth,
         options.fragments,
       );
+      // Scope allocation to this provider occurrence (path prefix), not a
+      // Fetch-wide set — User.x must not force Cart.x_1 onto `__mesh_ctx_x_1_1`.
+      let allocatedForProvider: Set<string> | undefined;
+      if (options.allocatedBridgeKeysByProvider) {
+        const occKey = providerOccurrenceAllocKey(flattenPath, parentDepth);
+        let set = options.allocatedBridgeKeysByProvider.get(occKey);
+        if (!set) {
+          set = new Set();
+          options.allocatedBridgeKeysByProvider.set(occKey, set);
+        }
+        allocatedForProvider = set;
+      }
       selectionPath = applyBridgeResponseKeys(
         selectionPath,
         providerSelections,
         options.fragments,
-        options.allocatedBridgeKeys,
+        allocatedForProvider,
       );
     }
     return {

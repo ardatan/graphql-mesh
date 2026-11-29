@@ -1708,6 +1708,123 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     });
   });
 
+  it('User.x and Cart.x_1 allocate ResponseKeys independently', async () => {
+    // User occupies `x` and `__mesh_ctx_x`, so User.x bridges to `__mesh_ctx_x_1`.
+    // Cart occupies only `x_1`, so Cart.x_1 bridges to `__mesh_ctx_x_1`. Shared
+    // Fetch-wide allocation would force Cart onto `__mesh_ctx_x_1_1` (null).
+    const { makeExecutableSchema } = await import('@graphql-tools/schema');
+    const { stitchSchemas } = await import('@graphql-tools/stitch');
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          x: String
+          carts: [Cart]
+        }
+        type Cart {
+          id: ID!
+          x_1: String
+          transactions: [Transaction]
+        }
+        type Transaction {
+          id: ID!
+          amount(code: String): Int
+          fee(code: String): Int
+        }
+        type Query {
+          users: [User]
+          transactionById(id: ID!): Transaction
+        }
+      `,
+      resolvers: {
+        Query: {
+          users: () => [
+            {
+              id: 'u1',
+              x: 'USD',
+              carts: [{ id: 'c1', x_1: 'EUR', transactions: [{ id: 't1' }] }],
+            },
+          ],
+          transactionById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        Transaction: {
+          amount: (_: unknown, { code }: { code?: string }) => (code === 'USD' ? 100 : 0),
+          fee: (_: unknown, { code }: { code?: string }) => (code === 'EUR' ? 5 : 0),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: subgraph,
+          executor: createDefaultExecutor(subgraph),
+          merge: {
+            Transaction: {
+              selectionSet: '{ id }',
+              fieldName: 'transactionById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                amount: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'userContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ x }',
+                    },
+                  ],
+                },
+                fee: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'cartContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ x_1 }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { userContext: ['User'], cartContext: ['Cart'] },
+    });
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(`{
+        users {
+          x: id
+          __mesh_ctx_x: id
+          carts {
+            x_1: id
+            transactions { amount fee }
+          }
+        }
+      }`),
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      users: [
+        {
+          x: 'u1',
+          __mesh_ctx_x: 'u1',
+          carts: [
+            {
+              x_1: 'c1',
+              transactions: [{ amount: 100, fee: 5 }],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
   it('type-conditioned context branches are alternatives', () => {
     const path = parseContextSelectionPath(
       '{ ... on User { currency } ... on Other { otherCurrency } }',

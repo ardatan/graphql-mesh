@@ -55,6 +55,7 @@ import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import {
   bindContextSelectionPathForFlattenPath,
   contextProviderParentDepth,
+  providerOccurrenceAllocKey,
   readContextValue,
   resolveContextAncestor,
   stableStringifyContext,
@@ -2032,9 +2033,9 @@ function tryExecuteEntitiesBatchWithContext(
       }
       matchedEntityCount++;
       const contextVars: Record<string, unknown> = {};
-      // Shared across sequential CAs for this entity path so re-bound
-      // ResponseKeys stay distinct when two args select the same bridge field.
-      const allocatedBridgeKeys = new Set<string>();
+      // Per provider occurrence on this entity path: sequential bridges on the
+      // same ancestor share allocation (x then x_1); User vs Cart do not.
+      const allocatedBridgeKeysByProvider = new Map<string, Set<string>>();
       for (const ca of contextArguments) {
         // Per-entity nearest provider (not the Fetch's representative parentDepth)
         // so coalesced paths at different depths still get the right ancestor.
@@ -2046,6 +2047,12 @@ function tryExecuteEntitiesBatchWithContext(
           ancestor === undefined
             ? ca.parentDepth
             : contextProviderParentDepth(entity, ancestors, ancestor);
+        const occKey = providerOccurrenceAllocKey(path, providerDepth);
+        let allocatedBridgeKeys = allocatedBridgeKeysByProvider.get(occKey);
+        if (!allocatedBridgeKeys) {
+          allocatedBridgeKeys = new Set();
+          allocatedBridgeKeysByProvider.set(occKey, allocatedBridgeKeys);
+        }
         const selectionPath = bindContextSelectionPathForFlattenPath(
           ca.selectionPath,
           path,
