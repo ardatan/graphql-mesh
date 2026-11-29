@@ -1,9 +1,13 @@
 import { graphql, GraphQLScalarType, Kind, parse } from 'graphql';
+import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
+import type { ExecutionResult } from '@graphql-tools/utils';
 import {
   buildDualVariableBags,
   WIRE_VARIABLE_VALUES,
 } from '../../src/backbone/executeStitchPlan.js';
+import { getBackboneExecutorBySchema } from '../../src/backbone/index.js';
+import { wireValuesFromCoerced } from '../../src/backbone/rootProxyingResolvers.js';
 import { stitchSchemas } from '../../src/stitchSchemas.js';
 
 /**
@@ -287,5 +291,56 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ local: 'ok' });
     expect(seenLocal).toBe(7);
+  });
+
+  it('GQL16 serialize-back keeps parseable wire for raw Fetch (not "7")', async () => {
+    const AsymInput = asymInputScalar();
+    let seenHop: unknown;
+    const remote = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        scalar AsymInput
+        type Query {
+          echo(x: AsymInput): String
+        }
+      `,
+      resolvers: {
+        AsymInput,
+        Query: {
+          echo: (_: unknown, { x }: { x: unknown }) => {
+            seenHop = x;
+            return `got:${x}`;
+          },
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: remote,
+          executor: createDefaultExecutor(remote),
+        },
+      ],
+    });
+
+    const document = parse(/* GraphQL */ `
+      query ($x: AsymInput) {
+        echo(x: $x)
+      }
+    `);
+    const operation = document.definitions[0] as any;
+    // GQL16 path: serialize-back must not attach unparseable `"7"` for hops.
+    const wire = wireValuesFromCoerced(schema, operation, { x: 7 });
+    expect(wire.x).toBe(7);
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = (await executor({
+      document,
+      variables: { x: 7 },
+      [WIRE_VARIABLE_VALUES]: wire,
+      context: {},
+    } as any)) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ echo: 'got:7' });
+    expect(seenHop).toBe(7);
   });
 });

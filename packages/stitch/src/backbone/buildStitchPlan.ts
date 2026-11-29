@@ -808,6 +808,18 @@ function expandAbstractSelectionsForSubschema(
   const available: SelectionNode[] = [];
   const unavailable: SelectionNode[] = [];
 
+  const providedForConcrete = (concreteName: string): Set<string> | undefined => {
+    const originSS = providesOrigin?.providedSelectionSet;
+    if (!originSS) {
+      return providedFieldNames as Set<string> | undefined;
+    }
+    const typed = fieldNamesFromProvidesSelectionSet(originSS, concreteName, gatewaySchema);
+    if (!typed.size && !providedFieldNames?.size) {
+      return providedFieldNames as Set<string> | undefined;
+    }
+    return new Set([...(providedFieldNames ?? []), ...typed]);
+  };
+
   const pushConcreteFields = (concreteName: string, fieldSelections: readonly SelectionNode[]) => {
     const nested = partitionSelectionsForSubschema(
       subschema,
@@ -815,7 +827,7 @@ function expandAbstractSelectionsForSubschema(
       selectionSetOf(fieldSelections),
       fragments,
       planCtx,
-      providedFieldNames,
+      providedForConcrete(concreteName),
       stitchingInfo,
       gatewaySchema,
       providesOrigin,
@@ -932,7 +944,8 @@ function expandAbstractSelectionsForSubschema(
             subschema,
             parentTypeName,
             sel.name.value,
-            providedFieldNames,
+            // Abstract parent: include concrete-arm provides (`... on Book`).
+            providedForConcrete(parentTypeName) ?? providedFieldNames,
           ) && overrideAllows(parentTypeName);
         const concreteFetchable = concretes.map(
           concrete =>
@@ -941,10 +954,20 @@ function expandAbstractSelectionsForSubschema(
               subschema,
               concrete.name,
               sel.name.value,
-              providedFieldNames,
+              providedForConcrete(concrete.name),
             ) && overrideAllows(concrete.name),
         );
-        if (onAbstract && concreteFetchable.every(Boolean)) {
+        // Type-conditioned @provides only (`... on Book { publisher }`): do not
+        // keep a plain abstract field — that drops concrete-arm nested leaves
+        // (Media.publisher.name) and schedules an owner hop. Expand per concrete.
+        const originSS = providesOrigin?.providedSelectionSet;
+        const providedOnlyViaConcreteArms =
+          originSS != null &&
+          fieldNamesFromProvidesSelectionSet(originSS, parentTypeName, gatewaySchema).has(
+            sel.name.value,
+          ) &&
+          !fieldNamesFromProvidesSelectionSet(originSS).has(sel.name.value);
+        if (onAbstract && concreteFetchable.every(Boolean) && !providedOnlyViaConcreteArms) {
           available.push(sel);
           continue;
         }
@@ -1211,20 +1234,36 @@ type ProvidesOrigin = {
  * - `forTypeName` omitted: only unconditional fields (e.g. `categories { id }`).
  * - `forTypeName` set: also fields under `... on forTypeName` (e.g. media
  *   provides `... on Book { title }` -> title when partitioning Book).
+ * - When `forTypeName` is abstract and `schema` is set: also fields under
+ *   concrete possible-type arms (`Media` matches `... on Book` / `Magazine`).
  */
 function fieldNamesFromProvidesSelectionSet(
   provided: SelectionSetNode,
   forTypeName?: string,
+  schema?: GraphQLSchema,
 ): Set<string> {
+  const parentType =
+    forTypeName != null && schema != null ? schema.getType(forTypeName) : undefined;
+  const typeMatches = (activeType: string | null): boolean => {
+    if (forTypeName == null) {
+      return activeType == null;
+    }
+    if (activeType == null || activeType === forTypeName) {
+      return true;
+    }
+    if (parentType == null || !isAbstractType(parentType) || schema == null) {
+      return false;
+    }
+    const concrete = schema.getType(activeType);
+    return isObjectType(concrete)
+      ? schema.getPossibleTypes(parentType).some(pt => pt === concrete)
+      : false;
+  };
   const names = new Set<string>();
   const visit = (selections: readonly SelectionNode[], activeType: string | null) => {
     for (const sel of selections) {
       if (sel.kind === Kind.FIELD) {
-        if (
-          forTypeName == null
-            ? activeType == null
-            : activeType == null || activeType === forTypeName
-        ) {
+        if (typeMatches(activeType)) {
           names.add(sel.name.value);
         }
       } else if (sel.kind === Kind.INLINE_FRAGMENT) {
@@ -1245,6 +1284,7 @@ function getProvidedFieldNames(
   parentFieldName: string,
   subschema: Subschema,
   forTypeName?: string,
+  schema?: GraphQLSchema,
 ): Set<string> {
   const provided =
     stitchingInfo.mergedTypes[parentTypeName]?.providedSelectionsByField?.get(subschema)?.[
@@ -1253,33 +1293,51 @@ function getProvidedFieldNames(
   if (!provided) {
     return new Set();
   }
-  return fieldNamesFromProvidesSelectionSet(provided, forTypeName);
+  return fieldNamesFromProvidesSelectionSet(provided, forTypeName, schema);
 }
 
 /**
  * Nested `@provides` coverage under `fieldName` in an origin's selection set
  * (e.g. Query.products provides `categories { id name subCategories { … } }`
  * → under `categories` the provided names are id/name/subCategories).
+ *
+ * When `forTypeName` is abstract (interface/union), also accept concrete
+ * fragment arms that are possible types (`Media` matches `... on Book` /
+ * `... on Magazine`) so direct `Media.publisher` still sees provided leaves.
  */
 function getNestedProvidesSelectionSet(
   origin: ProvidesOrigin | undefined,
   fieldName: string,
   /** When set, only take subtrees from unconditional / matching type fragments. */
   forTypeName?: string,
+  schema?: GraphQLSchema,
 ): SelectionSetNode | undefined {
   const provided = origin?.providedSelectionSet;
   if (!provided) {
     return undefined;
   }
+  const parentType =
+    forTypeName != null && schema != null ? schema.getType(forTypeName) : undefined;
+  const typeMatches = (activeType: string | null): boolean => {
+    if (forTypeName == null) {
+      return activeType == null;
+    }
+    if (activeType == null || activeType === forTypeName) {
+      return true;
+    }
+    if (parentType == null || !isAbstractType(parentType) || schema == null) {
+      return false;
+    }
+    const concrete = schema.getType(activeType);
+    return isObjectType(concrete)
+      ? schema.getPossibleTypes(parentType).some(pt => pt === concrete)
+      : false;
+  };
   const foundSelections: SelectionNode[] = [];
   const visit = (selections: readonly SelectionNode[], activeType: string | null) => {
     for (const sel of selections) {
       if (sel.kind === Kind.FIELD && sel.name.value === fieldName && sel.selectionSet) {
-        const applicable =
-          forTypeName == null
-            ? activeType == null
-            : activeType == null || activeType === forTypeName;
-        if (applicable) {
+        if (typeMatches(activeType)) {
           foundSelections.push(...sel.selectionSet.selections);
         }
       } else if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {
@@ -1323,7 +1381,7 @@ function partitionSelectionsForSubschema(
   // Merge type-conditioned provides (e.g. `... on Book { title }`) for this typeName.
   let effectiveProvided = providedFieldNames;
   if (originSelectionSet) {
-    const typed = fieldNamesFromProvidesSelectionSet(originSelectionSet, typeName);
+    const typed = fieldNamesFromProvidesSelectionSet(originSelectionSet, typeName, gatewaySchema);
     if (typed.size) {
       effectiveProvided = new Set([...(providedFieldNames ?? []), ...typed]);
     }
@@ -1486,9 +1544,10 @@ function partitionSelectionsForSubschema(
             : providesOrigin,
           selection.name.value,
           typeName,
+          gatewaySchema,
         );
         const fromNestedOrigin = nestedProvidesSs
-          ? fieldNamesFromProvidesSelectionSet(nestedProvidesSs)
+          ? fieldNamesFromProvidesSelectionSet(nestedProvidesSs, undefined, gatewaySchema)
           : undefined;
         const nestedProvided = new Set<string>([
           ...(directNestedProvided ?? []),
@@ -1766,10 +1825,19 @@ function stampSkipIncludeOntoFields(
   }
   return fields.map(f => {
     const existing = f.directives ?? [];
-    if (existing.some(d => d.name.value === 'skip' || d.name.value === 'include')) {
+    // Fragment + field gates both apply (AND). Append fragment gates whose
+    // names are not already on the field — skip+include can coexist; same-name
+    // non-repeatable duplicates stay on separate scopes (Island stampRunIf).
+    const existingGateNames = new Set(
+      existing
+        .filter(d => d.name.value === 'skip' || d.name.value === 'include')
+        .map(d => d.name.value),
+    );
+    const extra = gates.filter(g => !existingGateNames.has(g.name.value));
+    if (!extra.length) {
       return f;
     }
-    return { ...f, directives: [...existing, ...gates] };
+    return { ...f, directives: [...existing, ...extra] };
   });
 }
 
@@ -3513,7 +3581,14 @@ function planRootField(
     leafField?: boolean;
   };
   const partitions: OwnerPartition[] = owners.map(owner => {
-    const provided = getProvidedFieldNames(stitchingInfo, rootType.name, fieldName, owner);
+    const provided = getProvidedFieldNames(
+      stitchingInfo,
+      rootType.name,
+      fieldName,
+      owner,
+      returnTypeName ?? undefined,
+      schema,
+    );
     // Scalars/enums (mutations like add -> Int): the root field is the unit.
     if (returnType != null && isLeafType(returnType)) {
       return {
@@ -3592,9 +3667,10 @@ function planRootField(
           mediaProvidesOrigin,
           sel.name.value,
           returnTypeName!,
+          schema,
         );
         const fromNestedOrigin = nestedProvidesSs
-          ? fieldNamesFromProvidesSelectionSet(nestedProvidesSs)
+          ? fieldNamesFromProvidesSelectionSet(nestedProvidesSs, undefined, schema)
           : undefined;
         const effectiveNestedProvided = new Set<string>([
           ...nestedProvided,
@@ -6322,9 +6398,11 @@ function liftTrailingInventoryPastParallelJoin(
       let inserted = false;
       for (let i = 0; i < nextNodes.length; i++) {
         const cand = nextNodes[i]!;
+        // Same checks as the early merge: subschema, entity type, selection, gate.
         if (
           cand.kind === 'Fetch' &&
-          entityTypeKey(cand) &&
+          entityTypeKey(cand) != null &&
+          entityTypeKey(invNode) === entityTypeKey(cand) &&
           selectionSetKey(cand.selectionSet) === selectionSetKey(invNode.selectionSet)
         ) {
           nextNodes[i] = mergeMultiPathFetches([invNode, cand]);

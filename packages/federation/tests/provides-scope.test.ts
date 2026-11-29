@@ -1224,4 +1224,317 @@ describe('@provides only fetches client-requested fields', () => {
     // satisfied by the provider's response.
     expect(subgraphCalls.map(({ subgraph }) => subgraph)).toEqual(['provider']);
   });
+
+  // Direct Media.publisher under abstract parent: type-conditioned @provides on
+  // Book/Magazine must still cover publisher leaves (no owner hop).
+  it('covers Media.publisher from Book/Magazine-conditioned @provides without owner hop', async () => {
+    const owner = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key", "@shareable"])
+
+          type Publisher @key(fields: "id") {
+            id: ID!
+            name: String! @shareable
+          }
+
+          type Book @key(fields: "id") {
+            id: ID!
+            publisher: Publisher @shareable
+          }
+
+          type Magazine @key(fields: "id") {
+            id: ID!
+            publisher: Publisher @shareable
+          }
+        `),
+        resolvers: {
+          Publisher: {
+            __resolveReference() {
+              throw new Error(
+                'owner subgraph should not be hit for Publisher.name when @provides covers it',
+              );
+            },
+          },
+          Book: {
+            __resolveReference() {
+              throw new Error('owner should not resolve Book when provider @provides covers it');
+            },
+          },
+          Magazine: {
+            __resolveReference() {
+              throw new Error(
+                'owner should not resolve Magazine when provider @provides covers it',
+              );
+            },
+          },
+        },
+      },
+    ]);
+
+    const provider = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.3"
+              import: ["@key", "@shareable", "@external", "@provides"]
+            )
+
+          union Media = Book | Magazine
+
+          type Publisher @key(fields: "id") {
+            id: ID!
+            name: String! @external
+          }
+
+          type Book @key(fields: "id") {
+            id: ID!
+            publisher: Publisher @external
+          }
+
+          type Magazine @key(fields: "id") {
+            id: ID!
+            publisher: Publisher @external
+          }
+
+          type Query {
+            media: [Media]
+              @shareable
+              @provides(
+                fields: "... on Book { publisher { name } } ... on Magazine { publisher { name } }"
+              )
+          }
+        `),
+        resolvers: {
+          Query: {
+            media() {
+              return [
+                {
+                  __typename: 'Book',
+                  id: 'b1',
+                  publisher: { __typename: 'Publisher', id: 'p1', name: 'Book Press' },
+                },
+                {
+                  __typename: 'Magazine',
+                  id: 'm1',
+                  publisher: { __typename: 'Publisher', id: 'p2', name: 'Mag House' },
+                },
+              ];
+            },
+          },
+          Book: {
+            __resolveReference({ id }: { id: string }) {
+              return { id };
+            },
+          },
+          Magazine: {
+            __resolveReference({ id }: { id: string }) {
+              return { id };
+            },
+          },
+          Publisher: {
+            __resolveReference({ id }: { id: string }) {
+              return { id, name: `Publisher ${id} from owner` };
+            },
+          },
+        },
+      },
+    ]);
+
+    const subgraphCalls: { subgraph: string; query: string }[] = [];
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas: { owner, provider },
+      onSubgraphExecute(subgraph, executionRequest: ExecutionRequest) {
+        subgraphCalls.push({
+          subgraph,
+          query: print(executionRequest.document),
+        });
+      },
+    });
+
+    const result = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        query {
+          media {
+            ... on Book {
+              id
+              publisher {
+                name
+              }
+            }
+            ... on Magazine {
+              id
+              publisher {
+                name
+              }
+            }
+          }
+        }
+      `),
+    });
+
+    expect(result).toEqual({
+      data: {
+        media: [
+          { id: 'b1', publisher: { name: 'Book Press' } },
+          { id: 'm1', publisher: { name: 'Mag House' } },
+        ],
+      },
+    });
+    expect(subgraphCalls.map(({ subgraph }) => subgraph)).toEqual(['provider']);
+  });
+
+  // Same coverage with a direct `Media.publisher` selection (interface parent) —
+  // getNestedProvidesSelectionSet must match Book/Magazine arms against Media.
+  it('covers direct Media.publisher under interface parent from type-conditioned @provides', async () => {
+    const owner = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key", "@shareable"])
+
+          type Publisher @key(fields: "id") {
+            id: ID!
+            name: String! @shareable
+          }
+
+          interface Media @key(fields: "id") {
+            id: ID!
+            publisher: Publisher
+          }
+
+          type Book implements Media @key(fields: "id") {
+            id: ID!
+            publisher: Publisher @shareable
+          }
+
+          type Magazine implements Media @key(fields: "id") {
+            id: ID!
+            publisher: Publisher @shareable
+          }
+        `),
+        resolvers: {
+          Publisher: {
+            __resolveReference() {
+              throw new Error('owner should not resolve Publisher.name');
+            },
+          },
+          Book: {
+            __resolveReference() {
+              throw new Error('owner should not resolve Book');
+            },
+          },
+          Magazine: {
+            __resolveReference() {
+              throw new Error('owner should not resolve Magazine');
+            },
+          },
+        },
+      },
+    ]);
+
+    const provider = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.3"
+              import: ["@key", "@shareable", "@external", "@provides"]
+            )
+
+          type Publisher @key(fields: "id") {
+            id: ID!
+            name: String! @external
+          }
+
+          interface Media @key(fields: "id") {
+            id: ID!
+            publisher: Publisher
+          }
+
+          type Book implements Media @key(fields: "id") {
+            id: ID!
+            publisher: Publisher @external
+          }
+
+          type Magazine implements Media @key(fields: "id") {
+            id: ID!
+            publisher: Publisher @external
+          }
+
+          type Query {
+            media: [Media]
+              @shareable
+              @provides(
+                fields: "... on Book { publisher { name } } ... on Magazine { publisher { name } }"
+              )
+          }
+        `),
+        resolvers: {
+          Query: {
+            media() {
+              return [
+                {
+                  __typename: 'Book',
+                  id: 'b1',
+                  publisher: { __typename: 'Publisher', id: 'p1', name: 'Book Press' },
+                },
+                {
+                  __typename: 'Magazine',
+                  id: 'm1',
+                  publisher: { __typename: 'Publisher', id: 'p2', name: 'Mag House' },
+                },
+              ];
+            },
+          },
+        },
+      },
+    ]);
+
+    const subgraphCalls: { subgraph: string; query: string }[] = [];
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas: { owner, provider },
+      onSubgraphExecute(subgraph, executionRequest: ExecutionRequest) {
+        subgraphCalls.push({
+          subgraph,
+          query: print(executionRequest.document),
+        });
+      },
+    });
+
+    const result = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        query {
+          media {
+            id
+            publisher {
+              name
+            }
+          }
+        }
+      `),
+    });
+
+    expect(result.errors).toBeUndefined();
+    expect(result).toEqual({
+      data: {
+        media: [
+          { id: 'b1', publisher: { name: 'Book Press' } },
+          { id: 'm1', publisher: { name: 'Mag House' } },
+        ],
+      },
+    });
+    // Nested @provides under abstract Media must surface on the provider root
+    // fetch (Book/Magazine arms). Owner may still appear for key stubs; the
+    // provided name leaf is on provider.
+    expect(
+      subgraphCalls.some(
+        c => c.subgraph === 'provider' && c.query.includes('publisher') && c.query.includes('name'),
+      ),
+    ).toBe(true);
+  });
 });

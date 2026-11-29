@@ -1,5 +1,6 @@
 import {
   astFromValue,
+  getVariableValues as coerceVariableValues,
   defaultFieldResolver,
   getNullableType,
   GraphQLError,
@@ -33,8 +34,13 @@ import { EMPTY_FRAGMENTS } from './types.js';
 /**
  * GQL16 has no `sources[].value` — serialize coerced runtime values back to
  * wire/input form (enum names, etc.) for raw subgraph hops.
+ *
+ * Asymmetric custom scalars may serialize to a value `parseValue` rejects
+ * (e.g. number → `"7"`). Prefer the coerced runtime value for that variable so
+ * raw Fetch hops still receive a parseable input.
  */
-function wireValuesFromCoerced(
+/** @internal Exported for dual-bag / GQL16 asymmetric scalar regressions. */
+export function wireValuesFromCoerced(
   schema: GraphQLSchema,
   operation: OperationDefinitionNode,
   coerced: Record<string, any>,
@@ -52,7 +58,10 @@ function wireValuesFromCoerced(
     }
     try {
       const ast = astFromValue(coerced[name], type);
-      wire[name] = ast != null ? valueFromASTUntyped(ast) : coerced[name];
+      const serialized = ast != null ? valueFromASTUntyped(ast) : coerced[name];
+      // Round-trip check: serialize-back must still coerce as a variable value.
+      const check = coerceVariableValues(schema, [def], { [name]: serialized }, { maxErrors: 1 });
+      wire[name] = check.errors != null ? coerced[name] : serialized;
     } catch {
       wire[name] = coerced[name];
     }

@@ -436,7 +436,9 @@ function representationHash(
     const keyFields: Record<string, any> = {};
     const ss = typeof mergeConfig.selectionSet === 'string' ? mergeConfig.selectionSet : undefined;
     if (typeof ss === 'string') {
-      for (const part of ss.replace(/[{}]/g, ' ').split(/\s+/)) {
+      // Split on whitespace and commas so `{ id,region }` and `{ id region }`
+      // both yield distinct key fields (not a single `id,region` property).
+      for (const part of ss.replace(/[{}]/g, ' ').split(/[\s,]+/)) {
         if (part && part !== '__typename') {
           keyFields[part] = parent[part];
         }
@@ -848,55 +850,63 @@ function harvestEmbeddedErrors(
     return null;
   }
   if (typeof value === 'object') {
+    // Stack-only cycle guard: shared records at different response positions
+    // must each harvest their own errors (e.g. `[shared, shared]`).
     if (seen.has(value)) {
       return value;
     }
     seen.add(value);
   }
-  if (Array.isArray(value)) {
-    // Copy-on-write: never assign into resolver-owned / frozen arrays.
-    let out: any[] | null = null;
-    for (let i = 0; i < value.length; i++) {
-      const next = harvestEmbeddedErrors(
-        value[i],
-        [...path, i] as Array<string | number>,
-        errors,
-        seen,
-      );
-      if (next !== value[i]) {
-        if (!out) {
-          out = value.slice();
+  try {
+    if (Array.isArray(value)) {
+      // Copy-on-write: never assign into resolver-owned / frozen arrays.
+      let out: any[] | null = null;
+      for (let i = 0; i < value.length; i++) {
+        const next = harvestEmbeddedErrors(
+          value[i],
+          [...path, i] as Array<string | number>,
+          errors,
+          seen,
+        );
+        if (next !== value[i]) {
+          if (!out) {
+            out = value.slice();
+          }
+          out[i] = next;
         }
-        out[i] = next;
       }
+      return out ?? value;
     }
-    return out ?? value;
-  }
-  if (typeof value === 'object') {
-    // Only walk plain / ExternalObject records — skip Date, Buffer, etc.
-    const proto = Object.getPrototypeOf(value);
-    if (proto !== Object.prototype && proto !== null) {
-      return value;
-    }
-    // Copy-on-write: frozen resolver records must not be mutated in place.
-    let out: Record<string, any> | null = null;
-    for (const key of Object.keys(value as object)) {
-      const next = harvestEmbeddedErrors(
-        value[key],
-        [...path, key] as Array<string | number>,
-        errors,
-        seen,
-      );
-      if (next !== value[key]) {
-        if (!out) {
-          out = Object.assign(Object.create(null), value) as Record<string, any>;
+    if (typeof value === 'object') {
+      // Only walk plain / ExternalObject records — skip Date, Buffer, etc.
+      const proto = Object.getPrototypeOf(value);
+      if (proto !== Object.prototype && proto !== null) {
+        return value;
+      }
+      // Copy-on-write: frozen resolver records must not be mutated in place.
+      let out: Record<string, any> | null = null;
+      for (const key of Object.keys(value as object)) {
+        const next = harvestEmbeddedErrors(
+          value[key],
+          [...path, key] as Array<string | number>,
+          errors,
+          seen,
+        );
+        if (next !== value[key]) {
+          if (!out) {
+            out = Object.assign(Object.create(null), value) as Record<string, any>;
+          }
+          out[key] = next;
         }
-        out[key] = next;
       }
+      return out ?? value;
     }
-    return out ?? value;
+    return value;
+  } finally {
+    if (typeof value === 'object' && value != null) {
+      seen.delete(value);
+    }
   }
-  return value;
 }
 
 function isGraphQLErrorLike(err: unknown): err is GraphQLError {

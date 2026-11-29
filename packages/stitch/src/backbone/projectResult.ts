@@ -393,7 +393,12 @@ function projectValue(
       // Subgraph wire passthrough is the early `fromSubgraph` branch above.
       // Local Island failures must surface — do not leak rejected primitives.
       if (!fromSubgraph) {
-        throw err instanceof Error ? err : new Error(String(err));
+        // Locate before nullability propagation so the failing leaf path is kept.
+        throw new GraphQLError(err instanceof Error ? err.message : String(err), {
+          nodes: fieldNodes,
+          path: responsePath.length ? [...responsePath] : undefined,
+          originalError: err instanceof Error ? err : undefined,
+        });
       }
       if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
         return value;

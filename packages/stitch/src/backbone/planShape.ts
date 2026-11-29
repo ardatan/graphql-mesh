@@ -1,4 +1,4 @@
-import { EMPTY_PARALLEL, type StitchPlanNode } from './types.js';
+import type { StitchPlanNode } from './types.js';
 
 /**
  * Collapse Sequence/Parallel into a flat bag. Execution ignores tree barriers;
@@ -16,7 +16,9 @@ export function flattenPlanControlFlow(node: StitchPlanNode): StitchPlanNode {
       }
     }
     if (flat.length === 0) {
-      return EMPTY_PARALLEL;
+      // Fresh writable Parallel — do not return shared frozen EMPTY_PARALLEL
+      // (callers may push into nodes; that would throw on the frozen sentinel).
+      return { kind: 'Parallel', nodes: [] };
     }
     if (flat.length === 1) {
       return flat[0]!;
