@@ -73,6 +73,13 @@ const OVERRIDE_LABELS_CONTEXT_KEY = Symbol.for('hive.gateway.overrideLabels');
  */
 let planningContext: any;
 
+/**
+ * Gateway schema for the in-flight `buildStitchPlan` call. Used by multi-path
+ * absorb to tell entity-absolute selections (safe across path depths) from
+ * path-relative deep trees (many-plans Node).
+ */
+let planningSchema: GraphQLSchema | undefined;
+
 function ensureTypename(selectionSet: SelectionSetNode): SelectionSetNode {
   const hasTypename = selectionSet.selections.some(
     sel => sel.kind === Kind.FIELD && sel.name.value === '__typename',
@@ -4774,11 +4781,13 @@ export function buildStitchPlan(
   // abstracts - Cast/Flatten gaps must fail at execute so we fix plan quality.
 
   const previousPlanningContext = planningContext;
+  const previousPlanningSchema = planningSchema;
   // Labels-only bag (not full request context) for override handlers.
   // Always set so progressive-override field handlers run; empty Set = all labels off.
   planningContext = {
     [OVERRIDE_LABELS_CONTEXT_KEY]: activeLabels != null ? activeLabels : new Set<string>(),
   };
+  planningSchema = schema;
   try {
     return buildCompletePlan(schema, stitchingInfo, operation, fragments, {}, incompleteReasons);
   } catch (err) {
@@ -4796,6 +4805,7 @@ export function buildStitchPlan(
     };
   } finally {
     planningContext = previousPlanningContext;
+    planningSchema = previousPlanningSchema;
   }
 }
 
@@ -5660,13 +5670,12 @@ function tryAbsorbFetches(
         mergedPaths.push(p);
       }
     }
-    // Nested flatten paths are safe when the shared selection is leaf-only
-    // (inStock∥shippingEstimate across depths). Nested object selections are
-    // path-relative — applying a shallow deep-tree at a deeper flatten path
-    // misses leaf fields (many-plans n2.f4 under n0.n4.n3). Same for unequal
-    // path depths: a hop at depth 3 vs depth 4 needs different relative ASTs
-    // (f114 mixing n0.n4.n4 with n0.n2.n1.n0 stranded leaf f4).
-    if (!selectionIsLeafOnly(earlier.selectionSet)) {
+    // Nested / unequal-depth flatten paths: leaf-only OR entity-absolute
+    // selections (no nested key-bearing entities — attributes { name }, plans
+    // { code }) are safe under _entities. Path-relative deep trees that
+    // navigate key-bearing types (many-plans n2 { n0 { n3 { f4 } } }) must
+    // stay split.
+    if (!selectionSafeForNestedPathMerge(earlier, stitchingInfo)) {
       if (pathsHaveNesting(mergedPaths)) {
         return null;
       }
@@ -6124,6 +6133,135 @@ function selectionIsLeafOnly(ss: SelectionSetNode): boolean {
     }
   }
   return true;
+}
+
+/**
+ * Key-bearing merged type (real `_entities` target). Value objects that only
+ * carry `@join__type` without keys (SubscriptionPlan, ProductAttribute) are
+ * not entity boundaries for multi-path absorb.
+ */
+function isKeyBearingMergedType(
+  typeName: string,
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+): boolean {
+  const hasKeys = (name: string): boolean => {
+    const info = stitchingInfo.mergedTypes[name];
+    if (!info) {
+      return false;
+    }
+    for (const ss of info.selectionSets.values()) {
+      if (ss.selections.some(s => s.kind === Kind.FIELD && s.name.value !== '__typename')) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (hasKeys(typeName)) {
+    return true;
+  }
+  const t = schema.getType(typeName);
+  if (t && isAbstractType(t)) {
+    return schema.getPossibleTypes(t).some(pt => hasKeys(pt.name));
+  }
+  return false;
+}
+
+/**
+ * True when `ss` under `parentTypeName` nests a field whose return type is a
+ * key-bearing merged entity (or abstract over one). Path-relative deep trees
+ * (many-plans `n2 { n0 { n3 { f4 } } }`) hit this; federation selections like
+ * `attributes { name }` / `plans { code }` (non-key value objects) do not.
+ */
+function selectionNavigatesMergedEntity(
+  ss: SelectionSetNode,
+  parentTypeName: string,
+  stitchingInfo: StitchingInfo,
+  schema: GraphQLSchema,
+): boolean {
+  const parent = schema.getType(parentTypeName);
+  if (!parent || (!isObjectType(parent) && !isInterfaceType(parent))) {
+    return false;
+  }
+  for (const sel of ss.selections) {
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      const cond = sel.typeCondition?.name.value ?? parentTypeName;
+      if (selectionNavigatesMergedEntity(sel.selectionSet, cond, stitchingInfo, schema)) {
+        return true;
+      }
+      continue;
+    }
+    if (sel.kind !== Kind.FIELD || !sel.selectionSet?.selections.length) {
+      continue;
+    }
+    if (sel.name.value === '__typename') {
+      continue;
+    }
+    const field = parent.getFields()[sel.name.value];
+    if (!field) {
+      // Unknown on this parent — still walk nested under same parent name.
+      if (selectionNavigatesMergedEntity(sel.selectionSet, parentTypeName, stitchingInfo, schema)) {
+        return true;
+      }
+      continue;
+    }
+    const named = getNamedType(field.type);
+    if (isKeyBearingMergedType(named.name, schema, stitchingInfo)) {
+      return true;
+    }
+    if (
+      (isObjectType(named) || isInterfaceType(named) || isUnionType(named)) &&
+      selectionNavigatesMergedEntity(sel.selectionSet, named.name, stitchingInfo, schema)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Multi-path absorb/batch across nested or unequal-depth flatten paths is safe
+ * when the shared selection is leaf-only, or entity-absolute (no nested merged
+ * entity boundaries). Path-relative deep entity trees must stay split.
+ */
+function selectionSafeForNestedPathMerge(
+  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  stitchingInfo: StitchingInfo,
+): boolean {
+  if (selectionIsLeafOnly(node.selectionSet)) {
+    return true;
+  }
+  const schema = planningSchema;
+  const typeName = node.entityTypeName;
+  if (!schema || !typeName) {
+    return false;
+  }
+  return !selectionNavigatesMergedEntity(node.selectionSet, typeName, stitchingInfo, schema);
+}
+
+/**
+ * True when `typeName` has a key-bearing field that returns itself (or an
+ * abstract covering itself) — many-plans Node. Cross-wave type-union sink is
+ * unsafe for those graphs.
+ */
+function entityTypeIsSelfRecursive(
+  typeName: string,
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+): boolean {
+  const t = schema.getType(typeName);
+  if (!t || (!isObjectType(t) && !isInterfaceType(t))) {
+    return false;
+  }
+  for (const field of Object.values(t.getFields())) {
+    const named = getNamedType(field.type);
+    // Same type name only (Node.n0: Node). Do not treat BundleProduct.bundleItems:
+    // Product as self-recursive just because BundleProduct is a Product possible.
+    if (named.name === typeName && isKeyBearingMergedType(named.name, schema, stitchingInfo)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function sequenceContainsFetchDependingOn(
@@ -6960,7 +7098,6 @@ function buildCompletePlan(
   // coalesce / BatchFetch with per-hop runIf (schedule stays cacheable).
   const withoutConditions = flattenConditionsToRunIf(rootRaw);
   const optimized = optimizeStitchPlanNode(withoutConditions, stitchingInfo);
-
   const coalesced = coalesceSamePathEntityFields(optimized, stitchingInfo);
   const packed = packIndependentWaves(
     optimizeStitchPlanNode(coalesced, stitchingInfo),
@@ -8587,6 +8724,9 @@ function foldEntityHopsByKey(
  *    ready **wave** + subgraph. Gated so small plans like federation-example
  *    keep exact-deps-only scheduling. Wave groups must be able to share one
  *    merge-field HTTP.
+ * 3. Cross-wave Fetch sink: leaf-only type unions for non-self-recursive
+ *    entities (Brand/BundleProduct), plus identical nested-path-safe
+ *    selections (entityBatchKey). Skips self-recursive types (many-plans Node).
  */
 function foldSameWaveSubgraphFetches(
   root: StitchPlanNode,
@@ -8613,12 +8753,40 @@ function foldSameWaveSubgraphFetches(
   if (cyclic) {
     return next;
   }
-  return foldEntityHopsByKey(
+  const waved = foldEntityHopsByKey(
     next,
     stitchingInfo,
     hop => `${earliestHopWave(hop, waveById)}::${subKey(hop.subschema)}`,
     { requireTrueBatchHttp: true },
   );
+
+  // Pass 3: cross-wave sink for Fetch hops.
+  // - Identical selections (entityBatchKey) when nested-path-safe.
+  // - Leaf-only type unions (entityTypeKey) when the entity is not
+  //   self-recursive (Brand/BundleProduct yes; many-plans Node no).
+  return foldEntityHopsByKey(waved, stitchingInfo, hop => {
+    if (hop.kind === 'Fetch') {
+      const tk = entityTypeKey(hop);
+      const schema = planningSchema;
+      // Prefer type-union for leaf-only non-recursive entities so differing
+      // field sets (Brand±country) still share one hop. Do this before
+      // entityBatchKey, which would isolate each selection into its own group.
+      if (
+        tk &&
+        selectionIsLeafOnly(hop.selectionSet) &&
+        schema &&
+        hop.entityTypeName &&
+        !entityTypeIsSelfRecursive(hop.entityTypeName, schema, stitchingInfo)
+      ) {
+        return `sinktypeleaf:${tk}`;
+      }
+      const bk = entityBatchKey(hop);
+      if (bk && selectionSafeForNestedPathMerge(hop, stitchingInfo)) {
+        return `sink:${bk}`;
+      }
+    }
+    return `keep:${depsKey(hop)}::${subKey(hop.subschema)}::${hop.id ?? ''}`;
+  });
 }
 
 /**
