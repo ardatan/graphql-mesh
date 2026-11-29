@@ -26,6 +26,8 @@ CI duration knobs: `BENCH_DURATION`, `BENCH_WARMUP_TIME`, `BENCH_WARMUP_ITERATIO
   binary, Tools QP vs `HIVE_ROUTER_RUNTIME` (needs `@graphql-hive/router-runtime`). Ported from
   Gateway `e2e/federation-example/federation-example.bench.ts`.
 
-Plan-quality for the 80-subgraph ecommerce fixture is **not** a bench/sticky claim — unit fold-gates
-in `packages/federation/tests/backbone/fold-gates.test.ts` assert Mesh hops stay within the Hive
-Router QP band (`ceil(Hive×1.15)+2`).
+Hop counts for the 80-subgraph ecommerce fixture are written by
+`bench/write-planning-large-hops.mts` → `bench/planning-large-hops.json` for the sticky PR comment.
+Sticky **fails** if Mesh hops increase vs master or exceed `ceil(Hive×1.15)+2`. Unit fold-gates
+(`packages/federation/tests/backbone/fold-gates.test.ts`) remain the assert authority. No cold
+plan-time Hz suite.
