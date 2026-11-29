@@ -832,10 +832,7 @@ function parentHasMergeKeys(parent: Record<string, any>, keyFields: readonly str
 }
 
 /** True when any merge-key leaf is explicitly null (null-key entity). */
-function parentHasNullMergeKey(
-  parent: Record<string, any>,
-  keyFields: readonly string[],
-): boolean {
+function parentHasNullMergeKey(parent: Record<string, any>, keyFields: readonly string[]): boolean {
   for (const key of keyFields) {
     if (key in parent && parent[key] == null) {
       return true;
@@ -1142,13 +1139,17 @@ function mergeEntityValues(existing: any, incoming: any): any {
     !Array.isArray(existing) &&
     !Array.isArray(incoming)
   ) {
-    const lt = (existing as any).__typename as string | undefined;
-    const rt = (incoming as any).__typename as string | undefined;
+    // Cast through Record — after `typeof === 'object'`, indexing the narrowed
+    // `object` type with Object.keys strings hits TS2538 (symbol index).
+    const left = existing as Record<string, any>;
+    const right = incoming as Record<string, any>;
+    const lt = left.__typename as string | undefined;
+    const rt = right.__typename as string | undefined;
     if (lt != null && rt != null && lt !== rt) {
       return existing;
     }
-    const out: Record<string, any> = { ...existing };
-    for (const key of Object.keys(incoming)) {
+    const out: Record<string, any> = { ...left };
+    for (const key of Object.keys(right)) {
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
         continue;
       }
@@ -1156,7 +1157,7 @@ function mergeEntityValues(existing: any, incoming: any): any {
         out[key] = rt ?? lt;
         continue;
       }
-      out[key] = mergeEntityValues(existing[key], incoming[key]);
+      out[key] = mergeEntityValues(left[key], right[key]);
     }
     return out;
   }
