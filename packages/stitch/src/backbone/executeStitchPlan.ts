@@ -68,6 +68,15 @@ import type {
 /** Explicit wire/input values for raw subgraph hops (GQL17 sources[].value). */
 export const WIRE_VARIABLE_VALUES = Symbol.for('graphql-tools.stitch.wireVariableValues');
 
+/**
+ * Coerced variable bag built once in {@link executeStitchPlan}, handed to the
+ * executor for projection so `parseValue` is not run a second time.
+ * Non-enumerable on the result; cleared after projection reads it.
+ */
+export const COERCED_VARIABLE_VALUES = Symbol.for(
+  'graphql-tools.stitch.coercedVariableValues',
+);
+
 const EMPTY_SUPPLIED_VARIABLE_NAMES: ReadonlySet<string> = new Set();
 
 /**
@@ -1316,6 +1325,13 @@ function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
       result.errors = clientErrors as any;
     }
   }
+  // Handoff execute's coerced bag for projection (avoid a second parseValue).
+  Object.defineProperty(result, COERCED_VARIABLE_VALUES, {
+    value: ctx.variableValues,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
   return result;
 }
 

@@ -18,7 +18,11 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { buildStitchPlan } from './buildStitchPlan.js';
-import { buildDualVariableBags, executeStitchPlan } from './executeStitchPlan.js';
+import {
+  buildDualVariableBags,
+  COERCED_VARIABLE_VALUES,
+  executeStitchPlan,
+} from './executeStitchPlan.js';
 import { projectDataToOperation } from './projectResult.js';
 import { ensureVariableValue } from './runIf.js';
 import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type StitchPlan } from './types.js';
@@ -279,10 +283,20 @@ export function executor(
       // ExecutionResult.errors (unavailable-subgraph). Root-proxy requests
       // (`request.info`) keep local root leaves gateway-internal; direct
       // executor clients receive serialized wire values.
-      // Projection uses the coerced bag (same dual-entry as execute Islands).
-      // Request identity stays wire/pass-through; execute's live map is gone.
-      const bags = buildDualVariableBags(schema, operation, request);
-      const projectionVars = bags.ok ? { ...bags.coerced } : { ...(request.variables ?? {}) };
+      // Reuse execute's coerced bag (handoff) — do not rebuild / re-parseValue.
+      const handoff = (result as any)[COERCED_VARIABLE_VALUES] as
+        | Record<string, any>
+        | undefined;
+      if (handoff != null) {
+        delete (result as any)[COERCED_VARIABLE_VALUES];
+      }
+      const projectionVars: Record<string, any> =
+        handoff != null
+          ? { ...handoff }
+          : (() => {
+              const bags = buildDualVariableBags(schema, operation, request);
+              return bags.ok ? { ...bags.coerced } : { ...(request.variables ?? {}) };
+            })();
       for (const def of operation.variableDefinitions ?? []) {
         ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
       }

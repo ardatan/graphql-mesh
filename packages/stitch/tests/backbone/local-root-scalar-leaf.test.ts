@@ -1,4 +1,4 @@
-import { graphql, GraphQLScalarType, Kind, parse } from 'graphql';
+import { GraphQLScalarType, Kind, graphql, parse } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
@@ -342,5 +342,155 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ echo: 'got:7' });
     expect(seenHop).toBe(7);
+  });
+
+  it('GQL16 per-field wire keeps enum names when Mix also has asymmetric scalar', async () => {
+    // Whole-variable round-trip fallback would send coerced enum internals (1)
+    // alongside AsymInput 7; per-field keeps color:"RED" and x:7.
+    const AsymInput = new GraphQLScalarType({
+      name: 'AsymInput',
+      serialize(value) {
+        if (typeof value !== 'number') {
+          throw new TypeError('AsymInput.serialize expects number');
+        }
+        return String(value);
+      },
+      parseValue(value) {
+        if (typeof value !== 'number') {
+          throw new TypeError('AsymInput.parseValue expects number');
+        }
+        return value;
+      },
+      parseLiteral(ast) {
+        if (ast.kind !== Kind.INT) {
+          throw new TypeError('AsymInput.parseLiteral expects int');
+        }
+        return Number(ast.value);
+      },
+    });
+    let seenMix: unknown;
+    const remote = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        scalar AsymInput
+        enum Color {
+          RED
+          GREEN
+        }
+        input Mix {
+          color: Color
+          x: AsymInput
+        }
+        type Query {
+          echo(m: Mix): String
+        }
+      `,
+      resolvers: {
+        AsymInput,
+        // Custom enum internals (not name strings) — whole-object fallback would leak these.
+        Color: {
+          RED: 1,
+          GREEN: 2,
+        },
+        Query: {
+          echo: (_: unknown, { m }: { m: { color: unknown; x: unknown } }) => {
+            seenMix = m;
+            return `c:${m.color}:x:${m.x}`;
+          },
+        },
+      },
+    });
+    // Use the subschema that owns custom enum internals — gateway merge may
+    // collapse enum values to names; the GQL16 serialize-back path runs against
+    // whichever schema has the asymmetric leaf + enum internals.
+    const document = parse(/* GraphQL */ `
+      query ($m: Mix) {
+        echo(m: $m)
+      }
+    `);
+    const operation = document.definitions[0] as any;
+    const coerced = { m: { color: 1, x: 7 } };
+    const wire = wireValuesFromCoerced(remote, operation, coerced);
+    expect(wire.m).toEqual({ color: 'RED', x: 7 });
+
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: remote,
+          executor: createDefaultExecutor(remote),
+        },
+      ],
+    });
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = (await executor({
+      document,
+      variables: coerced,
+      [WIRE_VARIABLE_VALUES]: wire,
+      context: {},
+    } as any)) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ echo: 'c:1:x:7' });
+    expect(seenMix).toEqual({ color: 1, x: 7 });
+  });
+
+  it('local Island parseValue once across execute + projection handoff', async () => {
+    let parseCount = 0;
+    const Counted = new GraphQLScalarType({
+      name: 'Counted',
+      serialize(value) {
+        return value;
+      },
+      parseValue(value) {
+        parseCount += 1;
+        return Number(value);
+      },
+      parseLiteral(ast) {
+        if (ast.kind !== Kind.INT) {
+          throw new TypeError('Counted.parseLiteral expects int');
+        }
+        return Number(ast.value);
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ping: String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        scalar Counted
+        type Query {
+          local(x: Counted): Counted
+        }
+      `,
+      resolvers: {
+        Counted,
+        Query: {
+          local: (_: unknown, { x }: { x: unknown }) => x,
+        },
+      },
+    });
+    const document = parse(/* GraphQL */ `
+      query ($x: Counted) {
+        local(x: $x)
+      }
+    `);
+    // Direct backbone executor (wire JSON) — coerce once, projection reuses bag.
+    const executor = getBackboneExecutorBySchema(schema);
+    parseCount = 0;
+    const result = (await executor({
+      document,
+      variables: { x: 7 },
+      context: {},
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ local: 7 });
+    expect(parseCount).toBe(1);
   });
 });

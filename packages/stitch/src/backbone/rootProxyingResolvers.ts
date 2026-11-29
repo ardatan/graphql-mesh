@@ -1,9 +1,9 @@
 import {
   astFromValue,
-  getVariableValues as coerceVariableValues,
   defaultFieldResolver,
   getNullableType,
   GraphQLError,
+  isInputObjectType,
   isInputType,
   isLeafType,
   isListType,
@@ -14,6 +14,7 @@ import {
   type DocumentNode,
   type FragmentDefinitionNode,
   type GraphQLFieldResolver,
+  type GraphQLInputType,
   type GraphQLOutputType,
   type GraphQLSchema,
   type OperationDefinitionNode,
@@ -35,10 +36,64 @@ import { EMPTY_FRAGMENTS } from './types.js';
  * GQL16 has no `sources[].value` — serialize coerced runtime values back to
  * wire/input form (enum names, etc.) for raw subgraph hops.
  *
- * Asymmetric custom scalars may serialize to a value `parseValue` rejects
- * (e.g. number → `"7"`). Prefer the coerced runtime value for that variable so
- * raw Fetch hops still receive a parseable input.
+ * Walks lists / input objects **per field** so a failed asymmetric-scalar
+ * round-trip does not fall back the whole variable (which would leak coerced
+ * enum internals next to that scalar). Leaf rule: use serialize-back when
+ * `parseValue` accepts it; otherwise keep the coerced runtime value for that
+ * leaf only. If `astFromValue` cannot name a value (unknown enum internal),
+ * the coerced value is kept as-is — Fetch may then see internals; that case is
+ * unrecoverable without the original wire source.
  */
+function wireValueFromCoerced(type: GraphQLInputType, coerced: unknown): unknown {
+  if (coerced == null) {
+    return coerced;
+  }
+  const nullable = getNullableType(type);
+  if (isListType(nullable)) {
+    if (!Array.isArray(coerced)) {
+      return coerced;
+    }
+    return coerced.map(item => wireValueFromCoerced(nullable.ofType, item));
+  }
+  if (isInputObjectType(nullable)) {
+    if (typeof coerced !== 'object') {
+      return coerced;
+    }
+    const out: Record<string, unknown> = Object.create(null);
+    for (const [fieldName, field] of Object.entries(nullable.getFields())) {
+      if (!Object.prototype.hasOwnProperty.call(coerced, fieldName)) {
+        continue;
+      }
+      out[fieldName] = wireValueFromCoerced(
+        field.type,
+        (coerced as Record<string, unknown>)[fieldName],
+      );
+    }
+    return out;
+  }
+  // Leaf (scalar / enum): serialize-back, round-trip via parseValue.
+  try {
+    const ast = astFromValue(coerced, type);
+    if (ast == null) {
+      // Unrecoverable: cannot reconstruct wire (e.g. orphan enum internal).
+      return coerced;
+    }
+    const serialized = valueFromASTUntyped(ast);
+    if (isLeafType(nullable)) {
+      try {
+        nullable.parseValue(serialized);
+        return serialized;
+      } catch {
+        // Asymmetric custom scalar: serialize output is not valid parseValue input.
+        return coerced;
+      }
+    }
+    return serialized;
+  } catch {
+    return coerced;
+  }
+}
+
 /** @internal Exported for dual-bag / GQL16 asymmetric scalar regressions. */
 export function wireValuesFromCoerced(
   schema: GraphQLSchema,
@@ -56,15 +111,7 @@ export function wireValuesFromCoerced(
       wire[name] = coerced[name];
       continue;
     }
-    try {
-      const ast = astFromValue(coerced[name], type);
-      const serialized = ast != null ? valueFromASTUntyped(ast) : coerced[name];
-      // Round-trip check: serialize-back must still coerce as a variable value.
-      const check = coerceVariableValues(schema, [def], { [name]: serialized }, { maxErrors: 1 });
-      wire[name] = check.errors != null ? coerced[name] : serialized;
-    } catch {
-      wire[name] = coerced[name];
-    }
+    wire[name] = wireValueFromCoerced(type, coerced[name]);
   }
   return wire;
 }
