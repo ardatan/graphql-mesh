@@ -330,6 +330,17 @@ function isWrapperAlias(key: string, alias: string, wrapperAliases?: Set<string>
   return key === alias || key.startsWith(alias);
 }
 
+/** Recursively pluck a hoisted response key, preserving nested arrays and nulls. */
+function pluckHoistedListValues(value: any, key: string): any {
+  if (Array.isArray(value)) {
+    return value.map(item => pluckHoistedListValues(item, key));
+  }
+  if (value != null && typeof value === 'object') {
+    return Object.prototype.hasOwnProperty.call(value, key) ? value[key] : null;
+  }
+  return null;
+}
+
 function unwrapObject(value: any, alias: string, wrapperAliases?: Set<string>): any {
   if (value == null || typeof value !== 'object') {
     return value;
@@ -402,12 +413,14 @@ export function unwrapValue(
           );
         }
       } else {
-        // Empty list (or scalar/null elements): set recorded hoisted keys to [].
+        // Missing object sample does not mean the list is empty — nested lists
+        // (e.g. [[{ name }]]) and [null,null] must keep structure/null slots.
+        // Assign [] only when the source list is actually empty.
         const keys = transformationContext?.hoistedResponseKeys;
         if (keys?.size) {
           for (const key of keys) {
             if (!(key in originalValue)) {
-              originalValue[key] = [];
+              originalValue[key] = pluckHoistedListValues(unwrapped, key);
             }
           }
         }

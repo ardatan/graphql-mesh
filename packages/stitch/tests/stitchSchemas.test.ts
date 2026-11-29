@@ -47,6 +47,17 @@ const removeLocations = ({
   ...rest
 }: any): any => ({ ...rest });
 
+/** Require reference graphql() calls succeeded before spreading into expectations. */
+function requireReferenceData(...results: ExecutionResult[]): Record<string, unknown> {
+  const combined: Record<string, unknown> = {};
+  for (const result of results) {
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toBeTruthy();
+    Object.assign(combined, result.data);
+  }
+  return combined;
+}
+
 const testCombinations = [
   {
     name: 'local',
@@ -454,6 +465,7 @@ for (const {
               },
               context,
               info,
+              validateRequest: true,
             });
           },
           linkTest() {
@@ -777,10 +789,7 @@ bookingById(id: "b1") {
             `,
         });
         expect(stitchedResult).toEqual({
-          data: {
-            ...propertyResult.data,
-            ...bookingResult.data,
-          },
+          data: requireReferenceData(propertyResult, bookingResult),
         });
       });
 
@@ -811,6 +820,10 @@ bookingById(id: "b1") {
           variableValues: {
             input,
           },
+        });
+        expect(bookingResult.errors).toBeUndefined();
+        expect(bookingResult.data?.['addBooking']).toMatchObject({
+          customer: { name: 'Exampler Customer' },
         });
         const stitchedResult = await graphql({
           schema: stitchedSchema,
@@ -843,14 +856,18 @@ bookingById(id: "b1") {
           document: subscription,
         })) as AsyncIterableIterator<ExecutionResult>;
 
-        const payload = sub.next();
+        try {
+          const payload = sub.next();
 
-        await subscriptionPubSub.publish(subscriptionPubSubTrigger, mockNotification);
+          await subscriptionPubSub.publish(subscriptionPubSubTrigger, mockNotification);
 
-        expect(await payload).toEqual({
-          done: false,
-          value: { data: mockNotification },
-        });
+          expect(await payload).toEqual({
+            done: false,
+            value: { data: mockNotification },
+          });
+        } finally {
+          await sub.return?.();
+        }
       });
 
       test('subscription errors are working correctly in merged schema', async () => {
@@ -890,14 +907,18 @@ bookingById(id: "b1") {
           document: subscription,
         })) as AsyncIterableIterator<ExecutionResult>;
 
-        const payload = sub.next();
+        try {
+          const payload = sub.next();
 
-        await subscriptionPubSub.publish(subscriptionPubSubTrigger, mockNotification);
+          await subscriptionPubSub.publish(subscriptionPubSubTrigger, mockNotification);
 
-        expect(await payload).toMatchObject({
-          done: false,
-          value: expectedResult,
-        });
+          expect(await payload).toMatchObject({
+            done: false,
+            value: expectedResult,
+          });
+        } finally {
+          await sub.return?.();
+        }
       });
 
       test('links in queries', async () => {
@@ -1352,8 +1373,20 @@ bookingById(id: "b1") {
       });
 
       test('removes `isTypeOf` checks from proxied schemas', () => {
-        const Booking = stitchedSchema.getType('Booking') as GraphQLObjectType;
-        expect(Booking.isTypeOf).toBeUndefined();
+        const inputSchema =
+          typeof bookingSchema === 'object' &&
+          bookingSchema != null &&
+          'schema' in bookingSchema &&
+          (bookingSchema as { schema?: unknown }).schema != null
+            ? ((bookingSchema as { schema: import('graphql').GraphQLSchema }).schema)
+            : (bookingSchema as import('graphql').GraphQLSchema);
+        const inputBooking = inputSchema.getType('Booking') as GraphQLObjectType | undefined;
+        // Remote introspected schemas never had isTypeOf — only assert removal
+        // when the pre-stitch input actually defined the check.
+        if (inputBooking?.isTypeOf != null) {
+          const Booking = stitchedSchema.getType('Booking') as GraphQLObjectType;
+          expect(Booking.isTypeOf).toBeUndefined();
+        }
       });
 
       test('should merge resolvers when passed an array of resolver objects', async () => {
@@ -1447,6 +1480,7 @@ bookingById(id: "b1") {
                 },
                 context,
                 info,
+                validateRequest: true,
               });
             },
             linkTest() {
@@ -1647,10 +1681,7 @@ operationNameTest {
         });
 
         expect(stitchedResult).toEqual({
-          data: {
-            ...propertyResult.data,
-            ...bookingResult.data,
-          },
+          data: requireReferenceData(propertyResult, bookingResult),
         });
       });
 
@@ -1695,10 +1726,7 @@ bookingById(id: "b1") {
         });
 
         expect(stitchedResult).toEqual({
-          data: {
-            ...propertyResult.data,
-            ...bookingResult.data,
-          },
+          data: requireReferenceData(propertyResult, bookingResult),
         });
       });
 
@@ -1833,10 +1861,7 @@ bookingById(id: "b1") {
         });
 
         expect(stitchedResult).toEqual({
-          data: {
-            ...propertyResult.data,
-            ...bookingResult.data,
-          },
+          data: requireReferenceData(propertyResult, bookingResult),
         });
       });
 
@@ -2054,10 +2079,7 @@ bookingById(id: "b1") {
         });
 
         expect(stitchedResult).toEqual({
-          data: {
-            ...propertyResult.data,
-            ...bookingResult.data,
-          },
+          data: requireReferenceData(propertyResult, bookingResult),
         });
       });
 
@@ -2359,6 +2381,7 @@ bookingById(id: "b1") {
         assertSome(result.data);
         const flattenedTransactionsData: any = result.data['flattenedTransactions'];
         expect(flattenedTransactionsData.page.length).toBe(2);
+        expect(flattenedTransactionsData.totalCount).toBe(2);
         expect(flattenedTransactionsData.page[1].debt).toBeDefined();
         expect(flattenedTransactionsData.page[1].debt.debtInstallmentPlan).toEqual([
           {

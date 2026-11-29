@@ -57,8 +57,24 @@ describe('deferComputedFieldsTransformer', () => {
       { document: productDoc('shippingEstimate') },
       { fieldName: 'product' },
     );
-    expect(print(result.document)).toContain('organization');
-    expect(print(result.document)).toContain('id');
+    const hasOrgId = (sels: readonly any[]): boolean => {
+      for (const s of sels) {
+        if (s.kind === 'Field' && s.name?.value === 'organization' && s.selectionSet) {
+          return s.selectionSet.selections.some(
+            (c: any) => c.kind === 'Field' && c.name?.value === 'id' && c.alias == null,
+          );
+        }
+        if (s.selectionSet && hasOrgId(s.selectionSet.selections)) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const op = result.document.definitions.find((d: any) => d.kind === 'OperationDefinition');
+    const productSels =
+      op?.selectionSet?.selections?.find((s: any) => s.name?.value === 'product')?.selectionSet
+        ?.selections ?? [];
+    expect(hasOrgId(productSels)).toBe(true);
     expect(print(result.document)).not.toContain('shippingEstimate');
   });
 
@@ -101,8 +117,26 @@ describe('deferComputedFieldsTransformer', () => {
     );
     const printed = print(result.document);
     expect(printed).toContain('name');
-    expect(printed).toContain('id');
     expect(printed).not.toContain('shippingEstimate');
+    const hasOrgIdAndName = (sels: readonly any[]): boolean => {
+      for (const s of sels) {
+        if (s.kind === 'Field' && s.name?.value === 'organization' && s.selectionSet) {
+          const names = s.selectionSet.selections
+            .filter((c: any) => c.kind === 'Field')
+            .map((c: any) => c.name?.value);
+          return names.includes('id') && names.includes('name');
+        }
+        if (s.selectionSet && hasOrgIdAndName(s.selectionSet.selections)) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const op = result.document.definitions.find((d: any) => d.kind === 'OperationDefinition');
+    const productSels =
+      op?.selectionSet?.selections?.find((s: any) => s.name?.value === 'product')?.selectionSet
+        ?.selections ?? [];
+    expect(hasOrgIdAndName(productSels)).toBe(true);
   });
 
   it('still defers computed fields when a client calls the merge entry field', () => {

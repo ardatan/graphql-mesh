@@ -262,20 +262,24 @@ export interface StitchingInfo<TContext = Record<string, any>> {
   localFields: Map<string, Set<string>>;
   /**
    * Progressive-override labels from the supergraph (incl. `percent(x)`).
-   * Backbone consults these only when the request has no gateway
-   * `hive.gateway.overrideLabels` bag.
+   * Must be a reusable collection — one-shot Iterables would be exhausted
+   * after the first request. Backbone consults these only when the request
+   * has no gateway `hive.gateway.overrideLabels` bag.
    */
-  overrideLabels?: Iterable<string>;
+  overrideLabels?: ReadonlySet<string> | readonly string[];
   /**
-   * Standalone progressive-override handler. Evaluated before plan-cache
-   * lookup when no gateway label set is on the request context; ignored when
-   * the gateway bag is present (including an empty Set).
+   * Standalone progressive-override handler. Evaluated synchronously before
+   * plan-cache lookup when no gateway label set is on the request context;
+   * ignored when the gateway bag is present (including an empty Set).
+   * Receives `GraphQLResolveInfo` (root-proxy `request.info`, or a
+   * request-derived stand-in that still exposes `operation`).
+   * Return `true` to enable the label; promises are not awaited.
    */
   handleProgressiveOverride?: (
     label: string,
     context: any,
-    info?: any,
-  ) => boolean | Promise<boolean>;
+    info: GraphQLResolveInfo,
+  ) => boolean;
 }
 
 export interface ExternalObject<TContext = Record<string, any>> {

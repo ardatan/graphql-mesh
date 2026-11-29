@@ -133,4 +133,70 @@ describe('fragment handling in delegation optimization', () => {
       },
     ]);
   });
+
+  it('moves a fragment spread selecting shared fields onto the absorbing subschema', () => {
+    const fragments: Record<string, FragmentDefinitionNode> = {
+      UserBioProfile: {
+        kind: Kind.FRAGMENT_DEFINITION,
+        name: { kind: Kind.NAME, value: 'UserBioProfile' },
+        typeCondition: {
+          kind: Kind.NAMED_TYPE,
+          name: { kind: Kind.NAME, value: 'User' },
+        },
+        selectionSet: {
+          kind: Kind.SELECTION_SET,
+          selections: [
+            {
+              kind: Kind.FIELD,
+              name: { kind: Kind.NAME, value: 'profile' },
+              selectionSet: {
+                kind: Kind.SELECTION_SET,
+                selections: [
+                  {
+                    kind: Kind.FIELD,
+                    name: { kind: Kind.NAME, value: 'bio' },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    };
+
+    const delegationMap = new Map();
+    delegationMap.set(subschema1, {
+      kind: Kind.SELECTION_SET,
+      selections: [
+        {
+          kind: Kind.FIELD,
+          name: { kind: Kind.NAME, value: 'handle' },
+        },
+        {
+          kind: Kind.FRAGMENT_SPREAD,
+          name: { kind: Kind.NAME, value: 'UserBioProfile' },
+        },
+      ],
+    });
+    delegationMap.set(subschema2, {
+      kind: Kind.SELECTION_SET,
+      selections: [
+        {
+          kind: Kind.FIELD,
+          name: { kind: Kind.NAME, value: 'name' },
+        },
+      ],
+    });
+
+    optimizeDelegationMap(delegationMap, 'User', fragments);
+
+    // bio is available on both; optimizer may absorb schema2 into schema1 or
+    // keep both — schema1 must retain handle and receive the bio spread.
+    expect(delegationMap.has(subschema1)).toBe(true);
+    const s1 = delegationMap.get(subschema1)!.selections;
+    expect(s1.some((s: any) => s.kind === Kind.FIELD && s.name.value === 'handle')).toBe(true);
+    expect(
+      s1.some((s: any) => s.kind === Kind.FRAGMENT_SPREAD && s.name.value === 'UserBioProfile'),
+    ).toBe(true);
+  });
 });

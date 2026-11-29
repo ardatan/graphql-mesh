@@ -205,6 +205,10 @@ describe('Yoga gateway - subgraph unavailable', () => {
           }),
         );
         expect(err.path?.[0]).toBe('testNestedField');
+        // Healthy subgraph1 must not be blamed; allow root-only or subgraph2 nesting.
+        if ((err.path?.length ?? 0) > 1) {
+          expect(err.path?.[1]).not.toBe('subgraph1');
+        }
       }
     });
     it('subgraph2Query', async () => {

@@ -1,4 +1,11 @@
-import { GraphQLError, Kind, type DocumentNode, type GraphQLSchema } from 'graphql';
+import {
+  GraphQLError,
+  Kind,
+  type DocumentNode,
+  type GraphQLResolveInfo,
+  type GraphQLSchema,
+  type OperationDefinitionNode,
+} from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { getFragmentsFromDocument } from '@graphql-tools/executor';
 import {
@@ -76,27 +83,60 @@ const OVERRIDE_LABELS_CONTEXT_KEY = Symbol.for('hive.gateway.overrideLabels');
 const plansBySchema = new WeakMap<GraphQLSchema, WeakMap<DocumentNode, Map<string, StitchPlan>>>();
 
 /**
+ * Prefer root-proxy `request.info`; otherwise a request-derived stand-in that
+ * still exposes `operation` so handlers like
+ * `(_l, _c, info) => info.operation.name?.value === 'Canary'` keep working.
+ */
+function resolveInfoForProgressiveOverride(
+  request: ExecutionRequest,
+  schema: GraphQLSchema,
+  operation: OperationDefinitionNode,
+): GraphQLResolveInfo {
+  if (request.info != null) {
+    return request.info;
+  }
+  return {
+    schema,
+    operation,
+    fieldName: '',
+    fieldNodes: [],
+    returnType: undefined as any,
+    parentType: undefined as any,
+    path: undefined as any,
+    fragments: {},
+    rootValue: request.rootValue,
+    variableValues: request.variables ?? {},
+  } as GraphQLResolveInfo;
+}
+
+/**
  * When no gateway `OVERRIDE_LABELS_CONTEXT_KEY` bag is on the request, evaluate
  * standalone `handleProgressiveOverride` against schema labels before planning.
  * Sync `true` only; async/throwing handlers are treated as inactive for the key.
+ * `info` is real resolver info or a request-derived stand-in with `operation`.
+ * Gateway bags stay authoritative when present.
  */
 function resolveStandaloneActiveLabels(
   schema: GraphQLSchema,
   context: Record<string, any> | undefined,
+  info: GraphQLResolveInfo,
 ): string[] {
   const stitchingInfo = schema.extensions?.stitchingInfo as
     | {
-        overrideLabels?: Iterable<string>;
+        overrideLabels?: ReadonlySet<string> | readonly string[];
         handleProgressiveOverride?: (
           label: string,
           context: any,
-          info?: any,
-        ) => boolean | Promise<boolean>;
+          info: GraphQLResolveInfo,
+        ) => boolean;
       }
     | undefined;
   const overrideLabels =
     stitchingInfo?.overrideLabels ??
-    (schema.extensions?.overrideLabels as Iterable<string> | undefined);
+    (schema.extensions?.overrideLabels as
+      | ReadonlySet<string>
+      | readonly string[]
+      | undefined);
   const handler = stitchingInfo?.handleProgressiveOverride;
   if (overrideLabels == null || handler == null) {
     return [];
@@ -104,7 +144,7 @@ function resolveStandaloneActiveLabels(
   const enabled: string[] = [];
   for (const label of overrideLabels) {
     try {
-      const on = handler(String(label), context ?? {}, undefined);
+      const on = handler(String(label), context ?? {}, info);
       if (on === true) {
         enabled.push(String(label));
       }
@@ -136,9 +176,14 @@ function getCachedPlan(schema: GraphQLSchema, request: ExecutionRequest): Stitch
   const activeLabels: string[] =
     activeLabelsRaw != null && typeof (activeLabelsRaw as any)[Symbol.iterator] === 'function'
       ? [...(activeLabelsRaw as Iterable<string>)].map(String)
-      : resolveStandaloneActiveLabels(schema, request.context);
+      : resolveStandaloneActiveLabels(
+          schema,
+          request.context,
+          resolveInfoForProgressiveOverride(request, schema, operation),
+        );
   const operationName = request.operationName ?? '';
-  const sortedLabels = [...activeLabels].sort().join(',');
+  // JSON array keeps label boundaries unambiguous (labels may contain commas).
+  const sortedLabels = JSON.stringify([...activeLabels].sort());
   const key = `${operationName}::${sortedLabels}`;
 
   let byDocument = plansBySchema.get(schema);
@@ -224,6 +269,9 @@ export function executor(
       if (isAsyncIterable(result)) {
         return result;
       }
+      // Always project: lifts ExternalObject / unpathed errors into
+      // ExecutionResult.errors (unavailable-subgraph). Local root leaf
+      // internals stay gateway-shaped via LOCAL_ROOT_LEAF_KEYS inside projection.
       const projectionErrors: GraphQLError[] = [];
       // Projection reads skip/include / args via getVariableValues — fill
       // defaults and drop Yoga ghosts on-demand for every declared name.

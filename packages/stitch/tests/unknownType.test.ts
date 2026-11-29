@@ -61,7 +61,7 @@ describe('test delegateToSchema() with type renaming', () => {
         Query: {
           itemByVariant: (_, { variant }, context, info) =>
             delegateToSchema({
-              schema: serviceSchema,
+              schema: serviceSchemaConfig,
               fieldName: 'item',
               args: { id: `item_${variant}` },
               context,
@@ -89,7 +89,11 @@ describe('test delegateToSchema() with type renaming', () => {
       },
     });
 
-    expect(result.data?.['itemByVariant']).toBeNull();
+    expect(result.data?.['itemByVariant']).toEqual({
+      __typename: 'ClassicItem',
+      id: '123',
+      name: 'Foo bar 42',
+    });
     expect(result.errors).toBeUndefined();
   });
 });

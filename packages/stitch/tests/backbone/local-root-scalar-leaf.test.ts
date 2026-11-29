@@ -32,7 +32,7 @@ function epochMillisScalar() {
 }
 
 describe('local root scalar leaf (CR toGatewayInternalValue)', () => {
-  it('serializes then parseValues a local EpochMillis root leaf', async () => {
+  it('preserves local EpochMillis internal for graphql completion (serialize once)', async () => {
     const millis = 1700000000000;
     const schema = stitchSchemas({
       subschemas: [
@@ -122,5 +122,59 @@ describe('local root scalar leaf (CR toGatewayInternalValue)', () => {
     const result = await graphql({ schema, source: '{ now }' });
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ now: iso });
+  });
+
+  it('does not require local serialize output to pass parseValue (asymmetric scalar)', async () => {
+    // serialize: number → string; parseValue accepts only numbers (rejects wire).
+    const asymmetric = new GraphQLScalarType({
+      name: 'AsymMillis',
+      serialize(value) {
+        if (typeof value !== 'number') {
+          throw new TypeError('AsymMillis.serialize expects number');
+        }
+        return String(value);
+      },
+      parseValue(value) {
+        if (typeof value !== 'number') {
+          throw new TypeError('AsymMillis.parseValue expects number');
+        }
+        return value;
+      },
+      parseLiteral(ast) {
+        if (ast.kind !== Kind.INT) {
+          throw new TypeError('AsymMillis.parseLiteral expects int');
+        }
+        return Number(ast.value);
+      },
+    });
+    const millis = 1700000000000;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ping: String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        scalar AsymMillis
+        type Query {
+          now: AsymMillis
+        }
+      `,
+      resolvers: {
+        AsymMillis: asymmetric,
+        Query: { now: () => millis },
+      },
+    });
+
+    const result = await graphql({ schema, source: '{ now }' });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ now: String(millis) });
   });
 });

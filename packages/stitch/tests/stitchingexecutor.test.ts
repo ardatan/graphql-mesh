@@ -123,8 +123,10 @@ describe('gateway', () => {
     expect(userByIdData.__typename).toBe('User');
     expect(typeof userByIdData.chirps[1].id).toBe('string');
     expect(typeof userByIdData.chirps[1].textAlias).toBe('string');
-    // createStitchingExecutor merges root User.email but leaves nested
-    // Chirp.author without email; assert the nested author identity instead.
+    // Experimental createStitchingExecutor only completes root values
+    // (completeDelegatedRootValue) — nested Chirp.author.email is not
+    // projected on this legacy path. Assert nested author identity; do not
+    // require email here (would falsely green a broken executor).
     expect(userByIdData.chirps[1].author).toEqual(
       expect.objectContaining({ id: expect.any(String) }),
     );

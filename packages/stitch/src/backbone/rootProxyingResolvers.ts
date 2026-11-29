@@ -22,7 +22,6 @@ import {
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import { memoize2, type ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import { createCompactResultMap } from './compactResultMap.js';
 import { executor } from './executor.js';
 
 /** Set on context while backbone execute runs so root Islands skip proxying. */
@@ -125,7 +124,7 @@ function pushUnpathedError(target: object, error: GraphQLError): void {
     }
     return;
   }
-  annotateExternalObject(target, [error], undefined, createCompactResultMap());
+  annotateExternalObject(target, [error], undefined, Object.create(null));
 }
 
 /**
@@ -219,6 +218,12 @@ function applyBackboneResult(
           pushUnpathedError(value, error);
           continue;
         }
+        // Failed whole list item (`['items', 0]` → null): put the Error in the
+        // slot so graphql-js completion reports it at that index (siblings stay).
+        if (path.length === 2 && value[path[1] as number] == null) {
+          value[path[1] as number] = error;
+          continue;
+        }
         let target: any = value;
         // path.length === 2 → item at path[1]; longer → parent of the leaf.
         const last = path.length === 2 ? path.length : path.length - 1;
@@ -241,22 +246,46 @@ function applyBackboneResult(
   return value;
 }
 
+/** Local Island root leaves — see {@link LOCAL_ROOT_LEAF_KEYS}. */
+const LOCAL_ROOT_LEAF_KEYS = Symbol.for('graphql-tools.stitch.localRootLeafKeys');
+
+function isLocalRootLeafResult(
+  result: { data?: Record<string, any> | null } | null | undefined,
+  responseKey: string | number,
+): boolean {
+  if (result?.data == null || typeof responseKey !== 'string') {
+    return false;
+  }
+  const keys = (result.data as any)[LOCAL_ROOT_LEAF_KEYS] as Set<string> | undefined;
+  return keys?.has(responseKey) === true;
+}
+
 /**
  * Convert root leaf values to gateway-internal form before graphql-js completes
  * the field — same as classic `resolveExternalValue` for leaf types.
  *
- * Contract: `value` must already be external (serialized). Delegated Fetch
- * payloads arrive that way; local root Island *scalars* are serialized in
- * `executeStitchPlan` first; local enums are externalized by
- * `projectDataToOperation`. Always `parseValue` once here — never serialize
- * here (that would double-transform delegated externals).
+ * Delegated Fetch payloads are external (wire) and go through `parseValue`
+ * once. Local Island root leaves stay gateway-internal (marked via
+ * LOCAL_ROOT_LEAF_KEYS) so graphql-js can `serialize` once — do not require
+ * the serialized wire form to pass input coercion. Direct executor projection
+ * serializes local leaves for clients. Never serialize here.
  */
-function toGatewayInternalValue(value: any, returnType: GraphQLOutputType): any {
+function toGatewayInternalValue(
+  value: any,
+  returnType: GraphQLOutputType,
+  localRootLeaf = false,
+): any {
   if (value == null) {
+    return value;
+  }
+  if (value instanceof Error) {
     return value;
   }
   const type = getNullableType(returnType);
   if (isLeafType(type)) {
+    if (localRootLeaf) {
+      return value;
+    }
     try {
       return type.parseValue(value);
     } catch {
@@ -264,7 +293,7 @@ function toGatewayInternalValue(value: any, returnType: GraphQLOutputType): any 
     }
   }
   if (isListType(type) && Array.isArray(value)) {
-    return value.map(item => toGatewayInternalValue(item, type.ofType));
+    return value.map(item => toGatewayInternalValue(item, type.ofType, localRootLeaf));
   }
   return value;
 }
@@ -345,6 +374,7 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
             return toGatewayInternalValue(
               applyBackboneResult(cached, responseKey),
               info.returnType,
+              isLocalRootLeafResult(cached, responseKey),
             );
           }
         }
@@ -381,7 +411,11 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
         return handleMaybePromise(
           () => pending,
           result =>
-            toGatewayInternalValue(applyBackboneResult(result, responseKey), info.returnType),
+            toGatewayInternalValue(
+              applyBackboneResult(result, responseKey),
+              info.returnType,
+              isLocalRootLeafResult(result, responseKey),
+            ),
         );
       };
       backboneRootProxies.add(proxy);

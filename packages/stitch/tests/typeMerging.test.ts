@@ -105,9 +105,9 @@ describe('merging using type merging', () => {
     assertSome(result.data);
     const userByIdData: any = result.data['userById'];
     expect(userByIdData.__typename).toBe('User');
-    expect(userByIdData.chirps[1].id).not.toBe(null);
+    expect(typeof userByIdData.chirps[1].id).toBe('string');
     expect(typeof userByIdData.chirps[1].textAlias).toBe('string');
-    expect(userByIdData.chirps[1].author.email).not.toBe(null);
+    expect(typeof userByIdData.chirps[1].author.email).toBe('string');
   });
 
   // Ported from ardatan/graphql-tools#4337 — zero-arg / keyless type merge
@@ -288,7 +288,8 @@ describe('merging using type merging', () => {
       `,
       resolvers: {
         Query: {
-          resultById: () => 'ok',
+          resultById: (_: unknown, { id }: { id: string }) =>
+            id === 'Result' ? 'ok' : `unexpected:${id}`,
         },
       },
     });
@@ -626,9 +627,9 @@ describe('merging using type merging when renaming', () => {
     assertSome(result.data);
     const userByIdData: any = result.data['User_userById'];
     expect(userByIdData.__typename).toBe('Gateway_User');
-    expect(userByIdData.chirps[1].id).not.toBe(null);
+    expect(typeof userByIdData.chirps[1].id).toBe('string');
     expect(typeof userByIdData.chirps[1].textAlias).toBe('string');
-    expect(userByIdData.chirps[1].author.email).not.toBe(null);
+    expect(typeof userByIdData.chirps[1].author.email).toBe('string');
   });
   it('union merge', async () => {
     const carVehicle = {
@@ -691,15 +692,9 @@ describe('merging using type merging when renaming', () => {
     const stitchedSchema = stitchSchemas({
       subschemas: [
         {
+          // No Vehicle merge entry: Vehicle is a union (bare `{ id }` is invalid).
+          // Start at getVehicle and hydrate Car.licensePlate through _entities.
           schema: vehiclesSchema,
-          merge: {
-            Vehicle: {
-              fieldName: 'getVehicle',
-              selectionSet: '{ id }',
-              key: representation => representation,
-              argsFromKeys: representations => ({ representations }),
-            },
-          },
         },
         {
           schema: licensePlateSchema,

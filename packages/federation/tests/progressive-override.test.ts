@@ -239,6 +239,110 @@ describe('Progressive Override', () => {
       });
     });
 
+    it('standalone handleProgressiveOverride receives GraphQLResolveInfo', async () => {
+      const localSchemas = {
+        a: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              type Query {
+                foo: Foo
+              }
+
+              type Foo @key(fields: "id") {
+                id: ID!
+                value: String @override(from: "b", label: "canary")
+              }
+
+              extend schema
+                @link(
+                  url: "https://specs.apollo.dev/federation/v2.7"
+                  import: ["@key", "@override"]
+                ) {
+                query: Query
+              }
+            `),
+            resolvers: {
+              Query: {
+                foo() {
+                  return {
+                    id: '1',
+                    value: 'Value from A for id: 1',
+                  };
+                },
+              },
+            },
+          },
+        ]),
+        b: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              type Foo @key(fields: "id") {
+                id: ID!
+                value: String
+              }
+            `),
+            resolvers: {
+              Foo: {
+                value(parent: any) {
+                  return `Value from B for id: ${parent.id}`;
+                },
+              },
+            },
+          },
+        ]),
+      };
+
+      const schema = await getStitchedSchemaFromLocalSchemas({
+        localSchemas,
+        handleProgressiveOverride: (_label, _context, info) =>
+          info?.operation?.name?.value === 'Canary',
+      });
+
+      expect(
+        await normalizedExecutor({
+          schema,
+          document: parse(/* GraphQL */ `
+            query Canary {
+              foo {
+                id
+                value
+              }
+            }
+          `),
+          contextValue: {},
+        }),
+      ).toEqual({
+        data: {
+          foo: {
+            id: '1',
+            value: 'Value from A for id: 1',
+          },
+        },
+      });
+
+      expect(
+        await normalizedExecutor({
+          schema,
+          document: parse(/* GraphQL */ `
+            query Other {
+              foo {
+                id
+                value
+              }
+            }
+          `),
+          contextValue: {},
+        }),
+      ).toEqual({
+        data: {
+          foo: {
+            id: '1',
+            value: 'Value from B for id: 1',
+          },
+        },
+      });
+    });
+
     describe('from a nested level', () => {
       async function buildGw() {
         return getStitchedSchemaFromLocalSchemas({

@@ -108,9 +108,9 @@ describe('basic stitching example', () => {
     expect(result.errors).toBeUndefined();
     assertSome(result.data);
     const userByIdData: any = result.data['userById'];
-    expect(userByIdData.chirps[1].id).not.toBe(null);
+    expect(typeof userByIdData.chirps[1].id).toBe('string');
     expect(typeof userByIdData.chirps[1].textAlias).toBe('string');
-    expect(userByIdData.chirps[1].author.email).not.toBe(null);
+    expect(typeof userByIdData.chirps[1].author.email).toBe('string');
   });
 });
 
@@ -234,9 +234,9 @@ describe('stitching to interfaces', () => {
     expect(resultWithFragments.errors).toBeUndefined();
     assertSome(resultWithFragments.data);
     const nodeData: any = resultWithFragments.data['node'];
-    expect(nodeData.chirps[1].id).not.toBe(null);
+    expect(typeof nodeData.chirps[1].id).toBe('string');
     expect(typeof nodeData.chirps[1].textAlias).toBe('string');
-    expect(nodeData.chirps[1].author.email).not.toBe(null);
+    expect(typeof nodeData.chirps[1].author.email).toBe('string');
   });
 
   test('it works without fragments', async () => {
@@ -264,8 +264,8 @@ describe('stitching to interfaces', () => {
     expect(resultWithoutFragments.errors).toBeUndefined();
     assertSome(resultWithoutFragments.data);
     const nodeData: any = resultWithoutFragments.data['node'];
-    expect(nodeData.chirps[1].id).not.toBe(null);
+    expect(typeof nodeData.chirps[1].id).toBe('string');
     expect(typeof nodeData.chirps[1].textAlias).toBe('string');
-    expect(nodeData.chirps[1].author.email).not.toBe(null);
+    expect(typeof nodeData.chirps[1].author.email).toBe('string');
   });
 });

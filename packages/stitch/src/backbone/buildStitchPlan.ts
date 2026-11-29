@@ -7859,18 +7859,20 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
   };
 
   /**
-   * Hops that participate in a non-trivial SCC of the wait graph. Downstream
-   * hops that merely wait on a cycle (but are not in one) must keep their waits
-   * — fallback edge drops only break real cycles.
+   * Cyclic SCC membership of the wait graph (hop → scc id). Downstream hops
+   * that merely wait on a cycle (but are not in one) must keep their waits —
+   * fallback edge drops only break real cycles, and only within the same SCC
+   * (never cross-component waits between two separate cycles).
    */
-  const hopsInCycle = (): Set<number> => {
+  const hopCyclicScc = (): Map<number, number> => {
     const n = hops.length;
     const index = new Array<number>(n).fill(-1);
     const lowlink = new Array<number>(n).fill(0);
     const onStack = new Array<boolean>(n).fill(false);
     const stack: number[] = [];
     let idx = 0;
-    const inCycle = new Set<number>();
+    let sccId = 0;
+    const sccOf = new Map<number, number>();
     const strongConnect = (v: number) => {
       index[v] = idx;
       lowlink[v] = idx;
@@ -7895,8 +7897,9 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
         } while (w !== v);
         const cyclic = component.length > 1 || (component.length === 1 && preds[v]!.includes(v));
         if (cyclic) {
+          const id = sccId++;
           for (const c of component) {
-            inCycle.add(c);
+            sccOf.set(c, id);
           }
         }
       }
@@ -7906,7 +7909,7 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
         strongConnect(v);
       }
     }
-    return inCycle;
+    return sccOf;
   };
 
   // Break mutual waits toward deeper consumers / non-key-parent directions
@@ -7948,14 +7951,18 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
     if (!stuck.length) {
       break;
     }
-    // Only break waits whose endpoints are in a real cycle — preserve waits
-    // from non-cycle hops that merely depend on cycle members.
-    const cycleSet = hopsInCycle();
-    const stuckCycle = stuck.filter(i => cycleSet.has(i));
+    // Only break waits whose endpoints share the same cyclic SCC — preserve
+    // waits from non-cycle hops and cross-component waits between cycles.
+    const sccOf = hopCyclicScc();
+    const stuckCycle = stuck.filter(i => sccOf.has(i));
     if (!stuckCycle.length) {
       break;
     }
-    const stuckSet = new Set(stuckCycle);
+    const sameScc = (i: number, j: number): boolean => {
+      const a = sccOf.get(i);
+      const b = sccOf.get(j);
+      return a != null && a === b;
+    };
     let removed = false;
     // 1) Drop one reuseFrom edge inside the stuck cycle (annotation-added waits),
     //    unless it is a protected path-parent for a consumer path.
@@ -7969,7 +7976,7 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
         continue;
       }
       for (const j of preds[i]!) {
-        if (!stuckSet.has(j) || isLastPathParentEdge(i, j)) {
+        if (!sameScc(i, j) || isLastPathParentEdge(i, j)) {
           continue;
         }
         const pred = hops[j]!;
@@ -7987,7 +7994,7 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
       // 2) Drop one earlier-waits-on-later edge (i < j), skipping protected parents.
       outer2: for (const i of stuckCycle) {
         for (const j of preds[i]!) {
-          if (stuckSet.has(j) && i < j && !isLastPathParentEdge(i, j)) {
+          if (sameScc(i, j) && i < j && !isLastPathParentEdge(i, j)) {
             markDrop(i, j);
             removed = true;
             break outer2;
@@ -7996,10 +8003,10 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
       }
     }
     if (!removed) {
-      // 3) Drop any one non-protected edge inside the stuck cycle.
+      // 3) Drop any one non-protected edge inside the same stuck SCC.
       outer3: for (const i of stuckCycle) {
         for (const j of preds[i]!) {
-          if (stuckSet.has(j) && !isLastPathParentEdge(i, j)) {
+          if (sameScc(i, j) && !isLastPathParentEdge(i, j)) {
             markDrop(i, j);
             removed = true;
             break outer3;
@@ -8012,7 +8019,7 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
       //    dep (parent waits on child) — breaks cycles without stranding leaves.
       outer4: for (const i of stuckCycle) {
         for (const j of preds[i]!) {
-          if (stuckSet.has(j) && isKeyParentEdge(j, i)) {
+          if (sameScc(i, j) && isKeyParentEdge(j, i)) {
             markDrop(i, j);
             removed = true;
             break outer4;
@@ -8041,7 +8048,7 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
       };
       outer5a: for (const i of stuckCycle) {
         for (const j of preds[i]!) {
-          if (stuckSet.has(j) && !isKeyParentEdge(i, j)) {
+          if (sameScc(i, j) && !isKeyParentEdge(i, j)) {
             markDrop(i, j);
             removed = true;
             break outer5a;
@@ -8083,7 +8090,7 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
             continue;
           }
           for (const j of preds[i]!) {
-            if (!stuckSet.has(j) || !isKeyParentEdge(i, j) || predIsSinglePath(j)) {
+            if (!sameScc(i, j) || !isKeyParentEdge(i, j) || predIsSinglePath(j)) {
               continue;
             }
             let hasAlt = false;
@@ -8126,7 +8133,7 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
               continue;
             }
             for (const j of preds[i]!) {
-              if (!stuckSet.has(j) || !isKeyParentEdge(i, j) || predIsSinglePath(j)) {
+              if (!sameScc(i, j) || !isKeyParentEdge(i, j) || predIsSinglePath(j)) {
                 continue;
               }
               const depth = maxPathLen(i);

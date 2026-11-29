@@ -5,6 +5,7 @@ import {
   isLeafType,
   isListType,
   locatedError,
+  responsePathAsArray,
   type GraphQLCompositeType,
   type GraphQLError,
   type GraphQLList,
@@ -43,7 +44,9 @@ export function resolveExternalValue<TContext extends Record<string, any>>(
   }
 
   if (result == null) {
-    return reportUnpathedErrorsViaNull(unpathedErrors);
+    // Only path-matching / genuinely unpathed errors — do not let a sibling
+    // field's located error be consumed by an earlier null leaf.
+    return reportUnpathedErrorsViaNull(errorsMatchingResponsePath(unpathedErrors, info));
   }
 
   if (isLeafType(type)) {
@@ -242,6 +245,36 @@ function resolveExternalList<TContext extends Record<string, any>>(
 }
 
 const reportedErrors = new WeakSet<GraphQLError>();
+
+/**
+ * Keep errors with no path, plus located errors on this field or its
+ * ancestors/descendants (aliases + list indices). Sibling located errors
+ * (same parent, different key) must not be attributed to an unrelated null leaf.
+ */
+function errorsMatchingResponsePath(
+  errors: Array<GraphQLError>,
+  info: GraphQLResolveInfo | undefined,
+): Array<GraphQLError> {
+  if (info?.path == null) {
+    return errors;
+  }
+  const fieldPath = responsePathAsArray(info.path);
+  return errors.filter(error => {
+    const ep = error.path;
+    if (ep == null || ep.length === 0) {
+      return true;
+    }
+    // Accept when one path is a prefix of the other (exact / ancestor /
+    // descendant). Divergent keys at any index are siblings — reject.
+    const n = Math.min(ep.length, fieldPath.length);
+    for (let i = 0; i < n; i++) {
+      if (ep[i] !== fieldPath[i]) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
 
 function reportUnpathedErrorsViaNull(unpathedErrors: Array<GraphQLError>) {
   if (unpathedErrors.length) {

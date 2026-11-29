@@ -25,3 +25,7 @@ CI duration knobs: `BENCH_DURATION`, `BENCH_WARMUP_TIME`, `BENCH_WARMUP_ITERATIO
 - `bench/federation-example/federation-example.bench.ts` — HTTP load against `@graphql-hive/gateway`
   binary, Tools QP vs `HIVE_ROUTER_RUNTIME` (needs `@graphql-hive/router-runtime`). Ported from
   Gateway `e2e/federation-example/federation-example.bench.ts`.
+- `bench/planning-large/planning-large.bench.ts` — 80-subgraph planning-large fixture: **plan-only**
+  Hz (Mesh `buildStitchPlan` vs `@graphql-hive/router-query-planner`) plus hop-count sidecar
+  `bench/planning-large-hops.json` for sticky plan-quality ratios. Unit fold-gates in
+  `packages/federation/tests/backbone/fold-gates.test.ts` stay the assert authority.

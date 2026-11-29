@@ -34,14 +34,18 @@ export type TransportEntryAdditions = {
  */
 export const OVERRIDE_LABELS_CONTEXT_KEY: unique symbol = Symbol.for('hive.gateway.overrideLabels');
 
+/** True for Federation progressive-override `percent(x)` labels. */
+function isPercentOverrideLabel(label: string): boolean {
+  return label.startsWith('percent(') && label.endsWith(')');
+}
+
 /**
- * Default gateway progressive-override for `percent(x)` labels when the caller
- * did not supply `handleProgressiveOverride`. Honors `PROGRESSIVE_OVERRIDE_RNG`
- * (Hive gateway e2e) else `Math.random()`. Named labels stay inactive unless
- * the gateway handler enables them.
+ * Built-in gateway progressive-override for `percent(x)` labels. Honors
+ * `PROGRESSIVE_OVERRIDE_RNG` (Hive gateway e2e) else `Math.random()`. Named
+ * labels stay inactive here — enable those via `handleProgressiveOverride`.
  */
 function defaultPercentOverrideHandler(label: string, _context: any): boolean {
-  if (!label.startsWith('percent(') || !label.endsWith(')')) {
+  if (!isPercentOverrideLabel(label)) {
     return false;
   }
   const match = /^percent\((\d+(?:\.\d+)?)\)$/.exec(label);
@@ -200,6 +204,14 @@ export interface UnifiedGraphManagerOptions<TContext> {
   ): void;
 
   handleProgressiveOverride?(label: string, context: any): MaybePromise<boolean>;
+
+  /**
+   * When true with {@link handleProgressiveOverride}, `percent(x)` labels are
+   * also dispatched to the custom handler (result used as-is, no built-in
+   * resample). Default false: `percent(x)` always uses the built-in RNG handler
+   * so named-label callbacks like `label => label === 'canary'` keep working.
+   */
+  handleProgressivePercentOverride?: boolean;
 
   /**
    * When greater than 0, enables "generation overlap" on schema reload: a
@@ -882,10 +894,12 @@ export class UnifiedGraphManager<TContext> implements AsyncDisposable {
         }
         // Gateway owns active labels: populate OVERRIDE_LABELS_CONTEXT_KEY so
         // stitch/federation fieldConfig.override + backbone plan cache see them.
-        // Built-in percent(x) applies only when no custom handler is set; a custom
-        // handleProgressiveOverride owns the decision entirely (including false).
+        // Named labels go to handleProgressiveOverride. percent(x) uses the
+        // built-in RNG handler unless handleProgressivePercentOverride opts in
+        // (custom then owns percent as-is, no resample).
         if (this.overrideLabels) {
           const customHandler = this.opts.handleProgressiveOverride;
+          const customOwnsPercent = this.opts.handleProgressivePercentOverride === true;
           const labels = new Set<string>();
           (ctx as any)[OVERRIDE_LABELS_CONTEXT_KEY] = labels;
           const jobs$: MaybePromise<void>[] = [];
@@ -895,12 +909,23 @@ export class UnifiedGraphManager<TContext> implements AsyncDisposable {
                 labels.add(label);
               }
             };
-            if (customHandler) {
-              const result$ = customHandler(label, ctx);
-              if (isPromise(result$)) {
-                jobs$.push(result$.then(handleResult));
-              } else {
-                handleResult(result$);
+            const useCustom =
+              customHandler != null && (!isPercentOverrideLabel(label) || customOwnsPercent);
+            if (useCustom) {
+              try {
+                const result$ = customHandler!(label, ctx);
+                if (isPromise(result$)) {
+                  // Rejected unknown labels must not fail getContext for other ops.
+                  jobs$.push(
+                    result$.then(handleResult, () => {
+                      /* leave inactive */
+                    }),
+                  );
+                } else {
+                  handleResult(result$);
+                }
+              } catch {
+                // Sync throw → leave label inactive.
               }
             } else {
               handleResult(defaultPercentOverrideHandler(label, ctx));

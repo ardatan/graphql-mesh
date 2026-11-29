@@ -51,6 +51,145 @@ function pushOrMergeField(next: SelectionNode[], seen: Map<string, number>, sel:
 }
 
 /**
+ * True when every nested field in `selectionSet` exists on the target type
+ * (recursively). Used before injecting key deps so incomplete composite keys
+ * (warehouse { code } when target lacks code) are dropped rather than sent.
+ */
+function nestedDepsExistOnTarget(
+  selectionSet: SelectionSetNode,
+  typeName: string,
+  schema: GraphQLSchema,
+  fragments: Record<
+    string,
+    {
+      typeCondition: { name: { value: string } };
+      selectionSet: SelectionSetNode;
+      directives?: readonly DirectiveNode[];
+    }
+  >,
+): boolean {
+  const type = schema.getType(typeName);
+  if (!type) {
+    return false;
+  }
+  if (isUnionType(type)) {
+    for (const sel of selectionSet.selections) {
+      if (sel.kind === Kind.FIELD) {
+        if (sel.name.value === '__typename') {
+          continue;
+        }
+        return false;
+      }
+      if (sel.kind === Kind.INLINE_FRAGMENT) {
+        const on = sel.typeCondition?.name.value ?? typeName;
+        if (!nestedDepsExistOnTarget(sel.selectionSet, on, schema, fragments)) {
+          return false;
+        }
+      } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+        const frag = fragments[sel.name.value];
+        if (
+          !frag ||
+          !nestedDepsExistOnTarget(
+            frag.selectionSet,
+            frag.typeCondition.name.value,
+            schema,
+            fragments,
+          )
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+  if (!('getFields' in type)) {
+    return false;
+  }
+  const fields = (type as { getFields(): Record<string, { type: any }> }).getFields();
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      if (sel.name.value === '__typename') {
+        continue;
+      }
+      const field = fields[sel.name.value];
+      if (!field) {
+        return false;
+      }
+      if (
+        sel.selectionSet &&
+        !nestedDepsExistOnTarget(
+          sel.selectionSet,
+          (getNamedType(field.type as any) as unknown as { name: string }).name,
+          schema,
+          fragments,
+        )
+      ) {
+        return false;
+      }
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      const on = sel.typeCondition?.name.value ?? typeName;
+      if (!nestedDepsExistOnTarget(sel.selectionSet, on, schema, fragments)) {
+        return false;
+      }
+    } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+      const frag = fragments[sel.name.value];
+      if (
+        !frag ||
+        !nestedDepsExistOnTarget(frag.selectionSet, frag.typeCondition.name.value, schema, fragments)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Filter an injected key-dependency field against the target subgraph.
+ * Drops the dep when the field is absent or a required nested child is missing
+ * on the target; otherwise returns the dep with nested selections filtered.
+ */
+function filterInjectedDepField(
+  dep: FieldNode,
+  fields: Record<string, { type: any }>,
+  schema: GraphQLSchema,
+  fragments: Record<
+    string,
+    {
+      typeCondition: { name: { value: string } };
+      selectionSet: SelectionSetNode;
+      directives?: readonly DirectiveNode[];
+    }
+  >,
+  fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
+): FieldNode | null {
+  if (dep.name.value === '__typename') {
+    return null;
+  }
+  const field = fields[dep.name.value];
+  if (!field) {
+    return null;
+  }
+  if (!dep.selectionSet?.selections.length) {
+    return dep;
+  }
+  const childTypeName = (getNamedType(field.type as any) as unknown as { name: string }).name;
+  if (!nestedDepsExistOnTarget(dep.selectionSet, childTypeName, schema, fragments)) {
+    return null;
+  }
+  return {
+    ...dep,
+    selectionSet: filterSelectionSetForSubschema(
+      dep.selectionSet,
+      childTypeName,
+      schema,
+      fragments,
+      fieldNodesByField,
+    ),
+  };
+}
+
+/**
  * Hive QP strips selections to what the target subgraph can resolve - at plan
  * time. Recurse into nested selections; inject `__typename` for later entity
  * matching. Fragment spreads become inline fragments when the type exists.
@@ -232,12 +371,17 @@ export function filterSelectionSetForSubschema(
             return;
           }
           for (const dep of deps) {
-            if (dep.name.value === '__typename') {
-              continue;
-            }
             // `fields` is already the target subgraph schema's field map.
-            if (fields[dep.name.value]) {
-              pushField(dep);
+            // Filter nested children; drop dep if a required nested is missing.
+            const filtered = filterInjectedDepField(
+              dep,
+              fields,
+              schema,
+              fragments,
+              fieldNodesByField,
+            );
+            if (filtered) {
+              pushField(filtered);
             }
           }
         };
@@ -256,11 +400,24 @@ export function filterSelectionSetForSubschema(
             const concreteFields = concrete.getFields();
             const inner: FieldNode[] = [];
             for (const dep of deps) {
-              if (dep.name.value === '__typename') {
+              // Prefer concrete field map; fall back to interface fields.
+              const targetFields = concreteFields[dep.name.value]
+                ? concreteFields
+                : fields[dep.name.value]
+                  ? fields
+                  : null;
+              if (!targetFields) {
                 continue;
               }
-              if (concreteFields[dep.name.value] || fields[dep.name.value]) {
-                inner.push(dep);
+              const filtered = filterInjectedDepField(
+                dep,
+                targetFields,
+                schema,
+                fragments,
+                fieldNodesByField,
+              );
+              if (filtered) {
+                inner.push(filtered);
               }
             }
             if (inner.length) {

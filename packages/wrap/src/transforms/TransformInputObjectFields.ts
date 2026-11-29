@@ -7,6 +7,7 @@ import {
   isLeafType,
   isListType,
   Kind,
+  print,
   typeFromAST,
   valueFromASTUntyped,
   visit,
@@ -124,7 +125,25 @@ function jsFromTransformedInputObject(
     const named = getNamedType(field.type);
 
     if (isLeafType(named) && hadOriginal && fieldNode.value.kind !== Kind.VARIABLE) {
-      result[fieldName] = originalObj![fieldName];
+      // Keep the original external value only when the transformer left this
+      // leaf unchanged (identity custom scalars). Changed literals — including
+      // explicit nulls and lists of leaf values — use valueFromASTUntyped so
+      // they are not re-coerced via scalar parseLiteral.
+      let originalAst: ValueNode | null | undefined;
+      try {
+        originalAst = astFromValue(originalObj![fieldName], field.type);
+      } catch {
+        originalAst = null;
+      }
+      if (originalAst == null) {
+        result[fieldName] = originalObj![fieldName];
+        continue;
+      }
+      if (print(originalAst) === print(fieldNode.value)) {
+        result[fieldName] = originalObj![fieldName];
+      } else {
+        result[fieldName] = valueFromASTUntyped(fieldNode.value, variables);
+      }
       continue;
     }
 

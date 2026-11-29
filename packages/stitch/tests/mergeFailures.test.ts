@@ -154,8 +154,12 @@ describe('merge failures', () => {
       source: '{ parent { thing { name desc id } } }',
     });
     assertSome(stitchedResult.errors);
-    expect(stitchedResult.errors[0]?.message).toBe('no thing');
-    expect(stitchedResult.errors[0]?.path).toEqual(['parent', 'thing', 'name']);
+    expect(
+      stitchedResult.errors.map(e => ({ message: e.message, path: e.path })),
+    ).toEqual([
+      { message: 'no thing', path: ['parent', 'thing', 'name'] },
+      { message: 'no thing', path: ['parent', 'thing', 'desc'] },
+    ]);
   });
 
   it('proxies inappropriate null', async () => {

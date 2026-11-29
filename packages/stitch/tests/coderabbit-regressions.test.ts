@@ -473,6 +473,24 @@ describe('CodeRabbit stitch regressions', () => {
       const arg = (op.selectionSet.selections[0] as any).arguments[0];
       expect(arg.name.value).toBe('representations');
       expect(arg.value.name.value).toBe('_stitch_representations');
+      // Walk the AST so @include still names the client Boolean, not the merge list.
+      const includeVars: string[] = [];
+      const visitSels = (sels: readonly any[]) => {
+        for (const s of sels) {
+          for (const d of s.directives ?? []) {
+            if (d.name?.value === 'include') {
+              const ifArg = (d.arguments ?? []).find((a: any) => a.name?.value === 'if');
+              if (ifArg?.value?.kind === 'Variable') {
+                includeVars.push(ifArg.value.name.value);
+              }
+            }
+          }
+          if (s.selectionSet) visitSels(s.selectionSet.selections);
+        }
+      };
+      visitSels(op.selectionSet.selections);
+      expect(includeVars).toEqual(['representations']);
+      expect(includeVars).not.toContain(built!.mergeVariableName);
     });
   });
 
@@ -518,7 +536,7 @@ describe('CodeRabbit stitch regressions', () => {
         },
       } as unknown as StitchingInfo;
 
-      await resolveLocalFieldResult(
+      const resolved = await resolveLocalFieldResult(
         { id: '1', seller: { id: 's1' }, title: 'Desk' },
         {},
         {
@@ -534,14 +552,19 @@ describe('CodeRabbit stitch regressions', () => {
         new Set(['title']),
       );
       expect(resolver).toHaveBeenCalled();
+      expect(resolved).toMatchObject({
+        seller: { id: 's1', name: 'Ada' },
+      });
     });
   });
 
   describe('onStitchedSchema retains stitchingInfo (75224b02a5)', () => {
     it('restores stitchingInfo when the hook returns a schema without it', () => {
+      let capturedStitchingInfo: unknown;
       const schema = stitchSchemas({
         subschemas: [{ schema: buildSchema('type Query { hello: String }') }],
         onStitchedSchema(s) {
+          capturedStitchingInfo = s.extensions?.stitchingInfo;
           const { stitchingInfo: _drop, ...rest } = s.extensions ?? {};
           return new GraphQLSchema({
             ...s.toConfig(),
@@ -549,7 +572,8 @@ describe('CodeRabbit stitch regressions', () => {
           });
         },
       });
-      expect(schema.extensions?.stitchingInfo).toBeDefined();
+      expect(capturedStitchingInfo).toBeDefined();
+      expect(schema.extensions?.stitchingInfo).toBe(capturedStitchingInfo);
     });
   });
 });

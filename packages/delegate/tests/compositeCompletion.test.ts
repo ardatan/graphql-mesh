@@ -1,10 +1,11 @@
-import { buildSchema, type GraphQLResolveInfo } from 'graphql';
+import { buildSchema, GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import { resolveExternalValue } from '../src/resolveExternalValue.js';
 
 const schema = buildSchema(`
   interface Node { id: ID! }
   type Row implements Node { id: ID! }
-  type Query { row: Row }
+  type Query { row: Row user: User }
+  type User { bio: String name: String }
 `);
 
 describe('composite completion', () => {
@@ -33,5 +34,29 @@ describe('composite completion', () => {
     expect(
       resolveExternalValue({ __typename: 'Unknown' }, [], schema, undefined, info, undefined, true),
     ).toBeNull();
+  });
+
+  it('does not consume a sibling located error when resolving a null field', () => {
+    const bioType = (
+      schema.getType('User') as import('graphql').GraphQLObjectType
+    ).getFields().bio!.type;
+    const bioInfo = {
+      schema,
+      returnType: bioType,
+      path: { prev: { prev: undefined, key: 'user', typename: 'Query' }, key: 'bio', typename: 'User' },
+      fieldName: 'bio',
+      fieldNodes: [],
+      parentType: schema.getType('User'),
+      fragments: {},
+      rootValue: {},
+      operation: {} as any,
+      variableValues: {},
+    } as GraphQLResolveInfo;
+    const siblingError = new GraphQLError('name failed', {
+      path: ['user', 'name'],
+    });
+    const result = resolveExternalValue(null, [siblingError], schema, undefined, bioInfo, bioType, true);
+    // Legitimate null must stay null — sibling path error is not consumed.
+    expect(result).toBeNull();
   });
 });

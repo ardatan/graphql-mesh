@@ -72,7 +72,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: bench-results-${{ matrix.runner }}
-          path: bench/results.json
+          path: |
+            bench/results.json
+            bench/planning-large-hops.json
           if-no-files-found: ignore
 
   # Sticky PR comment (same marocchino pattern as Gateway snapshot / Guild website preview).
@@ -172,6 +174,8 @@ jobs:
               ],
               Stitching: ['Stitching'],
               'Apollo Gateway': ['Apollo Gateway'],
+              'planning-large Mesh plan': ['planning-large Mesh plan'],
+              'planning-large Hive Router QP plan': ['planning-large Hive Router QP plan'],
             };
             function findNamed(list, canonical) {
               const aliases = NAME_ALIASES[canonical] || [canonical];
@@ -182,6 +186,8 @@ jobs:
               const apollo = findNamed(list, 'Apollo Gateway');
               const hiveStitch = findNamed(list, 'Hive GW w/ Stitching');
               const hiveRouter = findNamed(list, 'Hive GW w/ Router QP');
+              const planMesh = findNamed(list, 'planning-large Mesh plan');
+              const planHiveQp = findNamed(list, 'planning-large Hive Router QP plan');
               const out = [];
               if (stitch && apollo && apollo.hz > 0) {
                 out.push({
@@ -195,7 +201,23 @@ jobs:
                   value: hiveStitch.hz / hiveRouter.hz,
                 });
               }
+              // Plan-only Hz (separate from HTTP sticky); Mesh vs Hive Router Rust QP.
+              if (planMesh && planHiveQp && planHiveQp.hz > 0) {
+                out.push({
+                  key: 'planning-large Mesh plan / Hive Router QP plan (node)',
+                  value: planMesh.hz / planHiveQp.hz,
+                });
+              }
               return out;
+            }
+            function loadPlanningLargeHops(dir, runner) {
+              const p = path.join(dir, `bench-results-${runner}`, 'planning-large-hops.json');
+              if (!fs.existsSync(p)) return null;
+              try {
+                return JSON.parse(fs.readFileSync(p, 'utf8'));
+              } catch {
+                return null;
+              }
             }
             const node = rows(loadFrom(root, 'node'));
             const bun = rows(loadFrom(root, 'bun'));
@@ -263,8 +285,46 @@ jobs:
                 '\n_No successful master Bench baseline — ratio gate skipped._\n';
             }
 
+            // Plan-quality hops (sidecar): absolute band gate — separate from Hz sticky.
+            const hopsPr = loadPlanningLargeHops(root, 'node');
+            const hopRegressions = [];
+            let hopsBlock = '';
+            if (hopsPr?.queries) {
+              const lines = [
+                '',
+                '### planning-large hop / plan quality (vs Hive Router QP)',
+                '',
+                '| Query | Mesh hops | Hive Router QP | Ceiling | Ratio |',
+                '|---|---:|---:|---:|---:|',
+              ];
+              for (const [name, row] of Object.entries(hopsPr.queries)) {
+                const backbone = row.backbone;
+                const hive = row.hiveRouterRustQp;
+                const ceiling = row.ceiling;
+                const ratio = row.ratio;
+                const over = isFiniteNumber(backbone) && isFiniteNumber(ceiling) && backbone > ceiling;
+                if (over) {
+                  hopRegressions.push(
+                    `${name}: Mesh ${backbone} hops > band ceiling ${ceiling} (Hive Router QP ${hive})`,
+                  );
+                }
+                lines.push(
+                  `| \`${name}\` | ${backbone} | ${hive} | ${ceiling} | ${isFiniteNumber(ratio) ? ratio.toFixed(2) + '×' : '—'}${over ? ' ❌' : ''} |`,
+                );
+              }
+              if (isFiniteNumber(hopsPr.maxRatio)) {
+                lines.push('', `**max Mesh/Hive Router QP hop ratio:** **${hopsPr.maxRatio.toFixed(2)}×**`);
+              }
+              lines.push(
+                '',
+                '_Absolute band gate (same as unit fold-gates): fail if Mesh hops > ceil(Hive×1.15)+2. Hz sticky ratios above are separate._',
+              );
+              hopsBlock = lines.join('\n');
+            }
+
             const sha = context.payload.pull_request?.head?.sha || context.sha;
             const short = String(sha).slice(0, 7);
+            const allRegressions = [...regressions, ...hopRegressions];
             const body = [
               '### 📊 Federation / stitch benches',
               '',
@@ -273,12 +333,13 @@ jobs:
               table.trim(),
               ratioBlock,
               vsMaster,
+              hopsBlock,
               '',
               '_Updated by the Bench workflow (sticky)._',
             ].join('\n');
             core.setOutput('body', body);
-            core.setOutput('has_regress', regressions.length ? 'true' : 'false');
-            fs.writeFileSync('bench-ratio-regressions.txt', regressions.join('\n') + (regressions.length ? '\n' : ''));
+            core.setOutput('has_regress', allRegressions.length ? 'true' : 'false');
+            fs.writeFileSync('bench-ratio-regressions.txt', allRegressions.join('\n') + (allRegressions.length ? '\n' : ''));
       - name: Sticky PR comment
         if: always() && steps.md.outputs.body != ''
         uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
@@ -286,9 +347,9 @@ jobs:
           header: federation-bench
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           message: ${{ steps.md.outputs.body }}
-      - name: Fail on sticky ratio regression vs master
+      - name: Fail on sticky Hz ratio or planning-large hop regression
         if: steps.md.outputs.has_regress == 'true'
         run: |
-          echo "Sticky bench ratio regression vs master:"
+          echo "Sticky bench regression (Hz vs master and/or planning-large hop band):"
           cat bench-ratio-regressions.txt
           exit 1

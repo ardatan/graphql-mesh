@@ -57,21 +57,42 @@ describe('Optimizations', () => {
       schema,
       document: parse(query),
     });
-    expect(providesResult).toMatchObject({
+    expect((providesResult as any).errors).toBeUndefined();
+    expect(providesResult).toEqual({
       data: {
-        topProducts: expect.arrayContaining([
-          expect.objectContaining({
-            name: expect.any(String),
-            reviews: expect.arrayContaining([
-              expect.objectContaining({
-                body: expect.any(String),
-                author: expect.objectContaining({
-                  username: expect.any(String),
-                }),
-              }),
-            ]),
-          }),
-        ]),
+        topProducts: [
+          {
+            name: 'Table',
+            reviews: [
+              {
+                body: 'Love it!',
+                author: { username: '@ada' },
+              },
+              {
+                body: 'Prefer something else.',
+                author: { username: '@complete' },
+              },
+            ],
+          },
+          {
+            name: 'Couch',
+            reviews: [
+              {
+                body: 'Too expensive.',
+                author: { username: '@ada' },
+              },
+            ],
+          },
+          {
+            name: 'Chair',
+            reviews: [
+              {
+                body: 'Could be better.',
+                author: { username: '@complete' },
+              },
+            ],
+          },
+        ],
       },
     });
     expect(serviceCallCnt['accounts']).toBe(0);

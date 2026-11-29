@@ -486,7 +486,7 @@ describe('merging using type merging', () => {
     expect(result).toEqual(expectedResult);
   });
 
-  test('can stitch from accounts to reviews to products to inventory', async () => {
+  test('can stitch from accounts to reviews to products', async () => {
     const result = await execute({
       schema: stitchedSchema,
       document: parse(/* GraphQL */ `

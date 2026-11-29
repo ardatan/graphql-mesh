@@ -1,4 +1,4 @@
-import { GraphQLError, parse } from 'graphql';
+import { GraphQLError, parse, print } from 'graphql';
 import type { ExecutionResult } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { normalizedExecutor } from '@graphql-tools/executor';
@@ -187,6 +187,17 @@ describe('Shared Root Fields', () => {
 
     // Mutations are not batched: each alias is a separate subgraph request.
     expect(onSubgraphExecuteFn).toHaveBeenCalledTimes(2);
+    const docs = onSubgraphExecuteFn.mock.calls.map(([, req]: any[]) => print(req.document));
+    expect(docs).toHaveLength(2);
+    const aliasCounts = { a: 0, b: 0 };
+    for (const doc of docs) {
+      const hasA = /\ba\s*:/.test(doc);
+      const hasB = /\bb\s*:/.test(doc);
+      expect(Number(hasA) + Number(hasB)).toBe(1);
+      if (hasA) aliasCounts.a += 1;
+      if (hasB) aliasCounts.b += 1;
+    }
+    expect(aliasCounts).toEqual({ a: 1, b: 1 });
   });
   it('should choose the best mutation root field', async () => {
     const SUBGRAPHA = buildSubgraphSchema([

@@ -151,6 +151,42 @@ describe('wrap CodeRabbit fixes', () => {
       // two list levels on the path → [[String!]]
       expect(String(field.type)).toBe('[[String!]]');
     });
+
+    it('preserves nested list structure when no object sample is present', () => {
+      const ctx = {
+        wrapperAliases: new Set(['__gqtlw__']),
+        hoistedResponseKeys: new Set(['names']),
+      };
+      // Nested lists: sample find sees only arrays at the top level.
+      const nested = unwrapValue(
+        {
+          __gqtlw__: [[{ names: 'a' }], [{ names: 'b' }]],
+        },
+        '__gqtlw__',
+        ctx,
+      );
+      expect(nested).toEqual({ names: [['a'], ['b']] });
+
+      // Null slots must not collapse to [].
+      const withNulls = unwrapValue(
+        {
+          __gqtlw__: [null, null],
+        },
+        '__gqtlw__',
+        ctx,
+      );
+      expect(withNulls).toEqual({ names: [null, null] });
+
+      // Actual empty list stays [].
+      const empty = unwrapValue(
+        {
+          __gqtlw__: [],
+        },
+        '__gqtlw__',
+        ctx,
+      );
+      expect(empty).toEqual({ names: [] });
+    });
   });
 
   describe('MapLeafValues', () => {
@@ -750,6 +786,64 @@ describe('wrap CodeRabbit fixes', () => {
         {},
       );
       expect(req.variables?.arg).toEqual({ field1: 'a', field2: 'injected' });
+    });
+
+    it('applies changed leaf transforms instead of restoring originals', () => {
+      const schema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          input InputObject {
+            field1: String
+            tags: [String]
+          }
+          type Query {
+            test(argument: InputObject): String
+          }
+        `,
+      });
+      const transform = new TransformInputObjectFields(
+        () => undefined,
+        undefined,
+        (_typeName, node) => ({
+          ...node,
+          fields: node.fields.map(field => {
+            if (field.name.value === 'field1' && field.value.kind === Kind.STRING) {
+              return {
+                ...field,
+                value: { kind: Kind.STRING, value: 'b' },
+              };
+            }
+            if (field.name.value === 'tags' && field.value.kind === Kind.LIST) {
+              return {
+                ...field,
+                value: {
+                  kind: Kind.LIST,
+                  values: [
+                    { kind: Kind.STRING, value: 'x' },
+                    { kind: Kind.STRING, value: 'y' },
+                  ],
+                },
+              };
+            }
+            return field;
+          }),
+        }),
+      );
+      transform.transformSchema(schema, { schema } as any);
+      const req = transform.transformRequest(
+        {
+          document: parse(/* GraphQL */ `
+            query ($arg: InputObject) {
+              test(argument: $arg)
+            }
+          `),
+          variables: {
+            arg: { field1: 'a', tags: ['old'] },
+          },
+        },
+        {} as any,
+        {},
+      );
+      expect(req.variables?.arg).toEqual({ field1: 'b', tags: ['x', 'y'] });
     });
 
     it('keeps string-valued JSONScalar as a string after identity object transform', () => {

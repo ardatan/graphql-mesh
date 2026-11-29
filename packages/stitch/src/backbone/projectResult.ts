@@ -12,10 +12,12 @@ import type {
 import {
   getArgumentValues,
   getNamedType,
+  getNullableType,
   GraphQLError,
   isAbstractType,
   isEnumType,
   isLeafType,
+  isListType,
   isNonNullType,
   isObjectType,
   Kind,
@@ -33,7 +35,10 @@ import {
   shouldIncludeNode,
 } from '@graphql-tools/utils';
 import { asGetArgumentValuesVariables } from '../variableValues.js';
-import { createCompactResultMap } from './compactResultMap.js';
+import { copyPlanResolvedFields, PLAN_RESOLVED_KEYS } from './planResolvedFields.js';
+
+/** Same key executeStitchPlan / rootProxy use for local Island root leaves. */
+const LOCAL_ROOT_LEAF_KEYS = Symbol.for('graphql-tools.stitch.localRootLeafKeys');
 
 function isPlainObject(value: object): boolean {
   const proto = Object.getPrototypeOf(value);
@@ -64,6 +69,7 @@ function copyExternalObjectAnnotations(from: object, to: Record<string, any>): v
       configurable: true,
     });
   }
+  copyPlanResolvedFields(from, to);
 }
 
 /**
@@ -81,14 +87,15 @@ function stripExternalAnnotationsForClient(value: any): any {
   if (
     !(OBJECT_SUBSCHEMA_SYMBOL in value) &&
     !(FIELD_SUBSCHEMA_MAP_SYMBOL in value) &&
-    !(UNPATHED_ERRORS_SYMBOL in value)
+    !(UNPATHED_ERRORS_SYMBOL in value) &&
+    !(PLAN_RESOLVED_KEYS in value)
   ) {
     return value;
   }
   if (!isPlainObject(value)) {
     return value;
   }
-  const out = createCompactResultMap();
+  const out = Object.create(null);
   for (const key of Object.keys(value as object)) {
     out[key] = stripExternalAnnotationsForClient((value as Record<string, any>)[key]);
   }
@@ -123,7 +130,12 @@ export function projectDataToOperation(
   );
   // Prototype-safe record so absent keys cannot resolve through inheritance,
   // and valid aliases such as `constructor: name` keep their projected values.
-  const projected = createCompactResultMap();
+  const projected = Object.create(null);
+  const localRootLeafKeys =
+    data != null && typeof data === 'object'
+      ? ((data as any)[LOCAL_ROOT_LEAF_KEYS] as Set<string> | undefined)
+      : undefined;
+  const projectedLocalLeafKeys = localRootLeafKeys?.size ? new Set<string>() : undefined;
   for (const [responseKey, fieldNodes] of fields) {
     if (!Object.prototype.hasOwnProperty.call(data, responseKey)) {
       continue;
@@ -131,6 +143,19 @@ export function projectDataToOperation(
     const fieldNode = fieldNodes[0]!;
     const field = rootType.getFields()[fieldNode.name.value];
     const raw = data[responseKey];
+    // Local Island root leaves stay gateway-internal through projection so
+    // root proxies can skip parseValue (asymmetric serialize/parseValue scalars).
+    // Direct executor clients still receive serialized values via graphql-js
+    // serialize on the schema path, or via projectValue when unmarked.
+    if (
+      localRootLeafKeys?.has(responseKey) &&
+      field != null &&
+      isLeafType(getNamedType(field.type))
+    ) {
+      projected[responseKey] = raw;
+      projectedLocalLeafKeys!.add(responseKey);
+      continue;
+    }
     const fromSubgraph =
       data != null && typeof data === 'object' && OBJECT_SUBSCHEMA_SYMBOL in data;
     try {
@@ -181,6 +206,14 @@ export function projectDataToOperation(
       }
     }
   }
+  if (projectedLocalLeafKeys?.size) {
+    Object.defineProperty(projected, LOCAL_ROOT_LEAF_KEYS, {
+      value: projectedLocalLeafKeys,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+  }
   return projected;
 }
 
@@ -204,26 +237,41 @@ function projectValue(
   contextValue?: any,
   /** Response path for function-throw errors. */
   responsePath: ReadonlyArray<string | number> = [],
+  /** Collect projection-time field errors when provided (direct executor). */
+  errors?: GraphQLError[],
 ): any {
   if (value == null) {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map((item, index) =>
-      projectValue(
-        schema,
-        fragments,
-        variableValues,
-        runtimeType,
-        fieldNodes,
-        item,
-        fromSubgraph,
-        parent,
-        fieldConfig,
-        contextValue,
-        [...responsePath, index],
-      ),
-    );
+    return value.map((item, index) => {
+      const itemPath = [...responsePath, index];
+      try {
+        return projectValue(
+          schema,
+          fragments,
+          variableValues,
+          runtimeType,
+          fieldNodes,
+          item,
+          fromSubgraph,
+          parent,
+          fieldConfig,
+          contextValue,
+          itemPath,
+          errors,
+        );
+      } catch (err) {
+        if (!listItemTypeIsNullable(fieldConfig?.type)) {
+          throw err;
+        }
+        pushProjectionError(errors, err, fieldNodes, itemPath);
+        if (!errors) {
+          throw err;
+        }
+        return null;
+      }
+    });
   }
   // Function-valued fields: resolve like defaultFieldResolver with
   // parent/args/context/info rather than invoking with no context.
@@ -286,14 +334,21 @@ function projectValue(
         return null;
       }
     }
-    // Scalars: string/boolean are already wire-format (subgraph JSON or
-    // pre-serialized locals). Numeric ID locals still serialize to string;
-    // other numeric scalars pass through. Non-primitives (Date, Buffer) serialize.
-    if (typeof value === 'string' || typeof value === 'boolean') {
-      return value;
+    // Already-serialized local root Island wire: do not serialize again;
+    // still strip ExternalObject annotations for clients.
+    if (value != null && typeof value === 'object' && ALREADY_SERIALIZED in value) {
+      return stripExternalAnnotationsForClient(value);
     }
-    if (typeof value === 'number' && runtimeType.name !== 'ID') {
-      return value;
+    // Subgraph JSON is already wire-format for primitives. Local custom
+    // scalars (e.g. EpochMillis number → ISO) must serialize for direct
+    // executor clients; builtins remain identity via serialize.
+    if (fromSubgraph) {
+      if (typeof value === 'string' || typeof value === 'boolean') {
+        return value;
+      }
+      if (typeof value === 'number' && runtimeType.name !== 'ID') {
+        return value;
+      }
     }
     try {
       return stripExternalAnnotationsForClient(runtimeType.serialize(value));
@@ -371,6 +426,7 @@ function projectValue(
       value,
       contextValue,
       responsePath,
+      errors,
     );
   }
   if (!objectType) {
@@ -386,7 +442,7 @@ function projectValue(
     objectType,
     selectionSet,
   );
-  const projected = createCompactResultMap();
+  const projected = Object.create(null);
   for (const [responseKey, nestedFieldNodes] of fields) {
     const nestedFieldNode = nestedFieldNodes[0]!;
     if (nestedFieldNode.name.value === '__typename') {
@@ -473,7 +529,7 @@ function projectInterfaceObjectValue(
   contextValue?: any,
   responsePath: ReadonlyArray<string | number> = [],
 ): Record<string, any> {
-  const projected = createCompactResultMap();
+  const projected = Object.create(null);
   const abstractFields =
     isAbstractType(abstractType) && 'getFields' in abstractType
       ? (abstractType as any).getFields()
@@ -493,19 +549,32 @@ function projectInterfaceObjectValue(
     const field = abstractFields[fieldNode.name.value];
     const raw = hasResponseKey ? value[responseKey] : value[fieldNode.name.value];
     const fromSubgraph = OBJECT_SUBSCHEMA_SYMBOL in value;
-    projected[responseKey] = projectValue(
-      schema,
-      fragments,
-      variableValues,
-      field?.type != null ? getNamedType(field.type as GraphQLOutputType) : undefined,
-      [fieldNode],
-      raw,
-      fromSubgraph,
-      value,
-      field ?? null,
-      contextValue,
-      [...responsePath, responseKey],
-    );
+    const nestedPath = [...responsePath, responseKey];
+    try {
+      projected[responseKey] = projectValue(
+        schema,
+        fragments,
+        variableValues,
+        field?.type != null ? getNamedType(field.type as GraphQLOutputType) : undefined,
+        [fieldNode],
+        raw,
+        fromSubgraph,
+        value,
+        field ?? null,
+        contextValue,
+        nestedPath,
+        errors,
+      );
+    } catch (err) {
+      if (field?.type != null && isNonNullType(field.type as GraphQLOutputType)) {
+        throw err;
+      }
+      projected[responseKey] = null;
+      pushProjectionError(errors, err, [fieldNode], nestedPath);
+      if (!errors) {
+        throw err;
+      }
+    }
   };
 
   const varsForDirectives = getVariableValues(variableValues);

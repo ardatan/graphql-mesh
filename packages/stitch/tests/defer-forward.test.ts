@@ -82,13 +82,15 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
         values.push(next.value);
       }
 
-      const last = values.at(-1) as {
-        incremental?: Array<{ data?: { slowField?: string } }>;
-      };
-      expect(
-        last.incremental?.some(p => p.data?.slowField === 'slow') ||
-          (values.some((x: any) => x?.data?.something?.slowField === 'slow') as boolean),
-      ).toBe(true);
+      const hasDeferredSlow = values.some((chunk: any) =>
+        (chunk?.incremental ?? []).some(
+          (p: any) =>
+            Array.isArray(p.path) &&
+            p.path[0] === 'something' &&
+            p.data?.slowField === 'slow',
+        ),
+      );
+      expect(hasDeferredSlow).toBe(true);
     } finally {
       releaseSlow();
     }

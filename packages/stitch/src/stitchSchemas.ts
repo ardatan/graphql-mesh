@@ -35,6 +35,7 @@ import {
 import { inspect, type IResolvers } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { defaultMergedResolver as backboneDefaultMergedResolver } from './backbone/defaultMergedResolver.js';
+import { isPlanResolvedField } from './backbone/planResolvedFields.js';
 import {
   BACKBONE_EXECUTING,
   installRootProxyingResolvers,
@@ -514,12 +515,15 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
                 ? info.fieldName
                 : undefined;
           // Own property alone is not proof (classic subscriptions still run
-          // explicit leaf resolvers). Only short-circuit when backbone stamped
-          // the parent as an ExternalObject payload that already carries the key.
+          // explicit leaf resolvers). Short-circuit when backbone already
+          // resolved the key: ExternalObject payloads, or Island-stamped
+          // plan-resolved fields on projected plain parents (avoids
+          // User:User:Ada double-prefix). Classic subscription parents never
+          // receive plan-resolved stamps.
           if (
             responseKey != null &&
-            isExternalObject(parent) &&
-            Object.prototype.hasOwnProperty.call(parent, responseKey)
+            Object.prototype.hasOwnProperty.call(parent, responseKey) &&
+            (isExternalObject(parent) || isPlanResolvedField(parent, responseKey))
           ) {
             return gatewayDefaultFieldResolver(parent, args, context, info);
           }

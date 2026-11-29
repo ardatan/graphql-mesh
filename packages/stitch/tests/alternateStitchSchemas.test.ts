@@ -1804,8 +1804,13 @@ type Query {
           parseLiteral: (ast: any) => `_${ast.value as string}`,
         }),
         Query: {
-          // Echo the coerced input so the field default is observable.
-          getTestScalar: (_root, args) => args.input ?? '_test',
+          // Missing args.input must not look like the declared default ("test").
+          getTestScalar: (_root, args) => {
+            if (!Object.prototype.hasOwnProperty.call(args, 'input')) {
+              return '_MISSING_ARG_';
+            }
+            return args.input;
+          },
         },
       },
     });
@@ -2063,15 +2068,18 @@ describe('onTypeConflict', () => {
   });
 
   test('returns info.left and info.right properties that are not equal', () => {
+    let conflictCalls = 0;
     stitchSchemas({
       subschemas: [schema1, schema2],
       mergeTypes: false,
       onTypeConflict: (left, _right, info) => {
+        conflictCalls += 1;
         expect(info?.right.subschema !== info?.left.subschema).toBe(true);
         expect(info?.right.transformedSubschema !== info?.left.transformedSubschema).toBe(true);
         return left;
       },
     });
+    expect(conflictCalls).toBeGreaterThan(0);
   });
 });
 

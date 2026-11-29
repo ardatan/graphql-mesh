@@ -163,6 +163,7 @@ describe('Subscriptions in Federation', () => {
       };
       expect(mutationResult.data?.['addComment']).toEqual(expectedComment);
       const commentAddedPayload = await commentAddedPayload$;
+      expect(commentAddedPayload?.value?.errors).toBeUndefined();
       expect(commentAddedPayload?.value?.data?.commentAdded).toEqual(expectedComment);
     } finally {
       await asyncIterator.return?.();

@@ -3,18 +3,19 @@ import {
   getNamedType,
   getNullableType,
   GraphQLError,
-  isEnumType,
   isInterfaceType,
   isLeafType,
   isListType,
   isNullableType,
   isObjectType,
+  isTypeSubTypeOf,
   isUnionType,
   Kind,
   OperationTypeNode,
   visit,
   type DocumentNode,
   type FieldNode,
+  type GraphQLInterfaceType,
   type GraphQLObjectType,
   type GraphQLOutputType,
   type GraphQLSchema,
@@ -44,7 +45,6 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { asGetArgumentValuesVariables } from '../variableValues.js';
-import { createCompactResultMap } from './compactResultMap.js';
 import { getBatchedMergeEntry } from './mergeEntry.js';
 import {
   buildPlanSchedule,
@@ -52,6 +52,7 @@ import {
   freshWaits,
   type ScheduledHop,
 } from './planSchedule.js';
+import { markPlanResolvedField } from './planResolvedFields.js';
 import { BACKBONE_EXECUTING, getOriginalRootResolve } from './rootProxyingResolvers.js';
 import { ensureVariableValue, evaluateRunIf } from './runIf.js';
 import type {
@@ -66,30 +67,57 @@ import type {
 const BACKBONE_HYDRATED = Symbol.for('graphql-tools.stitch.backboneHydrated');
 
 /**
- * Local Island resolvers return gateway-internal leaf values. Root proxies run
- * `toGatewayInternalValue` (parseValue) on every root leaf. Serialize local
- * *scalar* leaves first so parseValue receives external form once. Enums stay
- * internal (`projectDataToOperation` serializes them when not from subgraph).
+ * Names present on the inbound request before on-demand default fill.
+ * Keyed by the live `variableValues` object allocated per execute.
  */
-function serializeLocalRootLeafValue(value: any, returnType: GraphQLOutputType): any {
-  if (value == null) {
-    return value;
+const suppliedVariableNamesByValues = new WeakMap<object, ReadonlySet<string>>();
+const EMPTY_SUPPLIED_VARIABLE_NAMES: ReadonlySet<string> = new Set();
+
+function getSuppliedVariableNames(ctx: BackboneExecutionContext): ReadonlySet<string> {
+  return suppliedVariableNamesByValues.get(ctx.variableValues) ?? EMPTY_SUPPLIED_VARIABLE_NAMES;
+}
+
+/**
+ * Whether a hop variable should be forwarded on a raw subgraph request.
+ * Typed plan defaults stay in `variableValues` for local evaluation; omit
+ * originally absent names when the prepared document carries the default so
+ * the subgraph sees the AST default (e.g. enum name) rather than a coerced
+ * internal value.
+ */
+function shouldForwardRawHopVariable(ctx: BackboneExecutionContext, name: string): boolean {
+  if (getSuppliedVariableNames(ctx).has(name)) {
+    return true;
   }
-  const type = getNullableType(returnType);
-  if (isLeafType(type)) {
-    if (isEnumType(type)) {
-      return value;
-    }
-    try {
-      return type.serialize(value);
-    } catch {
-      return null;
-    }
+  return !(
+    ctx.variableDefaults != null &&
+    Object.prototype.hasOwnProperty.call(ctx.variableDefaults, name)
+  );
+}
+
+/**
+ * Root response keys written by local Island leaf resolvers. Schema completion
+ * keeps their gateway-internal values (skip parseValue); direct executor
+ * projection serializes once for the client.
+ */
+export const LOCAL_ROOT_LEAF_KEYS = Symbol.for('graphql-tools.stitch.localRootLeafKeys');
+
+/** True when the named type (after non-null / list wrappers) is a leaf. */
+function isLeafOutputType(returnType: GraphQLOutputType): boolean {
+  return isLeafType(getNamedType(returnType));
+}
+
+function markLocalRootLeafKey(data: Record<string, any>, responseKey: string): void {
+  let keys = data[LOCAL_ROOT_LEAF_KEYS as any] as Set<string> | undefined;
+  if (!keys) {
+    keys = new Set();
+    Object.defineProperty(data, LOCAL_ROOT_LEAF_KEYS, {
+      value: keys,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
   }
-  if (isListType(type) && Array.isArray(value)) {
-    return value.map(item => serializeLocalRootLeafValue(item, type.ofType));
-  }
-  return value;
+  keys.add(responseKey);
 }
 
 /**
@@ -193,14 +221,24 @@ function selectionSatisfiedByDeep(
         sawTypeConditionedFragment = true;
         const tn = value.__typename;
         if (tn != null && tn !== sel.typeCondition.name.value) {
-          // @interfaceObject parents still carry the interface __typename until
-          // a concrete hop runs. Only skip when a *different concrete* object
-          // type was already resolved (Admin vs Regular).
+          // Concrete runtime that implements an abstract condition still applies
+          // (e.g. Book under ... on Node). Unrelated concretes skip; interface
+          // __typename (@interfaceObject) is not yet a concrete match.
           const runtime = schema?.getType(tn);
-          if (runtime != null && (isInterfaceType(runtime) || !isObjectType(runtime))) {
+          const condition = schema?.getType(sel.typeCondition.name.value);
+          if (
+            schema != null &&
+            runtime != null &&
+            condition != null &&
+            isObjectType(runtime) &&
+            isTypeSubTypeOf(schema, runtime, condition)
+          ) {
+            // apply fragment below
+          } else if (runtime != null && (isInterfaceType(runtime) || !isObjectType(runtime))) {
             return false;
+          } else {
+            continue;
           }
-          continue;
         }
       }
       sawApplicableSelection = true;
@@ -249,6 +287,7 @@ function copySelectionFromCached(
   parent: Record<string, any>,
   cached: Record<string, any>,
   selectionSet: SelectionSetNode,
+  schema?: GraphQLSchema,
 ): void {
   const info = getReuseSelectionInfo(selectionSet);
   if (info.leafOnly) {
@@ -289,7 +328,7 @@ function copySelectionFromCached(
           typeof cv === 'object' &&
           !Array.isArray(cv)
         ) {
-          copySelectionFromCached(pv, cv, sel.selectionSet);
+          copySelectionFromCached(pv, cv, sel.selectionSet, schema);
         } else if (Array.isArray(pv) && Array.isArray(cv) && pv.length === cv.length) {
           for (let i = 0; i < pv.length; i++) {
             if (
@@ -298,7 +337,7 @@ function copySelectionFromCached(
               cv[i] != null &&
               typeof cv[i] === 'object'
             ) {
-              copySelectionFromCached(pv[i], cv[i], sel.selectionSet);
+              copySelectionFromCached(pv[i], cv[i], sel.selectionSet, schema);
             } else if (pv[i] === undefined && cv[i] !== undefined) {
               pv[i] = cv[i];
             }
@@ -311,10 +350,22 @@ function copySelectionFromCached(
       if (sel.typeCondition) {
         const tn = parent.__typename ?? cached.__typename;
         if (tn != null && tn !== sel.typeCondition.name.value) {
-          continue;
+          const runtime = schema?.getType(tn);
+          const condition = schema?.getType(sel.typeCondition.name.value);
+          if (
+            !(
+              schema != null &&
+              runtime != null &&
+              condition != null &&
+              isObjectType(runtime) &&
+              isTypeSubTypeOf(schema, runtime, condition)
+            )
+          ) {
+            continue;
+          }
         }
       }
-      copySelectionFromCached(parent, cached, sel.selectionSet);
+      copySelectionFromCached(parent, cached, sel.selectionSet, schema);
     }
   }
 }
@@ -435,7 +486,7 @@ function tryReuseEntityIntoParent(
     return false;
   }
   // Cached already satisfied the selection — copy is sufficient (no re-walk).
-  copySelectionFromCached(parent, cached, selectionSet);
+  copySelectionFromCached(parent, cached, selectionSet, ctx.schema);
   return true;
 }
 
@@ -508,7 +559,7 @@ function stampSubschema(
   (object as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
   if ((object as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] == null) {
     // Per-object map: mergeFields writes responseKey -> subschema entries.
-    (object as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] = createCompactResultMap();
+    (object as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] = Object.create(null);
   }
   if ((object as any)[UNPATHED_ERRORS_SYMBOL] == null) {
     (object as any)[UNPATHED_ERRORS_SYMBOL] = errors?.length ? [...errors] : [];
@@ -1056,10 +1107,21 @@ function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
     }
   }
 
+  // Preserve non-enumerable local-leaf key set across `{ ...ctx.data }`.
+  const localLeafKeys = (ctx.data as any)[LOCAL_ROOT_LEAF_KEYS] as Set<string> | undefined;
+  if (localLeafKeys?.size) {
+    Object.defineProperty(data, LOCAL_ROOT_LEAF_KEYS, {
+      value: localLeafKeys,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+  }
+
   const result: ExecutionResult = {};
   if (nullWhole) {
     result.data = null;
-  } else if (Object.keys(data).length) {
+  } else if (Object.keys(data).length || localLeafKeys?.size) {
     result.data = data;
   } else if (!ctx.errors.length) {
     // All root fields skipped via @skip/@include Condition - graphql-js
@@ -1552,6 +1614,9 @@ function executeFetchNode(
       variables = {};
       for (const name of node.variableNames) {
         ensureVariableValue(ctx.variableValues, name, ctx.variableDefaults);
+        if (!shouldForwardRawHopVariable(ctx, name)) {
+          continue;
+        }
         if (name in ctx.variableValues) {
           variables[name] = ctx.variableValues[name];
         }
@@ -1589,39 +1654,13 @@ function executeFetchNode(
   }
 
   // Cast/Flatten: hydrate parents matching this entity type, including
-  // concrete implementers of an @interfaceObject interface (User -> NodeWithName).
-  const entityType = ctx.schema.getType(node.entityTypeName);
-  const matchParent = (p: Record<string, any>) => {
-    if (p == null) {
-      return false;
-    }
-    if (p.__typename === node.entityTypeName) {
-      return true;
-    }
-    // Union merges (Major @merge): stubs from another subgraph (StubMajor) sit
-    // at the flatten path with a member __typename that is not the union name.
-    // Accept every parent at the path — path scoping is the Cast.
-    if (isUnionType(entityType)) {
-      return true;
-    }
-    // Typeless parents: only valid for @interfaceObject interface hops.
-    // Concrete Cast (Cat vs Dog) must not claim every typeless list item.
-    if (p.__typename == null) {
-      return isInterfaceType(entityType);
-    }
-    if (!isInterfaceType(entityType)) {
-      return false;
-    }
-    const runtime = ctx.schema.getType(p.__typename);
-    return (
-      isObjectType(runtime) && runtime.getInterfaces().some(i => i.name === node.entityTypeName)
-    );
-  };
+  // concrete implementers of an @interfaceObject interface (User -> NodeWithName)
+  // and union merge stubs (StubMajor under Major) — shared with BatchFetch.
   let parents: Array<Record<string, any>> = [];
   const seen = new Set<Record<string, any>>();
   for (const path of flattenPaths) {
     for (const p of collectEntitiesAtPath(ctx.data, path)) {
-      if (matchParent(p) && !seen.has(p)) {
+      if (matchEntityParent(p, node.entityTypeName, ctx.schema) && !seen.has(p)) {
         seen.add(p);
         parents.push(p);
       }
@@ -1851,6 +1890,12 @@ function tryExecuteEntitiesBatch(
     return undefined;
   }
 
+  // Raw-batch eligibility before missing-key preflight so the classic path
+  // reports its own errors when this Fetch is ineligible for raw batch.
+  if (!(node.document && isLeafOnlySelection(node.selectionSet))) {
+    return undefined;
+  }
+
   const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
   const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
   const keyFn = entry.key;
@@ -1941,17 +1986,11 @@ function tryExecuteEntitiesBatch(
     }
   };
 
-  // Prebuilt document skips Transformer - only safe for leaf-only selections
-  // (inventory/username style, including @include/@skip). Nested selections
-  // (field args, deep merges) fall through to per-parent merge resolvers so
-  // batchDelegate DataLoader keys include field arguments.
-  if (!(node.document && isLeafOnlySelection(node.selectionSet))) {
-    return undefined;
-  }
   const args = bindMergeHopVariables(
     entry.argsFromKeys(keys) as Record<string, any>,
     node.variableNames,
     ctx,
+    node.mergeVariableName,
   );
   const executor = getSubschemaExecutor(hopSubschema);
   return handleMaybePromise(
@@ -2026,17 +2065,32 @@ function executeIslandNode(
     if (parentType !== rootType || ctx.operation.operation !== 'query') {
       return;
     }
+    const usedVars = collectUsedVariableNames(node.fieldNode);
+    const variableDefinitions = (ctx.operation.variableDefinitions ?? []).filter(def =>
+      usedVars.has(def.variable.name.value),
+    );
+    const usedFragments = new Set<string>();
+    visit(node.fieldNode, {
+      FragmentSpread(spread) {
+        usedFragments.add(spread.name.value);
+      },
+    });
+    const fragmentDefs = [...usedFragments]
+      .map(name => ctx.fragments[name])
+      .filter((f): f is NonNullable<typeof f> => f != null);
     const miniDoc: DocumentNode = {
       kind: Kind.DOCUMENT,
       definitions: [
         {
           kind: Kind.OPERATION_DEFINITION,
           operation: OperationTypeNode.QUERY,
+          ...(variableDefinitions.length ? { variableDefinitions } : {}),
           selectionSet: {
             kind: Kind.SELECTION_SET,
             selections: [node.fieldNode],
           },
         },
+        ...fragmentDefs,
       ],
     };
     return handleMaybePromise(
@@ -2086,7 +2140,12 @@ function executeIslandNode(
     const seen = new Set<Record<string, any>>();
     for (const path of flattenPaths) {
       for (const p of collectEntitiesAtPath(ctx.data, path)) {
-        if (p != null && typeof p === 'object' && !seen.has(p)) {
+        if (
+          p != null &&
+          typeof p === 'object' &&
+          !seen.has(p) &&
+          parentMatchesIslandType(p, parentType, ctx.schema)
+        ) {
           seen.add(p);
           parents.push(p);
         }
@@ -2119,10 +2178,12 @@ function executeIslandNode(
         () => callResolve(parent, args, ctx.contextValue, info),
         result => {
           parent[responseKey] = harvestEmbeddedErrors(result, pathSegments, ctx.errors);
+          markPlanResolvedField(parent, responseKey);
         },
         err => {
           ctx.errors.push(errorFromIslandThrow(err, responseKey, node.fieldNode));
           parent[responseKey] = null;
+          markPlanResolvedField(parent, responseKey);
         },
       );
     });
@@ -2151,7 +2212,13 @@ function executeIslandNode(
     () => callRootResolve(ctx.rootValue, args, ctx.contextValue, info),
     result => {
       const harvested = harvestEmbeddedErrors(result, rootPathSegments, ctx.errors);
-      ctx.data[responseKey] = serializeLocalRootLeafValue(harvested, field.type);
+      // Keep gateway-internal leaf values for schema completion (root proxies
+      // skip parseValue via LOCAL_ROOT_LEAF_KEYS). Direct executor projection
+      // serializes once for the client wire form.
+      ctx.data[responseKey] = harvested;
+      if (isLeafOutputType(field.type)) {
+        markLocalRootLeafKey(ctx.data, responseKey);
+      }
       // Resolver returned null for a NonNull mutation root (no throw): same
       // abort as Fetch writeRootResult / Island rejection path.
       maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, fieldName);
@@ -2587,6 +2654,15 @@ function matchEntityParent(
     return true;
   }
   const entityType = schema.getType(entityTypeName);
+  // Union merges (Major @merge): stubs from another subgraph (StubMajor) sit
+  // at the flatten path with a member __typename that is not the union name.
+  // Accept every parent at the path — path scoping is the Cast. Same rule as
+  // standalone Fetch so BatchFetch does not drop StubMajor parents.
+  if (isUnionType(entityType)) {
+    return true;
+  }
+  // Typeless parents: only valid for @interfaceObject interface hops.
+  // Concrete Cast (Cat vs Dog) must not claim every typeless list item.
   if (parent.__typename == null) {
     return isInterfaceType(entityType);
   }
@@ -2595,6 +2671,27 @@ function matchEntityParent(
   }
   const runtime = schema.getType(parent.__typename);
   return isObjectType(runtime) && runtime.getInterfaces().some(i => i.name === entityTypeName);
+}
+
+/**
+ * Nested Island parents at a shared list path may be mixed concretes
+ * (`User` + `Team`). Only invoke the resolver for objects that match the
+ * Island's parent type (exact concrete, or interface implementers).
+ */
+function parentMatchesIslandType(
+  parent: Record<string, any>,
+  parentType: GraphQLObjectType | GraphQLInterfaceType,
+  schema: GraphQLSchema,
+): boolean {
+  const tn = parent.__typename;
+  if (tn == null) {
+    return true;
+  }
+  if (tn === parentType.name) {
+    return true;
+  }
+  const runtime = schema.getType(tn);
+  return isObjectType(runtime) && isTypeSubTypeOf(schema, runtime, parentType);
 }
 
 function collectAliasParents(
@@ -2699,18 +2796,33 @@ function isLeafOnlySelection(selectionSet: SelectionSetNode): boolean {
   return true;
 }
 
-/** Bind client vars from ctx onto merge-arg variables from argsFromKeys. */
+/**
+ * Bind client vars from ctx onto merge-arg variables from argsFromKeys.
+ * When the document uses a collision-free `mergeVariableName`, remap the
+ * single argsFromKeys key onto that name before binding client variables so a
+ * colliding client name cannot overwrite the merge keys.
+ */
 function bindMergeHopVariables(
   mergeArgs: Record<string, any>,
   clientVariableNames: readonly string[] | undefined,
   ctx: BackboneExecutionContext,
+  mergeVariableName?: string,
 ): Record<string, any> {
-  if (!clientVariableNames?.length) {
-    return mergeArgs;
+  let variables = { ...mergeArgs };
+  if (mergeVariableName) {
+    const keys = Object.keys(mergeArgs);
+    if (keys.length === 1 && keys[0] !== mergeVariableName) {
+      variables = { [mergeVariableName]: mergeArgs[keys[0]!] };
+    }
   }
-  const variables = { ...mergeArgs };
+  if (!clientVariableNames?.length) {
+    return variables;
+  }
   for (const name of clientVariableNames) {
     ensureVariableValue(ctx.variableValues, name, ctx.variableDefaults);
+    if (!shouldForwardRawHopVariable(ctx, name)) {
+      continue;
+    }
     if (name in ctx.variableValues) {
       variables[name] = ctx.variableValues[name];
     }
@@ -2816,6 +2928,7 @@ function executeBatchFetchNode(
         mergeEntry.argsFromKeys(allKeys),
         node.variableNames,
         ctx,
+        node.mergeVariableName,
       );
       const executor = getSubschemaExecutor(node.subschema);
       return handleMaybePromise(
@@ -2914,7 +3027,15 @@ export function executeStitchPlan(
 
   // Live map: defaults / Yoga `undefined` ghosts are handled on first read via
   // `ensureVariableValue` (Condition / runIf / hop binds / Island args).
-  const variableValues: Record<string, any> = { ...(request.variables ?? {}) };
+  const requestVariables = request.variables ?? {};
+  const variableValues: Record<string, any> = { ...requestVariables };
+  const suppliedVariableNames = new Set<string>();
+  for (const name of Object.keys(requestVariables)) {
+    if (requestVariables[name] !== undefined) {
+      suppliedVariableNames.add(name);
+    }
+  }
+  suppliedVariableNamesByValues.set(variableValues, suppliedVariableNames);
 
   const contextValue =
     request.context != null && typeof request.context === 'object'

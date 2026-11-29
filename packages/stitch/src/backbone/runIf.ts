@@ -63,7 +63,14 @@ export function ensureVariableValue(
   }
   if (defaults != null && Object.prototype.hasOwnProperty.call(defaults, name)) {
     const fallback = defaults[name];
-    variableValues[name] = fallback;
+    // Own data property — plain assignment would hit inherited setters for
+    // names like `__proto__` and never store the default on the map.
+    Object.defineProperty(variableValues, name, {
+      value: fallback,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
     return fallback;
   }
   if (Object.prototype.hasOwnProperty.call(variableValues, name)) {

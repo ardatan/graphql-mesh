@@ -75,6 +75,7 @@ describe('finalizeGatewayRequest', () => {
       }
     `);
     expect(print(filteredQuery.document)).toBe(print(expected));
+    expect(filteredQuery.variables).toEqual({ id: 'c1' });
   });
 
   test('should not remove used variables in nested inputs', () => {

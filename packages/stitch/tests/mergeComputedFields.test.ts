@@ -165,6 +165,7 @@ describe('merge computed fields via config', () => {
 });
 
 describe('test merged composite computed fields', () => {
+  const schemaAValueResolve = jest.fn((obj: { id: string }) => parseInt(obj.id));
   const schemaA = makeExecutableSchema({
     typeDefs: /* GraphQL */ `
       interface I {
@@ -191,7 +192,7 @@ describe('test merged composite computed fields', () => {
     `,
     resolvers: {
       T: {
-        value: (obj: { id: string }) => parseInt(obj.id),
+        value: schemaAValueResolve,
       },
       U: {
         value: (obj: { id: string }) => parseInt(obj.id),
@@ -312,6 +313,7 @@ describe('test merged composite computed fields', () => {
     });
 
     it('computed field dependencies only used when required', async () => {
+      schemaAValueResolve.mockClear();
       byRepresentationArgs.mockImplementation(({ id, value }: { id: string; value?: number }) => ({
         representation: { id, value },
       }));
@@ -339,6 +341,7 @@ describe('test merged composite computed fields', () => {
       for (const call of byRepresentationArgs.mock.calls) {
         expect(call[0]?.value).toBeUndefined();
       }
+      expect(schemaAValueResolve).not.toHaveBeenCalled();
     });
 
     it('selection set available locally', async () => {

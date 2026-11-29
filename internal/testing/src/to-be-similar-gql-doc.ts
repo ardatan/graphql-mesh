@@ -23,7 +23,8 @@ function sortRecursive(a: ASTNode) {
         continue;
       }
       // Directive order is significant for some serializers/comparisons — keep it.
-      if (attrStr === 'directives') {
+      // List-value order is also significant — recurse without reordering.
+      if (attrStr === 'directives' || attrStr === 'values') {
         for (const child of attrValue) {
           sortRecursive(child);
         }
@@ -34,6 +35,14 @@ function sortRecursive(a: ASTNode) {
         sortRecursive(c);
         return compareNodes(b, c);
       });
+    } else if (
+      attrValue != null &&
+      typeof attrValue === 'object' &&
+      'kind' in (attrValue as object)
+    ) {
+      // Recurse into object-valued children (e.g. selectionSet, type, defaultValue)
+      // so nested argument order normalizes the same as top-level arrays.
+      sortRecursive(attrValue as ASTNode);
     }
   }
 }

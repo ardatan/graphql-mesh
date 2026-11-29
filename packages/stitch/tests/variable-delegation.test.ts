@@ -24,6 +24,9 @@ describe('Variable Delegation', () => {
             if (!Object.prototype.hasOwnProperty.call(args.input, 'value')) {
               return ['omitted'];
             }
+            if (args.input.value === null) {
+              return ['explicit-null'];
+            }
             return args.input.value;
           },
         },
@@ -49,7 +52,7 @@ describe('Variable Delegation', () => {
 
     expect(result).toEqual({
       data: {
-        test: null,
+        test: ['explicit-null'],
       },
     });
   });
@@ -69,6 +72,12 @@ describe('Variable Delegation', () => {
       resolvers: {
         Query: {
           test: (_, args) => {
+            if (
+              Object.prototype.hasOwnProperty.call(args.input, 'value') &&
+              args.input.value === null
+            ) {
+              return ['explicit-null'];
+            }
             return args.input.value;
           },
         },
@@ -94,7 +103,7 @@ describe('Variable Delegation', () => {
 
     expect(stitchedResult).toEqual({
       data: {
-        test: null,
+        test: ['explicit-null'],
       },
     });
   });

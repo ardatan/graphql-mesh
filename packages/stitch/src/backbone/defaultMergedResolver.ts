@@ -102,16 +102,10 @@ function readParentField(
     return undefined;
   }
   const fieldPath = flattenResponsePath(info.path);
-  const mergeFailure = unpathed.find(e => {
-    if (String(e?.message ?? '').includes('Cannot return null for non-nullable field')) {
-      return false;
-    }
-    // Located errors must match this field; unpathed (no path) may apply.
-    const ep = e?.path;
-    if (ep == null || ep.length === 0) {
-      return true;
-    }
-    if (ep.length !== fieldPath.length) {
+  const isNullabilityBubble = (e: { message?: unknown }) =>
+    String(e?.message ?? '').includes('Cannot return null for non-nullable field');
+  const pathMatchesField = (ep: readonly (string | number)[] | null | undefined) => {
+    if (ep == null || ep.length !== fieldPath.length) {
       return false;
     }
     for (let i = 0; i < ep.length; i++) {
@@ -120,7 +114,24 @@ function readParentField(
       }
     }
     return true;
+  };
+  // Prefer an exact path match so a preceding pathless error cannot steal the
+  // field-specific message/extensions; fall back to pathless only if needed.
+  let mergeFailure = unpathed.find(e => {
+    if (isNullabilityBubble(e)) {
+      return false;
+    }
+    return pathMatchesField(e?.path);
   });
+  if (!mergeFailure) {
+    mergeFailure = unpathed.find(e => {
+      if (isNullabilityBubble(e)) {
+        return false;
+      }
+      const ep = e?.path;
+      return ep == null || ep.length === 0;
+    });
+  }
   if (!mergeFailure) {
     return undefined;
   }
