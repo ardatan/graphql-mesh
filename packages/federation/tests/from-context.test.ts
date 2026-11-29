@@ -3111,3 +3111,418 @@ describe('Apollo GraphOS use-contexts doc scenarios', () => {
     });
   });
 });
+
+describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
+  function printInjected(
+    schema: ReturnType<typeof createGateway>,
+    selections: any[],
+    fragments?: Record<string, any>,
+  ): string {
+    const stitchingInfo = schema.extensions?.stitchingInfo as any;
+    const injected = injectContextBridgesIntoSelections(
+      schema,
+      stitchingInfo,
+      'Query',
+      selections,
+      fragments,
+    );
+    return print({
+      kind: Kind.DOCUMENT,
+      definitions: [
+        {
+          kind: Kind.OPERATION_DEFINITION,
+          operation: 'query',
+          selectionSet: { kind: Kind.SELECTION_SET, selections: injected },
+        },
+        ...Object.values(fragments ?? {}),
+      ],
+    });
+  }
+
+  it('visits a named fragment under each distinct ancestor path', async () => {
+    const { makeExecutableSchema } = await import('@graphql-tools/schema');
+    const { stitchSchemas } = await import('@graphql-tools/stitch');
+    // Preview is not a context provider; User is. Spreading Amount under preview
+    // first must not prevent the User path from recording its currency bridge.
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Transaction {
+          id: ID!
+          amount(code: String): Int
+        }
+        type Preview {
+          transactions: [Transaction]
+        }
+        type User {
+          id: ID!
+          currency: String
+          transactions: [Transaction]
+        }
+        type Dashboard {
+          preview: Preview
+          user: User
+        }
+        type Query {
+          dashboard: Dashboard
+          transactionById(id: ID!): Transaction
+        }
+      `,
+      resolvers: {
+        Query: {
+          dashboard: () => ({
+            preview: { transactions: [{ id: 't0' }] },
+            user: { id: 'u1', currency: 'USD', transactions: [{ id: 't1' }] },
+          }),
+          transactionById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        Transaction: {
+          amount: (_: unknown, { code }: { code?: string }) => (code === 'USD' ? 100 : 0),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: subgraph,
+          merge: {
+            Transaction: {
+              selectionSet: '{ id }',
+              fieldName: 'transactionById',
+              args: (id: string) => ({ id }),
+              fields: {
+                amount: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'userContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ currency }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { userContext: ['User'] },
+    });
+    const doc = parse(/* GraphQL */ `
+      {
+        dashboard {
+          preview {
+            transactions {
+              ...Amount
+            }
+          }
+          user {
+            transactions {
+              ...Amount
+            }
+          }
+        }
+      }
+      fragment Amount on Transaction {
+        amount
+      }
+    `);
+    const op = doc.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
+    const fragments: Record<string, any> = {};
+    for (const d of doc.definitions) {
+      if (d.kind === Kind.FRAGMENT_DEFINITION) {
+        fragments[d.name.value] = d;
+      }
+    }
+    const stitchingInfo = schema.extensions?.stitchingInfo as any;
+    const injected = injectContextBridgesIntoSelections(
+      schema,
+      stitchingInfo,
+      'Query',
+      op.selectionSet.selections,
+      fragments,
+    );
+    const printed = print({
+      kind: Kind.DOCUMENT,
+      definitions: [
+        {
+          kind: Kind.OPERATION_DEFINITION,
+          operation: 'query',
+          selectionSet: { kind: Kind.SELECTION_SET, selections: injected },
+        },
+      ],
+    });
+    // User path must receive the currency bridge despite Amount being visited
+    // first under preview (no provider).
+    expect(printed).toMatch(/user\s*\{[\s\S]*?\bcurrency\b/);
+    // preview block itself must not inject a currency sibling (no provider).
+    expect(printed).toMatch(
+      /preview\s*\{\s*transactions\s*\{\s*\.\.\. on Transaction \{\s*amount\s*\}\s*\}\s*\}/,
+    );
+  });
+  it('does not reuse a provider field from a @skip fragment', () => {
+    const schema = createGateway();
+    const doc = parse(/* GraphQL */ `
+      {
+        users {
+          ... on User @skip(if: true) {
+            currency
+          }
+          transactions {
+            amount
+          }
+        }
+      }
+    `);
+    const op = doc.definitions[0] as any;
+    const printed = printInjected(schema, op.selectionSet.selections);
+    // Gated fragment occupies `currency` but cannot satisfy the bridge —
+    // an unconditional bridge (possibly aliased) must still be injected.
+    expect(printed).toMatch(/currency/);
+    // The injected bridge must not be only inside the @skip fragment.
+    expect(printed).toMatch(
+      /users\s*\{[\s\S]*?(?:__mesh_ctx_currency\s*:\s*)?currency[\s\S]*transactions/,
+    );
+  });
+
+  it('reserves enclosing response keys before allocating fragment bridges', () => {
+    const schema = createGateway();
+    const doc = parse(/* GraphQL */ `
+      {
+        users {
+          __mesh_ctx_currency: id
+          ... on User {
+            currency: id
+            transactions {
+              amount
+            }
+          }
+        }
+      }
+    `);
+    const op = doc.definitions[0] as any;
+    const printed = printInjected(schema, op.selectionSet.selections);
+    // Inner merge must not allocate bare `__mesh_ctx_currency: currency` —
+    // that key is already the client's id alias at the same User object.
+    expect(printed).toMatch(/__mesh_ctx_currency_1\s*:\s*currency/);
+    expect(printed).not.toMatch(
+      /__mesh_ctx_currency\s*:\s*id[\s\S]*__mesh_ctx_currency\s*:\s*currency/,
+    );
+  });
+
+  it('merges required children into fields found inside inline fragments', async () => {
+    const { makeExecutableSchema } = await import('@graphql-tools/schema');
+    const { stitchSchemas } = await import('@graphql-tools/stitch');
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Preference {
+          id: ID!
+          isoCode: String
+          label: String
+        }
+        type Locale {
+          id: ID!
+          label(code: String): String
+        }
+        type User {
+          id: ID!
+          preferences: Preference
+          locale: Locale
+        }
+        type Query {
+          users: [User]
+          preferenceById(id: ID!): Preference
+          localeById(id: ID!): Locale
+        }
+      `,
+      resolvers: {
+        Query: {
+          users: () => [{ id: 'u1' }],
+          preferenceById: () => ({ id: 'p1', isoCode: 'USD', label: 'USD' }),
+          localeById: () => ({ id: 'l1' }),
+        },
+        User: {
+          preferences: () => ({ id: 'p1', isoCode: 'USD', label: 'USD' }),
+          locale: () => ({ id: 'l1' }),
+        },
+        Locale: {
+          label: (_: unknown, { code }: { code?: string }) => `loc:${code}`,
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: subgraph,
+          merge: {
+            Preference: {
+              selectionSet: '{ id }',
+              fieldName: 'preferenceById',
+              args: (id: string) => ({ id }),
+            },
+            Locale: {
+              selectionSet: '{ id }',
+              fieldName: 'localeById',
+              args: (id: string) => ({ id }),
+              fields: {
+                label: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'userContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ preferences { isoCode } }',
+                    },
+                  ],
+                },
+              },
+            },
+            User: {
+              selectionSet: '{ id }',
+              fieldName: 'users',
+              key: () => 'u1',
+              argsFromKeys: () => ({}),
+            },
+          },
+        },
+      ],
+      contextProviders: { userContext: ['User'] },
+    });
+    const stitchingInfo = schema.extensions?.stitchingInfo as any;
+    const doc = parse(/* GraphQL */ `
+      {
+        users {
+          ... on User {
+            preferences {
+              label
+            }
+            locale {
+              label
+            }
+          }
+        }
+      }
+    `);
+    const op = doc.definitions[0] as any;
+    const injected = injectContextBridgesIntoSelections(
+      schema,
+      stitchingInfo,
+      'Query',
+      op.selectionSet.selections,
+    );
+    const printed = print({
+      kind: Kind.DOCUMENT,
+      definitions: [
+        {
+          kind: Kind.OPERATION_DEFINITION,
+          operation: 'query',
+          selectionSet: { kind: Kind.SELECTION_SET, selections: injected },
+        },
+      ],
+    });
+    // preferences lives only under the inline fragment; isoCode must still be merged in.
+    expect(printed).toMatch(/preferences\s*\{\s*(?:label\s+isoCode|isoCode\s+label)/);
+  });
+
+  it('maps singleton merge errors onto the public field path', async () => {
+    const { makeExecutableSchema } = await import('@graphql-tools/schema');
+    const { stitchSchemas } = await import('@graphql-tools/stitch');
+    const { GraphQLError } = await import('graphql');
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Preference {
+          id: ID!
+          isoCode: String
+        }
+        type Locale {
+          id: ID!
+          label(code: String): String
+        }
+        type Order {
+          id: ID!
+          locale: Locale
+        }
+        type User {
+          id: ID!
+          preferences: Preference
+          orders: [Order]
+        }
+        type Query {
+          users: [User]
+          localeById(id: ID!): Locale
+        }
+      `,
+      resolvers: {
+        Query: {
+          users: () => [
+            {
+              id: 'u1',
+              preferences: { id: 'p1', isoCode: 'USD' },
+              orders: [{ id: 'o1', locale: { id: 'l1' } }],
+            },
+          ],
+          localeById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        Locale: {
+          label: () => {
+            throw new GraphQLError('label failed');
+          },
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: subgraph,
+          executor: createDefaultExecutor(subgraph),
+          merge: {
+            Locale: {
+              selectionSet: '{ id }',
+              fieldName: 'localeById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                label: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'userContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ preferences { isoCode } }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { userContext: ['User'] },
+    });
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(`{
+        users {
+          preferences { isoCode }
+          orders {
+            locale { label }
+          }
+        }
+      }`),
+    })) as ExecutionResult;
+    expect(result.errors?.length).toBeGreaterThan(0);
+    const paths = (result.errors ?? []).map(e => e.path);
+    // Must not leave the internal merge field name as the sole path prefix.
+    expect(paths.some(p => p?.[0] === 'localeById')).toBe(false);
+    expect(
+      paths.some(
+        p =>
+          Array.isArray(p) && p.includes('orders') && p.includes('locale') && p.includes('label'),
+      ),
+    ).toBe(true);
+  });
+});

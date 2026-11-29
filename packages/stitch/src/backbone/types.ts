@@ -286,6 +286,13 @@ export interface BackboneExecutionContext {
    */
   entityByRepHash?: Map<string, Record<string, any>>;
   /**
+   * Contextual hops may shallow-fork a shared parent so distinct context groups
+   * do not leak writes. Ordinary merges into the source must also reach every
+   * fork, otherwise a race (fork before ordinary write) drops fields on one
+   * response position.
+   */
+  entityForks?: WeakMap<Record<string, any>, Array<Record<string, any>>>;
+  /**
    * Set when a non-null mutation root field fails. Remaining hops (including
    * later mutation roots) are released without running — graphql-js /
    * classic stitching parity (no further side effects once data is null).

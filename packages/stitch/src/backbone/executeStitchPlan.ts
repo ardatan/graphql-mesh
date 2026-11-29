@@ -1507,8 +1507,28 @@ function mergeEntityValues(existing: any, incoming: any): any {
  * Light entity merge - Hive `mergeFlattenEntities`:
  * `Object.assign(target, mergeDeep([target, entity]))` for nested payloads;
  * leaf-only hops skip mergeDeep and assign fields directly.
+ *
+ * When `ctx.entityForks` lists shallow forks of `parent` (contextual hops),
+ * the same resolver payload is merged into each fork so ordinary fields are
+ * not lost if the fork ran before this write.
  */
 function mergeEntityIntoParent(
+  parent: Record<string, any>,
+  resolverResult: Record<string, any>,
+  schema: GraphQLSchema,
+  subschema: Subschema,
+  ctx?: BackboneExecutionContext,
+): void {
+  mergeEntityIntoParentOne(parent, resolverResult, schema, subschema);
+  const forks = ctx?.entityForks?.get(parent);
+  if (forks?.length) {
+    for (const fork of forks) {
+      mergeEntityIntoParentOne(fork, resolverResult, schema, subschema);
+    }
+  }
+}
+
+function mergeEntityIntoParentOne(
   parent: Record<string, any>,
   resolverResult: Record<string, any>,
   schema: GraphQLSchema,
@@ -1809,11 +1829,14 @@ type ContextGroupPrep = {
 /**
  * Shallow-clone an entity at `gatewayPath` so distinct context groups do not
  * share a writable object. Copies ExternalObject annotation symbols.
+ * Registers the fork under `ctx.entityForks` so later ordinary merges into the
+ * source also reach this position.
  */
 function forkEntityAtGatewayPath(
   root: Record<string, any>,
   gatewayPath: PathSegment[],
   entity: Record<string, any>,
+  ctx?: BackboneExecutionContext,
 ): Record<string, any> {
   const fork: Record<string, any> = { ...entity };
   if (OBJECT_SUBSCHEMA_SYMBOL in entity) {
@@ -1826,6 +1849,17 @@ function forkEntityAtGatewayPath(
   }
   if (UNPATHED_ERRORS_SYMBOL in entity) {
     fork[UNPATHED_ERRORS_SYMBOL as any] = [...((entity as any)[UNPATHED_ERRORS_SYMBOL] ?? [])];
+  }
+  if (ctx) {
+    if (!ctx.entityForks) {
+      ctx.entityForks = new WeakMap();
+    }
+    const list = ctx.entityForks.get(entity);
+    if (list) {
+      list.push(fork);
+    } else {
+      ctx.entityForks.set(entity, [fork]);
+    }
   }
   if (!gatewayPath.length) {
     return fork;
@@ -1912,7 +1946,7 @@ function tryExecuteEntitiesBatchWithContext(
       if (priorKey !== undefined && priorKey !== groupKey) {
         // Same object at two response paths with different contexts: fork so
         // contextual writes cannot leak across positions.
-        entity = forkEntityAtGatewayPath(ctx.data, gatewayPath, entity);
+        entity = forkEntityAtGatewayPath(ctx.data, gatewayPath, entity, ctx);
         ancestors = ancestors.slice();
       }
       seenContextByEntity.set(entity, groupKey);
@@ -2039,25 +2073,36 @@ function tryExecuteEntitiesBatchWithContext(
 
   // Singleton merge fields (e.g. `localeById(id: ID!): Locale`) cannot batch
   // multiple keys in one argsFromKeys call that only forwards ids[0].
+  // Bucket parents by key index in one pass (O(items), not O(keys×items)).
   if (!mergeReturnsList) {
     const expanded: ContextGroupPrep[] = [];
     for (const prep of prepared) {
-      for (let ki = 0; ki < prep.keys.length; ki++) {
-        const items: ContextLocatedEntity[] = [];
-        const parentKeyIndex: number[] = [];
-        for (let i = 0; i < prep.items.length; i++) {
-          if (prep.parentKeyIndex[i] === ki) {
-            items.push(prep.items[i]!);
-            parentKeyIndex.push(0);
-          }
+      const buckets: Array<{
+        items: ContextLocatedEntity[];
+        parentKeyIndex: number[];
+      } | null> = new Array(prep.keys.length).fill(null);
+      for (let i = 0; i < prep.items.length; i++) {
+        const ki = prep.parentKeyIndex[i]!;
+        if (ki < 0 || ki >= prep.keys.length) {
+          continue;
         }
-        if (!items.length) {
+        let bucket = buckets[ki];
+        if (!bucket) {
+          bucket = { items: [], parentKeyIndex: [] };
+          buckets[ki] = bucket;
+        }
+        bucket.items.push(prep.items[i]!);
+        bucket.parentKeyIndex.push(0);
+      }
+      for (let ki = 0; ki < prep.keys.length; ki++) {
+        const bucket = buckets[ki];
+        if (!bucket?.items.length) {
           continue;
         }
         expanded.push({
-          items,
+          items: bucket.items,
           keys: [prep.keys[ki]!],
-          parentKeyIndex,
+          parentKeyIndex: bucket.parentKeyIndex,
           contextVars: prep.contextVars,
         });
       }
@@ -2121,6 +2166,7 @@ function tryExecuteEntitiesBatchWithContext(
         entityResult as Record<string, any>,
         ctx.schema,
         node.subschema,
+        ctx,
       );
       rememberEntityForReuse(
         ctx,
@@ -2520,6 +2566,10 @@ function pushContextEntityError(
  * Map `_entities[i].…` (or aliased merge-field) errors onto public response
  * paths via each group's entity→parent mapping. When `concatenated`, path[1]
  * indexes the joined payload across prepared groups.
+ *
+ * Singleton merge fields (`localeById(id:): Locale`) return errors as
+ * `["localeById", …suffix]` with no numeric index — remap onto every parent
+ * for that single key, preserving the suffix.
  */
 
 function pushMappedContextBatchErrors(
@@ -2530,8 +2580,27 @@ function pushMappedContextBatchErrors(
 ): void {
   for (const error of errors) {
     const path = error.path;
-    if (!path?.length || typeof path[1] !== 'number') {
+    if (!path?.length) {
       ctx.errors.push(error);
+      continue;
+    }
+    // Singleton: ["localeById", "label"] — no list index at path[1].
+    if (typeof path[1] !== 'number') {
+      const allSingleton = !concatenated && prepared.every(p => p.keys.length === 1);
+      if (!allSingleton) {
+        ctx.errors.push(error);
+        continue;
+      }
+      let mappedSingleton = false;
+      for (const prep of prepared) {
+        for (const item of prep.items) {
+          ctx.errors.push(relocatedError(error, [...item.gatewayPath, ...path.slice(1)]));
+          mappedSingleton = true;
+        }
+      }
+      if (!mappedSingleton) {
+        ctx.errors.push(error);
+      }
       continue;
     }
     const keyIndex = path[1];
@@ -3131,7 +3200,7 @@ function executeFetchNode(
         }
         const entity = resolverResult as Record<string, any>;
         for (const { parent: p } of siblings) {
-          mergeEntityIntoParent(p, entity, ctx.schema, node.subschema);
+          mergeEntityIntoParent(p, entity, ctx.schema, node.subschema, ctx);
           rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, p);
         }
       },
@@ -3274,7 +3343,13 @@ function tryExecuteEntitiesBatch(
         );
         continue;
       }
-      mergeEntityIntoParent(parents[i]!, entity as Record<string, any>, ctx.schema, node.subschema);
+      mergeEntityIntoParent(
+        parents[i]!,
+        entity as Record<string, any>,
+        ctx.schema,
+        node.subschema,
+        ctx,
+      );
       rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parents[i]!);
     }
   };
@@ -4327,6 +4402,7 @@ function executeBatchFetchNode(
                 entity as Record<string, any>,
                 ctx.schema,
                 node.subschema,
+                ctx,
               );
               rememberEntityForReuse(ctx, node.subschema, prep.entityTypeName, prep.parents[i]!);
             }
