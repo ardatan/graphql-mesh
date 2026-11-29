@@ -315,14 +315,41 @@ export function typeMatchesContextProvider(
   if (providers.includes(typeName)) {
     return true;
   }
-  const runtime = schema.getType(typeName);
-  if (!runtime || !isObjectType(runtime)) {
+  const pathType = schema.getType(typeName);
+  if (!pathType) {
     return false;
   }
-  for (const provider of providers) {
-    const providerType = schema.getType(provider);
-    if (providerType && isAbstractType(providerType) && schema.isSubType(providerType, runtime)) {
-      return true;
+  // Concrete path type: match when it implements an abstract provider, or
+  // equals a concrete provider (handled above).
+  if (isObjectType(pathType)) {
+    for (const provider of providers) {
+      const providerType = schema.getType(provider);
+      if (
+        providerType &&
+        isAbstractType(providerType) &&
+        schema.isSubType(providerType, pathType)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+  // Abstract path type (interface/union) without a type condition: match when
+  // any concrete provider can appear under it so plan-time still attaches
+  // contextArguments; execute resolves the runtime __typename.
+  if (isAbstractType(pathType)) {
+    for (const provider of providers) {
+      const providerType = schema.getType(provider);
+      if (providerType && isObjectType(providerType) && schema.isSubType(pathType, providerType)) {
+        return true;
+      }
+      if (providerType && isAbstractType(providerType)) {
+        // Provider is also abstract: treat as match when the path type is the
+        // same abstract or a related abstract that shares possible types.
+        if (provider === typeName) {
+          return true;
+        }
+      }
     }
   }
   return false;
@@ -355,11 +382,14 @@ export function buildContextArgumentsForFetch(
     fragments?: Record<string, FragmentDefinitionNode>;
     /** Client variable names that must not collide with generated `__context_N`. */
     reservedVariableNames?: ReadonlySet<string>;
+    /** Shared across args so sequential ResponseKey allocations do not collide. */
+    allocatedBridgeKeys?: Set<string>;
   },
 ): StitchContextArgument[] | undefined {
   const typeNames = typeNamesAlongFlattenPath(schema, flattenPath, options);
   // typeNames includes root; last entry is the entity type at flattenPath.
   const out: StitchContextArgument[] = [];
+  const allocatedBridgeKeys = options?.allocatedBridgeKeys ?? new Set<string>();
   collectContextArgsFromSelection(
     schema,
     stitchingInfo,
@@ -370,7 +400,7 @@ export function buildContextArgumentsForFetch(
     flattenPath,
     variableCounter,
     out,
-    options,
+    { ...options, allocatedBridgeKeys },
   );
   return out.length ? out : undefined;
 }
@@ -390,6 +420,7 @@ function collectContextArgsFromSelection(
     operation?: OperationDefinitionNode;
     fragments?: Record<string, FragmentDefinitionNode>;
     reservedVariableNames?: ReadonlySet<string>;
+    allocatedBridgeKeys?: Set<string>;
   },
 ): void {
   for (const sel of selectionSet.selections) {
@@ -469,6 +500,7 @@ function resolveContextRewrite(
     operation?: OperationDefinitionNode;
     fragments?: Record<string, FragmentDefinitionNode>;
     reservedVariableNames?: ReadonlySet<string>;
+    allocatedBridgeKeys?: Set<string>;
   },
 ): StitchContextArgument | undefined {
   const providers = getContextProviders(schema, stitchingInfo, ca.context);
@@ -492,7 +524,12 @@ function resolveContextRewrite(
         flattenPath.length - parentDepth,
         options.fragments,
       );
-      selectionPath = applyBridgeResponseKeys(selectionPath, providerSelections, options.fragments);
+      selectionPath = applyBridgeResponseKeys(
+        selectionPath,
+        providerSelections,
+        options.fragments,
+        options.allocatedBridgeKeys,
+      );
     }
     return {
       fieldName: '', // filled by caller
@@ -575,9 +612,10 @@ function findFieldSelectionByResponseKey(
  * bridge) through fields, inline fragments, and named fragment spreads.
  *
  * - `occupied`: every response key that might appear (including under `@skip`).
+ *   Alias conflicts use this set so gated `currency: id @skip` still forces
+ *   `__mesh_ctx_*` (field-merge stays valid when the gate is off).
  * - `unconditionalOccupied`: keys guaranteed to execute when their type
- *   condition matches — gated `@skip`/`@include` fields are excluded so they
- *   do not force `__mesh_ctx_*` aliases for an unconditional bridge.
+ *   condition matches — gated fields are excluded (used for coverage bookkeeping).
  * - `seenUnaliased`: unconditional unaliased fields that fully cover every
  *   runtime type (typed/narrowing fragments and args disqualify reuse).
  */
@@ -654,15 +692,20 @@ function collectResponseKeyOccupancy(
  * (bridges are stamped onto the plan later; the client operation alone is
  * enough to reproduce the alias).
  *
- * Gated (`@skip`/`@include`) occupants alone do not force an alias — the
- * bridge is unconditional and can use the natural name when the gate is off.
- * Only unconditional occupants (`currency: id`, ungated fields) force
- * `__mesh_ctx_*`.
+ * Any occupied response key (including gated `currency: id @skip`) forces an
+ * alias so the document stays field-merge valid when the gate is off. Only an
+ * unconditional unaliased same-name field can supply the bridge without alias.
  */
 function predictedBridgeResponseKey(
   selections: readonly SelectionNode[],
   fieldName: string,
   fragments?: Record<string, FragmentDefinitionNode>,
+  /**
+   * Extra response keys already allocated by earlier bridges against the same
+   * provider selections (injection stamps aliases the original client AST
+   * does not yet show).
+   */
+  extraOccupied?: ReadonlySet<string>,
 ): string {
   const occupied = new Set<string>();
   const seenUnaliased = new Set<string>();
@@ -677,10 +720,18 @@ function predictedBridgeResponseKey(
     false,
     unconditionalOccupied,
   );
+  if (extraOccupied) {
+    for (const k of extraOccupied) {
+      occupied.add(k);
+    }
+  }
+  // Unconditional unaliased client field can supply the bridge.
   if (seenUnaliased.has(fieldName)) {
     return fieldName;
   }
-  if (!unconditionalOccupied.has(fieldName)) {
+  // Any occupant (including conditional `currency: id @include`) forces an
+  // alias so the document stays field-merge valid.
+  if (!occupied.has(fieldName)) {
     return fieldName;
   }
   return allocateBridgeAlias(fieldName, occupied);
@@ -690,13 +741,30 @@ function applyBridgeResponseKeys(
   path: StitchContextPathSegment[],
   selections: readonly SelectionNode[],
   fragments?: Record<string, FragmentDefinitionNode>,
+  /**
+   * Accumulator of response keys allocated by earlier bridges / earlier
+   * segments so sequential predictions do not collide on the same alias.
+   */
+  allocatedOccupied?: Set<string>,
 ): StitchContextPathSegment[] {
   let current = selections;
+  const allocated = allocatedOccupied ?? new Set<string>();
   return path.map(seg => {
     if ('Alternatives' in seg) {
-      return {
-        Alternatives: seg.Alternatives.map(alt => applyBridgeResponseKeys(alt, current, fragments)),
-      };
+      // Typed alternatives (`... on A|B { someField }`) may share natural
+      // response keys under different type conditions. Each alt starts from the
+      // same pre-alternative snapshot so sibling branches do not force
+      // `__mesh_ctx_*` on each other; union keys into `allocated` only after
+      // all alternatives are rewritten (for later path segments / CAs).
+      const beforeAlts = new Set(allocated);
+      const alternatives = seg.Alternatives.map(alt => {
+        const altAllocated = new Set(beforeAlts);
+        return applyBridgeResponseKeys(alt, current, fragments, altAllocated);
+      });
+      for (const alt of alternatives) {
+        collectResponseKeysFromPath(alt, allocated);
+      }
+      return { Alternatives: alternatives };
     }
     if ('TypenameEquals' in seg) {
       return seg;
@@ -704,7 +772,8 @@ function applyBridgeResponseKeys(
     // Always stamp ResponseKey — including the natural field name — so the
     // reader never falls back to a bare `__mesh_ctx_*` client alias that
     // happens to share the prefix while the bridge is unaliased `currency`.
-    const responseKey = predictedBridgeResponseKey(current, seg.Key, fragments);
+    const responseKey = predictedBridgeResponseKey(current, seg.Key, fragments, allocated);
+    allocated.add(responseKey);
     const next: StitchContextPathSegment = { Key: seg.Key, ResponseKey: responseKey };
     if (responseKey === seg.Key) {
       // Unaliased field already present (or will be injected unaliased) —
@@ -726,6 +795,24 @@ function applyBridgeResponseKeys(
     }
     return next;
   });
+}
+
+/** Collect ResponseKey stamps from a rewritten bridge path into `into`. */
+function collectResponseKeysFromPath(path: StitchContextPathSegment[], into: Set<string>): void {
+  for (const seg of path) {
+    if ('Alternatives' in seg) {
+      for (const alt of seg.Alternatives) {
+        collectResponseKeysFromPath(alt, into);
+      }
+      continue;
+    }
+    if ('TypenameEquals' in seg) {
+      continue;
+    }
+    if (seg.ResponseKey) {
+      into.add(seg.ResponseKey);
+    }
+  }
 }
 
 /**
@@ -874,18 +961,51 @@ function selectionNodesToBridgeFields(selections: readonly SelectionNode[]): Sel
   return out;
 }
 
+/**
+ * Stable key for typed-bridge dedup. Includes `@skip`/`@include` on the
+ * selection and recursively on children so a gated interior
+ * (`... on User { currency @skip(if: true) }`) does not suppress an
+ * unconditional bridge of the same shape.
+ */
 function bridgeSelectionKey(sel: SelectionNode): string {
   if (sel.kind === Kind.INLINE_FRAGMENT) {
     const on = sel.typeCondition?.name.value ?? '';
-    return `...${on}:{${sel.selectionSet.selections.map(bridgeSelectionKey).join(',')}}`;
+    const dirs = conditionalDirectiveKey(sel);
+    return `...${on}${dirs}:{${sel.selectionSet.selections.map(bridgeSelectionKey).join(',')}}`;
   }
   if (sel.kind !== Kind.FIELD) {
     return '';
   }
+  const dirs = conditionalDirectiveKey(sel);
   if (!sel.selectionSet?.selections.length) {
-    return sel.name.value;
+    return `${sel.name.value}${dirs}`;
   }
-  return `${sel.name.value}:{${sel.selectionSet.selections.map(bridgeSelectionKey).join(',')}}`;
+  return `${sel.name.value}${dirs}:{${sel.selectionSet.selections.map(bridgeSelectionKey).join(',')}}`;
+}
+
+/** Serialize skip/include directives so gated vs ungated shapes diverge. */
+function conditionalDirectiveKey(sel: FieldNode | SelectionNode): string {
+  const directives =
+    sel.kind === Kind.FIELD ||
+    sel.kind === Kind.INLINE_FRAGMENT ||
+    sel.kind === Kind.FRAGMENT_SPREAD
+      ? sel.directives
+      : undefined;
+  if (!directives?.length) {
+    return '';
+  }
+  const parts: string[] = [];
+  for (const d of directives) {
+    if (d.name.value !== 'skip' && d.name.value !== 'include') {
+      continue;
+    }
+    const args = (d.arguments ?? [])
+      .map(a => `${a.name.value}:${print(a.value)}`)
+      .sort()
+      .join(',');
+    parts.push(`@${d.name.value}(${args})`);
+  }
+  return parts.length ? parts.sort().join('') : '';
 }
 
 /**
@@ -1425,15 +1545,17 @@ function mergeBridgeFields(
     false,
     unconditionalOccupied,
   );
-  // Snapshot of unconditional keys from the client (+ enclosing seed) before
-  // any typed-bridge interiors are merged. Sibling typed bridges may share
-  // natural field names under different type conditions (`... on A|B { someField }`)
-  // and must not force each other onto `__mesh_ctx_*`.
-  const typedInteriorSeed = new Set(unconditionalOccupied);
+  // Snapshot of all occupied keys from the client (+ enclosing seed) before
+  // typed-bridge interiors merge. Gated occupants (`currency: id @skip`) must
+  // still reserve the key so interiors alias; sibling typed bridges that only
+  // share a natural name under different type conditions remain compatible
+  // because each interior is rewritten independently against this seed copy.
+  const typedInteriorSeed = new Set(occupiedResponseKeys);
   for (const sel of selections) {
-    // Only unconditional typed fragments satisfy a typed bridge. A client
-    // `... on User @skip(if: true) { currency }` must not suppress injection of
-    // an unconditional `... on User { currency }` context bridge.
+    // Only unconditional typed fragments whose interior unconditionally covers
+    // the same shape (directives included via bridgeSelectionKey) satisfy a
+    // typed bridge. Gated children (`currency @skip`) must not suppress an
+    // unconditional `... on User { currency }` context bridge.
     if (
       sel.kind === Kind.INLINE_FRAGMENT &&
       sel.typeCondition &&
@@ -1448,9 +1570,9 @@ function mergeBridgeFields(
       const key = bridgeSelectionKey(b);
       if (!seenFragmentKeys.has(key)) {
         seenFragmentKeys.add(key);
-        // Rewrite interior against client/seed occupancy only (copy) so a
-        // sibling `currency: id` forces `__mesh_ctx_currency` inside the
-        // fragment, while sibling typed bridges stay independent.
+        // Rewrite interior against full client/seed occupancy (copy) so a
+        // sibling `currency: id` (even gated) forces `__mesh_ctx_currency`
+        // inside the fragment, while sibling typed bridges stay independent.
         const interior = mergeBridgeFields(
           [],
           selectionNodesToBridgeFields(b.selectionSet.selections),
@@ -1482,9 +1604,12 @@ function mergeBridgeFields(
       out.push(b);
       continue;
     }
+    // Unconditional unaliased same-name field can supply the bridge; any other
+    // occupant of the response key (including gated `currency: id @skip`)
+    // forces an alias for field-merge validity.
     const predictedKey = seenUnaliased.has(b.name.value)
       ? b.name.value
-      : !unconditionalOccupied.has(b.name.value)
+      : !occupiedResponseKeys.has(b.name.value)
         ? b.name.value
         : allocateBridgeAlias(b.name.value, occupiedResponseKeys);
 
@@ -1678,7 +1803,9 @@ export function stableStringifyContext(value: unknown): string {
   return JSON.stringify(value, (_key, v) => {
     if (v && typeof v === 'object' && !Array.isArray(v)) {
       const record = v as Record<string, unknown>;
-      const sorted: Record<string, unknown> = {};
+      // Null prototype so an own `__proto__` JSON member is preserved as a
+      // real key instead of mutating Object.prototype during assignment.
+      const sorted: Record<string, unknown> = Object.create(null);
       for (const k of Object.keys(record).sort()) {
         sorted[k] = record[k];
       }

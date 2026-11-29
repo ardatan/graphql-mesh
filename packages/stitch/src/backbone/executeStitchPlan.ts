@@ -626,11 +626,19 @@ function tryReuseEntityIntoParent(
   selectionSet: SelectionSetNode,
   contextIdentity?: string | null,
 ): boolean {
+  const hasContextIdentity = contextIdentity != null && contextIdentity !== '';
   if (!entityReuseAllowed(ctx) || !ctx.entityByRepHash?.size) {
     // Fall back: parent already has the needed selection from an earlier merge.
+    // Contextual hops must not reuse on presence alone — a prior hop may have
+    // written the same leaves under a different context identity.
+    if (hasContextIdentity) {
+      return false;
+    }
     return selectionSatisfiedBy(parent, selectionSet, ctx.schema);
   }
-  if (selectionSatisfiedBy(parent, selectionSet, ctx.schema)) {
+  // Presence shortcut is only safe without a context identity. Contextual
+  // reuse must match the stored representation under the same group key.
+  if (!hasContextIdentity && selectionSatisfiedBy(parent, selectionSet, ctx.schema)) {
     return true;
   }
   const hash = representationHash(parent, hopSubschema, entityTypeName, contextIdentity);
@@ -1661,26 +1669,45 @@ function isPlainObject(value: object): boolean {
   return proto === Object.prototype || proto === null;
 }
 
-/** Map `_nullable_id` / `_nonNullable_id` response keys back to `id`. */
-function unwrapNullabilityAliases(value: any): any {
+/**
+ * Map `_nullable_id` / `_nonNullable_id` response keys back to `id`.
+ *
+ * Preserves shared object identity: when the same plain object / array appears
+ * at multiple response positions (subgraph returned one shared ref), the
+ * unwrapped tree keeps one shared copy so contextual hops can detect the
+ * shared parent and fork. A fresh WeakMap is used per root call.
+ */
+function unwrapNullabilityAliases(value: any, seen?: WeakMap<object, any>): any {
   if (value == null || typeof value !== 'object') {
     return value;
   }
+  const cache = seen ?? new WeakMap<object, any>();
+  const cached = cache.get(value);
+  if (cached !== undefined) {
+    return cached;
+  }
   if (Array.isArray(value)) {
-    return value.map(unwrapNullabilityAliases);
+    const out: any[] = [];
+    // Register before recursing so cycles / shared tails reuse this array.
+    cache.set(value, out);
+    for (const item of value) {
+      out.push(unwrapNullabilityAliases(item, cache));
+    }
+    return out;
   }
   // Date/Buffer/ObjectId: Object.entries is empty → would become `{}`.
   if (!isPlainObject(value)) {
     return value;
   }
   const out: Record<string, any> = {};
+  cache.set(value, out);
   for (const [key, v] of Object.entries(value)) {
     const unwrapped = key.startsWith('_nullable_')
       ? key.slice('_nullable_'.length)
       : key.startsWith('_nonNullable_')
         ? key.slice('_nonNullable_'.length)
         : key;
-    out[unwrapped] = unwrapNullabilityAliases(v);
+    out[unwrapped] = unwrapNullabilityAliases(v, cache);
   }
   return out;
 }
@@ -1831,6 +1858,10 @@ type ContextGroupPrep = {
  * share a writable object. Copies ExternalObject annotation symbols.
  * Registers the fork under `ctx.entityForks` so later ordinary merges into the
  * source also reach this position.
+ *
+ * Containers along `gatewayPath` are copy-on-write so a shared nested array
+ * (two parents referencing the same list) is not overwritten for every
+ * position that uses that array.
  */
 function forkEntityAtGatewayPath(
   root: Record<string, any>,
@@ -1866,10 +1897,34 @@ function forkEntityAtGatewayPath(
   }
   let cur: any = root;
   for (let i = 0; i < gatewayPath.length - 1; i++) {
-    cur = cur[gatewayPath[i]!];
-    if (cur == null) {
+    const seg = gatewayPath[i]!;
+    const child = cur[seg];
+    if (child == null) {
       return fork;
     }
+    // Copy-on-write: clone each container so sibling paths that shared this
+    // array/object keep their original reference.
+    let clone: any;
+    if (Array.isArray(child)) {
+      clone = child.slice();
+    } else if (typeof child === 'object') {
+      clone = { ...child };
+      if (OBJECT_SUBSCHEMA_SYMBOL in child) {
+        clone[OBJECT_SUBSCHEMA_SYMBOL as any] = (child as any)[OBJECT_SUBSCHEMA_SYMBOL];
+      }
+      if (FIELD_SUBSCHEMA_MAP_SYMBOL in child) {
+        clone[FIELD_SUBSCHEMA_MAP_SYMBOL as any] = {
+          ...((child as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] ?? Object.create(null)),
+        };
+      }
+      if (UNPATHED_ERRORS_SYMBOL in child) {
+        clone[UNPATHED_ERRORS_SYMBOL as any] = [...((child as any)[UNPATHED_ERRORS_SYMBOL] ?? [])];
+      }
+    } else {
+      return fork;
+    }
+    cur[seg] = clone;
+    cur = clone;
   }
   cur[gatewayPath[gatewayPath.length - 1]!] = fork;
   return fork;
@@ -1896,7 +1951,25 @@ function tryExecuteEntitiesBatchWithContext(
   const contextArguments = node.contextArguments!;
   const entry = getBatchedMergeEntry(hopSubschema, typeName);
   if (!entry) {
-    return undefined;
+    // Contextual Fetch without a batched merge entry must not complete
+    // silently — dependents would run without entity hydration. Surface an
+    // explicit relocated error on every matched parent path.
+    const missing = new GraphQLError(`No batched merge entry for contextual Fetch on ${typeName}`);
+    let matched = 0;
+    for (const path of node.flattenPaths ?? []) {
+      for (const locatedEntity of collectEntitiesWithAncestorsAtPath(ctx.data, path)) {
+        if (!matchEntityParent(locatedEntity.entity, typeName, ctx.schema)) {
+          continue;
+        }
+        matched++;
+        pushContextEntityError(ctx, missing, {
+          ...locatedEntity,
+          groupKey: '',
+          contextVars: {},
+        });
+      }
+    }
+    return matched > 0 ? Promise.resolve() : undefined;
   }
   const located: ContextLocatedEntity[] = [];
   /** First context groupKey seen for each entity object identity. */
@@ -2182,8 +2255,13 @@ function tryExecuteEntitiesBatchWithContext(
 
   const recordGroupRejection = (prep: ContextGroupPrep, err: unknown) => {
     const error = normalizeExecutorRejection(err);
-    for (const item of prep.items) {
-      pushContextEntityError(ctx, error, item);
+    for (let i = 0; i < prep.items.length; i++) {
+      // Parents whose keys were never submitted (parentKeyIndex -1) must not
+      // receive rejection fanout — matches the response-error path.
+      if (prep.parentKeyIndex[i]! < 0) {
+        continue;
+      }
+      pushContextEntityError(ctx, error, prep.items[i]!);
     }
     return null;
   };
@@ -2230,6 +2308,21 @@ function tryExecuteEntitiesBatchWithContext(
           );
           if (unaliased.errors?.length) {
             pushMappedContextBatchErrors(ctx, unaliased.errors, prepared, true, mergeReturnsList);
+          }
+          // When valuesFromResults is present, pass each group's full aliased
+          // payload before key-count trimming so the callback can map extras
+          // (e.g. `[extra, a]` for key `[a]`) onto keys. Without a callback,
+          // keep the positional slice of the unaliased concatenation.
+          if (entry.valuesFromResults != null && result.data && typeof result.data === 'object') {
+            const mergeFieldKey = aliased.responseKeys[0] ?? entry.fieldName;
+            for (let groupIndex = 0; groupIndex < prepared.length; groupIndex++) {
+              const aliasName = `${mergeFieldKey}_${groupIndex}`;
+              mergeGroupResult(
+                prepared[groupIndex]!,
+                (result.data as Record<string, unknown>)[aliasName],
+              );
+            }
+            return null;
           }
           const payload = unaliased.data?.[entry.fieldName];
           if (!Array.isArray(payload)) {
@@ -2561,7 +2654,14 @@ function pushContextEntityError(
     ctx.errors.push(relocatedError(entityResult, [...item.gatewayPath, ...rest]));
     return;
   }
-  ctx.errors.push(entityResult);
+  // Pathless executor rejections (e.g. `new Error('connection reset')`) must
+  // still land on the public gateway path for the affected parent so clients
+  // can identify which contextual fields failed.
+  ctx.errors.push(
+    relocatedError(new GraphQLError(entityResult.message, { originalError: entityResult }), [
+      ...item.gatewayPath,
+    ]),
+  );
 }
 
 /**
