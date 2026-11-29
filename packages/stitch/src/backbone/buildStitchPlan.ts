@@ -476,7 +476,48 @@ function shallowEntityBoundarySelections(
   }
 
   // Inject merge keys so follow-up hops can identify the nested object.
-  if (type && !isUnionType(type)) {
+  // Interfaces: only enrich *existing* concrete fragments with their keys.
+  // Bare interface keys (or synthesizing new `... on HomeAddress { id }`
+  // fragments) defeat type-conditioned @requires such as
+  // `address { ... on WorkAddress { id } }` by also fetching id for HomeAddress.
+  if (type && isInterfaceType(type)) {
+    for (const pt of schema.getPossibleTypes(type)) {
+      const ptKeys = mergeKeyNamesForType(pt.name, schema, stitchingInfo);
+      if (!ptKeys.size) {
+        continue;
+      }
+      const fragIdx = kept.findIndex(
+        s => s.kind === Kind.INLINE_FRAGMENT && s.typeCondition?.name.value === pt.name,
+      );
+      if (fragIdx < 0) {
+        continue;
+      }
+      const frag = kept[fragIdx] as Extract<SelectionNode, { kind: Kind.INLINE_FRAGMENT }>;
+      const inner = [...frag.selectionSet.selections];
+      const names = new Set(
+        inner.filter((s): s is FieldNode => s.kind === Kind.FIELD).map(s => s.name.value),
+      );
+      for (const k of ptKeys) {
+        if (!names.has(k)) {
+          inner.push({ kind: Kind.FIELD, name: { kind: Kind.NAME, value: k } });
+          names.add(k);
+        }
+      }
+      if (!names.has('__typename')) {
+        inner.unshift({
+          kind: Kind.FIELD,
+          name: { kind: Kind.NAME, value: '__typename' },
+        });
+      }
+      kept[fragIdx] = { ...frag, selectionSet: selectionSetOf(inner) };
+    }
+    if (!hasTypename) {
+      kept.unshift({
+        kind: Kind.FIELD,
+        name: { kind: Kind.NAME, value: '__typename' },
+      });
+    }
+  } else if (type && isObjectType(type)) {
     const keptNames = new Set(
       kept.filter((s): s is FieldNode => s.kind === Kind.FIELD).map(s => s.name.value),
     );

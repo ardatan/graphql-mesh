@@ -816,17 +816,77 @@ function mergeKeyFieldNames(selectionSet: SelectionSetNode | undefined): string[
 }
 
 /**
- * True when every merge-key leaf is present on `parent` (runtime satisfiability).
- * Missing keys → leftover hop would send `email: undefined` and produce a
- * variable error instead of SATISFIABILITY_ERROR.
+ * True when every merge-key leaf was selected onto `parent` (runtime
+ * satisfiability). Explicit `null` counts as present (federation null-keys:
+ * intermediate entity returned null) so downstream hops skip silently.
+ * Missing keys (`!(key in parent)`) → leftover hop would send
+ * `email: undefined` and produce a variable error instead of SATISFIABILITY_ERROR.
  */
 function parentHasMergeKeys(parent: Record<string, any>, keyFields: readonly string[]): boolean {
   for (const key of keyFields) {
-    if (parent[key] == null) {
+    if (!(key in parent)) {
       return false;
     }
   }
   return true;
+}
+
+/** True when any merge-key leaf is explicitly null (null-key entity). */
+function parentHasNullMergeKey(
+  parent: Record<string, any>,
+  keyFields: readonly string[],
+): boolean {
+  for (const key of keyFields) {
+    if (key in parent && parent[key] == null) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * When an entity hop resolves to null, stamp merge-key / leaf fields from that
+ * hop as `null` on the parent so later hops see explicit null-keys (not "never
+ * fetched") and skip without SATISFIABILITY_ERROR.
+ */
+function markNullEntityKeys(
+  parent: Record<string, any>,
+  hopSubschema: Subschema,
+  entityTypeName: string,
+  stitchingInfo: StitchingInfo | undefined,
+  hopSelectionSet?: SelectionSetNode,
+): void {
+  const names = new Set<string>();
+  const info = stitchingInfo?.mergedTypes[entityTypeName];
+  if (info) {
+    for (const name of mergeKeyFieldNames(info.selectionSets.get(hopSubschema))) {
+      names.add(name);
+    }
+    for (const ss of info.selectionSets.values()) {
+      for (const name of mergeKeyFieldNames(ss)) {
+        names.add(name);
+      }
+    }
+  }
+  const collectLeaves = (selections: readonly SelectionNode[]) => {
+    for (const sel of selections) {
+      if (sel.kind === Kind.FIELD) {
+        if (sel.name.value !== '__typename' && !sel.selectionSet) {
+          names.add(sel.name.value);
+        }
+      } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+        collectLeaves(sel.selectionSet.selections);
+      }
+    }
+  };
+  if (hopSelectionSet) {
+    collectLeaves(hopSelectionSet.selections);
+  }
+  for (const name of names) {
+    if (!(name in parent)) {
+      parent[name] = null;
+    }
+  }
 }
 
 function buildSatisfiabilityErrorMessage(args: {
@@ -1042,6 +1102,68 @@ function resolveMergedTypename(
 }
 
 /**
+ * Shareable-list entity follow-ups (partial-union-complex): index-merging
+ * `[Common, OnlyA]` with `[Common, OnlyB]` flips typenames. Prefer the
+ * already-resolved list — keep parent length, and on conflicting __typename
+ * keep the first-writer object.
+ */
+function mergeShareableArrays(existing: any[], incoming: any[]): any[] {
+  const out: any[] = new Array(existing.length);
+  for (let i = 0; i < existing.length; i++) {
+    const left = existing[i];
+    const right = incoming[i];
+    if (right == null) {
+      out[i] = left;
+      continue;
+    }
+    if (left == null) {
+      out[i] = right;
+      continue;
+    }
+    out[i] = mergeEntityValues(left, right);
+  }
+  return out;
+}
+
+/** Deep-merge entity payloads while protecting first-writer shareable lists. */
+function mergeEntityValues(existing: any, incoming: any): any {
+  if (existing == null) {
+    return incoming;
+  }
+  if (incoming == null) {
+    return existing;
+  }
+  if (Array.isArray(existing) && Array.isArray(incoming)) {
+    return existing.length ? mergeShareableArrays(existing, incoming) : incoming;
+  }
+  if (
+    typeof existing === 'object' &&
+    typeof incoming === 'object' &&
+    !Array.isArray(existing) &&
+    !Array.isArray(incoming)
+  ) {
+    const lt = (existing as any).__typename as string | undefined;
+    const rt = (incoming as any).__typename as string | undefined;
+    if (lt != null && rt != null && lt !== rt) {
+      return existing;
+    }
+    const out: Record<string, any> = { ...existing };
+    for (const key of Object.keys(incoming)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        continue;
+      }
+      if (key === '__typename') {
+        out[key] = rt ?? lt;
+        continue;
+      }
+      out[key] = mergeEntityValues(existing[key], incoming[key]);
+    }
+    return out;
+  }
+  return incoming;
+}
+
+/**
  * Light entity merge - Hive `mergeFlattenEntities`:
  * `Object.assign(target, mergeDeep([target, entity]))` for nested payloads;
  * leaf-only hops skip mergeDeep and assign fields directly.
@@ -1081,11 +1203,15 @@ function mergeEntityIntoParent(
     stampSubschema(parent, subschema);
     return;
   }
-  // Nested: Hive Object.assign + mergeDeep, then stamp symbols (mergeDeep
-  // copies enumerable props only).
-  const merged = mergeDeep([parent, resolverResult], false, true, true);
+  // Nested: first-writer shareable lists + deep merge (avoid mergeDeep array
+  // replace/concat that flips OnlyA ↔ OnlyB under shareable paths).
+  const merged = mergeEntityValues(parent, resolverResult) as Record<string, any>;
   Object.assign(parent, merged);
-  parent.__typename = resolveMergedTypename(priorTypename, resultTypename, schema);
+  parent.__typename = resolveMergedTypename(
+    priorTypename,
+    merged.__typename as string | undefined,
+    schema,
+  );
   stampSubschema(parent, subschema);
   // Annotate fresh nested objects from the hop so later entity hops can find
   // OBJECT_SUBSCHEMA_SYMBOL on children.
@@ -1570,6 +1696,11 @@ function executeFetchNode(
 
   const resolveInto = (parent: Record<string, any>, siblings: Array<Record<string, any>>) => {
     const flattenPath = node.flattenPaths?.[0] ?? [];
+    const keyFields = mergeKeyFieldNames(mergedTypeInfo.selectionSets.get(hopSubschema));
+    // Explicit null-keys from a prior hop: skip without SATISFIABILITY_ERROR.
+    if (keyFields.length && parentHasNullMergeKey(parent, keyFields)) {
+      return;
+    }
     // Unresolvable leftover (bio needing email): do not call merge with
     // undefined keys — emit SATISFIABILITY_ERROR instead of a variable error.
     if (
@@ -1598,6 +1729,16 @@ function executeFetchNode(
         ),
       resolverResult => {
         if (resolverResult == null || typeof resolverResult !== 'object') {
+          const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+          for (const p of siblings) {
+            markNullEntityKeys(
+              p,
+              hopSubschema,
+              node.entityTypeName!,
+              stitchingInfo,
+              node.selectionSet,
+            );
+          }
           return;
         }
         if (resolverResult instanceof Error) {
@@ -1660,6 +1801,14 @@ function tryExecuteEntitiesBatch(
   const parentKeyIndex: number[] = new Array(parents.length);
   let anyUnsatisfiable = false;
   for (let i = 0; i < parents.length; i++) {
+    // Explicit null-keys (prior hop returned null entity): skip silently.
+    if (mergedTypeInfo) {
+      const keyFields = mergeKeyFieldNames(mergedTypeInfo.selectionSets.get(hopSubschema));
+      if (keyFields.length && parentHasNullMergeKey(parents[i]!, keyFields)) {
+        parentKeyIndex[i] = -1;
+        continue;
+      }
+    }
     // Missing merge keys → SATISFIABILITY (not a batch with undefined keys).
     if (
       mergedTypeInfo &&
@@ -1719,6 +1868,13 @@ function tryExecuteEntitiesBatch(
         continue;
       }
       if (entity == null || typeof entity !== 'object') {
+        markNullEntityKeys(
+          parents[i]!,
+          hopSubschema,
+          typeName,
+          ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined,
+          node.selectionSet,
+        );
         continue;
       }
       mergeEntityIntoParent(parents[i]!, entity as Record<string, any>, ctx.schema, node.subschema);
@@ -2600,6 +2756,13 @@ function executeBatchFetchNode(
                 continue;
               }
               if (entity == null || typeof entity !== 'object') {
+                markNullEntityKeys(
+                  prep.parents[i]!,
+                  node.subschema,
+                  prep.entityTypeName,
+                  ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined,
+                  // Alias selection may differ; stamp from type keys only.
+                );
                 continue;
               }
               mergeEntityIntoParent(
