@@ -26,6 +26,7 @@ export async function getStitchedSchemaFromLocalSchemas({
   composeWith = 'apollo',
   ignoreRules,
   handleProgressiveOverride,
+  onStitchingOptions,
 }: {
   localSchemas: Record<string, GraphQLSchema>;
   onSubgraphExecute?: (
@@ -36,6 +37,7 @@ export async function getStitchedSchemaFromLocalSchemas({
   composeWith?: 'apollo' | 'guild';
   ignoreRules?: string[];
   handleProgressiveOverride?: ProgressiveOverrideHandler;
+  onStitchingOptions?: Parameters<typeof getStitchedSchemaFromSupergraphSdl>[0]['onStitchingOptions'];
 }): Promise<GraphQLSchema> {
   let supergraphSdl: string;
   if (composeWith === 'apollo') {
@@ -91,5 +93,6 @@ export async function getStitchedSchemaFromLocalSchemas({
       }
     },
     handleProgressiveOverride,
+    onStitchingOptions,
   });
 }

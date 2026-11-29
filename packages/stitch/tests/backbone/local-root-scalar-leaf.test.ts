@@ -493,4 +493,71 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
     expect(result.data).toEqual({ local: 7 });
     expect(parseCount).toBe(1);
   });
+
+  it('coerce failure does not rebuild bags / re-parseValue valid scalars', async () => {
+    // When another variable fails coerce, execute hands off an empty bag so
+    // executor projection skips rebuild — Counted.parseValue stays at 1.
+    let parseCount = 0;
+    const Counted = new GraphQLScalarType({
+      name: 'Counted',
+      serialize(value) {
+        return value;
+      },
+      parseValue(value) {
+        parseCount += 1;
+        return Number(value);
+      },
+      parseLiteral(ast) {
+        if (ast.kind !== Kind.INT) {
+          throw new TypeError('Counted.parseLiteral expects int');
+        }
+        return Number(ast.value);
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ping: String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        scalar Counted
+        enum Color {
+          RED
+          GREEN
+        }
+        type Query {
+          local(x: Counted, color: Color): Counted
+        }
+      `,
+      resolvers: {
+        Counted,
+        Query: {
+          local: (_: unknown, { x }: { x: unknown }) => x,
+        },
+      },
+    });
+    const document = parse(/* GraphQL */ `
+      query ($x: Counted, $color: Color!) {
+        local(x: $x, color: $color)
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    parseCount = 0;
+    const result = (await executor({
+      document,
+      variables: { x: 7, color: 'NOT_A_COLOR' },
+      context: {},
+    })) as ExecutionResult;
+    expect(result.data).toBeNull();
+    expect(result.errors?.length).toBeGreaterThan(0);
+    expect(parseCount).toBe(1);
+  });
 });

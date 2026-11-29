@@ -324,6 +324,125 @@ describe('stitching backbone', () => {
     expect(badgeCalls).toBe(0);
   });
 
+  it('ANDs nested same-name @include ($outer fragment + $inner field) across flatten', async () => {
+    // `... @include(if:$outer) { badge @include(if:$inner) }` — both gates apply.
+    // Flatten must not drop $outer when the field already has @include.
+    let badgeCalls = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: authors,
+          executor: createDefaultExecutor(authors),
+          merge: {
+            User: {
+              fieldName: 'userById',
+              args: (originalResult: { id: string }) => ({
+                id: originalResult.id,
+              }),
+              selectionSet: '{ id }',
+            },
+          },
+          batch: true,
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Viewer {
+          badge: String
+        }
+        extend type Query {
+          viewer: Viewer
+        }
+      `,
+      resolvers: {
+        Query: {
+          viewer: () => ({}),
+        },
+        Viewer: {
+          badge: () => {
+            badgeCalls += 1;
+            return 'gold';
+          },
+        },
+      },
+    });
+
+    const document = parse(/* GraphQL */ `
+      query ($outer: Boolean!, $inner: Boolean!) {
+        viewer {
+          ... @include(if: $outer) {
+            badge @include(if: $inner)
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+
+    const collectIslands = (n: StitchPlanNode, out: StitchPlanNode[] = []): StitchPlanNode[] => {
+      if (n.kind === 'Island') {
+        out.push(n);
+        if (n.continue) {
+          collectIslands(n.continue, out);
+        }
+      } else if (n.kind === 'Sequence' || n.kind === 'Parallel') {
+        for (const c of n.nodes) {
+          collectIslands(c, out);
+        }
+      } else if (n.kind === 'Condition') {
+        if (n.ifClause) {
+          collectIslands(n.ifClause, out);
+        }
+        if (n.elseClause) {
+          collectIslands(n.elseClause, out);
+        }
+      }
+      return out;
+    };
+    const badgeIslands = collectIslands(plan.root).filter(
+      i => i.kind === 'Island' && i.fieldNode.name.value === 'badge',
+    );
+    expect(badgeIslands).toHaveLength(1);
+    // Conjunction: one AND-group with both variables.
+    expect((badgeIslands[0] as any).runIf).toEqual([
+      expect.arrayContaining([
+        { variable: 'outer', equals: true },
+        { variable: 'inner', equals: true },
+      ]),
+    ]);
+
+    const executor = getBackboneExecutorBySchema(schema);
+
+    badgeCalls = 0;
+    const both = await exec(executor, {
+      document,
+      variables: { outer: true, inner: true },
+      context: {},
+    });
+    expect(both.errors).toBeUndefined();
+    expect(both.data).toEqual({ viewer: { badge: 'gold' } });
+    expect(badgeCalls).toBe(1);
+
+    badgeCalls = 0;
+    const outerOnly = await exec(executor, {
+      document,
+      variables: { outer: true, inner: false },
+      context: {},
+    });
+    expect(outerOnly.errors).toBeUndefined();
+    expect(outerOnly.data).toEqual({ viewer: {} });
+    expect(badgeCalls).toBe(0);
+
+    badgeCalls = 0;
+    const innerOnly = await exec(executor, {
+      document,
+      variables: { outer: false, inner: true },
+      context: {},
+    });
+    expect(innerOnly.errors).toBeUndefined();
+    expect(innerOnly.data).toEqual({ viewer: {} });
+    expect(badgeCalls).toBe(0);
+  });
+
   it('marks additionalResolvers as islands and still hydrates merge keys', async () => {
     const schema = stitchSchemas({
       subschemas: [

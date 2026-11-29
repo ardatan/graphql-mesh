@@ -1073,6 +1073,185 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     // 2 root Fetches + 1 inventory BatchFetch (or covering) — not 2 entity Fetches.
     expect(hops.http).toBeLessThanOrEqual(3);
     expect(hops.batch).toBeGreaterThanOrEqual(1);
+
+    // bySel / lift merge must use full compat (entity+subschema+selection+gate),
+    // not selection alone — mergeMultiPathFetches keeps only the first entity type.
+    function collectEntityFetches(
+      n: StitchPlanNode,
+      out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
+    ) {
+      if (n.kind === 'Fetch' && n.entityTypeName) out.push(n);
+      else if (n.kind === 'BatchFetch') {
+        for (const a of n.aliases) {
+          out.push({
+            kind: 'Fetch',
+            subschema: n.subschema,
+            entityTypeName: a.entityTypeName,
+            selectionSet: a.selectionSet,
+            flattenPaths: a.flattenPaths,
+          } as any);
+        }
+      } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+        for (const c of n.nodes) collectEntityFetches(c, out);
+      } else if (n.kind === 'Island' && n.continue) collectEntityFetches(n.continue, out);
+      else if (n.kind === 'Condition') {
+        if (n.ifClause) collectEntityFetches(n.ifClause, out);
+        if (n.elseClause) collectEntityFetches(n.elseClause, out);
+      }
+    }
+    const entityFetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
+    collectEntityFetches(plan.root, entityFetches);
+    const inStockTypes = new Set(
+      entityFetches
+        .filter(f => JSON.stringify(f.selectionSet).includes('inStock'))
+        .map(f => f.entityTypeName),
+    );
+    expect(inStockTypes.has('Book')).toBe(true);
+    expect(inStockTypes.has('Magazine')).toBe(true);
+  });
+
+  it('does not merge lifted same-selection Fetches across same-name subschema clones', () => {
+    // Two subschemas both named "inventory" — object identity must keep
+    // Book/Magazine hops from collapsing via name-only identity keys.
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          title: String
+        }
+        type Query {
+          book(id: ID!): Book
+        }
+      `,
+      resolvers: {
+        Query: {
+          book: () => ({ id: '1', title: 'B' }),
+        },
+      },
+    });
+    const magazines = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Magazine {
+          id: ID!
+          title: String
+        }
+        type Query {
+          magazine(id: ID!): Magazine
+        }
+      `,
+      resolvers: {
+        Query: {
+          magazine: () => ({ id: '2', title: 'M' }),
+        },
+      },
+    });
+    const invBook = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          inStock: Boolean
+        }
+        type Query {
+          _book(id: ID!): Book
+        }
+      `,
+      resolvers: {
+        Query: {
+          _book: (_: unknown, { id }: { id: string }) => ({ id, inStock: true }),
+        },
+      },
+    });
+    const invMag = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Magazine {
+          id: ID!
+          inStock: Boolean
+        }
+        type Query {
+          _magazine(id: ID!): Magazine
+        }
+      `,
+      resolvers: {
+        Query: {
+          _magazine: (_: unknown, { id }: { id: string }) => ({ id, inStock: false }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { schema: books, executor: createDefaultExecutor(books), batch: true },
+        { schema: magazines, executor: createDefaultExecutor(magazines), batch: true },
+        {
+          name: 'inventory',
+          schema: invBook,
+          executor: createDefaultExecutor(invBook),
+          merge: {
+            Book: {
+              fieldName: '_book',
+              selectionSet: '{ id }',
+              args: (o: { id: string }) => ({ id: o.id }),
+            },
+          },
+          batch: true,
+        },
+        {
+          name: 'inventory',
+          schema: invMag,
+          executor: createDefaultExecutor(invMag),
+          merge: {
+            Magazine: {
+              fieldName: '_magazine',
+              selectionSet: '{ id }',
+              args: (o: { id: string }) => ({ id: o.id }),
+            },
+          },
+          batch: true,
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      {
+        book(id: "1") {
+          id
+          title
+          inStock
+        }
+        magazine(id: "2") {
+          id
+          title
+          inStock
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    function walkFetches(
+      n: StitchPlanNode,
+      out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
+    ) {
+      if (n.kind === 'Fetch' && n.entityTypeName) out.push(n);
+      else if (n.kind === 'BatchFetch') {
+        for (const a of n.aliases) {
+          out.push({
+            kind: 'Fetch',
+            subschema: n.subschema,
+            entityTypeName: a.entityTypeName,
+            selectionSet: a.selectionSet,
+          } as any);
+        }
+      } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+        for (const c of n.nodes) walkFetches(c, out);
+      } else if (n.kind === 'Island' && n.continue) walkFetches(n.continue, out);
+    }
+    const fetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
+    walkFetches(plan.root, fetches);
+    const inStock = fetches.filter(f => JSON.stringify(f.selectionSet).includes('inStock'));
+    const types = new Set(inStock.map(f => f.entityTypeName));
+    expect(types.has('Book')).toBe(true);
+    expect(types.has('Magazine')).toBe(true);
+    // Same-name clones must remain distinct objects on their Fetches.
+    const subschemas = new Set(inStock.map(f => f.subschema));
+    expect(subschemas.size).toBeGreaterThanOrEqual(2);
   });
 
   it('executes wave-folded Book||Magazine from separate roots with one inventory round-trip family', async () => {

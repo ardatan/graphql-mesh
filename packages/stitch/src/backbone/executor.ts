@@ -284,6 +284,8 @@ export function executor(
       // (`request.info`) keep local root leaves gateway-internal; direct
       // executor clients receive serialized wire values.
       // Reuse execute's coerced bag (handoff) — do not rebuild / re-parseValue.
+      // Coerce-failure results also hand off (empty bag) so valid scalars are
+      // not parseValue'd a second time during a doomed rebuild.
       const handoff = (result as any)[COERCED_VARIABLE_VALUES] as
         | Record<string, any>
         | undefined;

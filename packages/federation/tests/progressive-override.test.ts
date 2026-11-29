@@ -541,6 +541,116 @@ describe('Progressive Override', () => {
     });
   });
 
+  it('standalone override closures use stitchingInfo handler after onStitchingOptions replace', async () => {
+    // Closures must not capture the initial opts handler — onStitchingOptions
+    // may replace handleProgressiveOverride on stitchingInfo.
+    const localSchemas = {
+      a: buildSubgraphSchema([
+        {
+          typeDefs: parse(/* GraphQL */ `
+            type Query {
+              foo: Foo
+            }
+
+            type Foo @key(fields: "id") {
+              id: ID!
+              value: String @override(from: "b", label: "canary")
+            }
+
+            extend schema
+              @link(
+                url: "https://specs.apollo.dev/federation/v2.7"
+                import: ["@key", "@override"]
+              ) {
+              query: Query
+            }
+          `),
+          resolvers: {
+            Query: {
+              foo() {
+                return {
+                  id: '1',
+                  value: 'Value from A for id: 1',
+                };
+              },
+            },
+          },
+        },
+      ]),
+      b: buildSubgraphSchema([
+        {
+          typeDefs: parse(/* GraphQL */ `
+            type Foo @key(fields: "id") {
+              id: ID!
+              value: String
+            }
+          `),
+          resolvers: {
+            Foo: {
+              value(parent: any) {
+                return `Value from B for id: ${parent.id}`;
+              },
+            },
+          },
+        },
+      ]),
+    };
+
+    // Initial handler always off; replacement turns canary on.
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas,
+      handleProgressiveOverride: () => false,
+      onStitchingOptions(opts) {
+        opts.handleProgressiveOverride = () => true;
+      },
+    });
+
+    const stitchingInfo = schema.extensions?.stitchingInfo as any;
+    expect(stitchingInfo?.handleProgressiveOverride?.('canary', {}, {})).toBe(true);
+
+    // Invoke destination/source field overrides with no labels bag — must
+    // consult live stitchingInfo handler (not the captured initial false).
+    const fooMerged = stitchingInfo?.mergedTypes?.Foo;
+    let destOverride: ((context: any, info: any) => boolean) | undefined;
+    let sourceOverride: ((context: any, info: any) => boolean) | undefined;
+    if (fooMerged?.targetSubschemas) {
+      for (const sub of fooMerged.targetSubschemas.keys()) {
+        const ov = sub.merge?.Foo?.fields?.value?.override;
+        if (typeof ov !== 'function') continue;
+        const info = { schema };
+        const on = ov({}, info);
+        if (on === true) destOverride = ov;
+        if (on === false) sourceOverride = ov;
+      }
+    }
+    expect(destOverride).toBeDefined();
+    expect(sourceOverride).toBeDefined();
+    expect(destOverride!({}, { schema })).toBe(true);
+    expect(sourceOverride!({}, { schema })).toBe(false);
+
+    expect(
+      await normalizedExecutor({
+        schema,
+        document: parse(/* GraphQL */ `
+          {
+            foo {
+              id
+              value
+            }
+          }
+        `),
+        contextValue: {},
+      }),
+    ).toEqual({
+      data: {
+        foo: {
+          id: '1',
+          value: 'Value from A for id: 1',
+        },
+      },
+    });
+  });
+
   describe('simple-progressive-overrides', () => {
     it('progressive_override_percentage_test', async () => {
       const plan: {

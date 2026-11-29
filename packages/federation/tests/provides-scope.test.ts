@@ -1225,6 +1225,122 @@ describe('@provides only fetches client-requested fields', () => {
     expect(subgraphCalls.map(({ subgraph }) => subgraph)).toEqual(['provider']);
   });
 
+  it('does not treat Book-conditioned @provides title as covered on Magazine', async () => {
+    // Shared provided set must stay unconditional-only — `... on Book { title }`
+    // must not suppress the owner hop for Magazine.title.
+    const owner = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key", "@shareable"])
+
+          type Book @key(fields: "id") {
+            id: ID!
+            title: String! @shareable
+          }
+
+          type Magazine @key(fields: "id") {
+            id: ID!
+            title: String! @shareable
+          }
+        `),
+        resolvers: {
+          Book: {
+            __resolveReference() {
+              throw new Error('owner should not resolve Book.title when @provides covers it');
+            },
+          },
+          Magazine: {
+            __resolveReference({ id }: { id: string }) {
+              return { id, title: `Magazine ${id} title from owner` };
+            },
+          },
+        },
+      },
+    ]);
+
+    const provider = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.3"
+              import: ["@key", "@shareable", "@external", "@provides"]
+            )
+
+          union Media = Book | Magazine
+
+          type Query {
+            media: [Media] @shareable @provides(fields: "... on Book { title }")
+          }
+
+          type Book @key(fields: "id") {
+            id: ID!
+            title: String! @external
+          }
+
+          type Magazine @key(fields: "id") {
+            id: ID!
+          }
+        `),
+        resolvers: {
+          Query: {
+            media() {
+              return [
+                { __typename: 'Book', id: 'b1', title: 'Book 1' },
+                { __typename: 'Magazine', id: 'm1' },
+              ];
+            },
+          },
+        },
+      },
+    ]);
+
+    const subgraphCalls: { subgraph: string; query: string }[] = [];
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas: { owner, provider },
+      onSubgraphExecute(subgraph, executionRequest: ExecutionRequest) {
+        subgraphCalls.push({
+          subgraph,
+          query: print(executionRequest.document),
+        });
+      },
+    });
+
+    const result = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        query {
+          media {
+            ... on Book {
+              id
+              title
+            }
+            ... on Magazine {
+              id
+              title
+            }
+          }
+        }
+      `),
+    });
+
+    expect(result).toEqual({
+      data: {
+        media: [
+          { id: 'b1', title: 'Book 1' },
+          { id: 'm1', title: 'Magazine m1 title from owner' },
+        ],
+      },
+    });
+    expect(subgraphCalls.some(c => c.subgraph === 'owner')).toBe(true);
+    expect(
+      subgraphCalls.some(
+        c => c.subgraph === 'owner' && /\btitle\b/.test(c.query) && /\bMagazine\b/.test(c.query),
+      ),
+    ).toBe(true);
+  });
+
   // Direct Media.publisher under abstract parent: type-conditioned @provides on
   // Book/Magazine must still cover publisher leaves (no owner hop).
   it('covers Media.publisher from Book/Magazine-conditioned @provides without owner hop', async () => {
@@ -1536,5 +1652,9 @@ describe('@provides only fetches client-requested fields', () => {
         c => c.subgraph === 'provider' && c.query.includes('publisher') && c.query.includes('name'),
       ),
     ).toBe(true);
+    // Owner hop (if any) must fetch keys only — never Publisher.name.
+    for (const c of subgraphCalls.filter(x => x.subgraph === 'owner')) {
+      expect(c.query).not.toMatch(/\bname\b/);
+    }
   });
 });

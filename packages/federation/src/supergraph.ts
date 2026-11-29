@@ -1784,14 +1784,18 @@ export function getStitchingOptionsFromSupergraphSdl(
           const label = fieldInfo.label;
           // Destination wins when gateway put this label in the active set.
           const labelsKey = Symbol.for('hive.gateway.overrideLabels');
-          const progressiveOverrideHandler = opts.handleProgressiveOverride;
           fieldConfig.override = (context: any, info) => {
             const active = context?.[labelsKey];
             if (active == null || typeof active[Symbol.iterator] !== 'function') {
-              // Standalone federation: no gateway labels bag — consult callback.
-              return progressiveOverrideHandler
-                ? progressiveOverrideHandler(label, context, info)
-                : false;
+              // Standalone federation: no gateway labels bag — consult the
+              // live stitchingInfo handler (onStitchingOptions may replace it;
+              // do not capture opts.handleProgressiveOverride at build time).
+              const handler = (
+                info?.schema?.extensions?.stitchingInfo as
+                  | { handleProgressiveOverride?: ProgressiveOverrideHandler }
+                  | undefined
+              )?.handleProgressiveOverride;
+              return handler ? handler(label, context, info) : false;
             }
             for (const enabled of active) {
               if (enabled === label) {
@@ -1824,14 +1828,16 @@ export function getStitchingOptionsFromSupergraphSdl(
           const label = fieldInfo.label;
           // Source keeps the field when the destination label is inactive.
           const labelsKey = Symbol.for('hive.gateway.overrideLabels');
-          const progressiveOverrideHandler = opts.handleProgressiveOverride;
           fieldConfig.override = (context: any, info) => {
             const active = context?.[labelsKey];
             if (active == null || typeof active[Symbol.iterator] !== 'function') {
-              // Standalone federation: complementary to destination callback.
-              return progressiveOverrideHandler
-                ? !progressiveOverrideHandler(label, context, info)
-                : true;
+              // Live stitchingInfo handler — complementary to destination.
+              const handler = (
+                info?.schema?.extensions?.stitchingInfo as
+                  | { handleProgressiveOverride?: ProgressiveOverrideHandler }
+                  | undefined
+              )?.handleProgressiveOverride;
+              return handler ? !handler(label, context, info) : true;
             }
             for (const enabled of active) {
               if (enabled === label) {

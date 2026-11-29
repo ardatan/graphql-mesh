@@ -3386,7 +3386,16 @@ export function executeStitchPlan(
   // `ensureVariableValue` (Condition / runIf / hop binds / Island args).
   const bags = buildDualVariableBags(schema, plan.operation, request);
   if (bags.ok === false) {
-    return { data: null, errors: bags.errors };
+    const result: ExecutionResult = { data: null, errors: bags.errors };
+    // Handoff an empty coerced bag so executor projection does not rebuild
+    // bags / re-parseValue valid scalars that already ran during this coerce.
+    Object.defineProperty(result, COERCED_VARIABLE_VALUES, {
+      value: {},
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    return result;
   }
   const variableValues: Record<string, any> = bags.coerced;
   const wireVariableValues: Record<string, any> = bags.wire;
