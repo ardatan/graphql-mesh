@@ -51,6 +51,7 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { asGetArgumentValuesVariables } from '../variableValues.js';
+import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import {
   bindContextSelectionPathForFlattenPath,
   contextProviderParentDepth,
@@ -58,7 +59,6 @@ import {
   resolveContextAncestor,
   stableStringifyContext,
 } from './contextArguments.js';
-import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
@@ -1765,10 +1765,7 @@ type ParentWithGatewayPath = {
 };
 
 /** Allocate a collision-free merge-arg variable name (master uses `_stitch_*`). */
-function mergeVariableName(
-  argName: string,
-  reservedVariableNames?: ReadonlySet<string>,
-): string {
+function mergeVariableName(argName: string, reservedVariableNames?: ReadonlySet<string>): string {
   if (!reservedVariableNames?.has(argName)) {
     return argName;
   }
@@ -2121,7 +2118,6 @@ function tryExecuteEntitiesBatchWithContext(
   );
 }
 
-
 function filterVariableDefinitions(
   defs: readonly VariableDefinitionNode[] | undefined,
   used: Set<string>,
@@ -2179,7 +2175,6 @@ function addClientVariableDefinitions(
     }),
   };
 }
-
 
 function pickClientVariables(
   document: DocumentNode,
@@ -2345,12 +2340,10 @@ function aliasedGroupVarName(base: string, group: number, reserved: ReadonlySet<
   }
 }
 
-
 function splitGroup(name: string): [string, number] | null {
   const match = /^(.+)_(\d+)$/.exec(name);
   return match ? [match[1]!, Number(match[2])] : null;
 }
-
 
 function renameGroupVariables(
   variables: Record<string, unknown>,
@@ -2436,7 +2429,6 @@ function pushMappedContextBatchErrors(
   }
 }
 
-
 function unaliasContextResult(
   result: ExecutionResult,
   responseKeys: string[],
@@ -2499,7 +2491,6 @@ function unaliasContextResult(
 
   return { ...result, data, errors };
 }
-
 
 function applyContextArgsToSelectionSet(
   selectionSet: SelectionSetNode,
@@ -2567,7 +2558,6 @@ function applyContextArgsToSelectionSet(
   };
 }
 
-
 function addContextVariableDefinitions(
   document: DocumentNode,
   contextArguments: StitchContextArgument[],
@@ -2612,13 +2602,11 @@ function addContextVariableDefinitions(
   };
 }
 
-
 function parseTypeString(typeStr: string): TypeNode {
   // Nullable named types are the common case for contextual args (composition
   // requires nullable). Non-null / list forms are rare but supported via parseType.
   return parseType(typeStr);
 }
-
 
 function executeFetchNode(
   node: Extract<StitchPlanNode, { kind: 'Fetch' }>,

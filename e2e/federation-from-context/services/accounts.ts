@@ -21,10 +21,7 @@ createServer(
       {
         typeDefs: parse(/* GraphQL */ `
           extend schema
-            @link(
-              url: "https://specs.apollo.dev/federation/v2.8"
-              import: ["@key", "@shareable"]
-            )
+            @link(url: "https://specs.apollo.dev/federation/v2.8", import: ["@key", "@shareable"])
 
           type Query {
             users: [User]

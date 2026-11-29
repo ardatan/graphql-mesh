@@ -3,8 +3,8 @@ import { buildSubgraphSchema } from '@apollo/subgraph';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import {
   buildStitchPlan,
-  getBackboneExecutorBySchema,
   fieldConfigsWithContextArguments,
+  getBackboneExecutorBySchema,
   injectContextBridgesIntoSelections,
   parseContextSelectionPath,
   readContextValue,
@@ -2489,8 +2489,7 @@ describe('Apollo GraphOS use-contexts doc scenarios', () => {
           type Transaction @key(fields: "id") {
             id: ID!
             amountInUserCurrency(
-              currencyCode: String
-                @fromContext(field: "$userContext { userCurrency { isoCode } }")
+              currencyCode: String @fromContext(field: "$userContext { userCurrency { isoCode } }")
             ): Int
           }
         `),
@@ -2885,14 +2884,10 @@ describe('Apollo GraphOS use-contexts doc scenarios', () => {
         ACCOUNTS @join__graph(name: "accounts", url: "http://accounts")
         TRANSACTIONS @join__graph(name: "transactions", url: "http://transactions")
       }
-      type Query
-        @join__type(graph: ACCOUNTS)
-        @join__type(graph: TRANSACTIONS) {
+      type Query @join__type(graph: ACCOUNTS) @join__type(graph: TRANSACTIONS) {
         user(id: ID!): User @join__field(graph: TRANSACTIONS)
       }
-      type Currency
-        @join__type(graph: ACCOUNTS)
-        @join__type(graph: TRANSACTIONS) {
+      type Currency @join__type(graph: ACCOUNTS) @join__type(graph: TRANSACTIONS) {
         id: ID!
         isoCode: String
       }
@@ -2926,10 +2921,7 @@ describe('Apollo GraphOS use-contexts doc scenarios', () => {
       {
         typeDefs: parse(/* GraphQL */ `
           extend schema
-            @link(
-              url: "https://specs.apollo.dev/federation/v2.8"
-              import: ["@key", "@shareable"]
-            )
+            @link(url: "https://specs.apollo.dev/federation/v2.8", import: ["@key", "@shareable"])
           type Query {
             _accountsPlaceholder: Boolean
           }
@@ -2984,8 +2976,7 @@ describe('Apollo GraphOS use-contexts doc scenarios', () => {
           type Transaction @key(fields: "id") {
             id: ID!
             amountInUserCurrency(
-              currencyCode: String
-                @fromContext(field: "$userContext { userCurrency { isoCode } }")
+              currencyCode: String @fromContext(field: "$userContext { userCurrency { isoCode } }")
             ): Int
           }
         `),

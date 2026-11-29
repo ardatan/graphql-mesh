@@ -39,8 +39,7 @@ createServer(
           type Transaction @key(fields: "id") {
             id: ID!
             amountInUserCurrency(
-              currencyCode: String
-                @fromContext(field: "$userContext { userCurrency { isoCode } }")
+              currencyCode: String @fromContext(field: "$userContext { userCurrency { isoCode } }")
             ): Int
           }
         `),
@@ -57,10 +56,7 @@ createServer(
             __resolveReference(ref: { id: string }) {
               return { __typename: 'Transaction', id: ref.id };
             },
-            amountInUserCurrency(
-              _: unknown,
-              { currencyCode }: { currencyCode?: string | null },
-            ) {
+            amountInUserCurrency(_: unknown, { currencyCode }: { currencyCode?: string | null }) {
               if (currencyCode === 'USD') return 100;
               if (currencyCode === 'EUR') return 90;
               return null;

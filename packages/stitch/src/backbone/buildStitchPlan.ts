@@ -6555,7 +6555,6 @@ function collectContextNeeds(
   return out;
 }
 
-
 function addKeyPathsFromContextPath(
   path: import('./types.js').StitchContextPathSegment[],
   out: string[][],
@@ -7189,9 +7188,7 @@ function liftTrailingInventoryPastParallelJoin(
       continue;
     }
     const siblings = first.nodes.filter(b => b !== branch);
-    if (
-      siblings.some(sib => sequenceContainsFetchDependingOn(sib, last, stitchingInfo, planCtx))
-    ) {
+    if (siblings.some(sib => sequenceContainsFetchDependingOn(sib, last, stitchingInfo, planCtx))) {
       rewrittenBranches.push(branch);
       continue;
     }
@@ -9544,7 +9541,6 @@ function attachContextArgumentsToPlan(
   }
   return node;
 }
-
 
 function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
   const hops: ExecutableHop[] = [];
