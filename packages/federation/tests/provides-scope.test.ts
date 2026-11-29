@@ -1,7 +1,7 @@
 import { parse, print } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { normalizedExecutor } from '@graphql-tools/executor';
-import type { ExecutionRequest } from '@graphql-tools/utils';
+import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { getStitchedSchemaFromLocalSchemas } from './getStitchedSchemaFromLocalSchemas';
 
 describe('@provides only fetches client-requested fields', () => {
@@ -1621,7 +1621,7 @@ describe('@provides only fetches client-requested fields', () => {
       },
     });
 
-    const result = await normalizedExecutor({
+    const result = (await normalizedExecutor({
       schema,
       document: parse(/* GraphQL */ `
         query {
@@ -1633,7 +1633,7 @@ describe('@provides only fetches client-requested fields', () => {
           }
         }
       `),
-    });
+    })) as ExecutionResult;
 
     expect(result.errors).toBeUndefined();
     expect(result).toEqual({

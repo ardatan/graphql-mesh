@@ -1821,42 +1821,104 @@ function partitionSelectionsForSubschema(
  * @provides-covered leaves from unavailable remnants so owner hops fetch
  * keys only.
  */
-function nestedFieldNamesCoveredInAvailable(
+/** Collect nested selections under `fieldName` across available siblings. */
+function selectionsUnderFieldName(
   available: readonly SelectionNode[],
   fieldName: string,
-  concreteName?: string,
-): Set<string> {
-  const names = new Set<string>();
-  const takeFromField = (field: FieldNode) => {
-    if (!field.selectionSet) {
-      return;
-    }
-    for (const n of field.selectionSet.selections) {
-      if (n.kind === Kind.FIELD) {
-        names.add(n.name.value);
-      }
-    }
-  };
+): SelectionNode[] {
+  const out: SelectionNode[] = [];
   for (const a of available) {
-    if (a.kind === Kind.FIELD && a.name.value === fieldName) {
-      if (concreteName == null) {
-        takeFromField(a);
-      }
-      continue;
-    }
-    if (a.kind !== Kind.INLINE_FRAGMENT) {
-      continue;
-    }
-    if (concreteName != null && a.typeCondition?.name.value !== concreteName) {
-      continue;
-    }
-    for (const f of a.selectionSet.selections) {
-      if (f.kind === Kind.FIELD && f.name.value === fieldName) {
-        takeFromField(f);
+    if (a.kind === Kind.FIELD && a.name.value === fieldName && a.selectionSet) {
+      out.push(...a.selectionSet.selections);
+    } else if (a.kind === Kind.INLINE_FRAGMENT) {
+      for (const f of a.selectionSet.selections) {
+        if (f.kind === Kind.FIELD && f.name.value === fieldName && f.selectionSet) {
+          out.push(...f.selectionSet.selections);
+        }
       }
     }
   }
-  return names;
+  return out;
+}
+
+/**
+ * Strip remnant fields already covered by available / @provides, recursively.
+ * A composite name present in available (`edges { node { source { upc } } }`)
+ * must not drop a remnant with deeper uncovered leaves
+ * (`edges { node { source { author { name } } } }`).
+ */
+function stripCoveredRemnantField(
+  field: FieldNode,
+  availableAtLevel: readonly SelectionNode[],
+  providedLeaves: ReadonlySet<string>,
+  providedSelectionSet: SelectionSetNode | undefined,
+  forTypeName: string | undefined,
+  schema: GraphQLSchema | undefined,
+): FieldNode | null {
+  if (field.name.value === '__typename') {
+    return field;
+  }
+  if (!field.selectionSet) {
+    if (providedLeaves.has(field.name.value)) {
+      return null;
+    }
+    // Leaf covered when available has the same field name at this level
+    // (with or without a selection set).
+    for (const a of availableAtLevel) {
+      if (a.kind === Kind.FIELD && a.name.value === field.name.value) {
+        return null;
+      }
+      if (a.kind === Kind.INLINE_FRAGMENT) {
+        for (const f of a.selectionSet.selections) {
+          if (f.kind === Kind.FIELD && f.name.value === field.name.value) {
+            return null;
+          }
+        }
+      }
+    }
+    return field;
+  }
+  const availableUnder = selectionsUnderFieldName(availableAtLevel, field.name.value);
+  const childProvidesSs = getNestedProvidesSelectionSet(
+    providedSelectionSet
+      ? {
+          parentTypeName: forTypeName ?? '',
+          parentFieldName: field.name.value,
+          providedSelectionSet,
+        }
+      : undefined,
+    field.name.value,
+    forTypeName,
+    schema,
+  );
+  const childProvided = childProvidesSs
+    ? fieldNamesFromProvidesSelectionSet(childProvidesSs, forTypeName, schema)
+    : new Set<string>();
+  const remaining: SelectionNode[] = [];
+  for (const nested of field.selectionSet.selections) {
+    if (nested.kind === Kind.INLINE_FRAGMENT || nested.kind === Kind.FRAGMENT_SPREAD) {
+      remaining.push(nested);
+      continue;
+    }
+    if (nested.kind !== Kind.FIELD) {
+      continue;
+    }
+    const stripped = stripCoveredRemnantField(
+      nested,
+      availableUnder,
+      childProvided,
+      childProvidesSs,
+      forTypeName,
+      schema,
+    );
+    if (stripped) {
+      remaining.push(stripped);
+    }
+  }
+  if (!remaining.some(n => n.kind !== Kind.FIELD || n.name.value !== '__typename')) {
+    return null;
+  }
+  return { ...field, selectionSet: selectionSetOf(remaining) };
 }
 
 /** Identity for `@skip`/`@include` — directive name + `if` arg (var or literal). */
@@ -3026,10 +3088,15 @@ function planMergedTypeFollowUps(
   // delegationPlanBuilder / getFieldsNotInSubschema use collectSubFields, which
   // reads nested selections off parent field nodes. Wrap the merged-type fields
   // the same way defaultMergedResolver does at resolve time.
+  // Strip @skip/@include before DPB/collectSubFields. planVars forces gates so
+  // one boolean can keep a branch present — but the same variable on both
+  // `@include` and `@skip` (abstract-types query-14: Book @include(if: $title)
+  // wrapping title + inner Book @skip(if: $title) { sku }) cannot satisfy both;
+  // last-write forcing would omit title. Strip gates for planning; restamp below.
   const planningParentField: FieldNode = {
     kind: Kind.FIELD,
     name: { kind: Kind.NAME, value: typeName },
-    selectionSet: selectionSetOf([...fieldNodes, ...extraSelections]),
+    selectionSet: stripSkipIncludeDeep(selectionSetOf([...fieldNodes, ...extraSelections])),
   };
 
   // Progressive override: fieldConfig.override handlers need context + info.
@@ -4200,6 +4267,10 @@ function planRootField(
           const rootProvidesSS = stitchingInfo.mergedTypes[
             rootType.name
           ]?.providedSelectionsByField?.get(p.owner)?.[fieldName];
+          // Provides / available at the concrete remnant level (siblings of `fn`).
+          const providedAtConcrete = rootProvidesSS
+            ? fieldNamesFromProvidesSelectionSet(rootProvidesSS, concreteName, schema)
+            : new Set<string>();
           for (const fn of stampSkipIncludeOntoFields(
             flattenToFieldNodes(sel.selectionSet.selections, fragments),
             sel.directives,
@@ -4209,49 +4280,16 @@ function planRootField(
             }
             // Nested leaves covered by root @provides (Media.publisher.name) or
             // already on available must not re-fetch via owner Book hop.
-            const providedNestedSs = getNestedProvidesSelectionSet(
-              {
-                parentTypeName: rootType.name,
-                parentFieldName: fieldName,
-                providedSelectionSet: rootProvidesSS,
-              },
-              fn.name.value,
-              concreteName,
-              schema,
-            );
-            const providedNested = providedNestedSs
-              ? fieldNamesFromProvidesSelectionSet(providedNestedSs)
-              : new Set<string>();
-            const fetchedNested = nestedFieldNamesCoveredInAvailable(
-              p.available,
-              fn.name.value,
-              concreteName,
-            );
-            const stripProvidedLeaves = (field: FieldNode): FieldNode | null => {
-              if (!field.selectionSet) {
-                return field;
-              }
-              const remaining: SelectionNode[] = [];
-              for (const nested of field.selectionSet.selections) {
-                if (nested.kind === Kind.INLINE_FRAGMENT || nested.kind === Kind.FRAGMENT_SPREAD) {
-                  remaining.push(nested);
-                  continue;
-                }
-                if (nested.kind !== Kind.FIELD || nested.name.value === '__typename') {
-                  continue;
-                }
-                if (providedNested.has(nested.name.value) || fetchedNested.has(nested.name.value)) {
-                  continue;
-                }
-                remaining.push(nested);
-              }
-              if (!remaining.length) {
-                return null;
-              }
-              return { ...field, selectionSet: selectionSetOf(remaining) };
-            };
+            // Recurse so deep remnants survive under a covered composite name.
             if (!isFieldCovered(fn.name.value, concreteName)) {
-              const stripped = stripProvidedLeaves(fn);
+              const stripped = stripCoveredRemnantField(
+                fn,
+                p.available,
+                providedAtConcrete,
+                rootProvidesSS,
+                concreteName,
+                schema,
+              );
               if (stripped) {
                 remnantFields.push(stripped);
               }
@@ -4262,7 +4300,14 @@ function planRootField(
             if (!fn.selectionSet) {
               continue;
             }
-            const stripped = stripProvidedLeaves(fn);
+            const stripped = stripCoveredRemnantField(
+              fn,
+              p.available,
+              providedAtConcrete,
+              rootProvidesSS,
+              concreteName,
+              schema,
+            );
             if (stripped) {
               remnantFields.push(stripped);
             }
@@ -4479,10 +4524,8 @@ function planRootField(
           // Nested object remainder. Prefer a parent-entity hop (Hive QP:
           // Book ← author { name }), not a hop onto a non-merged child type.
           // Strip leaves already fetched under this field on available / @provides.
-          // Do not drop a composite remnant (`author { email }`) just because the
-          // field name appears in available (`author { id }`) — that skipped the
-          // User email hop in classic typeMerging (chirps.author.email → null).
-          const fetchedNested = nestedFieldNamesCoveredInAvailable(p.available, sel.name.value);
+          // Recurse into composites so deep remnants survive (typeMerging
+          // chirps.author.email; optimizations viewer…source.author.name).
           const rootProvidesSS = stitchingInfo.mergedTypes[
             rootType.name
           ]?.providedSelectionsByField?.get(p.owner)?.[fieldName];
@@ -4499,75 +4542,20 @@ function planRootField(
           const providedNested = nestedProvidesSs
             ? fieldNamesFromProvidesSelectionSet(nestedProvidesSs)
             : new Set<string>();
-          // Selections already under `sel` in available — used to strip leaves
-          // inside composite remnants (available `author { id }` vs remnant
-          // `author { email }`).
-          const availableUnderSel: SelectionNode[] = [];
-          for (const a of p.available) {
-            if (a.kind === Kind.FIELD && a.name.value === sel.name.value && a.selectionSet) {
-              availableUnderSel.push(...a.selectionSet.selections);
-            } else if (a.kind === Kind.INLINE_FRAGMENT) {
-              for (const f of a.selectionSet.selections) {
-                if (f.kind === Kind.FIELD && f.name.value === sel.name.value && f.selectionSet) {
-                  availableUnderSel.push(...f.selectionSet.selections);
-                }
-              }
-            }
-          }
+          const availableUnderSel = selectionsUnderFieldName(p.available, sel.name.value);
           const nestedFields: FieldNode[] = [];
           for (const f of flattenToFieldNodes(sel.selectionSet.selections, fragments)) {
-            if (f.name.value === '__typename') {
-              nestedFields.push(f);
-              continue;
-            }
-            if (!f.selectionSet) {
-              if (fetchedNested.has(f.name.value) || providedNested.has(f.name.value)) {
-                continue;
-              }
-              nestedFields.push(f);
-              continue;
-            }
-            const leavesFetched = nestedFieldNamesCoveredInAvailable(
+            const stripped = stripCoveredRemnantField(
+              f,
               availableUnderSel,
-              f.name.value,
-            );
-            const childProvidesSs = getNestedProvidesSelectionSet(
-              nestedProvidesSs
-                ? {
-                    parentTypeName: namedReturn.name,
-                    parentFieldName: f.name.value,
-                    providedSelectionSet: nestedProvidesSs,
-                  }
-                : undefined,
-              f.name.value,
+              providedNested,
+              nestedProvidesSs,
               returnTypeName ?? undefined,
               schema,
             );
-            const leavesProvided = childProvidesSs
-              ? fieldNamesFromProvidesSelectionSet(childProvidesSs)
-              : new Set<string>();
-            const remaining: SelectionNode[] = [];
-            for (const nested of f.selectionSet.selections) {
-              if (nested.kind === Kind.INLINE_FRAGMENT || nested.kind === Kind.FRAGMENT_SPREAD) {
-                remaining.push(nested);
-                continue;
-              }
-              if (nested.kind !== Kind.FIELD) {
-                continue;
-              }
-              if (nested.name.value === '__typename') {
-                remaining.push(nested);
-                continue;
-              }
-              if (leavesFetched.has(nested.name.value) || leavesProvided.has(nested.name.value)) {
-                continue;
-              }
-              remaining.push(nested);
+            if (stripped) {
+              nestedFields.push(stripped);
             }
-            if (!remaining.some(n => n.kind !== Kind.FIELD || n.name.value !== '__typename')) {
-              continue;
-            }
-            nestedFields.push({ ...f, selectionSet: selectionSetOf(remaining) });
           }
           if (!nestedFields.some(f => f.name.value !== '__typename')) {
             continue;
@@ -7668,6 +7656,31 @@ function stripOwnSkipIncludeDirectives(field: FieldNode): FieldNode {
   };
 }
 
+/** Deep-strip `@skip`/`@include` so DPB/collectSubFields keeps every branch. */
+function stripSkipIncludeDeep(selectionSet: SelectionSetNode): SelectionSetNode {
+  return selectionSetOf(
+    selectionSet.selections.map(sel => {
+      if (sel.kind === Kind.FIELD) {
+        const cleaned = stripOwnSkipIncludeDirectives(sel);
+        return cleaned.selectionSet
+          ? { ...cleaned, selectionSet: stripSkipIncludeDeep(cleaned.selectionSet) }
+          : cleaned;
+      }
+      if (sel.kind === Kind.INLINE_FRAGMENT) {
+        const directives = sel.directives?.filter(
+          d => d.name.value !== 'skip' && d.name.value !== 'include',
+        );
+        return {
+          ...sel,
+          directives: directives?.length ? directives : undefined,
+          selectionSet: stripSkipIncludeDeep(sel.selectionSet),
+        };
+      }
+      return sel;
+    }),
+  );
+}
+
 /**
  * Stamp root-field `@skip`/`@include` as `runIf` on every hop. Keeps the hop
  * set variable-independent so schedules cache and conditional entity hops can
@@ -7694,6 +7707,8 @@ function variablesForcingSkipIncludePresent(
   variableValues: Record<string, any>,
 ): Record<string, any> {
   const forced = { ...variableValues };
+  const includeVars = new Set<string>();
+  const skipVars = new Set<string>();
   const visitDirectives = (directives: readonly DirectiveNode[] | undefined) => {
     for (const dir of directives ?? []) {
       if (dir.name.value !== 'skip' && dir.name.value !== 'include') {
@@ -7703,8 +7718,12 @@ function variablesForcingSkipIncludePresent(
       if (arg?.value.kind !== Kind.VARIABLE) {
         continue;
       }
-      // @skip(if: $v) present when $v is false; @include when $v is true.
-      forced[arg.value.name.value] = dir.name.value === 'include';
+      const name = arg.value.name.value;
+      if (dir.name.value === 'include') {
+        includeVars.add(name);
+      } else {
+        skipVars.add(name);
+      }
     }
   };
   const visitSet = (selectionSet: SelectionSetNode) => {
@@ -7726,6 +7745,21 @@ function variablesForcingSkipIncludePresent(
     }
   };
   visitSet(operation.selectionSet);
+  // @skip(if: $v) present when $v is false; @include when $v is true.
+  // Same variable on both (query-14 `$title`) cannot force both branches —
+  // leave unset; DPB planning strips skip/include (stripSkipIncludeDeep).
+  for (const name of includeVars) {
+    if (skipVars.has(name)) {
+      continue;
+    }
+    forced[name] = true;
+  }
+  for (const name of skipVars) {
+    if (includeVars.has(name)) {
+      continue;
+    }
+    forced[name] = false;
+  }
   return forced;
 }
 
