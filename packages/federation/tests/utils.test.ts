@@ -123,5 +123,24 @@ describe('@graphql-tools/federation utils', () => {
       expect(filtered.getQueryType()?.getFields().visible).toBeDefined();
       expect(filtered.getQueryType()?.getFields().secret).toBeUndefined();
     });
+
+    it('hides elements when inaccessible is linked with as and no import', async () => {
+      const { filterInternalFieldsAndTypes } = await import('../src/utils.js');
+      const schema = buildSchema(/* GraphQL */ `
+        directive @link(url: String, as: String, import: [link__Import]) repeatable on SCHEMA
+        directive @hidden on FIELD_DEFINITION | OBJECT
+        scalar link__Import
+        schema @link(url: "https://specs.apollo.dev/inaccessible/v0.2", as: "hidden") {
+          query: Query
+        }
+        type Query {
+          visible: String
+          secret: String @hidden
+        }
+      `);
+      const filtered = filterInternalFieldsAndTypes(schema);
+      expect(filtered.getQueryType()?.getFields().visible).toBeDefined();
+      expect(filtered.getQueryType()?.getFields().secret).toBeUndefined();
+    });
   });
 });

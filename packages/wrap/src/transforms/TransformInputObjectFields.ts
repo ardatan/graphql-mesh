@@ -156,13 +156,21 @@ export default class TransformInputObjectFields<
               if (inputObjectNodeTransformer != null && originalSchema != null) {
                 const originalType = originalSchema.getType(type.name);
                 if (isInputObjectType(originalType)) {
-                  const asAst = astFromValue(newValue, originalType);
+                  let asAst: ReturnType<typeof astFromValue>;
+                  try {
+                    // Opaque custom scalars (e.g. JSON object values) throw here.
+                    asAst = astFromValue(newValue, originalType);
+                  } catch {
+                    asAst = undefined;
+                  }
                   if (asAst?.kind === Kind.OBJECT) {
                     const next = inputObjectNodeTransformer(type.name, asAst, originalRequest);
                     if (next != null) {
                       return valueFromAST(next, originalType);
                     }
                   }
+                  // Keep remapped JS values when AST conversion fails or the
+                  // transformer returns undefined/null.
                 }
               }
               return newValue;

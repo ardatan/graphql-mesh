@@ -1,11 +1,15 @@
 import {
   defaultFieldResolver,
+  getNullableType,
   GraphQLError,
+  isLeafType,
+  isListType,
   isObjectType,
   Kind,
   type DocumentNode,
   type FragmentDefinitionNode,
   type GraphQLFieldResolver,
+  type GraphQLOutputType,
   type GraphQLSchema,
   type OperationDefinitionNode,
   type SelectionNode,
@@ -208,6 +212,30 @@ function applyBackboneResult(
 }
 
 /**
+ * Subgraph execution returns external (serialized) leaf values. Convert them to
+ * the gateway's internal representation before graphql-js completes the field —
+ * same as classic `resolveExternalValue` for leaf types — so custom scalar
+ * serialize/parseValue pairs are not double-applied.
+ */
+function toGatewayInternalValue(value: any, returnType: GraphQLOutputType): any {
+  if (value == null) {
+    return value;
+  }
+  const type = getNullableType(returnType);
+  if (isLeafType(type)) {
+    try {
+      return type.parseValue(value);
+    } catch {
+      return null;
+    }
+  }
+  if (isListType(type) && Array.isArray(value)) {
+    return value.map(item => toGatewayInternalValue(item, type.ofType));
+  }
+  return value;
+}
+
+/**
  * Install root Query/Mutation proxying resolvers so stock graphql-js `execute`
  * proxies once into the shared {@link executor}, then returns cached
  * root values — same idea as wrapSchema's proxying resolvers, but the target
@@ -275,7 +303,10 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
         if (cacheKey) {
           const cached = planResultByContext.get(cacheKey);
           if (cached != null) {
-            return applyBackboneResult(cached, responseKey);
+            return toGatewayInternalValue(
+              applyBackboneResult(cached, responseKey),
+              info.returnType,
+            );
           }
         }
 
@@ -310,7 +341,8 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
         }
         return handleMaybePromise(
           () => pending,
-          result => applyBackboneResult(result, responseKey),
+          result =>
+            toGatewayInternalValue(applyBackboneResult(result, responseKey), info.returnType),
         );
       };
       backboneRootProxies.add(proxy);

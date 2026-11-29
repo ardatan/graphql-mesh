@@ -1776,9 +1776,9 @@ type Query {
     const query = '{ getTestScalar }';
     const response = await graphql({ schema: stitchedSchema, source: query });
 
-    // Subschema serialize(slice(1)) then gateway override serialize(slice(2))
-    // on the delegated leaf: '_test' → 'test' → 'st'.
-    expect(response.data?.['getTestScalar']).toBe('st');
+    // Subschema serializes '_test' → 'test'; gateway parseValue → '__test',
+    // then serialize(slice(2)) → 'test' (classic leaf parity).
+    expect(response.data?.['getTestScalar']).toBe('test');
   });
 
   test('can override scalars with new internal values when using default input types', async () => {
@@ -1818,8 +1818,8 @@ type Query {
     const query = '{ getTestScalar }';
     const response = await graphql({ schema: stitchedSchema, source: query });
 
-    // Same sub→gateway leaf serialize chain as the previous override test.
-    expect(response.data?.['getTestScalar']).toBe('st');
+    // Same sub→gateway external→internal→serialize chain as the previous test.
+    expect(response.data?.['getTestScalar']).toBe('test');
   });
 
   test('can use @include directives', async () => {
