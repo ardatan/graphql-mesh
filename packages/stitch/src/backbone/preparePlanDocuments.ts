@@ -1,5 +1,7 @@
 import {
+  doTypesOverlap,
   getNamedType,
+  isAbstractType,
   isInterfaceType,
   isNullableType,
   isObjectType,
@@ -9,6 +11,7 @@ import {
   type DirectiveNode,
   type DocumentNode,
   type FieldNode,
+  type GraphQLNamedType,
   type GraphQLObjectType,
   type GraphQLSchema,
   type OperationDefinitionNode,
@@ -51,6 +54,25 @@ function pushOrMergeField(next: SelectionNode[], seen: Map<string, number>, sel:
 }
 
 /**
+ * True when a fragment type condition can apply under `parentType` on the
+ * target schema (same rule as GraphQL execution: types must overlap).
+ */
+function fragmentTypeOverlapsParent(
+  schema: GraphQLSchema,
+  parentType: GraphQLNamedType,
+  typeConditionName: string,
+): boolean {
+  const condType = schema.getType(typeConditionName);
+  if (!condType || !(isObjectType(condType) || isAbstractType(condType))) {
+    return false;
+  }
+  if (!(isObjectType(parentType) || isAbstractType(parentType))) {
+    return false;
+  }
+  return doTypesOverlap(schema, parentType, condType);
+}
+
+/**
  * True when every nested field in `selectionSet` exists on the target type
  * (recursively). Used before injecting key deps so incomplete composite keys
  * (warehouse { code } when target lacks code) are dropped rather than sent.
@@ -82,13 +104,17 @@ function nestedDepsExistOnTarget(
       }
       if (sel.kind === Kind.INLINE_FRAGMENT) {
         const on = sel.typeCondition?.name.value ?? typeName;
-        if (!nestedDepsExistOnTarget(sel.selectionSet, on, schema, fragments)) {
+        if (
+          (sel.typeCondition && !fragmentTypeOverlapsParent(schema, type, on)) ||
+          !nestedDepsExistOnTarget(sel.selectionSet, on, schema, fragments)
+        ) {
           return false;
         }
       } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
         const frag = fragments[sel.name.value];
         if (
           !frag ||
+          !fragmentTypeOverlapsParent(schema, type, frag.typeCondition.name.value) ||
           !nestedDepsExistOnTarget(
             frag.selectionSet,
             frag.typeCondition.name.value,
@@ -128,13 +154,17 @@ function nestedDepsExistOnTarget(
       }
     } else if (sel.kind === Kind.INLINE_FRAGMENT) {
       const on = sel.typeCondition?.name.value ?? typeName;
-      if (!nestedDepsExistOnTarget(sel.selectionSet, on, schema, fragments)) {
+      if (
+        (sel.typeCondition && !fragmentTypeOverlapsParent(schema, type, on)) ||
+        !nestedDepsExistOnTarget(sel.selectionSet, on, schema, fragments)
+      ) {
         return false;
       }
     } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
       const frag = fragments[sel.name.value];
       if (
         !frag ||
+        !fragmentTypeOverlapsParent(schema, type, frag.typeCondition.name.value) ||
         !nestedDepsExistOnTarget(frag.selectionSet, frag.typeCondition.name.value, schema, fragments)
       ) {
         return false;

@@ -2322,25 +2322,36 @@ export interface GetStitchedSchemaFromSupergraphSdlOpts extends GetStitchingOpti
  * `localFields`. External post-stitch mapSchema is unsupported.
  */
 export function getStitchedSchemaFromSupergraphSdl(opts: GetStitchedSchemaFromSupergraphSdlOpts) {
-  const stitchSchemasOpts = getStitchingOptionsFromSupergraphSdl(opts);
-  const federationOnStitchedSchema = stitchSchemasOpts.onStitchedSchema;
+  // Build filter + progressive-override metadata without the user hook so we can
+  // guarantee filter once and opts.onStitchedSchema once after onStitchingOptions
+  // (wrap / restore / replace must not double-prefix root fields).
+  const userOnStitchedSchema = opts.onStitchedSchema;
+  const stitchSchemasOpts = getStitchingOptionsFromSupergraphSdl({
+    ...opts,
+    onStitchedSchema: undefined,
+  });
+  const filterOnStitchedSchema = stitchSchemasOpts.onStitchedSchema!;
   opts.onStitchingOptions?.(stitchSchemasOpts);
-  // Filtering (and progressive-override metadata install) must stay mandatory:
-  // compose any onStitchingOptions replacement with the federation hook instead
-  // of letting it replace filterInternalFieldsAndTypes before proxy install.
-  if (
-    federationOnStitchedSchema != null &&
-    stitchSchemasOpts.onStitchedSchema !== federationOnStitchedSchema
-  ) {
-    const callerOnStitchedSchema = stitchSchemasOpts.onStitchedSchema;
-    stitchSchemasOpts.onStitchedSchema = (schema: GraphQLSchema) => {
-      let next = federationOnStitchedSchema(schema) || schema;
-      if (callerOnStitchedSchema) {
-        next = callerOnStitchedSchema(next) || next;
+  const afterHook = stitchSchemasOpts.onStitchedSchema ?? filterOnStitchedSchema;
+
+  stitchSchemasOpts.onStitchedSchema = (schema: GraphQLSchema) => {
+    let next = filterOnStitchedSchema(schema) || schema;
+    if (afterHook === filterOnStitchedSchema || afterHook === userOnStitchedSchema) {
+      // Unchanged, or restored raw user hook: apply user once after filter.
+      if (userOnStitchedSchema) {
+        next = userOnStitchedSchema(next) || next;
       }
       return next;
-    };
-  }
+    }
+    // Replacement or wrap of the filter hook: user once, then the post-filter
+    // hook once. Non-delegating replacements receive the filtered schema;
+    // wraps that re-call filter see an already-filtered schema (idempotent).
+    if (userOnStitchedSchema) {
+      next = userOnStitchedSchema(next) || next;
+    }
+    next = afterHook(next) || next;
+    return next;
+  };
   return stitchSchemas(stitchSchemasOpts);
 }
 

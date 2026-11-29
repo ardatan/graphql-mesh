@@ -106,6 +106,13 @@ function resolveInfoForProgressiveOverride(
     fragments: {},
     rootValue: request.rootValue,
     variableValues: request.variables ?? {},
+    // gql17 GraphQLResolveInfo contract — progressive-override handlers that
+    // only read `operation` never call these; stubs keep the stand-in honest.
+    getAbortSignal: () => undefined,
+    getAsyncHelpers: () => ({
+      promiseAll: (values: readonly unknown[]) => Promise.all(values),
+      track: () => undefined,
+    }),
   } as unknown as GraphQLResolveInfo;
 }
 
@@ -270,8 +277,9 @@ export function executor(
         return result;
       }
       // Always project: lifts ExternalObject / unpathed errors into
-      // ExecutionResult.errors (unavailable-subgraph). Local root leaf
-      // internals stay gateway-shaped via LOCAL_ROOT_LEAF_KEYS inside projection.
+      // ExecutionResult.errors (unavailable-subgraph). Root-proxy requests
+      // (`request.info`) keep local root leaves gateway-internal; direct
+      // executor clients receive serialized wire values.
       const projectionErrors: GraphQLError[] = [];
       // Projection reads skip/include / args via getVariableValues — fill
       // defaults and drop Yoga ghosts on-demand for every declared name.
@@ -286,6 +294,7 @@ export function executor(
         result.data as any,
         requestWithCoercedVars.context,
         projectionErrors,
+        request.info != null,
       ) as any;
       if (!projectionErrors.length) {
         return { ...result, data };

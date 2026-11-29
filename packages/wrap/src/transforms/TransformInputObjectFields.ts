@@ -93,10 +93,19 @@ function jsFromTransformedInputAst(
     return jsFromTransformedInputObject(node, nullableType, originalJs, variables);
   }
 
-  // SCALAR / ENUM leaf — prefer the pre-transform JS value when present so
-  // opaque scalars are not re-coerced; otherwise untyped AST (injected leaves).
+  // SCALAR / ENUM leaf — keep the original external value when unchanged so
+  // opaque scalars are not re-coerced; convert only when the AST differs.
   if (originalJs !== undefined) {
-    return originalJs;
+    let originalAst: ValueNode | null | undefined;
+    try {
+      originalAst = astFromValue(originalJs, type);
+    } catch {
+      originalAst = null;
+    }
+    if (originalAst == null || print(originalAst) === print(node)) {
+      return originalJs;
+    }
+    return valueFromASTUntyped(node, variables);
   }
   return valueFromASTUntyped(node, variables);
 }
@@ -125,10 +134,20 @@ function jsFromTransformedInputObject(
     const named = getNamedType(field.type);
 
     if (isLeafType(named) && hadOriginal && fieldNode.value.kind !== Kind.VARIABLE) {
+      // Lists of opaque leaves: compare/convert per item so an unchanged object
+      // item is not re-stringified when a sibling literal changes.
+      if (isListType(getNullableType(field.type))) {
+        result[fieldName] = jsFromTransformedInputAst(
+          fieldNode.value,
+          field.type,
+          originalObj![fieldName],
+          variables,
+        );
+        continue;
+      }
       // Keep the original external value only when the transformer left this
-      // leaf unchanged (identity custom scalars). Changed literals — including
-      // explicit nulls and lists of leaf values — use valueFromASTUntyped so
-      // they are not re-coerced via scalar parseLiteral.
+      // leaf unchanged (identity custom scalars). Changed literals use
+      // valueFromASTUntyped so they are not re-coerced via scalar parseLiteral.
       let originalAst: ValueNode | null | undefined;
       try {
         originalAst = astFromValue(originalObj![fieldName], field.type);

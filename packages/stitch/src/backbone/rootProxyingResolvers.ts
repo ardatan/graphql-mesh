@@ -23,6 +23,7 @@ import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import { memoize2, type ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { executor } from './executor.js';
+import { SUPPLIED_VARIABLE_NAMES } from './executeStitchPlan.js';
 
 /** Set on context while backbone execute runs so root Islands skip proxying. */
 export const BACKBONE_EXECUTING = Symbol.for('graphql-tools.stitch.backboneExecuting');
@@ -383,16 +384,34 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
         if (!pending) {
           // GraphQL 17: info.variableValues is `{ coerced, sources }` — unwrap
           // so File/upload scalars and other runtime values reach subgraphs
-          // (same as classic delegate/createRequest).
+          // (same as classic delegate/createRequest). Track `sources` keys so
+          // coerced defaults are not treated as client-supplied on raw hops.
+          const coercedVars = getCoercedVariableValues(info.variableValues) ?? {};
           const request: ExecutionRequest = {
             document: memoizedRootProxyDocument(info.operation, info.fragments ?? EMPTY_FRAGMENTS),
-            variables: getCoercedVariableValues(info.variableValues) ?? {},
+            variables: coercedVars,
             context,
             rootValue: root,
             operationName: info.operation.name?.value,
             // Shared executor: omit schema → request.info.schema.
             info,
           };
+          const vv = info.variableValues as
+            | { sources?: Record<string, unknown>; coerced?: unknown }
+            | Record<string, unknown>
+            | undefined;
+          if (
+            vv != null &&
+            typeof vv === 'object' &&
+            Object.hasOwn(vv, 'sources') &&
+            Object.hasOwn(vv, 'coerced') &&
+            (vv as { sources: unknown }).sources != null &&
+            typeof (vv as { sources: unknown }).sources === 'object'
+          ) {
+            (request as any)[SUPPLIED_VARIABLE_NAMES] = Object.keys(
+              (vv as { sources: Record<string, unknown> }).sources,
+            );
+          }
           // Sync backbone results stay sync (fakePromise) - no Promise.resolve
           // microtask. Share one MaybePromise across sibling root fields.
           pending = handleMaybePromise(

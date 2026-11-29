@@ -36,6 +36,8 @@ interface HoistFieldTransformationContext extends Record<string, any> {
   wrapperAliases?: Set<string>;
   /** Client response keys requested under this hoist (for empty-list results). */
   hoistedResponseKeys?: Set<string>;
+  /** Per outermost wrapper alias → response keys (aliases with distinct args). */
+  hoistedKeysByWrapper?: Map<string, Set<string>>;
 }
 
 export default class HoistField<
@@ -92,13 +94,26 @@ export default class HoistField<
             // Client response key before rename (alias or hoisted field name).
             const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
             ctx.hoistedResponseKeys?.add(responseKey);
-            return wrapFieldNode(
+            const wrapped = wrapFieldNode(
               renameFieldNode(fieldNode, oldFieldName),
               pathToField,
               alias,
               argLevels,
               ctx,
             );
+            // Distinct arg wrappers must not share response keys in the
+            // sample-free nested-list path (a/b aliases with different which:).
+            const wrapperAlias = wrapped.alias?.value;
+            if (wrapperAlias != null) {
+              const byWrapper = (ctx.hoistedKeysByWrapper ??= new Map());
+              let keys = byWrapper.get(wrapperAlias);
+              if (!keys) {
+                keys = new Set();
+                byWrapper.set(wrapperAlias, keys);
+              }
+              keys.add(responseKey);
+            }
+            return wrapped;
           },
         },
       },
@@ -225,6 +240,7 @@ export default class HoistField<
   ): ExecutionRequest {
     transformationContext.wrapperAliases = new Set();
     transformationContext.hoistedResponseKeys = new Set();
+    transformationContext.hoistedKeysByWrapper = new Map();
     return this.transformer.transformRequest(
       originalRequest,
       delegationContext,
@@ -416,7 +432,9 @@ export function unwrapValue(
         // Missing object sample does not mean the list is empty — nested lists
         // (e.g. [[{ name }]]) and [null,null] must keep structure/null slots.
         // Assign [] only when the source list is actually empty.
-        const keys = transformationContext?.hoistedResponseKeys;
+        const keys =
+          transformationContext?.hoistedKeysByWrapper?.get(wrapperKey) ??
+          transformationContext?.hoistedResponseKeys;
         if (keys?.size) {
           for (const key of keys) {
             if (!(key in originalValue)) {

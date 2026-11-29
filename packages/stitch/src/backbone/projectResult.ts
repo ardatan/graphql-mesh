@@ -162,6 +162,12 @@ export function projectDataToOperation(
   contextValue?: any,
   /** Collect projection-time field errors (function throws) when provided. */
   errors?: GraphQLError[],
+  /**
+   * When true (root-proxy path), keep local Island root leaves gateway-internal
+   * so graphql-js can serialize once. Direct executor clients pass false and
+   * receive already-serialized wire values.
+   */
+  preserveLocalRootLeaves = false,
 ): Record<string, any> | null | undefined {
   if (data == null) {
     return data;
@@ -189,18 +195,19 @@ export function projectDataToOperation(
     const fieldNode = fieldNodes[0]!;
     const field = rootType.getFields()[fieldNode.name.value];
     const raw = data[responseKey];
-    // Local Island root leaves stay gateway-internal through projection so
-    // root proxies can skip parseValue (asymmetric serialize/parseValue scalars).
-    // Direct executor clients still receive serialized values via graphql-js
-    // serialize on the schema path, or via projectValue when unmarked.
+    // Local Island root leaves: root proxies keep gateway-internal values
+    // (graphql-js serialize once). Direct executor serializes here for clients.
     if (
       localRootLeafKeys?.has(responseKey) &&
       field != null &&
       isLeafType(getNamedType(field.type))
     ) {
-      projected[responseKey] = raw;
-      projectedLocalLeafKeys!.add(responseKey);
-      continue;
+      if (preserveLocalRootLeaves) {
+        projected[responseKey] = raw;
+        projectedLocalLeafKeys!.add(responseKey);
+        continue;
+      }
+      // Fall through to projectValue with fromSubgraph=false so leaf serialize runs.
     }
     const fromSubgraph =
       data != null && typeof data === 'object' && OBJECT_SUBSCHEMA_SYMBOL in data;
@@ -272,6 +279,14 @@ function projectValue(
     return value;
   }
   if (Array.isArray(value)) {
+    // Advance the output type one list level so [[Item!]] nullability is
+    // checked against Item!, not the outer list's item type.
+    const listType =
+      fieldConfig?.type != null ? getNullableType(fieldConfig.type) : undefined;
+    const itemFieldConfig =
+      listType != null && isListType(listType)
+        ? { ...fieldConfig!, type: listType.ofType }
+        : fieldConfig;
     return value.map((item, index) => {
       const itemPath = [...responsePath, index];
       try {
@@ -284,7 +299,7 @@ function projectValue(
           item,
           fromSubgraph,
           parent,
-          fieldConfig,
+          itemFieldConfig,
           contextValue,
           itemPath,
           errors,

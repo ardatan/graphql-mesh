@@ -33,7 +33,15 @@ function sortRecursive(a: ASTNode) {
       attrValue.sort((b: ASTNode, c: ASTNode) => {
         sortRecursive(b);
         sortRecursive(c);
-        return compareNodes(b, c);
+        const cmp = compareNodes(b, c);
+        if (cmp !== 0) {
+          return cmp;
+        }
+        // Inline fragments share kind with no name/alias — print as tie-break
+        // so selection order normalizes stably under reversed input.
+        const pb = print(b);
+        const pc = print(c);
+        return pb < pc ? -1 : pb > pc ? 1 : 0;
       });
     } else if (
       attrValue != null &&

@@ -67,6 +67,15 @@ import type {
 const BACKBONE_HYDRATED = Symbol.for('graphql-tools.stitch.backboneHydrated');
 
 /**
+ * Optional on ExecutionRequest: own names actually supplied by the client
+ * (GraphQL 17 `variableValues.sources` keys). Root proxies set this so coerced
+ * defaults are not treated as client-supplied for raw hop forwarding.
+ */
+export const SUPPLIED_VARIABLE_NAMES = Symbol.for(
+  'graphql-tools.stitch.suppliedVariableNames',
+);
+
+/**
  * Names present on the inbound request before on-demand default fill.
  * Keyed by the live `variableValues` object allocated per execute.
  */
@@ -1611,13 +1620,13 @@ function executeFetchNode(
     }
     let variables: Record<string, any> | undefined;
     if (node.variableNames?.length) {
-      variables = {};
+      variables = Object.create(null);
       for (const name of node.variableNames) {
         ensureVariableValue(ctx.variableValues, name, ctx.variableDefaults);
         if (!shouldForwardRawHopVariable(ctx, name)) {
           continue;
         }
-        if (name in ctx.variableValues) {
+        if (Object.prototype.hasOwnProperty.call(ctx.variableValues, name)) {
           variables[name] = ctx.variableValues[name];
         }
       }
@@ -2066,15 +2075,35 @@ function executeIslandNode(
       return;
     }
     const usedVars = collectUsedVariableNames(node.fieldNode);
+    const usedFragments = new Set<string>();
+    const visitedFragments = new Set<string>();
+    const collectFragmentClosure = (spreadName: string) => {
+      if (visitedFragments.has(spreadName)) {
+        return;
+      }
+      visitedFragments.add(spreadName);
+      const frag = ctx.fragments[spreadName];
+      if (!frag) {
+        return;
+      }
+      usedFragments.add(spreadName);
+      visit(frag, {
+        Variable(v) {
+          usedVars.add(v.name.value);
+        },
+        FragmentSpread(spread) {
+          collectFragmentClosure(spread.name.value);
+        },
+      });
+    };
+    visit(node.fieldNode, {
+      FragmentSpread(spread) {
+        collectFragmentClosure(spread.name.value);
+      },
+    });
     const variableDefinitions = (ctx.operation.variableDefinitions ?? []).filter(def =>
       usedVars.has(def.variable.name.value),
     );
-    const usedFragments = new Set<string>();
-    visit(node.fieldNode, {
-      FragmentSpread(spread) {
-        usedFragments.add(spread.name.value);
-      },
-    });
     const fragmentDefs = [...usedFragments]
       .map(name => ctx.fragments[name])
       .filter((f): f is NonNullable<typeof f> => f != null);
@@ -2808,11 +2837,12 @@ function bindMergeHopVariables(
   ctx: BackboneExecutionContext,
   mergeVariableName?: string,
 ): Record<string, any> {
-  let variables = { ...mergeArgs };
+  let variables: Record<string, any> = Object.assign(Object.create(null), mergeArgs);
   if (mergeVariableName) {
     const keys = Object.keys(mergeArgs);
     if (keys.length === 1 && keys[0] !== mergeVariableName) {
-      variables = { [mergeVariableName]: mergeArgs[keys[0]!] };
+      variables = Object.create(null);
+      variables[mergeVariableName] = mergeArgs[keys[0]!];
     }
   }
   if (!clientVariableNames?.length) {
@@ -2823,7 +2853,7 @@ function bindMergeHopVariables(
     if (!shouldForwardRawHopVariable(ctx, name)) {
       continue;
     }
-    if (name in ctx.variableValues) {
+    if (Object.prototype.hasOwnProperty.call(ctx.variableValues, name)) {
       variables[name] = ctx.variableValues[name];
     }
   }
@@ -3030,9 +3060,19 @@ export function executeStitchPlan(
   const requestVariables: Record<string, any> = { ...(request.variables ?? {}) };
   const variableValues: Record<string, any> = { ...requestVariables };
   const suppliedVariableNames = new Set<string>();
-  for (const name of Object.keys(requestVariables)) {
-    if (requestVariables[name] !== undefined) {
+  const suppliedFromRequest = (request as any)[SUPPLIED_VARIABLE_NAMES] as
+    | ReadonlyArray<string>
+    | ReadonlySet<string>
+    | undefined;
+  if (suppliedFromRequest) {
+    for (const name of suppliedFromRequest) {
       suppliedVariableNames.add(name);
+    }
+  } else {
+    for (const name of Object.keys(requestVariables)) {
+      if (requestVariables[name] !== undefined) {
+        suppliedVariableNames.add(name);
+      }
     }
   }
   suppliedVariableNamesByValues.set(variableValues, suppliedVariableNames);

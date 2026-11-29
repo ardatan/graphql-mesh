@@ -8093,21 +8093,26 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
             if (!sameScc(i, j) || !isKeyParentEdge(i, j) || predIsSinglePath(j)) {
               continue;
             }
-            let hasAlt = false;
-            for (const cp of hopFlattenPaths(hops[i]!)) {
+            // markDrop removes the wait for every flatten path of i — only drop
+            // when every path that depended on j still has another producer.
+            const consumerPaths = hopFlattenPaths(hops[i]!);
+            const predPaths = hopFlattenPaths(hops[j]!);
+            let safeToDrop = true;
+            let touched = false;
+            for (const cp of consumerPaths) {
               if (cp.length < 1) continue;
               const parent = cp.slice(0, -1);
-              const predPaths = hopFlattenPaths(hops[j]!);
-              if (
-                predPaths.some(pp => pathsEqual(pp, parent)) &&
-                !predPaths.some(pp => pathsEqual(pp, cp)) &&
-                keyParentCount(i, cp) > 1
-              ) {
-                hasAlt = true;
+              const jSuppliesParent = predPaths.some(pp => pathsEqual(pp, parent));
+              if (!jSuppliesParent || predPaths.some(pp => pathsEqual(pp, cp))) {
+                continue;
+              }
+              touched = true;
+              if (keyParentCount(i, cp) <= 1) {
+                safeToDrop = false;
                 break;
               }
             }
-            if (hasAlt) {
+            if (touched && safeToDrop) {
               markDrop(i, j);
               removed = true;
               break outer5b;
@@ -8134,6 +8139,27 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
             }
             for (const j of preds[i]!) {
               if (!sameScc(i, j) || !isKeyParentEdge(i, j) || predIsSinglePath(j)) {
+                continue;
+              }
+              // Same safety as outer5b: every path that used j must keep another producer.
+              const consumerPaths = hopFlattenPaths(hops[i]!);
+              const predPaths = hopFlattenPaths(hops[j]!);
+              let safeToDrop = true;
+              let touched = false;
+              for (const cp of consumerPaths) {
+                if (cp.length < 1) continue;
+                const parent = cp.slice(0, -1);
+                const jSuppliesParent = predPaths.some(pp => pathsEqual(pp, parent));
+                if (!jSuppliesParent || predPaths.some(pp => pathsEqual(pp, cp))) {
+                  continue;
+                }
+                touched = true;
+                if (keyParentCount(i, cp) <= 1) {
+                  safeToDrop = false;
+                  break;
+                }
+              }
+              if (!touched || !safeToDrop) {
                 continue;
               }
               const depth = maxPathLen(i);
