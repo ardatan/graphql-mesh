@@ -33,9 +33,14 @@ import {
   getDefinedRootType,
   isDangerousObjectKey,
   shouldIncludeNode,
+  type ExecutionResult,
 } from '@graphql-tools/utils';
 import { asGetArgumentValuesVariables } from '../variableValues.js';
-import { copyPlanResolvedFields, PLAN_RESOLVED_KEYS } from './planResolvedFields.js';
+import {
+  copyPlanResolvedFields,
+  isPlanResolvedField,
+  PLAN_RESOLVED_KEYS,
+} from './planResolvedFields.js';
 
 /** Same key executeStitchPlan / rootProxy use for local Island root leaves. */
 const LOCAL_ROOT_LEAF_KEYS = Symbol.for('graphql-tools.stitch.localRootLeafKeys');
@@ -103,14 +108,15 @@ function stripExternalAnnotationsForClient(value: any): any {
 }
 
 function pushProjectionError(
-  errors: GraphQLError[] | undefined,
+  result: ExecutionResult,
   err: unknown,
   fieldNodes: FieldNode[],
   responsePath: ReadonlyArray<string | number>,
 ): void {
-  if (!errors) {
-    return;
+  if (result.errors == null) {
+    (result as { errors?: GraphQLError[] }).errors = [];
   }
+  const errors = result.errors as GraphQLError[];
   if (err instanceof GraphQLError) {
     errors.push(
       err.path?.length
@@ -148,26 +154,26 @@ function listItemTypeIsNullable(fieldType: GraphQLOutputType | undefined): boole
 /**
  * Project execution data down to the client operation selection set.
  * Drops planning-only fields such as unrequested `__typename`.
+ * Mutates `result.data` (and `result.errors` when projection fails).
  */
 export function projectDataToOperation(
   schema: GraphQLSchema,
   operation: OperationDefinitionNode,
   fragments: Record<string, FragmentDefinitionNode>,
   variableValues: Record<string, any>,
-  data: Record<string, any> | null | undefined,
+  result: ExecutionResult,
   /** Optional gateway context for function-valued field resolution. */
   contextValue?: any,
-  /** Collect projection-time field errors (function throws) when provided. */
-  errors?: GraphQLError[],
   /**
    * When true (root-proxy path), keep local Island root leaves gateway-internal
    * so graphql-js can serialize once. Direct executor clients pass false and
    * receive already-serialized wire values.
    */
   preserveLocalRootLeaves = false,
-): Record<string, any> | null | undefined {
+): void {
+  const data = result.data as Record<string, any> | null | undefined;
   if (data == null) {
-    return data;
+    return;
   }
   const rootType = getDefinedRootType(schema, operation.operation);
   const { fields } = collectFields(
@@ -185,6 +191,7 @@ export function projectDataToOperation(
       ? ((data as any)[LOCAL_ROOT_LEAF_KEYS] as Set<string> | undefined)
       : undefined;
   const projectedLocalLeafKeys = localRootLeafKeys?.size ? new Set<string>() : undefined;
+  let nonNullRootNulled = false;
   for (const [responseKey, fieldNodes] of fields) {
     if (!Object.prototype.hasOwnProperty.call(data, responseKey)) {
       continue;
@@ -226,21 +233,15 @@ export function projectDataToOperation(
         field ?? null,
         contextValue,
         [responseKey],
-        errors,
+        result,
       );
     } catch (err) {
       projected[responseKey] = null;
-      if (errors) {
-        pushProjectionError(errors, err, fieldNodes, [responseKey]);
-      } else if (err instanceof GraphQLError) {
-        throw err;
-      } else {
-        throw new GraphQLError(err instanceof Error ? err.message : String(err), {
-          nodes: fieldNodes,
-          path: [responseKey],
-          originalError: err instanceof Error ? err : undefined,
-        });
+      if (field && isNonNullType(field.type)) {
+        // Non-null root: entire data must be null (siblings are not preserved).
+        nonNullRootNulled = true;
       }
+      pushProjectionError(result, err, fieldNodes, [responseKey]);
     }
   }
   if (projectedLocalLeafKeys?.size) {
@@ -251,7 +252,7 @@ export function projectDataToOperation(
       writable: true,
     });
   }
-  return projected;
+  result.data = nonNullRootNulled ? null : projected;
 }
 
 function projectValue(
@@ -274,8 +275,8 @@ function projectValue(
   contextValue?: any,
   /** Response path for function-throw errors. */
   responsePath: ReadonlyArray<string | number> = [],
-  /** Collect projection-time field errors when provided (direct executor). */
-  errors?: GraphQLError[],
+  /** Execution result — projection errors are appended here. */
+  result: ExecutionResult,
 ): any {
   if (value == null) {
     return value;
@@ -303,16 +304,13 @@ function projectValue(
           itemFieldConfig,
           contextValue,
           itemPath,
-          errors,
+          result,
         );
       } catch (err) {
         if (!listItemTypeIsNullable(fieldConfig?.type)) {
           throw err;
         }
-        pushProjectionError(errors, err, fieldNodes, itemPath);
-        if (!errors) {
-          throw err;
-        }
+        pushProjectionError(result, err, fieldNodes, itemPath);
         return null;
       }
     });
@@ -391,7 +389,12 @@ function projectValue(
     }
     try {
       return stripExternalAnnotationsForClient(runtimeType.serialize(value));
-    } catch {
+    } catch (err) {
+      // Subgraph wire passthrough is the early `fromSubgraph` branch above.
+      // Local Island failures must surface — do not leak rejected primitives.
+      if (!fromSubgraph) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
       if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
         return value;
       }
@@ -465,7 +468,7 @@ function projectValue(
       value,
       contextValue,
       responsePath,
-      errors,
+      result,
     );
   }
   if (!objectType) {
@@ -503,7 +506,9 @@ function projectValue(
     const raw = Object.prototype.hasOwnProperty.call(value, responseKey)
       ? value[responseKey]
       : value[nestedFieldNode.name.value];
-    const fromSubgraph = OBJECT_SUBSCHEMA_SYMBOL in value;
+    // Plan-resolved Island leaves on a Fetch-stamped parent must still serialize.
+    const fromSubgraph =
+      OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, responseKey);
     const nestedPath = [...responsePath, responseKey];
     try {
       projected[responseKey] = projectValue(
@@ -518,7 +523,7 @@ function projectValue(
         field ?? null,
         contextValue,
         nestedPath,
-        errors,
+        result,
       );
     } catch (err) {
       // Nullable nested field: null only this key so siblings (e.g. viewer.name)
@@ -527,10 +532,7 @@ function projectValue(
         throw err;
       }
       projected[responseKey] = null;
-      pushProjectionError(errors, err, nestedFieldNodes, nestedPath);
-      if (!errors) {
-        throw err;
-      }
+      pushProjectionError(result, err, nestedFieldNodes, nestedPath);
     }
   }
   // Abstract parent fields need __typename for graphql-js resolveType even when
@@ -587,7 +589,7 @@ function projectInterfaceObjectValue(
   value: Record<string, any>,
   contextValue?: any,
   responsePath: ReadonlyArray<string | number> = [],
-  errors?: GraphQLError[],
+  result: ExecutionResult,
 ): Record<string, any> {
   const projected = Object.create(null);
   const abstractFields =
@@ -608,7 +610,8 @@ function projectInterfaceObjectValue(
     }
     const field = abstractFields[fieldNode.name.value];
     const raw = hasResponseKey ? value[responseKey] : value[fieldNode.name.value];
-    const fromSubgraph = OBJECT_SUBSCHEMA_SYMBOL in value;
+    const fromSubgraph =
+      OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, responseKey);
     const nestedPath = [...responsePath, responseKey];
     try {
       projected[responseKey] = projectValue(
@@ -623,17 +626,14 @@ function projectInterfaceObjectValue(
         field ?? null,
         contextValue,
         nestedPath,
-        errors,
+        result,
       );
     } catch (err) {
       if (field?.type != null && isNonNullType(field.type as GraphQLOutputType)) {
         throw err;
       }
       projected[responseKey] = null;
-      pushProjectionError(errors, err, [fieldNode], nestedPath);
-      if (!errors) {
-        throw err;
-      }
+      pushProjectionError(result, err, [fieldNode], nestedPath);
     }
   };
 

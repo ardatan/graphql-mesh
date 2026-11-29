@@ -165,6 +165,15 @@ export type StitchPlanNode =
       elseClause?: StitchPlanNode;
     };
 
+/** Shared empty fragments map (incomplete plans / stub ResolveInfo). */
+export const EMPTY_FRAGMENTS: Record<string, FragmentDefinitionNode> = Object.freeze({});
+
+/** Shared empty Parallel root for incomplete / collapsed-empty plans. */
+export const EMPTY_PARALLEL: Extract<StitchPlanNode, { kind: 'Parallel' }> = Object.freeze({
+  kind: 'Parallel',
+  nodes: Object.freeze([]) as readonly StitchPlanNode[] as StitchPlanNode[],
+});
+
 /**
  * Cached in-degree schedule for continuous dispatch. Hop indices match
  * {@link collectExecutableHops} order. Prefer `runIf` (var-independent hop set)
@@ -204,6 +213,18 @@ export interface BackboneExecutionContext {
   operation: OperationDefinitionNode;
   fragments: Record<string, FragmentDefinitionNode>;
   variableValues: Record<string, any>;
+  /**
+   * Explicit client/wire values for raw subgraph hops (GQL17 `sources[].value`).
+   * Islands / local resolvers use {@link variableValues} (coerced). When absent,
+   * raw hops fall back to `variableValues`.
+   */
+  wireVariableValues?: Record<string, any>;
+  /**
+   * Names the client actually supplied (GQL17 `sources` with own `value`,
+   * including null). Raw hop binders forward these; plan defaults without a
+   * client value stay off the wire so subgraphs see AST defaults.
+   */
+  suppliedVariableNames?: ReadonlySet<string>;
   /** From {@link StitchPlan.variableDefaults}; used by on-demand fill. */
   variableDefaults?: Record<string, any>;
   contextValue: any;

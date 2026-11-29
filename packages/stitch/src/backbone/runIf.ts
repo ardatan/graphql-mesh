@@ -6,7 +6,12 @@ import {
   type GraphQLSchema,
   type OperationDefinitionNode,
 } from 'graphql';
-import type { StitchPlanNode, StitchRunIf, StitchRunIfClause } from './types.js';
+import {
+  EMPTY_PARALLEL,
+  type StitchPlanNode,
+  type StitchRunIf,
+  type StitchRunIfClause,
+} from './types.js';
 
 /**
  * Operation variable defaults from the document AST (plan-time). Execute fills
@@ -46,9 +51,10 @@ export function collectVariableDefaults(
 
 /**
  * Resolve one variable, writing a plan default into `variableValues` once when
- * the name is missing/undefined. Drops lingering `undefined` entries (Yoga).
- * Own-property checks only — inherited values must not override defaults;
- * explicit `false` / `null` remain valid.
+ * the name is missing/undefined. Own-property checks only — inherited values
+ * must not override defaults; explicit `false` / `null` remain valid.
+ * Yoga `undefined` ghosts may remain on the map; hop-bind skips them via
+ * `hasOwnProperty && !== undefined` (no delete here).
  */
 export function ensureVariableValue(
   variableValues: Record<string, any>,
@@ -72,9 +78,6 @@ export function ensureVariableValue(
       configurable: true,
     });
     return fallback;
-  }
-  if (Object.prototype.hasOwnProperty.call(variableValues, name)) {
-    delete variableValues[name];
   }
   return undefined;
 }
@@ -350,7 +353,7 @@ export function flattenConditionsToRunIf(node: StitchPlanNode): StitchPlanNode {
       );
     }
     if (!parts.length) {
-      return { kind: 'Parallel', nodes: [] };
+      return EMPTY_PARALLEL;
     }
     if (parts.length === 1) {
       return parts[0]!;

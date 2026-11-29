@@ -44,21 +44,83 @@ import {
 interface TransformInputObjectFieldsTransformationContext extends Record<string, any> {}
 
 /**
+ * Marker for an injected VARIABLE leaf that must not resolve until every
+ * operation variable has been remapped (declaration-order independence).
+ */
+const UNRESOLVED_VARIABLE = Symbol.for('graphql-tools.wrap.unresolvedVariable');
+
+type UnresolvedVariableRef = { readonly [UNRESOLVED_VARIABLE]: string };
+
+function isUnresolvedVariableRef(value: unknown): value is UnresolvedVariableRef {
+  return (
+    value != null &&
+    typeof value === 'object' &&
+    Object.prototype.hasOwnProperty.call(value, UNRESOLVED_VARIABLE)
+  );
+}
+
+/**
+ * Second pass: resolve {@link UNRESOLVED_VARIABLE} markers against the final
+ * variable map after every input object transform has run. Lookups recurse so
+ * declaration order / multi-hop `$a → $b → $c` injections stay consistent.
+ */
+function resolveInjectedVariables(
+  value: unknown,
+  variables: Record<string, any>,
+  resolving: Set<string> = new Set(),
+): unknown {
+  if (isUnresolvedVariableRef(value)) {
+    const name = value[UNRESOLVED_VARIABLE];
+    if (resolving.has(name)) {
+      return undefined;
+    }
+    resolving.add(name);
+    const resolved = resolveInjectedVariables(variables[name], variables, resolving);
+    resolving.delete(name);
+    return resolved;
+  }
+  if (Array.isArray(value)) {
+    return value.map(item => resolveInjectedVariables(item, variables, resolving));
+  }
+  if (value != null && typeof value === 'object') {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      return value;
+    }
+    const out: Record<string, unknown> = Object.create(null);
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      out[key] = resolveInjectedVariables(
+        (value as Record<string, unknown>)[key],
+        variables,
+        resolving,
+      );
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
  * Convert a transformed input AST back to JS without scalar parseLiteral /
  * input coercion. Opaque custom scalars (e.g. JSON whose parseLiteral returns
  * the AST node) must stay in external form for variables; injected String /
- * variable leaves still resolve via valueFromASTUntyped.
+ * variable leaves still resolve via valueFromASTUntyped (or stay unresolved
+ * until the second pass when `resolveVariables` is false).
  */
 function jsFromTransformedInputAst(
   node: ValueNode,
   type: GraphQLInputType,
   originalJs: unknown,
   variables: Record<string, any> | undefined,
+  resolveVariables = true,
 ): unknown {
   if (node.kind === Kind.NULL) {
     return null;
   }
   if (node.kind === Kind.VARIABLE) {
+    if (!resolveVariables) {
+      return { [UNRESOLVED_VARIABLE]: node.name.value } satisfies UnresolvedVariableRef;
+    }
     return variables?.[node.name.value];
   }
 
@@ -73,6 +135,7 @@ function jsFromTransformedInputAst(
           itemType,
           Array.isArray(originalJs) ? originalJs[0] : originalJs,
           variables,
+          resolveVariables,
         ),
       ];
     }
@@ -82,15 +145,22 @@ function jsFromTransformedInputAst(
         itemType,
         Array.isArray(originalJs) ? originalJs[index] : undefined,
         variables,
+        resolveVariables,
       ),
     );
   }
 
   if (isInputObjectType(nullableType)) {
     if (node.kind !== Kind.OBJECT) {
-      return valueFromASTUntyped(node, variables);
+      return valueFromASTUntyped(node, resolveVariables ? variables : undefined);
     }
-    return jsFromTransformedInputObject(node, nullableType, originalJs, variables);
+    return jsFromTransformedInputObject(
+      node,
+      nullableType,
+      originalJs,
+      variables,
+      resolveVariables,
+    );
   }
 
   // SCALAR / ENUM leaf — keep the original external value when unchanged so
@@ -105,9 +175,9 @@ function jsFromTransformedInputAst(
     if (originalAst == null || print(originalAst) === print(node)) {
       return originalJs;
     }
-    return valueFromASTUntyped(node, variables);
+    return valueFromASTUntyped(node, resolveVariables ? variables : undefined);
   }
-  return valueFromASTUntyped(node, variables);
+  return valueFromASTUntyped(node, resolveVariables ? variables : undefined);
 }
 
 function jsFromTransformedInputObject(
@@ -115,6 +185,7 @@ function jsFromTransformedInputObject(
   type: GraphQLInputObjectType,
   originalJs: unknown,
   variables: Record<string, any> | undefined,
+  resolveVariables = true,
 ): Record<string, unknown> {
   const result: Record<string, unknown> = Object.create(null);
   const fields = type.getFields();
@@ -142,6 +213,7 @@ function jsFromTransformedInputObject(
           field.type,
           originalObj![fieldName],
           variables,
+          resolveVariables,
         );
         continue;
       }
@@ -161,7 +233,10 @@ function jsFromTransformedInputObject(
       if (print(originalAst) === print(fieldNode.value)) {
         result[fieldName] = originalObj![fieldName];
       } else {
-        result[fieldName] = valueFromASTUntyped(fieldNode.value, variables);
+        result[fieldName] = valueFromASTUntyped(
+          fieldNode.value,
+          resolveVariables ? variables : undefined,
+        );
       }
       continue;
     }
@@ -171,6 +246,7 @@ function jsFromTransformedInputObject(
       field.type,
       hadOriginal ? originalObj![fieldName] : undefined,
       variables,
+      resolveVariables,
     );
   }
 
@@ -245,7 +321,10 @@ export default class TransformInputObjectFields<
     _delegationContext: DelegationContext<TContext>,
     _transformationContext: TransformInputObjectFieldsTransformationContext,
   ): ExecutionRequest {
-    const variableValues = originalRequest.variables ?? {};
+    // Copy so we do not mutate the caller's map mid-loop (cross-variable
+    // injections must not observe a half-transformed bag).
+    const originalVariables: Record<string, any> = { ...(originalRequest.variables ?? {}) };
+    const variableValues: Record<string, any> = { ...originalVariables };
     const fragments = Object.create(null);
 
     const operations: Array<OperationDefinitionNode> = [];
@@ -258,6 +337,8 @@ export default class TransformInputObjectFields<
       }
     }
 
+    // Phase 1: remap / transform every variable's JS value without resolving
+    // injected VARIABLE nodes (leave UNRESOLVED_VARIABLE markers).
     for (const def of operations) {
       const variableDefs = def.variableDefinitions;
       if (variableDefs != null) {
@@ -275,7 +356,7 @@ export default class TransformInputObjectFields<
           const originalSchema = this.originalSchema;
           variableValues[varName] = transformInputValue(
             varType,
-            variableValues[varName],
+            originalVariables[varName],
             undefined,
             (type, originalValue) => {
               const newValue = Object.create(null);
@@ -307,11 +388,14 @@ export default class TransformInputObjectFields<
                   if (asAst?.kind === Kind.OBJECT) {
                     const next = inputObjectNodeTransformer(type.name, asAst, originalRequest);
                     if (next != null) {
+                      // resolveVariables=false: injected $other stays unresolved
+                      // until phase 2 sees the final map (declaration-order safe).
                       return jsFromTransformedInputObject(
                         next,
                         originalType,
                         newValue,
-                        originalRequest.variables,
+                        originalVariables,
+                        false,
                       );
                     }
                   }
@@ -324,6 +408,11 @@ export default class TransformInputObjectFields<
           );
         }
       }
+    }
+
+    // Phase 2: resolve injected VARIABLE leaves against the completed map.
+    for (const name of Object.keys(variableValues)) {
+      variableValues[name] = resolveInjectedVariables(variableValues[name], variableValues);
     }
 
     for (const def of originalRequest.document.definitions.filter(

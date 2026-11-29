@@ -148,11 +148,7 @@ export function getFieldsNotInSubschema(
           fieldNotInSchema = true;
           fieldsNotInSchema.add(subFieldNode);
         }
-      } else if (
-        typeof globalThis === 'undefined' ||
-        !(globalThis as any)
-          .__DO_NOT_USE__stitching_disable_extract_unavailable_fields_for_fields_not_in_schema__
-      ) {
+      } else {
         const rootPath = fieldName;
         const unavailableFields = extractUnavailableFields(
           sourceSchema,

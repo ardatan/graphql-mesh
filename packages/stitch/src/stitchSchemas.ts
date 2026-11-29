@@ -34,12 +34,10 @@ import {
 } from '@graphql-tools/schema';
 import { inspect, type IResolvers } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
+import { BackboneStatus, getBackboneStatus } from './backbone/backboneStatus.js';
 import { defaultMergedResolver as backboneDefaultMergedResolver } from './backbone/defaultMergedResolver.js';
 import { isPlanResolvedField } from './backbone/planResolvedFields.js';
-import {
-  BACKBONE_EXECUTING,
-  installRootProxyingResolvers,
-} from './backbone/rootProxyingResolvers.js';
+import { installRootProxyingResolvers } from './backbone/rootProxyingResolvers.js';
 import { resolveLocalFieldResult } from './resolveLocalFieldResult.js';
 import { addStitchingInfo, completeStitchingInfo, createStitchingInfo } from './stitchingInfo.js';
 import {
@@ -506,7 +504,7 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
           parent != null &&
           typeof parent === 'object' &&
           info != null &&
-          (context == null || typeof context !== 'object' || !(context as any)[BACKBONE_EXECUTING])
+          getBackboneStatus(context) !== BackboneStatus.EXECUTING
         ) {
           const responseKey =
             typeof info.path?.key === 'string'

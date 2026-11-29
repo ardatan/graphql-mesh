@@ -948,6 +948,100 @@ describe('wrap CodeRabbit fixes', () => {
       );
       expect(req.variables?.arg).toEqual({ field1: 'a', field2: 'from-var' });
     });
+
+    it('resolves cross-variable injections independent of declaration order', () => {
+      const schema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          input Payload {
+            value: String
+            tag: String
+          }
+          input InputObject {
+            field1: String
+            field2: Payload
+          }
+          type Query {
+            test(argument: InputObject): String
+          }
+        `,
+      });
+      // Inject $other into arg; transform also stamps `tag` onto Payload.
+      // Mid-loop resolve of $other would see the pre-stamp shape when arg is
+      // declared first — two-phase must yield the same post-stamp value either way.
+      const transform = new TransformInputObjectFields(
+        () => undefined,
+        undefined,
+        (typeName, inputObjectNode) => {
+          if (typeName === 'Payload') {
+            return {
+              ...inputObjectNode,
+              fields: [
+                ...inputObjectNode.fields.filter(f => f.name.value !== 'tag'),
+                {
+                  kind: Kind.OBJECT_FIELD,
+                  name: { kind: Kind.NAME, value: 'tag' },
+                  value: { kind: Kind.STRING, value: 'post' },
+                },
+              ],
+            };
+          }
+          if (typeName === 'InputObject') {
+            return {
+              ...inputObjectNode,
+              fields: [
+                ...inputObjectNode.fields,
+                {
+                  kind: Kind.OBJECT_FIELD,
+                  name: { kind: Kind.NAME, value: 'field2' },
+                  value: {
+                    kind: Kind.VARIABLE,
+                    name: { kind: Kind.NAME, value: 'other' },
+                  },
+                },
+              ],
+            };
+          }
+          return undefined;
+        },
+      );
+      transform.transformSchema(schema, { schema } as any);
+
+      const run = (document: string) =>
+        transform.transformRequest(
+          {
+            document: parse(document),
+            variables: {
+              arg: { field1: 'a' },
+              other: { value: 'x' },
+            },
+          },
+          {} as any,
+          {},
+        );
+
+      const argFirst = run(/* GraphQL */ `
+        query ($arg: InputObject, $other: Payload) {
+          test(argument: $arg)
+        }
+      `);
+      const otherFirst = run(/* GraphQL */ `
+        query ($other: Payload, $arg: InputObject) {
+          test(argument: $arg)
+        }
+      `);
+
+      expect(argFirst.variables?.other).toEqual({ value: 'x', tag: 'post' });
+      expect(otherFirst.variables?.other).toEqual({ value: 'x', tag: 'post' });
+      // Injected field2 must see the post-transform `other` in both orders.
+      expect(argFirst.variables?.arg).toEqual({
+        field1: 'a',
+        field2: { value: 'x', tag: 'post' },
+      });
+      expect(otherFirst.variables?.arg).toEqual({
+        field1: 'a',
+        field2: { value: 'x', tag: 'post' },
+      });
+    });
   });
 
   describe('MapFields', () => {

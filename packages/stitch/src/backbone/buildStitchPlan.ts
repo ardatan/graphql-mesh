@@ -6,12 +6,14 @@ import {
   isObjectType,
   isUnionType,
   Kind,
+  type DirectiveNode,
   type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLInterfaceType,
   type GraphQLObjectType,
   type GraphQLSchema,
   type GraphQLUnionType,
+  type InlineFragmentNode,
   type OperationDefinitionNode,
   type SelectionNode,
   type SelectionSetNode,
@@ -31,7 +33,14 @@ import {
   runIfKey,
   stampRunIf,
 } from './runIf.js';
-import type { PathSegment, StitchPlan, StitchPlanNode, StitchRunIfClause } from './types.js';
+import {
+  EMPTY_FRAGMENTS,
+  EMPTY_PARALLEL,
+  type PathSegment,
+  type StitchPlan,
+  type StitchPlanNode,
+  type StitchRunIfClause,
+} from './types.js';
 
 /**
  * Aggressive (earliest-wave) fold only kicks in when the plan still has many
@@ -41,6 +50,11 @@ import type { PathSegment, StitchPlan, StitchPlanNode, StitchRunIfClause } from 
  */
 const AGGRESSIVE_WAVE_FOLD_MIN_ENTITY_HOPS = 16;
 
+const TYPENAME_FIELD: FieldNode = {
+  kind: Kind.FIELD,
+  name: { kind: Kind.NAME, value: '__typename' },
+};
+
 function selectionSetOf(selections: readonly SelectionNode[]): SelectionSetNode {
   return { kind: Kind.SELECTION_SET, selections: [...selections] };
 }
@@ -49,17 +63,16 @@ function selectionSetOf(selections: readonly SelectionNode[]): SelectionSetNode 
 const OVERRIDE_LABELS_CONTEXT_KEY = Symbol.for('hive.gateway.overrideLabels');
 
 /**
- * Labels-only bag for the in-flight `buildStitchPlan` call. Progressive-override
- * / delegationPlanBuilder handlers see this instead of full request context.
+ * Explicit planning bag for one `buildStitchPlan` call. Threaded into planners
+ * (no module globals / AsyncLocalStorage).
  */
-let planningContext: any;
-
-/**
- * Gateway schema for the in-flight `buildStitchPlan` call. Used by multi-path
- * absorb to tell entity-absolute selections (safe across path depths) from
- * path-relative deep trees (many-plans Node).
- */
-let planningSchema: GraphQLSchema | undefined;
+type PlanCtx = {
+  schema: GraphQLSchema;
+  /** Labels-only bag for progressive-override / DPB handlers */
+  context: any;
+  /** Forced @skip/@include bag for DPB / getFieldsNotInSubschema */
+  planVars: Record<string, any>;
+};
 
 function ensureTypename(selectionSet: SelectionSetNode): SelectionSetNode {
   const hasTypename = selectionSet.selections.some(
@@ -68,13 +81,7 @@ function ensureTypename(selectionSet: SelectionSetNode): SelectionSetNode {
   if (hasTypename) {
     return selectionSet;
   }
-  return selectionSetOf([
-    {
-      kind: Kind.FIELD,
-      name: { kind: Kind.NAME, value: '__typename' },
-    },
-    ...selectionSet.selections,
-  ]);
+  return selectionSetOf([TYPENAME_FIELD, ...selectionSet.selections]);
 }
 
 /** True when `owner` exposes the interface but not its concrete implementers. */
@@ -488,18 +495,12 @@ function shallowEntityBoundarySelections(
         }
       }
       if (!names.has('__typename')) {
-        inner.unshift({
-          kind: Kind.FIELD,
-          name: { kind: Kind.NAME, value: '__typename' },
-        });
+        inner.unshift(TYPENAME_FIELD);
       }
       kept[fragIdx] = { ...frag, selectionSet: selectionSetOf(inner) };
     }
     if (!hasTypename) {
-      kept.unshift({
-        kind: Kind.FIELD,
-        name: { kind: Kind.NAME, value: '__typename' },
-      });
+      kept.unshift(TYPENAME_FIELD);
     }
   } else if (type && isObjectType(type)) {
     const keptNames = new Set(
@@ -514,10 +515,7 @@ function shallowEntityBoundarySelections(
       }
     }
     if (!hasTypename) {
-      kept.unshift({
-        kind: Kind.FIELD,
-        name: { kind: Kind.NAME, value: '__typename' },
-      });
+      kept.unshift(TYPENAME_FIELD);
     }
   } else if (type && isUnionType(type)) {
     // Unions: ensure each merged concrete has a key-bearing inline fragment.
@@ -536,7 +534,7 @@ function shallowEntityBoundarySelections(
           kind: Kind.INLINE_FRAGMENT,
           typeCondition: { kind: Kind.NAMED_TYPE, name: { kind: Kind.NAME, value: pt.name } },
           selectionSet: selectionSetOf([
-            { kind: Kind.FIELD, name: { kind: Kind.NAME, value: '__typename' } },
+            TYPENAME_FIELD,
             ...[...ptKeys].map((k): FieldNode => ({
               kind: Kind.FIELD,
               name: { kind: Kind.NAME, value: k },
@@ -560,20 +558,14 @@ function shallowEntityBoundarySelections(
             }
           }
           if (![...names].includes('__typename')) {
-            inner.unshift({
-              kind: Kind.FIELD,
-              name: { kind: Kind.NAME, value: '__typename' },
-            });
+            inner.unshift(TYPENAME_FIELD);
           }
           kept[fragIdx] = { ...frag, selectionSet: selectionSetOf(inner) };
         }
       }
     }
     if (!hasTypename && !kept.some(s => s.kind === Kind.FIELD && s.name.value === '__typename')) {
-      kept.unshift({
-        kind: Kind.FIELD,
-        name: { kind: Kind.NAME, value: '__typename' },
-      });
+      kept.unshift(TYPENAME_FIELD);
     }
   }
 
@@ -807,6 +799,7 @@ function expandAbstractSelectionsForSubschema(
   parentTypeName: string,
   selectionSet: SelectionSetNode,
   fragments: Record<string, FragmentDefinitionNode>,
+  planCtx: PlanCtx,
   stitchingInfo: StitchingInfo,
   gatewaySchema: GraphQLSchema,
   providedFieldNames?: ReadonlySet<string>,
@@ -821,6 +814,7 @@ function expandAbstractSelectionsForSubschema(
       concreteName,
       selectionSetOf(fieldSelections),
       fragments,
+      planCtx,
       providedFieldNames,
       stitchingInfo,
       gatewaySchema,
@@ -914,7 +908,7 @@ function expandAbstractSelectionsForSubschema(
       const concretes = concretesOnSubschema(subschema, parentTypeName, gatewaySchema);
       if (concretes.length) {
         const overrideAllows = (typeName: string): boolean => {
-          if (planningContext == null || sel.name.value === '__typename') {
+          if (planCtx.context == null || sel.name.value === '__typename') {
             return true;
           }
           const overrideHandler = subschema.merge?.[typeName]?.fields?.[sel.name.value]?.override;
@@ -926,11 +920,11 @@ function expandAbstractSelectionsForSubschema(
             parentType: gatewaySchema.getType(typeName),
             fieldName: sel.name.value,
             fieldNodes: [],
-            fragments: {},
+            fragments: EMPTY_FRAGMENTS,
             variableValues: {},
             path: { key: sel.name.value, typename: typeName, prev: undefined },
           } as any;
-          return handleOverrideByDelegation(info, planningContext, overrideHandler);
+          return handleOverrideByDelegation(info, planCtx.context, overrideHandler);
         };
         const onAbstract =
           fieldFetchableOnSubschema(
@@ -1015,6 +1009,7 @@ function expandAbstractSelectionsForSubschema(
             parentTypeName,
             sel.selectionSet,
             fragments,
+            planCtx,
             providedFieldNames,
             stitchingInfo,
             gatewaySchema,
@@ -1032,12 +1027,7 @@ function expandAbstractSelectionsForSubschema(
             // Typename probe so later hops can discriminate Admin vs User.
             unavailable.push({
               ...sel,
-              selectionSet: selectionSetOf([
-                {
-                  kind: Kind.FIELD,
-                  name: { kind: Kind.NAME, value: '__typename' },
-                },
-              ]),
+              selectionSet: selectionSetOf([TYPENAME_FIELD]),
             });
           }
         } else {
@@ -1079,6 +1069,7 @@ function expandAbstractSelectionsForSubschema(
                 cond,
                 sel.selectionSet,
                 fragments,
+                planCtx,
                 providedFieldNames,
                 stitchingInfo,
                 gatewaySchema,
@@ -1138,6 +1129,7 @@ function expandAbstractSelectionsForSubschema(
         fragment.typeCondition.name.value,
         fragment.selectionSet,
         fragments,
+        planCtx,
         stitchingInfo,
         gatewaySchema,
         providedFieldNames,
@@ -1311,6 +1303,7 @@ function partitionSelectionsForSubschema(
   typeName: string,
   selectionSet: SelectionSetNode,
   fragments: Record<string, FragmentDefinitionNode>,
+  planCtx: PlanCtx,
   providedFieldNames?: ReadonlySet<string>,
   stitchingInfo?: StitchingInfo,
   /** Gateway schema - needed to resolve nested return types for @provides fields absent from the subgraph SDL. */
@@ -1344,7 +1337,7 @@ function partitionSelectionsForSubschema(
     }
     // Progressive override: when this subschema's override handler says the
     // field is not active, treat it as unavailable (entity hop / other owner).
-    if (planningContext != null && fieldName !== '__typename') {
+    if (planCtx.context != null && fieldName !== '__typename') {
       const overrideHandler = subschema.merge?.[typeName]?.fields?.[fieldName]?.override;
       if (overrideHandler != null) {
         const info = {
@@ -1352,11 +1345,11 @@ function partitionSelectionsForSubschema(
           parentType: gatewaySchema?.getType(typeName),
           fieldName,
           fieldNodes: [],
-          fragments: {},
+          fragments: EMPTY_FRAGMENTS,
           variableValues: {},
           path: { key: fieldName, typename: typeName, prev: undefined },
         } as any;
-        if (!handleOverrideByDelegation(info, planningContext, overrideHandler)) {
+        if (!handleOverrideByDelegation(info, planCtx.context, overrideHandler)) {
           return false;
         }
       }
@@ -1427,6 +1420,7 @@ function partitionSelectionsForSubschema(
                 depReturn.name,
                 dep.selectionSet,
                 fragments,
+                planCtx,
                 providedFieldNames,
                 stitchingInfo,
                 gatewaySchema,
@@ -1479,6 +1473,9 @@ function partitionSelectionsForSubschema(
           stitchingInfo != null
             ? getProvidedFieldNames(stitchingInfo, typeName, selection.name.value, subschema)
             : undefined;
+        // forTypeName scopes which enclosing fragment's subtree to read
+        // (`... on Book { publisher { name } }` → Book), not the nested
+        // field's return type (Publisher) — that would skip the Book arm.
         const nestedProvidesSs = getNestedProvidesSelectionSet(
           originSelectionSet
             ? {
@@ -1488,7 +1485,7 @@ function partitionSelectionsForSubschema(
               }
             : providesOrigin,
           selection.name.value,
-          nestedTypeName,
+          typeName,
         );
         const fromNestedOrigin = nestedProvidesSs
           ? fieldNamesFromProvidesSelectionSet(nestedProvidesSs)
@@ -1514,6 +1511,7 @@ function partitionSelectionsForSubschema(
           nestedTypeName,
           selection.selectionSet,
           fragments,
+          planCtx,
           nestedProvided.size ? nestedProvided : undefined,
           stitchingInfo,
           gatewaySchema,
@@ -1536,12 +1534,7 @@ function partitionSelectionsForSubschema(
           // still appears as {} in the response.
           pushAvailable({
             ...selection,
-            selectionSet: selectionSetOf([
-              {
-                kind: Kind.FIELD,
-                name: { kind: Kind.NAME, value: '__typename' },
-              },
-            ]),
+            selectionSet: selectionSetOf([TYPENAME_FIELD]),
           });
         }
         // Always surface unavailable nested selections for later entity hops —
@@ -1583,6 +1576,7 @@ function partitionSelectionsForSubschema(
               concrete.name,
               selection.selectionSet,
               fragments,
+              planCtx,
               providedFieldNames,
               stitchingInfo,
               gatewaySchema,
@@ -1637,6 +1631,7 @@ function partitionSelectionsForSubschema(
             typeCondition,
             selection.selectionSet,
             fragments,
+            planCtx,
             // Keep parent provides origin so `... on Book { title }` applies.
             providedFieldNames,
             stitchingInfo,
@@ -1688,6 +1683,7 @@ function partitionSelectionsForSubschema(
               concrete.name,
               fragment.selectionSet,
               fragments,
+              planCtx,
               providedFieldNames,
               stitchingInfo,
               gatewaySchema,
@@ -1723,6 +1719,7 @@ function partitionSelectionsForSubschema(
           typeCondition,
           fragment.selectionSet,
           fragments,
+          planCtx,
           providedFieldNames,
           stitchingInfo,
           gatewaySchema,
@@ -1752,6 +1749,63 @@ function partitionSelectionsForSubschema(
   return { available, unavailable };
 }
 
+/**
+ * Copy parent `@skip`/`@include` onto expanded fields so fragment-spread
+ * conditions survive flatten (`...Name @include(if: $a)` → `name @include(if: $a)`).
+ * Needed for absorb/selectionIdentity — bare `name` would wrongly collapse `$a`/`$b`.
+ */
+function stampSkipIncludeOntoFields(
+  fields: FieldNode[],
+  directives: readonly DirectiveNode[] | undefined,
+): FieldNode[] {
+  const gates = (directives ?? []).filter(
+    d => d.name.value === 'skip' || d.name.value === 'include',
+  );
+  if (!gates.length) {
+    return fields;
+  }
+  return fields.map(f => {
+    const existing = f.directives ?? [];
+    if (existing.some(d => d.name.value === 'skip' || d.name.value === 'include')) {
+      return f;
+    }
+    return { ...f, directives: [...existing, ...gates] };
+  });
+}
+
+/** Re-apply original field `@skip`/`@include` onto a DPB/collectSubFields result. */
+function restampSkipIncludeFromOriginals(
+  selectionSet: SelectionSetNode,
+  originals: FieldNode[],
+): SelectionSetNode {
+  const byKey = new Map<string, FieldNode>();
+  for (const f of originals) {
+    byKey.set(f.alias?.value ?? f.name.value, f);
+  }
+  let changed = false;
+  const selections = selectionSet.selections.map(sel => {
+    if (sel.kind !== Kind.FIELD) {
+      return sel;
+    }
+    const orig = byKey.get(sel.alias?.value ?? sel.name.value);
+    if (!orig) {
+      return sel;
+    }
+    const gates = (orig.directives ?? []).filter(
+      d => d.name.value === 'skip' || d.name.value === 'include',
+    );
+    if (!gates.length) {
+      return sel;
+    }
+    if (sel.directives?.some(d => d.name.value === 'skip' || d.name.value === 'include')) {
+      return sel;
+    }
+    changed = true;
+    return { ...sel, directives: [...(sel.directives ?? []), ...gates] };
+  });
+  return changed ? { ...selectionSet, selections } : selectionSet;
+}
+
 function flattenToFieldNodes(
   selections: readonly SelectionNode[],
   fragments: Record<string, FragmentDefinitionNode>,
@@ -1761,11 +1815,21 @@ function flattenToFieldNodes(
     if (selection.kind === Kind.FIELD) {
       fieldNodes.push(selection);
     } else if (selection.kind === Kind.INLINE_FRAGMENT) {
-      fieldNodes.push(...flattenToFieldNodes(selection.selectionSet.selections, fragments));
+      fieldNodes.push(
+        ...stampSkipIncludeOntoFields(
+          flattenToFieldNodes(selection.selectionSet.selections, fragments),
+          selection.directives,
+        ),
+      );
     } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
       const fragment = fragments[selection.name.value];
       if (fragment) {
-        fieldNodes.push(...flattenToFieldNodes(fragment.selectionSet.selections, fragments));
+        fieldNodes.push(
+          ...stampSkipIncludeOntoFields(
+            flattenToFieldNodes(fragment.selectionSet.selections, fragments),
+            [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+          ),
+        );
       }
     }
   }
@@ -2202,11 +2266,16 @@ function collectFieldsForConcreteType(
   const fields: FieldNode[] = [];
   const concreteFields = concrete.getFields();
 
-  const visit = (selections: readonly SelectionNode[], underConcreteFragment: boolean) => {
+  const visit = (
+    selections: readonly SelectionNode[],
+    underConcreteFragment: boolean,
+    parentGates: readonly DirectiveNode[] | undefined,
+  ) => {
     for (const sel of selections) {
       if (sel.kind === Kind.FIELD) {
+        const stamped = stampSkipIncludeOntoFields([sel], parentGates)[0]!;
         if (sel.name.value === '__typename') {
-          fields.push(sel);
+          fields.push(stamped);
           continue;
         }
         // Shared interface fields, or fields selected under a matching fragment
@@ -2215,18 +2284,23 @@ function collectFieldsForConcreteType(
           (isInterfaceType(abstractType) && abstractType.getFields()[sel.name.value] != null)
         ) {
           if (concreteFields[sel.name.value] != null || sel.name.value === '__typename') {
-            fields.push(sel);
+            fields.push(stamped);
           }
         }
       } else if (sel.kind === Kind.INLINE_FRAGMENT) {
         const cond = sel.typeCondition?.name.value;
+        const gates = [...(parentGates ?? []), ...(sel.directives ?? [])];
         if (!cond || cond === concrete.name || cond === abstractType.name) {
-          visit(sel.selectionSet.selections, cond === concrete.name || underConcreteFragment);
+          visit(
+            sel.selectionSet.selections,
+            cond === concrete.name || underConcreteFragment,
+            gates,
+          );
         } else {
           // Fragment on a sibling interface the concrete also implements
           const t = schema.getType(cond);
           if (isInterfaceType(t) && concrete.getInterfaces().some(i => i.name === cond)) {
-            visit(sel.selectionSet.selections, true);
+            visit(sel.selectionSet.selections, true, gates);
           }
         }
       } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
@@ -2235,21 +2309,30 @@ function collectFieldsForConcreteType(
           continue;
         }
         const cond = fragment.typeCondition.name.value;
+        const gates = [
+          ...(parentGates ?? []),
+          ...(fragment.directives ?? []),
+          ...(sel.directives ?? []),
+        ];
         if (cond === concrete.name || cond === abstractType.name) {
-          visit(fragment.selectionSet.selections, cond === concrete.name || underConcreteFragment);
+          visit(
+            fragment.selectionSet.selections,
+            cond === concrete.name || underConcreteFragment,
+            gates,
+          );
         } else {
           // `...NodeFragment` on Node under a Vehicle union: apply when the
           // concrete implements that interface (same as inline `... on Node`).
           const t = schema.getType(cond);
           if (isInterfaceType(t) && concrete.getInterfaces().some(i => i.name === cond)) {
-            visit(fragment.selectionSet.selections, true);
+            visit(fragment.selectionSet.selections, true, gates);
           }
         }
       }
     }
   };
 
-  visit(selectionSet.selections, false);
+  visit(selectionSet.selections, false, undefined);
   return fields;
 }
 
@@ -2266,6 +2349,7 @@ function planLocalFieldIsland(
   fragments: Record<string, FragmentDefinitionNode>,
   variableValues: Record<string, any>,
   flattenPath: PathSegment[],
+  planCtx: PlanCtx,
   incompleteReasons: string[],
 ): StitchPlanNode {
   let continuePlan: StitchPlanNode | undefined;
@@ -2295,8 +2379,9 @@ function planLocalFieldIsland(
             someSource,
             nestedFields,
             fragments,
-            variableValues,
+            planCtx.planVars,
             childPath,
+            planCtx,
             incompleteReasons,
           ) ?? undefined;
       }
@@ -2315,6 +2400,7 @@ function planLocalFieldIsland(
         fragments,
         variableValues,
         childPath,
+        planCtx,
         incompleteReasons,
       );
       if (nestedIslands.length === 1) {
@@ -2347,6 +2433,7 @@ function planNestedRootTypeIslands(
   fragments: Record<string, FragmentDefinitionNode>,
   variableValues: Record<string, any>,
   flattenPath: PathSegment[],
+  planCtx: PlanCtx,
   incompleteReasons: string[],
 ): StitchPlanNode[] {
   const parentType = schema.getType(parentTypeName);
@@ -2384,6 +2471,7 @@ function planNestedRootTypeIslands(
           fragments,
           variableValues,
           childPath,
+          planCtx,
           incompleteReasons,
         );
         if (nested.length === 1) {
@@ -2406,8 +2494,9 @@ function planNestedRootTypeIslands(
               someSource,
               nestedFields,
               fragments,
-              variableValues,
+              planCtx.planVars,
               childPath,
+              planCtx,
               incompleteReasons,
             ) ?? undefined;
         }
@@ -2421,6 +2510,7 @@ function planNestedRootTypeIslands(
           fragments,
           variableValues,
           childPath,
+          planCtx,
           incompleteReasons,
         );
         if (localIslands.length === 1) {
@@ -2449,6 +2539,50 @@ function planNestedRootTypeIslands(
  * `flattenToFieldNodes` drops those conditions and planning against the
  * interface/union never sees the concrete locals.
  */
+/**
+ * `@skip`/`@include` clauses from fragment/field directives → Island `runIf`.
+ */
+function skipIncludeGateFromDirectives(
+  directives: readonly DirectiveNode[] | undefined,
+): { omit: true } | { clauses: StitchRunIfClause[] } {
+  if (isUnconditionallyOmittedByDirectives(directives)) {
+    return { omit: true };
+  }
+  const clauses: StitchRunIfClause[] = [];
+  for (const dir of directives ?? []) {
+    if (dir.name.value !== 'skip' && dir.name.value !== 'include') {
+      continue;
+    }
+    const arg = dir.arguments?.find(a => a.name.value === 'if');
+    if (arg?.value.kind !== Kind.VARIABLE) {
+      continue;
+    }
+    clauses.push({
+      variable: arg.value.name.value,
+      equals: dir.name.value === 'include',
+    });
+  }
+  return { clauses };
+}
+
+function isUnconditionallyOmittedByDirectives(
+  directives: readonly DirectiveNode[] | undefined,
+): boolean {
+  for (const dir of directives ?? []) {
+    const arg = dir.arguments?.find(a => a.name.value === 'if');
+    if (!arg || arg.value.kind !== Kind.BOOLEAN) {
+      continue;
+    }
+    if (dir.name.value === 'skip' && arg.value.value === true) {
+      return true;
+    }
+    if (dir.name.value === 'include' && arg.value.value === false) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function planLocalFieldIslandsFromSelections(
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
@@ -2457,6 +2591,7 @@ function planLocalFieldIslandsFromSelections(
   fragments: Record<string, FragmentDefinitionNode>,
   variableValues: Record<string, any>,
   flattenPath: PathSegment[],
+  planCtx: PlanCtx,
   incompleteReasons: string[],
 ): StitchPlanNode[] {
   const fieldNodes: FieldNode[] = [];
@@ -2465,34 +2600,48 @@ function planLocalFieldIslandsFromSelections(
     if (selection.kind === Kind.FIELD) {
       fieldNodes.push(selection);
     } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+      const gate = skipIncludeGateFromDirectives(selection.directives);
+      if ('omit' in gate) {
+        continue;
+      }
       const cond = selection.typeCondition?.name.value ?? parentTypeName;
-      islands.push(
-        ...planLocalFieldIslandsFromSelections(
+      let nested = planLocalFieldIslandsFromSelections(
+        schema,
+        stitchingInfo,
+        cond,
+        selection.selectionSet.selections,
+        fragments,
+        variableValues,
+        flattenPath,
+        planCtx,
+        incompleteReasons,
+      );
+      if (gate.clauses.length) {
+        nested = nested.map(n => stampRunIf(n, gate.clauses));
+      }
+      islands.push(...nested);
+    } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
+      const gate = skipIncludeGateFromDirectives(selection.directives);
+      if ('omit' in gate) {
+        continue;
+      }
+      const fragment = fragments[selection.name.value];
+      if (fragment) {
+        let nested = planLocalFieldIslandsFromSelections(
           schema,
           stitchingInfo,
-          cond,
-          selection.selectionSet.selections,
+          fragment.typeCondition.name.value,
+          fragment.selectionSet.selections,
           fragments,
           variableValues,
           flattenPath,
+          planCtx,
           incompleteReasons,
-        ),
-      );
-    } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
-      const fragment = fragments[selection.name.value];
-      if (fragment) {
-        islands.push(
-          ...planLocalFieldIslandsFromSelections(
-            schema,
-            stitchingInfo,
-            fragment.typeCondition.name.value,
-            fragment.selectionSet.selections,
-            fragments,
-            variableValues,
-            flattenPath,
-            incompleteReasons,
-          ),
         );
+        if (gate.clauses.length) {
+          nested = nested.map(n => stampRunIf(n, gate.clauses));
+        }
+        islands.push(...nested);
       }
     }
   }
@@ -2506,6 +2655,7 @@ function planLocalFieldIslandsFromSelections(
         fragments,
         variableValues,
         flattenPath,
+        planCtx,
         incompleteReasons,
       ),
     );
@@ -2525,6 +2675,7 @@ function planLocalFieldIslands(
   fragments: Record<string, FragmentDefinitionNode>,
   variableValues: Record<string, any>,
   flattenPath: PathSegment[],
+  planCtx: PlanCtx,
   incompleteReasons: string[],
 ): StitchPlanNode[] {
   const islands: StitchPlanNode[] = [];
@@ -2545,6 +2696,7 @@ function planLocalFieldIslands(
           fragments,
           variableValues,
           flattenPath,
+          planCtx,
           incompleteReasons,
         ),
       );
@@ -2570,6 +2722,7 @@ function planLocalFieldIslands(
             fragments,
             variableValues,
             flattenPath,
+            planCtx,
             incompleteReasons,
           ),
         );
@@ -2607,6 +2760,7 @@ function planLocalFieldIslands(
           fragments,
           variableValues,
           childPath,
+          planCtx,
           incompleteReasons,
         ),
       );
@@ -2632,6 +2786,7 @@ function planLocalFieldIslands(
               fragments,
               variableValues,
               childPath,
+              planCtx,
               incompleteReasons,
             ),
           );
@@ -2648,6 +2803,7 @@ function planLocalFieldIslands(
         fragments,
         variableValues,
         childPath,
+        planCtx,
         incompleteReasons,
       ),
     );
@@ -2664,6 +2820,7 @@ function planMergedTypeFollowUps(
   fragments: Record<string, FragmentDefinitionNode>,
   variableValues: Record<string, any>,
   flattenPath: Array<string | number>,
+  planCtx: PlanCtx,
   incompleteReasons: string[],
   /** Extra selections (e.g. `... on User { age }` for @interfaceObject). */
   extraSelections: readonly SelectionNode[] = [],
@@ -2688,8 +2845,10 @@ function planMergedTypeFollowUps(
   };
 
   // Progressive override: fieldConfig.override handlers need context + info.
+  // Use planVars (forced @skip/@include present) — empty request vars would
+  // drop or mis-evaluate `@include(if: $a)` during collectSubFields.
   const overrideInfo =
-    planningContext != null
+    planCtx.context != null
       ? ({
           schema,
           parentType: schema.getType(typeName),
@@ -2697,17 +2856,17 @@ function planMergedTypeFollowUps(
           fieldName: typeName,
           fieldNodes: [planningParentField],
           fragments,
-          variableValues,
+          variableValues: planCtx.planVars,
           path: { key: typeName, typename: typeName, prev: undefined },
         } as any)
       : undefined;
   const delegationMaps = mergedTypeInfo.delegationPlanBuilder(
     schema,
     sourceSubschema,
-    variableValues,
+    planCtx.planVars,
     fragments,
     [planningParentField],
-    planningContext,
+    planCtx.context,
     overrideInfo,
   );
   const stages: StitchPlanNode[] = [];
@@ -2725,11 +2884,15 @@ function planMergedTypeFollowUps(
         schema,
         stitchingInfo,
       );
+      // collectSubFields may evaluate @include/@skip and return fields without
+      // those directives — re-stamp from the originals so `$a` vs `$b` absorb
+      // keys stay distinct after DPB.
+      const restamped = restampSkipIncludeFromOriginals(shallowed, fieldNodes);
       parallel.push({
         kind: 'Fetch',
         subschema: targetSubschema,
         entityTypeName: typeName,
-        selectionSet: ensureTypename(shallowed),
+        selectionSet: ensureTypename(restamped),
         flattenPaths: [flattenPath],
       });
     }
@@ -2784,6 +2947,7 @@ function planMergedTypeFollowUps(
             fragments,
             variableValues,
             flattenPath,
+            planCtx,
             incompleteReasons,
           ),
         );
@@ -2892,6 +3056,7 @@ function planMergedTypeFollowUps(
                 fragments,
                 variableValues,
                 childPath,
+                planCtx,
                 incompleteReasons,
                 concreteFragments,
               );
@@ -2939,6 +3104,7 @@ function planMergedTypeFollowUps(
               fragments,
               variableValues,
               childPath,
+              planCtx,
               incompleteReasons,
             );
             if (childPlan) {
@@ -2971,6 +3137,7 @@ function planMergedTypeFollowUps(
           fragments,
           variableValues,
           childPath,
+          planCtx,
           incompleteReasons,
         );
         for (const island of localIslands) {
@@ -2993,6 +3160,7 @@ function planMergedTypeFollowUps(
           fragments,
           variableValues,
           childPath,
+          planCtx,
           incompleteReasons,
         );
         if (childPlan) {
@@ -3179,6 +3347,7 @@ function planRootField(
   fieldNode: FieldNode,
   fragments: Record<string, FragmentDefinitionNode>,
   variableValues: Record<string, any>,
+  planCtx: PlanCtx,
   incompleteReasons: string[],
 ): StitchPlanNode {
   const rootType = getDefinedRootType(schema, operation.operation);
@@ -3217,8 +3386,9 @@ function planRootField(
               someSource,
               nestedFields,
               fragments,
-              variableValues,
+              planCtx.planVars,
               [responseKey],
+              planCtx,
               incompleteReasons,
             ) ?? undefined;
         }
@@ -3238,6 +3408,7 @@ function planRootField(
           fragments,
           variableValues,
           [responseKey],
+          planCtx,
           incompleteReasons,
         );
         if (nestedIslands.length === 1) {
@@ -3263,7 +3434,7 @@ function planRootField(
   // Progressive override on the root field (Query.feed @override(label:)):
   // drop owners whose override handler says the field is inactive.
   const owners =
-    planningContext == null
+    planCtx.context == null
       ? allOwners
       : allOwners.filter(owner => {
           const overrideHandler = owner.merge?.[rootType.name]?.fields?.[fieldName]?.override;
@@ -3275,11 +3446,11 @@ function planRootField(
             parentType: rootType,
             fieldName,
             fieldNodes: [fieldNode],
-            fragments: {},
+            fragments: EMPTY_FRAGMENTS,
             variableValues,
             path: { key: fieldName, typename: rootType.name, prev: undefined },
           } as any;
-          return handleOverrideByDelegation(info, planningContext, overrideHandler);
+          return handleOverrideByDelegation(info, planCtx.context, overrideHandler);
         });
   if (!owners.length) {
     incompleteReasons.push(`No subschema owns root field ${fieldName}`);
@@ -3380,6 +3551,7 @@ function planRootField(
         returnTypeName!,
         fieldNode.selectionSet,
         fragments,
+        planCtx,
         stitchingInfo,
         schema,
         provided,
@@ -3413,12 +3585,13 @@ function planRootField(
         }
         // Query.media @provides(animals { id name }) → under animals, id/name
         // stay provided (provides-on-interface). Looking up Media.animals alone
-        // misses that nested coverage. Scope by nestedReturn so Book vs Magazine
-        // publisher subtrees do not cross-contaminate.
+        // misses that nested coverage. Scope by containing returnTypeName so
+        // `... on Book { publisher }` vs `... on Magazine { publisher }` stay
+        // distinct (nestedReturn.name is Publisher for both and would mix).
         const nestedProvidesSs = getNestedProvidesSelectionSet(
           mediaProvidesOrigin,
           sel.name.value,
-          nestedReturn.name,
+          returnTypeName!,
         );
         const fromNestedOrigin = nestedProvidesSs
           ? fieldNamesFromProvidesSelectionSet(nestedProvidesSs)
@@ -3433,6 +3606,7 @@ function planRootField(
             nestedReturn.name,
             sel.selectionSet,
             fragments,
+            planCtx,
             stitchingInfo,
             schema,
             effectiveNestedProvided.size ? effectiveNestedProvided : provided,
@@ -3464,6 +3638,7 @@ function planRootField(
           nestedReturn.name,
           sel.selectionSet,
           fragments,
+          planCtx,
           effectiveNestedProvided.size ? effectiveNestedProvided : provided,
           stitchingInfo,
           schema,
@@ -3482,12 +3657,7 @@ function planRootField(
         } else if (nested.unavailable.length) {
           available[idx] = {
             ...sel,
-            selectionSet: selectionSetOf([
-              {
-                kind: Kind.FIELD,
-                name: { kind: Kind.NAME, value: '__typename' },
-              },
-            ]),
+            selectionSet: selectionSetOf([TYPENAME_FIELD]),
           };
         }
         // Same as partitionSelectionsForSubschema: keep all-unavailable nested
@@ -3506,10 +3676,7 @@ function planRootField(
         unavailable.length > 0 &&
         owner.transformedSchema.getType(returnTypeName) != null
       ) {
-        available.push({
-          kind: Kind.FIELD,
-          name: { kind: Kind.NAME, value: '__typename' },
-        });
+        available.push(TYPENAME_FIELD);
         if (fieldAvailableOnSubschema(owner, returnTypeName, 'id')) {
           available.push({
             kind: Kind.FIELD,
@@ -3524,6 +3691,7 @@ function planRootField(
       returnTypeName,
       selectionSetForPartition ?? selectionSetFromFieldNodes(withDeps),
       fragments,
+      planCtx,
       provided,
       stitchingInfo,
       schema,
@@ -3727,7 +3895,10 @@ function planRootField(
             const memberType = schema.getType(concreteName);
             if (isObjectType(memberType) || isInterfaceType(memberType)) {
               const rootKey = fieldNode.alias?.value ?? fieldNode.name.value;
-              for (const nestedSel of flattenToFieldNodes(sel.selectionSet.selections, fragments)) {
+              for (const nestedSel of stampSkipIncludeOntoFields(
+                flattenToFieldNodes(sel.selectionSet.selections, fragments),
+                sel.directives,
+              )) {
                 if (!nestedSel.selectionSet || nestedSel.name.value === '__typename') {
                   continue;
                 }
@@ -3752,8 +3923,9 @@ function planRootField(
                     p.owner,
                     nestedFields,
                     fragments,
-                    variableValues,
+                    planCtx.planVars,
                     [rootKey, nestedResponseKey],
+                    planCtx,
                     incompleteReasons,
                   );
                   if (child) {
@@ -3781,8 +3953,9 @@ function planRootField(
                       p.owner,
                       forConcrete,
                       fragments,
-                      variableValues,
+                      planCtx.planVars,
                       [rootKey, nestedResponseKey],
+                      planCtx,
                       incompleteReasons,
                     );
                     if (child) {
@@ -3794,8 +3967,15 @@ function planRootField(
             }
             continue;
           }
+          // Stamp parent fragment @skip/@include onto remnant fields — the
+          // inner selection is bare `{ name }` while the gate lives on
+          // `... on Product @include(if: $a)`. Without this, absorb collapses
+          // `$a`/`$b` hops that only differ by the spread directive.
           const remnantFields: FieldNode[] = [];
-          for (const fn of flattenToFieldNodes(sel.selectionSet.selections, fragments)) {
+          for (const fn of stampSkipIncludeOntoFields(
+            flattenToFieldNodes(sel.selectionSet.selections, fragments),
+            sel.directives,
+          )) {
             if (fn.name.value === '__typename') {
               continue;
             }
@@ -3851,8 +4031,9 @@ function planRootField(
             sourceOwner,
             remnantFields,
             fragments,
-            variableValues,
+            planCtx.planVars,
             [fieldNode.alias?.value ?? fieldNode.name.value],
+            planCtx,
             incompleteReasons,
           );
           if (child) {
@@ -3883,6 +4064,7 @@ function planRootField(
                 fragments,
                 variableValues,
                 [rootKey],
+                planCtx,
                 incompleteReasons,
               ),
             );
@@ -3920,8 +4102,9 @@ function planRootField(
               p.owner,
               [],
               fragments,
-              variableValues,
+              planCtx.planVars,
               [rootKey, nestedResponseKey],
+              planCtx,
               incompleteReasons,
               sel.selectionSet.selections,
             );
@@ -4014,8 +4197,9 @@ function planRootField(
               p.owner,
               forConcrete,
               fragments,
-              variableValues,
+              planCtx.planVars,
               [rootKey, nestedResponseKey],
+              planCtx,
               incompleteReasons,
             );
             if (child) {
@@ -4033,8 +4217,9 @@ function planRootField(
             p.owner,
             nestedFields,
             fragments,
-            variableValues,
+            planCtx.planVars,
             [rootKey, nestedResponseKey],
+            planCtx,
             incompleteReasons,
           );
           if (parentHop) {
@@ -4103,8 +4288,9 @@ function planRootField(
                   p.owner,
                   forConcrete,
                   fragments,
-                  variableValues,
+                  planCtx.planVars,
                   [rootKey, nestedResponseKey, nestedFn.alias?.value ?? nestedFn.name.value],
+                  planCtx,
                   incompleteReasons,
                 );
                 if (child) {
@@ -4119,8 +4305,9 @@ function planRootField(
                 p.owner,
                 deepFields,
                 fragments,
-                variableValues,
+                planCtx.planVars,
                 [rootKey, nestedResponseKey, nestedFn.alias?.value ?? nestedFn.name.value],
+                planCtx,
                 incompleteReasons,
               );
               if (child) {
@@ -4192,8 +4379,9 @@ function planRootField(
               p.owner,
               externalLeaves,
               fragments,
-              variableValues,
+              planCtx.planVars,
               childPath,
+              planCtx,
               incompleteReasons,
             );
             if (child) {
@@ -4225,8 +4413,9 @@ function planRootField(
                 p.owner,
                 forConcrete,
                 fragments,
-                variableValues,
+                planCtx.planVars,
                 childPath,
+                planCtx,
                 incompleteReasons,
               );
               if (child) {
@@ -4308,21 +4497,17 @@ function planRootField(
           if (cond !== returnType.name) {
             clientHasConcreteFragments = true;
           }
-          const nested = flattenToFieldNodes(sel.selectionSet.selections, fragments).filter(
-            fn => fn.name.value !== '__typename' && !isFieldCovered(fn.name.value, cond),
-          );
+          const nested = stampSkipIncludeOntoFields(
+            flattenToFieldNodes(sel.selectionSet.selections, fragments),
+            sel.directives,
+          ).filter(fn => fn.name.value !== '__typename' && !isFieldCovered(fn.name.value, cond));
           if (!nested.length) {
             // Still keep a typename probe so Cast can resolve Admin vs Regular
             // when the interface-object root already covered every field.
             if (cond !== returnType.name) {
               concreteFragments.push({
                 ...sel,
-                selectionSet: selectionSetOf([
-                  {
-                    kind: Kind.FIELD,
-                    name: { kind: Kind.NAME, value: '__typename' },
-                  },
-                ]),
+                selectionSet: selectionSetOf([TYPENAME_FIELD]),
               });
             }
             continue;
@@ -4341,21 +4526,18 @@ function planRootField(
             continue;
           }
           const cond = fragment.typeCondition.name.value;
+          const spreadGates = [...(fragment.directives ?? []), ...(sel.directives ?? [])];
           if (cond !== returnType.name) {
             clientHasConcreteFragments = true;
-            const nested = flattenToFieldNodes(fragment.selectionSet.selections, fragments).filter(
-              fn => fn.name.value !== '__typename' && !isFieldCovered(fn.name.value, cond),
-            );
+            const nested = stampSkipIncludeOntoFields(
+              flattenToFieldNodes(fragment.selectionSet.selections, fragments),
+              spreadGates,
+            ).filter(fn => fn.name.value !== '__typename' && !isFieldCovered(fn.name.value, cond));
             if (!nested.length) {
               concreteFragments.push({
                 kind: Kind.INLINE_FRAGMENT,
                 typeCondition: fragment.typeCondition,
-                selectionSet: selectionSetOf([
-                  {
-                    kind: Kind.FIELD,
-                    name: { kind: Kind.NAME, value: '__typename' },
-                  },
-                ]),
+                selectionSet: selectionSetOf([TYPENAME_FIELD]),
               });
               continue;
             }
@@ -4367,7 +4549,7 @@ function planRootField(
             continue;
           }
           // Fragment on the interface itself (e.g. `fragment NodeFields on Node {
-          //   ... on Leaf { extra } }`): re-classify selections so nested
+          //   ... on Leaf { extra } }`): re-visit selections so nested
           // concrete inline fragments keep their type conditions instead of
           // being flattened onto the interface.
           for (const inner of fragment.selectionSet.selections) {
@@ -4376,7 +4558,7 @@ function planRootField(
                 inner.name.value !== '__typename' &&
                 !isFieldCovered(inner.name.value, returnType.name)
               ) {
-                interfaceFields.push(inner);
+                interfaceFields.push(...stampSkipIncludeOntoFields([inner], spreadGates));
               }
             } else if (inner.kind === Kind.INLINE_FRAGMENT) {
               const innerCond = inner.typeCondition?.name.value;
@@ -4386,19 +4568,17 @@ function planRootField(
               if (innerCond !== returnType.name) {
                 clientHasConcreteFragments = true;
               }
-              const nested = flattenToFieldNodes(inner.selectionSet.selections, fragments).filter(
+              const nested = stampSkipIncludeOntoFields(
+                flattenToFieldNodes(inner.selectionSet.selections, fragments),
+                [...spreadGates, ...(inner.directives ?? [])],
+              ).filter(
                 fn => fn.name.value !== '__typename' && !isFieldCovered(fn.name.value, innerCond),
               );
               if (!nested.length) {
                 if (innerCond !== returnType.name) {
                   concreteFragments.push({
                     ...inner,
-                    selectionSet: selectionSetOf([
-                      {
-                        kind: Kind.FIELD,
-                        name: { kind: Kind.NAME, value: '__typename' },
-                      },
-                    ]),
+                    selectionSet: selectionSetOf([TYPENAME_FIELD]),
                   });
                 }
                 continue;
@@ -4421,9 +4601,9 @@ function planRootField(
               if (nestedCond !== returnType.name) {
                 clientHasConcreteFragments = true;
               }
-              const nested = flattenToFieldNodes(
-                nestedFrag.selectionSet.selections,
-                fragments,
+              const nested = stampSkipIncludeOntoFields(
+                flattenToFieldNodes(nestedFrag.selectionSet.selections, fragments),
+                [...spreadGates, ...(nestedFrag.directives ?? []), ...(inner.directives ?? [])],
               ).filter(
                 fn => fn.name.value !== '__typename' && !isFieldCovered(fn.name.value, nestedCond),
               );
@@ -4432,12 +4612,7 @@ function planRootField(
                   concreteFragments.push({
                     kind: Kind.INLINE_FRAGMENT,
                     typeCondition: nestedFrag.typeCondition,
-                    selectionSet: selectionSetOf([
-                      {
-                        kind: Kind.FIELD,
-                        name: { kind: Kind.NAME, value: '__typename' },
-                      },
-                    ]),
+                    selectionSet: selectionSetOf([TYPENAME_FIELD]),
                   });
                 }
                 continue;
@@ -4485,6 +4660,7 @@ function planRootField(
         fragments,
         variableValues,
         [responseKey],
+        planCtx,
         incompleteReasons,
         concreteFragments,
       );
@@ -4605,6 +4781,7 @@ function planRootField(
         fragments,
         variableValues,
         [responseKey],
+        planCtx,
         incompleteReasons,
       );
       if (child) {
@@ -4667,6 +4844,7 @@ function planRootField(
       fragments,
       variableValues,
       [responseKey],
+      planCtx,
       incompleteReasons,
     );
     // Keyless nested Query/Mutation: no entity resolvers, so plan Islands that
@@ -4685,6 +4863,7 @@ function planRootField(
         fragments,
         variableValues,
         [responseKey],
+        planCtx,
         incompleteReasons,
       );
       if (nestedRootIslands.length === 1) {
@@ -4716,6 +4895,7 @@ function planRootField(
       fragments,
       variableValues,
       [responseKey],
+      planCtx,
       incompleteReasons,
     );
     if (localIslands.length) {
@@ -4747,7 +4927,7 @@ export function buildStitchPlan(
     return {
       operation,
       fragments,
-      root: { kind: 'Parallel', nodes: [] },
+      root: EMPTY_PARALLEL,
       variableDefaults: collectVariableDefaults(operation, schema),
       incomplete: true,
       incompleteReasons: ['Schema is not a stitched schema'],
@@ -4761,16 +4941,25 @@ export function buildStitchPlan(
   // root + entity hops on concrete members). Do not mark incomplete solely for
   // abstracts - Cast/Flatten gaps must fail at execute so we fix plan quality.
 
-  const previousPlanningContext = planningContext;
-  const previousPlanningSchema = planningSchema;
   // Labels-only bag (not full request context) for override handlers.
   // Always set so progressive-override field handlers run; empty Set = all labels off.
-  planningContext = {
-    [OVERRIDE_LABELS_CONTEXT_KEY]: activeLabels != null ? activeLabels : new Set<string>(),
+  const planCtx: PlanCtx = {
+    schema,
+    context: {
+      [OVERRIDE_LABELS_CONTEXT_KEY]: activeLabels != null ? activeLabels : new Set<string>(),
+    },
+    planVars: Object.create(null),
   };
-  planningSchema = schema;
   try {
-    return buildCompletePlan(schema, stitchingInfo, operation, fragments, {}, incompleteReasons);
+    return buildCompletePlan(
+      schema,
+      stitchingInfo,
+      operation,
+      fragments,
+      {},
+      incompleteReasons,
+      planCtx,
+    );
   } catch (err) {
     const reason =
       err instanceof Error
@@ -4779,14 +4968,11 @@ export function buildStitchPlan(
     return {
       operation,
       fragments,
-      root: { kind: 'Parallel', nodes: [] },
+      root: EMPTY_PARALLEL,
       variableDefaults: collectVariableDefaults(operation, schema),
       incomplete: true,
       incompleteReasons: incompleteReasons.length ? incompleteReasons : [reason],
     };
-  } finally {
-    planningContext = previousPlanningContext;
-    planningSchema = previousPlanningSchema;
   }
 }
 
@@ -4828,27 +5014,35 @@ function coalesceFetchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): str
   return null;
 }
 
+/**
+ * Directive fingerprint for Fetch absorb keys. Names alone collide
+ * (`@include(if: $a)` vs `$b`); include argument ASTs.
+ */
+function directivesIdentity(directives: readonly DirectiveNode[] | undefined): string {
+  if (!directives?.length) {
+    return '';
+  }
+  return JSON.stringify(
+    directives.map(d => [d.name.value, (d.arguments ?? []).map(a => [a.name.value, a.value])]),
+  );
+}
+
 function selectionIdentity(sel: SelectionNode): string {
   if (sel.kind === Kind.FIELD) {
     const args = sel.arguments?.length
       ? JSON.stringify(sel.arguments.map(a => [a.name.value, a.value]))
       : '';
-    const dirs = sel.directives?.length
-      ? JSON.stringify(sel.directives.map(d => d.name.value))
-      : '';
-    // Nested selections must participate — `details { name }` vs `details { code }`
-    // share the same field name/args and must not collapse into one Fetch path.
+    const dirs = directivesIdentity(sel.directives);
     const nested = sel.selectionSet ? `{${selectionSetKey(sel.selectionSet)}}` : '';
     return `f:${sel.alias?.value ?? ''}:${sel.name.value}:${args}:${dirs}${nested}`;
   }
   if (sel.kind === Kind.INLINE_FRAGMENT) {
-    const dirs = sel.directives?.length
-      ? JSON.stringify(sel.directives.map(d => d.name.value))
-      : '';
+    const dirs = directivesIdentity(sel.directives);
     return `i:${sel.typeCondition?.name.value ?? ''}:${dirs}{${selectionSetKey(sel.selectionSet)}}`;
   }
   if (sel.kind === Kind.FRAGMENT_SPREAD) {
-    return `s:${sel.name.value}`;
+    const dirs = directivesIdentity(sel.directives);
+    return `s:${sel.name.value}:${dirs}`;
   }
   return '?';
 }
@@ -5069,12 +5263,31 @@ function requiresArgsCompatible(
 
 function selectionsCompatibleForUnion(a: SelectionSetNode, b: SelectionSetNode): boolean {
   const aFields = new Map<string, FieldNode>();
+  const aInlines = new Map<string, InlineFragmentNode>();
   for (const sel of a.selections) {
     if (sel.kind === Kind.FIELD) {
       aFields.set(fieldResponseKey(sel), sel);
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      const cond = sel.typeCondition?.name.value ?? '';
+      const prior = aInlines.get(cond);
+      if (prior && directivesIdentity(prior.directives) !== directivesIdentity(sel.directives)) {
+        return false;
+      }
+      aInlines.set(cond, sel);
     }
   }
   for (const sel of b.selections) {
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      const cond = sel.typeCondition?.name.value ?? '';
+      const prior = aInlines.get(cond);
+      if (prior && directivesIdentity(prior.directives) !== directivesIdentity(sel.directives)) {
+        return false;
+      }
+      if (prior && !selectionsCompatibleForUnion(prior.selectionSet, sel.selectionSet)) {
+        return false;
+      }
+      continue;
+    }
     if (sel.kind !== Kind.FIELD) {
       continue;
     }
@@ -5084,6 +5297,9 @@ function selectionsCompatibleForUnion(a: SelectionSetNode, b: SelectionSetNode):
       continue;
     }
     if (prior.name.value !== sel.name.value || fieldArgsKey(prior) !== fieldArgsKey(sel)) {
+      return false;
+    }
+    if (directivesIdentity(prior.directives) !== directivesIdentity(sel.directives)) {
       return false;
     }
     if (prior.selectionSet && sel.selectionSet) {
@@ -5101,7 +5317,7 @@ function unionSelectionSets(a: SelectionSetNode, b: SelectionSetNode): Selection
   const byKey = new Map<string, SelectionNode>();
   const add = (sel: SelectionNode) => {
     if (sel.kind === Kind.FIELD) {
-      const key = `f:${fieldResponseKey(sel)}`;
+      const key = `f:${fieldResponseKey(sel)}:${directivesIdentity(sel.directives)}`;
       const prior = byKey.get(key);
       if (!prior || prior.kind !== Kind.FIELD) {
         byKey.set(key, sel);
@@ -5635,6 +5851,7 @@ function tryAbsorbFetches(
   earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   intervening: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
+  planCtx: PlanCtx,
 ): {
   earlier: Extract<StitchPlanNode, { kind: 'Fetch' }> | null;
   later: Extract<StitchPlanNode, { kind: 'Fetch' }> | null;
@@ -5665,7 +5882,7 @@ function tryAbsorbFetches(
     // { code }) are safe under _entities. Path-relative deep trees that
     // navigate key-bearing types (many-plans n2 { n0 { n3 { f4 } } }) must
     // stay split.
-    if (!selectionSafeForNestedPathMerge(earlier, stitchingInfo)) {
+    if (!selectionSafeForNestedPathMerge(earlier, stitchingInfo, planCtx)) {
       if (pathsHaveNesting(mergedPaths)) {
         return null;
       }
@@ -5856,6 +6073,7 @@ function applyFetchOrderUpdates(
 function coalesceSamePathEntityFields(
   root: StitchPlanNode,
   stitchingInfo: StitchingInfo,
+  planCtx: PlanCtx,
 ): StitchPlanNode {
   let current = root;
   for (let iter = 0; iter < 64; iter++) {
@@ -5875,7 +6093,7 @@ function coalesceSamePathEntityFields(
         const a = locs[i]!;
         const b = locs[j]!;
         const intervening = locs.slice(i + 1, j).map(l => l.fetch);
-        const result = tryAbsorbFetches(stitchingInfo, a.fetch, b.fetch, intervening);
+        const result = tryAbsorbFetches(stitchingInfo, a.fetch, b.fetch, intervening, planCtx);
         if (!result) {
           continue;
         }
@@ -6086,24 +6304,37 @@ function liftTrailingInventoryPastParallelJoin(
   if (!merged) {
     // Place lifted hops just before the first post-join node that any of them
     // don't depend on - typically Parallel(accounts, products) then inventory.
-    const invNode = lifted.length === 1 ? lifted[0]! : mergeMultiPathFetches(lifted);
-    // Prefer appending before a trailing inventory, else at end of the
-    // independent mid-wave (after first Parallel of entity hops).
-    let inserted = false;
-    for (let i = 0; i < nextNodes.length; i++) {
-      const cand = nextNodes[i]!;
-      if (
-        cand.kind === 'Fetch' &&
-        entityTypeKey(cand) &&
-        selectionSetKey(cand.selectionSet) === selectionSetKey(invNode.selectionSet)
-      ) {
-        nextNodes[i] = mergeMultiPathFetches(cand.kind === 'Fetch' ? [invNode, cand] : [invNode]);
-        inserted = true;
-        break;
+    // Group by selectionSetKey so `name @include(if: $a)` vs `$b` stay split.
+    const bySel = new Map<string, Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>>();
+    for (const l of lifted) {
+      const sk = selectionSetKey(l.selectionSet);
+      let list = bySel.get(sk);
+      if (!list) {
+        list = [];
+        bySel.set(sk, list);
       }
+      list.push(l);
     }
-    if (!inserted) {
-      nextNodes.push(invNode);
+    const invNodes = [...bySel.values()].map(g =>
+      g.length === 1 ? g[0]! : mergeMultiPathFetches(g),
+    );
+    for (const invNode of invNodes) {
+      let inserted = false;
+      for (let i = 0; i < nextNodes.length; i++) {
+        const cand = nextNodes[i]!;
+        if (
+          cand.kind === 'Fetch' &&
+          entityTypeKey(cand) &&
+          selectionSetKey(cand.selectionSet) === selectionSetKey(invNode.selectionSet)
+        ) {
+          nextNodes[i] = mergeMultiPathFetches([invNode, cand]);
+          inserted = true;
+          break;
+        }
+      }
+      if (!inserted) {
+        nextNodes.push(invNode);
+      }
     }
   }
 
@@ -6123,6 +6354,25 @@ function selectionIsLeafOnly(ss: SelectionSetNode): boolean {
     }
   }
   return true;
+}
+
+/** True when any @skip/@include appears in this selection tree. */
+function selectionHasSkipInclude(ss: SelectionSetNode): boolean {
+  for (const sel of ss.selections) {
+    if (sel.kind === Kind.FIELD || sel.kind === Kind.INLINE_FRAGMENT) {
+      if (sel.directives?.some(d => d.name.value === 'skip' || d.name.value === 'include')) {
+        return true;
+      }
+      if (sel.selectionSet && selectionHasSkipInclude(sel.selectionSet)) {
+        return true;
+      }
+    } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+      if (sel.directives?.some(d => d.name.value === 'skip' || d.name.value === 'include')) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -6225,13 +6475,14 @@ function selectionNavigatesMergedEntity(
 function selectionSafeForNestedPathMerge(
   node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   stitchingInfo: StitchingInfo,
+  planCtx: PlanCtx,
 ): boolean {
   if (selectionIsLeafOnly(node.selectionSet)) {
     return true;
   }
-  const schema = planningSchema;
+  const schema = planCtx.schema;
   const typeName = node.entityTypeName;
-  if (!schema || !typeName) {
+  if (!typeName) {
     return false;
   }
   return !selectionNavigatesMergedEntity(node.selectionSet, typeName, stitchingInfo, schema);
@@ -6546,21 +6797,24 @@ function mergeMultiPathFetches(
 function optimizeStitchPlanNode(
   node: StitchPlanNode,
   stitchingInfo: StitchingInfo,
+  planCtx: PlanCtx,
 ): StitchPlanNode {
   if (node.kind === 'Island') {
     return node.continue
       ? {
           ...node,
-          continue: optimizeStitchPlanNode(node.continue, stitchingInfo),
+          continue: optimizeStitchPlanNode(node.continue, stitchingInfo, planCtx),
         }
       : node;
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
-      ifClause: node.ifClause ? optimizeStitchPlanNode(node.ifClause, stitchingInfo) : undefined,
+      ifClause: node.ifClause
+        ? optimizeStitchPlanNode(node.ifClause, stitchingInfo, planCtx)
+        : undefined,
       elseClause: node.elseClause
-        ? optimizeStitchPlanNode(node.elseClause, stitchingInfo)
+        ? optimizeStitchPlanNode(node.elseClause, stitchingInfo, planCtx)
         : undefined,
     };
   }
@@ -6588,7 +6842,7 @@ function optimizeStitchPlanNode(
     return false;
   };
   const flat: StitchPlanNode[] = [];
-  for (const child of node.nodes.map(c => optimizeStitchPlanNode(c, stitchingInfo))) {
+  for (const child of node.nodes.map(c => optimizeStitchPlanNode(c, stitchingInfo, planCtx))) {
     // Do not flatten Parallel groups that contain root Fetches - shared-root
     // sameKey isolation (account vs chat) requires each alias's fan-out to stay
     // in its own Parallel unit.
@@ -6711,7 +6965,7 @@ function optimizeStitchPlanNode(
             ...existing,
             fieldNode: mergeFieldNodes(existing.fieldNode, child.fieldNode),
             continue: mergedContinue
-              ? optimizeStitchPlanNode(mergedContinue, stitchingInfo)
+              ? optimizeStitchPlanNode(mergedContinue, stitchingInfo, planCtx)
               : undefined,
           };
           continue;
@@ -6741,11 +6995,16 @@ function optimizeStitchPlanNode(
     const pathCoalesced = coalesceSamePathEntityFields(
       { kind: 'Sequence', nodes: coalesced },
       stitchingInfo,
+      planCtx,
     );
     const seqNodes = pathCoalesced.kind === 'Sequence' ? pathCoalesced.nodes : [pathCoalesced];
     const withinBatched = tryBatchWithinSequence(seqNodes, stitchingInfo);
     if (withinBatched) {
-      return optimizeStitchPlanNode({ kind: 'Sequence', nodes: withinBatched }, stitchingInfo);
+      return optimizeStitchPlanNode(
+        { kind: 'Sequence', nodes: withinBatched },
+        stitchingInfo,
+        planCtx,
+      );
     }
     if (seqNodes.length === 1) {
       return seqNodes[0]!;
@@ -6760,7 +7019,7 @@ function optimizeStitchPlanNode(
   if (kind === 'Parallel') {
     const crossBatched = tryCrossBatchSequences(coalesced, stitchingInfo);
     if (crossBatched) {
-      return optimizeStitchPlanNode(crossBatched, stitchingInfo);
+      return optimizeStitchPlanNode(crossBatched, stitchingInfo, planCtx);
     }
   }
 
@@ -6943,19 +7202,7 @@ function skipIncludeVariableName(
 
 /** Literal `@skip(if: true)` / `@include(if: false)` - never plan this field. */
 function isUnconditionallyOmittedBySkipInclude(field: FieldNode): boolean {
-  for (const dir of field.directives ?? []) {
-    const arg = dir.arguments?.find(a => a.name.value === 'if');
-    if (!arg || arg.value.kind !== Kind.BOOLEAN) {
-      continue;
-    }
-    if (dir.name.value === 'skip' && arg.value.value === true) {
-      return true;
-    }
-    if (dir.name.value === 'include' && arg.value.value === false) {
-      return true;
-    }
-  }
-  return false;
+  return isUnconditionallyOmittedByDirectives(field.directives);
 }
 
 /** Strip only this field's skip/include; keep nested directives for subgraphs. */
@@ -6998,27 +7245,32 @@ function variablesForcingSkipIncludePresent(
   variableValues: Record<string, any>,
 ): Record<string, any> {
   const forced = { ...variableValues };
+  const visitDirectives = (directives: readonly DirectiveNode[] | undefined) => {
+    for (const dir of directives ?? []) {
+      if (dir.name.value !== 'skip' && dir.name.value !== 'include') {
+        continue;
+      }
+      const arg = dir.arguments?.find(a => a.name.value === 'if');
+      if (arg?.value.kind !== Kind.VARIABLE) {
+        continue;
+      }
+      // @skip(if: $v) present when $v is false; @include when $v is true.
+      forced[arg.value.name.value] = dir.name.value === 'include';
+    }
+  };
   const visitSet = (selectionSet: SelectionSetNode) => {
     for (const sel of selectionSet.selections) {
-      if ((sel.kind === Kind.FIELD || sel.kind === Kind.INLINE_FRAGMENT) && sel.directives) {
-        for (const dir of sel.directives) {
-          if (dir.name.value !== 'skip' && dir.name.value !== 'include') {
-            continue;
-          }
-          const arg = dir.arguments?.find(a => a.name.value === 'if');
-          if (arg?.value.kind !== Kind.VARIABLE) {
-            continue;
-          }
-          const name = arg.value.name.value;
-          // @skip(if: $v) present when $v is false; @include when $v is true.
-          forced[name] = dir.name.value === 'include';
+      if (sel.kind === Kind.FIELD || sel.kind === Kind.INLINE_FRAGMENT) {
+        visitDirectives(sel.directives);
+        if (sel.selectionSet) {
+          visitSet(sel.selectionSet);
         }
-      }
-      if ((sel.kind === Kind.FIELD || sel.kind === Kind.INLINE_FRAGMENT) && sel.selectionSet) {
-        visitSet(sel.selectionSet);
       } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+        // Spread `@include(if: $a)` must force $a — body alone has no gate.
+        visitDirectives(sel.directives);
         const frag = fragments[sel.name.value];
         if (frag) {
+          visitDirectives(frag.directives);
           visitSet(frag.selectionSet);
         }
       }
@@ -7035,12 +7287,14 @@ function buildCompletePlan(
   fragments: Record<string, FragmentDefinitionNode>,
   variableValues: Record<string, any>,
   incompleteReasons: string[],
+  planCtx: PlanCtx,
 ): StitchPlan {
   const rootNodes: StitchPlanNode[] = [];
 
   // One plan per document: `runIf` for `@skip`/`@include`. Include all
   // conditional selections while planning; subgraphs still see the directives.
   const planVars = variablesForcingSkipIncludePresent(operation, fragments, variableValues);
+  planCtx.planVars = planVars;
   for (const fieldNode of collectRootFieldNodesPreservingSkipInclude(
     operation.selectionSet,
     fragments,
@@ -7074,7 +7328,8 @@ function buildCompletePlan(
       operation,
       cleaned,
       fragments,
-      planVars,
+      planCtx.planVars,
+      planCtx,
       incompleteReasons,
     );
     rootNodes.push(wrapRootFieldWithRunIf(fieldNode, planned));
@@ -7097,10 +7352,10 @@ function buildCompletePlan(
   // Flatten any leftover Condition trees so both branches participate in
   // coalesce / BatchFetch with per-hop runIf (schedule stays cacheable).
   const withoutConditions = flattenConditionsToRunIf(rootRaw);
-  const optimized = optimizeStitchPlanNode(withoutConditions, stitchingInfo);
-  const coalesced = coalesceSamePathEntityFields(optimized, stitchingInfo);
+  const optimized = optimizeStitchPlanNode(withoutConditions, stitchingInfo, planCtx);
+  const coalesced = coalesceSamePathEntityFields(optimized, stitchingInfo, planCtx);
   const packed = packIndependentWaves(
-    optimizeStitchPlanNode(coalesced, stitchingInfo),
+    optimizeStitchPlanNode(coalesced, stitchingInfo, planCtx),
     stitchingInfo,
   );
   const isMutation = operation.operation === 'mutation';
@@ -7124,7 +7379,9 @@ function buildCompletePlan(
   const withReuse = isMutation ? annotated : annotateEntityReuse(annotated);
   // Wave fold: same dependsOn wave + same subgraph → one BatchFetch
   // (or covering Fetch). Runs after reuse so reuse edges affect wave layers.
-  const folded = isMutation ? withReuse : foldSameWaveSubgraphFetches(withReuse, stitchingInfo);
+  const folded = isMutation
+    ? withReuse
+    : foldSameWaveSubgraphFetches(withReuse, stitchingInfo, planCtx);
 
   // Deep recursive entity graphs (many-plans) can leave mutual dependsOn after
   // fold; drop back-edges so the schedule stays a DAG.
@@ -8606,6 +8863,49 @@ function countFoldableEntityHops(root: StitchPlanNode): number {
 }
 
 /**
+ * True when unioning `group`'s dependsOn would create a cycle through a hop
+ * outside the group (outside wait → … → group member). Folding would then
+ * rely on stripDependsOnCycles to drop a wait and risk missing inputs.
+ */
+function foldGroupWouldCreateDependsOnCycle(
+  group: FoldableEntityHop[],
+  hopByCompletesId: Map<string, FoldableEntityHop>,
+): boolean {
+  const groupIds = new Set(group.flatMap(hopCompletesIdList));
+  const outsideDeps = new Set<string>();
+  for (const h of group) {
+    for (const d of h.dependsOn ?? []) {
+      if (!groupIds.has(d)) {
+        outsideDeps.add(d);
+      }
+    }
+  }
+  if (!outsideDeps.size) {
+    return false;
+  }
+  const seen = new Set<string>();
+  const stack = [...outsideDeps];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (groupIds.has(id)) {
+      return true;
+    }
+    if (seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+    const hop = hopByCompletesId.get(id);
+    if (!hop) {
+      continue;
+    }
+    for (const d of hop.dependsOn ?? []) {
+      stack.push(d);
+    }
+  }
+  return false;
+}
+
+/**
  * Fold foldable entity hops using `groupKey`. When `requireTrueBatchHttp` is
  * set, skip groups that cannot share one merge-field HTTP (avoids waiting on
  * a unioned dependsOn only to fall back to parallel Fetches).
@@ -8638,6 +8938,14 @@ function foldEntityHopsByKey(
     list.push(hop);
   }
 
+  // completesId → hop for transitive wait walks outside a fold group.
+  const hopByCompletesId = new Map<string, FoldableEntityHop>();
+  for (const hop of foldable) {
+    for (const id of hopCompletesIdList(hop)) {
+      hopByCompletesId.set(id, hop);
+    }
+  }
+
   const replacement = new Map<StitchPlanNode, StitchPlanNode>();
   const skip = new Set<StitchPlanNode>();
   for (const group of groups.values()) {
@@ -8645,6 +8953,12 @@ function foldEntityHopsByKey(
       continue;
     }
     if (opts.requireTrueBatchHttp && !groupCanTrueBatchHttp(group)) {
+      continue;
+    }
+    // Reject groups whose combined waits reach a group member through an
+    // outside hop — merging would create a cycle that stripDependsOnCycles
+    // would later sever (missing inputs). Same spirit as groupParallelBatchFetches.
+    if (foldGroupWouldCreateDependsOnCycle(group, hopByCompletesId)) {
       continue;
     }
     const expanded = group.flatMap(expandFoldableToEntityFetches);
@@ -8731,6 +9045,7 @@ function foldEntityHopsByKey(
 function foldSameWaveSubgraphFetches(
   root: StitchPlanNode,
   stitchingInfo: StitchingInfo,
+  planCtx: PlanCtx,
 ): StitchPlanNode {
   const subKey = makeSubschemaKeyFn();
   const depsKey = (hop: FoldableEntityHop): string => [...(hop.dependsOn ?? [])].sort().join('\0');
@@ -8764,10 +9079,12 @@ function foldSameWaveSubgraphFetches(
   // - Identical selections (entityBatchKey) when nested-path-safe.
   // - Leaf-only type unions (entityTypeKey) when the entity is not
   //   self-recursive (Brand/BundleProduct yes; many-plans Node no).
+  // foldEntityHopsByKey refuses groups whose unioned dependsOn would cycle
+  // through an outside hop (foldGroupWouldCreateDependsOnCycle).
   return foldEntityHopsByKey(waved, stitchingInfo, hop => {
     if (hop.kind === 'Fetch') {
       const tk = entityTypeKey(hop);
-      const schema = planningSchema;
+      const schema = planCtx.schema;
       // Prefer type-union for leaf-only non-recursive entities so differing
       // field sets (Brand±country) still share one hop. Do this before
       // entityBatchKey, which would isolate each selection into its own group.
@@ -8776,12 +9093,13 @@ function foldSameWaveSubgraphFetches(
         selectionIsLeafOnly(hop.selectionSet) &&
         schema &&
         hop.entityTypeName &&
-        !entityTypeIsSelfRecursive(hop.entityTypeName, schema, stitchingInfo)
+        !entityTypeIsSelfRecursive(hop.entityTypeName, schema, stitchingInfo) &&
+        !selectionHasSkipInclude(hop.selectionSet)
       ) {
         return `sinktypeleaf:${tk}`;
       }
       const bk = entityBatchKey(hop);
-      if (bk && selectionSafeForNestedPathMerge(hop, stitchingInfo)) {
+      if (bk && selectionSafeForNestedPathMerge(hop, stitchingInfo, planCtx)) {
         return `sink:${bk}`;
       }
     }

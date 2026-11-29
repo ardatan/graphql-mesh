@@ -2,7 +2,11 @@ import { parse } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult, Executor } from '@graphql-tools/utils';
-import { BACKBONE_EXECUTING, getBackboneExecutorBySchema } from '../../src/backbone/index';
+import {
+  BackboneStatus,
+  getBackboneExecutorBySchema,
+  getBackboneStatus,
+} from '../../src/backbone/index';
 import { stitchSchemas } from '../../src/stitchSchemas';
 
 async function exec(
@@ -222,8 +226,8 @@ describe('backbone correctness: progressive-override per request', () => {
   });
 });
 
-describe('backbone correctness: BACKBONE_EXECUTING lifecycle', () => {
-  it('clears BACKBONE_EXECUTING and sets HYDRATED after success', async () => {
+describe('backbone correctness: BackboneStatus lifecycle', () => {
+  it('transitions EXECUTING → HYDRATED after success (WeakMap, no Symbol on context)', async () => {
     const remote = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Query {
@@ -236,13 +240,13 @@ describe('backbone correctness: BACKBONE_EXECUTING lifecycle', () => {
       subschemas: [{ schema: remote, executor: createDefaultExecutor(remote) }],
     });
     const backbone = getBackboneExecutorBySchema(schema);
-    const context: Record<symbol, unknown> = {};
+    const context: Record<string, unknown> = {};
     await exec(backbone, {
       document: parse(`{ hello }`),
       context,
     });
-    expect(context[BACKBONE_EXECUTING]).toBeUndefined();
-    expect(context[Symbol.for('graphql-tools.stitch.backboneHydrated')]).toBe(true);
+    expect(getBackboneStatus(context)).toBe(BackboneStatus.HYDRATED);
+    expect(Object.getOwnPropertySymbols(context)).toEqual([]);
   });
 });
 

@@ -14,6 +14,7 @@ import {
   type StitchingInfo,
 } from '@graphql-tools/delegate';
 import { resolveLocalFieldResult } from '../resolveLocalFieldResult.js';
+import { BackboneStatus, getBackboneStatus } from './backboneStatus.js';
 
 function flattenResponsePath(path: GraphQLResolveInfo['path'] | undefined): Array<string | number> {
   const segments: Array<string | number> = [];
@@ -24,10 +25,6 @@ function flattenResponsePath(path: GraphQLResolveInfo['path'] | undefined): Arra
   }
   return segments.reverse();
 }
-
-/** Same symbols as rootProxyingResolvers / stitchSchemas hydration wrap. */
-const BACKBONE_EXECUTING = Symbol.for('graphql-tools.stitch.backboneExecuting');
-const BACKBONE_HYDRATED = Symbol.for('graphql-tools.stitch.backboneHydrated');
 
 /**
  * Gateway default field resolver for stitched schemas (backbone era).
@@ -149,28 +146,18 @@ function hydrateIfMerged(value: any, context: Record<string, any>, info: GraphQL
   // Plain stubs from property-only locals (e.g. PersonCreated.person → `{ id }`)
   // still need hydration when the plan could not emit a merge continue (single
   // owning subschema → empty targetSubschemas for that source).
-  if (context != null && typeof context === 'object') {
-    // Prefer the in-flight execution marker so a leftover HYDRATED flag from a
-    // prior request on a reused context cannot skip stub hydration mid-plan.
-    if ((context as any)[BACKBONE_EXECUTING]) {
-      if (value == null) {
-        return value;
-      }
-      if (isExternalObject(value)) {
-        return value;
-      }
-      // Plain stubs still fall through to resolveLocalFieldResult below.
-    } else if ((context as any)[BACKBONE_HYDRATED]) {
-      // After the plan: skip re-hydration only for values the plan already
-      // completed (ExternalObjects). Plain stubs from property-only locals
-      // still need resolveLocalFieldResult.
-      if (value == null) {
-        return value;
-      }
-      if (isExternalObject(value)) {
-        return value;
-      }
+  // Prefer EXECUTING over a leftover HYDRATED on a reused context so mid-plan
+  // stubs still hydrate; after the plan, skip re-hydration only for
+  // ExternalObjects the plan already completed.
+  const status = getBackboneStatus(context);
+  if (status === BackboneStatus.EXECUTING || status === BackboneStatus.HYDRATED) {
+    if (value == null) {
+      return value;
     }
+    if (isExternalObject(value)) {
+      return value;
+    }
+    // Plain stubs still fall through to resolveLocalFieldResult below.
   }
   const stitchingInfo = info.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
   if (stitchingInfo == null || value == null) {

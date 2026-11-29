@@ -4,11 +4,8 @@ export { buildStitchPlan } from './buildStitchPlan.js';
 export { executeStitchPlan } from './executeStitchPlan.js';
 export { isLocalField } from './localFields.js';
 export { projectDataToOperation } from './projectResult.js';
-export {
-  installRootProxyingResolvers,
-  BACKBONE_EXECUTING,
-  getOriginalRootResolve,
-} from './rootProxyingResolvers.js';
+export { installRootProxyingResolvers, getOriginalRootResolve } from './rootProxyingResolvers.js';
+export { BackboneStatus, getBackboneStatus, setBackboneStatus } from './backboneStatus.js';
 export {
   type StitchPlan,
   type StitchPlanNode,

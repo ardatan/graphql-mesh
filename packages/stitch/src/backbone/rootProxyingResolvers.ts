@@ -1,11 +1,15 @@
 import {
+  astFromValue,
   defaultFieldResolver,
   getNullableType,
   GraphQLError,
+  isInputType,
   isLeafType,
   isListType,
   isObjectType,
   Kind,
+  typeFromAST,
+  valueFromASTUntyped,
   type DocumentNode,
   type FragmentDefinitionNode,
   type GraphQLFieldResolver,
@@ -22,11 +26,39 @@ import {
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import { memoize2, type ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import { SUPPLIED_VARIABLE_NAMES } from './executeStitchPlan.js';
+import { WIRE_VARIABLE_VALUES } from './executeStitchPlan.js';
 import { executor } from './executor.js';
+import { EMPTY_FRAGMENTS } from './types.js';
 
-/** Set on context while backbone execute runs so root Islands skip proxying. */
-export const BACKBONE_EXECUTING = Symbol.for('graphql-tools.stitch.backboneExecuting');
+/**
+ * GQL16 has no `sources[].value` — serialize coerced runtime values back to
+ * wire/input form (enum names, etc.) for raw subgraph hops.
+ */
+function wireValuesFromCoerced(
+  schema: GraphQLSchema,
+  operation: OperationDefinitionNode,
+  coerced: Record<string, any>,
+): Record<string, any> {
+  const wire: Record<string, any> = Object.create(null);
+  for (const def of operation.variableDefinitions ?? []) {
+    const name = def.variable.name.value;
+    if (!Object.prototype.hasOwnProperty.call(coerced, name)) {
+      continue;
+    }
+    const type = typeFromAST(schema, def.type);
+    if (type == null || !isInputType(type)) {
+      wire[name] = coerced[name];
+      continue;
+    }
+    try {
+      const ast = astFromValue(coerced[name], type);
+      wire[name] = ast != null ? valueFromASTUntyped(ast) : coerced[name];
+    } catch {
+      wire[name] = coerced[name];
+    }
+  }
+  return wire;
+}
 
 /** Schemas that already have root proxying installed (no schema mutation). */
 const schemasWithRootProxying = new WeakSet<GraphQLSchema>();
@@ -54,9 +86,6 @@ function planCacheKey(context: unknown, info: { variableValues?: unknown }): obj
   }
   return undefined;
 }
-
-/** Stable empty fragments map for memoize2 when `info.fragments` is absent. */
-const EMPTY_FRAGMENTS: Record<string, FragmentDefinitionNode> = Object.freeze({});
 
 /**
  * Stable document per (operation, fragments) so plan cache can key by
@@ -363,7 +392,7 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
           info?.fieldName === '__type' ||
           (info?.operation?.selectionSet &&
             (selectionHasDeferOrStream(info.operation.selectionSet.selections) ||
-              Object.values(info.fragments ?? {}).some(f =>
+              Object.values(info.fragments ?? EMPTY_FRAGMENTS).some(f =>
                 selectionHasDeferOrStream(f.selectionSet.selections),
               )))
         ) {
@@ -395,12 +424,16 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
         let pending = cacheKey ? planPromiseByExecution.get(cacheKey) : undefined;
         if (!pending) {
           // GraphQL 17: info.variableValues is `{ coerced, sources }` — unwrap
-          // so File/upload scalars and other runtime values reach subgraphs
-          // (same as classic delegate/createRequest). Track `sources` keys so
-          // coerced defaults are not treated as client-supplied on raw hops.
+          // coerced for Island/local; attach wire from sources[].value for raw
+          // hops (enum names, uploads). GQL16: serialize coerced back to wire.
+          // Track `sources` keys so coerced defaults are not treated as
+          // client-supplied on raw hops.
           const coercedVars = getCoercedVariableValues(info.variableValues) ?? {};
           const request: ExecutionRequest = {
             document: memoizedRootProxyDocument(info.operation, info.fragments ?? EMPTY_FRAGMENTS),
+            // Coerced bag on request.variables for local/Island path; wire is
+            // attached separately so execute can dual-bag without mutating
+            // request identity further.
             variables: coercedVars,
             context,
             rootValue: root,
@@ -424,15 +457,27 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
           ) {
             // GraphQL 17 may list signature-only sources for omitted defaults —
             // only names with an own `value` were client-supplied (null counts).
+            // Wire keys alone are the supplied set on ctx (no Symbol handoff).
             const sources = (vv as { sources: Record<string, unknown> }).sources;
-            (request as any)[SUPPLIED_VARIABLE_NAMES] = Object.keys(sources).filter(name => {
+            const wire: Record<string, any> = Object.create(null);
+            for (const name of Object.keys(sources)) {
               const src = sources[name];
-              return (
+              if (
                 src != null &&
                 typeof src === 'object' &&
                 Object.prototype.hasOwnProperty.call(src, 'value')
-              );
-            });
+              ) {
+                wire[name] = (src as { value: unknown }).value;
+              }
+            }
+            (request as any)[WIRE_VARIABLE_VALUES] = wire;
+          } else {
+            // GQL16 flat map: no sources — serialize coerced → wire for raw hops.
+            (request as any)[WIRE_VARIABLE_VALUES] = wireValuesFromCoerced(
+              info.schema,
+              info.operation,
+              coercedVars,
+            );
           }
           // Sync backbone results stay sync (fakePromise) - no Promise.resolve
           // microtask. Share one MaybePromise across sibling root fields.

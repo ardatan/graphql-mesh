@@ -1,4 +1,4 @@
-import type { StitchPlanNode } from './types.js';
+import { EMPTY_PARALLEL, type StitchPlanNode } from './types.js';
 
 /**
  * Collapse Sequence/Parallel into a flat bag. Execution ignores tree barriers;
@@ -16,7 +16,7 @@ export function flattenPlanControlFlow(node: StitchPlanNode): StitchPlanNode {
       }
     }
     if (flat.length === 0) {
-      return { kind: 'Parallel', nodes: [] };
+      return EMPTY_PARALLEL;
     }
     if (flat.length === 1) {
       return flat[0]!;

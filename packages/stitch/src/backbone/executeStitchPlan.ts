@@ -1,4 +1,5 @@
 import {
+  getVariableValues as coerceVariableValues,
   getArgumentValues,
   getNamedType,
   getNullableType,
@@ -21,6 +22,7 @@ import {
   type GraphQLSchema,
   type SelectionNode,
   type SelectionSetNode,
+  type VariableDefinitionNode,
 } from 'graphql';
 import {
   createDefaultExecutor,
@@ -34,10 +36,9 @@ import {
 } from '@graphql-tools/delegate';
 // Annotation uses Symbol keys (JSON-invisible) via direct assign - cheaper than
 // annotateExternalObject's Object.defineProperties on large entity lists.
-import { CRITICAL_ERROR, getFragmentsFromDocument } from '@graphql-tools/executor';
+import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import {
   getDefinedRootType,
-  getOperationASTFromRequest,
   mergeDeep,
   relocatedError,
   type ExecutionRequest,
@@ -45,6 +46,7 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { asGetArgumentValuesVariables } from '../variableValues.js';
+import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import { getBatchedMergeEntry } from './mergeEntry.js';
 import { markPlanResolvedField } from './planResolvedFields.js';
 import {
@@ -53,7 +55,7 @@ import {
   freshWaits,
   type ScheduledHop,
 } from './planSchedule.js';
-import { BACKBONE_EXECUTING, getOriginalRootResolve } from './rootProxyingResolvers.js';
+import { getOriginalRootResolve } from './rootProxyingResolvers.js';
 import { ensureVariableValue, evaluateRunIf } from './runIf.js';
 import type {
   BackboneExecutionContext,
@@ -63,26 +65,10 @@ import type {
   StitchPlanSchedule,
 } from './types.js';
 
-/** Same key as stitchSchemas wrap - skip classic mergeFields after plan hop. */
-const BACKBONE_HYDRATED = Symbol.for('graphql-tools.stitch.backboneHydrated');
+/** Explicit wire/input values for raw subgraph hops (GQL17 sources[].value). */
+export const WIRE_VARIABLE_VALUES = Symbol.for('graphql-tools.stitch.wireVariableValues');
 
-/**
- * Optional on ExecutionRequest: own names actually supplied by the client
- * (GraphQL 17 `variableValues.sources` keys). Root proxies set this so coerced
- * defaults are not treated as client-supplied for raw hop forwarding.
- */
-export const SUPPLIED_VARIABLE_NAMES = Symbol.for('graphql-tools.stitch.suppliedVariableNames');
-
-/**
- * Names present on the inbound request before on-demand default fill.
- * Keyed by the live `variableValues` object allocated per execute.
- */
-const suppliedVariableNamesByValues = new WeakMap<object, ReadonlySet<string>>();
 const EMPTY_SUPPLIED_VARIABLE_NAMES: ReadonlySet<string> = new Set();
-
-function getSuppliedVariableNames(ctx: BackboneExecutionContext): ReadonlySet<string> {
-  return suppliedVariableNamesByValues.get(ctx.variableValues) ?? EMPTY_SUPPLIED_VARIABLE_NAMES;
-}
 
 /**
  * Whether a hop variable should be forwarded on a raw subgraph request.
@@ -92,7 +78,7 @@ function getSuppliedVariableNames(ctx: BackboneExecutionContext): ReadonlySet<st
  * internal value.
  */
 function shouldForwardRawHopVariable(ctx: BackboneExecutionContext, name: string): boolean {
-  if (getSuppliedVariableNames(ctx).has(name)) {
+  if ((ctx.suppliedVariableNames ?? EMPTY_SUPPLIED_VARIABLE_NAMES).has(name)) {
     return true;
   }
   return !(
@@ -479,6 +465,59 @@ function representationHash(
   return null;
 }
 
+/**
+ * Merge-key field names for an entity on a hop subschema (selectionSet keys).
+ * Always retained in the reuse snapshot even when the field def has args.
+ */
+function entityMergeKeyFieldNames(hopSubschema: Subschema, entityTypeName: string): Set<string> {
+  const names = new Set<string>();
+  const mergeConfig = hopSubschema.merge?.[entityTypeName];
+  if (mergeConfig?.selectionSet == null) {
+    return names;
+  }
+  const ss = typeof mergeConfig.selectionSet === 'string' ? mergeConfig.selectionSet : undefined;
+  if (typeof ss === 'string') {
+    for (const part of ss.replace(/[{}]/g, ' ').split(/\s+/)) {
+      if (part && part !== '__typename') {
+        names.add(part);
+      }
+    }
+  }
+  return names;
+}
+
+/**
+ * Shallow snapshot for entity reuse. Omits fields whose GraphQL field def on
+ * the entity type has arguments — those values are invocation-specific
+ * (`quote(currency: USD)` must not seed a later `quote` with a different
+ * currency). Keeps `__typename` and merge key fields.
+ */
+function snapshotEntityForReuse(
+  parent: Record<string, any>,
+  hopSubschema: Subschema,
+  entityTypeName: string,
+): Record<string, any> {
+  const schema = hopSubschema.transformedSchema ?? hopSubschema.schema;
+  const type = schema?.getType(entityTypeName);
+  const fields =
+    type != null && (isObjectType(type) || isInterfaceType(type)) ? type.getFields() : undefined;
+  if (fields == null) {
+    return { ...parent };
+  }
+  const keyFields = entityMergeKeyFieldNames(hopSubschema, entityTypeName);
+  const snap: Record<string, any> = { ...parent };
+  for (const key of Object.keys(snap)) {
+    if (key === '__typename' || keyFields.has(key)) {
+      continue;
+    }
+    const fieldDef = fields[key];
+    if (fieldDef != null && fieldDef.args.length > 0) {
+      delete snap[key];
+    }
+  }
+  return snap;
+}
+
 function rememberEntityForReuse(
   ctx: BackboneExecutionContext,
   hopSubschema: Subschema,
@@ -498,8 +537,11 @@ function rememberEntityForReuse(
   // Store a shallow snapshot of current parent fields for later copy.
   // Prefer the richer snapshot when the same rep was already seeded (root +
   // later entity hop) so a partial overwrite cannot drop covered leaves.
+  // Argument-bearing values are omitted so a later hop with different/default
+  // args cannot reuse an invocation-specific leaf.
   const prior = ctx.entityByRepHash.get(hash);
-  ctx.entityByRepHash.set(hash, prior ? { ...prior, ...parent } : { ...parent });
+  const merged = prior ? { ...prior, ...parent } : { ...parent };
+  ctx.entityByRepHash.set(hash, snapshotEntityForReuse(merged, hopSubschema, entityTypeName));
 }
 
 /**
@@ -776,6 +818,7 @@ function harvestEmbeddedErrors(
   value: any,
   path: ReadonlyArray<string | number>,
   errors: Error[],
+  seen: WeakSet<object> = new WeakSet(),
 ): any {
   if (value == null) {
     return value;
@@ -804,11 +847,22 @@ function harvestEmbeddedErrors(
     }
     return null;
   }
+  if (typeof value === 'object') {
+    if (seen.has(value)) {
+      return value;
+    }
+    seen.add(value);
+  }
   if (Array.isArray(value)) {
     // Copy-on-write: never assign into resolver-owned / frozen arrays.
     let out: any[] | null = null;
     for (let i = 0; i < value.length; i++) {
-      const next = harvestEmbeddedErrors(value[i], [...path, i] as Array<string | number>, errors);
+      const next = harvestEmbeddedErrors(
+        value[i],
+        [...path, i] as Array<string | number>,
+        errors,
+        seen,
+      );
       if (next !== value[i]) {
         if (!out) {
           out = value.slice();
@@ -831,6 +885,7 @@ function harvestEmbeddedErrors(
         value[key],
         [...path, key] as Array<string | number>,
         errors,
+        seen,
       );
       if (next !== value[key]) {
         if (!out) {
@@ -1256,20 +1311,34 @@ function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
 
 /**
  * Deep-annotate a Fetch payload once so nested objects carry
- * OBJECT_SUBSCHEMA_SYMBOL for later entity hops.
+ * OBJECT_SUBSCHEMA_SYMBOL for later entity hops. `seen` breaks cycles
+ * (shared/cow nodes after harvest or merge) — many-plans Node trees
+ * otherwise blow the stack in annotateValue.
  */
-function annotateValue(value: any, errors: readonly any[], subschema: Subschema): any {
+function annotateValue(
+  value: any,
+  errors: readonly any[],
+  subschema: Subschema,
+  seen: WeakSet<object> = new WeakSet(),
+): any {
   if (value == null || typeof value !== 'object') {
     return value;
   }
+  if (seen.has(value)) {
+    return value;
+  }
+  seen.add(value);
   if (Array.isArray(value)) {
-    return value.map(item => annotateValue(item, errors, subschema));
+    for (let i = 0; i < value.length; i++) {
+      annotateValue(value[i], errors, subschema, seen);
+    }
+    return value;
   }
   stampSubschema(value, subschema, errors);
   for (const key of Object.keys(value)) {
     const child = value[key];
     if (child != null && typeof child === 'object') {
-      annotateValue(child, [], subschema);
+      annotateValue(child, [], subschema, seen);
     }
   }
   return value;
@@ -1560,10 +1629,23 @@ function ensureUsedVariableValues(
 }
 
 function collectEntitiesAtPath(data: any, path: PathSegment[]): Array<Record<string, any>> {
-  let current: any[] = [data];
+  return collectEntitiesAtPathWithPaths(data, path).map(e => e.entity);
+}
+
+/**
+ * Like {@link collectEntitiesAtPath} but retains each entity's concrete gateway
+ * path (with list indices) for error remapping on batched merges.
+ */
+function collectEntitiesAtPathWithPaths(
+  data: any,
+  path: PathSegment[],
+): Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }> {
+  let current: Array<{ value: any; gatewayPath: Array<string | number> }> = [
+    { value: data, gatewayPath: [] },
+  ];
   for (const segment of path) {
-    const next: any[] = [];
-    for (const item of current) {
+    const next: Array<{ value: any; gatewayPath: Array<string | number> }> = [];
+    for (const { value: item, gatewayPath } of current) {
       if (item == null) {
         continue;
       }
@@ -1571,33 +1653,45 @@ function collectEntitiesAtPath(data: any, path: PathSegment[]): Array<Record<str
         if (Array.isArray(item)) {
           const el = item[segment];
           if (el != null) {
-            next.push(el);
+            next.push({ value: el, gatewayPath: [...gatewayPath, segment] });
           }
         }
         continue;
       }
       const value = item[segment];
       if (Array.isArray(value)) {
-        for (const el of value) {
+        for (let i = 0; i < value.length; i++) {
+          const el = value[i];
           if (el != null && typeof el === 'object') {
-            next.push(el);
+            next.push({ value: el, gatewayPath: [...gatewayPath, segment, i] });
           }
         }
       } else if (value != null && typeof value === 'object') {
-        next.push(value);
+        next.push({ value, gatewayPath: [...gatewayPath, segment] });
       } else if (value != null && typeof item === 'object') {
         // Encapsulate `@resolveTo(__typename)` leaves a string (`"Query"`) at
         // the path. Promote in place to `{}` so nested Islands can attach —
         // same shape graphql-js builds when nested resolvers run on that parent.
         const promoted: Record<string, any> = {};
         item[segment] = promoted;
-        next.push(promoted);
+        next.push({ value: promoted, gatewayPath: [...gatewayPath, segment] });
       }
     }
     current = next;
   }
-  return current;
+  return current
+    .filter(c => c.value != null && typeof c.value === 'object' && !Array.isArray(c.value))
+    .map(c => ({
+      entity: c.value as Record<string, any>,
+      gatewayPath: c.gatewayPath,
+    }));
 }
+
+/** Parent object plus its concrete gateway path (list indices included). */
+type ParentWithGatewayPath = {
+  parent: Record<string, any>;
+  gatewayPath: Array<string | number>;
+};
 
 function executeFetchNode(
   node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
@@ -1736,8 +1830,19 @@ function executeFetchNode(
         if (!shouldForwardRawHopVariable(ctx, name)) {
           continue;
         }
-        if (Object.prototype.hasOwnProperty.call(ctx.variableValues, name)) {
-          variables[name] = ctx.variableValues[name];
+        // `!== undefined` skips Yoga own-prop ghosts (no need to delete them).
+        if (
+          Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
+          ctx.variableValues[name] !== undefined
+        ) {
+          // Prefer wire/source value for subgraph JSON (enum names, not internals).
+          const wire = ctx.wireVariableValues;
+          variables[name] =
+            wire != null &&
+            Object.prototype.hasOwnProperty.call(wire, name) &&
+            wire[name] !== undefined
+              ? wire[name]
+              : ctx.variableValues[name];
         }
       }
     }
@@ -1775,30 +1880,32 @@ function executeFetchNode(
   // Cast/Flatten: hydrate parents matching this entity type, including
   // concrete implementers of an @interfaceObject interface (User -> NodeWithName)
   // and union merge stubs (StubMajor under Major) — shared with BatchFetch.
-  let parents: Array<Record<string, any>> = [];
+  // Retain concrete gateway paths (with list indices) for batch error remap.
+  let parentsWithPaths: ParentWithGatewayPath[] = [];
   const seen = new Set<Record<string, any>>();
   for (const path of flattenPaths) {
-    for (const p of collectEntitiesAtPath(ctx.data, path)) {
+    for (const { entity: p, gatewayPath } of collectEntitiesAtPathWithPaths(ctx.data, path)) {
       if (matchEntityParent(p, node.entityTypeName, ctx.schema) && !seen.has(p)) {
         seen.add(p);
-        parents.push(p);
+        parentsWithPaths.push({ parent: p, gatewayPath });
       }
     }
   }
-  if (!parents.length) {
+  if (!parentsWithPaths.length) {
     return;
   }
 
   // Always-on entity reuse (queries): copy by rep-hash / parent leaves, skip HTTP.
   if (entityReuseAllowed(ctx)) {
-    parents = parents.filter(
-      p =>
+    parentsWithPaths = parentsWithPaths.filter(
+      ({ parent: p }) =>
         !tryReuseEntityIntoParent(ctx, node.subschema, node.entityTypeName!, p, node.selectionSet),
     );
-    if (!parents.length) {
+    if (!parentsWithPaths.length) {
       return;
     }
   }
+  const parents: Array<Record<string, any>> = parentsWithPaths.map(pp => pp.parent);
 
   const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
   const mergedTypeInfo = stitchingInfo?.mergedTypes[node.entityTypeName];
@@ -1888,7 +1995,7 @@ function executeFetchNode(
 
   // Hive-style: one batched _entities hop for all parents (single
   // batchDelegateToSchema / DataLoader batch instead of N resolver entries).
-  const batched = tryExecuteEntitiesBatch(node, parents, hopSubschema, ctx);
+  const batched = tryExecuteEntitiesBatch(node, parentsWithPaths, hopSubschema, ctx);
   if (batched !== undefined) {
     return batched;
   }
@@ -1999,7 +2106,7 @@ function executeFetchNode(
  */
 function tryExecuteEntitiesBatch(
   node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
-  parents: Array<Record<string, any>>,
+  parentsWithPaths: ParentWithGatewayPath[],
   hopSubschema: Subschema,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> | undefined {
@@ -2014,6 +2121,9 @@ function tryExecuteEntitiesBatch(
   if (!(node.document && isLeafOnlySelection(node.selectionSet))) {
     return undefined;
   }
+
+  const parents = parentsWithPaths.map(pp => pp.parent);
+  const parentGatewayPaths = parentsWithPaths.map(pp => pp.gatewayPath);
 
   const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
   const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
@@ -2041,7 +2151,7 @@ function tryExecuteEntitiesBatch(
         hopSubschema,
         typeName,
         node.selectionSet,
-        node.flattenPaths?.[0] ?? [],
+        parentGatewayPaths[i] ?? node.flattenPaths?.[0] ?? [],
         mergedTypeInfo,
       )
     ) {
@@ -2070,11 +2180,15 @@ function tryExecuteEntitiesBatch(
     return anyUnsatisfiable ? Promise.resolve() : undefined;
   }
 
-  const flattenPath = node.flattenPaths?.[0] ?? [];
   const mergeResults = (results: any) => {
     if (!Array.isArray(results)) {
       if (results instanceof Error) {
-        pushMergeFailureErrors(ctx, results, flattenPath, node.selectionSet);
+        for (let i = 0; i < parents.length; i++) {
+          if (parentKeyIndex[i]! < 0) {
+            continue;
+          }
+          pushMergeFailureErrors(ctx, results, parentGatewayPaths[i] ?? [], node.selectionSet);
+        }
       }
       return;
     }
@@ -2085,9 +2199,9 @@ function tryExecuteEntitiesBatch(
       }
       const entity = results[ki];
       if (entity instanceof Error) {
-        // Error array from things(ids): stamp onto each leaf at gateway path
-        // (['parent','thing','name']) — classic mergeFields parity.
-        pushMergeFailureErrors(ctx, entity, flattenPath, node.selectionSet);
+        // Error array from things(ids): stamp onto each leaf at this parent's
+        // concrete gateway path (['books', 1, 'title']) — not flattenPaths[0].
+        pushMergeFailureErrors(ctx, entity, parentGatewayPaths[i] ?? [], node.selectionSet);
         continue;
       }
       if (entity == null || typeof entity !== 'object') {
@@ -2125,24 +2239,40 @@ function tryExecuteEntitiesBatch(
       } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
-        // Remap batch merge-field paths (`books.0.title`) onto each parent's
-        // gateway flatten path (`book.title`) — classic batch-delegate
-        // onLocatedError parity so root-proxy error stamping keeps them.
+        // Remap batch merge-field paths (`_entities.1.title`) onto every parent
+        // whose key index matches, using that parent's concrete gateway path
+        // (list indices included) — not flattenPaths[0] alone.
         const mergeField = entry.fieldName;
-        const gatewayPrefix = node.flattenPaths?.[0] ?? [mergeField];
         for (const error of result.errors as GraphQLError[]) {
           const path = error.path;
-          if (
-            path?.length &&
-            path[0] === mergeField &&
-            typeof path[1] === 'number' &&
-            parents[path[1] as number]
-          ) {
-            ctx.errors.push(relocatedError(error, [...gatewayPrefix, ...path.slice(2)]));
+          if (path?.length && path[0] === mergeField && typeof path[1] === 'number') {
+            const keyIdx = path[1] as number;
+            let remapped = false;
+            for (let i = 0; i < parents.length; i++) {
+              if (parentKeyIndex[i] !== keyIdx) {
+                continue;
+              }
+              const gatewayPrefix = parentGatewayPaths[i] ?? [mergeField];
+              ctx.errors.push(relocatedError(error, [...gatewayPrefix, ...path.slice(2)]));
+              remapped = true;
+            }
+            if (!remapped) {
+              ctx.errors.push(error);
+            }
           } else if (path?.length === 1 && path[0] === mergeField) {
             // Whole-entity throw (userById failure): relocate onto each
-            // requested leaf (`['userById','fail']`), not the entity root.
-            pushMergeFailureErrors(ctx, error, gatewayPrefix, node.selectionSet);
+            // requested leaf for every active parent, not the entity root.
+            for (let i = 0; i < parents.length; i++) {
+              if (parentKeyIndex[i]! < 0) {
+                continue;
+              }
+              pushMergeFailureErrors(
+                ctx,
+                error,
+                parentGatewayPaths[i] ?? [mergeField],
+                node.selectionSet,
+              );
+            }
           } else {
             ctx.errors.push(error);
           }
@@ -2963,8 +3093,16 @@ function bindMergeHopVariables(
     if (!shouldForwardRawHopVariable(ctx, name)) {
       continue;
     }
-    if (Object.prototype.hasOwnProperty.call(ctx.variableValues, name)) {
-      variables[name] = ctx.variableValues[name];
+    // `!== undefined` skips Yoga own-prop ghosts (no need to delete them).
+    if (
+      Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
+      ctx.variableValues[name] !== undefined
+    ) {
+      const wire = ctx.wireVariableValues;
+      variables[name] =
+        wire != null && Object.prototype.hasOwnProperty.call(wire, name) && wire[name] !== undefined
+          ? wire[name]
+          : ctx.variableValues[name];
     }
   }
   return variables;
@@ -3154,50 +3292,96 @@ function executeBatchFetchNode(
   return awaitMaybePromises(jobs);
 }
 
+/**
+ * Build the dual variable bags for execute:
+ * - `wire`: client/source values for raw subgraph hops (enum names, uploads)
+ * - `coerced`: runtime values for Island / local `getArgumentValues`
+ *
+ * Does not mutate `request.variables` (Arda pass-through identity).
+ */
+/**
+ * Dual wire/coerced bags for execute and projection. Request identity is
+ * unchanged — callers pass `request` through and read bags from the result.
+ */
+export function buildDualVariableBags(
+  schema: GraphQLSchema,
+  operation: { variableDefinitions?: readonly VariableDefinitionNode[] | null },
+  request: ExecutionRequest,
+):
+  | { ok: true; wire: Record<string, any>; coerced: Record<string, any> }
+  | { ok: false; errors: GraphQLError[] } {
+  const requestVariables: Record<string, any> = { ...(request.variables ?? {}) };
+  const wireAttached = (request as any)[WIRE_VARIABLE_VALUES] as Record<string, any> | undefined;
+  // Explicit wire from rootProxy (GQL17 sources / GQL16 serialize-back), else
+  // direct executor clients send wire JSON in request.variables.
+  const wire: Record<string, any> =
+    wireAttached != null ? { ...wireAttached } : { ...requestVariables };
+
+  const varDefs = operation.variableDefinitions ?? [];
+  if (!varDefs.length) {
+    return { ok: true, wire, coerced: { ...requestVariables } };
+  }
+
+  // Coerce from wire so Island/local see runtime values (enum RED→1) while raw
+  // hops keep wire. Root-proxy already coerced for graphql-js; re-coercing from
+  // wire is idempotent for valid inputs.
+  const coercedResult = coerceVariableValues(schema, varDefs, wire, { maxErrors: 50 });
+  if (coercedResult.errors != null) {
+    return { ok: false, errors: [...coercedResult.errors] };
+  }
+  // graphql 16: `{ coerced }`; graphql 17: `{ variableValues: { coerced, sources } }`
+  const coercedAny = coercedResult as {
+    coerced?: Record<string, unknown>;
+    variableValues?: { coerced: Record<string, unknown> };
+  };
+  const coerced = {
+    ...((coercedAny.variableValues != null
+      ? coercedAny.variableValues.coerced
+      : coercedAny.coerced) as Record<string, any>),
+  };
+  return { ok: true, wire, coerced };
+}
+
 export function executeStitchPlan(
   schema: GraphQLSchema,
   plan: StitchPlan,
   request: ExecutionRequest,
 ): MaybePromise<ExecutionResult> {
-  const operation = getOperationASTFromRequest(request) ?? plan.operation;
-  const fragments =
-    Object.keys(plan.fragments).length > 0
-      ? plan.fragments
-      : getFragmentsFromDocument(request.document);
-
-  // Live map: defaults / Yoga `undefined` ghosts are handled on first read via
+  // Live coerced map for Island / local getArgumentValues; wire bag for raw hops.
+  // Defaults / Yoga `undefined` ghosts are still handled on first read via
   // `ensureVariableValue` (Condition / runIf / hop binds / Island args).
-  const requestVariables: Record<string, any> = { ...(request.variables ?? {}) };
-  const variableValues: Record<string, any> = { ...requestVariables };
+  const bags = buildDualVariableBags(schema, plan.operation, request);
+  if (!bags.ok) {
+    return { data: null, errors: bags.errors };
+  }
+  const variableValues: Record<string, any> = bags.coerced;
+  const wireVariableValues: Record<string, any> = bags.wire;
+  // Wire bag is built only from client-supplied names (GQL17 sources with own
+  // `value`, including null; direct executor = request.variables). Keys are the
+  // supplied set — no separate Symbol/WeakMap.
   const suppliedVariableNames = new Set<string>();
-  const suppliedFromRequest = (request as any)[SUPPLIED_VARIABLE_NAMES] as
-    ReadonlyArray<string> | ReadonlySet<string> | undefined;
-  if (suppliedFromRequest) {
-    for (const name of suppliedFromRequest) {
+  for (const name of Object.keys(wireVariableValues)) {
+    if (wireVariableValues[name] !== undefined) {
       suppliedVariableNames.add(name);
     }
-  } else {
-    for (const name of Object.keys(requestVariables)) {
-      if (requestVariables[name] !== undefined) {
-        suppliedVariableNames.add(name);
-      }
-    }
   }
-  suppliedVariableNamesByValues.set(variableValues, suppliedVariableNames);
 
   const contextValue =
     request.context != null && typeof request.context === 'object'
       ? request.context
       : Object.create(null);
-  // Let root proxying resolvers know Island resolvers must use originals.
-  (contextValue as any)[BACKBONE_EXECUTING] = true;
+  // Let root proxying / defaultMergedResolver know Island resolvers must use
+  // originals while the plan runs (WeakMap — no Symbol on caller context).
+  setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
 
   const ctx: BackboneExecutionContext = {
     schema,
     document: request.document,
-    operation,
-    fragments,
+    operation: plan.operation,
+    fragments: plan.fragments,
     variableValues,
+    wireVariableValues,
+    suppliedVariableNames,
     variableDefaults: plan.variableDefaults,
     contextValue,
     rootValue: request.rootValue,
@@ -3213,10 +3397,9 @@ export function executeStitchPlan(
     () => finalizeRootResult(ctx),
     undefined,
     () => {
-      // Clear even when the plan rejects so later field wrappers do not take
-      // the in-progress Island path on a dead execution.
-      delete (contextValue as any)[BACKBONE_EXECUTING];
-      (contextValue as any)[BACKBONE_HYDRATED] = true;
+      // Transition even when the plan rejects so later field wrappers do not
+      // take the in-progress Island path on a dead execution.
+      setBackboneStatus(contextValue, BackboneStatus.HYDRATED);
     },
   );
 }

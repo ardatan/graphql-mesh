@@ -2331,11 +2331,13 @@ export function getStitchedSchemaFromSupergraphSdl(opts: GetStitchedSchemaFromSu
     onStitchedSchema: undefined,
   });
   const filterOnStitchedSchema = stitchSchemasOpts.onStitchedSchema!;
-  opts.onStitchingOptions?.(stitchSchemasOpts);
-  const afterHook = stitchSchemasOpts.onStitchedSchema ?? filterOnStitchedSchema;
+  // Capture before onStitchingOptions — that hook may replace schemaExtensions
+  // and drop the collected labels needed when re-wiring the final schema.
   const progressiveOverrideLabels = (
     stitchSchemasOpts.schemaExtensions as SchemaExtensions | undefined
   )?.schemaExtensions?.overrideLabels as Set<string> | undefined;
+  opts.onStitchingOptions?.(stitchSchemasOpts);
+  const afterHook = stitchSchemasOpts.onStitchedSchema ?? filterOnStitchedSchema;
   const progressiveOverrideHandler = opts.handleProgressiveOverride;
 
   stitchSchemasOpts.onStitchedSchema = (schema: GraphQLSchema) => {

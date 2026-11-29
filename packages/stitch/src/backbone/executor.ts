@@ -18,10 +18,10 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { buildStitchPlan } from './buildStitchPlan.js';
-import { executeStitchPlan } from './executeStitchPlan.js';
+import { buildDualVariableBags, executeStitchPlan } from './executeStitchPlan.js';
 import { projectDataToOperation } from './projectResult.js';
 import { ensureVariableValue } from './runIf.js';
-import type { StitchPlan } from './types.js';
+import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type StitchPlan } from './types.js';
 
 /**
  * Pure schema introspection only (`__schema` / `__type` / `__typename` roots)
@@ -108,7 +108,7 @@ function resolveInfoForProgressiveOverride(
     returnType: undefined as any,
     parentType: undefined as any,
     path: undefined as any,
-    fragments: {},
+    fragments: EMPTY_FRAGMENTS,
     rootValue: request.rootValue,
     variableValues: request.variables ?? {},
     getAbortSignal: () => request.signal,
@@ -163,16 +163,19 @@ function resolveStandaloneActiveLabels(
   return enabled;
 }
 
+/** Sentinel incomplete plan when the request has no selectable operation. */
+const MISSING_OPERATION_PLAN: StitchPlan = Object.freeze({
+  operation: null as any,
+  fragments: EMPTY_FRAGMENTS,
+  root: EMPTY_PARALLEL,
+  incomplete: true,
+  incompleteReasons: Object.freeze(['Missing operation']) as unknown as string[],
+});
+
 function getCachedPlan(schema: GraphQLSchema, request: ExecutionRequest): StitchPlan {
   const operation = getOperationASTFromRequest(request);
   if (!operation) {
-    return {
-      operation: operation as any,
-      fragments: {},
-      root: { kind: 'Parallel', nodes: [] },
-      incomplete: true,
-      incompleteReasons: ['Missing operation'],
-    };
+    return MISSING_OPERATION_PLAN;
   }
   // Gateway bag (OVERRIDE_LABELS_CONTEXT_KEY) is authoritative when present —
   // including an empty Set (all labels off). When missing, evaluate standalone
@@ -221,10 +224,9 @@ function getCachedPlan(schema: GraphQLSchema, request: ExecutionRequest): Stitch
  */
 export function executor(
   request: ExecutionRequest,
-  schema?: GraphQLSchema,
+  schema: GraphQLSchema | undefined = request.info?.schema,
 ): ReturnType<Executor<Record<string, any>>> {
-  const activeSchema = schema ?? request.info?.schema;
-  if (activeSchema == null) {
+  if (schema == null) {
     throw new GraphQLError('executor requires a schema (pass schema arg or request.info.schema)', {
       extensions: { code: 'BACKBONE_MISSING_SCHEMA' },
     });
@@ -237,7 +239,7 @@ export function executor(
     (operation && operation.operation === 'subscription') ||
     documentHasDeferOrStream(request)
   ) {
-    return createDefaultExecutor(activeSchema)(request);
+    return createDefaultExecutor(schema)(request);
   }
 
   if (operation == null) {
@@ -251,8 +253,7 @@ export function executor(
     };
   }
 
-  const plan = getCachedPlan(activeSchema, request);
-  const op = operation;
+  const plan = getCachedPlan(schema, request);
 
   if (plan.incomplete) {
     return {
@@ -269,7 +270,7 @@ export function executor(
   return handleMaybePromise(
     // executeStitchPlan shallow-copies variables into its own live map — pass
     // the request through; no executor-level wrapper/copy.
-    () => executeStitchPlan(activeSchema, plan, request),
+    () => executeStitchPlan(schema, plan, request),
     (result: ExecutionResult) => {
       if (isAsyncIterable(result)) {
         return result;
@@ -278,31 +279,23 @@ export function executor(
       // ExecutionResult.errors (unavailable-subgraph). Root-proxy requests
       // (`request.info`) keep local root leaves gateway-internal; direct
       // executor clients receive serialized wire values.
-      const projectionErrors: GraphQLError[] = [];
-      // Projection-only bag: ensureVariableValue writes defaults / drops Yoga
-      // ghosts; execute's copy is gone after the plan returns.
-      const projectionVars = { ...(request.variables ?? {}) };
-      for (const def of op.variableDefinitions ?? []) {
+      // Projection uses the coerced bag (same dual-entry as execute Islands).
+      // Request identity stays wire/pass-through; execute's live map is gone.
+      const bags = buildDualVariableBags(schema, operation, request);
+      const projectionVars = bags.ok ? { ...bags.coerced } : { ...(request.variables ?? {}) };
+      for (const def of operation.variableDefinitions ?? []) {
         ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
       }
-      const data = projectDataToOperation(
-        activeSchema,
-        op,
+      projectDataToOperation(
+        schema,
+        operation,
         plan.fragments,
         projectionVars,
-        result.data as any,
+        result,
         request.context,
-        projectionErrors,
         request.info != null,
-      ) as any;
-      if (!projectionErrors.length) {
-        return { ...result, data };
-      }
-      return {
-        ...result,
-        data,
-        errors: [...(result.errors ?? []), ...projectionErrors],
-      };
+      );
+      return result;
     },
   );
 }
