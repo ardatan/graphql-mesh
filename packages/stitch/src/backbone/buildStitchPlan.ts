@@ -8032,9 +8032,7 @@ function wrapRootOccurrencesWithOrRunIf(
  * OR of skip/include gates across occurrences.
  * `'always'` = ungated occurrence; `'omit'` = every occurrence unconditionally skipped.
  */
-function orOccurrenceGates(
-  occurrences: readonly FieldNode[],
-): StitchRunIf | 'always' | 'omit' {
+function orOccurrenceGates(occurrences: readonly FieldNode[]): StitchRunIf | 'always' | 'omit' {
   let dnf: StitchRunIf | undefined;
   let sawGate = false;
   for (const field of occurrences) {

@@ -214,9 +214,7 @@ export function negateRunIf(dnf: StitchRunIf): StitchRunIf {
       // Empty AND-group is always-true inside the OR → whole DNF always → ¬ = never
       return neverRunIf();
     }
-    const negGroup: StitchRunIf = group.map(c => [
-      { variable: c.variable, equals: !c.equals },
-    ]);
+    const negGroup: StitchRunIf = group.map(c => [{ variable: c.variable, equals: !c.equals }]);
     acc = acc == null ? negGroup : andRunIf(acc, negGroup);
     if (acc == null || isNeverRunIf(acc)) {
       return neverRunIf();
