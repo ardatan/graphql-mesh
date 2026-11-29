@@ -7218,6 +7218,24 @@ function mergeMultiPathFetches(
 }
 
 /**
+ * @internal Exported for Parallel optimizer regressions (seenExact / union-refuse).
+ * Runs the same cleanup `buildStitchPlan` applies after planning.
+ */
+export function optimizeStitchPlanForTest(
+  node: StitchPlanNode,
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+): StitchPlanNode {
+  return optimizeStitchPlanNode(node, stitchingInfo, {
+    schema,
+    context: {
+      [OVERRIDE_LABELS_CONTEXT_KEY]: new Set<string>(),
+    },
+    planVars: Object.create(null),
+  });
+}
+
+/**
  * Plan cleanup:
  * - Flatten nested Sequence/Parallel of the same kind (except Parallel root
  *   fan-outs that must keep sameKey isolation)

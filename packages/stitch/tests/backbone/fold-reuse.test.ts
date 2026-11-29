@@ -1,15 +1,16 @@
 import { parse } from 'graphql';
-import { createDefaultExecutor } from '@graphql-tools/delegate';
+import { createDefaultExecutor, type StitchingInfo } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import type { ExecutionResult } from '@graphql-tools/utils';
-import { parseSelectionSet } from '@graphql-tools/utils';
+import { parseSelectionSet, type ExecutionResult } from '@graphql-tools/utils';
 import {
   buildStitchPlan,
   entityBatchKey,
   evaluateRunIf,
   getBackboneExecutorBySchema,
+  optimizeStitchPlanForTest,
   orRunIf,
   type StitchPlanNode,
+  type StitchRunIf,
 } from '../../src/backbone/index';
 import { stitchSchemas } from '../../src/stitchSchemas';
 
@@ -1293,187 +1294,266 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     expect(entityBatchKey(fetchA)).toEqual(entityBatchKey(fetchA2));
   });
 
-  it('Parallel seenExact keeps same-name clones with identical selection (object id, not name)', () => {
-    // Two named `inventory` clones both own Query.product with the same
-    // selection. Name-based coalesceFetchKey + seenExact would drop the
-    // second before entityBatchKey; object identity keeps both.
-    const make = () =>
-      makeExecutableSchema({
-        typeDefs: /* GraphQL */ `
-          type Product {
-            id: ID!
-            weight: Int
-            shippingEstimate: Int
-          }
-          type Query {
-            product(id: ID!): Product
-          }
-        `,
-        resolvers: {
-          Query: {
-            product: () => ({ id: '1', weight: 10, shippingEstimate: 5 }),
-          },
+  it('optimizer keeps same-type same-name clones after tryUnion refuses', () => {
+    // Two named `inventory` Product clones, identical selection + different
+    // paths, both with computed @requires so tryUnion refuses
+    // (fetchesWithRequires > 1). Name-based seenExact/entityBatchKey would
+    // collapse them; object identity keeps both entity Fetches.
+    const products = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          weight: Int
+          price: Int
+        }
+        type Query {
+          topProducts: [Product]
+          featured: [Product]
+        }
+      `,
+      resolvers: {
+        Query: {
+          topProducts: () => [{ id: '1', weight: 10, price: 100 }],
+          featured: () => [{ id: '2', weight: 20, price: 200 }],
         },
-      });
-    const a = make();
-    const b = make();
+      },
+    });
+    const invA = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          shippingEstimate: Int
+        }
+        type Query {
+          _product(id: ID!): Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          _product: (_: unknown, { id }: { id: string }) => ({
+            id,
+            shippingEstimate: 1,
+          }),
+        },
+      },
+    });
+    const invB = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          shippingEstimate: Int
+        }
+        type Query {
+          _product(id: ID!): Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          _product: (_: unknown, { id }: { id: string }) => ({
+            id,
+            shippingEstimate: 2,
+          }),
+        },
+      },
+    });
     const schema = stitchSchemas({
       subschemas: [
+        { schema: products, executor: createDefaultExecutor(products), batch: true },
         {
           name: 'inventory',
-          schema: a,
-          executor: createDefaultExecutor(a),
+          schema: invA,
+          executor: createDefaultExecutor(invA),
           merge: {
             Product: {
-              fieldName: 'product',
+              fieldName: '_product',
               selectionSet: '{ id }',
               args: (o: { id: string }) => ({ id: o.id }),
+              fields: {
+                shippingEstimate: { selectionSet: '{ weight }', computed: true },
+              },
             },
           },
           batch: true,
         },
         {
           name: 'inventory',
-          schema: b,
-          executor: createDefaultExecutor(b),
+          schema: invB,
+          executor: createDefaultExecutor(invB),
           merge: {
             Product: {
-              fieldName: 'product',
+              fieldName: '_product',
               selectionSet: '{ id }',
               args: (o: { id: string }) => ({ id: o.id }),
+              fields: {
+                shippingEstimate: { selectionSet: '{ price }', computed: true },
+              },
             },
           },
           batch: true,
         },
       ],
     });
-    const document = parse(/* GraphQL */ `
-      {
-        product(id: "1") {
-          id
-          weight
-          shippingEstimate
+    const stitchingInfo = schema.extensions?.stitchingInfo as StitchingInfo;
+    const clones = [...stitchingInfo.subschemaMap.values()].filter(s => s.name === 'inventory');
+    expect(clones.length).toBe(2);
+    const selectionSet = parseSelectionSet('{ shippingEstimate }');
+    const parallel: StitchPlanNode = {
+      kind: 'Parallel',
+      nodes: [
+        {
+          kind: 'Fetch',
+          subschema: clones[0]!,
+          entityTypeName: 'Product',
+          selectionSet,
+          flattenPaths: [['topProducts']],
+        },
+        {
+          kind: 'Fetch',
+          subschema: clones[1]!,
+          entityTypeName: 'Product',
+          selectionSet,
+          flattenPaths: [['featured']],
+        },
+      ],
+    };
+    const optimized = optimizeStitchPlanForTest(parallel, schema, stitchingInfo);
+    function walkEntity(n: StitchPlanNode, out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>) {
+      if (n.kind === 'Fetch' && n.entityTypeName === 'Product') out.push(n);
+      else if (n.kind === 'BatchFetch') {
+        for (const a of n.aliases) {
+          if (a.entityTypeName === 'Product') {
+            out.push({
+              kind: 'Fetch',
+              subschema: n.subschema,
+              entityTypeName: a.entityTypeName,
+              selectionSet: a.selectionSet,
+              flattenPaths: a.flattenPaths,
+            } as any);
+          }
         }
-      }
-    `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
-    function walkRootFetches(
-      n: StitchPlanNode,
-      out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
-    ) {
-      if (n.kind === 'Fetch' && n.rootField) out.push(n);
-      else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
-        for (const c of n.nodes) walkRootFetches(c, out);
+      } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+        for (const c of n.nodes) walkEntity(c, out);
       }
     }
-    const roots: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
-    walkRootFetches(plan.root, roots);
-    expect(roots.length).toBe(2);
-    expect(new Set(roots.map(f => f.subschema)).size).toBe(2);
+    const entity: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
+    walkEntity(optimized, entity);
+    expect(entity.length).toBe(2);
+    expect(new Set(entity.map(f => f.subschema)).size).toBe(2);
   });
 
-  it('Parallel seenExact keeps distinct runIf gates on same-name clones', () => {
-    // Same graph name, identical root selection, distinct @include gates —
-    // coalesceFetchKey must include runIf or seenExact drops one clone/gate.
-    const make = () =>
-      makeExecutableSchema({
-        typeDefs: /* GraphQL */ `
-          type Product {
-            id: ID!
-            weight: Int
-          }
-          type Query {
-            product(id: ID!): Product
-          }
-        `,
-        resolvers: {
-          Query: {
-            product: () => ({ id: '1', weight: 10 }),
-          },
+  it('optimizer keeps otherwise identical entity Fetches with distinct runIf gates', () => {
+    // Same Subschema object, same entity, same selection, same path — only
+    // runIf differs. seenExact without runIf would drop the second gate.
+    const products = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          weight: Int
+        }
+        type Query {
+          topProducts: [Product]
+        }
+      `,
+      resolvers: {
+        Query: {
+          topProducts: () => [{ id: '1', weight: 10 }],
         },
-      });
-    const a = make();
-    const b = make();
+      },
+    });
+    const inventory = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          shippingEstimate: Int
+        }
+        type Query {
+          _product(id: ID!): Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          _product: (_: unknown, { id }: { id: string }) => ({
+            id,
+            shippingEstimate: 9,
+          }),
+        },
+      },
+    });
     const schema = stitchSchemas({
       subschemas: [
+        { schema: products, executor: createDefaultExecutor(products), batch: true },
         {
           name: 'inventory',
-          schema: a,
-          executor: createDefaultExecutor(a),
+          schema: inventory,
+          executor: createDefaultExecutor(inventory),
           merge: {
             Product: {
-              fieldName: 'product',
+              fieldName: '_product',
               selectionSet: '{ id }',
               args: (o: { id: string }) => ({ id: o.id }),
-            },
-          },
-          batch: true,
-        },
-        {
-          name: 'inventory',
-          schema: b,
-          executor: createDefaultExecutor(b),
-          merge: {
-            Product: {
-              fieldName: 'product',
-              selectionSet: '{ id }',
-              args: (o: { id: string }) => ({ id: o.id }),
+              fields: {
+                shippingEstimate: { selectionSet: '{ weight }', computed: true },
+              },
             },
           },
           batch: true,
         },
       ],
     });
-    const document = parse(/* GraphQL */ `
-      query ($a: Boolean!, $b: Boolean!) {
-        product(id: "1") @include(if: $a) {
-          id
-          weight
-        }
-        product(id: "1") @include(if: $b) {
-          id
-          weight
-        }
-      }
-    `);
-    // Duplicate root field keys — use aliases with distinct gates.
-    const documentGated = parse(/* GraphQL */ `
-      query ($a: Boolean!, $b: Boolean!) {
-        pA: product(id: "1") @include(if: $a) {
-          id
-          weight
-        }
-        pB: product(id: "1") @include(if: $b) {
-          id
-          weight
-        }
-      }
-    `);
-    const plan = buildStitchPlan(schema, documentGated.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
-    function walkRootFetches(
-      n: StitchPlanNode,
-      out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
-    ) {
-      if (n.kind === 'Fetch' && n.rootField) out.push(n);
+    const stitchingInfo = schema.extensions?.stitchingInfo as StitchingInfo;
+    const inv = [...stitchingInfo.subschemaMap.values()].find(s => s.name === 'inventory');
+    expect(inv).toBeDefined();
+    const selectionSet = parseSelectionSet('{ shippingEstimate }');
+    const runIfA: StitchRunIf = [[{ variable: 'a', equals: true }]];
+    const runIfB: StitchRunIf = [[{ variable: 'b', equals: true }]];
+    const parallel: StitchPlanNode = {
+      kind: 'Parallel',
+      nodes: [
+        {
+          kind: 'Fetch',
+          subschema: inv!,
+          entityTypeName: 'Product',
+          selectionSet,
+          flattenPaths: [['topProducts']],
+          runIf: runIfA,
+        },
+        {
+          kind: 'Fetch',
+          subschema: inv!,
+          entityTypeName: 'Product',
+          selectionSet,
+          flattenPaths: [['topProducts']],
+          runIf: runIfB,
+        },
+      ],
+    };
+    const optimized = optimizeStitchPlanForTest(parallel, schema, stitchingInfo);
+    function walkEntity(n: StitchPlanNode, out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>) {
+      if (n.kind === 'Fetch' && n.entityTypeName === 'Product') out.push(n);
       else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
-        for (const c of n.nodes) walkRootFetches(c, out);
-      } else if (n.kind === 'Condition') {
-        if (n.ifClause) walkRootFetches(n.ifClause, out);
-        if (n.elseClause) walkRootFetches(n.elseClause, out);
+        for (const c of n.nodes) walkEntity(c, out);
+      } else if (n.kind === 'BatchFetch') {
+        for (const a of n.aliases) {
+          if (a.entityTypeName === 'Product') {
+            out.push({
+              kind: 'Fetch',
+              subschema: n.subschema,
+              entityTypeName: a.entityTypeName,
+              selectionSet: a.selectionSet,
+              flattenPaths: a.flattenPaths,
+              runIf: a.runIf ?? n.runIf,
+            } as any);
+          }
+        }
       }
     }
-    const roots: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
-    walkRootFetches(plan.root, roots);
-    // 2 aliases × 2 same-name clones (or fewer if partition collapses) — must
-    // not collapse to a single Fetch via name-only seenExact.
-    expect(roots.length).toBeGreaterThanOrEqual(2);
-    const gated = roots.filter(f => f.runIf != null);
-    if (gated.length >= 2) {
-      expect(new Set(gated.map(f => JSON.stringify(f.runIf))).size).toBeGreaterThanOrEqual(2);
-    }
-    void document;
+    const entity: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
+    walkEntity(optimized, entity);
+    expect(entity.length).toBe(2);
+    const gates = entity.map(f => f.runIf);
+    expect(gates[0]).toEqual(runIfA);
+    expect(gates[1]).toEqual(runIfB);
+    expect(gates[0]).not.toEqual(gates[1]);
   });
 
   it('executes wave-folded Book||Magazine from separate roots with one inventory round-trip family', async () => {
