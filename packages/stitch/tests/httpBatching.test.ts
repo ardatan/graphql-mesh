@@ -95,7 +95,7 @@ describe('HTTP request batching on a stitched schema', () => {
     });
   }
 
-  async function runReporterQueries(client: ApolloClient<object>) {
+  async function runReporterQueries(client: ApolloClient) {
     return Promise.all([
       client.query({
         query: OME_CLIENT_ASSESSMENTS,

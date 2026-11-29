@@ -316,11 +316,10 @@ test('creates a target-compatible variable when reusing an argument value', () =
     targetFieldName: 'identity',
     targetSchema,
     fieldNodes: [fieldNode],
-    // @ts-expect-error we are testing the creation of a request with a variable
     info: {
       operation,
       variableValues: { identityId: 'identity-abc-123' },
-    },
+    } as any,
     args: { id: 'identity-abc-123' },
   });
 
@@ -383,12 +382,11 @@ test('does not inline enum arguments as quoted strings when the delegated field 
       targetFieldName: 'createThing',
       targetSchema,
       fieldNodes: [fieldNode],
-      // @ts-expect-error only the fields read by createRequest are needed here
       info: {
         schema: gatewaySchema,
         operation,
         variableValues,
-      },
+      } as any,
       args: variableValues,
     });
   }
@@ -427,10 +425,13 @@ test('does not inline enum arguments as quoted strings when the delegated field 
     `),
     variableValues,
   );
-  // gql16 prints `{name:` / gql17 `{ name:` — normalize whitespace.
-  expect(print(requestInl.document).replace(/\s+/g, ' ').trim()).toBe(
-    'mutation { createThing(input: {name: "x", color: RED}) { id } }',
-  );
+  // gql16 prints `{name:` / gql17 `{ name:` — normalize brace spacing.
+  const printed = print(requestInl.document)
+    .replace(/\s+/g, ' ')
+    .replace(/\{\s+/g, '{')
+    .replace(/\s+\}/g, '}')
+    .trim();
+  expect(printed).toBe('mutation {createThing(input: {name: "x", color: RED}) {id}}');
 });
 
 test('keeps the original variable definition when it is still used inside a fragment', () => {
@@ -490,12 +491,11 @@ test('keeps the original variable definition when it is still used inside a frag
     targetSchema,
     fieldNodes: [fieldNode],
     fragments: [fragment],
-    // @ts-expect-error only the fields read by createRequest are needed here
     info: {
       schema: targetSchema,
       operation,
       variableValues,
-    },
+    } as any,
     args: { filter: variableValues.filter },
   });
 
@@ -565,12 +565,11 @@ test('keeps the original variable definition when it is still used by a sibling 
     targetFieldName: 'grouping',
     targetSchema,
     fieldNodes: [fieldNode],
-    // @ts-expect-error only the fields read by createRequest are needed here
     info: {
       schema: targetSchema,
       operation,
       variableValues,
-    },
+    } as any,
     args: { filter: variableValues.filter },
   });
 
@@ -615,12 +614,11 @@ test('keeps the original variable definition when it is still used by a root fie
     targetFieldName: 'check',
     targetSchema,
     fieldNodes: [fieldNode],
-    // @ts-expect-error only the fields read by createRequest are needed here
     info: {
       schema: targetSchema,
       operation,
       variableValues: { flag: true },
-    },
+    } as any,
     args: { flag: true },
   });
 
@@ -664,12 +662,11 @@ test('keeps a variable forwarded by another root argument', () => {
     targetFieldName: 'field',
     targetSchema,
     fieldNodes: [fieldNode],
-    // @ts-expect-error only the fields read by createRequest are needed here
     info: {
       schema: gatewaySchema,
       operation,
       variableValues: { value: 'x' },
-    },
+    } as any,
     args: { a: 'x', b: 'x' },
   });
 

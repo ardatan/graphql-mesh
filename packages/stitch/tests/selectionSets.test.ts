@@ -16,13 +16,14 @@ describe('delegateToSchema ', () => {
     function findPropertyByLocationName(
       properties: Record<string, Property>,
       name: string,
-    ): Property | void {
+    ): Property | undefined {
       for (const key in properties) {
         const property = properties[key];
         if (property?.location.name === name) {
           return property;
         }
       }
+      return undefined;
     }
 
     const COORDINATES_QUERY = /* GraphQL */ `
@@ -58,7 +59,7 @@ describe('delegateToSchema ', () => {
           selectionSet: '{ name }',
           resolve: location => {
             const name = location.name;
-            return findPropertyByLocationName(sampleData.Property, name)?.location.coordinates;
+            return findPropertyByLocationName(sampleData.Property, name)?.location?.coordinates;
           },
         },
       },

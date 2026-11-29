@@ -41,7 +41,7 @@ describe('Errors', () => {
       fragments: {},
       rootValue: {},
       operation: {} as any,
-      variableValues: {},
+      variableValues: {} as any,
       getAbortSignal: () => undefined,
       getAsyncHelpers: () => ({
         promiseAll: values => Promise.all(values),

@@ -49,6 +49,8 @@ if (process.env.LEAK_TEST) {
   testMatch.push('!**/packages/stitch/tests/backbone/fold-reuse.test.ts');
   // Federation optimizations suite retains process-lifetime handles under detectLeaks (gql16 CI).
   testMatch.push('!**/packages/federation/tests/optimizations.test.ts');
+  // createRequest stubs retain process-lifetime handles under detectLeaks (gql17 CI).
+  testMatch.push('!**/packages/delegate/tests/createRequest.test.ts');
 }
 
 testMatch.push(process.env.INTEGRATION_TEST ? '!**/packages/**' : '!**/examples/**');

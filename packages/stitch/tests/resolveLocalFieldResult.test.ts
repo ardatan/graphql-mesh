@@ -119,7 +119,9 @@ describe('resolveLocalFieldResult', () => {
   });
 
   it('delegates only the fields missing from the payload', () => {
-    const resolver = jest.fn<MergedTypeResolver>(() => ({ surname: 'Remote' }));
+    const resolver = jest.fn<ReturnType<MergedTypeResolver>, Parameters<MergedTypeResolver>>(
+      () => ({ surname: 'Remote' }),
+    );
     const value = { id: '1', name: 'Stale' };
     const result = resolveLocalFieldResult(
       value,
@@ -324,10 +326,12 @@ describe('resolveLocalFieldResult', () => {
   });
 
   it('excludes providedFields from the delegated selection', () => {
-    const resolver = jest.fn<MergedTypeResolver>(value => ({
-      ...value,
-      surname: 'Remote',
-    }));
+    const resolver = jest.fn<ReturnType<MergedTypeResolver>, Parameters<MergedTypeResolver>>(
+      value => ({
+        ...value,
+        surname: 'Remote',
+      }),
+    );
     resolveLocalFieldResult(
       { id: '1' },
       context,
@@ -343,7 +347,9 @@ describe('resolveLocalFieldResult', () => {
   });
 
   it('keeps payload fields that are outside the delegated selection', () => {
-    const resolver = jest.fn(() => ({ name: 'Remote' }));
+    const resolver = jest.fn<ReturnType<MergedTypeResolver>, Parameters<MergedTypeResolver>>(
+      () => ({ name: 'Remote' }),
+    );
     const value = { id: '1', local: 'kept' };
     const result = resolveLocalFieldResult(
       value,
@@ -372,9 +378,11 @@ describe('resolveLocalFieldResult', () => {
   });
 
   it('keeps the alias in the delegated selection for missing fields', () => {
-    const resolver = jest.fn<MergedTypeResolver>(() => ({
-      fullName: 'Remote',
-    }));
+    const resolver = jest.fn<ReturnType<MergedTypeResolver>, Parameters<MergedTypeResolver>>(
+      () => ({
+        fullName: 'Remote',
+      }),
+    );
     resolveLocalFieldResult(
       { id: '1' },
       context,
@@ -389,9 +397,11 @@ describe('resolveLocalFieldResult', () => {
   });
 
   it('keeps only literal field names on the merged result, aliases resolve downstream', () => {
-    const resolver = jest.fn<MergedTypeResolver>(() => ({
-      familyName: 'Remote',
-    }));
+    const resolver = jest.fn<ReturnType<MergedTypeResolver>, Parameters<MergedTypeResolver>>(
+      () => ({
+        familyName: 'Remote',
+      }),
+    );
     const value = { id: '1', name: 'Local' };
     const result = resolveLocalFieldResult(
       value,
@@ -411,7 +421,9 @@ describe('resolveLocalFieldResult', () => {
   });
 
   it('keeps only literal field names on nested payload objects', () => {
-    const resolver = jest.fn(() => ({ friend: { surname: 'Remote' } }));
+    const resolver = jest.fn<ReturnType<MergedTypeResolver>, Parameters<MergedTypeResolver>>(
+      () => ({ friend: { surname: 'Remote' } }),
+    );
     const result = resolveLocalFieldResult(
       { id: '1', friend: { id: '2', name: 'LocalFriend' } },
       context,
