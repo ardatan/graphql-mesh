@@ -1,4 +1,4 @@
-import { parse } from 'graphql';
+import { Kind, parse, type SelectionSetNode } from 'graphql';
 import { createDefaultExecutor, OBJECT_SUBSCHEMA_SYMBOL } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
@@ -774,6 +774,147 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     // Pathless rejection must name each selected leaf (alias `tag`, natural `note`).
     expect(paths).toContainEqual(['bags', 0, 'item', 'tag']);
     expect(paths).toContainEqual(['bags', 0, 'item', 'note']);
+    expect(paths.every(p => p && p[p.length - 1] !== 'item')).toBe(true);
+  });
+
+  it('pathless rejection expands onto aliased fields inside inline fragments', async () => {
+    // Covering-type coalesce wraps concrete selections in `... on Item { … }`.
+    // leafResponseKeysFromSelection must walk those fragments so pathless
+    // rejections name the aliased response key, not only the parent entity.
+    let releaseReject!: () => void;
+    const rejectGate = new Promise<void>(resolve => {
+      releaseReject = resolve;
+    });
+
+    const bagsSubgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          id: ID!
+          label(code: String): String
+        }
+        type Bag {
+          id: ID!
+          currency: String
+          item: Item
+        }
+        type Query {
+          bags: [Bag]
+          itemById(id: ID!): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          bags: () => [],
+          itemById: () => ({ __typename: 'Item', id: 'i1' }),
+        },
+        Item: {
+          label: () => 'unused',
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: bagsSubgraph,
+          executor: createDefaultExecutor(bagsSubgraph),
+          merge: {
+            Item: {
+              selectionSet: '{ id }',
+              fieldName: 'itemById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                label: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'bagContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ currency }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { bagContext: ['Bag'] },
+    });
+
+    const document = parse(`{
+      bags {
+        currency
+        item { tag: label }
+      }
+    }`);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+
+    const entityHops = collectEntityHops(plan.root);
+    const labelHop = entityHops.find(
+      h => h.kind === 'Fetch' && h.contextArguments?.length,
+    ) as Extract<StitchPlanNode, { kind: 'Fetch' }>;
+    expect(labelHop).toBeDefined();
+
+    // Simulate coalesce wrapping the aliased contextual field in an inline fragment.
+    const wrappedSelection: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [
+        {
+          kind: Kind.INLINE_FRAGMENT,
+          typeCondition: {
+            kind: Kind.NAMED_TYPE,
+            name: { kind: Kind.NAME, value: 'Item' },
+          },
+          selectionSet: labelHop.selectionSet,
+        },
+      ],
+    };
+    const hop: Extract<StitchPlanNode, { kind: 'Fetch' }> = {
+      ...labelHop,
+      id: 'frag-leaf',
+      dependsOn: [],
+      completesIds: ['frag-leaf'],
+      selectionSet: wrappedSelection,
+    };
+
+    const item: Record<string, any> = { __typename: 'Item', id: 'i1' };
+    item[OBJECT_SUBSCHEMA_SYMBOL as any] = hop.subschema;
+    const bag: Record<string, any> = {
+      __typename: 'Bag',
+      id: 'b1',
+      currency: 'USD',
+      item,
+    };
+
+    const base = hop.subschema.executor!;
+    hop.subschema.executor = (async () => {
+      releaseReject();
+      throw new Error('connection reset');
+    }) as typeof base;
+
+    const ctx: BackboneExecutionContext = {
+      schema,
+      document,
+      operation: plan.operation,
+      fragments: plan.fragments,
+      variableValues: {},
+      contextValue: {},
+      rootValue: undefined,
+      data: { bags: [bag] },
+      errors: [],
+      infoStub: {},
+      entityByRepHash: new Map(),
+    };
+
+    await awaitPlan(executeDataflowPlan(hop, ctx));
+    await rejectGate;
+
+    const paths = ctx.errors.map(e => (e as { path?: ReadonlyArray<string | number> }).path);
+    expect(paths).toContainEqual(['bags', 0, 'item', 'tag']);
     expect(paths.every(p => p && p[p.length - 1] !== 'item')).toBe(true);
   });
 });

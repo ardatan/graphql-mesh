@@ -1015,14 +1015,30 @@ function maybeAbortMutationAfterNullifiedRoot(
   }
 }
 
-/** Leaf response keys under a merge hop selection (skip __typename). */
+/**
+ * Leaf response keys under a merge hop selection (skip __typename).
+ * Walks inline fragments: coalesced covering-type Fetches wrap more-specific
+ * fields in `... on Concrete { … }`, and pathless contextual rejections must
+ * still expand onto those nested response keys (including aliases).
+ */
 function leafResponseKeysFromSelection(selectionSet: SelectionSetNode): string[] {
   const keys: string[] = [];
-  for (const sel of selectionSet.selections) {
-    if (sel.kind === Kind.FIELD && sel.name.value !== '__typename') {
-      keys.push(sel.alias?.value ?? sel.name.value);
+  const visit = (selections: readonly SelectionNode[]) => {
+    for (const sel of selections) {
+      if (sel.kind === Kind.FIELD) {
+        if (sel.name.value !== '__typename') {
+          keys.push(sel.alias?.value ?? sel.name.value);
+        }
+        continue;
+      }
+      if (sel.kind === Kind.INLINE_FRAGMENT) {
+        visit(sel.selectionSet.selections);
+      }
+      // Named fragment spreads are not used on planned entity-hop selection
+      // sets (coalesce wraps concretes in inline fragments).
     }
-  }
+  };
+  visit(selectionSet.selections);
   return keys;
 }
 
