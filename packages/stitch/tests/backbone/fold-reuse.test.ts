@@ -2,8 +2,10 @@ import { parse } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
+import { parseSelectionSet } from '@graphql-tools/utils';
 import {
   buildStitchPlan,
+  entityBatchKey,
   evaluateRunIf,
   getBackboneExecutorBySchema,
   orRunIf,
@@ -1252,6 +1254,43 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     // Same-name clones must remain distinct objects on their Fetches.
     const subschemas = new Set(inStock.map(f => f.subschema));
     expect(subschemas.size).toBeGreaterThanOrEqual(2);
+  });
+
+  it('entityBatchKey distinguishes same-name clones with same entity+selection (union-refuse path)', () => {
+    // Parallel optimizer batches via entityBatchKey after tryUnion refuses.
+    // Name-only identity would merge these into one Fetch (first clone wins);
+    // object identity keeps them separate like fetchMergeCompatKey.
+    const selectionSet = parseSelectionSet('{ shippingEstimate }');
+    const cloneA = {
+      name: 'inventory',
+      merge: { Product: { fieldName: '_productA' } },
+    };
+    const cloneB = {
+      name: 'inventory',
+      merge: { Product: { fieldName: '_productB' } },
+    };
+    const fetchA = {
+      kind: 'Fetch' as const,
+      subschema: cloneA as any,
+      entityTypeName: 'Product',
+      selectionSet,
+      flattenPaths: [['topProducts']],
+    };
+    const fetchB = {
+      kind: 'Fetch' as const,
+      subschema: cloneB as any,
+      entityTypeName: 'Product',
+      selectionSet,
+      flattenPaths: [['featured']],
+    };
+    // Same entity type + selection, same graph name — keys must differ.
+    expect(entityBatchKey(fetchA)).not.toEqual(entityBatchKey(fetchB));
+    // Same Subschema object across paths still batches (multi-path OK).
+    const fetchA2 = {
+      ...fetchA,
+      flattenPaths: [['featured']],
+    };
+    expect(entityBatchKey(fetchA)).toEqual(entityBatchKey(fetchA2));
   });
 
   it('executes wave-folded Book||Magazine from separate roots with one inventory round-trip family', async () => {

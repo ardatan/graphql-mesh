@@ -5380,20 +5380,11 @@ function selectionSetKey(ss: SelectionSetNode): string {
   return ss.selections.map(selectionIdentity).join(',');
 }
 
-/** Batch key ignores flatten path - same entity selection across paths. */
-function entityBatchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): string | null {
-  if (node.rootField || !node.entityTypeName) {
-    return null;
-  }
-  if (!node.flattenPaths?.length) {
-    return null;
-  }
-  return `${subschemaIdentityKey(node.subschema)}|${node.entityTypeName}|${selectionSetKey(node.selectionSet)}|${runIfKey(node.runIf)}`;
-}
-
 /**
- * Object-identity ids for Fetch merge grouping. Named `subschemaIdentityKey`
- * collapses same-name clones; lift/merge must keep those clones separate.
+ * Object-identity ids for Fetch merge / batch grouping. Named
+ * `subschemaIdentityKey` collapses same-name clones (intentional for
+ * tryUnionEntityFetches); mergeMultiPathFetches keeps only the first Fetch's
+ * subschema, so batch/lift merges must keep clones separate.
  */
 const mergeSubschemaObjectIds = new WeakMap<object, string>();
 let mergeSubschemaObjectSeq = 0;
@@ -5404,6 +5395,23 @@ function subschemaObjectId(subschema: object): string {
     mergeSubschemaObjectIds.set(subschema, id);
   }
   return id;
+}
+
+/**
+ * Batch key ignores flatten path - same entity selection across paths on the
+ * same Subschema object. Uses object identity so same-name clones with
+ * identical selections are not mergeMultiPathFetches'd after union refuse.
+ *
+ * @internal Exported for same-name clone / Parallel optimizer regressions.
+ */
+export function entityBatchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): string | null {
+  if (node.rootField || !node.entityTypeName) {
+    return null;
+  }
+  if (!node.flattenPaths?.length) {
+    return null;
+  }
+  return `${subschemaObjectId(node.subschema as object)}|${node.entityTypeName}|${selectionSetKey(node.selectionSet)}|${runIfKey(node.runIf)}`;
 }
 
 /**
