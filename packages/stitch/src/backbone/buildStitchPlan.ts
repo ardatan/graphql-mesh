@@ -9335,13 +9335,7 @@ function collapseSameSubschemaEntityFetches(
             id: ordinaryCompletesIds[0],
             completesIds: ordinaryCompletesIds.length ? ordinaryCompletesIds : undefined,
             subschema: ordinary[0]!.subschema,
-            aliases: ordinary.map((g, i) => ({
-              alias: `_e${i}`,
-              entityTypeName: g.entityTypeName,
-              selectionSet: g.selectionSet,
-              flattenPaths: fetchFlattenPaths(g),
-              runIf: g.runIf,
-            })),
+            aliases: ordinary.map((g, i) => batchAliasFromEntityHop(g, i)),
             runIf: ordinary.reduce(
               (acc: ReturnType<typeof orRunIf>, g) => orRunIf(acc, g.runIf),
               ordinary[0]!.runIf as ReturnType<typeof orRunIf>,
@@ -9359,13 +9353,7 @@ function collapseSameSubschemaEntityFetches(
     id: batchCompletesIds[0],
     completesIds: batchCompletesIds.length ? batchCompletesIds : undefined,
     subschema: collapsed[0]!.subschema,
-    aliases: collapsed.map((g, i) => ({
-      alias: `_e${i}`,
-      entityTypeName: g.entityTypeName,
-      selectionSet: g.selectionSet,
-      flattenPaths: fetchFlattenPaths(g),
-      runIf: g.runIf,
-    })),
+    aliases: collapsed.map((g, i) => batchAliasFromEntityHop(g, i)),
     runIf: collapsed.reduce(
       (acc: ReturnType<typeof orRunIf>, g) => orRunIf(acc, g.runIf),
       collapsed[0]!.runIf as ReturnType<typeof orRunIf>,
@@ -9373,20 +9361,55 @@ function collapseSameSubschemaEntityFetches(
   };
 }
 
+function batchAliasFromEntityHop(
+  g: EntityFetchHop,
+  index: number,
+): Extract<StitchPlanNode, { kind: 'BatchFetch' }>['aliases'][number] {
+  const completesIds = hopCompletesIdList(g);
+  return {
+    alias: `_e${index}`,
+    entityTypeName: g.entityTypeName,
+    selectionSet: g.selectionSet,
+    flattenPaths: fetchFlattenPaths(g),
+    runIf: g.runIf,
+    ...(completesIds.length ? { completesIds } : {}),
+  };
+}
+
+/**
+ * Resolve the completion IDs an expanded BatchFetch alias should carry.
+ * Prefer per-alias `completesIds` (same-type coalesce folded into the batch).
+ * Fall back to one node-level id per alias only when counts match.
+ */
+function completesIdsForBatchAlias(
+  hop: Extract<StitchPlanNode, { kind: 'BatchFetch' }>,
+  aliasIndex: number,
+): string[] {
+  const alias = hop.aliases[aliasIndex]!;
+  if (alias.completesIds?.length) {
+    return [...alias.completesIds];
+  }
+  const nodeIds = hop.completesIds?.length ? hop.completesIds : hop.id ? [hop.id] : [];
+  if (nodeIds.length === hop.aliases.length) {
+    const id = nodeIds[aliasIndex];
+    return id ? [id] : [];
+  }
+  // Mismatched counts without per-alias sets: do not assign by position
+  // (that would steal another alias's id). Leave empty; callers keep node id.
+  return [];
+}
+
 function expandFoldableToEntityFetches(hop: FoldableEntityHop): EntityFetchHop[] {
   if (hop.kind === 'Fetch') {
     return [hop];
   }
-  // Schedule annotation assigns one completesId per alias on the BatchFetch.
-  // Preserve each alias's id/dependsOn so a later ordinary+contextual Parallel
-  // fold can give the ordinary BatchFetch real completion IDs (execute requires
-  // every hop to have an id).
-  const aliasIds = hop.completesIds?.length ? hop.completesIds : hop.id ? [hop.id] : [];
+  // Prefer each alias's own completesIds so a re-fold after same-type
+  // multi-path coalesce does not drop extra IDs via positional mapping.
   return hop.aliases.map((a, i) => {
-    const aliasId = aliasIds[i];
+    const ids = completesIdsForBatchAlias(hop, i);
     return {
       kind: 'Fetch' as const,
-      ...(aliasId ? { id: aliasId, completesIds: [aliasId] as string[] } : {}),
+      ...(ids.length ? { id: ids[0], completesIds: ids } : {}),
       ...(hop.dependsOn?.length ? { dependsOn: hop.dependsOn } : {}),
       subschema: hop.subschema,
       entityTypeName: a.entityTypeName,
@@ -9517,14 +9540,13 @@ function attachContextArgumentsToPlan(
   if (node.kind === 'BatchFetch') {
     // Contextual aliases must not share the raw BatchFetch document (no arg
     // injection). Expand them to Fetch hops that carry contextArguments.
-    // Preserve each alias's completesId (annotation assigns one per alias).
-    const aliasIds = node.completesIds?.length ? node.completesIds : node.id ? [node.id] : [];
+    // Use per-alias completesIds when present (same-type coalesce into batch).
     const ordinary: typeof node.aliases = [];
     const ordinaryIds: string[] = [];
     const contextual: StitchPlanNode[] = [];
     for (let i = 0; i < node.aliases.length; i++) {
       const alias = node.aliases[i]!;
-      const aliasId = aliasIds[i];
+      const aliasCompletes = completesIdsForBatchAlias(node, i);
       if (
         !selectionHasContextArguments(
           stitchingInfo,
@@ -9534,9 +9556,7 @@ function attachContextArgumentsToPlan(
         )
       ) {
         ordinary.push(alias);
-        if (aliasId) {
-          ordinaryIds.push(aliasId);
-        }
+        ordinaryIds.push(...aliasCompletes);
         continue;
       }
       const path = alias.flattenPaths[0] ?? [];
@@ -9557,9 +9577,9 @@ function attachContextArgumentsToPlan(
       );
       contextual.push({
         kind: 'Fetch',
-        id: aliasId ?? node.id,
-        completesIds: aliasId
-          ? [aliasId]
+        id: aliasCompletes[0] ?? node.id,
+        completesIds: aliasCompletes.length
+          ? aliasCompletes
           : (node.completesIds ?? (node.id ? [node.id] : undefined)),
         dependsOn: node.dependsOn,
         subschema: node.subschema,
@@ -9580,7 +9600,7 @@ function attachContextArgumentsToPlan(
       ...node,
       aliases: ordinary,
       id: ordinaryIds[0] ?? node.id,
-      completesIds: ordinaryIds.length ? ordinaryIds : undefined,
+      completesIds: ordinaryIds.length ? [...new Set(ordinaryIds)] : undefined,
     };
     return { kind: 'Parallel', nodes: [batchRest, ...contextual] };
   }

@@ -4537,10 +4537,10 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
   });
 
   it('ordinary BatchFetch beside contextual Fetch keeps completion ids', async () => {
-    // Dual-root Book paths force same-type multi-path coalesce
-    // (mergeMultiPathFetches / tryUnion). Plus contextual Item so late fold
-    // returns Parallel(ordinary, contextual). Every hop must keep a real `id`
-    // through expand → same-type coalesce → mixed Parallel.
+    // Dual-root Book (+ Magazine) forces same-type multi-path coalesce into a
+    // BatchFetch alias that owns multiple completesIds. Plus contextual Item so
+    // late fold returns Parallel(ordinary, contextual). Re-expand must keep
+    // every per-alias ID set (not map node completesIds by position).
     const { makeExecutableSchema } = await import('@graphql-tools/schema');
     const { stitchSchemas } = await import('@graphql-tools/stitch');
     const subgraph = makeExecutableSchema({
@@ -4548,6 +4548,10 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
         type Book {
           id: ID!
           title: String
+        }
+        type Magazine {
+          id: ID!
+          issue: String
         }
         type Item {
           id: ID!
@@ -4557,12 +4561,14 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
           id: ID!
           currency: String
           book: Book
+          magazine: Magazine
           item: Item
         }
         type Query {
           shelves: [Shelf]
           moreShelves: [Shelf]
           bookById(id: ID!): Book
+          magazineById(id: ID!): Magazine
           itemById(id: ID!): Item
         }
       `,
@@ -4573,6 +4579,7 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
               id: 's1',
               currency: 'USD',
               book: { id: 'b1', title: 'T' },
+              magazine: { id: 'm1', issue: '1' },
               item: { id: 'i1' },
             },
           ],
@@ -4581,12 +4588,17 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
               id: 's2',
               currency: 'EUR',
               book: { id: 'b2', title: 'U' },
+              magazine: { id: 'm2', issue: '2' },
               item: { id: 'i2' },
             },
           ],
           bookById: (_: unknown, { id }: { id: string }) => ({
             id,
             title: id === 'b1' ? 'T' : 'U',
+          }),
+          magazineById: (_: unknown, { id }: { id: string }) => ({
+            id,
+            issue: id === 'm1' ? '1' : '2',
           }),
           itemById: (_: unknown, { id }: { id: string }) => ({ id }),
         },
@@ -4607,6 +4619,13 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
               key: ({ id }: { id: string }) => id,
               argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
               fields: { title: { selectionSet: '{ id }', computed: true } },
+            },
+            Magazine: {
+              selectionSet: '{ id }',
+              fieldName: 'magazineById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: { issue: { selectionSet: '{ id }', computed: true } },
             },
             Item: {
               selectionSet: '{ id }',
@@ -4637,11 +4656,13 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
       shelves {
         currency
         book { title }
+        magazine { issue }
         item { label }
       }
       moreShelves {
         currency
         book { title }
+        magazine { issue }
         item { label }
       }
     }`);
@@ -4693,11 +4714,24 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
     for (const id of ordinary.completesIds ?? [ordinary.id]) {
       expect(contextualIds.has(id)).toBe(false);
     }
-    // Dual-root Book coalesce: ordinary Book hop covers both flatten paths.
-    if (ordinary.kind === 'Fetch' && ordinary.entityTypeName === 'Book') {
+    // Same-type dual-root coalesce into BatchFetch: Book alias must keep the
+    // full multi-id set (re-expand must not map by position alone).
+    if (ordinary.kind === 'BatchFetch') {
+      const bookAlias = ordinary.aliases.find((a: any) => a.entityTypeName === 'Book');
+      expect(bookAlias).toBeDefined();
+      expect(bookAlias.completesIds?.length).toBeGreaterThanOrEqual(2);
+      const paths = (bookAlias.flattenPaths ?? []) as string[][];
+      expect(paths.some(p => p[0] === 'shelves')).toBe(true);
+      expect(paths.some(p => p[0] === 'moreShelves')).toBe(true);
+      const aliasIdUnion = new Set(ordinary.aliases.flatMap((a: any) => a.completesIds ?? []));
+      for (const id of ordinary.completesIds ?? []) {
+        expect(aliasIdUnion.has(id)).toBe(true);
+      }
+    } else if (ordinary.kind === 'Fetch' && ordinary.entityTypeName === 'Book') {
       const paths = (ordinary.flattenPaths ?? []) as string[][];
       expect(paths.some(p => p[0] === 'shelves')).toBe(true);
       expect(paths.some(p => p[0] === 'moreShelves')).toBe(true);
+      expect((ordinary.completesIds ?? []).length).toBeGreaterThanOrEqual(2);
     }
 
     const result = (await getBackboneExecutorBySchema(schema)({ document })) as ExecutionResult;
