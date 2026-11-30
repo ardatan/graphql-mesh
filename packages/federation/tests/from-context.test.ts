@@ -593,6 +593,39 @@ const MIXED_DEPTH_SUPERGRAPH = /* GraphQL */ `
   }
 `;
 
+/** Dual roots + mixed depths: multi-path reachability under one coalesced Fetch. */
+const DUAL_ROOT_MIXED_DEPTH_SUPERGRAPH = /* GraphQL */ `
+  ${JOIN_PREAMBLE}
+  type Query @join__type(graph: ACCOUNTS) {
+    users: [User]
+    secondUsers: [User]
+  }
+  type User @join__type(graph: ACCOUNTS, key: "id") @context(name: "accounts__userContext") {
+    id: ID!
+    currency: String
+    transactions: [Transaction]
+    wrapper: Wrapper
+  }
+  type Wrapper @join__type(graph: ACCOUNTS) {
+    transactions: [Transaction]
+  }
+  type Transaction @join__type(graph: ACCOUNTS, key: "id") {
+    id: ID!
+    amount: Int
+      @join__field(
+        graph: ACCOUNTS
+        contextArguments: [
+          {
+            context: "accounts__userContext"
+            name: "code"
+            type: "String"
+            selection: " { currency }"
+          }
+        ]
+      )
+  }
+`;
+
 function capturingExecutor(inner: ReturnType<typeof createDefaultExecutor>, bag: Captured[]) {
   return (request: ExecutionRequest) => {
     bag.push({
@@ -725,12 +758,31 @@ function createUsersSubgraph(opts?: {
             {
               id: 's1',
               currency: 'GBP',
-              transactions: [
-                {
-                  __typename: 'Transaction',
-                  id: opts?.sharedSecondTx ? 't1' : 't5',
-                },
-              ],
+              ...(opts?.withMixedDepth
+                ? {
+                    transactions: [
+                      {
+                        __typename: 'Transaction',
+                        id: opts?.sharedSecondTx ? 't1' : 't5',
+                      },
+                    ],
+                    wrapper: {
+                      transactions: [
+                        {
+                          __typename: 'Transaction',
+                          id: opts?.sharedSecondTx ? 't1w' : 't6',
+                        },
+                      ],
+                    },
+                  }
+                : {
+                    transactions: [
+                      {
+                        __typename: 'Transaction',
+                        id: opts?.sharedSecondTx ? 't1' : 't5',
+                      },
+                    ],
+                  }),
             },
           ],
         },
@@ -1074,6 +1126,10 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
   });
 
   it('BatchFetch dual roots: unequal context groups in one wave', async () => {
+    // Multi-path (dual roots): each root's Transaction fills from the User
+    // provider on that path (USD/EUR vs GBP) — not a global "which context wins".
+    // Apollo leaves multi-context ambiguity under-specified; Mesh asserts per-path
+    // nearest-provider + coalesce fill correctness only.
     const { bag, executor } = stitchWithCapture(
       DUAL_ROOT_SUPERGRAPH,
       createUsersSubgraph({ withSecondUsers: true }),
@@ -1094,6 +1150,10 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
   });
 
   it('mixed provider depths on coalesced paths still fill correctly', async () => {
+    // Multi-path (mixed depths): shallow users.transactions and deep
+    // users.wrapper.transactions coalesce into one Fetch; each path still
+    // binds currency from its nearest User provider on that flatten path.
+    // We do not assert Apollo's under-specified multi-context winner globally.
     const schema = getStitchedSchemaFromSupergraphSdl({
       supergraphSdl: MIXED_DEPTH_SUPERGRAPH,
       onSubschemaConfig(s) {
@@ -1150,6 +1210,74 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
           {
             transactions: [{ amount: 90 }],
             wrapper: { transactions: [{ amount: 90 }] },
+          },
+        ],
+      },
+    });
+  });
+
+  it('multi-path: dual roots + mixed depths fill from nearest provider per path', async () => {
+    // Apollo doc note: when a field is reachable via multiple contexts / paths,
+    // "which context is used is not guaranteed." Mesh intentionally does **not**
+    // assert a global winner. We assert the safe guarantee: per flatten path,
+    // nearest User provider + coalesce still fills amounts correctly
+    // (USD/EUR on users.*, GBP on secondUsers.* at both depths).
+    const { executor } = stitchWithCapture(
+      DUAL_ROOT_MIXED_DEPTH_SUPERGRAPH,
+      createUsersSubgraph({ withSecondUsers: true, withMixedDepth: true }),
+    );
+    const document = parse(`{
+      users {
+        transactions { amount }
+        wrapper { transactions { amount } }
+      }
+      secondUsers {
+        transactions { amount }
+        wrapper { transactions { amount } }
+      }
+    }`);
+    const schema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl: DUAL_ROOT_MIXED_DEPTH_SUPERGRAPH,
+      onSubschemaConfig(s) {
+        s.executor = createDefaultExecutor(
+          createUsersSubgraph({ withSecondUsers: true, withMixedDepth: true }),
+        );
+      },
+    });
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, {});
+    let coalescedFetch: any;
+    const walk = (n: any) => {
+      if (n?.kind === 'Fetch' && n.contextArguments?.[0]?.providerTypeNames?.length) {
+        const paths = (n.flattenPaths ?? []) as string[][];
+        if (paths.length >= 4) {
+          coalescedFetch = n;
+        }
+      }
+      for (const c of n?.nodes ?? []) walk(c);
+      if (n?.continue) walk(n.continue);
+    };
+    walk(plan.root);
+    expect(coalescedFetch).toBeDefined();
+    expect(coalescedFetch.flattenPaths.length).toBeGreaterThanOrEqual(4);
+
+    const result = await executor({ document });
+    expect(result.errors).toBeUndefined();
+    expect(result).toEqual({
+      data: {
+        users: [
+          {
+            transactions: [{ amount: 100 }],
+            wrapper: { transactions: [{ amount: 100 }] },
+          },
+          {
+            transactions: [{ amount: 90 }],
+            wrapper: { transactions: [{ amount: 90 }] },
+          },
+        ],
+        secondUsers: [
+          {
+            transactions: [{ amount: 80 }],
+            wrapper: { transactions: [{ amount: 80 }] },
           },
         ],
       },
