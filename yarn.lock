@@ -5205,6 +5205,17 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@e2e/federation-from-context@workspace:e2e/federation-from-context":
+  version: 0.0.0-use.local
+  resolution: "@e2e/federation-from-context@workspace:e2e/federation-from-context"
+  dependencies:
+    "@apollo/subgraph": "npm:^2.14.4"
+    "@graphql-hive/gateway": "npm:^3.0.0"
+    graphql: "npm:^16.14.0"
+    graphql-yoga: "npm:^6.1.1"
+  languageName: unknown
+  linkType: soft
+
 "@e2e/federation-mixed@workspace:e2e/federation-mixed":
   version: 0.0.0-use.local
   resolution: "@e2e/federation-mixed@workspace:e2e/federation-mixed"
