@@ -151,11 +151,9 @@ export const composeConfig = defineComposeConfig({
   ]
 })
 
-export const gatewayConfig = defineGatewayConfig({
-  transports: {
-    connect: import('@graphql-mesh/transport-connect')
-  }
-})
+// Node / Hive Gateway CLI: omit `transports` (auto-load). Explicit map for
+// bundled / serverless / `@graphql-hive/gateway-runtime`.
+export const gatewayConfig = defineGatewayConfig({})
 ```
 
 <Callout type="info">

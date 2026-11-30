@@ -95,8 +95,8 @@ folder you need:
 - `@graphql-mesh/compose-cli` (Compose config + helpers)
 - `@omnigraph/openapi` (Books loader)
 - `@graphql-hive/gateway` (serve the composed supergraph)
-- `@graphql-mesh/transport-connect` (or `transport-rest` when the loader still emits
-  `@httpOperation` / `kind: rest`; see the companion repo `gatewayConfig`)
+- `@graphql-mesh/transport-connect` (dependency Hive Gateway CLI can auto-load for Connect `kind`;
+  or `transport-rest` when the loader still emits `@httpOperation` / `kind: rest`)
 
 `mesh.config.ts`:
 
@@ -116,13 +116,10 @@ export const composeConfig = defineComposeConfig({
   ]
 })
 
-export const gatewayConfig = defineGatewayConfig({
-  transports: {
-    // Prefer connect when the OpenAPI loader emits @connect / @source.
-    // Companion samples may still register rest for @httpOperation emit.
-    connect: import('@graphql-mesh/transport-connect')
-  }
-})
+// Node / Hive Gateway CLI: omit `transports` -- Connect (and other common kinds) auto-load
+// from installed `@graphql-mesh/transport-*` packages. Pass an explicit `transports` map for
+// bundled / serverless / `@graphql-hive/gateway-runtime` (see Hive Gateway).
+export const gatewayConfig = defineGatewayConfig({})
 ```
 
 The configuration is straightforward: one subgraph named `Books`, loaded from the OpenAPI URL. Mesh
