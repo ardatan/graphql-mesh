@@ -33,14 +33,18 @@ function v2RouteFromMdxPath(mdxPath: string[] | undefined): string | null {
 }
 
 const AGENT_TASK_HINTS: Record<string, string> = {
-  '/v2/guides/agent-flow':
-    'Given the attached OpenAPI/Swagger and .graphql files, connect only the named fields into one Mesh v2 supergraph using directive-first SDL.',
-  '/v2/guides/agent-skills':
-    'Install or follow the Mesh v2 directive-first and migration skills for this project.',
+  '/v2/ai/agent-flow':
+    'Given OpenAPI and/or SQL and/or gRPC/proto and/or .graphql inputs plus a field list, assemble one Mesh v2 supergraph with selective expose (Generate + filter OK for large specs). Protocols have equal weight.',
+  '/v2/ai/agent-skills':
+    'Install or follow the Mesh v2 selective-expose and migration skills for this project.',
+  '/v2/ai/copy-prompt':
+    'Use or extend page-scoped agent prompts (path, title, section skills/task) for Mesh v2 docs.',
+  '/v2/ai':
+    'Orient on Mesh v2 Agent & AI docs: skills, agent flow, copy prompt, and AI-assisted authoring.',
   '/v2/guides/migration':
-    'Migrate this project to Mesh v2 directive-first SDL using the migration skill.',
+    'Migrate this project to Mesh v2 using the migration skill; selective .graphql or Generate + filter as appropriate.',
   '/v2/paths/hand-write':
-    'Author selective Mesh subgraph SDL (directive-first) for the described upstreams and compose it.',
+    'Author selective Mesh subgraph SDL for the described upstreams and compose it.',
 };
 
 export default async function Page(props: NextPageProps<'...mdxPath'>) {

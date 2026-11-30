@@ -8,8 +8,8 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Hand-write
 
-**Recommended Mesh v2 path:** directive-first. Author a committed `.graphql` that **connects and
-exposes only the fields you need** --
+**Good starting path:** selective connect/expose. Author a committed `.graphql` that **connects and
+exposes the fields you need** --
 
 <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@connect` / `@source`) and/or Mesh
 **protocol** directives (SQL, Protobuf, ...), plus
@@ -18,9 +18,8 @@ entities -- then drop that file into **Compose** and a
 <ConceptRef name="schema-registry">schema registry</ConceptRef> the same way generated subgraphs do.
 Humans and AI assistants share **one** authoring contract; there is no separate "AI write" path.
 
-Prefer this over perpetual expose-all Generate via `mesh.config.ts`. Use
-[Generate](/v2/paths/generate) to bootstrap or discover shapes, then take ownership here (or via
-[Generate-then-edit](/v2/paths/generate-then-edit)).
+[Generate](/v2/paths/generate) + filter is also valid, especially for large specs -- then take
+ownership here via [Generate-then-edit](/v2/paths/generate-then-edit). Protocols have equal weight.
 
 Prefer starting from a [read of generated SDL](/v2/guides/reading-generated-sdl) when one exists.
 Edited generate output and scratch-authored SDL use the same Compose input -- and the same
@@ -28,10 +27,9 @@ Edited generate output and scratch-authored SDL use the same Compose input -- an
 ([buildSubgraphSchema](/v2/guides/build-subgraph-schema)).
 
 <Callout type="info">
-  **Using an AI assistant:** same Hand-write contract -- no separate AI journey. Install [Agent
-  skills](/v2/guides/agent-skills), follow [Agent flow](/v2/guides/agent-flow) for Swagger +
-  `.graphql` assembly, and see [AI-assisted authoring](/v2/guides/ai-assisted-authoring) for prompt
-  patterns.
+  **Using an AI assistant:** same Hand-write contract -- no separate AI journey. See [Agent &
+  AI](/v2/ai): [Agent skills](/v2/ai/agent-skills), multi-protocol [Agent flow](/v2/ai/agent-flow),
+  and [AI-assisted authoring](/v2/ai/ai-assisted-authoring).
 </Callout>
 
 <V2FlowDiagram
@@ -175,12 +173,12 @@ Optional naming / filter passes after authorship live under [Transform Subgraph]
 (Automatic or Manual) -- not a required Hand-write step.
 
 <Cards>
-  <Cards.Card arrow title="Agent skills" href="/v2/guides/agent-skills" />
-  <Cards.Card arrow title="Agent flow" href="/v2/guides/agent-flow" />
+  <Cards.Card arrow title="Agent skills" href="/v2/ai/agent-skills" />
+  <Cards.Card arrow title="Agent flow" href="/v2/ai/agent-flow" />
   <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
   <Cards.Card arrow title="Serve Supergraph" href="/v2/serve" />
   <Cards.Card arrow title="buildSubgraphSchema" href="/v2/guides/build-subgraph-schema" />
-  <Cards.Card arrow title="AI-assisted authoring" href="/v2/guides/ai-assisted-authoring" />
+  <Cards.Card arrow title="AI-assisted authoring" href="/v2/ai/ai-assisted-authoring" />
   <Cards.Card arrow title="Selection mapping" href="/v2/guides/selection-mapping" />
   <Cards.Card arrow title="Directives reference" href="/v2/directives" />
   <Cards.Card arrow title="Composition" href="/v2/compose" />

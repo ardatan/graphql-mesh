@@ -14,10 +14,10 @@ optional registry, Hive Gateway / Apollo Router. There is no `/v2/paths/ai-write
 "AI Connectors" dialect.
 
 <Callout type="info">
-  Mesh v2 recommends **directive-first Hand-write**. Install [Agent skills](/v2/guides/agent-skills)
-  (`SKILL.md`) so the model follows that path; use **Copy prompt for agent** on any `/v2` page.
-  `llms.txt` is the site index for LLMs -- skills are the agent lever. Worked assembly: [Agent
-  flow](/v2/guides/agent-flow).
+  Selective expose is a **good starting path**; Generate + filter is also valid for large specs.
+  Install [Agent skills](/v2/ai/agent-skills) (`SKILL.md`); use **Copy prompt for agent** on the
+  page that matches the work ([Copy prompt](/v2/ai/copy-prompt)). `llms.txt` is the site index --
+  skills are the agent lever. Multi-protocol assembly: [Agent flow](/v2/ai/agent-flow).
 </Callout>
 
 ## What success looks like
@@ -53,10 +53,11 @@ Keep prompts boring and checkable:
 
 1. **Role:** "Author Mesh v2 subgraph SDL for Compose + Hive Gateway."
 2. **Inputs:** paste emitted SDL **or** describe the upstream (OpenAPI path, SQL table, proto
-   service).
+   service, GraphQL schema).
 3. **Constraints:** list required `@link` URLs, `@composeDirective` names, and that every composed
    directive needs a local `directive` definition.
-4. **Output:** a single `.graphql` document -- no YAML `.meshrc`, no ad-hoc `sourceHandler`.
+4. **Output:** a single `.graphql` document -- no YAML `.meshrc`, no ad-hoc `sourceHandler` for
+   owned SDL.
 5. **Verify:** "List every `@composeDirective` and confirm a matching `directive @...` exists."
 
 Example constraint block you can paste:
@@ -68,6 +69,8 @@ Output Mesh subgraph SDL only.
 - Use $args / $this binders per Mesh selection mapping; do not invent REST paths that ignore OpenAPI.
 - If the subgraph uses @sql or @protobuf__rpc, note Hive Gateway only (not Apollo Router).
 ```
+
+Or click **Copy prompt for agent** on the relevant protocol / path page for a page-scoped version.
 
 ## Worked mini-example
 
@@ -136,8 +139,10 @@ Ask the model to explain `$args` vs `$this` against [Directives: @connect](/v2/d
 ## Related
 
 <Cards>
-  <Cards.Card arrow title="Agent skills" href="/v2/guides/agent-skills" />
-  <Cards.Card arrow title="Agent flow" href="/v2/guides/agent-flow" />
+  <Cards.Card arrow title="Agent & AI overview" href="/v2/ai" />
+  <Cards.Card arrow title="Agent skills" href="/v2/ai/agent-skills" />
+  <Cards.Card arrow title="Agent flow" href="/v2/ai/agent-flow" />
+  <Cards.Card arrow title="Copy prompt" href="/v2/ai/copy-prompt" />
   <Cards.Card arrow title="Hand-write" href="/v2/paths/hand-write" />
   <Cards.Card arrow title="Reading generated SDL" href="/v2/guides/reading-generated-sdl" />
   <Cards.Card arrow title="Selection mapping" href="/v2/guides/selection-mapping" />

@@ -9,25 +9,25 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Generate
 
-**Bootstrap / expose-all path** -- not the default long-term Mesh v2 recommendation. Prefer
-[Hand-write](/v2/paths/hand-write) (directive-first selective connect/expose) once you know which
-fields belong in the supergraph.
+**Strong path for large specs:** emit from loaders, then filter (Compose transforms or
+[Generate-then-edit](/v2/paths/generate-then-edit)). Peer to selective
+[Hand-write](/v2/paths/hand-write) -- not a demoted fallback.
 
 Turn the APIs and databases you already have into **Federation-ready subgraphs**. Point a Mesh
 loader at a source in `composeConfig`, run **`mesh-compose`**, and read the emitted GraphQL SDL
 (stamped with Mesh / Connect / Federation directives). Query it on **Hive Gateway** (and on **Apollo
 Router** when the SDL is Connect-compatible). You do not have to write directive args by hand to get
-a first working query -- useful for discovery, then trim.
+a first working query.
 
 Emitted SDL is yours. Edit it and feed the file back into Compose, a schema registry, and the
-gateway -- that path is [Generate-then-edit](/v2/paths/generate-then-edit), which lands on the
-recommended Hand-write contract. The **same** subgraph SDL is valid input to `buildSubgraphSchema`
-from `@graphql-mesh/subgraph` when you want to serve the subgraph on Yoga (or any GraphQL server)
-yourself -- see [buildSubgraphSchema](/v2/guides/build-subgraph-schema).
+gateway -- that path is Generate-then-edit (same Compose contract as Hand-write). The **same**
+subgraph SDL is valid input to `buildSubgraphSchema` from `@graphql-mesh/subgraph` when you want to
+serve the subgraph on Yoga (or any GraphQL server) yourself -- see
+[buildSubgraphSchema](/v2/guides/build-subgraph-schema).
 
 <V2FlowDiagram
   ariaLabel="Generate path from source to reading emitted SDL"
-  caption="Next step for production ownership: edit and re-compose (Generate-then-edit / Hand-write)."
+  caption="Optional next step: filter, edit, and re-compose."
   steps={[
     { title: 'Source' },
     { title: 'Generate SDL', accent: true },
@@ -37,11 +37,10 @@ yourself -- see [buildSubgraphSchema](/v2/guides/build-subgraph-schema).
 />
 
 <Callout type="info">
-  v2 Generate uses **`mesh.config.ts`** + `export const composeConfig` + the **`mesh-compose`** CLI
-  (expose-all loader emit). YAML **`.meshrc`** is the Mesh v0 gateway config -- migrate it rather
-  than authoring new Generate flows there ([Migration](/v2/guides/migration/from-v0-v1)). For the
-  recommended product path, see [Hand-write](/v2/paths/hand-write) and [Agent
-  skills](/v2/guides/agent-skills).
+  v2 Generate uses **`mesh.config.ts`** + `export const composeConfig` + the **`mesh-compose`** CLI.
+  YAML **`.meshrc`** is the Mesh v0 gateway config -- migrate it rather than authoring new Generate
+  flows there ([Migration](/v2/guides/migration/from-v0-v1)). Agents: [Agent
+  skills](/v2/ai/agent-skills).
 </Callout>
 
 ## Config: `composeConfig` in `mesh.config.ts`

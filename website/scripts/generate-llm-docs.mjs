@@ -223,7 +223,7 @@ function main() {
   const lines = [
     '# GraphQL Mesh',
     '',
-    '> Federation Framework for any API -- prefer directive-first Mesh subgraph SDL (selective connect/expose), compose, and serve on Hive Gateway or any Federation-compatible gateway. Generate (expose-all via mesh.config.ts) is for bootstrap.',
+    '> Federation Framework for any API -- selective Mesh subgraph SDL (Hand-write) or Generate + filter (esp. large specs); REST/SQL/gRPC/GraphQL equal weight; compose and serve on Hive Gateway or any Federation-compatible gateway.',
     '',
     '## Agent skills (preferred agent lever)',
     '',
