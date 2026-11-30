@@ -1758,35 +1758,11 @@ function collectEntitiesWithAncestorsAtPath(
     }));
 }
 
-type ContextLocatedEntity = {
-  entity: Record<string, any>;
-  ancestors: object[];
-  /** Concrete gateway response path to this entity (includes list indices). */
-  gatewayPath: PathSegment[];
-  groupKey: string;
-  contextVars: Record<string, unknown>;
-};
-
-type ContextGroupPrep = {
-  items: ContextLocatedEntity[];
-  keys: any[];
-  parentKeyIndex: number[];
-  contextVars: Record<string, unknown>;
-};
-
-/**
- * Federation `@fromContext` entity hop: group entities by distinct context
- * value tuples. Nullable context args alias `_entities_N` into one request;
- * non-null args keep one request per group (serial path).
- */
-
-
 /** Parent object plus its concrete gateway path (list indices included). */
 type ParentWithGatewayPath = {
   parent: Record<string, any>;
   gatewayPath: Array<string | number>;
 };
-
 
 /** Allocate a collision-free merge-arg variable name (master uses `_stitch_*`). */
 function mergeVariableName(
@@ -1833,6 +1809,11 @@ type ContextGroupPrep = {
   contextVars: Record<string, unknown>;
 };
 
+/**
+ * Federation `@fromContext` entity hop: group entities by distinct context
+ * value tuples. Nullable context args alias `_entities_N` into one request;
+ * non-null args keep one request per group (serial path).
+ */
 function tryExecuteEntitiesBatchWithContext(
   node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   hopSubschema: Subschema,

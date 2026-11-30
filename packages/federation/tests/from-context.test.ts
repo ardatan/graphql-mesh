@@ -186,13 +186,6 @@ describe('Federation @context / @fromContext', () => {
       contextProviders?: Record<string, string[]>;
       subschemaMap: Map<unknown, { merge?: Record<string, { fields?: Record<string, unknown> }> }>;
     };
-    
-    console.error('OPTS providers would be via stitch; stitchingInfo keys', Object.keys(stitchingInfo||{}));
-    console.error('contextProviders', stitchingInfo.contextProviders);
-    for (const s of stitchingInfo.subschemaMap.values()) {
-      console.error('sub', (s as any).name, 'amount', JSON.stringify((s as any).merge?.Transaction?.fields?.amount));
-    }
-
     expect(stitchingInfo.contextProviders?.['accounts__userContext']).toContain('User');
     // Providers live on stitchingInfo via stitchSchemas({ contextProviders }),
     // not schema.extensions.contextProviders.
@@ -297,55 +290,6 @@ describe('Federation @context / @fromContext', () => {
       }
     };
     walk(plan.root);
-    if (!found) {
-      const dump: any[] = [];
-      const walk2 = (n: any, d = 0) => {
-        if (!n) return;
-        if (n.kind === 'Fetch') {
-          dump.push({
-            d,
-            entity: n.entityTypeName,
-            root: n.rootField?.name?.value,
-            ctx: !!n.contextArguments,
-            path: n.flattenPaths,
-            sel: print(n.selectionSet),
-            id: n.id,
-            dependsOn: n.dependsOn,
-          });
-        }
-        if (n.kind === 'BatchFetch') {
-          dump.push({
-            d,
-            kind: 'BatchFetch',
-            aliases: n.aliases?.map((a: any) => ({
-              entity: a.entityTypeName,
-              sel: print(a.selectionSet),
-              ctx: !!a.contextArguments,
-            })),
-          });
-        }
-        for (const c of n.nodes ?? []) walk2(c, d + 1);
-        if (n.continue) walk2(n.continue, d + 1);
-      };
-      walk2(plan.root);
-      // eslint-disable-next-line no-console
-      console.error('PLAN', JSON.stringify({ incomplete: plan.incomplete, dump }, null, 2));
-      const si = (schema as any).extensions?.stitchingInfo;
-      // eslint-disable-next-line no-console
-      console.error('contextProviders', si?.contextProviders);
-      for (const s of si?.subschemaMap?.values?.() ?? []) {
-        const amt = s.merge?.Transaction?.fields?.amount;
-        if (amt) {
-          // eslint-disable-next-line no-console
-          console.error('amount merge on', s.name, JSON.stringify(amt));
-        }
-      }
-      // eslint-disable-next-line no-console
-      console.error('mergedTypes', Object.keys(si?.mergedTypes ?? {}));
-      const tx = si?.mergedTypes?.Transaction;
-      // eslint-disable-next-line no-console
-      console.error('Transaction targets', tx?.targetSubschemas?.size, 'resolvers', tx?.resolvers?.size);
-    }
     expect(found).toBe(true);
   });
 
@@ -1631,12 +1575,12 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     const entities = entityRequests(bag);
     expect(entities.length).toBeGreaterThanOrEqual(1);
     for (const req of entities) {
-      // Merge arg stays representations:; variable is __mesh_representations(_N).
-      expect(req.query).toMatch(/representations\s*:\s*\$__mesh_representations/);
+      // Merge arg stays representations:; variable is _stitch_representations(_N).
+      expect(req.query).toMatch(/representations\s*:\s*\$_stitch_representations/);
       expect(req.query).toMatch(/multiplier\s*:\s*\$representations\b/);
       expect(req.variables?.representations).toBe(2);
       const mergeKeys = Object.keys(req.variables ?? {}).filter(
-        k => k === '__mesh_representations' || k.startsWith('__mesh_representations_'),
+        k => k === '_stitch_representations' || k.startsWith('_stitch_representations_'),
       );
       expect(mergeKeys.length).toBeGreaterThanOrEqual(1);
       for (const k of mergeKeys) {
