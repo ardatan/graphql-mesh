@@ -1,0 +1,257 @@
+---
+description:
+  Extend the First Gateway unified schema with programmatic additionalResolvers on Hive Gateway when
+  @resolveTo is not enough (v0 docs style First Gateway chapter 4)
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { DirectiveRef } from '../../../../components/v2-directive-ref'
+
+# Extending the Schema
+
+Classic guide:
+[Extending the unified schema](https://the-guild.dev/graphql/mesh/docs/guides/extending-unified-schema)
+(v0).
+
+[Combine Multiple Sources](/v2/examples/first-gateway/combine-sources) showed nesting with Compose
+`additionalTypeDefs` and <DirectiveRef name="resolveTo" />.
+
+Sometimes you want the same field extensions with **programmatic** resolvers: TypeScript that calls
+subgraph SDKs through gateway context. In Mesh v2 that lives on **Hive Gateway**
+`additionalResolvers` (Compose still owns `additionalTypeDefs`).
+
+Runnable package:
+[`multiple-sources-prog-resolvers`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/multiple-sources-prog-resolvers).
+
+---
+
+## Programmatic `additionalResolvers`
+
+Add the same nested fields as chapter 3:
+
+- `Store.bookSells: [Sells!]!`
+- `Sells.book: Book`
+- `Book.author: …` (Author type from Authors emit)
+
+### Compose: type extensions only
+
+```ts filename="mesh.config.ts"
+import {
+  defineConfig as defineComposeConfig,
+  loadGraphQLHTTPSubgraph
+} from '@graphql-mesh/compose-cli'
+import { loadOpenAPISubgraph } from '@omnigraph/openapi'
+import { loadProtobufSubgraph } from '@omnigraph/protobuf'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadOpenAPISubgraph('Books', {
+        source: 'http://localhost:3002/openapi.json',
+        endpoint: 'http://localhost:3002'
+      })
+    },
+    {
+      sourceHandler: loadProtobufSubgraph('Authors', {
+        type: 'grpc',
+        endpoint: 'localhost:3003',
+        source: {
+          file: '../authors-service/src/service.proto',
+          load: { defaults: true }
+        }
+      })
+    },
+    {
+      sourceHandler: loadGraphQLHTTPSubgraph('Stores', {
+        endpoint: 'http://localhost:3004/graphql'
+      })
+      // companion: hide Query.bookSells from clients without orphaning Sells
+    }
+  ],
+  additionalTypeDefs: /* GraphQL */ `
+    extend type Store {
+      bookSells: [Sells!]!
+    }
+    extend type Sells {
+      book: Book
+    }
+    extend type Book {
+      author: authors__v1__Author
+    }
+  `
+})
+```
+
+No `@resolveTo` here: resolvers supply the behavior at runtime.
+
+### Gateway: resolvers module
+
+```ts filename="mesh.config.ts"
+import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
+import resolvers from './resolvers'
+
+export const gatewayConfig = defineGatewayConfig({
+  transports: {
+    connect: import('@graphql-mesh/transport-connect'),
+    http: import('@graphql-mesh/transport-http'),
+    protobuf: import('@graphql-mesh/transport-protobuf')
+  },
+  additionalResolvers: resolvers
+})
+```
+
+```ts filename="resolvers.ts"
+const resolvers = {
+  Book: {
+    author: {
+      selectionSet: /* GraphQL */ `
+        {
+          authorId
+        }
+      `,
+      resolve: async (root: { authorId: string }, _args: unknown, context: any, info: unknown) => {
+        return await context.Authors.Query.authors_v1_AuthorsService_GetAuthor({
+          root,
+          args: {
+            input: {
+              id: root.authorId
+            }
+          },
+          context,
+          info
+        })
+      }
+    }
+  },
+  Store: {
+    bookSells: {
+      selectionSet: /* GraphQL */ `
+        {
+          id
+        }
+      `,
+      resolve: async (root: { id: string }, _args: unknown, context: any, info: unknown) => {
+        return await context.Stores.Query.bookSells({
+          root,
+          args: {
+            storeId: root.id
+          },
+          context,
+          info
+        })
+      }
+    }
+  },
+  Sells: {
+    book: {
+      selectionSet: /* GraphQL */ `
+        {
+          bookId
+        }
+      `,
+      resolve: async (root: { bookId: string }, _args: unknown, context: any, info: unknown) => {
+        return await context.Books.Query.AppController_book({
+          root,
+          args: {
+            id: root.bookId
+          },
+          context,
+          info
+        })
+      }
+    }
+  }
+}
+
+export default resolvers
+```
+
+Adjust `AppController_book` / Author type / SDK method names to match your composed subgraphs (same
+discipline as `@resolveTo` `sourceFieldName`).
+
+When Mesh codegen is wired (v0 `.mesh` SDK), you can type the map as `Resolvers` from generated
+output. The companion v2 sample uses a plain object with `context` typed loosely until codegen is
+re-attached.
+
+---
+
+## Using the SDK through `context`
+
+Look at `Book.author`: it reaches the Authors source through gateway context:
+
+```ts
+await context.Authors.Query.authors_v1_AuthorsService_GetAuthor({
+  root,
+  args: {
+    input: {
+      id: root.authorId
+    }
+  },
+  context,
+  info
+})
+```
+
+Each SDK method typically accepts:
+
+- `root`, `context`, `info` -- forward from the field resolver (required)
+- `args` -- arguments for the Query / Mutation
+- `selectionSet` -- nested selection when return shapes need more fields
+- `valuesFromResults` -- map / flatten results (arrays apply per element)
+- `dataLoaderOptions` -- batching options aligned with
+  [dataloader](https://github.com/graphql/dataloader/tree/main?tab=readme-ov-file#api) (for example
+  batch size for load balancing)
+
+<Callout type="info">
+  Prefer `valuesFromResults` when you need to flatten nested payloads; use `selectionSet` when you
+  need to fetch nested fields from the source field itself.
+</Callout>
+
+---
+
+## When to use `@resolveTo` vs programmatic resolvers
+
+| Approach                                                        | Where it lives               | Best for                                               |
+| --------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------ |
+| <DirectiveRef name="resolveTo" />                               | Compose `additionalTypeDefs` | Declarative hops, portable SDL, fewer runtime hooks    |
+| `additionalResolvers`                                           | Hive Gateway `gatewayConfig` | Custom TS logic, batching knobs, multi-step transforms |
+| Federation `@key` / `@lookup` + Connect or protocol entity maps | Owned subgraph SDL           | Entity-style graphs you hand-write or edit             |
+
+Most First Gateway nesting stays on `@resolveTo` (chapter 3). Reach for programmatic resolvers when
+the hop needs imperative code.
+
+Transforms such as [Hoist](/v2/transforms/automatic) also reshape hierarchy without custom
+resolvers.
+
+---
+
+## Compose and serve
+
+Same as chapter 3:
+
+```bash
+pnpm exec mesh-compose -o supergraph.graphql
+pnpm exec hive-gateway supergraph
+```
+
+Companion: `yarn start-multiple-sources-prog-resolvers` (when scripts match).
+
+---
+
+## Going further
+
+<Cards>
+  <Cards.Card
+    arrow
+    title="Combine Multiple Sources"
+    href="/v2/examples/first-gateway/combine-sources"
+  />
+  <Cards.Card arrow title="Directives: @resolveTo" href="/v2/directives#resolveTo" />
+  <Cards.Card arrow title="Automatic transforms" href="/v2/transforms/automatic" />
+  <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
+  <Cards.Card
+    arrow
+    title="Sample services repo"
+    href="https://github.com/charlypoly/graphql-mesh-docs-first-gateway"
+  />
+</Cards>

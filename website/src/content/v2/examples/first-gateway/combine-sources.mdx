@@ -1,0 +1,435 @@
+---
+description:
+  Combine Books OpenAPI, Authors gRPC, and Stores GraphQL in Mesh v2 -- shape the unified schema and
+  nest stores -> sells -> book -> author with @resolveTo (v0 docs style First Gateway chapter 3)
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { DirectiveRef } from '../../../../components/v2-directive-ref'
+import { V2FlowDiagram } from '../../../../components/v2-flow-diagram'
+
+# Combine Multiple Sources
+
+Skill: [Generate](/v2/paths/generate) + [Composition](/v2/compose) | Protocols:
+[Protobuf](/v2/protocols/protobuf), [GraphQL HTTP](/v2/protocols/graphql),
+[HTTP / REST](/v2/protocols/http-rest)
+
+Classic guide:
+[Combine many sources](https://the-guild.dev/graphql/mesh/docs/getting-started/combine-multiple-sources)
+(v0).
+
+Services (same companion repo):
+
+- Books (REST / OpenAPI): `GET /books`, `GET /books/:id`, `GET /categories`
+- Authors (gRPC): `GetAuthor`, `ListAuthors`
+- Stores (GraphQL): `stores`, `bookSells(storeId: ID!)`
+
+[Your First Gateway](/v2/examples/first-gateway/your-first-gateway) configured Books alone. This
+chapter adds Authors and Stores:
+
+<V2FlowDiagram
+  ariaLabel="Clients through Mesh to Books, Authors, and Stores"
+  caption="Full multi-source gateway."
+  steps={[
+    { title: 'Clients' },
+    { title: 'Hive Gateway', lines: ['Supergraph'], accent: true },
+    { title: 'Books', lines: ['OpenAPI'], accent: true },
+    { title: 'Authors', lines: ['gRPC'], accent: true },
+    { title: 'Stores', lines: ['GraphQL'], accent: true }
+  ]}
+/>
+
+Shape the schema so this query works:
+
+```graphql
+query bestSellersByStore {
+  stores {
+    id
+    name
+    bookSells {
+      sellsCount
+      book {
+        id
+        title
+        author {
+          id
+          name
+        }
+      }
+    }
+  }
+}
+```
+
+Runnable package:
+[`packages/multiple-sources`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/multiple-sources).
+
+If you have never configured transforms, finish
+[Your First Gateway](/v2/examples/first-gateway/your-first-gateway) first.
+
+---
+
+## 1. Add the Authors source
+
+Authors is a gRPC service:
+[`authors-service`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/authors-service).
+
+Use `loadProtobufSubgraph` (`@omnigraph/protobuf`):
+
+```ts
+import { loadProtobufSubgraph } from '@omnigraph/protobuf'
+
+// Inside subgraphs: []
+{
+  sourceHandler: loadProtobufSubgraph('Authors', {
+    type: 'grpc',
+    // Reflection (if Authors enables it):
+    endpoint: 'localhost:3003'
+    // Or point at a .proto (companion sample):
+    // source: {
+    //   file: '../authors-service/src/service.proto',
+    //   load: { defaults: true }
+    // }
+  })
+}
+```
+
+Like Books, you can pass a definition file (`.proto`) plus endpoint, or only `endpoint` when
+reflection is enabled. Authors in the sample supports reflection; the companion v2 config also pins
+a `.proto` path for reproducible CI.
+
+Protobuf emit uses Mesh protocol directives (`@protobuf__rpc`, `@transport`), not Connect. Hive
+Gateway runs `transport-protobuf`. Apollo Router does **not** execute `@protobuf__rpc` natively --
+use Hive for that supergraph slice, or [Serve Subgraph](/v2/serve-subgraph).
+
+We clean Authors field names later under **Shaping the unified schema**.
+
+---
+
+## 2. Add the Stores source
+
+Stores is a GraphQL API:
+[`stores-service`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/stores-service).
+
+Use `loadGraphQLHTTPSubgraph` (ships with `@graphql-mesh/compose-cli`):
+
+```ts
+import { loadGraphQLHTTPSubgraph } from '@graphql-mesh/compose-cli'
+
+{
+  sourceHandler: loadGraphQLHTTPSubgraph('Stores', {
+    endpoint: 'http://localhost:3004/graphql'
+  })
+}
+```
+
+Mesh introspects Stores and stamps a Federation-ready subgraph. Add `createFederationTransform` when
+you need explicit `@key` / `resolveReference` -- see
+[Automatic](/v2/transforms/automatic#federation-stamp).
+
+---
+
+## 3. Raw multi-source compose
+
+Minimal `mesh.config.ts` with all three (no shaping yet):
+
+```ts filename="mesh.config.ts"
+import {
+  defineConfig as defineComposeConfig,
+  loadGraphQLHTTPSubgraph
+} from '@graphql-mesh/compose-cli'
+import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
+import { loadOpenAPISubgraph } from '@omnigraph/openapi'
+import { loadProtobufSubgraph } from '@omnigraph/protobuf'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadOpenAPISubgraph('Books', {
+        source: 'http://localhost:3002/openapi.json',
+        endpoint: 'http://localhost:3002'
+      })
+    },
+    {
+      sourceHandler: loadProtobufSubgraph('Authors', {
+        type: 'grpc',
+        endpoint: 'localhost:3003',
+        source: {
+          file: '../authors-service/src/service.proto',
+          load: { defaults: true }
+        }
+      })
+    },
+    {
+      sourceHandler: loadGraphQLHTTPSubgraph('Stores', {
+        endpoint: 'http://localhost:3004/graphql'
+      })
+    }
+  ]
+})
+
+export const gatewayConfig = defineGatewayConfig({
+  transports: {
+    connect: import('@graphql-mesh/transport-connect'),
+    http: import('@graphql-mesh/transport-http'),
+    protobuf: import('@graphql-mesh/transport-protobuf')
+  }
+})
+```
+
+Compose once and inspect the printed roots. A "raw" merge looks like unwanted Queries, noisy names,
+and no hierarchy:
+
+```graphql
+type Query {
+  AppController_books: [Book]
+  AppController_categories: [Category]
+  AppController_book(id: String!): Book
+  stores: [Store!]!
+  bookSells(storeId: ID!): [Sells!]!
+  authors_v1_AuthorsService_GetAuthor(input: authors_v1_GetAuthorRequest_Input): authors_v1_Author
+  authors_v1_AuthorsService_ListAuthors(
+    input: authors_v1_ListAuthorsRequest_Input
+  ): authors_v1_ListAuthorsResponse
+  authors_v1_AuthorsService_connectivityState(tryToConnect: Boolean): ConnectivityState
+}
+```
+
+(Exact Author type names may use `__` separators depending on loader version -- always read the
+emitted subgraph SDL.)
+
+To support `bestSellersByStore`, configure transforms and joins:
+
+- optionally rename Books / Authors roots (chapter 1 style)
+- hide or drop roots you do not want as public entry points
+- nest `stores` -> `bookSells` -> `book` -> `author`
+
+---
+
+## 4. Shaping the unified schema
+
+### Remove unnecessary root queries
+
+In v0 this used `@graphql-mesh/transform-filter-schema`. In v2 use `createFilterTransform` +
+`createPruneTransform` ([Automatic](/v2/transforms/automatic)).
+
+Candidates to drop from the public root:
+
+- Authors: `GetAuthor`, `ListAuthors`, and the generated `connectivityState` helper
+- Books: `AppController_book`, `AppController_categories` (if Stores is the only entry)
+- Stores: `bookSells` as a **root** (keep it reachable nested under `Store`)
+
+**Limits:** a hard filter on `Query.bookSells` can mark `Sells` inaccessible and break
+`Store.bookSells` after prune. The companion v2 sample instead marks `Query.bookSells` with
+`@inaccessible` via a small schema map transform so the type stays usable for nesting. Prefer that
+pattern when the same field must remain available to `@resolveTo`.
+
+Keep-only-`stores` sketch (when nesting does not need filtered roots as source fields):
+
+```ts
+transforms: [
+  createFilterTransform({
+    rootFieldFilter: (typeName, fieldName) => typeName === 'Query' && fieldName === 'stores'
+  }),
+  createPruneTransform()
+]
+```
+
+Or filter per subgraph so Books still exposes `books` / `booksCategories` while Stores keeps
+`stores`. Prefer subgraph-local `transforms` when each source needs a different public surface.
+
+### Setup hierarchy with nested fields
+
+Needed fields:
+
+- `Store.bookSells: [Sells!]!` -- sells for a store
+- `Sells.book: Book` -- book for a sell row
+- `Book.author: …` -- author for a book (Author type name from Authors emit)
+
+v0 used `additionalTypeDefs` + `additionalResolvers`. In v2, extend types in Compose
+`additionalTypeDefs` and declare hops with Mesh core <DirectiveRef name="resolveTo" />.
+
+#### Discover type names from emitted SDL
+
+Handlers generate most types; spelling can surprise you (`authors_v1_Author` vs
+`authors__v1__Author`). Compose each subgraph and read the printed SDL (`mesh-compose --subgraph …`
+or the companion `.mesh/sources/*/schema.graphql` style output).
+
+Illustrative Authors subgraph:
+
+```graphql
+type Query {
+  authors_v1_AuthorsService_GetAuthor(input: authors_v1_GetAuthorRequest_Input): authors_v1_Author
+  authors_v1_AuthorsService_ListAuthors(
+    input: authors_v1_ListAuthorsRequest_Input
+  ): authors_v1_ListAuthorsResponse
+  authors_v1_AuthorsService_connectivityState(tryToConnect: Boolean): ConnectivityState
+}
+
+type authors_v1_Author {
+  id: String
+  name: String
+  editor: String
+}
+
+input authors_v1_GetAuthorRequest_Input {
+  id: String
+}
+```
+
+<Callout type="info">
+  Compose at least once before writing `additionalTypeDefs` so type and field names match emit.
+</Callout>
+
+#### Add fields with `additionalTypeDefs`
+
+```ts
+additionalTypeDefs: /* GraphQL */ `
+  extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
+
+  extend type Store {
+    bookSells: [Sells!]!
+  }
+  extend type Sells {
+    book: Book
+  }
+  extend type Book {
+    author: authors_v1_Author
+  }
+`
+```
+
+Adjust Author type name to whatever your loader prints.
+
+#### Resolve the new fields with `@resolveTo`
+
+Start with `Book.author`: call Authors' `GetAuthor` and map `Book.authorId` into the input:
+
+```ts
+additionalTypeDefs: /* GraphQL */ `
+  extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
+
+  extend type Store {
+    bookSells: [Sells!]!
+  }
+  extend type Sells {
+    book: Book
+  }
+  extend type Book {
+    author: authors_v1_Author
+      @resolveTo(
+        sourceName: "Authors"
+        sourceTypeName: "Query"
+        sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
+        requiredSelectionSet: "{ authorId }"
+        sourceArgs: { input: { id: "{root.authorId}" } }
+      )
+  }
+`
+```
+
+`requiredSelectionSet` ensures `authorId` is selected on `Book` so it can feed `sourceArgs`.
+`sourceName` / `sourceTypeName` / `sourceFieldName` point at the upstream root Mesh should call.
+
+Apply the same idea to `Store.bookSells` and `Sells.book`:
+
+```ts filename="mesh.config.ts"
+export const composeConfig = defineComposeConfig({
+  subgraphs: [/* Books, Authors, Stores as above -- plus any rename / hide transforms */],
+  additionalTypeDefs: /* GraphQL */ `
+    extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
+
+    extend type Store {
+      bookSells: [Sells!]!
+        @resolveTo(
+          sourceName: "Stores"
+          sourceTypeName: "Query"
+          sourceFieldName: "bookSells"
+          requiredSelectionSet: "{ id }"
+          sourceArgs: { storeId: "{root.id}" }
+        )
+    }
+
+    extend type Sells {
+      book: Book
+        @resolveTo(
+          sourceName: "Books"
+          sourceTypeName: "Query"
+          sourceFieldName: "AppController_book"
+          requiredSelectionSet: "{ bookId }"
+          sourceArgs: { id: "{root.bookId}" }
+        )
+    }
+
+    extend type Book {
+      author: authors_v1_Author
+        @resolveTo(
+          sourceName: "Authors"
+          sourceTypeName: "Query"
+          sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
+          requiredSelectionSet: "{ authorId }"
+          sourceArgs: { input: { id: "{root.authorId}" } }
+        )
+    }
+  `
+})
+```
+
+**Adjust field / type names** to your emit (read subgraph SDL after compose). If you already renamed
+`AppController_book` -> `book` in Books transforms, use `sourceFieldName: "book"` instead.
+
+Full directive reference: [Directives: `@resolveTo`](/v2/directives#resolveTo). For entity-style
+joins prefer Federation `@lookup` / `@key` + Connect or protocol maps when you own the SDL
+([Hand-write](/v2/paths/hand-write),
+[Entity resolution](/v2/concepts/federation#entity-resolution)).
+
+Programmatic JS resolvers instead of `@resolveTo`: see
+[Extending the Schema](/v2/examples/first-gateway/extending-schema).
+
+---
+
+## 5. Compose and serve
+
+```bash
+# Start Books, Authors, and Stores from the sample monorepo, then:
+pnpm exec mesh-compose -o supergraph.graphql
+pnpm exec hive-gateway supergraph
+```
+
+Companion shortcut: `yarn start-multiple-sources`.
+
+Run `bestSellersByStore` in GraphiQL:
+
+![GraphQL Unified Schema with GraphiQL](/assets/docs/how-tos/combine-multiple-sources/mesh-final-graphiql.png)
+
+### Gateway matrix
+
+| Slice                         | Hive Gateway | Apollo Router                                       |
+| ----------------------------- | ------------ | --------------------------------------------------- |
+| Books OpenAPI / Connect only  | Yes          | Yes (Connectors native in both)                     |
+| Authors `@protobuf__rpc`      | Yes          | No -- Serve Subgraph or Hive for that slice         |
+| Full Books + Authors + Stores | Yes          | Prefer Hive; or subgraph peers behind Apollo Router |
+
+Details: [Hive Gateway](/v2/serve/hive-gateway), [Serve Supergraph](/v2/serve).
+
+---
+
+## You now know
+
+- Configuring subgraphs with OpenAPI, Protobuf, and GraphQL HTTP loaders
+- Shaping the merged schema with Automatic transforms
+- Nesting sources with `additionalTypeDefs` + `@resolveTo`
+
+Next: programmatic resolvers, or jump to Music Store / protocol deep dives.
+
+<Cards>
+  <Cards.Card
+    arrow
+    title="Extending the Schema"
+    href="/v2/examples/first-gateway/extending-schema"
+  />
+  <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
+  <Cards.Card arrow title="Composition" href="/v2/compose" />
+  <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
+  <Cards.Card arrow title="Protobuf protocol" href="/v2/protocols/protobuf" />
+</Cards>
