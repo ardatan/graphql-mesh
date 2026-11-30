@@ -1449,6 +1449,37 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     expect(payload).toContain('GBP');
   });
 
+  it('aliased dual-root wave keeps context groups (no cross-context overwrite)', async () => {
+    // Planner coalesces users/secondUsers/again* into one contextual Fetch.
+    // Re-selecting the same reps under the same contexts must not collapse
+    // USD/EUR/GBP into one representation-only batch or overwrite amounts.
+    const { bag, executor } = stitchWithCapture(
+      DUAL_ROOT_SUPERGRAPH,
+      createUsersSubgraph({ withSecondUsers: true, sharedSecondTx: true }),
+    );
+    const result = (await executor({
+      document: parse(`{
+        users { transactions { amount } }
+        secondUsers { transactions { amount } }
+        againUsers: users { transactions { amount } }
+        againSecond: secondUsers { transactions { amount } }
+      }`),
+    })) as { data?: any; errors?: unknown };
+    expect(result.errors).toBeUndefined();
+    expect(result.data.users[0].transactions[0].amount).toBe(100);
+    expect(result.data.users[1].transactions[0].amount).toBe(90);
+    expect(result.data.secondUsers[0].transactions[0].amount).toBe(80);
+    expect(result.data.againUsers[0].transactions[0].amount).toBe(100);
+    expect(result.data.againUsers[1].transactions[0].amount).toBe(90);
+    expect(result.data.againSecond[0].transactions[0].amount).toBe(80);
+    const entities = entityRequests(bag);
+    expect(entities.length).toBe(1);
+    const payload = JSON.stringify(entities);
+    expect(payload).toContain('USD');
+    expect(payload).toContain('EUR');
+    expect(payload).toContain('GBP');
+  });
+
   it('injects contextual args inside entity inline fragments (folded fetch)', async () => {
     const { bag, executor } = stitchWithCapture(BASIC_SUPERGRAPH, createUsersSubgraph());
     const result = await executor({
