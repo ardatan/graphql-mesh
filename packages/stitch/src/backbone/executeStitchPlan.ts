@@ -1021,9 +1021,34 @@ function maybeAbortMutationAfterNullifiedRoot(
  * Walks inline fragments: coalesced covering-type Fetches wrap more-specific
  * fields in `... on Concrete { … }`, and pathless contextual rejections must
  * still expand onto those nested response keys (including aliases).
+ *
+ * When `runtimeTypeName` is set, typed fragments that do not apply to that
+ * runtime (e.g. `... on Book` under a Movie parent) are skipped so a mixed
+ * covering Fetch does not report Book-only leaves on a Movie path.
  */
-function leafResponseKeysFromSelection(selectionSet: SelectionSetNode): string[] {
+function leafResponseKeysFromSelection(
+  selectionSet: SelectionSetNode,
+  schema?: GraphQLSchema,
+  runtimeTypeName?: string,
+): string[] {
   const keys: string[] = [];
+  const fragmentApplies = (typeConditionName: string): boolean => {
+    if (runtimeTypeName == null) {
+      return true;
+    }
+    if (runtimeTypeName === typeConditionName) {
+      return true;
+    }
+    const runtime = schema?.getType(runtimeTypeName);
+    const condition = schema?.getType(typeConditionName);
+    return (
+      schema != null &&
+      runtime != null &&
+      condition != null &&
+      isObjectType(runtime) &&
+      isTypeSubTypeOf(schema, runtime, condition)
+    );
+  };
   const visit = (selections: readonly SelectionNode[]) => {
     for (const sel of selections) {
       if (sel.kind === Kind.FIELD) {
@@ -1033,6 +1058,9 @@ function leafResponseKeysFromSelection(selectionSet: SelectionSetNode): string[]
         continue;
       }
       if (sel.kind === Kind.INLINE_FRAGMENT) {
+        if (sel.typeCondition && !fragmentApplies(sel.typeCondition.name.value)) {
+          continue;
+        }
         visit(sel.selectionSet.selections);
       }
       // Named fragment spreads are not used on planned entity-hop selection
@@ -1054,7 +1082,7 @@ function pushMergeFailureErrors(
   flattenPath: PathSegment[],
   selectionSet: SelectionSetNode,
 ): void {
-  const leaves = leafResponseKeysFromSelection(selectionSet);
+  const leaves = leafResponseKeysFromSelection(selectionSet, ctx.schema);
   const targets = leaves.length ? leaves : [flattenPath.at(-1)].filter(x => x != null);
   const message = err instanceof Error ? err.message : String(err);
   const gqlErr = err instanceof GraphQLError ? err : undefined;
@@ -2723,7 +2751,11 @@ function pushContextEntityError(
   item: ContextLocatedEntity,
   selectionSet?: SelectionSetNode,
 ): void {
-  const leaves = selectionSet ? leafResponseKeysFromSelection(selectionSet) : [];
+  const runtimeTypeName =
+    typeof item.entity?.__typename === 'string' ? item.entity.__typename : undefined;
+  const leaves = selectionSet
+    ? leafResponseKeysFromSelection(selectionSet, ctx.schema, runtimeTypeName)
+    : [];
   const expandOntoLeaves = (error: GraphQLError) => {
     if (leaves.length) {
       for (const leaf of leaves) {
@@ -2770,7 +2802,6 @@ function pushMappedContextBatchErrors(
   mergeReturnsList: boolean,
   selectionSet?: SelectionSetNode,
 ): void {
-  const leaves = selectionSet ? leafResponseKeysFromSelection(selectionSet) : [];
   const relocateToParents = (
     error: GraphQLError,
     items: ContextLocatedEntity[],
@@ -2782,7 +2813,14 @@ function pushMappedContextBatchErrors(
         continue;
       }
       // Pathless / merge-root-only: expand onto each selected leaf response key
-      // (including aliases) so clients can identify the failed field.
+      // (including aliases) so clients can identify the failed field. Filter
+      // typed fragments by this parent's runtime type so a covering Book/Movie
+      // Fetch does not report Book-only leaves on a Movie parent.
+      const runtimeTypeName =
+        typeof item.entity?.__typename === 'string' ? item.entity.__typename : undefined;
+      const leaves = selectionSet
+        ? leafResponseKeysFromSelection(selectionSet, ctx.schema, runtimeTypeName)
+        : [];
       if (leaves.length) {
         for (const leaf of leaves) {
           ctx.errors.push(relocatedError(error, [...item.gatewayPath, leaf]));

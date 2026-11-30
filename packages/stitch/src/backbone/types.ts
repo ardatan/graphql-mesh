@@ -46,6 +46,12 @@ export interface StitchBatchAlias {
   runIf?: StitchRunIf;
   /** Federation `@fromContext` args for this alias's entity selection. */
   contextArguments?: StitchContextArgument[];
+  /**
+   * Completion IDs this alias owns when a same-type multi-path Fetch was
+   * folded into the batch. Re-expand must restore the full set (not map
+   * node-level `completesIds` by alias index).
+   */
+  completesIds?: string[];
 }
 
 /**
