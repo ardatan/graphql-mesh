@@ -34,13 +34,13 @@ hive-gateway supergraph
 
 | Your SDL surface                                                | Prefer                                                                                                |
 | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| HTTP/REST Connectors only (`@connect` / `@source`)              | Hive Gateway **or** Apollo Router (both run Connect)                                                  |
+| HTTP/REST Connectors only (`@connect` / `@source`)              | Hive Gateway **or** Apollo Router (Connectors native in both)                                         |
 | Any Mesh protocol (`@sql`, `@protobuf__rpc`, ...)               | Hive Gateway for the supergraph, **or** [Serve Subgraph](/v2/serve-subgraph) behind Apollo Router     |
 | Mixed Music Store (<ProtocolRef name="sql" /> + Connect + gRPC) | Hive Gateway for the full supergraph; Connectors on Router/Hive; non-Connect peers via Serve Subgraph |
 
 <Callout type="info">
-  Both Apollo Router and Hive Gateway run Connect SDL. Non-Connect protocols (SQL, etc.) still work
-  on Apollo Router by serving the subgraph separately -- typically
+  Connectors are native in both Apollo Router and Hive Gateway. Non-Connect protocols (SQL, etc.)
+  still work on Apollo Router by serving the subgraph separately -- typically
   [`buildSubgraphSchema`](/v2/guides/build-subgraph-schema) from `@graphql-mesh/subgraph` (Yoga /
   any GraphQL server), or Hive Gateway in subgraph mode. Point Apollo Router (or another gateway) at
   that subgraph URL. Details: [Serve Subgraph](/v2/serve-subgraph) and the [FAQ](/v2/faq).

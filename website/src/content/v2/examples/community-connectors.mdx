@@ -20,7 +20,7 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 [connectors-community](https://github.com/apollographql/connectors-community) publishes working
 `@connect` / `@source` schemas (JSONPlaceholder, Stripe, Google Maps, ...). Mesh already vendors
 several under the Connect transport test fixtures. Drop the same SDL into Mesh Compose, then
-[Serve Supergraph](/v2/serve) (Hive Gateway and Apollo Router both run Connect) **or**
+[Serve Supergraph](/v2/serve) (Connectors native in both Hive Gateway and Apollo Router) **or**
 [Serve Subgraph](/v2/serve-subgraph) (Hive Gateway subgraph / `buildSubgraphSchema`) when another
 gateway must call that URL.
 
@@ -40,7 +40,7 @@ gateway must call that URL.
 | ---------------- | -------------------------------------------------------------------- |
 | Source           | Public JSONPlaceholder REST (`https://jsonplaceholder.typicode.com`) |
 | Authoring        | Hand-checked community `.graphql` (or copy from the fixture)         |
-| Serve Supergraph | Hive Gateway **and** Apollo Router (both run Connect)                |
+| Serve Supergraph | Hive Gateway **and** Apollo Router (Connectors native in both)       |
 | Serve Subgraph   | Hive Gateway subgraph **or** `buildSubgraphSchema` as a Fed peer     |
 | No Rover         | Mesh Compose + Hive Gateway is enough for local serve                |
 

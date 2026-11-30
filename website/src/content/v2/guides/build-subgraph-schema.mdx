@@ -383,10 +383,10 @@ Prefer Federation `@lookup` / `@is` / `@internal` for one-object entity entry fi
 ## Serve as a Federation subgraph
 
 Point Hive Gateway or Apollo Router at your composed supergraph. The subgraph URL is whatever host
-runs Yoga (or your server) with the schema from `buildSubgraphSchema`. Both Apollo Router and Hive
-Gateway run Connect SDL. Non-Connect protocols (`@sql`, `@protobuf__rpc`, …) still work on Apollo
-Router when you serve this subgraph separately (`buildSubgraphSchema` / Hive subgraph mode) --
-[Serve Subgraph](/v2/serve-subgraph).
+runs Yoga (or your server) with the schema from `buildSubgraphSchema`. Connectors are native in both
+Apollo Router and Hive Gateway. Non-Connect protocols (`@sql`, `@protobuf__rpc`, …) still work on
+Apollo Router when you serve this subgraph separately (`buildSubgraphSchema` / Hive subgraph mode)
+-- [Serve Subgraph](/v2/serve-subgraph).
 
 Also [Hive Gateway](/v2/serve/hive-gateway) / [Apollo Router](/v2/serve/apollo-router) /
 [Composition](/v2/compose).

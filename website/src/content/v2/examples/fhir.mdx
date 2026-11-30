@@ -311,7 +311,7 @@ from the Patient subgraph.
 4. Generate JSON Schema subgraphs for each root operation (start with Patient + Observation).
 5. Add **`reference-resource.graphql`**: `Resource` + only the implementations you federate +
    `Reference.resource` `->match` branches.
-6. Compose; run the same Connect SDL on Hive Gateway and Apollo Router when Connect-compatible.
+6. Compose; Connectors are native in both Hive Gateway and Apollo Router when Connect-compatible.
 
 ## Further / what else you can do next
 
@@ -321,8 +321,8 @@ from the Patient subgraph.
   config.
 - Generate more FHIR resource roots the same way (Patient + Observation first; add Resource
   implementors + `->match` branches as you need them).
-- Run Connect-compatible SDL on [Apollo Router](/v2/serve/apollo-router) as well (both run Connect);
-  keep non-Connect Mesh transports on [Hive Gateway](/v2/serve/hive-gateway).
+- Run Connect-compatible SDL on [Apollo Router](/v2/serve/apollo-router) as well (Connectors are
+  native in both); keep non-Connect Mesh transports on [Hive Gateway](/v2/serve/hive-gateway).
 - Binders on `Reference.resource`: [Selection mapping](/v2/guides/selection-mapping). Protocol
   notes: [HTTP / REST](/v2/protocols/http-rest).
 
