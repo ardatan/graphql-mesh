@@ -9315,11 +9315,17 @@ function collapseSameSubschemaEntityFetches(
     return contextual.length === 1 ? contextual[0]! : { kind: 'Parallel', nodes: contextual };
   }
   if (contextual.length && ordinary.length) {
+    // Ordinary BatchFetch must own only ordinary hops' completion IDs so
+    // withFoldScheduleMeta does not give contextual completesIds to both
+    // Parallel children.
+    const ordinaryCompletesIds = [...new Set(ordinary.flatMap(hopCompletesIdList))];
     const batchOrdinary =
       ordinary.length === 1
         ? ordinary[0]!
         : ({
             kind: 'BatchFetch' as const,
+            id: ordinaryCompletesIds[0],
+            completesIds: ordinaryCompletesIds.length ? ordinaryCompletesIds : undefined,
             subschema: ordinary[0]!.subschema,
             aliases: ordinary.map((g, i) => ({
               alias: `_e${i}`,
@@ -10139,18 +10145,26 @@ function withFoldScheduleMeta(
   }
   if (collapsed.kind === 'Parallel') {
     // Late fold may return Parallel(ordinary BatchFetch, contextual Fetches).
+    // Each child must keep its own completion IDs: never assign the full group
+    // union to the first child when siblings already own distinct IDs.
     return {
       kind: 'Parallel',
       nodes: collapsed.nodes.map((child, i) => {
         if (child.kind !== 'Fetch' && child.kind !== 'BatchFetch') {
           return child;
         }
-        const childCompletes =
-          child.completesIds ??
-          (child.id ? [child.id] : i === 0 && completesIds.length ? completesIds : undefined);
+        const ownCompletes = hopCompletesIdList(child);
+        const childCompletes = ownCompletes.length
+          ? ownCompletes
+          : collapsed.nodes.length === 1 && completesIds.length
+            ? completesIds
+            : undefined;
         return {
           ...child,
-          id: child.id ?? (i === 0 ? completesIds[0] : undefined) ?? child.id,
+          id:
+            child.id ??
+            ownCompletes[0] ??
+            (collapsed.nodes.length === 1 ? completesIds[0] : undefined),
           completesIds: childCompletes?.length ? childCompletes : child.completesIds,
           dependsOn: i === 0 && depList.length ? depList : child.dependsOn,
         };
