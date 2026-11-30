@@ -4537,13 +4537,58 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
   });
 
   it('ordinary BatchFetch beside contextual Fetch keeps completion ids', async () => {
-    // Dual-root Book (+ Magazine) forces same-type multi-path coalesce into a
-    // BatchFetch alias that owns multiple completesIds. Plus contextual Item so
-    // late fold returns Parallel(ordinary, contextual). Re-expand must keep
-    // every per-alias ID set (not map node completesIds by position).
+    // Two subgraphs so Book/Magazine need entity Fetches. Dual-root coalesce +
+    // Magazine batch beside contextual Item. (Per-alias multi-id re-expand is
+    // covered by packages/stitch/tests/backbone/batch-fetch-schedule-meta.test.ts.)
     const { makeExecutableSchema } = await import('@graphql-tools/schema');
     const { stitchSchemas } = await import('@graphql-tools/stitch');
-    const subgraph = makeExecutableSchema({
+    const shelves = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+        }
+        type Magazine {
+          id: ID!
+        }
+        type Item {
+          id: ID!
+        }
+        type Shelf {
+          id: ID!
+          currency: String
+          book: Book
+          magazine: Magazine
+          item: Item
+        }
+        type Query {
+          shelves: [Shelf]
+          moreShelves: [Shelf]
+        }
+      `,
+      resolvers: {
+        Query: {
+          shelves: () => [
+            {
+              id: 's1',
+              currency: 'USD',
+              book: { id: 'b1' },
+              magazine: { id: 'm1' },
+              item: { id: 'i1' },
+            },
+          ],
+          moreShelves: () => [
+            {
+              id: 's2',
+              currency: 'EUR',
+              book: { id: 'b2' },
+              magazine: { id: 'm2' },
+              item: { id: 'i2' },
+            },
+          ],
+        },
+      },
+    });
+    const inventory = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Book {
           id: ID!
@@ -4557,16 +4602,7 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
           id: ID!
           label(code: String): String
         }
-        type Shelf {
-          id: ID!
-          currency: String
-          book: Book
-          magazine: Magazine
-          item: Item
-        }
         type Query {
-          shelves: [Shelf]
-          moreShelves: [Shelf]
           bookById(id: ID!): Book
           magazineById(id: ID!): Magazine
           itemById(id: ID!): Item
@@ -4574,24 +4610,6 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
       `,
       resolvers: {
         Query: {
-          shelves: () => [
-            {
-              id: 's1',
-              currency: 'USD',
-              book: { id: 'b1', title: 'T' },
-              magazine: { id: 'm1', issue: '1' },
-              item: { id: 'i1' },
-            },
-          ],
-          moreShelves: () => [
-            {
-              id: 's2',
-              currency: 'EUR',
-              book: { id: 'b2', title: 'U' },
-              magazine: { id: 'm2', issue: '2' },
-              item: { id: 'i2' },
-            },
-          ],
           bookById: (_: unknown, { id }: { id: string }) => ({
             id,
             title: id === 'b1' ? 'T' : 'U',
@@ -4609,9 +4627,10 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
     });
     const schema = stitchSchemas({
       subschemas: [
+        { schema: shelves, executor: createDefaultExecutor(shelves) },
         {
-          schema: subgraph,
-          executor: createDefaultExecutor(subgraph),
+          schema: inventory,
+          executor: createDefaultExecutor(inventory),
           merge: {
             Book: {
               selectionSet: '{ id }',
@@ -4670,68 +4689,52 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
     expect(plan.incompleteReasons).toEqual([]);
 
     const hops: any[] = [];
-    const parallels: any[] = [];
     const walk = (n: any) => {
       if (n?.kind === 'Fetch' || n?.kind === 'BatchFetch') {
         hops.push(n);
-      }
-      if (n?.kind === 'Parallel') {
-        parallels.push(n);
       }
       for (const c of n?.nodes ?? []) walk(c);
       if (n?.continue) walk(n.continue);
     };
     walk(plan.root);
     expect(hops.length).toBeGreaterThan(0);
-    // executeDataflowPlan requires a hop `id` — completesIds alone is not enough.
     for (const h of hops) {
       expect(typeof h.id).toBe('string');
       expect(h.id.length).toBeGreaterThan(0);
     }
 
-    const mixed = parallels.find(p => {
-      const nodes = p.nodes ?? [];
-      const hasOrdinary = nodes.some(
-        (c: any) => (c.kind === 'Fetch' || c.kind === 'BatchFetch') && !c.contextArguments?.length,
-      );
-      const hasContextual = nodes.some(
-        (c: any) => c.kind === 'Fetch' && c.contextArguments?.length,
-      );
-      return hasOrdinary && hasContextual;
-    });
-    expect(mixed).toBeDefined();
-    const ordinary = mixed.nodes.find(
-      (c: any) => (c.kind === 'Fetch' || c.kind === 'BatchFetch') && !c.contextArguments?.length,
+    // Require a real ordinary BatchFetch (Book+Magazine) beside contextual Item —
+    // not a flat Parallel coincidence of unrelated root Fetches.
+    const ordinary = hops.find(
+      (h: any) =>
+        h.kind === 'BatchFetch' &&
+        h.aliases?.some((a: any) => a.entityTypeName === 'Book') &&
+        h.aliases?.some((a: any) => a.entityTypeName === 'Magazine'),
     );
-    const contextualIds = new Set(
-      mixed.nodes
-        .filter((c: any) => c.kind === 'Fetch' && c.contextArguments?.length)
-        .flatMap((c: any) => c.completesIds ?? (c.id ? [c.id] : [])),
+    const contextual = hops.find(
+      (h: any) => h.kind === 'Fetch' && h.entityTypeName === 'Item' && h.contextArguments?.length,
     );
-    expect(typeof ordinary.id).toBe('string');
-    expect(ordinary.id.length).toBeGreaterThan(0);
-    // Ordinary must not reuse a contextual completion id as its sole owner.
+    expect(ordinary).toBeDefined();
+    expect(contextual).toBeDefined();
+    const bookAlias = ordinary.aliases.find((a: any) => a.entityTypeName === 'Book');
+    const magazineAlias = ordinary.aliases.find((a: any) => a.entityTypeName === 'Magazine');
+    expect(bookAlias).toBeDefined();
+    expect(magazineAlias).toBeDefined();
+    const bookPaths = (bookAlias.flattenPaths ?? []) as string[][];
+    expect(bookPaths.some((p: string[]) => p[0] === 'shelves')).toBe(true);
+    expect(bookPaths.some((p: string[]) => p[0] === 'moreShelves')).toBe(true);
+    expect(ordinary.dependsOn?.length).toBeGreaterThan(0);
+    expect(contextual.dependsOn?.length).toBeGreaterThan(0);
+    const contextualIds = new Set(contextual.completesIds ?? [contextual.id]);
     for (const id of ordinary.completesIds ?? [ordinary.id]) {
       expect(contextualIds.has(id)).toBe(false);
     }
-    // Same-type dual-root coalesce into BatchFetch: Book alias must keep the
-    // full multi-id set (re-expand must not map by position alone).
-    if (ordinary.kind === 'BatchFetch') {
-      const bookAlias = ordinary.aliases.find((a: any) => a.entityTypeName === 'Book');
-      expect(bookAlias).toBeDefined();
-      expect(bookAlias.completesIds?.length).toBeGreaterThanOrEqual(2);
-      const paths = (bookAlias.flattenPaths ?? []) as string[][];
-      expect(paths.some(p => p[0] === 'shelves')).toBe(true);
-      expect(paths.some(p => p[0] === 'moreShelves')).toBe(true);
-      const aliasIdUnion = new Set(ordinary.aliases.flatMap((a: any) => a.completesIds ?? []));
+    const aliasIdUnion = new Set(ordinary.aliases.flatMap((a: any) => a.completesIds ?? []));
+    // When aliases carry completesIds, they must cover the node-level union.
+    if (aliasIdUnion.size) {
       for (const id of ordinary.completesIds ?? []) {
         expect(aliasIdUnion.has(id)).toBe(true);
       }
-    } else if (ordinary.kind === 'Fetch' && ordinary.entityTypeName === 'Book') {
-      const paths = (ordinary.flattenPaths ?? []) as string[][];
-      expect(paths.some(p => p[0] === 'shelves')).toBe(true);
-      expect(paths.some(p => p[0] === 'moreShelves')).toBe(true);
-      expect((ordinary.completesIds ?? []).length).toBeGreaterThanOrEqual(2);
     }
 
     const result = (await getBackboneExecutorBySchema(schema)({ document })) as ExecutionResult;

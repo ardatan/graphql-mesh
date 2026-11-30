@@ -7756,6 +7756,27 @@ export function optimizeStitchPlanForTest(
 }
 
 /**
+ * @internal Exported for BatchFetch re-expand schedule-meta regressions.
+ * Expands a BatchFetch into entity Fetches the same way late fold does.
+ */
+export function expandBatchFetchForTest(
+  hop: Extract<StitchPlanNode, { kind: 'BatchFetch' }>,
+): Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> {
+  return expandFoldableToEntityFetches(hop);
+}
+
+/**
+ * @internal Exported for same-subschema ordinary+contextual fold regressions.
+ * Applies the same withFoldScheduleMeta wrap late fold uses after collapse.
+ */
+export function collapseSameSubschemaEntityFetchesForTest(
+  stitchingInfo: StitchingInfo,
+  group: Array<Extract<StitchPlanNode, { kind: 'Fetch' }> & { entityTypeName: string }>,
+): StitchPlanNode {
+  return withFoldScheduleMeta(collapseSameSubschemaEntityFetches(stitchingInfo, group), group);
+}
+
+/**
  * Plan cleanup:
  * - Flatten nested Sequence/Parallel of the same kind (except Parallel root
  *   fan-outs that must keep sameKey isolation)

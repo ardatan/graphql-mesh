@@ -1,6 +1,12 @@
 export { executor, getBackboneExecutorBySchema } from './executor.js';
 export { defaultMergedResolver } from './defaultMergedResolver.js';
-export { buildStitchPlan, entityBatchKey, optimizeStitchPlanForTest } from './buildStitchPlan.js';
+export {
+  buildStitchPlan,
+  collapseSameSubschemaEntityFetchesForTest,
+  entityBatchKey,
+  expandBatchFetchForTest,
+  optimizeStitchPlanForTest,
+} from './buildStitchPlan.js';
 export { executeStitchPlan } from './executeStitchPlan.js';
 export {
   bindContextSelectionPathForFlattenPath,
