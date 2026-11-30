@@ -53,4 +53,33 @@ it('composes join v0.5 contextArguments for amountInUserCurrency', async () => {
   expect(result).toContain('contextArguments');
   expect(result).toContain('userCurrency');
   expect(result).toContain('amountInUserCurrency');
+
+  // Parse the composed SDL and assert Transaction.amountInUserCurrency's
+  // @join__field binds currencyCode to the expected context selection.
+  const { parse, Kind } = await import('graphql');
+  const doc = parse(result);
+  let amountField: any;
+  for (const def of doc.definitions) {
+    if (def.kind === Kind.OBJECT_TYPE_DEFINITION && def.name.value === 'Transaction') {
+      amountField = def.fields?.find(f => f.name.value === 'amountInUserCurrency');
+      break;
+    }
+  }
+  expect(amountField).toBeTruthy();
+  const joinFields = (amountField.directives ?? []).filter(
+    (d: { name: { value: string } }) => d.name.value === 'join__field',
+  );
+  const withContextArgs = joinFields.find((d: { arguments?: readonly any[] }) =>
+    (d.arguments ?? []).some(
+      (a: { name: { value: string } }) => a.name.value === 'contextArguments',
+    ),
+  );
+  expect(withContextArgs).toBeTruthy();
+  const printed = result.slice(
+    result.indexOf('amountInUserCurrency'),
+    result.indexOf('amountInUserCurrency') + 500,
+  );
+  expect(printed).toMatch(/currencyCode/);
+  expect(printed).toMatch(/userCurrency/);
+  expect(printed).toMatch(/isoCode/);
 });

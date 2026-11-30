@@ -21,7 +21,6 @@ import {
   type EnumValueDefinitionNode,
   type FieldDefinitionNode,
   type FieldNode,
-  type GraphQLFieldConfig,
   type GraphQLFieldResolver,
   type GraphQLInterfaceType,
   type GraphQLOutputType,
@@ -2048,40 +2047,6 @@ export function getStitchingOptionsFromSupergraphSdl(
         defer: opts.defer,
       } as FederationSubschemaConfig);
     }
-  }
-
-  /** Public API must not expose `@fromContext` args (join keeps them on the subgraph field only). */
-  function stripContextualArgsFromFieldConfig(
-    typeName: string,
-    fieldName: string,
-    fieldConfig: GraphQLFieldConfig<any, any>,
-  ): GraphQLFieldConfig<any, any> {
-    if (!fieldConfig.args) {
-      return fieldConfig;
-    }
-    const contextualArgNames = new Set<string>();
-    for (const typeMap of typeNameContextArgsBySubgraphMap.values()) {
-      const fieldMap = typeMap.get(typeName);
-      const contextArguments = fieldMap?.get(fieldName);
-      if (!contextArguments?.length) {
-        continue;
-      }
-      for (const ca of contextArguments) {
-        contextualArgNames.add(ca.name);
-      }
-    }
-    if (!contextualArgNames.size) {
-      return fieldConfig;
-    }
-    let changed = false;
-    const nextArgs: typeof fieldConfig.args = { ...fieldConfig.args };
-    for (const name of contextualArgNames) {
-      if (Object.prototype.hasOwnProperty.call(nextArgs, name)) {
-        delete nextArgs[name];
-        changed = true;
-      }
-    }
-    return changed ? { ...fieldConfig, args: nextArgs } : fieldConfig;
   }
 
   const defaultMerger = getDefaultFieldConfigMerger(true);

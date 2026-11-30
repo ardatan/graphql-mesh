@@ -27,6 +27,7 @@ import {
   getContextProviders,
   injectContextBridgesIntoSelections,
   parseContextSelectionPath,
+  pathSegmentMatchesContextKey,
   selectionHasContextArguments,
   typeMatchesContextProvider,
   typeNamesAlongFlattenPath,
@@ -51,6 +52,7 @@ import {
   EMPTY_FRAGMENTS,
   EMPTY_PARALLEL,
   type PathSegment,
+  type StitchContextPathSegment,
   type StitchPlan,
   type StitchPlanNode,
   type StitchRunIf,
@@ -4021,6 +4023,7 @@ function planRootField(
             stitchingInfo,
             returnTypeName,
             merged,
+            fragments,
           );
           return selectionSetOf(withContextBridges);
         })()
@@ -4091,6 +4094,7 @@ function planRootField(
           stitchingInfo,
           returnTypeName!,
           fieldNode.selectionSet.selections,
+          fragments,
         ),
       );
       const expanded = expandAbstractSelectionsForSubschema(
@@ -6489,6 +6493,8 @@ function earlierProvidesContextAtProvider(
   }
   if (pathsEqual(earlier, providerPath)) {
     // At User: `preferences { isoCode }` → top-level name `preferences`.
+    // Schema field name is what collectSelectedFieldNames records even when
+    // the bridge was injected under `__mesh_ctx_preferences`.
     return provided.has(ctxPath[0]!);
   }
   if (!(pathIsPrefix(providerPath, earlier) && earlier.length > providerPath.length)) {
@@ -6499,7 +6505,9 @@ function earlierProvidesContextAtProvider(
     return false;
   }
   for (let i = 0; i < intoCtx.length; i++) {
-    if (String(intoCtx[i]) !== ctxPath[i]) {
+    // Match natural keys and allocated bridge response keys
+    // (`__mesh_ctx_preferences` / `__mesh_ctx_preferences_1`).
+    if (!pathSegmentMatchesContextKey(intoCtx[i]!, ctxPath[i]!)) {
       return false;
     }
   }
@@ -6556,7 +6564,7 @@ function collectContextNeeds(
 }
 
 function addKeyPathsFromContextPath(
-  path: import('./types.js').StitchContextPathSegment[],
+  path: StitchContextPathSegment[],
   out: string[][],
   prefix: string[] = [],
 ): void {

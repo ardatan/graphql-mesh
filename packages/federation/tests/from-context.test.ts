@@ -1,4 +1,12 @@
-import { buildSchema, Kind, parse, print, validate, type DocumentNode } from 'graphql';
+import {
+  buildSchema,
+  Kind,
+  parse,
+  print,
+  validate,
+  type DocumentNode,
+  type ExecutionResult,
+} from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import {
@@ -255,7 +263,7 @@ describe('Federation @context / @fromContext', () => {
       }
     `);
     const operation = document.definitions[0] as import('graphql').OperationDefinitionNode;
-    const plan = buildStitchPlan(schema, operation, {}, {});
+    const plan = buildStitchPlan(schema, operation, {}, undefined);
     expect(plan.incomplete).toBe(false);
     let found = false;
     const walk = (node: any) => {
@@ -1016,7 +1024,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     );
     const result = (await executor({
       document: parse(`{ users { transactions { amount } } }`),
-    })) as { data?: unknown; errors?: unknown };
+    })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({
       users: [
@@ -1057,7 +1065,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
       }),
       parse(`{ users { wrapper { transactions { amount } } } }`).definitions[0] as any,
       {},
-      {},
+      undefined,
     );
     let depth: number | undefined;
     const walk = (n: any) => {
@@ -1166,7 +1174,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
         wrapper { transactions { amount } }
       }
     }`);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, {});
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     let sawProviders = false;
     let coalescedFetch: any;
     const walk = (n: any) => {
@@ -1244,7 +1252,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
         );
       },
     });
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, {});
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     let coalescedFetch: any;
     const walk = (n: any) => {
       if (n?.kind === 'Fetch' && n.contextArguments?.[0]?.providerTypeNames?.length) {
@@ -1260,7 +1268,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     expect(coalescedFetch).toBeDefined();
     expect(coalescedFetch.flattenPaths.length).toBeGreaterThanOrEqual(4);
 
-    const result = await executor({ document });
+    const result = (await executor({ document })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result).toEqual({
       data: {
@@ -1292,7 +1300,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     // Response-key collision on User (`currency: id`) forces `__mesh_ctx_currency`.
     // Coalesced shallow + deep Transaction paths must each bind that bridge from
     // User selections — not scan Wrapper when parentDepth came from the shallow path.
-    const result = await executor({
+    const result = (await executor({
       document: parse(`{
         users {
           currency: id
@@ -1300,7 +1308,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
           wrapper { transactions { amount } }
         }
       }`),
-    });
+    })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result).toEqual({
       data: {
@@ -1350,12 +1358,62 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     expect(payload).toContain('EUR');
   });
 
+  it('discovers context bridges through named fragment spreads', async () => {
+    const { bag, executor } = stitchWithCapture(BASIC_SUPERGRAPH, createUsersSubgraph());
+    const result = (await executor({
+      document: parse(`{
+        users { transactions { ...TxAmount } }
+      }
+      fragment TxAmount on Transaction { amount }`),
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result).toEqual({
+      data: {
+        users: [
+          { transactions: [{ amount: 100 }, { amount: 100 }] },
+          { transactions: [{ amount: 90 }] },
+        ],
+      },
+    });
+    const rootReq = bag.find(r => !r.query.includes('_entities'));
+    expect(rootReq?.query).toMatch(/\bcurrency\b/);
+    const payload = JSON.stringify(entityRequests(bag));
+    expect(payload).toContain('USD');
+    expect(payload).toContain('EUR');
+  });
+
+  it('response-key collision inside inline fragment still aliases the bridge', async () => {
+    const { bag, executor } = stitchWithCapture(BASIC_SUPERGRAPH, createUsersSubgraph());
+    const result = (await executor({
+      document: parse(`{
+        users {
+          ... on User { currency: id }
+          transactions { amount }
+        }
+      }`),
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result).toEqual({
+      data: {
+        users: [
+          { currency: 'u1', transactions: [{ amount: 100 }, { amount: 100 }] },
+          { currency: 'u2', transactions: [{ amount: 90 }] },
+        ],
+      },
+    });
+    const rootReq = bag.find(r => !r.query.includes('_entities'));
+    expect(rootReq?.query).toMatch(/__mesh_ctx_currency\s*:\s*currency/);
+    const payload = JSON.stringify(entityRequests(bag));
+    expect(payload).toContain('USD');
+    expect(payload).toContain('EUR');
+  });
+
   it('natural currency ResponseKey is not shadowed by client __mesh_ctx_currency', async () => {
     const { bag, executor } = stitchWithCapture(BASIC_SUPERGRAPH, createUsersSubgraph());
     // Unaliased `currency` satisfies the bridge; client also selects
     // `__mesh_ctx_currency: id`. Rewrite must stamp ResponseKey `currency`
     // and read USD/EUR — never the id under the bare bridge alias.
-    const result = await executor({
+    const result = (await executor({
       document: parse(`{
         users {
           currency
@@ -1363,7 +1421,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
           transactions { amount }
         }
       }`),
-    });
+    })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result).toEqual({
       data: {
@@ -1394,7 +1452,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
   it('allocates unused bridge alias when __mesh_ctx_currency is occupied', async () => {
     const { bag, executor } = stitchWithCapture(BASIC_SUPERGRAPH, createUsersSubgraph());
     // Both `currency` and `__mesh_ctx_currency` hold id; bridge must use `_1`.
-    const result = await executor({
+    const result = (await executor({
       document: parse(`{
         users {
           currency: id
@@ -1402,7 +1460,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
           transactions { amount }
         }
       }`),
-    });
+    })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result).toEqual({
       data: {
@@ -1435,12 +1493,12 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     );
     // users: natural currency bridge; secondUsers: currency:id needs alias.
     // A shared Transaction Fetch must not read secondUsers' id as code.
-    const result = await executor({
+    const result = (await executor({
       document: parse(`{
         users { currency transactions { amount } }
         secondUsers { currency: id transactions { amount } }
       }`),
-    });
+    })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result.data.users[0].transactions[0].amount).toBe(100);
     expect(result.data.secondUsers[0].transactions[0].amount).toBe(80);
@@ -1454,7 +1512,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     const { bag, executor } = stitchWithCapture(BASIC_SUPERGRAPH, createUsersSubgraph());
     // Client owns natural `currency`, bare `__mesh_ctx_currency`, and `_1`.
     // Bridge must allocate `_2` and the rewrite must read that key — not `_1`.
-    const result = await executor({
+    const result = (await executor({
       document: parse(`{
         users {
           currency: id
@@ -1463,7 +1521,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
           transactions { amount }
         }
       }`),
-    });
+    })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result).toEqual({
       data: {
@@ -1966,10 +2024,10 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
       }
     }`);
     // Must plan without "Stitch plan schedule has a cycle".
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, {});
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incomplete).toBe(false);
     const executor = getBackboneExecutorBySchema(schema);
-    const result = await executor({ document });
+    const result = (await executor({ document })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
   });
 
@@ -2093,7 +2151,7 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
         }
       }
     }`);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, {});
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incomplete).toBe(false);
 
     type FetchNode = {
@@ -2189,7 +2247,9 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
       ],
       contextProviders: { userContext: ['User'] },
     });
-    const result = await getBackboneExecutorBySchema(capturedSchema)({ document });
+    const result = (await getBackboneExecutorBySchema(capturedSchema)({
+      document,
+    })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     const contextual = bag.filter(r =>
       Object.keys(r.variables ?? {}).some(k => k.startsWith('__context_')),
@@ -2321,7 +2381,7 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
         }
       }
     }`);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, {});
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incomplete).toBe(false);
 
     type FetchNode = {
@@ -2361,8 +2421,16 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
     // Locale must wait for the separately fetched User.preferences isoCode.
     expect(localeLabel!.dependsOn ?? []).toContain(prefsFetch!.id);
 
-    const result = await getBackboneExecutorBySchema(schema)({ document });
+    const result = (await getBackboneExecutorBySchema(schema)({ document })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      people: [
+        {
+          preferences: { isoCode: 'USD' },
+          orders: [{ locale: { label: 'loc:USD' } }],
+        },
+      ],
+    });
     const contextual = bag.filter(r =>
       Object.keys(r.variables ?? {}).some(k => k.startsWith('__context_')),
     );
@@ -2854,7 +2922,7 @@ describe('Apollo GraphOS use-contexts doc scenarios', () => {
       schema,
       parse(`{ a { b { c { prop } } } }`).definitions[0] as any,
       {},
-      {},
+      undefined,
     );
     let depth: number | undefined;
     const walk = (n: any) => {
@@ -3024,14 +3092,14 @@ describe('Apollo GraphOS use-contexts doc scenarios', () => {
         }
       },
     });
-    const result = await getBackboneExecutorBySchema(schema)({
+    const result = (await getBackboneExecutorBySchema(schema)({
       document: parse(`{
         user(id: "u1") {
           userCurrency { isoCode }
           lastTransaction { amountInUserCurrency }
         }
       }`),
-    });
+    })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result).toEqual({
       data: {

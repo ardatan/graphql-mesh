@@ -1807,6 +1807,48 @@ type ContextGroupPrep = {
 };
 
 /**
+ * Shallow-clone an entity at `gatewayPath` so distinct context groups do not
+ * share a writable object. Copies ExternalObject annotation symbols.
+ */
+function forkEntityAtGatewayPath(
+  root: Record<string, any>,
+  gatewayPath: PathSegment[],
+  entity: Record<string, any>,
+): Record<string, any> {
+  const fork: Record<string, any> = { ...entity };
+  if (OBJECT_SUBSCHEMA_SYMBOL in entity) {
+    fork[OBJECT_SUBSCHEMA_SYMBOL as any] = (entity as any)[OBJECT_SUBSCHEMA_SYMBOL];
+  }
+  if (FIELD_SUBSCHEMA_MAP_SYMBOL in entity) {
+    fork[FIELD_SUBSCHEMA_MAP_SYMBOL as any] = {
+      ...((entity as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] ?? Object.create(null)),
+    };
+  }
+  if (UNPATHED_ERRORS_SYMBOL in entity) {
+    fork[UNPATHED_ERRORS_SYMBOL as any] = [...((entity as any)[UNPATHED_ERRORS_SYMBOL] ?? [])];
+  }
+  if (!gatewayPath.length) {
+    return fork;
+  }
+  let cur: any = root;
+  for (let i = 0; i < gatewayPath.length - 1; i++) {
+    cur = cur[gatewayPath[i]!];
+    if (cur == null) {
+      return fork;
+    }
+  }
+  cur[gatewayPath[gatewayPath.length - 1]!] = fork;
+  return fork;
+}
+
+function normalizeExecutorRejection(err: unknown): Error {
+  if (err instanceof Error) {
+    return err;
+  }
+  return new GraphQLError(err == null ? 'Contextual subgraph request failed' : String(err));
+}
+
+/**
  * Federation `@fromContext` entity hop: group entities by distinct context
  * value tuples. Nullable context args alias `_entities_N` into one request;
  * non-null args keep one request per group (serial path).
@@ -1823,16 +1865,16 @@ function tryExecuteEntitiesBatchWithContext(
     return undefined;
   }
   const located: ContextLocatedEntity[] = [];
-  const seen = new Set<Record<string, any>>();
+  /** First context groupKey seen for each entity object identity. */
+  const seenContextByEntity = new Map<Record<string, any>, string>();
+  let matchedEntityCount = 0;
   for (const path of node.flattenPaths ?? []) {
-    for (const { entity, ancestors, gatewayPath } of collectEntitiesWithAncestorsAtPath(
-      ctx.data,
-      path,
-    )) {
-      if (!matchEntityParent(entity, typeName, ctx.schema) || seen.has(entity)) {
+    for (const locatedEntity of collectEntitiesWithAncestorsAtPath(ctx.data, path)) {
+      let { entity, ancestors, gatewayPath } = locatedEntity;
+      if (!matchEntityParent(entity, typeName, ctx.schema)) {
         continue;
       }
-      seen.add(entity);
+      matchedEntityCount++;
       const contextVars: Record<string, unknown> = {};
       for (const ca of contextArguments) {
         // Per-entity nearest provider (not the Fetch's representative parentDepth)
@@ -1866,6 +1908,14 @@ function tryExecuteEntitiesBatchWithContext(
           value: contextVars[ca.variableName],
         })),
       );
+      const priorKey = seenContextByEntity.get(entity);
+      if (priorKey !== undefined && priorKey !== groupKey) {
+        // Same object at two response paths with different contexts: fork so
+        // contextual writes cannot leak across positions.
+        entity = forkEntityAtGatewayPath(ctx.data, gatewayPath, entity);
+        ancestors = ancestors.slice();
+      }
+      seenContextByEntity.set(entity, groupKey);
       // Reuse only when a prior hop stored this representation under the same
       // context identity (rep-only keys must not satisfy contextual fields).
       if (
@@ -1887,7 +1937,7 @@ function tryExecuteEntitiesBatchWithContext(
     // result (not undefined): executeFetchNode returns this path directly
     // (`return tryExecuteEntitiesBatchWithContext(...)`) and never falls
     // through to representation-only batching.
-    if (seen.size > 0) {
+    if (matchedEntityCount > 0) {
       return Promise.resolve();
     }
     return undefined;
@@ -1984,8 +2034,50 @@ function tryExecuteEntitiesBatchWithContext(
     return undefined;
   }
 
+  const mergeField = schema.getQueryType()?.getFields()[entry.fieldName];
+  const mergeReturnsList = mergeField != null && isListType(getNullableType(mergeField.type));
+
+  // Singleton merge fields (e.g. `localeById(id: ID!): Locale`) cannot batch
+  // multiple keys in one argsFromKeys call that only forwards ids[0].
+  if (!mergeReturnsList) {
+    const expanded: ContextGroupPrep[] = [];
+    for (const prep of prepared) {
+      for (let ki = 0; ki < prep.keys.length; ki++) {
+        const items: ContextLocatedEntity[] = [];
+        const parentKeyIndex: number[] = [];
+        for (let i = 0; i < prep.items.length; i++) {
+          if (prep.parentKeyIndex[i] === ki) {
+            items.push(prep.items[i]!);
+            parentKeyIndex.push(0);
+          }
+        }
+        if (!items.length) {
+          continue;
+        }
+        expanded.push({
+          items,
+          keys: [prep.keys[ki]!],
+          parentKeyIndex,
+          contextVars: prep.contextVars,
+        });
+      }
+    }
+    prepared.length = 0;
+    prepared.push(...expanded);
+    if (!prepared.length) {
+      return undefined;
+    }
+  }
+
+  // Alias nullable context groups into one request (gateway `_entities_N` parity).
+  // Singleton (non-list) merge fields cannot concatenate aliased list payloads.
+  // Non-null merge roots still alias: Federation `_entities: [_Entity]!` is
+  // non-null by spec and Apollo Gateway aliases the same way; entity-level
+  // failures map into list indices rather than nulling sibling aliases.
   const canAlias =
-    prepared.length > 1 && contextArguments.every(ca => !ca.type.trim().endsWith('!'));
+    mergeReturnsList &&
+    prepared.length > 1 &&
+    contextArguments.every(ca => !ca.type.trim().endsWith('!'));
 
   const mergeGroupResult = (prep: ContextGroupPrep, payload: unknown) => {
     let entities = payload;
@@ -1993,7 +2085,23 @@ function tryExecuteEntitiesBatchWithContext(
       entities = entry.valuesFromResults(entities, prep.keys);
     }
     if (!Array.isArray(entities)) {
-      return;
+      if (entities instanceof Error) {
+        for (const item of prep.items) {
+          pushContextEntityError(ctx, entities, item);
+        }
+        return;
+      }
+      // Singleton merge field: one object result for the single key.
+      if (
+        !mergeReturnsList &&
+        entities != null &&
+        typeof entities === 'object' &&
+        prep.keys.length === 1
+      ) {
+        entities = [entities];
+      } else {
+        return;
+      }
     }
     for (let i = 0; i < prep.items.length; i++) {
       const ki = prep.parentKeyIndex[i]!;
@@ -2022,6 +2130,14 @@ function tryExecuteEntitiesBatchWithContext(
         prep.items[i]!.groupKey,
       );
     }
+  };
+
+  const recordGroupRejection = (prep: ContextGroupPrep, err: unknown) => {
+    const error = normalizeExecutorRejection(err);
+    for (const item of prep.items) {
+      pushContextEntityError(ctx, error, item);
+    }
+    return null;
   };
 
   if (canAlias) {
@@ -2078,6 +2194,12 @@ function tryExecuteEntitiesBatchWithContext(
           }
           return null;
         },
+        (err: unknown) => {
+          for (const prep of prepared) {
+            recordGroupRejection(prep, err);
+          }
+          return null;
+        },
       );
     }
   }
@@ -2107,6 +2229,7 @@ function tryExecuteEntitiesBatchWithContext(
           }
           mergeGroupResult(prep, result.data?.[entry.fieldName]);
         },
+        (err: unknown) => recordGroupRejection(prep, err),
       ),
     );
   }
@@ -2185,10 +2308,22 @@ function pickClientVariables(
   if (!op || op.kind !== Kind.OPERATION_DEFINITION) {
     return out;
   }
+  const wire = ctx.wireVariableValues;
   for (const def of op.variableDefinitions ?? []) {
     const name = def.variable.name.value;
-    if (name in ctx.variableValues) {
-      out[name] = ctx.variableValues[name];
+    // Same raw-hop rules: only forward client-supplied names; prefer wire
+    // form (enum names) over coerced internals; keep explicit nulls.
+    if (!shouldForwardRawHopVariable(ctx, name)) {
+      continue;
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
+      ctx.variableValues[name] !== undefined
+    ) {
+      out[name] =
+        wire != null && Object.prototype.hasOwnProperty.call(wire, name) && wire[name] !== undefined
+          ? wire[name]
+          : ctx.variableValues[name];
     }
   }
   return out;
