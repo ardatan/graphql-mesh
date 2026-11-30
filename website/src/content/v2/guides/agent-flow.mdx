@@ -69,14 +69,15 @@ current docs host.
 
 Reviews from OpenAPI (only `reviews` / `createReview`), catalog already GraphQL with `Track`:
 
-Connect v0.4 needs Federation **v2.14.1+** (and a matching Apollo Router that supports that Connect
-version). Hive Gateway accepts the same Connect SDL.
+`@link` the Federation spec as **v2.14** (major.minor only in the URL). Composition for Connect v0.4
+still needs Federation **2.14.1+** (and a matching Apollo Router). Hive Gateway accepts the same
+Connect SDL.
 
 {/* prettier-ignore */}
 ```graphql
 extend schema
   @link(url: "https://specs.apollo.dev/link/v1.0")
-  @link(url: "https://specs.apollo.dev/federation/v2.14.1", import: ["@key"])
+  @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
   @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
   @source(name: "reviews", http: { baseURL: "https://api.example.com" })
 
