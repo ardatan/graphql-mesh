@@ -55,14 +55,14 @@ function buildPrompt(
  * Skills are the agent lever; llms.txt / .md twins remain the site-for-LLMs index.
  */
 export function V2CopyAgentPrompt({ route, title, taskHint }: Props) {
-  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
 
   const onCopy = useCallback(async () => {
     const text = buildPrompt(route, title, taskHint);
+    let ok = false;
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      ok = true;
     } catch {
       // Fallback for restricted clipboard
       const ta = document.createElement('textarea');
@@ -72,12 +72,15 @@ export function V2CopyAgentPrompt({ route, title, taskHint }: Props) {
       ta.style.left = '-9999px';
       document.body.appendChild(ta);
       ta.select();
-      document.execCommand('copy');
+      ok = document.execCommand('copy');
       document.body.removeChild(ta);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
     }
+    setStatus(ok ? 'copied' : 'failed');
+    window.setTimeout(() => setStatus('idle'), 2000);
   }, [route, title, taskHint]);
+
+  const label =
+    status === 'copied' ? 'Copied' : status === 'failed' ? 'Copy failed' : 'Copy prompt for agent';
 
   return (
     <div className="not-prose mb-6 flex flex-wrap items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900/40">
@@ -87,8 +90,13 @@ export function V2CopyAgentPrompt({ route, title, taskHint }: Props) {
         onClick={onCopy}
         className="hive-focus rounded-md border border-neutral-300 bg-white px-2.5 py-1 font-medium text-neutral-900 hover:bg-neutral-100 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700"
       >
-        {copied ? 'Copied' : 'Copy prompt for agent'}
+        {label}
       </button>
+      {status === 'failed' ? (
+        <span className="text-red-600 dark:text-red-400" role="status">
+          Clipboard blocked. Select and copy from the page Markdown twin instead.
+        </span>
+      ) : null}
       <a
         href={addBasePath('/skills/mesh-v2-directive-first/SKILL.md')}
         className="hive-focus text-primary underline-offset-2 hover:underline"

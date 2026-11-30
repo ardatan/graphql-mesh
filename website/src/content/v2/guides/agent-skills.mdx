@@ -35,17 +35,21 @@ installing a skill; use `llms.txt` only as a catalog.
 Copy a skill into the agent's skills directory (names vary by tool), for example:
 
 ```bash
+# Production (includes /graphql/mesh path). Preview hosts are often root-mounted, e.g. https://pr-9905.example.pages.dev
+MESH_DOCS_BASE_URL=https://the-guild.dev/graphql/mesh
+
 mkdir -p .agents/skills/mesh-v2-directive-first
-curl -fsSL "$MESH_DOCS_ORIGIN/skills/mesh-v2-directive-first/SKILL.md" \
+curl -fsSL "$MESH_DOCS_BASE_URL/skills/mesh-v2-directive-first/SKILL.md" \
   -o .agents/skills/mesh-v2-directive-first/SKILL.md
 
 mkdir -p .agents/skills/mesh-v2-migration
-curl -fsSL "$MESH_DOCS_ORIGIN/skills/mesh-v2-migration/SKILL.md" \
+curl -fsSL "$MESH_DOCS_BASE_URL/skills/mesh-v2-migration/SKILL.md" \
   -o .agents/skills/mesh-v2-migration/SKILL.md
 ```
 
-Replace `$MESH_DOCS_ORIGIN` with your docs origin (production Guild Mesh site, or a PR preview
-host). Cursor-style layouts also accept `.cursor/skills/<name>/SKILL.md`.
+Set `MESH_DOCS_BASE_URL` to the docs **base URL including path** (production
+`https://the-guild.dev/graphql/mesh`, or a root-mounted PR preview origin). Cursor-style layouts
+also accept `.cursor/skills/<name>/SKILL.md`.
 
 Or use **Copy prompt for agent** on any `/v2` page -- the prompt points the agent at the live skill
 URLs plus that page's Markdown twin.
