@@ -1,0 +1,505 @@
+---
+description:
+  First Gateway example -- Books OpenAPI, Authors gRPC, and Stores GraphQL composed for Hive Gateway
+  (Mesh v2 rewrite of the classic first-gateway docs)
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { ConceptRef, DirectiveRef } from '../../../components/v2-directive-ref'
+import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
+
+# First Gateway (Books / Authors / Stores)
+
+Build a Mesh gateway from three sample services: **Books** (REST / OpenAPI), **Authors** (gRPC /
+Protobuf), and **Stores** (GraphQL HTTP). This page rewrites the classic v0 "first Mesh gateway"
+narrative for **Mesh v2**: `mesh.config.ts` + Mesh Compose, Federation-ready subgraph SDL, and
+**Hive Gateway** (Apollo Router for the Connect slice).
+
+Upstream sample services and runnable packages live in
+[`graphql-mesh-docs-first-gateway`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway)
+(the same Books / Authors / Stores APIs the historical docs linked). When that repo is updated for
+v2 Compose / Hive, use it as the companion clone; the walkthrough below is the Mesh website source
+of truth for the v2 shape.
+
+<Callout type="info">
+  **Music Store Example** remains the primary staged Generate -> edit -> Hand-write tutorial
+  ([Music Store](/v2/examples/music-store)). This First Gateway page is the Books / Authors / Stores
+  getting-started story: OpenAPI Connect emit, gRPC Mesh protocol, GraphQL HTTP peer, transforms,
+  and `@resolveTo` joins -- rewritten off the old `/docs/getting-started/*` guides.
+</Callout>
+
+<V2FlowDiagram
+  ariaLabel="First Gateway: Books then Authors and Stores through Composition to Hive Gateway"
+  caption="Start with Books alone, then compose all three and shape joins."
+  steps={[
+    { title: 'Books', lines: ['OpenAPI → Connect'], accent: true },
+    { title: 'Authors + Stores', lines: ['gRPC + GraphQL'], accent: true },
+    { title: 'Composition', accent: true },
+    { title: 'Hive Gateway', lines: ['Serve Supergraph'] }
+  ]}
+/>
+
+## Services
+
+| Service     | Kind            | Surface                                           | Sample package                                                                                                          |
+| ----------- | --------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| **Books**   | REST + OpenAPI  | `GET /books`, `GET /books/:id`, `GET /categories` | [`books-service`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/books-service)     |
+| **Authors** | gRPC / Protobuf | `GetAuthor`, `ListAuthors`                        | [`authors-service`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/authors-service) |
+| **Stores**  | GraphQL HTTP    | `stores`, `bookSells(storeId:)`                   | [`stores-service`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/stores-service)   |
+
+Target query once all three are composed and shaped:
+
+```graphql
+query bestSellersByStore {
+  stores {
+    id
+    name
+    bookSells {
+      sellsCount
+      book {
+        id
+        title
+        author {
+          id
+          name
+        }
+      }
+    }
+  }
+}
+```
+
+## Packages
+
+Compose + loaders + Hive Gateway + transports used below:
+
+```sh npm2yarn
+npm i @graphql-mesh/compose-cli \
+  @omnigraph/openapi @omnigraph/protobuf @omnigraph/json-schema \
+  @graphql-hive/gateway \
+  @graphql-mesh/transport-connect @graphql-mesh/transport-protobuf
+```
+
+`loadGraphQLHTTPSubgraph`, `createRenameTransform`, `createFilterTransform`, and
+`createPruneTransform` ship with `@graphql-mesh/compose-cli` (see
+[Automatic transforms](/v2/transforms/automatic)).
+
+Optional Yoga Federation subgraph peer ([buildSubgraphSchema](/v2/guides/build-subgraph-schema)):
+
+```sh npm2yarn
+npm i graphql graphql-yoga @graphql-mesh/subgraph
+```
+
+---
+
+## Part 1 -- Books OpenAPI alone
+
+Skill: [Generate](/v2/paths/generate) | Protocol: [HTTP / REST](/v2/protocols/http-rest)
+
+### 1. Look at the Books API
+
+Books serves OpenAPI at `http://localhost:3002/openapi.json` (start `books-service` from the sample
+repo). Operation IDs typically look like `AppController_books`, `AppController_book`,
+`AppController_categories`.
+
+Mesh maps that document with `loadOpenAPISubgraph` and emits
+
+<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@connect` / `@source`) on subgraph
+SDL.
+
+### 2. Compose config
+
+```ts filename="mesh.config.ts"
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+import { loadOpenAPISubgraph } from '@omnigraph/openapi'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadOpenAPISubgraph('books', {
+        source: 'http://localhost:3002/openapi.json',
+        endpoint: 'http://localhost:3002'
+      })
+    }
+  ]
+})
+```
+
+Compose and serve:
+
+```bash
+# From the sample monorepo root (or your app next to mesh.config.ts)
+pnpm exec mesh-compose -o supergraph.graphql
+pnpm exec hive-gateway supergraph
+```
+
+Open Hive Gateway (default GraphiQL) and try a raw emitted field name -- OpenAPI operation IDs often
+become verbose GraphQL roots until you transform them:
+
+```graphql
+{
+  AppController_books {
+    id
+    title
+    authorId
+    categoryId
+  }
+}
+```
+
+Emitted SDL stamps `@transport` / `@connect` / `@source`. Read it with
+[Reading generated SDL](/v2/guides/reading-generated-sdl).
+
+### 3. Shape Books with Automatic transforms
+
+Same goals as the classic tutorial: drop the `AppController_` prefix, remove `book(id:)`, rename
+`categories` -> `booksCategories`.
+
+```ts filename="mesh.config.ts"
+import {
+  createFilterTransform,
+  createPruneTransform,
+  createRenameTransform,
+  defineConfig as defineComposeConfig
+} from '@graphql-mesh/compose-cli'
+import { loadOpenAPISubgraph } from '@omnigraph/openapi'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadOpenAPISubgraph('books', {
+        source: 'http://localhost:3002/openapi.json',
+        endpoint: 'http://localhost:3002'
+      }),
+      transforms: [
+        createRenameTransform({
+          fieldRenamer: ({ typeName, fieldName }) => {
+            if (typeName !== 'Query') return fieldName
+            if (fieldName.startsWith('AppController_')) {
+              return fieldName.slice('AppController_'.length)
+            }
+            if (fieldName === 'categories') return 'booksCategories'
+            return fieldName
+          }
+        }),
+        createFilterTransform({
+          rootFieldFilter: (typeName, fieldName) => !(typeName === 'Query' && fieldName === 'book')
+        }),
+        createPruneTransform()
+      ]
+    }
+  ]
+})
+```
+
+Re-compose and query the public surface:
+
+```graphql
+{
+  books {
+    id
+    title
+    categoryId
+  }
+  booksCategories {
+    id
+    name
+  }
+}
+```
+
+Transforms rewrite GraphQL names and keep `$args` / `$this` binders aligned -- see
+[Automatic](/v2/transforms/automatic). Prefer [Generate-then-edit](/v2/paths/generate-then-edit)
+when you want to own the `.graphql` file itself.
+
+Connectors are native in both Hive Gateway and Apollo Router for this OpenAPI / Connect slice. Full
+multi-protocol graphs (Books + Authors gRPC) prefer Hive Gateway for Serve Supergraph, or
+[Serve Subgraph](/v2/serve-subgraph) peers behind Apollo Router.
+
+---
+
+## Part 2 -- Books without an OpenAPI document
+
+Classic guide:
+[Sources with no definition](https://the-guild.dev/graphql/mesh/docs/getting-started/sources-with-no-definition)
+(v0). In v2, use `loadJSONSchemaSubgraph` with explicit `operations` and response schemas / samples
+-- same idea as [FHIR](/v2/examples/fhir).
+
+```ts filename="mesh.config.ts"
+import { OperationTypeNode } from 'graphql'
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+import { loadJSONSchemaSubgraph } from '@omnigraph/json-schema'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadJSONSchemaSubgraph('books', {
+        endpoint: 'http://localhost:3002',
+        operations: [
+          {
+            type: OperationTypeNode.QUERY,
+            field: 'books',
+            method: 'GET',
+            path: '/books',
+            responseSample: './samples/books.json'
+          },
+          {
+            type: OperationTypeNode.QUERY,
+            field: 'book',
+            method: 'GET',
+            path: '/books/{args.id}',
+            requiredArgs: ['id'],
+            responseSample: './samples/book.json'
+          },
+          {
+            type: OperationTypeNode.QUERY,
+            field: 'booksCategories',
+            method: 'GET',
+            path: '/categories',
+            responseSample: './samples/categories.json'
+          }
+        ]
+      })
+    }
+  ]
+})
+```
+
+Sample JSON files teach the loader the response shape so it can emit Connect SDL. Runnable package:
+[`single-source-no-source-definition`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/single-source-no-source-definition).
+
+---
+
+## Part 3 -- Add Authors (gRPC) and Stores (GraphQL)
+
+Skill: [Generate](/v2/paths/generate) + [Composition](/v2/compose) | Protocols:
+[Protobuf](/v2/protocols/protobuf), [GraphQL HTTP](/v2/protocols/graphql)
+
+### Authors
+
+```ts
+import { loadProtobufSubgraph } from '@omnigraph/protobuf'
+
+// Inside subgraphs: []
+{
+  sourceHandler: loadProtobufSubgraph('authors', {
+    type: 'grpc',
+    // Reflection (if the sample Authors service enables it):
+    endpoint: 'localhost:3003'
+    // Or point at a .proto:
+    // source: { file: './authors.proto', load: { defaults: true } },
+  })
+}
+```
+
+Protobuf emit uses Mesh protocol directives (`@protobuf__rpc`, `@transport`), not Connect. Hive
+Gateway runs `transport-protobuf`. Apollo Router does **not** execute `@protobuf__rpc` natively --
+use Hive for that supergraph slice, or [Serve Subgraph](/v2/serve-subgraph).
+
+### Stores
+
+```ts
+import { loadGraphQLHTTPSubgraph } from '@graphql-mesh/compose-cli'
+
+{
+  sourceHandler: loadGraphQLHTTPSubgraph('stores', {
+    endpoint: 'http://0.0.0.0:3004/graphql'
+  })
+}
+```
+
+Mesh introspects the Stores GraphQL API and stamps a Federation-ready subgraph (often with
+`createFederationTransform` when you need `@key` / `resolveReference` -- see
+[Automatic](/v2/transforms/automatic#federation-stamp)).
+
+### Full compose sketch
+
+```ts filename="mesh.config.ts"
+import {
+  createRenameTransform,
+  defineConfig as defineComposeConfig,
+  loadGraphQLHTTPSubgraph
+} from '@graphql-mesh/compose-cli'
+import { loadOpenAPISubgraph } from '@omnigraph/openapi'
+import { loadProtobufSubgraph } from '@omnigraph/protobuf'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadOpenAPISubgraph('books', {
+        source: 'http://localhost:3002/openapi.json',
+        endpoint: 'http://localhost:3002'
+      }),
+      transforms: [
+        createRenameTransform({
+          fieldRenamer: ({ typeName, fieldName }) => {
+            if (typeName !== 'Query') return fieldName
+            if (fieldName.startsWith('AppController_')) {
+              return fieldName.slice('AppController_'.length)
+            }
+            if (fieldName === 'categories') return 'booksCategories'
+            return fieldName
+          }
+        })
+      ]
+    },
+    {
+      sourceHandler: loadProtobufSubgraph('authors', {
+        type: 'grpc',
+        endpoint: 'localhost:3003'
+      })
+    },
+    {
+      sourceHandler: loadGraphQLHTTPSubgraph('stores', {
+        endpoint: 'http://0.0.0.0:3004/graphql'
+      })
+    }
+  ]
+})
+```
+
+Raw merged roots still look noisy (OpenAPI prefixes, protobuf `authors_v1_AuthorsService_*`, Stores'
+`bookSells`). Shape them before you expose the gateway.
+
+---
+
+## Part 4 -- Shape the multi-source schema
+
+### Keep only the roots you want
+
+Example: keep `Query.stores` as the public entry and drop unused Books / Authors roots (adjust names
+to match your emit):
+
+```ts
+transforms: [
+  createFilterTransform({
+    rootFieldFilter: (typeName, fieldName) => typeName === 'Query' && fieldName === 'stores'
+  }),
+  createPruneTransform()
+]
+```
+
+Or filter per subgraph so Books still expose `books` / `booksCategories` while Stores keeps
+`stores`. Prefer subgraph-local `transforms` when each source needs a different public surface --
+[Automatic](/v2/transforms/automatic).
+
+### Nest stores -> sells -> book -> author with `@resolveTo`
+
+v0 used `additionalTypeDefs` + `additionalResolvers`. In v2, extend types in Compose
+`additionalTypeDefs` and declare hops with Mesh core <DirectiveRef name="resolveTo" /> (additional
+resolvers / field delegation):
+
+```ts
+export const composeConfig = defineComposeConfig({
+  subgraphs: [/* books, authors, stores as above */],
+  additionalTypeDefs: /* GraphQL */ `
+    extend schema
+      @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
+
+    extend type Store {
+      bookSells: [Sells!]!
+        @resolveTo(
+          sourceName: "stores"
+          sourceTypeName: "Query"
+          sourceFieldName: "bookSells"
+          keyField: "id"
+          keysArg: "storeId"
+        )
+    }
+
+    extend type Sells {
+      book: Book
+        @resolveTo(
+          sourceName: "books"
+          sourceTypeName: "Query"
+          sourceFieldName: "book"
+          sourceArgs: { id: "{root.bookId}" }
+        )
+    }
+
+    extend type Book {
+      author: Author
+        @resolveTo(
+          sourceName: "authors"
+          sourceTypeName: "Query"
+          sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
+          sourceArgs: { "input.id": "{root.authorId}" }
+        )
+    }
+  `
+})
+```
+
+**Adjust field / type names** to whatever your loaders emit (read subgraph SDL after
+`mesh-compose --subgraph …`). The Books / Authors `@resolveTo` pattern matches
+[Directives: `@resolveTo`](/v2/directives#resolveTo). For entity-style joins prefer Federation
+`@lookup` / `@key` + Connect or protocol maps when you own the SDL
+([Hand-write](/v2/paths/hand-write),
+[Entity resolution](/v2/concepts/federation#entity-resolution)).
+
+Runnable v0 package with programmatic resolvers:
+[`multiple-sources-prog-resolvers`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/multiple-sources-prog-resolvers)
+-- map that idea to `@resolveTo` / hand SDL rather than JS `additionalResolvers` when authoring new
+v2 configs.
+
+---
+
+## Part 5 -- Compose and serve
+
+```bash
+# Start Books, Authors, and Stores from the sample monorepo, then:
+pnpm exec mesh-compose -o supergraph.graphql
+pnpm exec hive-gateway supergraph
+```
+
+Gateway matrix for this example:
+
+| Slice                         | Hive Gateway | Apollo Router                                       |
+| ----------------------------- | ------------ | --------------------------------------------------- |
+| Books OpenAPI / Connect only  | Yes          | Yes (Connectors native in both)                     |
+| Authors `@protobuf__rpc`      | Yes          | No -- Serve Subgraph or Hive for that slice         |
+| Full Books + Authors + Stores | Yes          | Prefer Hive; or subgraph peers behind Apollo Router |
+
+Hive Gateway registration for transports used here:
+
+```ts
+import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
+
+export const gatewayConfig = defineGatewayConfig({
+  transports: {
+    // Connect often built-in; register explicitly when your Hive build requires it
+    protobuf: import('@graphql-mesh/transport-protobuf')
+  }
+})
+```
+
+Details: [Hive Gateway](/v2/serve/hive-gateway), [Serve Supergraph](/v2/serve).
+
+---
+
+## How this maps from v0 docs
+
+| Classic doc / README entry                                                                                       | v2 home on this site                                                                                |
+| ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| [Your first Mesh gateway](https://the-guild.dev/graphql/mesh/docs/getting-started/your-first-mesh-gateway)       | **Part 1-2** on this page                                                                           |
+| [Sources with no definition](https://the-guild.dev/graphql/mesh/docs/getting-started/sources-with-no-definition) | **Part 2** (`loadJSONSchemaSubgraph`)                                                               |
+| [Combine many sources](https://the-guild.dev/graphql/mesh/docs/getting-started/combine-multiple-sources)         | **Part 3-4**                                                                                        |
+| [Extending the unified schema](https://the-guild.dev/graphql/mesh/docs/guides/extending-unified-schema)          | **Part 4** (`additionalTypeDefs` + `@resolveTo`) + [Directives](/v2/directives)                     |
+| YAML `.meshrc` + Mesh CLI serve                                                                                  | `mesh.config.ts` + `mesh-compose` + **Hive Gateway** ([Migration](/v2/guides/migration/from-v0-v1)) |
+
+## Going further
+
+<Cards>
+  <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
+  <Cards.Card arrow title="Generate" href="/v2/paths/generate" />
+  <Cards.Card arrow title="Composition" href="/v2/compose" />
+  <Cards.Card arrow title="Automatic transforms" href="/v2/transforms/automatic" />
+  <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
+  <Cards.Card arrow title="HTTP / REST protocol" href="/v2/protocols/http-rest" />
+  <Cards.Card arrow title="Protobuf protocol" href="/v2/protocols/protobuf" />
+  <Cards.Card
+    arrow
+    title="Sample services repo"
+    href="https://github.com/charlypoly/graphql-mesh-docs-first-gateway"
+  />
+</Cards>
