@@ -22,6 +22,16 @@ import {
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { handleOverrideByDelegation, leftOverByDelegationPlan } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
+import {
+  buildContextArgumentsForFetch,
+  getContextProviders,
+  injectContextBridgesIntoSelections,
+  parseContextSelectionPath,
+  pathSegmentMatchesContextKey,
+  selectionHasContextArguments,
+  typeMatchesContextProvider,
+  typeNamesAlongFlattenPath,
+} from './contextArguments.js';
 import { isLocalField } from './localFields.js';
 import { getBatchedMergeEntry, inferMergeArgName } from './mergeEntry.js';
 import { buildPlanSchedule, collectExecutableHops, planHasCondition } from './planSchedule.js';
@@ -42,6 +52,7 @@ import {
   EMPTY_FRAGMENTS,
   EMPTY_PARALLEL,
   type PathSegment,
+  type StitchContextPathSegment,
   type StitchPlan,
   type StitchPlanNode,
   type StitchRunIf,
@@ -85,6 +96,9 @@ type PlanCtx = {
   context: any;
   /** Forced @skip/@include bag for DPB / getFieldsNotInSubschema */
   planVars: Record<string, any>;
+  /** In-flight operation (alias-aware `@context` provider path walks). */
+  operation?: OperationDefinitionNode;
+  fragments?: Record<string, FragmentDefinitionNode>;
 };
 
 function ensureTypename(selectionSet: SelectionSetNode): SelectionSetNode {
@@ -1220,6 +1234,11 @@ function fieldFetchableOnSubschema(
   // NOT block reading a locally-owned key - Hive QP still fetches Book.upc
   // from A without id.
   const mergeField = subschema.merge?.[typeName]?.fields?.[fieldName];
+  // Federation `@fromContext` always needs a later entity hop after the
+  // ancestor context value exists (even in the same subgraph).
+  if (mergeField?.contextArguments?.length) {
+    return false;
+  }
   if (!mergeField?.selectionSet && !mergeField?.computed) {
     return true;
   }
@@ -3999,7 +4018,14 @@ function planRootField(
               merged.push(dep);
             }
           }
-          return selectionSetOf(merged);
+          const withContextBridges = injectContextBridgesIntoSelections(
+            schema,
+            stitchingInfo,
+            returnTypeName,
+            merged,
+            fragments,
+          );
+          return selectionSetOf(withContextBridges);
         })()
       : undefined;
 
@@ -4062,10 +4088,19 @@ function planRootField(
         parentFieldName: fieldName,
         providedSelectionSet: rootProvidesSS,
       };
+      const abstractWithBridges = selectionSetOf(
+        injectContextBridgesIntoSelections(
+          schema,
+          stitchingInfo,
+          returnTypeName!,
+          fieldNode.selectionSet.selections,
+          fragments,
+        ),
+      );
       const expanded = expandAbstractSelectionsForSubschema(
         owner,
         returnTypeName!,
-        fieldNode.selectionSet,
+        abstractWithBridges,
         fragments,
         planCtx,
         stitchingInfo,
@@ -5565,6 +5600,8 @@ export function buildStitchPlan(
       [OVERRIDE_LABELS_CONTEXT_KEY]: activeLabels != null ? activeLabels : new Set<string>(),
     },
     planVars: Object.create(null),
+    operation,
+    fragments,
   };
   try {
     return buildCompletePlan(
@@ -5763,7 +5800,7 @@ function findMergeFieldConfig(
   fieldName: string,
 ) {
   const direct = subschema.merge?.[typeName]?.fields?.[fieldName];
-  if (direct?.selectionSet || direct?.computed) {
+  if (direct?.selectionSet || direct?.computed || direct?.contextArguments?.length) {
     return direct;
   }
   for (const s of stitchingInfo.subschemaMap.values()) {
@@ -5771,11 +5808,11 @@ function findMergeFieldConfig(
       continue;
     }
     const field = s.merge?.[typeName]?.fields?.[fieldName];
-    if (field?.selectionSet || field?.computed) {
+    if (field?.selectionSet || field?.computed || field?.contextArguments?.length) {
       return field;
     }
   }
-  return undefined;
+  return direct;
 }
 
 /** @requires bridge field nodes for one client field on a merge target. */
@@ -6237,7 +6274,9 @@ function fetchDependsOn(
   later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   fragments?: Record<string, FragmentDefinitionNode>,
+  planCtx?: PlanCtx,
 ): boolean {
+  const frags = fragments ?? planCtx?.fragments;
   const laterPaths = fetchFlattenPaths(later);
   const earlierPaths = fetchFlattenPaths(earlier);
   if (earlier.rootField) {
@@ -6250,7 +6289,7 @@ function fetchDependsOn(
       if (lp.length === 1) {
         return true;
       }
-      if (selectionProducesPathSuffix(earlier.selectionSet, lp.slice(1), fragments)) {
+      if (selectionProducesPathSuffix(earlier.selectionSet, lp.slice(1), frags)) {
         return true;
       }
     }
@@ -6269,7 +6308,7 @@ function fetchDependsOn(
         continue;
       }
       const suffix = lp.slice(ep.length);
-      if (selectionProducesPathSuffix(earlier.selectionSet, suffix, fragments)) {
+      if (selectionProducesPathSuffix(earlier.selectionSet, suffix, frags)) {
         return true;
       }
     }
@@ -6283,6 +6322,10 @@ function fetchDependsOn(
   // Nested key enrichment: ProductList@{topProducts} keys on
   // `products { id pid }` so LINK@products must complete first.
   if (nestedEntityKeyDependsOn(stitchingInfo, later, earlier)) {
+    return true;
+  }
+  // `@fromContext`: earlier hop must produce the provider selection.
+  if (contextProviderDependsOn(stitchingInfo, later, earlier, planCtx)) {
     return true;
   }
 
@@ -6338,6 +6381,223 @@ function fetchDependsOn(
   }
   return false;
 }
+
+function contextProviderDependsOn(
+  stitchingInfo: StitchingInfo,
+  later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  planCtx?: PlanCtx,
+): boolean {
+  const schema = planCtx?.schema;
+  if (!schema || !later.entityTypeName || !later.selectionSet || !earlier.selectionSet) {
+    return false;
+  }
+  if (
+    !selectionHasContextArguments(
+      stitchingInfo,
+      later.subschema,
+      later.entityTypeName,
+      later.selectionSet,
+    )
+  ) {
+    return false;
+  }
+  const needs = collectContextNeeds(
+    schema,
+    stitchingInfo,
+    later.subschema,
+    later.entityTypeName,
+    later.selectionSet,
+  );
+  if (!needs.length) {
+    return false;
+  }
+  const laterPaths = fetchFlattenPaths(later);
+  const earlierPaths = fetchFlattenPaths(earlier);
+  const provided = collectSelectedFieldNames(earlier.selectionSet);
+
+  for (const need of needs) {
+    for (const lp of laterPaths) {
+      const providerPath = contextProviderPathPrefix(schema, lp, need.providers, planCtx);
+      if (!providerPath) {
+        continue;
+      }
+      if (earlier.rootField) {
+        const rk = earlier.rootField.alias?.value ?? earlier.rootField.name.value;
+        const rootPath: PathSegment[] = [rk];
+        if (earlierProvidesContextAtProvider(rootPath, providerPath, need.path, provided)) {
+          return true;
+        }
+      }
+      for (const ep of earlierPaths) {
+        if (earlierProvidesContextAtProvider(ep, providerPath, need.path, provided)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Flatten-path prefix ending at the nearest declared `@context` provider for
+ * `laterPath` (types along the path: index i ↔ path.slice(0, i)).
+ * Passes the in-flight operation so response-key aliases (`people: users`)
+ * resolve to the real field and the User provider is still found.
+ */
+
+function contextProviderPathPrefix(
+  schema: GraphQLSchema,
+  laterPath: PathSegment[],
+  providers: readonly string[],
+  planCtx?: PlanCtx,
+): PathSegment[] | null {
+  if (!providers.length) {
+    return null;
+  }
+  const operation = planCtx?.operation;
+  const rootType =
+    operation?.operation === 'mutation'
+      ? schema.getMutationType()
+      : operation?.operation === 'subscription'
+        ? schema.getSubscriptionType()
+        : schema.getQueryType();
+  const typeNames = typeNamesAlongFlattenPath(schema, laterPath, {
+    rootType,
+    operation,
+    fragments: planCtx?.fragments,
+  });
+  // typeNames[0] is the root; skip the entity at the end.
+  for (let i = typeNames.length - 2; i >= 0; i--) {
+    if (typeMatchesContextProvider(schema, typeNames[i]!, providers)) {
+      return laterPath.slice(0, i);
+    }
+  }
+  return null;
+}
+
+/**
+ * True when `earlier` sits on the declared provider occurrence and selects the
+ * context path: at the provider selecting the root key, or under
+ * provider/…/ctxPrefix selecting the next segment.
+ */
+
+function earlierProvidesContextAtProvider(
+  earlier: PathSegment[],
+  providerPath: PathSegment[],
+  ctxPath: readonly string[],
+  provided: ReadonlySet<string>,
+): boolean {
+  if (!ctxPath.length) {
+    return false;
+  }
+  if (pathsEqual(earlier, providerPath)) {
+    // At User: `preferences { isoCode }` → top-level name `preferences`.
+    // Schema field name is what collectSelectedFieldNames records even when
+    // the bridge was injected under `__mesh_ctx_preferences`.
+    return provided.has(ctxPath[0]!);
+  }
+  if (!(pathIsPrefix(providerPath, earlier) && earlier.length > providerPath.length)) {
+    return false;
+  }
+  const intoCtx = earlier.slice(providerPath.length);
+  if (intoCtx.length > ctxPath.length) {
+    return false;
+  }
+  for (let i = 0; i < intoCtx.length; i++) {
+    // Match natural keys and allocated bridge response keys
+    // (`__mesh_ctx_preferences` / `__mesh_ctx_preferences_1`).
+    if (!pathSegmentMatchesContextKey(intoCtx[i]!, ctxPath[i]!)) {
+      return false;
+    }
+  }
+  // At provider/preferences: need isoCode (next segment). Full ctx path means
+  // earlier is the leaf selection hop — scalars are not entity Fetches.
+  if (intoCtx.length >= ctxPath.length) {
+    return false;
+  }
+  return provided.has(ctxPath[intoCtx.length]!);
+}
+
+/** Context Key sequences + declared provider type names for `@fromContext` fields. */
+
+function collectContextNeeds(
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+  subschema: Subschema,
+  typeName: string,
+  selectionSet: SelectionSetNode,
+  out: Array<{ path: string[]; providers: string[] }> = [],
+): Array<{ path: string[]; providers: string[] }> {
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      collectContextNeeds(
+        schema,
+        stitchingInfo,
+        subschema,
+        sel.typeCondition?.name.value ?? typeName,
+        sel.selectionSet,
+        out,
+      );
+      continue;
+    }
+    if (sel.kind !== Kind.FIELD || sel.name.value === '__typename') {
+      continue;
+    }
+    const cfg = findMergeFieldConfig(stitchingInfo, subschema, typeName, sel.name.value);
+    if (!cfg?.contextArguments?.length) {
+      continue;
+    }
+    for (const ca of cfg.contextArguments) {
+      const providers = getContextProviders(schema, stitchingInfo, ca.context);
+      if (!providers.length) {
+        continue;
+      }
+      const paths: string[][] = [];
+      addKeyPathsFromContextPath(parseContextSelectionPath(ca.selection), paths);
+      for (const path of paths) {
+        out.push({ path, providers });
+      }
+    }
+  }
+  return out;
+}
+
+function addKeyPathsFromContextPath(
+  path: StitchContextPathSegment[],
+  out: string[][],
+  prefix: string[] = [],
+): void {
+  if (!path.length) {
+    if (prefix.length) {
+      out.push([...prefix]);
+    }
+    return;
+  }
+  const [head, ...rest] = path;
+  if (!head) {
+    return;
+  }
+  if ('Key' in head) {
+    addKeyPathsFromContextPath(rest, out, [...prefix, head.Key]);
+    return;
+  }
+  if ('TypenameEquals' in head) {
+    addKeyPathsFromContextPath(rest, out, prefix);
+    return;
+  }
+  if ('Alternatives' in head) {
+    for (const alt of head.Alternatives) {
+      addKeyPathsFromContextPath([...alt, ...rest], out, prefix);
+    }
+  }
+}
+
+/**
+ * True when `earlier` sits under `later`'s path and provides fields that
+ * appear in `later`'s nested entity-key selection (e.g. ProductList.products
+ * keys need `pid` from a Product hop at `…/products`).
+ */
 
 /**
  * True when `earlier` sits under `later`'s path and provides fields that
@@ -6551,8 +6811,12 @@ function tryAbsorbFetches(
       ...earlier,
       flattenPaths: mergedPaths,
     };
-    const laterNeedsMid = intervening.some(mid => fetchDependsOn(stitchingInfo, later, mid));
-    const midNeedsEarlier = intervening.some(mid => fetchDependsOn(stitchingInfo, mid, earlier));
+    const laterNeedsMid = intervening.some(mid =>
+      fetchDependsOn(stitchingInfo, later, mid, undefined, planCtx),
+    );
+    const midNeedsEarlier = intervening.some(mid =>
+      fetchDependsOn(stitchingInfo, mid, earlier, undefined, planCtx),
+    );
     // Prefer dropping the hop that is safe to absorb without breaking
     // provider->requires ordering around intervening fetches.
     if (laterNeedsMid && !midNeedsEarlier) {
@@ -6603,7 +6867,7 @@ function tryAbsorbFetches(
     // Do not drop `earlier` if a hop between still needs it (requires-circular:
     // Post.author must stay before Author.yearsOfExperience before byNovice).
     for (const mid of intervening) {
-      if (fetchDependsOn(stitchingInfo, mid, earlier)) {
+      if (fetchDependsOn(stitchingInfo, mid, earlier, undefined, planCtx)) {
         return null;
       }
     }
@@ -6613,7 +6877,7 @@ function tryAbsorbFetches(
   // Later has no @requires (or earlier already has them): merge into earlier.
   // Refuse if later still needs an intervening provider.
   for (const mid of intervening) {
-    if (fetchDependsOn(stitchingInfo, later, mid)) {
+    if (fetchDependsOn(stitchingInfo, later, mid, undefined, planCtx)) {
       return null;
     }
   }
@@ -6780,6 +7044,7 @@ function coalesceSamePathEntityFields(
 function packIndependentSequenceFetches(
   nodes: StitchPlanNode[],
   stitchingInfo: StitchingInfo,
+  planCtx?: PlanCtx,
 ): StitchPlanNode[] {
   const out: StitchPlanNode[] = [];
   let i = 0;
@@ -6798,7 +7063,10 @@ function packIndependentSequenceFetches(
         break;
       }
       const blocked = group.some(g => {
-        if (fetchDependsOn(stitchingInfo, m, g) || fetchDependsOn(stitchingInfo, g, m)) {
+        if (
+          fetchDependsOn(stitchingInfo, m, g, undefined, planCtx) ||
+          fetchDependsOn(stitchingInfo, g, m, undefined, planCtx)
+        ) {
           return true;
         }
         const eitherHasRequires =
@@ -6850,35 +7118,41 @@ function packIndependentSequenceFetches(
   return out;
 }
 
-function packIndependentWaves(node: StitchPlanNode, stitchingInfo: StitchingInfo): StitchPlanNode {
+function packIndependentWaves(
+  node: StitchPlanNode,
+  stitchingInfo: StitchingInfo,
+  planCtx?: PlanCtx,
+): StitchPlanNode {
   if (node.kind === 'Island') {
     return node.continue
       ? {
           ...node,
-          continue: packIndependentWaves(node.continue, stitchingInfo),
+          continue: packIndependentWaves(node.continue, stitchingInfo, planCtx),
         }
       : node;
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
-      ifClause: node.ifClause ? packIndependentWaves(node.ifClause, stitchingInfo) : undefined,
+      ifClause: node.ifClause
+        ? packIndependentWaves(node.ifClause, stitchingInfo, planCtx)
+        : undefined,
       elseClause: node.elseClause
-        ? packIndependentWaves(node.elseClause, stitchingInfo)
+        ? packIndependentWaves(node.elseClause, stitchingInfo, planCtx)
         : undefined,
     };
   }
   if (node.kind !== 'Sequence' && node.kind !== 'Parallel') {
     return node;
   }
-  const children = node.nodes.map(c => packIndependentWaves(c, stitchingInfo));
+  const children = node.nodes.map(c => packIndependentWaves(c, stitchingInfo, planCtx));
   if (node.kind === 'Parallel') {
     return children.length === 1 ? children[0]! : { kind: 'Parallel', nodes: children };
   }
   // Keep branch Sequences intact: peeling heads into Sequence barriers
   // stalls independent work (products@users waited on inventory@TP).
-  const packed = packIndependentSequenceFetches(children, stitchingInfo);
-  return liftTrailingInventoryPastParallelJoin(toSeqOrSingle(packed), stitchingInfo);
+  const packed = packIndependentSequenceFetches(children, stitchingInfo, planCtx);
+  return liftTrailingInventoryPastParallelJoin(toSeqOrSingle(packed), stitchingInfo, planCtx);
 }
 
 /**
@@ -6892,6 +7166,7 @@ function packIndependentWaves(node: StitchPlanNode, stitchingInfo: StitchingInfo
 function liftTrailingInventoryPastParallelJoin(
   node: StitchPlanNode,
   stitchingInfo: StitchingInfo,
+  planCtx?: PlanCtx,
 ): StitchPlanNode {
   if (node.kind !== 'Sequence' || node.nodes.length < 2) {
     return node;
@@ -6921,7 +7196,7 @@ function liftTrailingInventoryPastParallelJoin(
       continue;
     }
     const siblings = first.nodes.filter(b => b !== branch);
-    if (siblings.some(sib => sequenceContainsFetchDependingOn(sib, last, stitchingInfo))) {
+    if (siblings.some(sib => sequenceContainsFetchDependingOn(sib, last, stitchingInfo, planCtx))) {
       rewrittenBranches.push(branch);
       continue;
     }
@@ -7180,15 +7455,18 @@ function sequenceContainsFetchDependingOn(
   node: StitchPlanNode,
   earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   stitchingInfo: StitchingInfo,
+  planCtx?: PlanCtx,
 ): boolean {
   if (node.kind === 'Fetch') {
-    return fetchDependsOn(stitchingInfo, earlier, node);
+    return fetchDependsOn(stitchingInfo, earlier, node, undefined, planCtx);
   }
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
-    return node.nodes.some(c => sequenceContainsFetchDependingOn(c, earlier, stitchingInfo));
+    return node.nodes.some(c =>
+      sequenceContainsFetchDependingOn(c, earlier, stitchingInfo, planCtx),
+    );
   }
   if (node.kind === 'Island' && node.continue) {
-    return sequenceContainsFetchDependingOn(node.continue, earlier, stitchingInfo);
+    return sequenceContainsFetchDependingOn(node.continue, earlier, stitchingInfo, planCtx);
   }
   return false;
 }
@@ -8328,6 +8606,7 @@ function buildCompletePlan(
   const packed = packIndependentWaves(
     optimizeStitchPlanNode(coalesced, stitchingInfo, planCtx),
     stitchingInfo,
+    planCtx,
   );
   const isMutation = operation.operation === 'mutation';
   // Mutations: encode document order into dependsOn edges.
@@ -8337,13 +8616,19 @@ function buildCompletePlan(
       ? packed
       : groupParallelBatchFetches(
           compressProductsIntoDeepWave(
-            peelLeadingEntityFetches(peelRootParallelHeads(packed, stitchingInfo), stitchingInfo),
+            peelLeadingEntityFetches(
+              peelRootParallelHeads(packed, stitchingInfo),
+              stitchingInfo,
+              planCtx,
+            ),
             stitchingInfo,
+            planCtx,
           ),
           stitchingInfo,
+          planCtx,
         ),
     stitchingInfo,
-    { serializeSequences: isMutation, fragments },
+    { serializeSequences: isMutation, fragments, planCtx },
   );
 
   // Entity reuse is always planned for queries; mutations skip at execute.
@@ -8358,9 +8643,21 @@ function buildCompletePlan(
   // fold; drop back-edges so the schedule stays a DAG.
   const acyclic = stripDependsOnCycles(folded);
 
+  // Stamp Federation `@fromContext` rewrites onto entity hops before docs.
+  const rootType = getDefinedRootType(schema, operation.operation);
+  const reservedVariableNames = new Set(
+    (operation.variableDefinitions ?? []).map(d => d.variable.name.value),
+  );
+  const withContext = attachContextArgumentsToPlan(acyclic, schema, stitchingInfo, {
+    operation,
+    rootType,
+    fragments,
+    reservedVariableNames,
+  });
+
   // Prebuild hop documents at plan time (queries + mutations). Root
   // @skip/@include use runIf; nested directives stay on the AST for subgraphs.
-  const withDocs = preparePlanDocuments(acyclic, {
+  const withDocs = preparePlanDocuments(withContext, {
     operation,
     fragments,
     fieldNodesByField: stitchingInfo.fieldNodesByField,
@@ -8507,34 +8804,37 @@ function peelRootParallelHeads(node: StitchPlanNode, stitchingInfo: StitchingInf
 function peelLeadingEntityFetches(
   node: StitchPlanNode,
   stitchingInfo: StitchingInfo,
+  planCtx?: PlanCtx,
 ): StitchPlanNode {
   if (node.kind === 'Island') {
     return node.continue
       ? {
           ...node,
-          continue: peelLeadingEntityFetches(node.continue, stitchingInfo),
+          continue: peelLeadingEntityFetches(node.continue, stitchingInfo, planCtx),
         }
       : node;
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
-      ifClause: node.ifClause ? peelLeadingEntityFetches(node.ifClause, stitchingInfo) : undefined,
+      ifClause: node.ifClause
+        ? peelLeadingEntityFetches(node.ifClause, stitchingInfo, planCtx)
+        : undefined,
       elseClause: node.elseClause
-        ? peelLeadingEntityFetches(node.elseClause, stitchingInfo)
+        ? peelLeadingEntityFetches(node.elseClause, stitchingInfo, planCtx)
         : undefined,
     };
   }
   if (node.kind === 'Sequence') {
     return {
       kind: 'Sequence',
-      nodes: node.nodes.map(c => peelLeadingEntityFetches(c, stitchingInfo)),
+      nodes: node.nodes.map(c => peelLeadingEntityFetches(c, stitchingInfo, planCtx)),
     };
   }
   if (node.kind !== 'Parallel' || node.nodes.length < 2) {
     return node;
   }
-  const children = node.nodes.map(c => peelLeadingEntityFetches(c, stitchingInfo));
+  const children = node.nodes.map(c => peelLeadingEntityFetches(c, stitchingInfo, planCtx));
 
   const lifted: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
   const rests: StitchPlanNode[] = [];
@@ -8558,9 +8858,13 @@ function peelLeadingEntityFetches(
     const siblings = children.filter(c => c !== child);
     const blocked = siblings.some(
       sib =>
-        sequenceContainsFetchDependingOn(sib, head, stitchingInfo) ||
-        (sib.kind === 'Fetch' ? fetchDependsOn(stitchingInfo, head, sib) : false) ||
-        collectFetchesDeep(sib).some(f => fetchDependsOn(stitchingInfo, head, f)),
+        sequenceContainsFetchDependingOn(sib, head, stitchingInfo, planCtx) ||
+        (sib.kind === 'Fetch'
+          ? fetchDependsOn(stitchingInfo, head, sib, undefined, planCtx)
+          : false) ||
+        collectFetchesDeep(sib).some(f =>
+          fetchDependsOn(stitchingInfo, head, f, undefined, planCtx),
+        ),
     );
     if (blocked) {
       kept.push(child);
@@ -8614,12 +8918,13 @@ function collectFetchesDeep(
 function compressProductsIntoDeepWave(
   node: StitchPlanNode,
   stitchingInfo: StitchingInfo,
+  planCtx?: PlanCtx,
 ): StitchPlanNode {
   if (node.kind === 'Island') {
     return node.continue
       ? {
           ...node,
-          continue: compressProductsIntoDeepWave(node.continue, stitchingInfo),
+          continue: compressProductsIntoDeepWave(node.continue, stitchingInfo, planCtx),
         }
       : node;
   }
@@ -8627,23 +8932,23 @@ function compressProductsIntoDeepWave(
     return {
       ...node,
       ifClause: node.ifClause
-        ? compressProductsIntoDeepWave(node.ifClause, stitchingInfo)
+        ? compressProductsIntoDeepWave(node.ifClause, stitchingInfo, planCtx)
         : undefined,
       elseClause: node.elseClause
-        ? compressProductsIntoDeepWave(node.elseClause, stitchingInfo)
+        ? compressProductsIntoDeepWave(node.elseClause, stitchingInfo, planCtx)
         : undefined,
     };
   }
   if (node.kind === 'Parallel') {
     return {
       kind: 'Parallel',
-      nodes: node.nodes.map(c => compressProductsIntoDeepWave(c, stitchingInfo)),
+      nodes: node.nodes.map(c => compressProductsIntoDeepWave(c, stitchingInfo, planCtx)),
     };
   }
   if (node.kind !== 'Sequence') {
     return node;
   }
-  const nodes = node.nodes.map(c => compressProductsIntoDeepWave(c, stitchingInfo));
+  const nodes = node.nodes.map(c => compressProductsIntoDeepWave(c, stitchingInfo, planCtx));
   const flat: StitchPlanNode[] = [];
   for (const n of nodes) {
     if (n.kind === 'Sequence') {
@@ -8674,7 +8979,9 @@ function compressProductsIntoDeepWave(
     const midFetches = collectFetchesDeep(next);
     if (
       midFetches.some(
-        m => fetchDependsOn(stitchingInfo, cur, m) || fetchDependsOn(stitchingInfo, m, cur),
+        m =>
+          fetchDependsOn(stitchingInfo, cur, m, undefined, planCtx) ||
+          fetchDependsOn(stitchingInfo, m, cur, undefined, planCtx),
       )
     ) {
       continue;
@@ -8705,7 +9012,7 @@ function compressProductsIntoDeepWave(
       kind: 'Parallel',
       nodes: mergedParallel,
     });
-    return compressProductsIntoDeepWave(toSeqOrSingle(flat), stitchingInfo);
+    return compressProductsIntoDeepWave(toSeqOrSingle(flat), stitchingInfo, planCtx);
   }
   return toSeqOrSingle(flat);
 }
@@ -8992,6 +9299,46 @@ function collapseSameSubschemaEntityFetches(
     return covering;
   }
 
+  // Keep contextual hops out of shared BatchFetch (no arg injection there).
+  const ordinary: EntityFetchHop[] = [];
+  const contextual: EntityFetchHop[] = [];
+  for (const g of collapsed) {
+    if (
+      selectionHasContextArguments(stitchingInfo, g.subschema, g.entityTypeName, g.selectionSet)
+    ) {
+      contextual.push(g);
+    } else {
+      ordinary.push(g);
+    }
+  }
+  if (contextual.length && ordinary.length === 0) {
+    return contextual.length === 1 ? contextual[0]! : { kind: 'Parallel', nodes: contextual };
+  }
+  if (contextual.length && ordinary.length) {
+    const batchOrdinary =
+      ordinary.length === 1
+        ? ordinary[0]!
+        : ({
+            kind: 'BatchFetch' as const,
+            subschema: ordinary[0]!.subschema,
+            aliases: ordinary.map((g, i) => ({
+              alias: `_e${i}`,
+              entityTypeName: g.entityTypeName,
+              selectionSet: g.selectionSet,
+              flattenPaths: fetchFlattenPaths(g),
+              runIf: g.runIf,
+            })),
+            runIf: ordinary.reduce(
+              (acc: ReturnType<typeof orRunIf>, g) => orRunIf(acc, g.runIf),
+              ordinary[0]!.runIf as ReturnType<typeof orRunIf>,
+            ),
+          } satisfies StitchPlanNode);
+    return {
+      kind: 'Parallel',
+      nodes: [batchOrdinary, ...contextual],
+    };
+  }
+
   return {
     kind: 'BatchFetch',
     subschema: collapsed[0]!.subschema,
@@ -9053,6 +9400,156 @@ function hopFlattenPaths(hop: ExecutableHop): PathSegment[][] {
  * Prefer keeping key path-parent waits (exact parent flatten path, not also
  * at the consumer path) so strip does not strand nested leaves (many-plans f4).
  */
+function attachContextArgumentsToPlan(
+  node: StitchPlanNode,
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+  planCtx: {
+    operation: OperationDefinitionNode;
+    rootType: GraphQLObjectType | null | undefined;
+    fragments?: Record<string, FragmentDefinitionNode>;
+    reservedVariableNames?: ReadonlySet<string>;
+  },
+  variableCounter: { n: number } = { n: 0 },
+): StitchPlanNode {
+  if (node.kind === 'Sequence' || node.kind === 'Parallel') {
+    return {
+      kind: node.kind,
+      nodes: node.nodes.map(n =>
+        attachContextArgumentsToPlan(n, schema, stitchingInfo, planCtx, variableCounter),
+      ),
+    };
+  }
+  if (node.kind === 'Condition') {
+    return {
+      ...node,
+      ifClause: node.ifClause
+        ? attachContextArgumentsToPlan(
+            node.ifClause,
+            schema,
+            stitchingInfo,
+            planCtx,
+            variableCounter,
+          )
+        : undefined,
+      elseClause: node.elseClause
+        ? attachContextArgumentsToPlan(
+            node.elseClause,
+            schema,
+            stitchingInfo,
+            planCtx,
+            variableCounter,
+          )
+        : undefined,
+    };
+  }
+  if (node.kind === 'Island') {
+    return node.continue
+      ? {
+          ...node,
+          continue: attachContextArgumentsToPlan(
+            node.continue,
+            schema,
+            stitchingInfo,
+            planCtx,
+            variableCounter,
+          ),
+        }
+      : node;
+  }
+  if (node.kind === 'BatchFetch') {
+    // Contextual aliases must not share the raw BatchFetch document (no arg
+    // injection). Expand them to Fetch hops that carry contextArguments.
+    // Preserve BatchFetch id/dependsOn on each expanded Fetch so dataflow
+    // schedule stays valid (completesIds covers the original batch id).
+    const ordinary: typeof node.aliases = [];
+    const contextual: StitchPlanNode[] = [];
+    for (const alias of node.aliases) {
+      if (
+        !selectionHasContextArguments(
+          stitchingInfo,
+          node.subschema,
+          alias.entityTypeName,
+          alias.selectionSet,
+        )
+      ) {
+        ordinary.push(alias);
+        continue;
+      }
+      const path = alias.flattenPaths[0] ?? [];
+      const contextArguments = buildContextArgumentsForFetch(
+        schema,
+        stitchingInfo,
+        node.subschema,
+        alias.entityTypeName,
+        alias.selectionSet,
+        path,
+        variableCounter,
+        {
+          operation: planCtx.operation,
+          rootType: planCtx.rootType,
+          fragments: planCtx.fragments,
+          reservedVariableNames: planCtx.reservedVariableNames,
+        },
+      );
+      contextual.push({
+        kind: 'Fetch',
+        id: node.id,
+        completesIds: node.completesIds ?? (node.id ? [node.id] : undefined),
+        dependsOn: node.dependsOn,
+        subschema: node.subschema,
+        entityTypeName: alias.entityTypeName,
+        selectionSet: alias.selectionSet,
+        flattenPaths: alias.flattenPaths,
+        runIf: alias.runIf,
+        ...(contextArguments ? { contextArguments } : {}),
+      });
+    }
+    if (!contextual.length) {
+      return node;
+    }
+    if (!ordinary.length) {
+      return contextual.length === 1 ? contextual[0]! : { kind: 'Parallel', nodes: contextual };
+    }
+    const batchRest: StitchPlanNode = { ...node, aliases: ordinary };
+    return { kind: 'Parallel', nodes: [batchRest, ...contextual] };
+  }
+  if (node.kind === 'Fetch') {
+    if (
+      !node.entityTypeName ||
+      !node.flattenPaths?.length ||
+      !selectionHasContextArguments(
+        stitchingInfo,
+        node.subschema,
+        node.entityTypeName,
+        node.selectionSet,
+      )
+    ) {
+      return node;
+    }
+    // Representative parentDepth from flattenPaths[0]; execute resolves the
+    // nearest provider per entity via providerTypeNames (multi-path safe).
+    const path = node.flattenPaths[0]!;
+    const contextArguments = buildContextArgumentsForFetch(
+      schema,
+      stitchingInfo,
+      node.subschema,
+      node.entityTypeName,
+      node.selectionSet,
+      path,
+      variableCounter,
+      {
+        operation: planCtx.operation,
+        rootType: planCtx.rootType,
+        fragments: planCtx.fragments,
+        reservedVariableNames: planCtx.reservedVariableNames,
+      },
+    );
+    return contextArguments ? { ...node, contextArguments } : node;
+  }
+  return node;
+}
+
 function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
   const hops: ExecutableHop[] = [];
   collectExecutableHops(root, hops, {});
@@ -9640,6 +10137,26 @@ function withFoldScheduleMeta(
       dependsOn: depList.length ? depList : collapsed.dependsOn,
     };
   }
+  if (collapsed.kind === 'Parallel') {
+    // Late fold may return Parallel(ordinary BatchFetch, contextual Fetches).
+    return {
+      kind: 'Parallel',
+      nodes: collapsed.nodes.map((child, i) => {
+        if (child.kind !== 'Fetch' && child.kind !== 'BatchFetch') {
+          return child;
+        }
+        const childCompletes =
+          child.completesIds ??
+          (child.id ? [child.id] : i === 0 && completesIds.length ? completesIds : undefined);
+        return {
+          ...child,
+          id: child.id ?? (i === 0 ? completesIds[0] : undefined) ?? child.id,
+          completesIds: childCompletes?.length ? childCompletes : child.completesIds,
+          dependsOn: i === 0 && depList.length ? depList : child.dependsOn,
+        };
+      }),
+    };
+  }
   return collapsed;
 }
 
@@ -9653,26 +10170,29 @@ function withFoldScheduleMeta(
 function groupParallelBatchFetches(
   node: StitchPlanNode,
   stitchingInfo: StitchingInfo,
+  planCtx?: PlanCtx,
 ): StitchPlanNode {
   if (node.kind === 'Island') {
     return node.continue
       ? {
           ...node,
-          continue: groupParallelBatchFetches(node.continue, stitchingInfo),
+          continue: groupParallelBatchFetches(node.continue, stitchingInfo, planCtx),
         }
       : node;
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
-      ifClause: node.ifClause ? groupParallelBatchFetches(node.ifClause, stitchingInfo) : undefined,
+      ifClause: node.ifClause
+        ? groupParallelBatchFetches(node.ifClause, stitchingInfo, planCtx)
+        : undefined,
       elseClause: node.elseClause
-        ? groupParallelBatchFetches(node.elseClause, stitchingInfo)
+        ? groupParallelBatchFetches(node.elseClause, stitchingInfo, planCtx)
         : undefined,
     };
   }
   if (node.kind === 'Sequence') {
-    const mapped = node.nodes.map(c => groupParallelBatchFetches(c, stitchingInfo));
+    const mapped = node.nodes.map(c => groupParallelBatchFetches(c, stitchingInfo, planCtx));
     // Consecutive independent entity Fetches can BatchFetch. Stop the run when
     // a hop depends on an earlier hop in the run (requires-with-argument:
     // D.comments → C.authorId → D.author must stay sequenced).
@@ -9692,8 +10212,8 @@ function groupParallelBatchFetches(
         }
         const blocked = run.some(
           earlier =>
-            fetchDependsOn(stitchingInfo, hop, earlier) ||
-            fetchDependsOn(stitchingInfo, earlier, hop),
+            fetchDependsOn(stitchingInfo, hop, earlier, undefined, planCtx) ||
+            fetchDependsOn(stitchingInfo, earlier, hop, undefined, planCtx),
         );
         if (blocked) {
           break;
@@ -9704,7 +10224,9 @@ function groupParallelBatchFetches(
       if (run.length < 2) {
         out.push(...run);
       } else {
-        out.push(groupParallelBatchFetches({ kind: 'Parallel', nodes: run }, stitchingInfo));
+        out.push(
+          groupParallelBatchFetches({ kind: 'Parallel', nodes: run }, stitchingInfo, planCtx),
+        );
       }
     }
     return out.length === 1 ? out[0]! : { kind: 'Sequence', nodes: out };
@@ -9712,7 +10234,7 @@ function groupParallelBatchFetches(
   if (node.kind !== 'Parallel') {
     return node;
   }
-  const children = node.nodes.map(c => groupParallelBatchFetches(c, stitchingInfo));
+  const children = node.nodes.map(c => groupParallelBatchFetches(c, stitchingInfo, planCtx));
   const entityFetches = children.filter(isEntityFetchHop);
   if (entityFetches.length < 2) {
     return { kind: 'Parallel', nodes: children };
@@ -10308,6 +10830,7 @@ function annotateFetchDeps(
   opts: {
     serializeSequences?: boolean;
     fragments?: Record<string, FragmentDefinitionNode>;
+    planCtx?: PlanCtx;
   } = {},
 ): StitchPlanNode {
   const fetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
@@ -10320,12 +10843,13 @@ function annotateFetchDeps(
   }
   const ids = fetches.map((_, i) => `f${i}`);
   const depIds: string[][] = fetches.map(() => []);
+  const fragments = opts.fragments ?? opts.planCtx?.fragments;
   for (let i = 0; i < fetches.length; i++) {
     for (let j = 0; j < fetches.length; j++) {
       if (i === j) {
         continue;
       }
-      if (fetchDependsOn(stitchingInfo, fetches[i]!, fetches[j]!, opts.fragments)) {
+      if (fetchDependsOn(stitchingInfo, fetches[i]!, fetches[j]!, fragments, opts.planCtx)) {
         depIds[i]!.push(ids[j]!);
       }
     }
