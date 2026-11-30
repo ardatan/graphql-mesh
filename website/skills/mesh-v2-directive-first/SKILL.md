@@ -54,6 +54,17 @@ Do this:
 
 ## Docs to fetch (Markdown twins)
 
+Use the docs **base URL including path**, then append the paths below.
+
+- Production: `https://the-guild.dev/graphql/mesh`
+- Root-mounted PR previews: replace that **entire** base URL with the preview origin (do not keep
+  `/graphql/mesh` on root-mounted hosts)
+
+Examples: `https://the-guild.dev/graphql/mesh/v2/ai.md`,
+`https://the-guild.dev/graphql/mesh/llms.txt`.
+
+Paths to append:
+
 - Introduction: `/v2.md`
 - Hand-write: `/v2/paths/hand-write.md`
 - Generate: `/v2/paths/generate.md`
@@ -67,5 +78,5 @@ Do this:
 - Protocols: `/v2/protocols.md` (http-rest, sql, protobuf, …)
 - AI-assisted authoring: `/v2/ai/ai-assisted-authoring.md`
 
-Site `llms.txt` lists every `/v2/**.md` twin. Skills (this file) are the agent lever; `llms.txt` is
-the site-for-LLMs index.
+Site `llms.txt` (same base URL) lists every `/v2/**.md` twin. Skills (this file) are the agent
+lever; `llms.txt` is the site-for-LLMs index.
