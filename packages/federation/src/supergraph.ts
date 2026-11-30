@@ -165,14 +165,6 @@ export interface GetStitchingOptionsFromSupergraphSdlOpts {
   batchDelegateOptions?: MergedTypeConfig['dataLoaderOptions'];
 
   handleProgressiveOverride?: ProgressiveOverrideHandler;
-
-  /**
-   * Mutate the filtered public schema before backbone root proxies attach.
-   * Runs after `filterInternalFieldsAndTypes`, before the single attach.
-   * Replacements must keep `extensions.stitchingInfo` (stitch restores it when
-   * omitted; see stitch `onStitchedSchema` contract).
-   */
-  onStitchedSchema?(schema: GraphQLSchema): GraphQLSchema | void;
 }
 
 export interface ProgressiveOverrideInfo {
@@ -2240,7 +2232,6 @@ export function getStitchingOptionsFromSupergraphSdl(
       opts.onSubschemaConfig(subschema as FederationSubschemaConfig);
     }
   }
-  const userOnStitchedSchema = opts.onStitchedSchema;
   return {
     subschemas,
     typeDefs: additionalTypeDefs,
@@ -2260,13 +2251,7 @@ export function getStitchingOptionsFromSupergraphSdl(
       ? { handleProgressiveOverride: opts.handleProgressiveOverride }
       : {}),
     // Filter join internals then user hook — stitch attaches proxies after this.
-    onStitchedSchema(schema: GraphQLSchema) {
-      let next = filterInternalFieldsAndTypes(schema);
-      if (userOnStitchedSchema) {
-        next = userOnStitchedSchema(next) || next;
-      }
-      return next;
-    },
+    onStitchedSchema: filterInternalFieldsAndTypes,
   };
 }
 
@@ -2290,49 +2275,8 @@ export interface GetStitchedSchemaFromSupergraphSdlOpts extends GetStitchingOpti
  * `localFields`. External post-stitch mapSchema is unsupported.
  */
 export function getStitchedSchemaFromSupergraphSdl(opts: GetStitchedSchemaFromSupergraphSdlOpts) {
-  // Build filter without the user hook so we can guarantee filter once and
-  // opts.onStitchedSchema once after onStitchingOptions (wrap / restore /
-  // replace must not double-prefix root fields).
-  const userOnStitchedSchema = opts.onStitchedSchema;
-  const stitchSchemasOpts = getStitchingOptionsFromSupergraphSdl({
-    ...opts,
-    onStitchedSchema: undefined,
-  });
-  const filterOnStitchedSchema = stitchSchemasOpts.onStitchedSchema!;
-  // Capture progressive-override stitch opts before onStitchingOptions — that
-  // hook may replace the options object and drop labels/handler.
-  const progressiveOverrideLabels = stitchSchemasOpts.overrideLabels;
-  const progressiveOverrideHandler = stitchSchemasOpts.handleProgressiveOverride;
+  const stitchSchemasOpts = getStitchingOptionsFromSupergraphSdl(opts);
   opts.onStitchingOptions?.(stitchSchemasOpts);
-  // Restore only when the hook cleared them — keep hook replacements.
-  if (progressiveOverrideLabels != null && stitchSchemasOpts.overrideLabels == null) {
-    stitchSchemasOpts.overrideLabels = progressiveOverrideLabels;
-  }
-  if (progressiveOverrideHandler != null && stitchSchemasOpts.handleProgressiveOverride == null) {
-    stitchSchemasOpts.handleProgressiveOverride = progressiveOverrideHandler;
-  }
-  const afterHook = stitchSchemasOpts.onStitchedSchema ?? filterOnStitchedSchema;
-
-  stitchSchemasOpts.onStitchedSchema = (schema: GraphQLSchema) => {
-    let next = filterOnStitchedSchema(schema) || schema;
-    if (afterHook === filterOnStitchedSchema || afterHook === userOnStitchedSchema) {
-      // Unchanged, or restored raw user hook: apply user once after filter.
-      if (userOnStitchedSchema) {
-        next = userOnStitchedSchema(next) || next;
-      }
-    } else {
-      // Replacement or wrap of the filter hook: user once, then the post-filter
-      // hook once. Non-delegating replacements receive the filtered schema;
-      // wraps that re-call filter see an already-filtered schema (idempotent).
-      if (userOnStitchedSchema) {
-        next = userOnStitchedSchema(next) || next;
-      }
-      next = afterHook(next) || next;
-    }
-    // Progressive-override labels/handler come from stitchSchemas opts →
-    // stitchingInfo (re-applied after this hook inside stitchSchemas).
-    return next;
-  };
   return stitchSchemas(stitchSchemasOpts);
 }
 

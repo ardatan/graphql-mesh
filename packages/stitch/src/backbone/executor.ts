@@ -6,8 +6,7 @@ import {
   type GraphQLSchema,
   type OperationDefinitionNode,
 } from 'graphql';
-import { createDefaultExecutor } from '@graphql-tools/delegate';
-import { getFragmentsFromDocument } from '@graphql-tools/executor';
+import { executorFromSchema, getFragmentsFromDocument } from '@graphql-tools/executor';
 import {
   getOperationASTFromRequest,
   isAsyncIterable,
@@ -105,119 +104,14 @@ const OVERRIDE_LABELS_CONTEXT_KEY = Symbol.for('hive.gateway.overrideLabels');
 /** schema → document → Map keyed by `${operationName}::${sortedLabels}`. */
 const plansBySchema = new WeakMap<GraphQLSchema, WeakMap<DocumentNode, Map<string, StitchPlan>>>();
 
-/**
- * Prefer root-proxy `request.info`; otherwise a request-derived stand-in that
- * still exposes `operation` so handlers like
- * `(_l, _c, info) => info.operation.name?.value === 'Canary'` keep working.
- *
- * Pre-plan only: progressive-override handlers are sync (`=== true`); there is
- * no graphql-js execution lifecycle here, so `getAsyncHelpers().track` is a
- * deliberate no-op (same as experimental `stitch/src/executor.ts`). Abort
- * still forwards `request.signal` when present.
- */
-function resolveInfoForProgressiveOverride(
+function getCachedPlan(
+  schema: GraphQLSchema,
   request: ExecutionRequest,
-  schema: GraphQLSchema,
   operation: OperationDefinitionNode,
-): GraphQLResolveInfo {
-  if (request.info != null) {
-    return request.info;
-  }
-  return {
-    schema,
-    operation,
-    fieldName: '',
-    fieldNodes: [],
-    returnType: undefined as any,
-    parentType: undefined as any,
-    path: undefined as any,
-    fragments: EMPTY_FRAGMENTS,
-    rootValue: request.rootValue,
-    variableValues: request.variables ?? {},
-    getAbortSignal: () => request.signal,
-    getAsyncHelpers: () => ({
-      promiseAll: Promise.all.bind(Promise),
-      // No AsyncWorkTracker / completion hooks on this pre-plan stand-in.
-      track: () => undefined,
-    }),
-  } as unknown as GraphQLResolveInfo;
-}
-
-/**
- * When no gateway `OVERRIDE_LABELS_CONTEXT_KEY` bag is on the request, evaluate
- * standalone `handleProgressiveOverride` against schema labels before planning.
- * Sync `true` only; async/throwing handlers are treated as inactive for the key.
- * `info` is real resolver info or a request-derived stand-in with `operation`.
- * Gateway bags stay authoritative when present.
- */
-function resolveStandaloneActiveLabels(
-  schema: GraphQLSchema,
-  context: Record<string, any> | undefined,
-  info: GraphQLResolveInfo,
-): string[] {
-  const stitchingInfo = schema.extensions?.stitchingInfo as
-    | {
-        overrideLabels?: ReadonlySet<string> | readonly string[];
-        handleProgressiveOverride?: (
-          label: string,
-          context: any,
-          info: GraphQLResolveInfo,
-        ) => boolean;
-      }
-    | undefined;
-  const overrideLabels =
-    stitchingInfo?.overrideLabels ??
-    (schema.extensions?.overrideLabels as ReadonlySet<string> | readonly string[] | undefined);
-  const handler = stitchingInfo?.handleProgressiveOverride;
-  if (overrideLabels == null || handler == null) {
-    return [];
-  }
-  const enabled: string[] = [];
-  for (const label of overrideLabels) {
-    try {
-      const on = handler(String(label), context ?? {}, info);
-      if (on === true) {
-        enabled.push(String(label));
-      }
-    } catch {
-      // ignore async/throwing handlers for the cache key
-    }
-  }
-  return enabled;
-}
-
-/** Sentinel incomplete plan when the request has no selectable operation. */
-const MISSING_OPERATION_PLAN: StitchPlan = Object.freeze({
-  operation: null as any,
-  fragments: EMPTY_FRAGMENTS,
-  root: EMPTY_PARALLEL,
-  incomplete: true,
-  incompleteReasons: Object.freeze(['Missing operation']) as unknown as string[],
-});
-
-function getCachedPlan(schema: GraphQLSchema, request: ExecutionRequest): StitchPlan {
-  const operation = getOperationASTFromRequest(request);
-  if (!operation) {
-    return MISSING_OPERATION_PLAN;
-  }
-  // Gateway bag (OVERRIDE_LABELS_CONTEXT_KEY) is authoritative when present —
-  // including an empty Set (all labels off). When missing, evaluate standalone
-  // progressive-override handlers before plan-cache lookup so decisions land
-  // in the cache key and buildStitchPlan sees the same active set.
-  // Materialize once so one-shot iterators are not exhausted by the cache key
-  // before buildStitchPlan reads the same labels.
-  const activeLabelsRaw = request.context?.[OVERRIDE_LABELS_CONTEXT_KEY];
-  const activeLabels: string[] =
-    activeLabelsRaw != null && typeof (activeLabelsRaw as any)[Symbol.iterator] === 'function'
-      ? [...(activeLabelsRaw as Iterable<string>)].map(String)
-      : resolveStandaloneActiveLabels(
-          schema,
-          request.context,
-          resolveInfoForProgressiveOverride(request, schema, operation),
-        );
+): StitchPlan {
   const operationName = request.operationName ?? '';
-  // JSON array keeps label boundaries unambiguous (labels may contain commas).
-  const sortedLabels = JSON.stringify([...activeLabels].sort());
+  const activeLabels = request.context?.[OVERRIDE_LABELS_CONTEXT_KEY];
+  const sortedLabels = activeLabels ? JSON.stringify([...activeLabels].sort()) : '';
   const key = `${operationName}::${sortedLabels}`;
 
   let byDocument = plansBySchema.get(schema);
@@ -262,7 +156,7 @@ export function executor(
     (operation && operation.operation === 'subscription') ||
     documentHasDeferOrStream(request)
   ) {
-    return createDefaultExecutor(schema)(request);
+    return executorFromSchema(schema)(request);
   }
 
   if (operation == null) {
@@ -276,7 +170,7 @@ export function executor(
     };
   }
 
-  const plan = getCachedPlan(schema, request);
+  const plan = getCachedPlan(schema, request, operation);
 
   if (plan.incomplete) {
     return {
