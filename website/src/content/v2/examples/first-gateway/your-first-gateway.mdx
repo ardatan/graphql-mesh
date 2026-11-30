@@ -102,7 +102,6 @@ folder you need:
 
 ```ts filename="mesh.config.ts"
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
-import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
 import { loadOpenAPISubgraph } from '@omnigraph/openapi'
 
 export const composeConfig = defineComposeConfig({
@@ -115,12 +114,13 @@ export const composeConfig = defineComposeConfig({
     }
   ]
 })
-
-// Node / Hive Gateway CLI: omit `transports` -- Connect (and other common kinds) auto-load
-// from installed `@graphql-mesh/transport-*` packages. Pass an explicit `transports` map for
-// bundled / serverless / `@graphql-hive/gateway-runtime` (see Hive Gateway).
-export const gatewayConfig = defineGatewayConfig({})
 ```
+
+Compose alone is enough for Node / Hive Gateway CLI: `hive-gateway supergraph` serves the printed
+file with no `gatewayConfig` / `gateway.config.ts`. Add a gateway config only when you need plugins,
+`additionalResolvers`, or an explicit `transports` map (bundled / serverless /
+`@graphql-hive/gateway-runtime`) -- see [Hive Gateway](/v2/serve/hive-gateway#transports). Keep
+`@graphql-mesh/transport-*` packages installed so kinds can auto-load.
 
 The configuration is straightforward: one subgraph named `Books`, loaded from the OpenAPI URL. Mesh
 translates the OpenAPI JSON into GraphQL subgraph SDL.
