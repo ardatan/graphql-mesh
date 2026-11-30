@@ -64,7 +64,7 @@ seen real emitted directive SDL. Stages 2-3 extend Track (<DirectiveRef name="co
 | Slice                     | Hive Gateway (JS/TS) | Apollo Router                                                                               |
 | ------------------------- | -------------------- | ------------------------------------------------------------------------------------------- |
 | Full multi-protocol graph | Yes                  | No -- use [Serve Subgraph](/v2/serve-subgraph) for SQL/protobuf peers                       |
-| Connect Reviews slice     | Yes                  | Yes (Connectors native)                                                                     |
+| Connect Reviews slice     | Yes                  | Yes (Connect)                                                                               |
 | gRPC slice                | Yes                  | No -- Hive Gateway subgraph or `buildSubgraphSchema` ([Serve Subgraph](/v2/serve-subgraph)) |
 
 ## Packages
@@ -203,7 +203,7 @@ cp reviews-subgraph.graphql reviews.graphql
 # Config 2: schema: './reviews.graphql' (+ chinook still loaded or owned)
 pnpm exec mesh-compose -o supergraph.graphql
 pnpm exec hive-gateway supergraph
-./router --supergraph supergraph.graphql # Apollo Router (Connect Reviews; Connectors native)
+./router --supergraph supergraph.graphql # Apollo Router (Connect Reviews)
 ```
 
 ```ts
@@ -337,7 +337,7 @@ export const gatewayConfig = defineGatewayConfig({
 # Assumes Packages install above
 pnpm exec mesh-compose -o supergraph.graphql
 pnpm exec hive-gateway supergraph
-# Connect Reviews on Apollo Router only (Connectors native):
+# Connect Reviews on Apollo Router only (Connect):
 ./router --supergraph supergraph.graphql
 ```
 

@@ -51,9 +51,9 @@ v2 keeps Composition + Hive Gateway, and keeps generate. What shifts is the **au
   humans and AI can read and write the same `.graphql` loaders emit.
 - **HTTP/REST Connectors-adapted:** HTTP mapping follows
   <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef>
-  (`@connect` / `@source`). Connectors run natively on Hive Gateway and Apollo Router; Mesh
-  protocols (<ProtocolRef name="sql" />, <ProtocolRef name="protobuf" />, ...) stay first-class on
-  Hive Gateway (or behind Apollo Router via [Serve Subgraph](/v2/serve-subgraph)).
+  (`@connect` / `@source`). Hive Gateway and Apollo Router both run Connect SDL; Mesh protocols
+  (<ProtocolRef name="sql" />, <ProtocolRef name="protobuf" />, ...) stay first-class on Hive
+  Gateway (or behind Apollo Router via [Serve Subgraph](/v2/serve-subgraph)).
 - **Hand-write as a first-class skill:** humans and AI write (or edit) the same directive surface
   loaders emit -- [Hand-write](/v2/paths/hand-write),
   [Reading generated SDL](/v2/guides/reading-generated-sdl).
