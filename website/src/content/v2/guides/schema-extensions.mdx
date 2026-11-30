@@ -51,8 +51,20 @@ type Track @key(fields: "id", resolvable: false) {
 
 Compose config can add `additionalTypeDefs` (often with `@resolveTo` as **additional resolvers**)
 for gateway-local fields that are not owned by an upstream. Prefer that only when entity joins
-cannot express the field. Keep those defs in a checked-in `.graphql` and list them beside other
-subgraphs so registry publish stays the same UX.
+cannot express the field.
+
+**`additionalTypeDefs` is optional.** Three paths for the same kind of hop:
+
+1. Compose `additionalTypeDefs` with `@resolveTo` (inline in `mesh.config.ts`)
+2. Extra subgraph `.graphql` with `@resolveTo` (wire as its own Compose subgraph entry, or merge
+   into existing hand SDL) -- preferred when you want checked-in SDL and registry publish UX
+3. Type-only `additionalTypeDefs` (or subgraph type extensions) + Hive Gateway `additionalResolvers`
+   with the
+   [in-context SDK](/v2/examples/first-gateway/extending-schema#in-context-sdk-contextsourcequery)
+   (`context.Source.Query…`) -- no `@resolveTo`
+
+First Gateway walkthrough:
+[Combine Multiple Sources](/v2/examples/first-gateway/combine-sources#setup-hierarchy-with-nested-fields).
 
 {/* prettier-ignore */}
 ```graphql
@@ -61,7 +73,7 @@ extend schema
   @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
 
 extend type Book {
-  # Delegate Book.authorId → Query.authorById on the "authors" subgraph
+  # Delegate Book.authorId to Query.authorById on the "authors" subgraph
   author: Author
     @resolveTo(
       sourceName: "authors"

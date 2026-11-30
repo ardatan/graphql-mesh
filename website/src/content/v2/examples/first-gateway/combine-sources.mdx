@@ -168,13 +168,11 @@ export const composeConfig = defineComposeConfig({
   ]
 })
 
-export const gatewayConfig = defineGatewayConfig({
-  transports: {
-    connect: import('@graphql-mesh/transport-connect'),
-    http: import('@graphql-mesh/transport-http'),
-    protobuf: import('@graphql-mesh/transport-protobuf')
-  }
-})
+// Node / Hive Gateway CLI: omit `transports` -- kinds auto-load from installed
+// `@graphql-mesh/transport-*` packages. Keep those packages in dependencies.
+// Explicit `transports` map is required for bundled / serverless /
+// `@graphql-hive/gateway-runtime` (see Hive Gateway transports section).
+export const gatewayConfig = defineGatewayConfig({})
 ```
 
 Compose once and inspect the printed roots. A "raw" merge looks like unwanted Queries, noisy names,
@@ -246,8 +244,22 @@ Needed fields:
 - `Sells.book: Book` -- book for a sell row
 - `Book.author: …` -- author for a book (Author type name from Authors emit)
 
-v0 used `additionalTypeDefs` + `additionalResolvers`. In v2, extend types in Compose
-`additionalTypeDefs` and declare hops with Mesh core <DirectiveRef name="resolveTo" />.
+v0 used `additionalTypeDefs` + `additionalResolvers`. In v2 you have three equivalent paths for the
+same nesting:
+
+| Path                                                       | Type extensions                                 | Field hop                                                                                                                            |
+| ---------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| A. Compose `additionalTypeDefs` + `@resolveTo`             | In compose config                               | Declarative Mesh core <DirectiveRef name="resolveTo" />                                                                              |
+| B. Extra subgraph `.graphql` with `@resolveTo`             | Own Compose subgraph entry (or merged hand SDL) | Same `@resolveTo` on that file                                                                                                       |
+| C. Type-only `additionalTypeDefs` + programmatic resolvers | Types only in Compose                           | Hive Gateway `additionalResolvers` + [in-context SDK](/v2/examples/first-gateway/extending-schema#in-context-sdk-contextsourcequery) |
+
+**`additionalTypeDefs` is not required.** Path B puts `@resolveTo` on a checked-in `.graphql` and
+wires it as its own Compose subgraph (see
+[Schema extensions](/v2/guides/schema-extensions#when-you-still-need-extra-sdl-at-compose)). Path C
+skips `@resolveTo` and uses typed `context.Source.Query…` resolvers instead.
+
+This chapter walks path A. Path C is
+[Extending the Schema](/v2/examples/first-gateway/extending-schema).
 
 #### Discover type names from emitted SDL
 
@@ -383,7 +395,55 @@ joins prefer Federation `@lookup` / `@key` + Connect or protocol maps when you o
 ([Hand-write](/v2/paths/hand-write),
 [Entity resolution](/v2/concepts/federation#entity-resolution)).
 
-Programmatic JS resolvers instead of `@resolveTo`: see
+#### Alternative: extra subgraph `.graphql` (path B)
+
+Same hops can live in a file instead of compose `additionalTypeDefs`:
+
+```graphql filename="extensions.graphql"
+extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
+
+extend type Store {
+  bookSells: [Sells!]!
+    @resolveTo(
+      sourceName: "Stores"
+      sourceTypeName: "Query"
+      sourceFieldName: "bookSells"
+      requiredSelectionSet: "{ id }"
+      sourceArgs: { storeId: "{root.id}" }
+    )
+}
+
+extend type Sells {
+  book: Book
+    @resolveTo(
+      sourceName: "Books"
+      sourceTypeName: "Query"
+      sourceFieldName: "AppController_book"
+      requiredSelectionSet: "{ bookId }"
+      sourceArgs: { id: "{root.bookId}" }
+    )
+}
+
+extend type Book {
+  author: authors_v1_Author
+    @resolveTo(
+      sourceName: "Authors"
+      sourceTypeName: "Query"
+      sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
+      requiredSelectionSet: "{ authorId }"
+      sourceArgs: { input: { id: "{root.authorId}" } }
+    )
+}
+```
+
+```ts
+subgraphs: [, /* Books, Authors, Stores … */ { name: 'extensions', schema: './extensions.graphql' }]
+```
+
+Compose validates `@resolveTo` `sourceName` / fields whether they come from config
+`additionalTypeDefs` or subgraph SDL.
+
+Programmatic JS resolvers instead of `@resolveTo` (path C): see
 [Extending the Schema](/v2/examples/first-gateway/extending-schema).
 
 ---
@@ -418,7 +478,8 @@ Details: [Hive Gateway](/v2/serve/hive-gateway), [Serve Supergraph](/v2/serve).
 
 - Configuring subgraphs with OpenAPI, Protobuf, and GraphQL HTTP loaders
 - Shaping the merged schema with Automatic transforms
-- Nesting sources with `additionalTypeDefs` + `@resolveTo`
+- Nesting sources with `@resolveTo` (compose `additionalTypeDefs` **or** an extra subgraph
+  `.graphql`), or type-only extensions + programmatic in-context resolvers
 
 Next: programmatic resolvers, or jump to Music Store / protocol deep dives.
 

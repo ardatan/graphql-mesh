@@ -13,12 +13,17 @@ Classic guide:
 [Extending the unified schema](https://the-guild.dev/graphql/mesh/docs/guides/extending-unified-schema)
 (v0).
 
-[Combine Multiple Sources](/v2/examples/first-gateway/combine-sources) showed nesting with Compose
-`additionalTypeDefs` and <DirectiveRef name="resolveTo" />.
+[Combine Multiple Sources](/v2/examples/first-gateway/combine-sources) showed nesting with
+
+<DirectiveRef name="resolveTo" /> (Compose `additionalTypeDefs` **or** an extra subgraph
+`.graphql`).
 
 Sometimes you want the same field extensions with **programmatic** resolvers: TypeScript that calls
-subgraph SDKs through gateway context. In Mesh v2 that lives on **Hive Gateway**
-`additionalResolvers` (Compose still owns `additionalTypeDefs`).
+subgraph fields through the **in-context SDK** on gateway `context` (`context.Source.Query…`). That
+is the same runtime API as
+[v1 local execution: In-context SDK](/v1/local-execution#in-context-sdk-for-additionalresolvers). In
+Mesh v2 it lives on **Hive Gateway** `additionalResolvers` (Compose still owns type extensions via
+`additionalTypeDefs` or subgraph SDL).
 
 Runnable package:
 [`multiple-sources-prog-resolvers`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/multiple-sources-prog-resolvers).
@@ -82,25 +87,28 @@ export const composeConfig = defineComposeConfig({
 })
 ```
 
-No `@resolveTo` here: resolvers supply the behavior at runtime.
+No `@resolveTo` here: types only in Compose; Hive Gateway `additionalResolvers` supply the behavior
+at runtime (path C in
+[Combine Multiple Sources](/v2/examples/first-gateway/combine-sources#setup-hierarchy-with-nested-fields)).
 
 ### Gateway: resolvers module
+
+On Node / Hive Gateway CLI, omit `transports` so kinds auto-load from installed
+`@graphql-mesh/transport-*` packages (see [Hive Gateway](/v2/serve/hive-gateway#transports)):
 
 ```ts filename="mesh.config.ts"
 import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
 import resolvers from './resolvers'
 
 export const gatewayConfig = defineGatewayConfig({
-  transports: {
-    connect: import('@graphql-mesh/transport-connect'),
-    http: import('@graphql-mesh/transport-http'),
-    protobuf: import('@graphql-mesh/transport-protobuf')
-  },
   additionalResolvers: resolvers
 })
 ```
 
 ```ts filename="resolvers.ts"
+import type { GraphQLResolveInfo } from 'graphql'
+import type { MeshInContextSDK } from './types/incontext-sdk'
+
 const resolvers = {
   Book: {
     author: {
@@ -109,7 +117,12 @@ const resolvers = {
           authorId
         }
       `,
-      resolve: async (root: { authorId: string }, _args: unknown, context: any, info: unknown) => {
+      resolve: async (
+        root: { authorId: string },
+        _args: unknown,
+        context: MeshInContextSDK,
+        info: GraphQLResolveInfo
+      ) => {
         return await context.Authors.Query.authors_v1_AuthorsService_GetAuthor({
           root,
           args: {
@@ -130,7 +143,12 @@ const resolvers = {
           id
         }
       `,
-      resolve: async (root: { id: string }, _args: unknown, context: any, info: unknown) => {
+      resolve: async (
+        root: { id: string },
+        _args: unknown,
+        context: MeshInContextSDK,
+        info: GraphQLResolveInfo
+      ) => {
         return await context.Stores.Query.bookSells({
           root,
           args: {
@@ -149,7 +167,12 @@ const resolvers = {
           bookId
         }
       `,
-      resolve: async (root: { bookId: string }, _args: unknown, context: any, info: unknown) => {
+      resolve: async (
+        root: { bookId: string },
+        _args: unknown,
+        context: MeshInContextSDK,
+        info: GraphQLResolveInfo
+      ) => {
         return await context.Books.Query.AppController_book({
           root,
           args: {
@@ -169,13 +192,44 @@ export default resolvers
 Adjust `AppController_book` / Author type / SDK method names to match your composed subgraphs (same
 discipline as `@resolveTo` `sourceFieldName`).
 
-When Mesh codegen is wired (v0 `.mesh` SDK), you can type the map as `Resolvers` from generated
-output. The companion v2 sample uses a plain object with `context` typed loosely until codegen is
-re-attached.
+Generate `MeshInContextSDK` with `@graphql-mesh/incontext-sdk-codegen` (next section) so `context`
+is typed, not `any`.
 
 ---
 
-## Using the SDK through `context`
+## In-context SDK (`context.Source.Query…`)
+
+This is the **typed in-context path** for `additionalResolvers`: call a subgraph field as
+`context.Authors.Query.…({ root, args, context, info })`. It is **not** the client operation
+`getSdk()` from GraphQL Codegen `typescript-generic-sdk`.
+
+Same idea as v0 `MeshContext` / v1
+[In-context SDK](/v1/schema-extensions#in-context-sdk-typed-additionalresolvers). Mesh package:
+[`@graphql-mesh/incontext-sdk-codegen`](https://github.com/ardatan/graphql-mesh/tree/master/packages/incontext-sdk-codegen).
+It reads the **composed supergraph** and emits `MeshInContextSDK` plus per-subgraph types.
+
+Working example:
+[`e2e/openapi-javascript-wiki`](https://github.com/ardatan/graphql-mesh/tree/master/e2e/openapi-javascript-wiki).
+
+```ts filename="codegen.ts"
+import type { CodegenConfig } from '@graphql-codegen/cli'
+
+const config: CodegenConfig = {
+  schema: './supergraph.graphql',
+  generates: {
+    './types/incontext-sdk.ts': {
+      plugins: ['@graphql-mesh/incontext-sdk-codegen']
+    }
+  }
+}
+
+export default config
+```
+
+```sh
+npx mesh-compose -o supergraph.graphql
+npx graphql-codegen
+```
 
 Look at `Book.author`: it reaches the Authors source through gateway context:
 
@@ -204,18 +258,19 @@ Each SDK method typically accepts:
 
 <Callout type="info">
   Prefer `valuesFromResults` when you need to flatten nested payloads; use `selectionSet` when you
-  need to fetch nested fields from the source field itself.
+  need to fetch nested fields from the source field itself. Prefer `@resolveTo` when the hop is
+  declarative; use the in-context SDK when you need custom TypeScript around the delegated call.
 </Callout>
 
 ---
 
 ## When to use `@resolveTo` vs programmatic resolvers
 
-| Approach                                                        | Where it lives               | Best for                                               |
-| --------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------ |
-| <DirectiveRef name="resolveTo" />                               | Compose `additionalTypeDefs` | Declarative hops, portable SDL, fewer runtime hooks    |
-| `additionalResolvers`                                           | Hive Gateway `gatewayConfig` | Custom TS logic, batching knobs, multi-step transforms |
-| Federation `@key` / `@lookup` + Connect or protocol entity maps | Owned subgraph SDL           | Entity-style graphs you hand-write or edit             |
+| Approach                                                        | Where it lives                                   | Best for                                               |
+| --------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------ |
+| <DirectiveRef name="resolveTo" />                               | Compose `additionalTypeDefs` **or** subgraph SDL | Declarative hops, portable SDL, fewer runtime hooks    |
+| `additionalResolvers` + in-context SDK                          | Hive Gateway `gatewayConfig`                     | Custom TS logic, batching knobs, multi-step transforms |
+| Federation `@key` / `@lookup` + Connect or protocol entity maps | Owned subgraph SDL                               | Entity-style graphs you hand-write or edit             |
 
 Most First Gateway nesting stays on `@resolveTo` (chapter 3). Reach for programmatic resolvers when
 the hop needs imperative code.
@@ -247,6 +302,11 @@ Companion: `yarn start-multiple-sources-prog-resolvers` (when scripts match).
     href="/v2/examples/first-gateway/combine-sources"
   />
   <Cards.Card arrow title="Directives: @resolveTo" href="/v2/directives#resolveTo" />
+  <Cards.Card
+    arrow
+    title="v1 In-context SDK"
+    href="/v1/schema-extensions#in-context-sdk-typed-additionalresolvers"
+  />
   <Cards.Card arrow title="Automatic transforms" href="/v2/transforms/automatic" />
   <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
   <Cards.Card
