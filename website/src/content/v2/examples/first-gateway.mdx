@@ -1,14 +1,14 @@
 ---
 description:
-  First Gateway example -- Books OpenAPI, Authors gRPC, and Stores GraphQL composed for Hive Gateway
-  (Mesh v2 rewrite of the classic first-gateway docs)
+  v0 docs style First Gateway -- Books OpenAPI, Authors gRPC, and Stores GraphQL composed for Hive
+  Gateway (Mesh v2 rewrite of the classic first-gateway docs)
 ---
 
 import { Callout, Cards } from '@theguild/components'
 import { ConceptRef, DirectiveRef } from '../../../components/v2-directive-ref'
 import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
-# First Gateway (Books / Authors / Stores)
+# v0 docs style First Gateway
 
 Build a Mesh gateway from three sample services: **Books** (REST / OpenAPI), **Authors** (gRPC /
 Protobuf), and **Stores** (GraphQL HTTP). This page rewrites the classic v0 "first Mesh gateway"
@@ -23,13 +23,14 @@ of truth for the v2 shape.
 
 <Callout type="info">
   **Music Store Example** remains the primary staged Generate -> edit -> Hand-write tutorial
-  ([Music Store](/v2/examples/music-store)). This First Gateway page is the Books / Authors / Stores
-  getting-started story: OpenAPI Connect emit, gRPC Mesh protocol, GraphQL HTTP peer, transforms,
-  and `@resolveTo` joins -- rewritten off the old `/docs/getting-started/*` guides.
+  ([Music Store](/v2/examples/music-store)). This v0 docs style First Gateway page is the Books /
+  Authors / Stores getting-started story: OpenAPI Connect emit, gRPC Mesh protocol, GraphQL HTTP
+  peer, transforms, and `@resolveTo` joins -- rewritten off the old `/docs/getting-started/*`
+  guides.
 </Callout>
 
 <V2FlowDiagram
-  ariaLabel="First Gateway: Books then Authors and Stores through Composition to Hive Gateway"
+  ariaLabel="v0 docs style First Gateway: Books then Authors and Stores through Composition to Hive Gateway"
   caption="Start with Books alone, then compose all three and shape joins."
   steps={[
     { title: 'Books', lines: ['OpenAPI → Connect'], accent: true },
