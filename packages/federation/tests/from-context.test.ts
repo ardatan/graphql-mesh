@@ -186,6 +186,13 @@ describe('Federation @context / @fromContext', () => {
       contextProviders?: Record<string, string[]>;
       subschemaMap: Map<unknown, { merge?: Record<string, { fields?: Record<string, unknown> }> }>;
     };
+    
+    console.error('OPTS providers would be via stitch; stitchingInfo keys', Object.keys(stitchingInfo||{}));
+    console.error('contextProviders', stitchingInfo.contextProviders);
+    for (const s of stitchingInfo.subschemaMap.values()) {
+      console.error('sub', (s as any).name, 'amount', JSON.stringify((s as any).merge?.Transaction?.fields?.amount));
+    }
+
     expect(stitchingInfo.contextProviders?.['accounts__userContext']).toContain('User');
     // Providers live on stitchingInfo via stitchSchemas({ contextProviders }),
     // not schema.extensions.contextProviders.
