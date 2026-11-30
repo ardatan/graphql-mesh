@@ -52,7 +52,7 @@
     "@graphql-tools/utils": "^13.2.3",
     "@whatwg-node/fetch": "^0.12.1",
     "@whatwg-node/promise-helpers": "^2.0.2",
-    "commander": "^15.0.0",
+    "commander": "^15.1.0",
     "dotenv": "^17.4.2"
   },
   "devDependencies": {
