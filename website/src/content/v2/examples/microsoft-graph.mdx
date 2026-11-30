@@ -54,8 +54,8 @@ REST calls for me → messages → from.
 - Microsoft Graph as an **OData** API (`https://graph.microsoft.com/v1.0/$metadata`).
 - Workload surfaces people care about: signed-in user (`me`), mail (`messages`), groups/members,
   OneDrive (`drives` / `driveItem`).
-- A need for GraphQL selection + Connectors native in both gateways, without rewriting Graph by
-  hand.
+- A need for GraphQL selection plus Connect SDL that runs on both gateways, without rewriting Graph
+  by hand.
 
 Nothing yet: Mesh subgraph SDL, Compose config, or gateway serve.
 
@@ -274,8 +274,8 @@ query fetchFilesFromOneDrive {
 
 ## Takeaways
 
-- Microsoft Graph is a **large OData → Connect** generate story -- great enterprise proof that
-  Connectors are native in both gateways, not the first tutorial (Music Store still owns Generate →
+- Microsoft Graph is a **large OData → Connect** generate story -- great enterprise proof that the
+  same Connect SDL runs on both gateways, not the first tutorial (Music Store still owns Generate →
   edit → Hand-write).
 - Auth headers and pinned metadata matter as much as the loader one-liner.
 - TripPin teaches the same OData mechanics on a tiny public service; Graph is the scaled-up cousin.

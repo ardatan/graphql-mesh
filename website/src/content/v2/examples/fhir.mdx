@@ -272,7 +272,7 @@ npm i @graphql-mesh/compose-cli @omnigraph/json-schema @graphql-hive/gateway \
 ```bash
 pnpm exec mesh-compose -o supergraph.graphql
 pnpm exec hive-gateway supergraph
-./router --supergraph supergraph.graphql # Apollo Router (Connectors native)
+./router --supergraph supergraph.graphql # Apollo Router (Connect)
 ```
 
 Compose to GraphQL SDL, then execute the **same** file on Hive Gateway and Apollo Router (this
@@ -321,8 +321,8 @@ from the Patient subgraph.
   config.
 - Generate more FHIR resource roots the same way (Patient + Observation first; add Resource
   implementors + `->match` branches as you need them).
-- Run Connect-compatible SDL on [Apollo Router](/v2/serve/apollo-router) as well (Connectors are
-  native in both); keep non-Connect Mesh transports on [Hive Gateway](/v2/serve/hive-gateway).
+- Run Connect-compatible SDL on [Apollo Router](/v2/serve/apollo-router) as well (both run Connect);
+  keep non-Connect Mesh transports on [Hive Gateway](/v2/serve/hive-gateway).
 - Binders on `Reference.resource`: [Selection mapping](/v2/guides/selection-mapping). Protocol
   notes: [HTTP / REST](/v2/protocols/http-rest).
 

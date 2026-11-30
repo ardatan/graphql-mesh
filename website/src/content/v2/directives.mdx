@@ -50,8 +50,8 @@ not just arg lists. Binders: [Selection mapping](/v2/guides/selection-mapping). 
 `@connect` / `@source`
 
 HTTP/REST Connectors-compatible mapping (connect/v0.4). OpenAPI, JSON Schema, OData, and
-SOAP-as-Connect loaders **emit** these; authors can hand-write them. Connectors are native on Hive
-Gateway and Apollo Router when the SDL is Connect-compatible. Full arg tables:
+SOAP-as-Connect loaders **emit** these; authors can hand-write them. When the SDL stays
+Connect-compatible, the same graph runs on Hive Gateway and Apollo Router. Full arg tables:
 [upstream Connectors reference](https://www.apollographql.com/docs/graphos/connectors/reference/directives).
 Protocol: <ProtocolRef name="http-rest" />.
 
