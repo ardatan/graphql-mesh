@@ -8,6 +8,7 @@ export default {
   examples: 'Examples',
   protocols: 'Protocols',
   directives: 'Directives',
+  ai: 'Agent & AI',
   guides: 'Guides',
   concepts: 'Concepts',
   architecture: 'Architecture',

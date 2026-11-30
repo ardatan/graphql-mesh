@@ -1,0 +1,71 @@
+---
+description:
+  Mesh v2 agent skills -- SKILL.md artifacts for selective expose and migration; how they differ
+  from llms.txt
+---
+
+import { Callout, Cards } from '@theguild/components'
+
+# Agent skills
+
+Mesh publishes **agent skills** (`SKILL.md` / Agent Skills format) so coding agents follow the same
+product rules as the docs: selective connect/expose, multi-protocol setups, and migration cutover.
+Every `/v2` page includes a **page-scoped** [Copy prompt for agent](/v2/ai/copy-prompt).
+
+## Skills vs `llms.txt`
+
+| Artifact                               | Role                                                                     |
+| -------------------------------------- | ------------------------------------------------------------------------ |
+| **Skills** (`/skills/…/SKILL.md`)      | **Agent lever** -- rules, validation, ordered reading list               |
+| **`llms.txt` + `/v2/*.md` page twins** | **Site-for-LLMs** -- page index and Markdown copies (navigation / paste) |
+
+Skills tell the agent **what to do**. `llms.txt` tells it **where the docs are**. Prefer pasting or
+installing a skill; use `llms.txt` only as a catalog.
+
+## Published skills
+
+| Skill                     | URL                                                                                    | When to use                                             |
+| ------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `mesh-v2-directive-first` | [`/skills/mesh-v2-directive-first/SKILL.md`](/skills/mesh-v2-directive-first/SKILL.md) | Selective expose; OpenAPI / SQL / gRPC / GraphQL setups |
+| `mesh-v2-migration`       | [`/skills/mesh-v2-migration/SKILL.md`](/skills/mesh-v2-migration/SKILL.md)             | Cutover from Mesh v0/v1 or Schema Stitching             |
+
+## Install into a project
+
+Copy a skill into the directory your agent reads (names vary by tool), for example `.agents/skills/`
+(many agents) or `.cursor/skills/` (one IDE layout):
+
+```bash
+# Production (includes /graphql/mesh path). Preview hosts are often root-mounted.
+MESH_DOCS_BASE_URL=https://the-guild.dev/graphql/mesh
+
+mkdir -p .agents/skills/mesh-v2-directive-first
+curl -fsSL "$MESH_DOCS_BASE_URL/skills/mesh-v2-directive-first/SKILL.md" \
+  -o .agents/skills/mesh-v2-directive-first/SKILL.md
+
+mkdir -p .agents/skills/mesh-v2-migration
+curl -fsSL "$MESH_DOCS_BASE_URL/skills/mesh-v2-migration/SKILL.md" \
+  -o .agents/skills/mesh-v2-migration/SKILL.md
+```
+
+Set `MESH_DOCS_BASE_URL` to the docs **base URL including path** (production
+`https://the-guild.dev/graphql/mesh`, or a root-mounted PR preview origin).
+
+Or use **Copy prompt for agent** on the docs page that matches the work -- the prompt includes that
+page's Markdown twin plus the relevant skill URLs.
+
+## Related
+
+<Callout type="info">
+  Multi-protocol assembly: [Agent flow](/v2/ai/agent-flow). Migration hub:
+  [Migration](/v2/guides/migration).
+</Callout>
+
+<Cards>
+  <Cards.Card arrow title="Agent & AI overview" href="/v2/ai" />
+  <Cards.Card arrow title="Agent flow" href="/v2/ai/agent-flow" />
+  <Cards.Card arrow title="Copy prompt" href="/v2/ai/copy-prompt" />
+  <Cards.Card arrow title="Hand-write" href="/v2/paths/hand-write" />
+  <Cards.Card arrow title="AI-assisted authoring" href="/v2/ai/ai-assisted-authoring" />
+  <Cards.Card arrow title="Migration" href="/v2/guides/migration" />
+  <Cards.Card arrow title="Directives" href="/v2/directives" />
+</Cards>

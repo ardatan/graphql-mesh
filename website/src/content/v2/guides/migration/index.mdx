@@ -21,11 +21,11 @@ starting point.
   ]}
 />
 
-| Era    | Docs             | Product shape                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **v0** | [`/docs`](/docs) | YAML `.meshrc`, built-in serve, handlers / plugins / cache -- config-first gateway                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| **v1** | [`/v1`](/v1)     | **Generate-first** Mesh-specific <ConceptRef name="composition" label="Composition" /> (Mesh Compose) + <ConceptRef name="gateway" label="Hive Gateway" /> -- loaders emit subgraph / supergraph SDL; serve is a separate runtime                                                                                                                                                                                                                                                                       |
-| **v2** | [`/v2`](/v2)     | **Mesh specification** (hand-writable `.graphql`) / <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef>-adapted: **directive-first [Hand-write](/v2/paths/hand-write) recommended**; [Generate](/v2/paths/generate) for bootstrap/expose-all; [Generate-then-edit](/v2/paths/generate-then-edit) to take ownership; Federation-ready subgraphs; Hive Gateway + Apollo Router peers under [Serve Supergraph](/v2/serve/hive-gateway); [Agent skills](/v2/guides/agent-skills) for AI cutover |
+| Era    | Docs             | Product shape                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **v0** | [`/docs`](/docs) | YAML `.meshrc`, built-in serve, handlers / plugins / cache -- config-first gateway                                                                                                                                                                                                                                                                                                                                                                             |
+| **v1** | [`/v1`](/v1)     | **Generate-first** Mesh-specific <ConceptRef name="composition" label="Composition" /> (Mesh Compose) + <ConceptRef name="gateway" label="Hive Gateway" /> -- loaders emit subgraph / supergraph SDL; serve is a separate runtime                                                                                                                                                                                                                              |
+| **v2** | [`/v2`](/v2)     | **Mesh specification** (hand-writable `.graphql`) / <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef>-adapted: selective [Hand-write](/v2/paths/hand-write) (good starting path) peer to [Generate](/v2/paths/generate) + filter (esp. large specs) and [Generate-then-edit](/v2/paths/generate-then-edit); protocols equal weight; Federation-ready subgraphs; Hive Gateway + Apollo Router peers; [Agent & AI](/v2/ai) for skills / agent flow |
 
 ## What changed
 
@@ -41,13 +41,13 @@ v1 split that into the Federation shape the ecosystem already used:
 
 The default story stayed **generate-first**. Hand-authored SDL existed but was not an equal path.
 
-### v1 -> v2: Mesh specification / directive-first SDL
+### v1 -> v2: Mesh specification / selective SDL
 
-v2 keeps Composition + Hive Gateway, and keeps generate for bootstrap. What shifts is the
-**authoring contract** and the **recommended path**:
+v2 keeps Composition + Hive Gateway, and keeps Generate (especially useful for large specs). What
+shifts is the **authoring contract**:
 
-- **Directive-first (recommended):** connect and expose selected fields in committed `.graphql`
-  ([Hand-write](/v2/paths/hand-write)). Expose-all Generate via `mesh.config.ts` is secondary.
+- **Selective expose (good starting path):** connect/expose chosen fields in committed `.graphql`
+  ([Hand-write](/v2/paths/hand-write)). **Generate + filter** remains a first-class peer.
 - **Hand-writable Mesh SDL:** generated, edited, and scratch-authored `.graphql` share one path
   through [Composition](/v2/compose), optional [schema registry](/v2/concepts/schema-registry), and
   [Serve Supergraph](/v2/serve/hive-gateway). The Mesh specification is that directive surface --
@@ -56,12 +56,13 @@ v2 keeps Composition + Hive Gateway, and keeps generate for bootstrap. What shif
   <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef>
   (`@connect` / `@source`). Connectors are native in both Hive Gateway and Apollo Router; Mesh
   protocols (<ProtocolRef name="sql" />, <ProtocolRef name="protobuf" />, ...) stay first-class on
-  Hive Gateway (or behind Apollo Router via [Serve Subgraph](/v2/serve-subgraph)).
-- **Agent skills as first-class artifacts:** [Agent skills](/v2/guides/agent-skills) (`SKILL.md`)
-  plus [Agent flow](/v2/guides/agent-flow); `llms.txt` stays the site-for-LLMs index.
+  Hive Gateway (or behind Apollo Router via [Serve Subgraph](/v2/serve-subgraph)) -- **equal
+  weight** with REST.
+- **Agent & AI docs:** [Agent & AI](/v2/ai) hub (skills, agent flow, copy prompt, AI-assisted
+  authoring); `llms.txt` stays the site-for-LLMs index.
 
 In short: v1 brought Mesh into **Federation composition + gateway**; v2 adapts that stack to a
-**directive-first Mesh specification / HTTP/REST Connectors** model without dropping Mesh-specific
+**hand-writable Mesh specification / HTTP/REST Connectors** model without dropping Mesh-specific
 transports.
 
 <Callout type="info">
@@ -82,8 +83,8 @@ Federation graph with REST, SQL, or gRPC via Mesh subgraphs. That path is docume
 <Cards>
   <Cards.Card arrow title="From Mesh v0 / v1" href="/v2/guides/migration/from-v0-v1" />
   <Cards.Card arrow title="From Schema Stitching" href="/v2/guides/migration/from-stitching" />
-  <Cards.Card arrow title="Agent skills (migration SKILL.md)" href="/v2/guides/agent-skills" />
-  <Cards.Card arrow title="Agent flow" href="/v2/guides/agent-flow" />
+  <Cards.Card arrow title="Agent skills (migration SKILL.md)" href="/v2/ai/agent-skills" />
+  <Cards.Card arrow title="Agent flow" href="/v2/ai/agent-flow" />
   <Cards.Card arrow title="Enhance existing Federation" href="/v2#enhance-an-existing-federation" />
   <Cards.Card arrow title="Mesh v2 intro" href="/v2" />
   <Cards.Card arrow title="FAQ" href="/v2/faq" />
