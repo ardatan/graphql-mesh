@@ -1933,7 +1933,7 @@ function tryExecuteEntitiesBatchWithContext(
       ...ctx.operation,
       variableDefinitions: [
         ...(ctx.operation.variableDefinitions ?? []),
-        ...contextArguments.map(ca => ({
+        ...contextArguments.map((ca): VariableDefinitionNode => ({
           kind: Kind.VARIABLE_DEFINITION,
           variable: {
             kind: Kind.VARIABLE,
