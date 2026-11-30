@@ -1,4 +1,86 @@
-import type { StitchPlanNode, StitchRunIf, StitchRunIfClause } from './types.js';
+import {
+  isInputType,
+  typeFromAST,
+  valueFromAST,
+  valueFromASTUntyped,
+  type GraphQLSchema,
+  type OperationDefinitionNode,
+} from 'graphql';
+import {
+  EMPTY_PARALLEL,
+  type StitchPlanNode,
+  type StitchRunIf,
+  type StitchRunIfClause,
+} from './types.js';
+
+/**
+ * Operation variable defaults from the document AST (plan-time). Execute fills
+ * a missing name into the live `variableValues` map on first read.
+ * When `schema` is provided, defaults are coerced with their declared input
+ * types (e.g. a scalar default for a list type becomes a single-element list).
+ */
+export function collectVariableDefaults(
+  operation: OperationDefinitionNode,
+  schema?: GraphQLSchema,
+): Record<string, any> | undefined {
+  let defaults: Record<string, any> | undefined;
+  for (const def of operation.variableDefinitions ?? []) {
+    if (def.defaultValue == null) {
+      continue;
+    }
+    if (!defaults) {
+      // Prototype-safe so names like `__proto__` stay data properties.
+      defaults = Object.create(null);
+    }
+    const name = def.variable.name.value;
+    if (schema != null) {
+      const inputType = typeFromAST(schema, def.type);
+      if (inputType != null && isInputType(inputType)) {
+        try {
+          defaults[name] = valueFromAST(def.defaultValue, inputType, defaults);
+          continue;
+        } catch {
+          // Fall through to untyped coercion.
+        }
+      }
+    }
+    defaults[name] = valueFromASTUntyped(def.defaultValue, defaults);
+  }
+  return defaults;
+}
+
+/**
+ * Resolve one variable, writing a plan default into `variableValues` once when
+ * the name is missing/undefined. Own-property checks only — inherited values
+ * must not override defaults; explicit `false` / `null` remain valid.
+ * Yoga `undefined` ghosts may remain on the map; hop-bind skips them via
+ * `hasOwnProperty && !== undefined` (no delete here).
+ */
+export function ensureVariableValue(
+  variableValues: Record<string, any>,
+  name: string,
+  defaults?: Record<string, any>,
+): any {
+  if (Object.prototype.hasOwnProperty.call(variableValues, name)) {
+    const own = variableValues[name];
+    if (own !== undefined) {
+      return own;
+    }
+  }
+  if (defaults != null && Object.prototype.hasOwnProperty.call(defaults, name)) {
+    const fallback = defaults[name];
+    // Own data property — plain assignment would hit inherited setters for
+    // names like `__proto__` and never store the default on the map.
+    Object.defineProperty(variableValues, name, {
+      value: fallback,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+    return fallback;
+  }
+  return undefined;
+}
 
 /**
  * Sentinel AND-group that never matches variable values. Used when
@@ -111,6 +193,36 @@ export function orRunIf(
   return simplifyRunIf([...left, ...right]);
 }
 
+/**
+ * Negate a DNF gate: ¬(∨ᵢ ∧ⱼ cᵢⱼ). Used so a later mutation root slot for the
+ * same response key runs only when earlier slots' gates were inactive.
+ */
+export function negateRunIf(dnf: StitchRunIf): StitchRunIf {
+  if (isNeverRunIf(dnf)) {
+    // ¬never = always
+    return [];
+  }
+  if (!dnf.length) {
+    // ¬always = never
+    return neverRunIf();
+  }
+  // ¬(g1 ∨ g2 ∨ …) = ¬g1 ∧ ¬g2 ∧ …
+  // ¬(c1 ∧ c2 ∧ …) = ¬c1 ∨ ¬c2 ∨ …
+  let acc: StitchRunIf | undefined;
+  for (const group of dnf) {
+    if (!group.length) {
+      // Empty AND-group is always-true inside the OR → whole DNF always → ¬ = never
+      return neverRunIf();
+    }
+    const negGroup: StitchRunIf = group.map(c => [{ variable: c.variable, equals: !c.equals }]);
+    acc = acc == null ? negGroup : andRunIf(acc, negGroup);
+    if (acc == null || isNeverRunIf(acc)) {
+      return neverRunIf();
+    }
+  }
+  return acc ?? neverRunIf();
+}
+
 /** Stamp/merge: AND (nested @skip/@include stack). */
 export function mergeRunIf(
   a: StitchRunIf | StitchRunIfClause[] | undefined,
@@ -181,6 +293,7 @@ export function simplifyRunIf(dnf: StitchRunIf | undefined): StitchRunIf | undef
 export function evaluateRunIf(
   runIf: StitchRunIf | StitchRunIfClause[] | undefined,
   variableValues: Record<string, any> | undefined,
+  variableDefaults?: Record<string, any>,
 ): boolean {
   const dnf = asRunIfDnf(runIf);
   if (!dnf?.length) {
@@ -190,7 +303,8 @@ export function evaluateRunIf(
   for (const and of dnf) {
     let ok = true;
     for (const c of and) {
-      if ((vars[c.variable] === true) !== c.equals) {
+      const value = ensureVariableValue(vars, c.variable, variableDefaults);
+      if ((value === true) !== c.equals) {
         ok = false;
         break;
       }
@@ -269,7 +383,7 @@ export function flattenConditionsToRunIf(node: StitchPlanNode): StitchPlanNode {
       );
     }
     if (!parts.length) {
-      return { kind: 'Parallel', nodes: [] };
+      return EMPTY_PARALLEL;
     }
     if (parts.length === 1) {
       return parts[0]!;

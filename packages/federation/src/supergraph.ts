@@ -57,13 +57,11 @@ import {
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import { buildHTTPExecutor, type HTTPExecutorOptions } from '@graphql-tools/executor-http';
 import {
-  attachBackboneExecutor,
   calculateSelectionScore,
   getDefaultFieldConfigMerger,
-  markChangedRootResolvesAsLocal,
-  snapshotRootFieldResolves,
   stitchSchemas,
   ValidationLevel,
+  type IStitchSchemasOptions,
   type MergeFieldConfigCandidate,
   type TypeMergingOptions,
 } from '@graphql-tools/stitch';
@@ -75,12 +73,9 @@ import {
   parseSelectionSet,
   type ASTVisitorKeyMap,
   type Executor,
-  type SchemaExtensions,
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import {
-  createComplementaryPercentOverrideHandlers,
-  extractPercentageFromLabel,
   filterDirectivesByGraph,
   filterInternalFieldsAndTypes,
   getArgsFromKeysForFederation,
@@ -88,7 +83,6 @@ import {
   getKeyFnForFederation,
   getNamedTypeNode,
   parseJoinDirective,
-  progressiveOverridePossibilityHandler,
   type ProgressiveOverrideHandler,
 } from './utils.js';
 
@@ -171,8 +165,6 @@ export interface GetStitchingOptionsFromSupergraphSdlOpts {
   batchDelegateOptions?: MergedTypeConfig['dataLoaderOptions'];
 
   handleProgressiveOverride?: ProgressiveOverrideHandler;
-
-  getRng?: () => number;
 }
 
 export interface ProgressiveOverrideInfo {
@@ -435,9 +427,8 @@ export function getStitchingOptionsFromSupergraphSdl(
                     from: overrideFromSubgraph,
                     label: overrideLabel,
                   });
-                  if (!overrideLabel.startsWith('percent(')) {
-                    overrideLabels.add(overrideLabel);
-                  }
+                  // Gateway resolves which labels (incl. percent(x)) are active per request.
+                  overrideLabels.add(overrideLabel);
                   const oppositeKey =
                     subgraphNameToEnumId.get(overrideFromSubgraph) ??
                     constantCase(overrideFromSubgraph);
@@ -987,11 +978,6 @@ export function getStitchingOptionsFromSupergraphSdl(
     }
   }
   const subschemas: SubschemaConfig[] = [];
-  // Shared across destination/source subgraphs so percent decisions stay complementary.
-  const complementaryPercentHandlersByKey = new Map<
-    string,
-    ReturnType<typeof createComplementaryPercentOverrideHandlers>
-  >();
   for (const [subgraphName, endpoint] of subgraphEndpointMap) {
     const mergeConfig: SubschemaConfig['merge'] = {};
     const typeNameKeyMap = typeNameKeysBySubgraphMap.get(subgraphName);
@@ -1641,6 +1627,7 @@ export function getStitchingOptionsFromSupergraphSdl(
     }
     let executor: Executor = buildHTTPExecutor({
       endpoint,
+      // Callers opt into request/body leakage via httpExecutorOpts.
       ...httpExecutorOpts,
     });
     if (globalThis.process?.env?.DEBUG) {
@@ -1769,17 +1756,6 @@ export function getStitchingOptionsFromSupergraphSdl(
         },
       });
     }
-    // Complementary percent decisions are shared across destination (override TO)
-    // and source (override FROM) for the same field/label so exactly one accepts.
-    function getComplementaryHandlers(key: string, possibility: number) {
-      let handlers = complementaryPercentHandlersByKey.get(key);
-      if (!handlers) {
-        handlers = createComplementaryPercentOverrideHandlers(possibility, opts.getRng);
-        complementaryPercentHandlersByKey.set(key, handlers);
-      }
-      return handlers;
-    }
-
     const progressiveOverrideInfosForSubgraph = progressiveOverrideInfos.get(subgraphName);
     if (progressiveOverrideInfosForSubgraph != null) {
       for (const [typeName, fieldInfos] of progressiveOverrideInfosForSubgraph) {
@@ -1798,19 +1774,27 @@ export function getStitchingOptionsFromSupergraphSdl(
           }
 
           const label = fieldInfo.label;
-          const percent = extractPercentageFromLabel(label);
-          if (percent != null) {
-            const possibility = percent / 100;
-            const handlers = getComplementaryHandlers(
-              `${typeName}.${fieldInfo.field}:${label}`,
-              possibility,
-            );
-            fieldConfig.override = handlers.destination;
-          } else if (opts.handleProgressiveOverride) {
-            const progressiveOverrideHandler = opts.handleProgressiveOverride;
-            fieldConfig.override = (context, info) =>
-              progressiveOverrideHandler(label, context, info);
-          }
+          // Destination wins when gateway put this label in the active set.
+          const labelsKey = Symbol.for('hive.gateway.overrideLabels');
+          fieldConfig.override = (context: any, info) => {
+            const active = context?.[labelsKey];
+            if (active == null || typeof active[Symbol.iterator] !== 'function') {
+              // Standalone federation: no gateway labels bag — consult the
+              // live stitchingInfo handler (onStitchingOptions may replace it;
+              // do not capture opts.handleProgressiveOverride at build time).
+              const handler = (
+                info?.schema?.extensions?.stitchingInfo as
+                  { handleProgressiveOverride?: ProgressiveOverrideHandler } | undefined
+              )?.handleProgressiveOverride;
+              return handler ? handler(label, context, info) : false;
+            }
+            for (const enabled of active) {
+              if (enabled === label) {
+                return true;
+              }
+            }
+            return false;
+          };
         }
       }
     }
@@ -1833,19 +1817,25 @@ export function getStitchingOptionsFromSupergraphSdl(
           }
 
           const label = fieldInfo.label;
-          const percent = extractPercentageFromLabel(label);
-          if (percent != null) {
-            const possibility = percent / 100;
-            const handlers = getComplementaryHandlers(
-              `${typeName}.${fieldInfo.field}:${label}`,
-              possibility,
-            );
-            fieldConfig.override = handlers.source;
-          } else if (opts.handleProgressiveOverride) {
-            const progressiveOverrideHandler = opts.handleProgressiveOverride;
-            fieldConfig.override = (context, info) =>
-              !progressiveOverrideHandler(label, context, info);
-          }
+          // Source keeps the field when the destination label is inactive.
+          const labelsKey = Symbol.for('hive.gateway.overrideLabels');
+          fieldConfig.override = (context: any, info) => {
+            const active = context?.[labelsKey];
+            if (active == null || typeof active[Symbol.iterator] !== 'function') {
+              // Live stitchingInfo handler — complementary to destination.
+              const handler = (
+                info?.schema?.extensions?.stitchingInfo as
+                  { handleProgressiveOverride?: ProgressiveOverrideHandler } | undefined
+              )?.handleProgressiveOverride;
+              return handler ? !handler(label, context, info) : true;
+            }
+            for (const enabled of active) {
+              if (enabled === label) {
+                return false;
+              }
+            }
+            return true;
+          };
         }
       }
     }
@@ -2242,16 +2232,6 @@ export function getStitchingOptionsFromSupergraphSdl(
       opts.onSubschemaConfig(subschema as FederationSubschemaConfig);
     }
   }
-  let schemaExtensions: SchemaExtensions | undefined;
-  if (overrideLabels.size) {
-    schemaExtensions = {
-      schemaExtensions: {
-        overrideLabels,
-      },
-      types: {},
-    };
-  }
-
   return {
     subschemas,
     typeDefs: additionalTypeDefs,
@@ -2264,38 +2244,40 @@ export function getStitchingOptionsFromSupergraphSdl(
       },
       fieldConfigMerger,
     },
-    schemaExtensions,
+    // First-class stitch opts — stitchSchemas copies onto stitchingInfo
+    // (no schemaExtensions write for progressive override).
+    ...(overrideLabels.size ? { overrideLabels } : {}),
+    ...(opts.handleProgressiveOverride != null
+      ? { handleProgressiveOverride: opts.handleProgressiveOverride }
+      : {}),
+    // Filter join internals then user hook — stitch attaches proxies after this.
+    onStitchedSchema: filterInternalFieldsAndTypes,
   };
 }
 
+export type StitchingOptionsFromSupergraphSdl = Omit<
+  ReturnType<typeof getStitchingOptionsFromSupergraphSdl>,
+  'typeDefs' | 'overrideLabels'
+> &
+  Partial<IStitchSchemasOptions>;
+
 export interface GetStitchedSchemaFromSupergraphSdlOpts extends GetStitchingOptionsFromSupergraphSdlOpts {
   supergraphSdl: string | DocumentNode;
-  onStitchingOptions?(opts: ReturnType<typeof getStitchingOptionsFromSupergraphSdl>): void;
-  onStitchedSchema?(schema: GraphQLSchema): GraphQLSchema | void;
+  /** Mutate stitch options (including `resolvers` / `typeDefs`) before stitch. */
+  onStitchingOptions?(opts: StitchingOptionsFromSupergraphSdl): void;
 }
 
+/**
+ * Build an executable stitched schema from Federation supergraph SDL.
+ * `getStitchingOptionsFromSupergraphSdl` sets `onStitchedSchema` (filter + user
+ * hook); stitch attaches root proxies once on the public schema afterward.
+ * Late root-resolve overrides via `onStitchedSchema` are not auto-marked as
+ * `localFields`. External post-stitch mapSchema is unsupported.
+ */
 export function getStitchedSchemaFromSupergraphSdl(opts: GetStitchedSchemaFromSupergraphSdlOpts) {
   const stitchSchemasOpts = getStitchingOptionsFromSupergraphSdl(opts);
   opts.onStitchingOptions?.(stitchSchemasOpts);
-  let supergraphSchema = stitchSchemas(stitchSchemasOpts);
-  // filterInternalFieldsAndTypes mapSchema -> new schema; re-bind backbone.
-  supergraphSchema = filterInternalFieldsAndTypes(supergraphSchema);
-  if (opts.onStitchedSchema) {
-    const rootResolvesBefore = snapshotRootFieldResolves(supergraphSchema);
-    supergraphSchema = opts.onStitchedSchema(supergraphSchema) || supergraphSchema;
-    // Late root resolver overrides (Query.me -> local) must plan as Islands.
-    markChangedRootResolvesAsLocal(supergraphSchema, rootResolvesBefore);
-  }
-  // Persist progressive-override plan-cache opts on schema.extensions so a
-  // later mapSchema + bare re-attach (e.g. filterInternalFieldsAndTypes) needs
-  // no options bag.
-  return attachBackboneExecutor(supergraphSchema, {
-    // Plan-cache keying only needs label + context; federation's handler also
-    // accepts resolve info when used as a field override callback.
-    handleProgressiveOverride: opts.handleProgressiveOverride
-      ? (label, context) => opts.handleProgressiveOverride!(label, context, undefined as any)
-      : undefined,
-  });
+  return stitchSchemas(stitchSchemasOpts);
 }
 
 const anyTypeDefinitionNode: ScalarTypeDefinitionNode = {

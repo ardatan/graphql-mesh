@@ -4,7 +4,8 @@ import { getMesh } from '@graphql-mesh/runtime';
 import { startService } from './sourceService';
 
 it('should not leak the memory with mesh.execute', async () => {
-  await using _service = await startService();
+  await using service = await startService();
+  const port = service.address().port;
   const configuredMesh = await processConfig(
     {
       sources: [
@@ -12,7 +13,7 @@ it('should not leak the memory with mesh.execute', async () => {
           name: 'Hello World',
           handler: {
             openapi: {
-              endpoint: 'http://localhost:3000',
+              endpoint: `http://localhost:${port}`,
               source: path.join(__dirname, './schema.yml'),
             },
           },

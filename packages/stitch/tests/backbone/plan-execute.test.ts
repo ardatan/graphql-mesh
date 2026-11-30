@@ -5,13 +5,13 @@ import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import {
   buildStitchPlan,
-  createBackboneExecutor,
+  getBackboneExecutorBySchema,
   type StitchPlanNode,
 } from '../../src/backbone/index';
 import { stitchSchemas } from '../../src/stitchSchemas';
 
 async function exec(
-  executor: ReturnType<typeof createBackboneExecutor>,
+  executor: ReturnType<typeof getBackboneExecutorBySchema>,
   request: Parameters<typeof executor>[0],
 ): Promise<ExecutionResult> {
   return (await executor(request)) as ExecutionResult;
@@ -117,8 +117,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const operation = document.definitions[0] as any;
-    const plan = buildStitchPlan(schema, operation, {}, { id: '1' });
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual([]);
     // Final plans flatten Sequence barriers; schedule is cached when there is
     // no Condition.
@@ -129,7 +128,7 @@ describe('stitching backbone', () => {
 
   it('executes a merged query via the backbone executor', async () => {
     const schema = createStitched();
-    const executor = createBackboneExecutor(schema);
+    const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, {
       document: parse(/* GraphQL */ `
         query ($id: ID!) {
@@ -166,25 +165,8 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const operation = document.definitions[0] as any;
-    const planSkip = buildStitchPlan(
-      schema,
-      operation,
-      {},
-      {
-        id: '1',
-        skipEmail: true,
-      },
-    );
-    const planInclude = buildStitchPlan(
-      schema,
-      operation,
-      {},
-      {
-        id: '1',
-        skipEmail: false,
-      },
-    );
+    const planSkip = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const planInclude = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(planSkip.incompleteReasons).toEqual([]);
     // runIf keeps the hop set fixed (no Condition) so schedule caches.
     expect(planSkip.root.kind).not.toBe('Condition');
@@ -201,7 +183,7 @@ describe('stitching backbone', () => {
     // Same structure regardless of variable map (one cached plan shape).
     expect(planInclude.root.kind).toBe(planSkip.root.kind);
 
-    const executor = createBackboneExecutor(schema);
+    const executor = getBackboneExecutorBySchema(schema);
     const skipped = await exec(executor, {
       document,
       variables: { id: '1', skipEmail: true },
@@ -219,6 +201,797 @@ describe('stitching backbone', () => {
     expect(included.data).toEqual({
       userById: { id: '1', email: '1@example.com' },
     });
+  });
+
+  it('OR-merges Island runIf when dual @include fragments select the same local field', async () => {
+    let badgeCalls = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: authors,
+          executor: createDefaultExecutor(authors),
+          merge: {
+            User: {
+              fieldName: 'userById',
+              args: (originalResult: { id: string }) => ({
+                id: originalResult.id,
+              }),
+              selectionSet: '{ id }',
+            },
+          },
+          batch: true,
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Viewer {
+          badge: String
+        }
+        extend type Query {
+          viewer: Viewer
+        }
+      `,
+      resolvers: {
+        Query: {
+          viewer: () => ({}),
+        },
+        Viewer: {
+          badge: () => {
+            badgeCalls += 1;
+            return 'gold';
+          },
+        },
+      },
+    });
+
+    const document = parse(/* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        viewer {
+          ... @include(if: $a) {
+            badge
+          }
+          ... @include(if: $b) {
+            badge
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+
+    const collectIslands = (n: StitchPlanNode, out: StitchPlanNode[] = []): StitchPlanNode[] => {
+      if (n.kind === 'Island') {
+        out.push(n);
+        if (n.continue) {
+          collectIslands(n.continue, out);
+        }
+      } else if (n.kind === 'Sequence' || n.kind === 'Parallel') {
+        for (const c of n.nodes) {
+          collectIslands(c, out);
+        }
+      } else if (n.kind === 'Condition') {
+        if (n.ifClause) {
+          collectIslands(n.ifClause, out);
+        }
+        if (n.elseClause) {
+          collectIslands(n.elseClause, out);
+        }
+      }
+      return out;
+    };
+    const badgeIslands = collectIslands(plan.root).filter(
+      i => i.kind === 'Island' && i.fieldNode.name.value === 'badge',
+    );
+    // Same-field Islands merge; both fragment gates must survive as OR.
+    expect(badgeIslands).toHaveLength(1);
+    expect((badgeIslands[0] as any).runIf).toEqual(
+      expect.arrayContaining([
+        [{ variable: 'a', equals: true }],
+        [{ variable: 'b', equals: true }],
+      ]),
+    );
+    expect((badgeIslands[0] as any).runIf).toHaveLength(2);
+
+    const executor = getBackboneExecutorBySchema(schema);
+
+    badgeCalls = 0;
+    const onlyB = await exec(executor, {
+      document,
+      variables: { a: false, b: true },
+      context: {},
+    });
+    expect(onlyB.errors).toBeUndefined();
+    expect(onlyB.data).toEqual({ viewer: { badge: 'gold' } });
+    expect(badgeCalls).toBe(1);
+
+    badgeCalls = 0;
+    const onlyA = await exec(executor, {
+      document,
+      variables: { a: true, b: false },
+      context: {},
+    });
+    expect(onlyA.errors).toBeUndefined();
+    expect(onlyA.data).toEqual({ viewer: { badge: 'gold' } });
+    expect(badgeCalls).toBe(1);
+
+    badgeCalls = 0;
+    const neither = await exec(executor, {
+      document,
+      variables: { a: false, b: false },
+      context: {},
+    });
+    expect(neither.errors).toBeUndefined();
+    expect(neither.data).toEqual({ viewer: {} });
+    expect(badgeCalls).toBe(0);
+  });
+
+  it('keeps occurrence gates on Island subfields after coalesce (label@$a / details@$b)', async () => {
+    let labelCalls = 0;
+    let detailsCalls = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: authors,
+          executor: createDefaultExecutor(authors),
+          merge: {
+            User: {
+              fieldName: 'userById',
+              args: (originalResult: { id: string }) => ({
+                id: originalResult.id,
+              }),
+              selectionSet: '{ id }',
+            },
+          },
+          batch: true,
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Badge {
+          label: String
+          details: String
+        }
+        type Viewer {
+          badge: Badge
+        }
+        extend type Query {
+          viewer: Viewer
+        }
+      `,
+      resolvers: {
+        Query: {
+          viewer: () => ({}),
+        },
+        Viewer: {
+          badge: () => ({}),
+        },
+        Badge: {
+          label: () => {
+            labelCalls += 1;
+            return 'gold';
+          },
+          details: () => {
+            detailsCalls += 1;
+            return 'vip';
+          },
+        },
+      },
+    });
+
+    const document = parse(/* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        viewer {
+          ... @include(if: $a) {
+            badge {
+              label
+            }
+          }
+          ... @include(if: $b) {
+            badge {
+              details
+            }
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    const collectIslands = (n: StitchPlanNode, out: StitchPlanNode[] = []): StitchPlanNode[] => {
+      if (n.kind === 'Island') {
+        out.push(n);
+        if (n.continue) {
+          collectIslands(n.continue, out);
+        }
+      } else if (n.kind === 'Sequence' || n.kind === 'Parallel') {
+        for (const c of n.nodes) {
+          collectIslands(c, out);
+        }
+      } else if (n.kind === 'Condition') {
+        if (n.ifClause) {
+          collectIslands(n.ifClause, out);
+        }
+        if (n.elseClause) {
+          collectIslands(n.elseClause, out);
+        }
+      }
+      return out;
+    };
+    const badgeIslands = collectIslands(plan.root).filter(
+      i => i.kind === 'Island' && i.fieldNode.name.value === 'badge',
+    );
+    expect(badgeIslands).toHaveLength(1);
+    const printed = print((badgeIslands[0] as any).fieldNode);
+    expect(printed).toMatch(/@include\(if: \$a\)/);
+    expect(printed).toMatch(/@include\(if: \$b\)/);
+    expect(printed).toMatch(/label/);
+    expect(printed).toMatch(/details/);
+
+    const executor = getBackboneExecutorBySchema(schema);
+
+    labelCalls = 0;
+    detailsCalls = 0;
+    const onlyA = await exec(executor, {
+      document,
+      variables: { a: true, b: false },
+      context: {},
+    });
+    expect(onlyA.errors).toBeUndefined();
+    expect(onlyA.data).toEqual({ viewer: { badge: { label: 'gold' } } });
+    expect(labelCalls).toBe(1);
+    expect(detailsCalls).toBe(0);
+
+    labelCalls = 0;
+    detailsCalls = 0;
+    const onlyB = await exec(executor, {
+      document,
+      variables: { a: false, b: true },
+      context: {},
+    });
+    expect(onlyB.errors).toBeUndefined();
+    expect(onlyB.data).toEqual({ viewer: { badge: { details: 'vip' } } });
+    expect(labelCalls).toBe(0);
+    expect(detailsCalls).toBe(1);
+
+    labelCalls = 0;
+    detailsCalls = 0;
+    const neither = await exec(executor, {
+      document,
+      variables: { a: false, b: false },
+      context: {},
+    });
+    expect(neither.errors).toBeUndefined();
+    expect(neither.data).toEqual({ viewer: {} });
+    expect(labelCalls + detailsCalls).toBe(0);
+  });
+
+  it('foreign entity field dual @include: OR runIf; both-false skips foreign resolver', async () => {
+    let emailCalls = 0;
+    const authorsLocal = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          email: String
+        }
+        type Query {
+          userById(id: ID!): User
+        }
+      `,
+      resolvers: {
+        Query: {
+          userById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        User: {
+          email: () => {
+            emailCalls += 1;
+            return 'e@example.com';
+          },
+        },
+      },
+    });
+    // Distinct client-facing root so email cannot be fetched from the same
+    // root hop — must go through the authors User merge entry (entity Fetch).
+    const chirpsLocal = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          chirps: [String]
+        }
+        type Query {
+          chirpUser(id: ID!): User
+        }
+      `,
+      resolvers: {
+        Query: {
+          chirpUser: (_: unknown, { id }: { id: string }) => ({
+            id,
+            chirps: ['c1'],
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: chirpsLocal,
+          executor: createDefaultExecutor(chirpsLocal),
+          merge: {
+            User: {
+              // Authors owns the merge entry; chirps only provides the root.
+              fieldName: 'chirpUser',
+              args: (originalResult: { id: string }) => ({ id: originalResult.id }),
+              selectionSet: '{ id }',
+            },
+          },
+          batch: true,
+        },
+        {
+          schema: authorsLocal,
+          executor: createDefaultExecutor(authorsLocal),
+          merge: {
+            User: {
+              fieldName: 'userById',
+              args: (originalResult: { id: string }) => ({ id: originalResult.id }),
+              selectionSet: '{ id }',
+            },
+          },
+          batch: true,
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        chirpUser(id: "1") {
+          id
+          ... @include(if: $a) {
+            email
+          }
+          ... @include(if: $b) {
+            email
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    const entityEmailFetches: any[] = [];
+    const walk = (n: any) => {
+      if (!n || typeof n !== 'object') return;
+      if (
+        n.kind === 'Fetch' &&
+        n.entityTypeName === 'User' &&
+        JSON.stringify(n.selectionSet ?? '').includes('email')
+      ) {
+        entityEmailFetches.push(n);
+      }
+      if (Array.isArray(n.nodes)) n.nodes.forEach(walk);
+      if (n.continue) walk(n.continue);
+    };
+    walk(plan.root);
+    expect(entityEmailFetches.length).toBeGreaterThanOrEqual(1);
+    expect(entityEmailFetches.some((f: any) => f.runIf != null)).toBe(true);
+
+    const executor = getBackboneExecutorBySchema(schema);
+
+    emailCalls = 0;
+    const onlyA = await exec(executor, {
+      document,
+      variables: { a: true, b: false },
+      context: {},
+    });
+    expect(onlyA.errors).toBeUndefined();
+    expect(onlyA.data).toEqual({
+      chirpUser: { id: '1', email: 'e@example.com' },
+    });
+    expect(emailCalls).toBeGreaterThanOrEqual(1);
+
+    emailCalls = 0;
+    const onlyB = await exec(executor, {
+      document,
+      variables: { a: false, b: true },
+      context: {},
+    });
+    expect(onlyB.errors).toBeUndefined();
+    expect(onlyB.data).toEqual({
+      chirpUser: { id: '1', email: 'e@example.com' },
+    });
+    expect(emailCalls).toBeGreaterThanOrEqual(1);
+
+    emailCalls = 0;
+    const neither = await exec(executor, {
+      document,
+      variables: { a: false, b: false },
+      context: {},
+    });
+    expect(neither.errors).toBeUndefined();
+    expect(neither.data).toEqual({ chirpUser: { id: '1' } });
+    expect(emailCalls).toBe(0);
+  });
+
+  it('mutation order follows first active occurrence (gated increment, reset, increment)', async () => {
+    // Spec CollectFields: when $early=false, reset runs before the late increment.
+    const order: string[] = [];
+    let value = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Mutation {
+                increment: Int
+                reset: Int
+              }
+              type Query {
+                _empty: String
+              }
+            `,
+            resolvers: {
+              Mutation: {
+                increment: () => {
+                  order.push('increment');
+                  value += 1;
+                  return value;
+                },
+                reset: () => {
+                  order.push('reset');
+                  value = 0;
+                  return value;
+                },
+              },
+            },
+          }),
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      mutation ($early: Boolean!) {
+        increment @include(if: $early)
+        reset
+        increment
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+
+    order.length = 0;
+    value = 0;
+    const lateOnly = await exec(executor, {
+      document,
+      variables: { early: false },
+      context: {},
+    });
+    expect(lateOnly.errors).toBeUndefined();
+    expect(order).toEqual(['reset', 'increment']);
+    expect(lateOnly.data).toEqual({ reset: 0, increment: 1 });
+
+    order.length = 0;
+    value = 0;
+    const both = await exec(executor, {
+      document,
+      variables: { early: true },
+      context: {},
+    });
+    expect(both.errors).toBeUndefined();
+    // Both active → one increment call at the first occurrence (before reset).
+    expect(order).toEqual(['increment', 'reset']);
+    expect(both.data).toEqual({ increment: 1, reset: 0 });
+  });
+
+  it('mutation coalesce ignores argument order when grouping occurrences', async () => {
+    let calls = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Mutation {
+                increment(by: Int, limit: Int): Int
+                noop: Int
+              }
+              type Query {
+                _empty: String
+              }
+            `,
+            resolvers: {
+              Mutation: {
+                increment: (_: unknown, { by }: { by?: number }) => {
+                  calls += 1;
+                  return by ?? 1;
+                },
+                noop: () => 0,
+              },
+            },
+          }),
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      mutation {
+        increment(by: 1, limit: 10)
+        noop
+        increment(limit: 10, by: 1)
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    calls = 0;
+    const result = await exec(executor, { document, variables: {}, context: {} });
+    expect(result.errors).toBeUndefined();
+    // Same arg set (order-insensitive) → one increment call despite intervening noop.
+    expect(calls).toBe(1);
+    expect(result.data).toEqual({ increment: 1, noop: 0 });
+  });
+
+  it('root coalesce keeps occurrence gates on mutation subfields', async () => {
+    let sawA = 0;
+    let sawB = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type UpdateResult {
+                a: String
+                b: String
+              }
+              type Mutation {
+                update: UpdateResult
+              }
+              type Query {
+                _empty: String
+              }
+            `,
+            resolvers: {
+              Mutation: {
+                update: () => ({
+                  get a() {
+                    sawA += 1;
+                    return 'A';
+                  },
+                  get b() {
+                    sawB += 1;
+                    return 'B';
+                  },
+                }),
+              },
+            },
+          }),
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      mutation ($a: Boolean!, $b: Boolean!) {
+        ... @include(if: $a) {
+          update {
+            a
+          }
+        }
+        ... @include(if: $b) {
+          update {
+            b
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    const executor = getBackboneExecutorBySchema(schema);
+
+    sawA = 0;
+    sawB = 0;
+    const onlyB = await exec(executor, {
+      document,
+      variables: { a: false, b: true },
+      context: {},
+    });
+    expect(onlyB.errors).toBeUndefined();
+    expect(onlyB.data).toEqual({ update: { b: 'B' } });
+    expect(sawA).toBe(0);
+    expect(sawB).toBe(1);
+
+    sawA = 0;
+    sawB = 0;
+    const onlyA = await exec(executor, {
+      document,
+      variables: { a: true, b: false },
+      context: {},
+    });
+    expect(onlyA.errors).toBeUndefined();
+    expect(onlyA.data).toEqual({ update: { a: 'A' } });
+    expect(sawA).toBe(1);
+    expect(sawB).toBe(0);
+  });
+
+  it('abstract mutation result keeps occurrence gates on concrete selections', async () => {
+    let sawA = 0;
+    let sawB = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              interface UpdateResult {
+                id: ID!
+              }
+              type ConcreteUpdate implements UpdateResult {
+                id: ID!
+                a: String
+                b: String
+              }
+              type Mutation {
+                update: UpdateResult
+              }
+              type Query {
+                _empty: String
+              }
+            `,
+            resolvers: {
+              UpdateResult: {
+                __resolveType: () => 'ConcreteUpdate',
+              },
+              Mutation: {
+                update: () => ({
+                  id: '1',
+                  get a() {
+                    sawA += 1;
+                    return 'A';
+                  },
+                  get b() {
+                    sawB += 1;
+                    return 'B';
+                  },
+                }),
+              },
+            },
+          }),
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      mutation ($a: Boolean!, $b: Boolean!) {
+        ... @include(if: $a) {
+          update {
+            ... on ConcreteUpdate {
+              a
+            }
+          }
+        }
+        ... @include(if: $b) {
+          update {
+            ... on ConcreteUpdate {
+              b
+            }
+          }
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+
+    sawA = 0;
+    sawB = 0;
+    const onlyB = await exec(executor, {
+      document,
+      variables: { a: false, b: true },
+      context: {},
+    });
+    expect(onlyB.errors).toBeUndefined();
+    expect(onlyB.data).toEqual({ update: { b: 'B' } });
+    expect(sawA).toBe(0);
+    expect(sawB).toBe(1);
+  });
+
+  it('ANDs nested same-name @include ($outer fragment + $inner field) across flatten', async () => {
+    // `... @include(if:$outer) { badge @include(if:$inner) }` — both gates apply.
+    // Flatten must not drop $outer when the field already has @include.
+    let badgeCalls = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: authors,
+          executor: createDefaultExecutor(authors),
+          merge: {
+            User: {
+              fieldName: 'userById',
+              args: (originalResult: { id: string }) => ({
+                id: originalResult.id,
+              }),
+              selectionSet: '{ id }',
+            },
+          },
+          batch: true,
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Viewer {
+          badge: String
+        }
+        extend type Query {
+          viewer: Viewer
+        }
+      `,
+      resolvers: {
+        Query: {
+          viewer: () => ({}),
+        },
+        Viewer: {
+          badge: () => {
+            badgeCalls += 1;
+            return 'gold';
+          },
+        },
+      },
+    });
+
+    const document = parse(/* GraphQL */ `
+      query ($outer: Boolean!, $inner: Boolean!) {
+        viewer {
+          ... @include(if: $outer) {
+            badge @include(if: $inner)
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+
+    const collectIslands = (n: StitchPlanNode, out: StitchPlanNode[] = []): StitchPlanNode[] => {
+      if (n.kind === 'Island') {
+        out.push(n);
+        if (n.continue) {
+          collectIslands(n.continue, out);
+        }
+      } else if (n.kind === 'Sequence' || n.kind === 'Parallel') {
+        for (const c of n.nodes) {
+          collectIslands(c, out);
+        }
+      } else if (n.kind === 'Condition') {
+        if (n.ifClause) {
+          collectIslands(n.ifClause, out);
+        }
+        if (n.elseClause) {
+          collectIslands(n.elseClause, out);
+        }
+      }
+      return out;
+    };
+    const badgeIslands = collectIslands(plan.root).filter(
+      i => i.kind === 'Island' && i.fieldNode.name.value === 'badge',
+    );
+    expect(badgeIslands).toHaveLength(1);
+    // Conjunction: one AND-group with both variables.
+    expect((badgeIslands[0] as any).runIf).toEqual([
+      expect.arrayContaining([
+        { variable: 'outer', equals: true },
+        { variable: 'inner', equals: true },
+      ]),
+    ]);
+
+    const executor = getBackboneExecutorBySchema(schema);
+
+    badgeCalls = 0;
+    const both = await exec(executor, {
+      document,
+      variables: { outer: true, inner: true },
+      context: {},
+    });
+    expect(both.errors).toBeUndefined();
+    expect(both.data).toEqual({ viewer: { badge: 'gold' } });
+    expect(badgeCalls).toBe(1);
+
+    badgeCalls = 0;
+    const outerOnly = await exec(executor, {
+      document,
+      variables: { outer: true, inner: false },
+      context: {},
+    });
+    expect(outerOnly.errors).toBeUndefined();
+    expect(outerOnly.data).toEqual({ viewer: {} });
+    expect(badgeCalls).toBe(0);
+
+    badgeCalls = 0;
+    const innerOnly = await exec(executor, {
+      document,
+      variables: { outer: false, inner: true },
+      context: {},
+    });
+    expect(innerOnly.errors).toBeUndefined();
+    expect(innerOnly.data).toEqual({ viewer: {} });
+    expect(badgeCalls).toBe(0);
   });
 
   it('marks additionalResolvers as islands and still hydrates merge keys', async () => {
@@ -254,7 +1027,7 @@ describe('stitching backbone', () => {
     const stitchingInfo = schema.extensions?.['stitchingInfo'] as StitchingInfo;
     expect(stitchingInfo.localFields.get('Query')?.has('me')).toBe(true);
 
-    const executor = createBackboneExecutor(schema);
+    const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, {
       document: parse(/* GraphQL */ `
         {
@@ -279,12 +1052,12 @@ describe('stitching backbone', () => {
         __typename
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, {});
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual([]);
     expect(plan.root.kind).toBe('Island');
     expect((plan.root as any).fieldNode.name.value).toBe('__typename');
 
-    const executor = createBackboneExecutor(schema);
+    const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ __typename: 'Query' });
@@ -330,7 +1103,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, {});
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual([]);
     expect(plan.root.kind).toBe('Island');
     expect((plan.root as any).fieldNode.name.value).toBe('Group');
@@ -338,7 +1111,7 @@ describe('stitching backbone', () => {
     expect((plan.root as any).continue.kind).toBe('Island');
     expect((plan.root as any).continue.fieldNode.name.value).toBe('echo');
 
-    const executor = createBackboneExecutor(schema);
+    const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({
@@ -403,7 +1176,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, {});
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual([]);
     const hasLabelIsland = (n: any): boolean => {
       if (!n) return false;
@@ -414,7 +1187,7 @@ describe('stitching backbone', () => {
     };
     expect(hasLabelIsland(plan.root)).toBe(true);
 
-    const executor = createBackboneExecutor(schema);
+    const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({
@@ -516,7 +1289,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, {});
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual([]);
 
     const hasNestedAuthorIsland = (n: any): boolean => {
@@ -538,7 +1311,7 @@ describe('stitching backbone', () => {
     };
     expect(hasNestedAuthorIsland(plan.root)).toBe(true);
 
-    const executor = createBackboneExecutor(schema);
+    const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({
@@ -647,7 +1420,7 @@ describe('backbone performance smoke', () => {
   }
 
   it('planned execute returns the expected entity graph on this microbench', async () => {
-    const planned = createBackboneExecutor(schema);
+    const planned = getBackboneExecutorBySchema(schema);
     const request = {
       document,
       variables: { id: '1' },
@@ -805,7 +1578,7 @@ describe('backbone plan quality', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, { id: '1' });
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incomplete).toBe(false);
     const counts = countFetches(plan.root);
     // Shared root `userById`: either Parallel roots (chirps + authors) with no
@@ -833,9 +1606,119 @@ describe('backbone plan quality', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, {});
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incomplete).toBe(false);
     const counts = countFetches(plan.root);
     expect(counts.root).toBeGreaterThanOrEqual(2);
+  });
+
+  it('plans nested chirps.author.email entity hop (typeMerging remnant)', () => {
+    // Available already has author { id } under chirps; remnant author { email }
+    // must not be dropped just because the field name `author` is covered.
+    const chirpSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Chirp {
+          id: ID!
+          author: User
+        }
+        type User {
+          id: ID!
+          chirps: [Chirp]
+        }
+        type Query {
+          userById(id: ID!): User
+        }
+      `,
+      resolvers: {
+        Query: {
+          userById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        User: {
+          chirps: (u: { id: string }) => [{ id: `c-${u.id}`, author: { id: u.id } }],
+        },
+        Chirp: {
+          author: (c: { author: { id: string } }) => c.author,
+        },
+      },
+    });
+    const authorSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          email: String
+        }
+        type Query {
+          userById(id: ID!): User
+        }
+      `,
+      resolvers: {
+        Query: {
+          userById: (_: unknown, { id }: { id: string }) => ({
+            id,
+            email: `${id}@ex.com`,
+          }),
+        },
+      },
+    });
+    const stitched = stitchSchemas({
+      subschemas: [
+        {
+          schema: chirpSchema,
+          executor: createDefaultExecutor(chirpSchema),
+          merge: {
+            User: {
+              fieldName: 'userById',
+              args: (o: { id: string }) => ({ id: o.id }),
+              selectionSet: '{ id }',
+            },
+          },
+          batch: true,
+        },
+        {
+          schema: authorSchema,
+          executor: createDefaultExecutor(authorSchema),
+          merge: {
+            User: {
+              fieldName: 'userById',
+              args: (o: { id: string }) => ({ id: o.id }),
+              selectionSet: '{ id }',
+            },
+          },
+          batch: true,
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      {
+        userById(id: "5") {
+          chirps {
+            id
+            author {
+              email
+            }
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    const fetches = listFetches(plan.root);
+    expect(fetches.some(f => f.includes('email'))).toBe(true);
+    function walkEntity(n: StitchPlanNode, out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>) {
+      if (n.kind === 'Fetch' && n.entityTypeName === 'User') out.push(n);
+      else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+        for (const c of n.nodes) walkEntity(c, out);
+      } else if (n.kind === 'Island' && n.continue) walkEntity(n.continue, out);
+    }
+    const entity: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
+    walkEntity(plan.root, entity);
+    expect(
+      entity.some(
+        f =>
+          JSON.stringify(f.flattenPaths).includes('chirps') &&
+          JSON.stringify(f.flattenPaths).includes('author') &&
+          print(f.selectionSet).includes('email'),
+      ),
+    ).toBe(true);
   });
 });

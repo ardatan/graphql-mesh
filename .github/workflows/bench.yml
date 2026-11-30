@@ -67,12 +67,18 @@ jobs:
           BENCH_DURATION: '30000'
           BENCH_WARMUP_TIME: '5000'
           BENCH_WARMUP_ITERATIONS: '10'
+      # Hop counts for sticky visibility (fold-gates math; not a Hz suite / not a fail gate).
+      - name: Write planning-large hop sidecar
+        if: matrix.runner == 'node'
+        run: yarn node --import tsx bench/write-planning-large-hops.mts
       - name: Upload bench results
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: bench-results-${{ matrix.runner }}
-          path: bench/results.json
+          path: |
+            bench/results.json
+            bench/planning-large-hops.json
           if-no-files-found: ignore
 
   # Sticky PR comment (same marocchino pattern as Gateway snapshot / Guild website preview).
@@ -263,6 +269,71 @@ jobs:
                 '\n_No successful master Bench baseline — ratio gate skipped._\n';
             }
 
+            // Hop counts sticky + gate: fail if Mesh > master OR Mesh > Hive
+            // Router QP for that query. No ceil(Hive×1.15)+2 cushion. No cold plan Hz.
+            function loadPlanningLargeHops(dir, runner) {
+              const p = path.join(dir, `bench-results-${runner}`, 'planning-large-hops.json');
+              if (!fs.existsSync(p)) return null;
+              try {
+                return JSON.parse(fs.readFileSync(p, 'utf8'));
+              } catch {
+                return null;
+              }
+            }
+            const hopsPr = loadPlanningLargeHops(root, 'node');
+            const hopsMaster = masterAvailable
+              ? loadPlanningLargeHops('master-bench-artifacts', 'node')
+              : null;
+            let hopsBlock = '';
+            if (hopsPr?.queries) {
+              const lines = [
+                '',
+                '### planning-large hop counts',
+                '',
+                '| Query | Mesh hops | Hive Router QP | vs master Mesh |',
+                '|---|---:|---:|---:|',
+              ];
+              for (const [name, row] of Object.entries(hopsPr.queries)) {
+                const backbone = row.backbone;
+                const hive = row.hiveRouterRustQp;
+                const masterHop = hopsMaster?.queries?.[name]?.backbone;
+                let vs = '—';
+                let hopBad = false;
+                if (isFiniteNumber(backbone) && isFiniteNumber(hive) && backbone > hive) {
+                  hopBad = true;
+                  regressions.push(
+                    `${name}: Mesh ${backbone} hops > Hive Router QP ${hive}`,
+                  );
+                }
+                if (isFiniteNumber(backbone) && isFiniteNumber(masterHop)) {
+                  const d = backbone - masterHop;
+                  vs = `${backbone} vs ${masterHop} (${d >= 0 ? '+' : ''}${d})`;
+                  if (backbone > masterHop) {
+                    hopBad = true;
+                    regressions.push(
+                      `${name}: Mesh ${backbone} hops > master ${masterHop} (+${d})`,
+                    );
+                  }
+                } else if (isFiniteNumber(backbone)) {
+                  vs = `${backbone} (no master hops baseline)`;
+                }
+                lines.push(
+                  `| \`${name}\` | ${backbone} | ${hive} | ${vs}${hopBad ? ' ❌' : ''} |`,
+                );
+              }
+              if (isFiniteNumber(hopsPr.maxRatio)) {
+                lines.push(
+                  '',
+                  `**max Mesh/Hive Router QP hop ratio:** **${hopsPr.maxRatio.toFixed(2)}×**`,
+                );
+              }
+              lines.push(
+                '',
+                '_Hop gate: fail if Mesh hops > master hops, or Mesh hops > Hive Router QP hops. No cold plan Hz._',
+              );
+              hopsBlock = lines.join('\n');
+            }
+
             const sha = context.payload.pull_request?.head?.sha || context.sha;
             const short = String(sha).slice(0, 7);
             const body = [
@@ -273,6 +344,7 @@ jobs:
               table.trim(),
               ratioBlock,
               vsMaster,
+              hopsBlock,
               '',
               '_Updated by the Bench workflow (sticky)._',
             ].join('\n');
@@ -286,9 +358,9 @@ jobs:
           header: federation-bench
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           message: ${{ steps.md.outputs.body }}
-      - name: Fail on sticky ratio regression vs master
+      - name: Fail on sticky Hz or hop regression
         if: steps.md.outputs.has_regress == 'true'
         run: |
-          echo "Sticky bench ratio regression vs master:"
+          echo "Sticky bench regression (Hz vs master and/or hop counts):"
           cat bench-ratio-regressions.txt
           exit 1

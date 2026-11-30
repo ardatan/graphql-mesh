@@ -74,6 +74,12 @@
       "json-machete": ["./packages/json-machete/src/index.ts"],
       "@omnigraph/*": ["./packages/loaders/*/src/index.ts"],
       "@e2e/opts": ["./e2e/utils/opts.ts"],
+      // Hive-ported unit suites + federation fixtures.
+      "@internal/testing": ["./internal/testing/src/index.ts"],
+      "@internal/testing/fixtures/schemas": ["./internal/testing/fixtures/schemas.ts"],
+      "@internal/testing/to-be-similar-gql-doc": [
+        "./internal/testing/src/to-be-similar-gql-doc.ts"
+      ],
       "@e2e/printed-sdl": ["./e2e/utils/printedSdl.ts"],
       "@e2e/tenv": ["./e2e/utils/tenv.ts"],
       "grafast": ["./typings/grafast.d.ts"],
@@ -85,6 +91,6 @@
     "rootDir": ".",
     "types": ["node", "jest"]
   },
-  "include": ["declarations.d.ts", "packages", "e2e"],
+  "include": ["declarations.d.ts", "packages", "e2e", "internal"],
   "exclude": ["**/node_modules", "**/dist", "**/bundle", "**/*.bun.test.ts"]
 }

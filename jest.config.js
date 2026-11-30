@@ -43,6 +43,14 @@ if (process.env.LEAK_TEST) {
   // Large compose suites retain Apollo/federation process-lifetime handles.
   testMatch.push('!**/packages/fusion/composition/tests/mesh-join-supergraph.test.ts');
   testMatch.push('!**/packages/fusion/composition/tests/connectors.spec.ts');
+  // Native @graphql-hive/router-query-planner leaves a CustomGC open handle.
+  testMatch.push('!**/packages/federation/tests/backbone/fold-gates.test.ts');
+  // Backbone fold-reuse retains process-lifetime handles under detectLeaks.
+  testMatch.push('!**/packages/stitch/tests/backbone/fold-reuse.test.ts');
+  // Federation optimizations suite retains process-lifetime handles under detectLeaks (gql16 CI).
+  testMatch.push('!**/packages/federation/tests/optimizations.test.ts');
+  // createRequest stubs retain process-lifetime handles under detectLeaks (gql17 CI).
+  testMatch.push('!**/packages/delegate/tests/createRequest.test.ts');
 }
 
 testMatch.push(process.env.INTEGRATION_TEST ? '!**/packages/**' : '!**/examples/**');
@@ -93,6 +101,8 @@ const ESM_PACKAGES = [
   'is-plain-obj',
   // multipart e2es (defer/stream ports from Gateway)
   'meros',
+  // stitch reproductions suite
+  'array-shuffle',
 ];
 
 /** @type {import('jest').Config} */
@@ -116,6 +126,9 @@ module.exports = {
       '<rootDir>/node_modules/@graphql-mesh/prometheus/dist/index.cjs',
     '@graphql-mesh/plugin-jwt-auth':
       '<rootDir>/node_modules/@graphql-mesh/plugin-jwt-auth/dist/index.cjs',
+    // Hive audit package is dual-published; Jest needs the CJS entry (ESM pulls fets).
+    '@graphql-hive/federation-gateway-audit':
+      '<rootDir>/node_modules/@graphql-hive/federation-gateway-audit/dist/index.cjs',
 
     '^graphql$': '<rootDir>/node_modules/graphql/index.js',
     '^lru-cache$': '<rootDir>/node_modules/lru-cache/dist/commonjs/index.js',

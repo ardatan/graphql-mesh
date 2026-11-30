@@ -477,7 +477,6 @@ exports[`should consistently explain the query plan 1`] = `
   }
 }",
         "subgraphName": "products",
-        "variables": {},
       },
       {
         "query": "query TestQuery {
@@ -494,7 +493,6 @@ exports[`should consistently explain the query plan 1`] = `
   }
 }",
         "subgraphName": "accounts",
-        "variables": {},
       },
       {
         "query": "query TestQuery($representations: [_Any!]!) {
@@ -526,35 +524,6 @@ exports[`should consistently explain the query plan 1`] = `
               "price": 54,
               "upc": "3",
               "weight": 50,
-            },
-          ],
-        },
-      },
-      {
-        "query": "query TestQuery($representations: [_Any!]!) {
-  _entities(representations: $representations) {
-    ... on Product {
-      __typename
-      name
-      price
-      weight
-    }
-  }
-}",
-        "subgraphName": "products",
-        "variables": {
-          "representations": [
-            {
-              "__typename": "Product",
-              "upc": "1",
-            },
-            {
-              "__typename": "Product",
-              "upc": "2",
-            },
-            {
-              "__typename": "Product",
-              "upc": "3",
             },
           ],
         },
@@ -604,10 +573,13 @@ exports[`should consistently explain the query plan 1`] = `
                     upc
                   }
                 }
+                id
               }
             }
+            id
           }
         }
+        id
       }
     }
     ... on Product {
@@ -639,8 +611,10 @@ exports[`should consistently explain the query plan 1`] = `
                 upc
               }
             }
+            id
           }
         }
+        id
       }
     }
   }
@@ -667,30 +641,6 @@ exports[`should consistently explain the query plan 1`] = `
             {
               "__typename": "Product",
               "upc": "3",
-            },
-          ],
-        },
-      },
-      {
-        "query": "query TestQuery($representations: [_Any!]!) {
-  _entities(representations: $representations) {
-    ... on User {
-      __typename
-      username
-      name
-    }
-  }
-}",
-        "subgraphName": "accounts",
-        "variables": {
-          "representations": [
-            {
-              "__typename": "User",
-              "id": "1",
-            },
-            {
-              "__typename": "User",
-              "id": "2",
             },
           ],
         },

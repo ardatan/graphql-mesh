@@ -1,18 +1,21 @@
 import { parse } from 'graphql';
-import { createDefaultExecutor } from '@graphql-tools/delegate';
+import { createDefaultExecutor, type StitchingInfo } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import type { ExecutionResult } from '@graphql-tools/utils';
+import { parseSelectionSet, type ExecutionResult } from '@graphql-tools/utils';
 import {
   buildStitchPlan,
-  createBackboneExecutor,
+  entityBatchKey,
   evaluateRunIf,
+  getBackboneExecutorBySchema,
+  optimizeStitchPlanForTest,
   orRunIf,
   type StitchPlanNode,
+  type StitchRunIf,
 } from '../../src/backbone/index';
 import { stitchSchemas } from '../../src/stitchSchemas';
 
 async function exec(
-  executor: ReturnType<typeof createBackboneExecutor>,
+  executor: ReturnType<typeof getBackboneExecutorBySchema>,
   request: Parameters<typeof executor>[0],
 ): Promise<ExecutionResult> {
   return (await executor(request)) as ExecutionResult;
@@ -134,7 +137,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, {});
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual([]);
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
     walkBatches(plan.root, batches);
@@ -255,7 +258,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         }
       `).definitions[0] as any,
       {},
-      {},
+      undefined,
     );
     expect(plan.incompleteReasons).toEqual([]);
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
@@ -309,7 +312,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
   it('executes coalesced Product||Book and returns interface + concrete fields', async () => {
     const calls = { product: 0, book: 0 };
     const schema = createProductBookSchema(calls);
-    const executor = createBackboneExecutor(schema);
+    const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, {
       document: parse(/* GraphQL */ `
         {
@@ -442,7 +445,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         }
       `).definitions[0] as any,
       {},
-      {},
+      undefined,
     );
     expect(plan.incompleteReasons).toEqual([]);
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
@@ -478,7 +481,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
   it('executes BatchFetch Book||Magazine and returns stock fields', async () => {
     const calls = { n: 0 };
     const schema = createBookMagazineSchema(calls);
-    const executor = createBackboneExecutor(schema);
+    const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, {
       document: parse(/* GraphQL */ `
         {
@@ -535,12 +538,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(
-      schema,
-      document.definitions[0] as any,
-      {},
-      { wantProducts: true },
-    );
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual([]);
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
     walkBatches(plan.root, batches);
@@ -604,7 +602,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         }
       }
     `);
-    const executor = createBackboneExecutor(schema);
+    const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, {
       document,
       variables: {},
@@ -684,7 +682,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         },
       ],
     });
-    const executor = createBackboneExecutor(schema);
+    const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, {
       document: parse(/* GraphQL */ `
         {
@@ -712,6 +710,113 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     });
     // Same rep under two parents: at most one merge fetch (batch or reuse).
     expect(userCalls).toBe(1);
+  });
+
+  it('does not reuse argument-bearing entity fields seeded from another hop', async () => {
+    // Root/product author fetches quote(currency: EUR); review author asks for
+    // quote with the default currency. The EUR value must not be copied from
+    // the entity-reuse cache — arg-bearing fields are omitted from the seed.
+    let quoteCalls = 0;
+    const currencies: string[] = [];
+    const accounts = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          quote(currency: String = "USD"): String
+        }
+        type Query {
+          user(id: ID!): User
+        }
+      `,
+      resolvers: {
+        Query: {
+          user: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        User: {
+          quote: (_: unknown, { currency }: { currency: string }) => {
+            quoteCalls++;
+            currencies.push(currency);
+            return `q-${currency}`;
+          },
+        },
+      },
+    });
+    const catalog = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+        }
+        type Product {
+          id: ID!
+          author: User
+        }
+        type Review {
+          id: ID!
+          author: User
+        }
+        type Query {
+          product: Product
+          review: Review
+        }
+      `,
+      resolvers: {
+        Query: {
+          product: () => ({ id: 'p1', author: { id: '1' } }),
+          review: () => ({ id: 'r1', author: { id: '1' } }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: catalog,
+          executor: createDefaultExecutor(catalog),
+          batch: true,
+        },
+        {
+          schema: accounts,
+          name: 'accounts',
+          executor: createDefaultExecutor(accounts),
+          merge: {
+            User: {
+              fieldName: 'user',
+              selectionSet: '{ id }',
+              args: (o: { id: string }) => ({ id: o.id }),
+            },
+          },
+          batch: true,
+        },
+      ],
+    });
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, {
+      document: parse(/* GraphQL */ `
+        {
+          product {
+            author {
+              id
+              quote(currency: "EUR")
+            }
+          }
+          review {
+            author {
+              id
+              quote
+            }
+          }
+        }
+      `),
+      variables: {},
+      context: {},
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      product: { author: { id: '1', quote: 'q-EUR' } },
+      review: { author: { id: '1', quote: 'q-USD' } },
+    });
+    // Must fire a hop for the default-currency quote — not reuse EUR.
+    expect(quoteCalls).toBe(2);
+    expect(currencies).toEqual(expect.arrayContaining(['EUR', 'USD']));
   });
 
   it('reuses nested entity selections across parents with the same rep hash', async () => {
@@ -785,7 +890,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         },
       ],
     });
-    const executor = createBackboneExecutor(schema);
+    const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, {
       document: parse(/* GraphQL */ `
         {
@@ -956,7 +1061,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, {});
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual([]);
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
     walkBatches(plan.root, batches);
@@ -971,6 +1076,486 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     // 2 root Fetches + 1 inventory BatchFetch (or covering) — not 2 entity Fetches.
     expect(hops.http).toBeLessThanOrEqual(3);
     expect(hops.batch).toBeGreaterThanOrEqual(1);
+
+    // bySel / lift merge must use full compat (entity+subschema+selection+gate),
+    // not selection alone — mergeMultiPathFetches keeps only the first entity type.
+    function collectEntityFetches(
+      n: StitchPlanNode,
+      out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
+    ) {
+      if (n.kind === 'Fetch' && n.entityTypeName) out.push(n);
+      else if (n.kind === 'BatchFetch') {
+        for (const a of n.aliases) {
+          out.push({
+            kind: 'Fetch',
+            subschema: n.subschema,
+            entityTypeName: a.entityTypeName,
+            selectionSet: a.selectionSet,
+            flattenPaths: a.flattenPaths,
+          } as any);
+        }
+      } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+        for (const c of n.nodes) collectEntityFetches(c, out);
+      } else if (n.kind === 'Island' && n.continue) collectEntityFetches(n.continue, out);
+      else if (n.kind === 'Condition') {
+        if (n.ifClause) collectEntityFetches(n.ifClause, out);
+        if (n.elseClause) collectEntityFetches(n.elseClause, out);
+      }
+    }
+    const entityFetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
+    collectEntityFetches(plan.root, entityFetches);
+    const inStockTypes = new Set(
+      entityFetches
+        .filter(f => JSON.stringify(f.selectionSet).includes('inStock'))
+        .map(f => f.entityTypeName),
+    );
+    expect(inStockTypes.has('Book')).toBe(true);
+    expect(inStockTypes.has('Magazine')).toBe(true);
+  });
+
+  it('does not merge lifted same-selection Fetches across same-name subschema clones', () => {
+    // Final-plan identity coverage (independent root branches; no post-join
+    // Sequence, so liftTrailingInventoryPastParallelJoin is not exercised).
+    // Two subschemas both named "inventory" — object identity must keep
+    // Book/Magazine hops from collapsing via name-only identity keys.
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          title: String
+        }
+        type Query {
+          book(id: ID!): Book
+        }
+      `,
+      resolvers: {
+        Query: {
+          book: () => ({ id: '1', title: 'B' }),
+        },
+      },
+    });
+    const magazines = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Magazine {
+          id: ID!
+          title: String
+        }
+        type Query {
+          magazine(id: ID!): Magazine
+        }
+      `,
+      resolvers: {
+        Query: {
+          magazine: () => ({ id: '2', title: 'M' }),
+        },
+      },
+    });
+    const invBook = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          inStock: Boolean
+        }
+        type Query {
+          _book(id: ID!): Book
+        }
+      `,
+      resolvers: {
+        Query: {
+          _book: (_: unknown, { id }: { id: string }) => ({ id, inStock: true }),
+        },
+      },
+    });
+    const invMag = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Magazine {
+          id: ID!
+          inStock: Boolean
+        }
+        type Query {
+          _magazine(id: ID!): Magazine
+        }
+      `,
+      resolvers: {
+        Query: {
+          _magazine: (_: unknown, { id }: { id: string }) => ({ id, inStock: false }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { schema: books, executor: createDefaultExecutor(books), batch: true },
+        { schema: magazines, executor: createDefaultExecutor(magazines), batch: true },
+        {
+          name: 'inventory',
+          schema: invBook,
+          executor: createDefaultExecutor(invBook),
+          merge: {
+            Book: {
+              fieldName: '_book',
+              selectionSet: '{ id }',
+              args: (o: { id: string }) => ({ id: o.id }),
+            },
+          },
+          batch: true,
+        },
+        {
+          name: 'inventory',
+          schema: invMag,
+          executor: createDefaultExecutor(invMag),
+          merge: {
+            Magazine: {
+              fieldName: '_magazine',
+              selectionSet: '{ id }',
+              args: (o: { id: string }) => ({ id: o.id }),
+            },
+          },
+          batch: true,
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      {
+        book(id: "1") {
+          id
+          title
+          inStock
+        }
+        magazine(id: "2") {
+          id
+          title
+          inStock
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    function walkFetches(
+      n: StitchPlanNode,
+      out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
+    ) {
+      if (n.kind === 'Fetch' && n.entityTypeName) out.push(n);
+      else if (n.kind === 'BatchFetch') {
+        for (const a of n.aliases) {
+          out.push({
+            kind: 'Fetch',
+            subschema: n.subschema,
+            entityTypeName: a.entityTypeName,
+            selectionSet: a.selectionSet,
+          } as any);
+        }
+      } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+        for (const c of n.nodes) walkFetches(c, out);
+      } else if (n.kind === 'Island' && n.continue) walkFetches(n.continue, out);
+    }
+    const fetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
+    walkFetches(plan.root, fetches);
+    const inStock = fetches.filter(f => JSON.stringify(f.selectionSet).includes('inStock'));
+    const types = new Set(inStock.map(f => f.entityTypeName));
+    expect(types.has('Book')).toBe(true);
+    expect(types.has('Magazine')).toBe(true);
+    // Same-name clones must remain distinct objects on their Fetches.
+    const subschemas = new Set(inStock.map(f => f.subschema));
+    expect(subschemas.size).toBeGreaterThanOrEqual(2);
+  });
+
+  it('entityBatchKey distinguishes same-name clones with same entity+selection (union-refuse path)', () => {
+    // Parallel optimizer batches via entityBatchKey after tryUnion refuses.
+    // Name-only identity would merge these into one Fetch (first clone wins);
+    // object identity keeps them separate like fetchMergeCompatKey.
+    const selectionSet = parseSelectionSet('{ shippingEstimate }');
+    const cloneA = {
+      name: 'inventory',
+      merge: { Product: { fieldName: '_productA' } },
+    };
+    const cloneB = {
+      name: 'inventory',
+      merge: { Product: { fieldName: '_productB' } },
+    };
+    const fetchA = {
+      kind: 'Fetch' as const,
+      subschema: cloneA as any,
+      entityTypeName: 'Product',
+      selectionSet,
+      flattenPaths: [['topProducts']],
+    };
+    const fetchB = {
+      kind: 'Fetch' as const,
+      subschema: cloneB as any,
+      entityTypeName: 'Product',
+      selectionSet,
+      flattenPaths: [['featured']],
+    };
+    // Same entity type + selection, same graph name — keys must differ.
+    expect(entityBatchKey(fetchA)).not.toEqual(entityBatchKey(fetchB));
+    // Same Subschema object across paths still batches (multi-path OK).
+    const fetchA2 = {
+      ...fetchA,
+      flattenPaths: [['featured']],
+    };
+    expect(entityBatchKey(fetchA)).toEqual(entityBatchKey(fetchA2));
+  });
+
+  it('optimizer keeps same-type same-name clones after tryUnion refuses', () => {
+    // Two named `inventory` Product clones, identical selection + different
+    // paths, both with computed @requires so tryUnion refuses
+    // (fetchesWithRequires > 1). Name-based seenExact/entityBatchKey would
+    // collapse them; object identity keeps both entity Fetches.
+    const products = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          weight: Int
+          price: Int
+        }
+        type Query {
+          topProducts: [Product]
+          featured: [Product]
+        }
+      `,
+      resolvers: {
+        Query: {
+          topProducts: () => [{ id: '1', weight: 10, price: 100 }],
+          featured: () => [{ id: '2', weight: 20, price: 200 }],
+        },
+      },
+    });
+    const invA = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          shippingEstimate: Int
+        }
+        type Query {
+          _product(id: ID!): Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          _product: (_: unknown, { id }: { id: string }) => ({
+            id,
+            shippingEstimate: 1,
+          }),
+        },
+      },
+    });
+    const invB = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          shippingEstimate: Int
+        }
+        type Query {
+          _product(id: ID!): Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          _product: (_: unknown, { id }: { id: string }) => ({
+            id,
+            shippingEstimate: 2,
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { schema: products, executor: createDefaultExecutor(products), batch: true },
+        {
+          name: 'inventory',
+          schema: invA,
+          executor: createDefaultExecutor(invA),
+          merge: {
+            Product: {
+              fieldName: '_product',
+              selectionSet: '{ id }',
+              args: (o: { id: string }) => ({ id: o.id }),
+              fields: {
+                shippingEstimate: { selectionSet: '{ weight }', computed: true },
+              },
+            },
+          },
+          batch: true,
+        },
+        {
+          name: 'inventory',
+          schema: invB,
+          executor: createDefaultExecutor(invB),
+          merge: {
+            Product: {
+              fieldName: '_product',
+              selectionSet: '{ id }',
+              args: (o: { id: string }) => ({ id: o.id }),
+              fields: {
+                shippingEstimate: { selectionSet: '{ price }', computed: true },
+              },
+            },
+          },
+          batch: true,
+        },
+      ],
+    });
+    const stitchingInfo = schema.extensions?.stitchingInfo as StitchingInfo;
+    const clones = [...stitchingInfo.subschemaMap.values()].filter(s => s.name === 'inventory');
+    expect(clones.length).toBe(2);
+    const selectionSet = parseSelectionSet('{ shippingEstimate }');
+    const parallel: StitchPlanNode = {
+      kind: 'Parallel',
+      nodes: [
+        {
+          kind: 'Fetch',
+          subschema: clones[0]!,
+          entityTypeName: 'Product',
+          selectionSet,
+          flattenPaths: [['topProducts']],
+        },
+        {
+          kind: 'Fetch',
+          subschema: clones[1]!,
+          entityTypeName: 'Product',
+          selectionSet,
+          flattenPaths: [['featured']],
+        },
+      ],
+    };
+    const optimized = optimizeStitchPlanForTest(parallel, schema, stitchingInfo);
+    function walkEntity(n: StitchPlanNode, out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>) {
+      if (n.kind === 'Fetch' && n.entityTypeName === 'Product') out.push(n);
+      else if (n.kind === 'BatchFetch') {
+        for (const a of n.aliases) {
+          if (a.entityTypeName === 'Product') {
+            out.push({
+              kind: 'Fetch',
+              subschema: n.subschema,
+              entityTypeName: a.entityTypeName,
+              selectionSet: a.selectionSet,
+              flattenPaths: a.flattenPaths,
+            } as any);
+          }
+        }
+      } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+        for (const c of n.nodes) walkEntity(c, out);
+      }
+    }
+    const entity: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
+    walkEntity(optimized, entity);
+    expect(entity.length).toBe(2);
+    expect(new Set(entity.map(f => f.subschema)).size).toBe(2);
+  });
+
+  it('optimizer keeps otherwise identical entity Fetches with distinct runIf gates', () => {
+    // Same Subschema object, same entity, same selection, same path — only
+    // runIf differs. seenExact without runIf would drop the second gate.
+    const products = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          weight: Int
+        }
+        type Query {
+          topProducts: [Product]
+        }
+      `,
+      resolvers: {
+        Query: {
+          topProducts: () => [{ id: '1', weight: 10 }],
+        },
+      },
+    });
+    const inventory = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          shippingEstimate: Int
+        }
+        type Query {
+          _product(id: ID!): Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          _product: (_: unknown, { id }: { id: string }) => ({
+            id,
+            shippingEstimate: 9,
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { schema: products, executor: createDefaultExecutor(products), batch: true },
+        {
+          name: 'inventory',
+          schema: inventory,
+          executor: createDefaultExecutor(inventory),
+          merge: {
+            Product: {
+              fieldName: '_product',
+              selectionSet: '{ id }',
+              args: (o: { id: string }) => ({ id: o.id }),
+              fields: {
+                shippingEstimate: { selectionSet: '{ weight }', computed: true },
+              },
+            },
+          },
+          batch: true,
+        },
+      ],
+    });
+    const stitchingInfo = schema.extensions?.stitchingInfo as StitchingInfo;
+    const inv = [...stitchingInfo.subschemaMap.values()].find(s => s.name === 'inventory');
+    expect(inv).toBeDefined();
+    const selectionSet = parseSelectionSet('{ shippingEstimate }');
+    const runIfA: StitchRunIf = [[{ variable: 'a', equals: true }]];
+    const runIfB: StitchRunIf = [[{ variable: 'b', equals: true }]];
+    const parallel: StitchPlanNode = {
+      kind: 'Parallel',
+      nodes: [
+        {
+          kind: 'Fetch',
+          subschema: inv!,
+          entityTypeName: 'Product',
+          selectionSet,
+          flattenPaths: [['topProducts']],
+          runIf: runIfA,
+        },
+        {
+          kind: 'Fetch',
+          subschema: inv!,
+          entityTypeName: 'Product',
+          selectionSet,
+          flattenPaths: [['topProducts']],
+          runIf: runIfB,
+        },
+      ],
+    };
+    const optimized = optimizeStitchPlanForTest(parallel, schema, stitchingInfo);
+    function walkEntity(n: StitchPlanNode, out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>) {
+      if (n.kind === 'Fetch' && n.entityTypeName === 'Product') out.push(n);
+      else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+        for (const c of n.nodes) walkEntity(c, out);
+      } else if (n.kind === 'BatchFetch') {
+        for (const a of n.aliases) {
+          if (a.entityTypeName === 'Product') {
+            out.push({
+              kind: 'Fetch',
+              subschema: n.subschema,
+              entityTypeName: a.entityTypeName,
+              selectionSet: a.selectionSet,
+              flattenPaths: a.flattenPaths,
+              runIf: a.runIf ?? n.runIf,
+            } as any);
+          }
+        }
+      }
+    }
+    const entity: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
+    walkEntity(optimized, entity);
+    expect(entity.length).toBe(2);
+    const gates = entity.map(f => f.runIf);
+    expect(gates[0]).toEqual(runIfA);
+    expect(gates[1]).toEqual(runIfB);
+    expect(gates[0]).not.toEqual(gates[1]);
   });
 
   it('executes wave-folded Book||Magazine from separate roots with one inventory round-trip family', async () => {
@@ -1072,7 +1657,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         },
       ],
     });
-    const executor = createBackboneExecutor(schema);
+    const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, {
       document: parse(/* GraphQL */ `
         {
@@ -1099,5 +1684,268 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     // Merge fieldNames differ → BatchFetch falls back to parallel Fetches, but
     // with batch:true DataLoader still coalesces; either way both resolve.
     expect(inventoryCalls.n).toBeGreaterThanOrEqual(1);
+  });
+
+  it('does not absorb entity Fetches that differ only by @include variable ($a vs $b)', () => {
+    const catalog = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+        }
+        type Query {
+          topProducts: [Product]
+          featured: Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          topProducts: () => [{ id: '1' }, { id: '2' }],
+          featured: () => ({ id: '1' }),
+        },
+      },
+    });
+    const inventory = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          name: String
+        }
+        type Query {
+          product(id: ID!): Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          product: (_: unknown, { id }: { id: string }) => ({ id, name: `P-${id}` }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: catalog,
+          executor: createDefaultExecutor(catalog),
+          batch: true,
+        },
+        {
+          schema: inventory,
+          executor: createDefaultExecutor(inventory),
+          merge: {
+            Product: {
+              fieldName: 'product',
+              selectionSet: '{ id }',
+              args: (o: { id: string }) => ({ id: o.id }),
+            },
+          },
+          batch: true,
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        topProducts {
+          id
+          name @include(if: $a)
+        }
+        featured {
+          id
+          name @include(if: $b)
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    // Entity units: Fetch hops or BatchFetch aliases (Pass 1 may BatchFetch
+    // same-subgraph Product hops while keeping per-alias selections).
+    const units: Array<{ selectionSet: unknown; flattenPaths?: unknown[] }> = [];
+    const walk = (n: StitchPlanNode) => {
+      if (n.kind === 'Fetch' && n.entityTypeName === 'Product') {
+        units.push({ selectionSet: n.selectionSet, flattenPaths: n.flattenPaths });
+      } else if (n.kind === 'BatchFetch') {
+        for (const a of n.aliases) {
+          if (a.entityTypeName === 'Product') {
+            units.push({ selectionSet: a.selectionSet, flattenPaths: a.flattenPaths });
+          }
+        }
+      } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+        for (const c of n.nodes) walk(c);
+      } else if (n.kind === 'Island' && n.continue) walk(n.continue);
+      else if (n.kind === 'Condition') {
+        if (n.ifClause) walk(n.ifClause);
+        if (n.elseClause) walk(n.elseClause);
+      }
+    };
+    walk(plan.root);
+    // Different @include vars → distinct selectionIdentity → must not collapse
+    // into one multi-path Fetch (would apply one condition to both roots).
+    expect(units.length).toBeGreaterThanOrEqual(2);
+    // AST Variable nodes store name "a", not "$a" — walk directives only.
+    const includeVars = (sel: any): Set<string> => {
+      const out = new Set<string>();
+      const visitSel = (node: any) => {
+        if (!node) return;
+        for (const dir of node.directives ?? []) {
+          if (dir.name?.value !== 'include' && dir.name?.value !== 'skip') continue;
+          for (const arg of dir.arguments ?? []) {
+            if (arg.name?.value === 'if' && arg.value?.kind === 'Variable') {
+              out.add(arg.value.name.value);
+            }
+          }
+        }
+        if (node.kind === 'SelectionSet') {
+          for (const s of node.selections ?? []) visitSel(s);
+        } else if (node.selectionSet) {
+          visitSel(node.selectionSet);
+        }
+      };
+      visitSel(sel);
+      return out;
+    };
+    const allVars = new Set<string>();
+    for (const u of units) {
+      for (const v of includeVars(u.selectionSet)) allVars.add(v);
+    }
+    expect(allVars.has('a')).toBe(true);
+    expect(allVars.has('b')).toBe(true);
+    for (const u of units) {
+      const vars = includeVars(u.selectionSet);
+      // One unit must not carry both conditions (leaks $b onto topProducts).
+      expect(vars.has('a') && vars.has('b')).toBe(false);
+      if ((u.flattenPaths?.length ?? 0) > 1 && vars.size > 0) {
+        // Multi-path absorb that still carries a skip/include gate would apply
+        // that gate to every root — refuse gated multi-path units here.
+        expect(u.flattenPaths!.length).toBe(1);
+      }
+    }
+  });
+
+  it('does not absorb entity Fetches that differ only by fragment-spread @include var', () => {
+    const catalog = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+        }
+        type Query {
+          topProducts: [Product]
+          featured: Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          topProducts: () => [{ id: '1' }],
+          featured: () => ({ id: '1' }),
+        },
+      },
+    });
+    const inventory = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          name: String
+        }
+        type Query {
+          product(id: ID!): Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          product: (_: unknown, { id }: { id: string }) => ({ id, name: `P-${id}` }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { schema: catalog, executor: createDefaultExecutor(catalog), batch: true },
+        {
+          schema: inventory,
+          executor: createDefaultExecutor(inventory),
+          merge: {
+            Product: {
+              fieldName: 'product',
+              selectionSet: '{ id }',
+              args: (o: { id: string }) => ({ id: o.id }),
+            },
+          },
+          batch: true,
+        },
+      ],
+    });
+    const document = parse(/* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        topProducts {
+          id
+          ...NameFields @include(if: $a)
+        }
+        featured {
+          id
+          ...NameFields @include(if: $b)
+        }
+      }
+      fragment NameFields on Product {
+        name
+      }
+    `);
+    const fragments: Record<string, any> = {};
+    for (const def of document.definitions) {
+      if ((def as any).kind === 'FragmentDefinition') {
+        fragments[(def as any).name.value] = def;
+      }
+    }
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, fragments, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    const units: Array<{ selectionSet: unknown; flattenPaths?: unknown[] }> = [];
+    const walk = (n: StitchPlanNode) => {
+      if (n.kind === 'Fetch' && n.entityTypeName === 'Product') {
+        units.push({ selectionSet: n.selectionSet, flattenPaths: n.flattenPaths });
+      } else if (n.kind === 'BatchFetch') {
+        for (const a of n.aliases) {
+          if (a.entityTypeName === 'Product') {
+            units.push({ selectionSet: a.selectionSet, flattenPaths: a.flattenPaths });
+          }
+        }
+      } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+        for (const c of n.nodes) walk(c);
+      } else if (n.kind === 'Island' && n.continue) walk(n.continue);
+      else if (n.kind === 'Condition') {
+        if (n.ifClause) walk(n.ifClause);
+        if (n.elseClause) walk(n.elseClause);
+      }
+    };
+    walk(plan.root);
+    expect(units.length).toBeGreaterThanOrEqual(2);
+    const includeVars = (sel: any): Set<string> => {
+      const out = new Set<string>();
+      const visitSel = (node: any) => {
+        if (!node) return;
+        for (const dir of node.directives ?? []) {
+          if (dir.name?.value !== 'include' && dir.name?.value !== 'skip') continue;
+          for (const arg of dir.arguments ?? []) {
+            if (arg.name?.value === 'if' && arg.value?.kind === 'Variable') {
+              out.add(arg.value.name.value);
+            }
+          }
+        }
+        if (node.kind === 'SelectionSet') {
+          for (const s of node.selections ?? []) visitSel(s);
+        } else if (node.selectionSet) {
+          visitSel(node.selectionSet);
+        }
+      };
+      visitSel(sel);
+      return out;
+    };
+    const allVars = new Set<string>();
+    for (const u of units) {
+      for (const v of includeVars(u.selectionSet)) allVars.add(v);
+    }
+    expect(allVars.has('a')).toBe(true);
+    expect(allVars.has('b')).toBe(true);
+    for (const u of units) {
+      const vars = includeVars(u.selectionSet);
+      expect(vars.has('a') && vars.has('b')).toBe(false);
+      if ((u.flattenPaths?.length ?? 0) > 1 && vars.size > 0) {
+        expect(u.flattenPaths!.length).toBe(1);
+      }
+    }
   });
 });

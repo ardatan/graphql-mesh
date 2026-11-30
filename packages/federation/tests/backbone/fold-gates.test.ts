@@ -2,11 +2,11 @@
  * Federation backbone fold coverage:
  * - wave-per-subgraph fold on a minimal dual-root inventory supergraph
  * - planning-large fetch-count gates vs the Hive Router Rust query planner
+ *   (sole hop-quality authority — no bench/sticky Hz for this fixture)
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Kind, parse } from 'graphql';
-import { getFragmentsFromDocument } from '@graphql-tools/executor';
 import { buildStitchPlan, collectExecutableHops, type StitchPlanNode } from '@graphql-tools/stitch';
 import { getStitchedSchemaFromSupergraphSdl } from '../../src/supergraph';
 import { DESCRIPTIONS, QUERIES } from '../fixtures/planning-large/queries.js';
@@ -106,7 +106,7 @@ describe('backbone wave-per-subgraph fold (federation)', () => {
       }
     `);
     const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-    const plan = buildStitchPlan(schema, op, getFragmentsFromDocument(document), {});
+    const plan = buildStitchPlan(schema, op, {});
     expect(plan.incomplete).toBe(false);
     const { http } = countPlanHttpHops(plan.root);
     // Known target: 2 root Fetches + ≤1 inventory wave (wave fold).
@@ -146,7 +146,9 @@ const PRE_FOLD_HTTP = {
  * (especially `search`).
  */
 const EXACT_DEPS_HTTP = {
-  product_page: 66,
+  // Nested @provides / abstract-root re-partition (provides-on-interface) needs
+  // two extra entity hops vs the older exact-deps-only baseline of 66.
+  product_page: 68,
   search: 80,
   checkout: 71,
   order_history: 79,
@@ -200,7 +202,7 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
     for (const name of names) {
       const document = parse(QUERIES[name].replaceAll('__ID__', '1'));
       const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-      const plan = buildStitchPlan(schema, op, getFragmentsFromDocument(document), {});
+      const plan = buildStitchPlan(schema, op, {});
       expect(plan.incomplete).toBe(false);
       if (plan.incomplete) {
         throw new Error(`${name} incomplete: ${plan.incompleteReasons}`);

@@ -15,6 +15,8 @@ import {
   type GraphQLObjectType,
 } from 'graphql';
 import {
+  defaultMergedResolver as classicDefaultMergedResolver,
+  getReceiver,
   getSubschema,
   getUnpathedErrors,
   isExternalObject,
@@ -32,9 +34,10 @@ import {
 } from '@graphql-tools/schema';
 import { inspect, type IResolvers } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
-import { attachBackboneExecutor } from './backbone/attachBackboneExecutor.js';
+import { BackboneStatus, getBackboneStatus } from './backbone/backboneStatus.js';
 import { defaultMergedResolver as backboneDefaultMergedResolver } from './backbone/defaultMergedResolver.js';
-import { BACKBONE_EXECUTING } from './backbone/rootProxyingResolvers.js';
+import { isPlanResolvedField } from './backbone/planResolvedFields.js';
+import { installRootProxyingResolvers } from './backbone/rootProxyingResolvers.js';
 import { resolveLocalFieldResult } from './resolveLocalFieldResult.js';
 import { addStitchingInfo, completeStitchingInfo, createStitchingInfo } from './stitchingInfo.js';
 import {
@@ -48,9 +51,6 @@ import {
   type SubschemaConfigTransform,
 } from './types.js';
 
-const BACKBONE_HYDRATED = Symbol.for('graphql-tools.stitch.backboneHydrated');
-const BACKBONE_EXECUTING_SYM = Symbol.for('graphql-tools.stitch.backboneExecuting');
-
 export function stitchSchemas<TContext extends Record<string, any> = Record<string, any>>(
   options: IStitchSchemasOptions<TContext>,
 ): GraphQLSchema {
@@ -60,6 +60,7 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
     resolverValidationOptions = {},
     updateResolversInPlace = true,
     schemaExtensions,
+    onStitchedSchema,
     ...rest
   } = options;
   let {
@@ -146,6 +147,7 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
     assertResolversPresent(schema, resolverValidationOptions);
   }
 
+  applyProgressiveOverrideOpts(stitchingInfo, options);
   addStitchingInfo(schema, stitchingInfo);
 
   if (schemaExtensions) {
@@ -156,10 +158,51 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
     applyExtensions(schema, mergedSchemaExtensions);
   }
 
-  // Backbone executor + root proxying resolvers on the stitched schema.
-  // Callers that mapSchema afterward (e.g. federation filter) must re-attach
-  // on the new instance.
-  return attachBackboneExecutor(schema);
+  // Optional pre-attach transform. Stitch stays generic — federation owns
+  // filterInternalFieldsAndTypes and wires it via this hook. Replacements must
+  // keep extensions.stitchingInfo (restore from the pre-hook schema when omitted).
+  if (onStitchedSchema) {
+    const before = schema;
+    const next = onStitchedSchema(schema) || schema;
+    if (next !== before) {
+      const beforeInfo = before.extensions?.stitchingInfo;
+      const nextInfo = next.extensions?.stitchingInfo;
+      if (beforeInfo != null && nextInfo == null) {
+        const extensions = { ...next.extensions, stitchingInfo: beforeInfo };
+        schema = new GraphQLSchema({ ...next.toConfig(), extensions });
+      } else {
+        schema = next;
+      }
+    }
+  }
+
+  // Re-apply after onStitchedSchema so a replacement stitchingInfo still gets
+  // progressive-override metadata from stitch opts (federation no longer writes
+  // these via schemaExtensions / post-hook mutation).
+  applyProgressiveOverrideOpts(
+    schema.extensions?.stitchingInfo as StitchingInfo | undefined,
+    options,
+  );
+
+  // Shared executor + root proxies (plan/locals from info.schema).
+  return installRootProxyingResolvers(schema);
+}
+
+/** Copy progressive-override opts onto stitchingInfo (reusable collections only). */
+function applyProgressiveOverrideOpts(
+  stitchingInfo: StitchingInfo<any> | undefined,
+  options: Pick<IStitchSchemasOptions<any>, 'overrideLabels' | 'handleProgressiveOverride'>,
+): void {
+  if (stitchingInfo == null) {
+    return;
+  }
+  if (options.overrideLabels != null) {
+    stitchingInfo.overrideLabels =
+      options.overrideLabels instanceof Set ? options.overrideLabels : [...options.overrideLabels];
+  }
+  if (options.handleProgressiveOverride != null) {
+    stitchingInfo.handleProgressiveOverride = options.handleProgressiveOverride;
+  }
 }
 
 function stripCustomDirectiveUsages(types: GraphQLNamedType[]): void {
@@ -248,10 +291,40 @@ function cloneResolverMap(resolverMap: IResolvers, schema: GraphQLSchema): IReso
  * key fields of a merged type; those get delegated to the owning subschema so
  * the rest of the fields resolve through regular type merging.
  */
+/** True when this resolve runs under classic execute (no stitch plan hydration). */
+function needsClassicTypeMerging(info: {
+  operation?: { operation?: string; selectionSet?: { selections: readonly any[] } };
+  fragments?: Record<string, { selectionSet?: { selections: readonly any[] } }>;
+}): boolean {
+  if (info?.operation?.operation === 'subscription') {
+    return true;
+  }
+  const stack = [...(info?.operation?.selectionSet?.selections ?? [])];
+  for (const frag of Object.values(info?.fragments ?? {})) {
+    if (frag?.selectionSet?.selections) {
+      stack.push(...frag.selectionSet.selections);
+    }
+  }
+  while (stack.length) {
+    const sel = stack.pop()!;
+    if (
+      sel?.directives?.some(
+        (d: { name: { value: string } }) => d.name.value === 'defer' || d.name.value === 'stream',
+      )
+    ) {
+      return true;
+    }
+    if (sel?.selectionSet?.selections) {
+      stack.push(...sel.selectionSet.selections);
+    }
+  }
+  return false;
+}
+
 /**
- * Wrap merged-entity field resolvers: when the backbone plan has hydrated the
- * tree (`BACKBONE_HYDRATED`), skip mergeFields on already-present
- * fields. Otherwise call the previous resolver unchanged.
+ * Wrap merged-entity field resolvers: ExternalObject parents resolve from
+ * response keys (and rethrow matching unpathed errors); otherwise call the
+ * previous resolver (backbone DMR preferred over classic).
  */
 function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<string, any>>(
   schema: GraphQLSchema,
@@ -271,19 +344,48 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
       if (previous == null) {
         continue;
       }
+      // Prefer backbone DMR over classic `@graphql-tools/delegate` DMR (same
+      // function name). Classic ignores aliases on non-ExternalObject parents;
+      // `projectDataToOperation` also drops ExternalObject stamps, so alias
+      // keys must still resolve after projection.
+      const resolvePrevious =
+        previous === backboneDefaultMergedResolver || previous.name !== 'defaultMergedResolver'
+          ? previous
+          : backboneDefaultMergedResolver;
       field.resolve = function defaultMergedResolver(
         parent: any,
         args: any,
         context: any,
         info: any,
       ) {
-        const backboneActive =
-          context != null &&
-          typeof context === 'object' &&
-          ((context as any)[BACKBONE_HYDRATED] || (context as any)[BACKBONE_EXECUTING_SYM]);
-        if (backboneActive && parent != null && isExternalObject(parent)) {
+        // ExternalObject parents are backbone/stitch payloads. Handle them even
+        // when callers omit contextValue (HYDRATED lives on a private bag then).
+        // Backbone-planned queries/mutations: skip type merging (already hydrated).
+        // Classic execute paths (subscription, @defer/@stream) still need
+        // mergeFields for nested entity stubs (Comment.post → Post.title,
+        // deferred author.name, etc.).
+        if (parent != null && isExternalObject(parent)) {
           const responseKey = info.fieldNodes[0]?.alias?.value ?? info.fieldName;
-          if (Object.prototype.hasOwnProperty.call(parent, responseKey)) {
+          const skipTypeMerging = !needsClassicTypeMerging(info);
+          // Nested @stream under SubschemaConfig.defer: initial payload may
+          // only include initialCount items. Classic DMR yields the rest via
+          // IncrementalReceiver.streamList — must run even when the key is
+          // already present with a partial list.
+          const streamReceiver = getReceiver(parent);
+          if (
+            streamReceiver &&
+            info?.fieldNodes?.some((fn: { directives?: readonly { name: { value: string } }[] }) =>
+              fn.directives?.some(d => d.name.value === 'stream'),
+            )
+          ) {
+            return streamReceiver.streamList(info);
+          }
+          // visitResult / MapLeafValues can materialize deferred keys as
+          // own-properties set to `undefined` before patches arrive — treat
+          // those as missing so classic DMR can refetch / wait on the receiver.
+          const hasUsableKey = (key: string) =>
+            Object.prototype.hasOwnProperty.call(parent, key) && parent[key] !== undefined;
+          if (hasUsableKey(responseKey)) {
             return resolveExternalValue(
               parent[responseKey],
               getUnpathedErrors(parent),
@@ -291,17 +393,46 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
               context,
               info,
               undefined,
-              true,
+              skipTypeMerging,
             );
           }
-          // Plan still running / already hydrated - do not schedule classic
-          // mergeFields DataLoader batches for missing entity fields.
-          if (Object.prototype.hasOwnProperty.call(parent, info.fieldName)) {
-            return parent[info.fieldName];
+          if (hasUsableKey(info.fieldName)) {
+            return resolveExternalValue(
+              parent[info.fieldName],
+              getUnpathedErrors(parent),
+              getSubschema(parent, info.fieldName),
+              context,
+              info,
+              undefined,
+              skipTypeMerging,
+            );
           }
-          return undefined;
+          // Classic @defer/@stream: gateway-owned deferred selections are
+          // omitted from the initial subgraph response, so the key is missing.
+          // Classic DMR runs mergeFields / resolveMissingFieldFromSourceSubschema.
+          // Subscription must NOT take this path — missing keys fall through
+          // to local / previous resolvers (Comment.post → Post.title merge
+          // still runs above when the key is present).
+          if (!skipTypeMerging && info?.operation?.operation !== 'subscription') {
+            return classicDefaultMergedResolver(parent, args, context, info);
+          }
+          // Missing key: rethrow unpathed subgraph errors (shared-root non-null).
+          // Otherwise fall through so subscription / local resolvers still run.
+          const unpathed = getUnpathedErrors(parent);
+          const match = unpathed.find(error => {
+            const path = error.path;
+            if (!path?.length) {
+              return true;
+            }
+            return (
+              path[path.length - 1] === responseKey || path[path.length - 1] === info.fieldName
+            );
+          });
+          if (match) {
+            throw match;
+          }
         }
-        return previous(parent, args, context, info);
+        return resolvePrevious(parent, args, context, info);
       };
     }
   }
@@ -375,31 +506,31 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
         continue;
       }
       const namedType = getNamedType(field.type);
-      if (stitchingInfo.mergedTypes[namedType.name] == null) {
-        continue;
-      }
       const originalResolve = typeof existing === 'function' ? existing : existing?.resolve;
       // Property-only locals use schema defaultFieldResolver (includes
       // resolveLocalFieldResult). Only wrap real user resolvers.
       if (originalResolve == null) {
         continue;
       }
+      const returnsMergedType = stitchingInfo.mergedTypes[namedType.name] != null;
       const namedTypeResolvers = resolvers[namedType.name];
       const providedFields =
-        namedTypeResolvers != null && typeof namedTypeResolvers === 'object'
+        returnsMergedType && namedTypeResolvers != null && typeof namedTypeResolvers === 'object'
           ? new Set(
               Object.keys(namedTypeResolvers).filter(fieldName => !fieldName.startsWith('__')),
             )
           : undefined;
       // After Island hydration, graphql-js re-walks and would re-invoke user
       // resolvers without selectionSet deps - short-circuit via the gateway
-      // default. Otherwise run the user resolve then hydrate.
+      // default. Wrap leaf locals too (User.name + selectionSet: '{ age }'),
+      // not only fields that return merged types.
+      // Otherwise run the user resolve then hydrate merged returns.
       const wrappedResolve = (parent: any, args: any, context: any, info: any) => {
         if (
           parent != null &&
           typeof parent === 'object' &&
           info != null &&
-          (context == null || typeof context !== 'object' || !(context as any)[BACKBONE_EXECUTING])
+          getBackboneStatus(context) !== BackboneStatus.EXECUTING
         ) {
           const responseKey =
             typeof info.path?.key === 'string'
@@ -407,13 +538,26 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
               : typeof info.fieldName === 'string'
                 ? info.fieldName
                 : undefined;
-          if (responseKey != null && Object.prototype.hasOwnProperty.call(parent, responseKey)) {
+          // Own property alone is not proof (classic subscriptions still run
+          // explicit leaf resolvers). Short-circuit when backbone already
+          // resolved the key: ExternalObject payloads, or Island-stamped
+          // plan-resolved fields on projected plain parents (avoids
+          // User:User:Ada double-prefix). Classic subscription parents never
+          // receive plan-resolved stamps.
+          if (
+            responseKey != null &&
+            Object.prototype.hasOwnProperty.call(parent, responseKey) &&
+            (isExternalObject(parent) || isPlanResolvedField(parent, responseKey))
+          ) {
             return gatewayDefaultFieldResolver(parent, args, context, info);
           }
         }
         return handleMaybePromise(
           () => originalResolve(parent, args, context, info),
-          result => resolveLocalFieldResult(result, context, info, stitchingInfo, providedFields),
+          result =>
+            returnsMergedType
+              ? resolveLocalFieldResult(result, context, info, stitchingInfo, providedFields)
+              : result,
         );
       };
       if (existing != null && typeof existing === 'object') {

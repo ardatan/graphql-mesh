@@ -1,6 +1,7 @@
 import {
   defaultFieldResolver,
   getNamedType,
+  GraphQLError,
   type GraphQLFieldResolver,
   type GraphQLResolveInfo,
 } from 'graphql';
@@ -13,6 +14,17 @@ import {
   type StitchingInfo,
 } from '@graphql-tools/delegate';
 import { resolveLocalFieldResult } from '../resolveLocalFieldResult.js';
+import { BackboneStatus, getBackboneStatus } from './backboneStatus.js';
+
+function flattenResponsePath(path: GraphQLResolveInfo['path'] | undefined): Array<string | number> {
+  const segments: Array<string | number> = [];
+  let cur: typeof path = path;
+  while (cur) {
+    segments.push(cur.key);
+    cur = cur.prev as typeof path;
+  }
+  return segments.reverse();
+}
 
 /**
  * Gateway default field resolver for stitched schemas (backbone era).
@@ -78,10 +90,75 @@ function readParentField(
     return defaultFieldResolver(parent, args, context, info);
   }
 
-  return undefined;
+  // Missing leaf on ExternalObject: surface stamped UNPATHED_ERRORS (merge
+  // failures / "no thing") with gateway field locations. Subgraph nullability
+  // bubbles alone fall through as `undefined` so graphql-js re-emits
+  // "Cannot return null…" with client query locations (proxies errors on object).
+  const unpathed = getUnpathedErrors(parent);
+  if (!unpathed?.length) {
+    return undefined;
+  }
+  const fieldPath = flattenResponsePath(info.path);
+  const isNullabilityBubble = (e: { message?: unknown }) =>
+    String(e?.message ?? '').includes('Cannot return null for non-nullable field');
+  const pathMatchesField = (ep: readonly (string | number)[] | null | undefined) => {
+    if (ep == null || ep.length !== fieldPath.length) {
+      return false;
+    }
+    for (let i = 0; i < ep.length; i++) {
+      if (ep[i] !== fieldPath[i]) {
+        return false;
+      }
+    }
+    return true;
+  };
+  // Prefer an exact path match so a preceding pathless error cannot steal the
+  // field-specific message/extensions; fall back to pathless only if needed.
+  let mergeFailure = unpathed.find(e => {
+    if (isNullabilityBubble(e)) {
+      return false;
+    }
+    return pathMatchesField(e?.path);
+  });
+  if (!mergeFailure) {
+    mergeFailure = unpathed.find(e => {
+      if (isNullabilityBubble(e)) {
+        return false;
+      }
+      const ep = e?.path;
+      return ep == null || ep.length === 0;
+    });
+  }
+  if (!mergeFailure) {
+    return undefined;
+  }
+  throw new GraphQLError(mergeFailure.message, {
+    nodes: info.fieldNodes,
+    path: fieldPath,
+    originalError: mergeFailure instanceof Error ? mergeFailure : undefined,
+    extensions: mergeFailure.extensions,
+  });
 }
 
 function hydrateIfMerged(value: any, context: Record<string, any>, info: GraphQLResolveInfo): any {
+  // Backbone plan already hydrated ExternalObjects — do not re-enter classic
+  // resolveLocalFieldResult / mergeFields (would drop alias keys / re-fetch).
+  // Plain stubs from property-only locals (e.g. PersonCreated.person → `{ id }`)
+  // still need hydration when the plan could not emit a merge continue (single
+  // owning subschema → empty targetSubschemas for that source).
+  // Prefer EXECUTING over a leftover HYDRATED on a reused context so mid-plan
+  // stubs still hydrate; after the plan, skip re-hydration only for
+  // ExternalObjects the plan already completed.
+  const status = getBackboneStatus(context);
+  if (status === BackboneStatus.EXECUTING || status === BackboneStatus.HYDRATED) {
+    if (value == null) {
+      return value;
+    }
+    if (isExternalObject(value)) {
+      return value;
+    }
+    // Plain stubs still fall through to resolveLocalFieldResult below.
+  }
   const stitchingInfo = info.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
   if (stitchingInfo == null || value == null) {
     return value;

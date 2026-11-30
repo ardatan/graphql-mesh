@@ -223,10 +223,14 @@ function resolveOne<TContext extends Record<string, any>>(
     return value;
   }
   let selections = info.fieldNodes.flatMap(fieldNode => fieldNode.selectionSet?.selections ?? []);
+  let skippedTypenameDep = false;
   if (providedFields?.size) {
     // Local field resolvers are excluded from the required selection, but
     // their declared selectionSet dependencies (fieldNodesByField) must still
-    // be hydrated when absent from the parent.
+    // be hydrated when absent from the parent. Skip `__typename` — merge always
+    // stamps it on the payload, and injecting it as a "missing" dep spuriously
+    // delegates when the payload + local resolvers already cover the request.
+    // Also skip deps already present on the value (e.g. merge-key `id`).
     const dependencySelections: SelectionNode[] = [];
     const fieldDeps = stitchingInfo.fieldNodesByField?.[typeName];
     selections = selections.filter(selection => {
@@ -236,6 +240,17 @@ function resolveOne<TContext extends Record<string, any>>(
       const deps = fieldDeps?.[selection.name.value];
       if (deps?.length) {
         for (const dep of deps) {
+          if (dep.name.value === '__typename') {
+            skippedTypenameDep = true;
+            continue;
+          }
+          // Skip only when the dependency selection is fully present. Own
+          // properties set to undefined and partial nested objects (e.g.
+          // `seller: { id }` while deps need `seller { name }`) still hydrate.
+          const depMissing = getMissingSelections(objectValue, [dep], info.fragments);
+          if (!depMissing.length) {
+            continue;
+          }
           dependencySelections.push(dep);
         }
       }
@@ -247,6 +262,16 @@ function resolveOne<TContext extends Record<string, any>>(
   }
   const missingSelections = getMissingSelections(value, selections, info.fragments);
   if (!missingSelections.length) {
+    // No-fetch path: when we skipped a `__typename` dependency, stamp it on a
+    // copy (do not invent one for abstract return types).
+    if (
+      skippedTypenameDep &&
+      objectValue.__typename == null &&
+      !isAbstractType(returnType) &&
+      typeof typeName === 'string'
+    ) {
+      return { ...objectValue, __typename: typeName };
+    }
     return value;
   }
   const selectionSet: SelectionSetNode = {

@@ -16,6 +16,8 @@ export function flattenPlanControlFlow(node: StitchPlanNode): StitchPlanNode {
       }
     }
     if (flat.length === 0) {
+      // Fresh writable Parallel — do not return shared frozen EMPTY_PARALLEL
+      // (callers may push into nodes; that would throw on the frozen sentinel).
       return { kind: 'Parallel', nodes: [] };
     }
     if (flat.length === 1) {
