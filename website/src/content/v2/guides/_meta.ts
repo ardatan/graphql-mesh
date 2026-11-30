@@ -1,5 +1,7 @@
 export default {
   migration: 'Migration',
+  'agent-skills': 'Agent skills',
+  'agent-flow': 'Agent flow',
   'ai-assisted-authoring': 'AI-assisted authoring',
   'reading-generated-sdl': 'Reading generated SDL',
   'build-subgraph-schema': 'buildSubgraphSchema',

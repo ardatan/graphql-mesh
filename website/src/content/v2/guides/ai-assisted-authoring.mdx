@@ -14,8 +14,10 @@ optional registry, Hive Gateway / Apollo Router. There is no `/v2/paths/ai-write
 "AI Connectors" dialect.
 
 <Callout type="info">
-  Landing still shows three equal cards -- Generate / Hand-write / Generate-then-edit. This guide
-  only deepens how to drive an assistant against that Hand-write surface.
+  Mesh v2 recommends **directive-first Hand-write**. Install [Agent skills](/v2/guides/agent-skills)
+  (`SKILL.md`) so the model follows that path; use **Copy prompt for agent** on any `/v2` page.
+  `llms.txt` is the site index for LLMs -- skills are the agent lever. Worked assembly: [Agent
+  flow](/v2/guides/agent-flow).
 </Callout>
 
 ## What success looks like
@@ -134,6 +136,8 @@ Ask the model to explain `$args` vs `$this` against [Directives: @connect](/v2/d
 ## Related
 
 <Cards>
+  <Cards.Card arrow title="Agent skills" href="/v2/guides/agent-skills" />
+  <Cards.Card arrow title="Agent flow" href="/v2/guides/agent-flow" />
   <Cards.Card arrow title="Hand-write" href="/v2/paths/hand-write" />
   <Cards.Card arrow title="Reading generated SDL" href="/v2/guides/reading-generated-sdl" />
   <Cards.Card arrow title="Selection mapping" href="/v2/guides/selection-mapping" />

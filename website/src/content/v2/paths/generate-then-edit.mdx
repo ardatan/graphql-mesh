@@ -8,12 +8,13 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Generate-then-edit
 
-Generate gets you a working subgraph fast. Generate-then-edit is when you **dislike** the shape --
-names, extras, selection maps -- and take ownership: edit the `.graphql`, re-compose, re-query.
-Compose, schema registry, and gateway treat that edited file the same as hand-written SDL. The
-edited file is also valid `typeDefs` for `buildSubgraphSchema` from `@graphql-mesh/subgraph` -- same
-call as [Generate](/v2/paths/generate) and [Hand-write](/v2/paths/hand-write)
-([buildSubgraphSchema](/v2/guides/build-subgraph-schema)).
+Bridge from expose-all [Generate](/v2/paths/generate) onto the recommended
+[Hand-write](/v2/paths/hand-write) (directive-first) path. Generate gets you a working subgraph
+fast. Generate-then-edit is when you **dislike** the shape -- names, extras, selection maps -- and
+take ownership: edit the `.graphql` (often trim to the fields you actually serve), re-compose,
+re-query. Compose, schema registry, and gateway treat that edited file the same as hand-written SDL.
+The edited file is also valid `typeDefs` for `buildSubgraphSchema` from `@graphql-mesh/subgraph` --
+same call as Generate and Hand-write ([buildSubgraphSchema](/v2/guides/build-subgraph-schema)).
 
 <V2FlowDiagram
   ariaLabel="Generate-then-edit path"
