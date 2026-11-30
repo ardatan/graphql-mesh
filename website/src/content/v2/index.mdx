@@ -12,7 +12,8 @@ import { V2JourneyCards } from '../../components/v2-journey-cards'
 <Callout type="info">
   Mesh v2 docs are actively expanding. Prefer [Mesh v1](/v1) for production runbooks that still use
   the v1 Compose + Hive Gateway path. Coming from an older Mesh? Start at the [Mesh
-  Migration](/v2/guides/migration) hub (v0 → v1 → v2 and cutover paths).
+  Migration](/v2/guides/migration) hub (v0 → v1 → v2 and cutover paths). Agents: use [Agent
+  skills](/v2/guides/agent-skills) (not only `llms.txt`).
 </Callout>
 
 <ConceptRef name="mesh">Mesh</ConceptRef> turns GraphQL and non-GraphQL sources into
@@ -20,11 +21,17 @@ import { V2JourneyCards } from '../../components/v2-journey-cards'
 supergraph). Authors work in GraphQL SDL with Mesh
 <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> and Mesh protocol directives.
 
+**Recommended path: directive-first.** Connect and expose the fields you need with `@connect` /
+protocol directives in committed `.graphql`, then compose. Expose-all Generate via `mesh.config.ts`
+is for bootstrap and discovery -- not the default long-term product path. See
+[Hand-write](/v2/paths/hand-write) and [Agent flow](/v2/guides/agent-flow).
+
 - **Already on Federation?** Extend the graph with REST/SQL/gRPC subgraphs and transforms -- keep
   Router / Hive / your registry ([why Mesh](/v2/faq#already-have-federation-why-mesh) /
   [enhance](#enhance-an-existing-federation)).
-- **New to Federation?** Generate Federation-ready SDL from OpenAPI, SQL, and more, then compose and
-  serve on any Federation-compatible gateway ([why Mesh](/v2/faq#new-to-federation-why-mesh)).
+- **New to Federation?** Prefer directive-first SDL (Hand-write or Generate-then-edit). Use
+  [Generate](/v2/paths/generate) to discover shapes from OpenAPI, SQL, and more, then trim to the
+  fields you serve.
 - Platform / registry / gateway **independent**: Compose with Mesh Compose, Hive, Rover, or another
   composer; publish to any <ConceptRef name="schema-registry">schema registry</ConceptRef> (or
   none); run on any Federation-compatible <ConceptRef name="gateway">gateway</ConceptRef>.
@@ -40,8 +47,9 @@ Already on Apollo GraphOS + Router, Hive Gateway + Registry, or another Federati
 Typical pattern:
 
 1. Keep your current subgraphs, composer, registry, and gateway.
-2. [Build your Subgraph](/v2/paths/generate) for the new surface (REST, SQL, gRPC, …) as Federation
-   SDL -- Generate, Hand-write, or Generate-then-edit.
+2. [Build your Subgraph](/v2/paths/hand-write) for the new surface (REST, SQL, gRPC, …) as
+   Federation SDL -- **Hand-write (recommended)**, or Generate / Generate-then-edit when
+   bootstrapping.
 3. Publish that SDL to the same registry, **or** [Serve Subgraph](/v2/serve-subgraph) so the
    existing gateway can call a Mesh-backed Federation URL (`buildSubgraphSchema` / Hive subgraph
    mode).
@@ -56,11 +64,11 @@ answers: [FAQ: existing Federation](/v2/faq#can-mesh-drop-into-an-existing-feder
 
 <V2FlowDiagram
   ariaLabel="Mesh v2 stack from sources through Composition to gateway transports"
-  caption="Same path for generated or authored SDL."
+  caption="Directive-first SDL is the recommended authoring path."
   footnote={{ label: 'Registry / publish / pull', fromStep: 2, toStep: 3 }}
   steps={[
     { title: 'Sources', lines: ['REST / SQL / gRPC...'] },
-    { title: 'SDL', lines: ['Loader or authored'], accent: true },
+    { title: 'SDL', lines: ['Directives first'], accent: true },
     { title: 'Composition', lines: ['Subgraph / supergraph'], accent: true },
     { title: 'Gateway', lines: ['Hive / Apollo Router'], accent: true },
     { title: 'Transports', lines: ['Execute directives'] }
@@ -69,7 +77,8 @@ answers: [FAQ: existing Federation](/v2/faq#can-mesh-drop-into-an-existing-feder
 
 ## Build your Subgraph
 
-Three equal journeys. No primary funnel.
+**Hand-write is #1.** Generate exposes everything from a loader (bootstrap). Generate-then-edit
+moves you onto owned SDL.
 
 <V2JourneyCards />
 
@@ -91,7 +100,10 @@ composed graph, see [Serve Supergraph](/v2/serve).
 ## Where to go next
 
 <Cards>
-  <Cards.Card arrow title="Build your Subgraph" href="/v2/paths/generate" />
+  <Cards.Card arrow title="Hand-write (recommended)" href="/v2/paths/hand-write" />
+  <Cards.Card arrow title="Agent skills" href="/v2/guides/agent-skills" />
+  <Cards.Card arrow title="Agent flow" href="/v2/guides/agent-flow" />
+  <Cards.Card arrow title="Generate (bootstrap)" href="/v2/paths/generate" />
   <Cards.Card arrow title="Transform Subgraph" href="/v2/transforms" />
   <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />
   <Cards.Card arrow title="Composition" href="/v2/compose" />

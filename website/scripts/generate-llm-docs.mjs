@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const websiteRoot = path.resolve(__dirname, '..');
 const contentRoot = path.join(websiteRoot, 'src/content/v2');
+const skillsRoot = path.join(websiteRoot, 'skills');
 const publicRoot = path.join(websiteRoot, 'public');
 const siteUrl = (process.env.SITE_URL || 'https://the-guild.dev/graphql/mesh').replace(/\/$/, '');
 const specsLlms = 'https://specs.graphql-mesh.dev/llms.txt';
@@ -172,6 +173,24 @@ function writeMarkdownTwin(file, route) {
   return { route, title, description };
 }
 
+function copySkills() {
+  const published = [];
+  if (!fs.existsSync(skillsRoot)) return published;
+  for (const entry of fs.readdirSync(skillsRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const skillFile = path.join(skillsRoot, entry.name, 'SKILL.md');
+    if (!fs.existsSync(skillFile)) continue;
+    const dest = path.join(publicRoot, 'skills', entry.name, 'SKILL.md');
+    ensureDir(dest);
+    fs.copyFileSync(skillFile, dest);
+    published.push({
+      name: entry.name,
+      url: `${siteUrl}/skills/${entry.name}/SKILL.md`,
+    });
+  }
+  return published;
+}
+
 function main() {
   const rootMeta = readMeta(contentRoot) || {};
   const nav = walkNav(contentRoot, '/v2', rootMeta);
@@ -196,16 +215,25 @@ function main() {
     fs.copyFileSync(src, dest);
   }
 
+  const skills = copySkills();
+
   const lines = [
     '# GraphQL Mesh',
     '',
-    '> Federation Framework for any API -- generate or hand-write Mesh subgraph SDL, compose, and serve on Hive Gateway or any Federation-compatible gateway.',
+    '> Federation Framework for any API -- prefer directive-first Mesh subgraph SDL (selective connect/expose), compose, and serve on Hive Gateway or any Federation-compatible gateway. Generate (expose-all via mesh.config.ts) is for bootstrap.',
+    '',
+    '## Agent skills (preferred agent lever)',
+    '',
+    'Skills teach the recommended Mesh v2 path. Use these before relying on this index alone.',
+    '',
+    ...skills.map(s => `- [${s.name}](${s.url})`),
+    skills.length ? '' : '- (no skills published yet)',
     '',
     '## Specs',
     '',
     `- [Mesh directive specs (llms.txt)](${specsLlms})`,
     '',
-    '## Mesh v2 documentation',
+    '## Mesh v2 documentation (site-for-LLMs page index)',
     '',
     ...pages.map(p => {
       const desc = p.description ? `: ${p.description}` : '';
@@ -215,7 +243,9 @@ function main() {
   ];
 
   fs.writeFileSync(path.join(publicRoot, 'llms.txt'), lines.join('\n'));
-  console.log(`Wrote public/llms.txt and ${pages.length} Markdown twins under public/v2`);
+  console.log(
+    `Wrote public/llms.txt, ${pages.length} Markdown twins under public/v2, and ${skills.length} skill(s)`,
+  );
 }
 
 main();

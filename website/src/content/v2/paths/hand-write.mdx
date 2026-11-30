@@ -8,7 +8,8 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Hand-write
 
-Author a committed `.graphql` as the source of truth --
+**Recommended Mesh v2 path:** directive-first. Author a committed `.graphql` that **connects and
+exposes only the fields you need** --
 
 <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@connect` / `@source`) and/or Mesh
 **protocol** directives (SQL, Protobuf, ...), plus
@@ -17,15 +18,20 @@ entities -- then drop that file into **Compose** and a
 <ConceptRef name="schema-registry">schema registry</ConceptRef> the same way generated subgraphs do.
 Humans and AI assistants share **one** authoring contract; there is no separate "AI write" path.
 
+Prefer this over perpetual expose-all Generate via `mesh.config.ts`. Use
+[Generate](/v2/paths/generate) to bootstrap or discover shapes, then take ownership here (or via
+[Generate-then-edit](/v2/paths/generate-then-edit)).
+
 Prefer starting from a [read of generated SDL](/v2/guides/reading-generated-sdl) when one exists.
 Edited generate output and scratch-authored SDL use the same Compose input -- and the same
 `buildSubgraphSchema` call from `@graphql-mesh/subgraph` when you serve the subgraph yourself
 ([buildSubgraphSchema](/v2/guides/build-subgraph-schema)).
 
 <Callout type="info">
-  **Using an AI assistant:** same Hand-write contract -- no separate AI journey. For context
-  checklists, prompt patterns, and validation, see [AI-assisted
-  authoring](/v2/guides/ai-assisted-authoring).
+  **Using an AI assistant:** same Hand-write contract -- no separate AI journey. Install [Agent
+  skills](/v2/guides/agent-skills), follow [Agent flow](/v2/guides/agent-flow) for Swagger +
+  `.graphql` assembly, and see [AI-assisted authoring](/v2/guides/ai-assisted-authoring) for prompt
+  patterns.
 </Callout>
 
 <V2FlowDiagram
@@ -169,6 +175,8 @@ Optional naming / filter passes after authorship live under [Transform Subgraph]
 (Automatic or Manual) -- not a required Hand-write step.
 
 <Cards>
+  <Cards.Card arrow title="Agent skills" href="/v2/guides/agent-skills" />
+  <Cards.Card arrow title="Agent flow" href="/v2/guides/agent-flow" />
   <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
   <Cards.Card arrow title="Serve Supergraph" href="/v2/serve" />
   <Cards.Card arrow title="buildSubgraphSchema" href="/v2/guides/build-subgraph-schema" />
