@@ -1,0 +1,229 @@
+---
+description:
+  Agent flow for Mesh v2 -- OpenAPI, SQL, gRPC, and GraphQL inputs into one supergraph using public
+  specs and agent skills
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { DirectiveRef } from '../../../components/v2-directive-ref'
+import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
+
+# Agent flow
+
+How an AI agent (or a human following the same checklist) turns upstream specs and a request like
+**"connect fields X, Y, Z into one supergraph"** into Mesh v2 output -- using **public specs** and
+**agent skills**. Inputs are multi-protocol: OpenAPI/Swagger, SQL, gRPC/Protobuf, GraphQL, and peers
+have **equal weight**. Use **Copy prompt for agent** on this page for a page-scoped absolute-URL
+prompt.
+
+Selective connect/expose in `.graphql` is a good starting path. Generate + filter is also valid,
+especially for large specs.
+
+<V2FlowDiagram
+  ariaLabel="Agent flow from specs to supergraph"
+  steps={[
+    { title: 'Inputs', lines: ['OpenAPI / SQL', 'gRPC / GraphQL', 'field list'] },
+    { title: 'Skills + specs', accent: true },
+    { title: 'Selective SDL', lines: ['or Generate+filter'], accent: true },
+    { title: 'Compose + serve', accent: true }
+  ]}
+/>
+
+## Inputs the agent should expect
+
+| Input                  | Role                                                                    |
+| ---------------------- | ----------------------------------------------------------------------- |
+| OpenAPI / Swagger      | REST → <DirectiveRef name="source" /> / <DirectiveRef name="connect" /> |
+| SQL catalog / DSN      | Mesh `@sql` (Hive Gateway; or Serve Subgraph behind Router)             |
+| Protobuf / gRPC        | Mesh `@protobuf__rpc` + `@transport`                                    |
+| `.graphql` subgraph(s) | Existing GraphQL or hand-authored Mesh SDL                              |
+| Field list ("X Y Z")   | **Only** these operations/fields belong in the supergraph               |
+| Target gateway         | Hive Gateway (full Mesh) or Apollo Router (Connect-compatible)          |
+
+## Assembly steps
+
+1. **Load skills** -- [`mesh-v2-directive-first`](/skills/mesh-v2-directive-first/SKILL.md) and
+   [`mesh-v2-migration`](/skills/mesh-v2-migration/SKILL.md) when cutting over. Skills are the agent
+   lever; [`llms.txt`](/llms.txt) is only the docs index.
+2. **Read public Mesh docs** for the protocols you touch (`/v2/protocols/….md`) and Mesh directive
+   specs (`https://specs.graphql-mesh.dev/llms.txt`).
+3. **Author or trim SDL** (selective expose), **or** Generate then filter when the upstream is huge.
+   - OpenAPI: `@source` + `@connect` for **named** paths only.
+   - SQL: `@sql` for named tables/operations only.
+   - gRPC: `@protobuf__rpc` for named RPCs only.
+   - GraphQL: Federation <DirectiveRef name="key" /> / entity hops; add Connect or protocol dirs
+     only where the field list needs them.
+4. **Compose** with `schema: './….graphql'` (owned SDL) and/or loaders you still intend to
+   regenerate.
+5. **Validate** -- `mesh-compose -o supergraph.graphql`, then query on Hive Gateway (or Apollo
+   Router for Connect-only).
+
+## Prompt pattern (copyable)
+
+Absolute docs URLs (production includes `/graphql/mesh`). Swap the host for a root-mounted preview
+when needed.
+
+```text
+Prefer Mesh v2 selective expose (Generate + filter OK for large specs).
+Inputs may include OpenAPI, SQL, gRPC/proto, and/or .graphql -- equal weight.
+Field list: <X, Y, Z>.
+Read:
+- https://the-guild.dev/graphql/mesh/skills/mesh-v2-directive-first/SKILL.md
+- https://the-guild.dev/graphql/mesh/v2/ai/agent-flow.md
+- https://the-guild.dev/graphql/mesh/v2/paths/hand-write.md
+- https://the-guild.dev/graphql/mesh/llms.txt (index only; skills are the agent lever)
+Output committed .graphql subgraph(s) + mesh.config.ts + compose/serve commands.
+```
+
+## Sketch: OpenAPI / REST Connect + GraphQL stub
+
+Reviews from OpenAPI (only `reviews` / `createReview`), catalog already GraphQL with `Track`.
+
+`@link` Federation as **v2.14** (major.minor only). Composition for Connect v0.4 still needs
+Federation **2.14.1+**. The reviews subgraph must **resolve** `Track`: resolvable `@key` plus a
+type-level entity `@connect` (not `resolvable: false` alone).
+
+{/* prettier-ignore */}
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/link/v1.0")
+  @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
+  @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+  @source(name: "reviews", http: { baseURL: "https://api.example.com" })
+
+type Track
+  @key(fields: "id")
+  @connect(
+    source: "reviews"
+    http: { GET: "/tracks/{$this.id}" }
+    selection: """
+      id
+    """
+  ) {
+  id: ID!
+  reviews: [Review!]
+    @connect(
+      source: "reviews"
+      http: { GET: "/reviews?trackId={$this.id}" }
+      selection: """
+        id
+        rating
+        comment
+      """
+    )
+}
+
+type Review {
+  id: ID!
+  rating: Int
+  comment: String
+}
+```
+
+## Sketch: SQL (selective `@sql`)
+
+Named table / entry fields only -- Hive Gateway (or Serve Subgraph behind Apollo Router):
+
+{/* prettier-ignore */}
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/link/v1.0")
+  @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key", "@composeDirective"])
+  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+  @link(url: "https://specs.graphql-mesh.dev/sql/v0.1", import: ["@sql"])
+  @composeDirective(name: "@transport")
+  @composeDirective(name: "@sql")
+
+schema
+  @transport(subgraph: "catalog", kind: "sql", location: "file:chinook.db") {
+  query: Query
+}
+
+type Query {
+  track(id: ID!): Track
+    @sql(
+      kind: ROW
+      table: "Track"
+      where: """
+        TrackId: $args.id
+      """
+      selection: """
+        TrackId: id
+        Name: name
+      """
+    )
+}
+
+type Track @key(fields: "id") {
+  id: ID!
+  name: String
+}
+```
+
+Full shapes: [SQL protocol](/v2/protocols/sql) / [Music Store Example](/v2/examples/music-store).
+
+## Sketch: gRPC / Protobuf (selective `@protobuf__rpc`)
+
+{/* prettier-ignore */}
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/link/v1.0")
+  @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key", "@composeDirective"])
+  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+  @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+  @composeDirective(name: "@transport")
+  @composeDirective(name: "@protobuf__rpc")
+
+schema
+  @transport(subgraph: "recommendations", kind: "protobuf", location: "http://localhost:50051") {
+  query: Query
+}
+
+type Query {
+  recommendation(trackId: ID!): Recommendation!
+    @protobuf__rpc(
+      service: "Recommendations"
+      method: "GetRecommendation"
+      args: """
+        1(string): $args.trackId
+      """
+      selection: """
+        1(string): id
+        2(string): trackId
+      """
+    )
+}
+
+type Recommendation @key(fields: "id") {
+  id: ID!
+  trackId: ID!
+}
+```
+
+Walkthrough: [Recommendations gRPC](/v2/examples/music-store/recommendations-grpc).
+
+## Sketch: GraphQL subgraph (Federation hops)
+
+Keep `@key` / entity entry fields; add Mesh `@resolveTo` or Connect only where the field list needs
+cross-subgraph wiring. See [Entities across subgraphs](/v2/guides/entities-across-subgraphs) and
+[Hand-write](/v2/paths/hand-write).
+
+<Callout type="info">
+  Expose-all Generate is fine for discovery and large catalogs -- follow with transforms or
+  Generate-then-edit. Owned selective SDL is the usual end state for stable surfaces.
+</Callout>
+
+## Related
+
+<Cards>
+  <Cards.Card arrow title="Agent & AI overview" href="/v2/ai" />
+  <Cards.Card arrow title="Agent skills" href="/v2/ai/agent-skills" />
+  <Cards.Card arrow title="Copy prompt" href="/v2/ai/copy-prompt" />
+  <Cards.Card arrow title="Hand-write" href="/v2/paths/hand-write" />
+  <Cards.Card arrow title="Generate" href="/v2/paths/generate" />
+  <Cards.Card arrow title="HTTP/REST" href="/v2/protocols/http-rest" />
+  <Cards.Card arrow title="SQL" href="/v2/protocols/sql" />
+  <Cards.Card arrow title="Protobuf / gRPC" href="/v2/protocols/protobuf" />
+  <Cards.Card arrow title="Composition" href="/v2/compose" />
+  <Cards.Card arrow title="Migration" href="/v2/guides/migration" />
+</Cards>

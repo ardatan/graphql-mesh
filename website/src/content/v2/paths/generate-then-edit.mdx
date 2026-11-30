@@ -8,13 +8,13 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Generate-then-edit
 
-Bridge from expose-all [Generate](/v2/paths/generate) onto the recommended
-[Hand-write](/v2/paths/hand-write) (directive-first) path. Generate gets you a working subgraph
-fast. Generate-then-edit is when you **dislike** the shape -- names, extras, selection maps -- and
-take ownership: edit the `.graphql` (often trim to the fields you actually serve), re-compose,
-re-query. Compose, schema registry, and gateway treat that edited file the same as hand-written SDL.
-The edited file is also valid `typeDefs` for `buildSubgraphSchema` from `@graphql-mesh/subgraph` --
-same call as Generate and Hand-write ([buildSubgraphSchema](/v2/guides/build-subgraph-schema)).
+Bridge from [Generate](/v2/paths/generate) onto owned [Hand-write](/v2/paths/hand-write) SDL.
+Generate gets you a working subgraph fast -- especially for large specs. Generate-then-edit is when
+you **dislike** the shape -- names, extras, selection maps -- and take ownership: edit the
+`.graphql` (often trim to the fields you actually serve), re-compose, re-query. Compose, schema
+registry, and gateway treat that edited file the same as hand-written SDL. The edited file is also
+valid `typeDefs` for `buildSubgraphSchema` from `@graphql-mesh/subgraph` -- same call as Generate
+and Hand-write ([buildSubgraphSchema](/v2/guides/build-subgraph-schema)).
 
 <V2FlowDiagram
   ariaLabel="Generate-then-edit path"
@@ -217,7 +217,7 @@ list/batch -- [Directives](/v2/directives#lookup). Guide:
   <Cards.Card arrow title="Hand-write" href="/v2/paths/hand-write" />
   <Cards.Card arrow title="Composition" href="/v2/compose" />
   <Cards.Card arrow title="buildSubgraphSchema" href="/v2/guides/build-subgraph-schema" />
-  <Cards.Card arrow title="AI-assisted authoring" href="/v2/guides/ai-assisted-authoring" />
+  <Cards.Card arrow title="AI-assisted authoring" href="/v2/ai/ai-assisted-authoring" />
   <Cards.Card arrow title="Transform Subgraph" href="/v2/transforms" />
   <Cards.Card arrow title="Selection mapping" href="/v2/guides/selection-mapping" />
   <Cards.Card arrow title="Reviews with feTS" href="/v2/examples/music-store/reviews-fets" />

@@ -49,6 +49,9 @@ export default withGuildDocs({
       '/v2/reference/directives': '/v2/directives',
       '/v2/guides/mesh-journey': '/v2/guides/migration',
       '/v2/guides/migrate-from-stitching': '/v2/guides/migration/from-stitching',
+      '/v2/guides/agent-skills': '/v2/ai/agent-skills',
+      '/v2/guides/agent-flow': '/v2/ai/agent-flow',
+      '/v2/guides/ai-assisted-authoring': '/v2/ai/ai-assisted-authoring',
     }).map(([from, to]) => ({
       destination: to,
       permanent: true,

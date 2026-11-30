@@ -1,0 +1,40 @@
+---
+description:
+  Agent and AI docs for Mesh v2 -- skills, multi-protocol agent flow, per-page copy prompts, and
+  AI-assisted authoring
+---
+
+import { Callout, Cards } from '@theguild/components'
+
+# Agent & AI
+
+Use coding agents and AI assistants with Mesh v2 the same way you use the docs: **skills** for
+rules, **Markdown twins** / `llms.txt` for page text, and **per-page copy prompts** for a scoped
+task. Tooling is generic (any IDE or agent that reads `SKILL.md` / pasted prompts). Paths such as
+`.agents/skills/` or `.cursor/skills/` are layout examples only.
+
+<Callout type="info">
+  Selective connect/expose in `.graphql` is a **good starting path**. Generate + filter (Compose
+  transforms or Generate-then-edit) is also valid, especially for large specs. REST/OpenAPI, SQL,
+  gRPC/Protobuf, GraphQL, and other protocols have **equal weight**.
+</Callout>
+
+## Pages in this section
+
+<Cards>
+  <Cards.Card arrow title="Agent skills" href="/v2/ai/agent-skills" />
+  <Cards.Card arrow title="Agent flow" href="/v2/ai/agent-flow" />
+  <Cards.Card arrow title="Copy prompt" href="/v2/ai/copy-prompt" />
+  <Cards.Card arrow title="AI-assisted authoring" href="/v2/ai/ai-assisted-authoring" />
+  <Cards.Card arrow title="Migration hub" href="/v2/guides/migration" />
+</Cards>
+
+## Skills vs site-for-LLMs
+
+| Artifact                    | Role                                                          |
+| --------------------------- | ------------------------------------------------------------- |
+| **Skills** (`/skills/…`)    | Agent lever -- product rules, validation, ordered reading     |
+| **`llms.txt` + `/v2/*.md`** | Site-for-LLMs -- page index and Markdown copies of every page |
+
+Migration skill pointers live under [Agent skills](/v2/ai/agent-skills) and the
+[Migration](/v2/guides/migration) hub.

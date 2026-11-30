@@ -1,0 +1,50 @@
+---
+description:
+  Per-page Copy prompt for agent -- page-scoped path, title, skills, and task for Mesh v2 docs
+---
+
+import { Callout, Cards } from '@theguild/components'
+
+# Copy prompt
+
+Every `/v2` page shows **Copy prompt for agent**. The button is the same affordance; the **prompt
+text is page-scoped** -- not one global string repeated everywhere.
+
+## What changes page by page
+
+| Included           | Source                                      |
+| ------------------ | ------------------------------------------- |
+| Path + page title  | Current route / heading                     |
+| Markdown twin URL  | `/v2/….md` for this page                    |
+| Section focus      | paths / protocols / AI / serve / …          |
+| Relevant skills    | Selective-expose and/or migration as needed |
+| Related docs links | Nearby pages for this topic                 |
+| Task               | Derived from the section (overridable)      |
+
+Shared baseline (still in every prompt): selective expose is a good starting path; Generate + filter
+is valid for large specs; protocols have equal weight; validate with `mesh-compose`; serve on Hive
+Gateway or Apollo Router (Connect-compatible).
+
+## How to use it
+
+1. Open the Mesh docs page that matches the work (for example [SQL](/v2/protocols/sql) or
+   [Agent flow](/v2/ai/agent-flow)).
+2. Click **Copy prompt for agent**.
+3. Paste into any coding agent or IDE chat, then attach your upstream specs / field list.
+
+Skills remain the agent lever; `llms.txt` is only the site index. See
+[Agent skills](/v2/ai/agent-skills).
+
+<Callout type="info">
+  Production docs URLs include the `/graphql/mesh` base path. PR preview hosts are often
+  root-mounted -- the toolbar builds absolute URLs for the host you are on.
+</Callout>
+
+## Related
+
+<Cards>
+  <Cards.Card arrow title="Agent & AI overview" href="/v2/ai" />
+  <Cards.Card arrow title="Agent skills" href="/v2/ai/agent-skills" />
+  <Cards.Card arrow title="Agent flow" href="/v2/ai/agent-flow" />
+  <Cards.Card arrow title="AI-assisted authoring" href="/v2/ai/ai-assisted-authoring" />
+</Cards>
