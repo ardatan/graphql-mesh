@@ -1,27 +1,30 @@
 import { InfoCard } from '@theguild/components';
 
 /**
- * Equal-weight Mesh v2 journey cards (Generate / Hand-write / Generate-then-edit).
- * Uses landing-page InfoCard styling -- no primary funnel.
+ * Mesh v2 journey cards. Directive-first Hand-write is the recommended path;
+ * Generate is bootstrap / expose-all; Generate-then-edit bridges ownership.
  */
 export function V2JourneyCards() {
   return (
     <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:gap-4 md:mt-8 md:gap-6">
       <InfoCard
+        href="/v2/paths/hand-write"
+        heading="Hand-write (recommended)"
+        icon={<HandWriteIcon />}
+        className="flex-1 basis-full rounded-2xl outline outline-2 outline-offset-2 outline-blue-500/50 sm:basis-[calc(50%-0.5rem)] md:basis-0 md:rounded-3xl"
+      >
+        <strong>Directive-first:</strong> connect and expose selected fields in{' '}
+        <code>.graphql</code> (<code>@connect</code> / protocol directives). Humans and AI share one
+        contract.
+      </InfoCard>
+      <InfoCard
         href="/v2/paths/generate"
-        heading="Generate"
+        heading="Generate (bootstrap)"
         icon={<GenerateIcon />}
         className="flex-1 basis-full rounded-2xl sm:basis-[calc(50%-0.5rem)] md:basis-0 md:rounded-3xl"
       >
-        Bootstrap from OpenAPI, SQL, Mongo, protobuf, and more. Read the emitted SDL.
-      </InfoCard>
-      <InfoCard
-        href="/v2/paths/hand-write"
-        heading="Hand-write"
-        icon={<HandWriteIcon />}
-        className="flex-1 basis-full rounded-2xl sm:basis-[calc(50%-0.5rem)] md:basis-0 md:rounded-3xl"
-      >
-        Author <code>.graphql</code> (human or AI) into Compose and schema registries.
+        Expose-all emit from OpenAPI, SQL, and more via <code>mesh.config.ts</code>. Use to discover
+        shapes, not as the default long-term path.
       </InfoCard>
       <InfoCard
         href="/v2/paths/generate-then-edit"
@@ -29,7 +32,7 @@ export function V2JourneyCards() {
         icon={<EditIcon />}
         className="flex-1 basis-full rounded-2xl sm:basis-full md:basis-0 md:rounded-3xl"
       >
-        Generate, dislike the shape, edit the SDL, re-compose.
+        Generate once, trim to the fields you need, own the SDL, re-compose (lands on Hand-write).
       </InfoCard>
     </div>
   );

@@ -1,5 +1,5 @@
 export default {
-  generate: 'Generate',
-  'hand-write': 'Hand-write',
+  'hand-write': 'Hand-write (recommended)',
+  generate: 'Generate (bootstrap)',
   'generate-then-edit': 'Generate-then-edit',
 };
