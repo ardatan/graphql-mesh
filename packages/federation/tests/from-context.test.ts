@@ -4537,9 +4537,10 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
   });
 
   it('ordinary BatchFetch beside contextual Fetch keeps completion ids', async () => {
-    // Two ordinary entity types + one contextual type on the same subschema so
-    // late fold can produce Parallel(BatchFetch ordinary, Fetch contextual).
-    // Every executable hop must keep an id after expansion.
+    // Dual-root Book paths force same-type multi-path coalesce
+    // (mergeMultiPathFetches / tryUnion). Plus contextual Item so late fold
+    // returns Parallel(ordinary, contextual). Every hop must keep a real `id`
+    // through expand → same-type coalesce → mixed Parallel.
     const { makeExecutableSchema } = await import('@graphql-tools/schema');
     const { stitchSchemas } = await import('@graphql-tools/stitch');
     const subgraph = makeExecutableSchema({
@@ -4547,10 +4548,6 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
         type Book {
           id: ID!
           title: String
-        }
-        type Magazine {
-          id: ID!
-          issue: String
         }
         type Item {
           id: ID!
@@ -4560,13 +4557,12 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
           id: ID!
           currency: String
           book: Book
-          magazine: Magazine
           item: Item
         }
         type Query {
           shelves: [Shelf]
+          moreShelves: [Shelf]
           bookById(id: ID!): Book
-          magazineById(id: ID!): Magazine
           itemById(id: ID!): Item
         }
       `,
@@ -4577,12 +4573,21 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
               id: 's1',
               currency: 'USD',
               book: { id: 'b1', title: 'T' },
-              magazine: { id: 'm1', issue: '1' },
               item: { id: 'i1' },
             },
           ],
-          bookById: (_: unknown, { id }: { id: string }) => ({ id, title: 'T' }),
-          magazineById: (_: unknown, { id }: { id: string }) => ({ id, issue: '1' }),
+          moreShelves: () => [
+            {
+              id: 's2',
+              currency: 'EUR',
+              book: { id: 'b2', title: 'U' },
+              item: { id: 'i2' },
+            },
+          ],
+          bookById: (_: unknown, { id }: { id: string }) => ({
+            id,
+            title: id === 'b1' ? 'T' : 'U',
+          }),
           itemById: (_: unknown, { id }: { id: string }) => ({ id }),
         },
         Item: {
@@ -4602,13 +4607,6 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
               key: ({ id }: { id: string }) => id,
               argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
               fields: { title: { selectionSet: '{ id }', computed: true } },
-            },
-            Magazine: {
-              selectionSet: '{ id }',
-              fieldName: 'magazineById',
-              key: ({ id }: { id: string }) => id,
-              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
-              fields: { issue: { selectionSet: '{ id }', computed: true } },
             },
             Item: {
               selectionSet: '{ id }',
@@ -4639,52 +4637,73 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
       shelves {
         currency
         book { title }
-        magazine { issue }
+        item { label }
+      }
+      moreShelves {
+        currency
+        book { title }
         item { label }
       }
     }`);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual([]);
+
     const hops: any[] = [];
+    const parallels: any[] = [];
     const walk = (n: any) => {
       if (n?.kind === 'Fetch' || n?.kind === 'BatchFetch') {
         hops.push(n);
+      }
+      if (n?.kind === 'Parallel') {
+        parallels.push(n);
       }
       for (const c of n?.nodes ?? []) walk(c);
       if (n?.continue) walk(n.continue);
     };
     walk(plan.root);
     expect(hops.length).toBeGreaterThan(0);
+    // executeDataflowPlan requires a hop `id` — completesIds alone is not enough.
     for (const h of hops) {
-      expect(h.id || h.completesIds?.length).toBeTruthy();
+      expect(typeof h.id).toBe('string');
+      expect(h.id.length).toBeGreaterThan(0);
     }
-    // Prefer a Parallel that holds both ordinary BatchFetch and contextual Fetch.
-    const parallels: any[] = [];
-    const walkP = (n: any) => {
-      if (n?.kind === 'Parallel') parallels.push(n);
-      for (const c of n?.nodes ?? []) walkP(c);
-      if (n?.continue) walkP(n.continue);
-    };
-    walkP(plan.root);
-    const mixed = parallels.find(
-      p =>
-        (p.nodes ?? []).some((c: any) => c.kind === 'BatchFetch') &&
-        (p.nodes ?? []).some((c: any) => c.kind === 'Fetch' && c.contextArguments?.length),
-    );
-    if (mixed) {
-      const ordinary = mixed.nodes.find((c: any) => c.kind === 'BatchFetch');
-      expect(ordinary.id || ordinary.completesIds?.length).toBeTruthy();
-      expect(ordinary.completesIds ?? [ordinary.id]).not.toEqual(
-        expect.arrayContaining(
-          mixed.nodes
-            .filter((c: any) => c.kind === 'Fetch' && c.contextArguments?.length)
-            .flatMap((c: any) => c.completesIds ?? (c.id ? [c.id] : [])),
-        ),
+
+    const mixed = parallels.find(p => {
+      const nodes = p.nodes ?? [];
+      const hasOrdinary = nodes.some(
+        (c: any) => (c.kind === 'Fetch' || c.kind === 'BatchFetch') && !c.contextArguments?.length,
       );
+      const hasContextual = nodes.some(
+        (c: any) => c.kind === 'Fetch' && c.contextArguments?.length,
+      );
+      return hasOrdinary && hasContextual;
+    });
+    expect(mixed).toBeDefined();
+    const ordinary = mixed.nodes.find(
+      (c: any) => (c.kind === 'Fetch' || c.kind === 'BatchFetch') && !c.contextArguments?.length,
+    );
+    const contextualIds = new Set(
+      mixed.nodes
+        .filter((c: any) => c.kind === 'Fetch' && c.contextArguments?.length)
+        .flatMap((c: any) => c.completesIds ?? (c.id ? [c.id] : [])),
+    );
+    expect(typeof ordinary.id).toBe('string');
+    expect(ordinary.id.length).toBeGreaterThan(0);
+    // Ordinary must not reuse a contextual completion id as its sole owner.
+    for (const id of ordinary.completesIds ?? [ordinary.id]) {
+      expect(contextualIds.has(id)).toBe(false);
     }
+    // Dual-root Book coalesce: ordinary Book hop covers both flatten paths.
+    if (ordinary.kind === 'Fetch' && ordinary.entityTypeName === 'Book') {
+      const paths = (ordinary.flattenPaths ?? []) as string[][];
+      expect(paths.some(p => p[0] === 'shelves')).toBe(true);
+      expect(paths.some(p => p[0] === 'moreShelves')).toBe(true);
+    }
+
     const result = (await getBackboneExecutorBySchema(schema)({ document })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect((result.data as any).shelves[0].item.label).toBe('label:USD');
+    expect((result.data as any).moreShelves[0].item.label).toBe('label:EUR');
   });
 
   it('combines repeated wrapper selections during context path walks', async () => {

@@ -6143,14 +6143,19 @@ function tryUnionEntityFetches(
   for (let i = 1; i < fetches.length; i++) {
     runIf = orRunIf(runIf, fetches[i]!.runIf);
   }
-  return {
-    kind: 'Fetch',
-    subschema,
-    entityTypeName: template.entityTypeName,
-    selectionSet,
-    flattenPaths: paths,
-    runIf,
-  };
+  // Preserve every source hop's completion IDs / dependsOn — callers may have
+  // expanded a BatchFetch that already carried schedule meta.
+  return mergeHopScheduleMeta(
+    {
+      kind: 'Fetch',
+      subschema,
+      entityTypeName: template.entityTypeName,
+      selectionSet,
+      flattenPaths: paths,
+      runIf,
+    },
+    fetches,
+  );
 }
 
 /**
@@ -7719,14 +7724,17 @@ function mergeMultiPathFetches(
   for (let i = 1; i < fetches.length; i++) {
     runIf = orRunIf(runIf, fetches[i]!.runIf);
   }
-  return {
-    kind: 'Fetch',
-    subschema: template.subschema,
-    entityTypeName: template.entityTypeName,
-    selectionSet: template.selectionSet,
-    flattenPaths: paths,
-    runIf,
-  };
+  return mergeHopScheduleMeta(
+    {
+      kind: 'Fetch',
+      subschema: template.subschema,
+      entityTypeName: template.entityTypeName,
+      selectionSet: template.selectionSet,
+      flattenPaths: paths,
+      runIf,
+    },
+    fetches,
+  );
 }
 
 /**
@@ -9197,17 +9205,17 @@ function tryCoalesceOverlappingEntityFetches(
     runIf = orRunIf(runIf, o.f.runIf);
   }
 
-  return {
-    kind: 'Fetch',
-    subschema: cover.f.subschema,
-    entityTypeName: cover.f.entityTypeName,
-    selectionSet,
-    flattenPaths: fetchFlattenPaths(cover.f),
-    runIf,
-    id: cover.f.id,
-    dependsOn: cover.f.dependsOn,
-    completesIds: cover.f.completesIds,
-  };
+  return mergeHopScheduleMeta(
+    {
+      kind: 'Fetch',
+      subschema: cover.f.subschema,
+      entityTypeName: cover.f.entityTypeName,
+      selectionSet,
+      flattenPaths: fetchFlattenPaths(cover.f),
+      runIf,
+    },
+    annotated.map(a => a.f),
+  );
 }
 
 type EntityFetchHop = Extract<StitchPlanNode, { kind: 'Fetch' }> & {
@@ -9345,8 +9353,11 @@ function collapseSameSubschemaEntityFetches(
     };
   }
 
+  const batchCompletesIds = [...new Set(collapsed.flatMap(hopCompletesIdList))];
   return {
     kind: 'BatchFetch',
+    id: batchCompletesIds[0],
+    completesIds: batchCompletesIds.length ? batchCompletesIds : undefined,
     subschema: collapsed[0]!.subschema,
     aliases: collapsed.map((g, i) => ({
       alias: `_e${i}`,
@@ -9392,6 +9403,35 @@ function hopCompletesIdList(hop: { id?: string; completesIds?: string[] }): stri
     return [...hop.completesIds];
   }
   return hop.id ? [hop.id] : [];
+}
+
+/**
+ * Copy union of source hops' id / completesIds / dependsOn onto a collapsed
+ * Fetch (tryUnion / mergeMultiPath / covering coalesce). Without this, same-type
+ * coalescing after BatchFetch expansion drops schedule meta and mixed
+ * Parallel(ordinary, contextual) children can lack an `id`.
+ */
+function mergeHopScheduleMeta(
+  hop: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  sources: ReadonlyArray<{ id?: string; completesIds?: string[]; dependsOn?: string[] }>,
+): Extract<StitchPlanNode, { kind: 'Fetch' }> {
+  const completesIds = [...new Set(sources.flatMap(hopCompletesIdList))];
+  const dependsOn = new Set<string>();
+  for (const h of sources) {
+    for (const d of h.dependsOn ?? []) {
+      dependsOn.add(d);
+    }
+  }
+  for (const id of completesIds) {
+    dependsOn.delete(id);
+  }
+  const depList = [...dependsOn];
+  return {
+    ...hop,
+    id: hop.id ?? completesIds[0],
+    completesIds: completesIds.length ? completesIds : hop.completesIds,
+    dependsOn: depList.length ? depList : hop.dependsOn,
+  };
 }
 
 type ExecutableHop =
