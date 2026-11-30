@@ -59,4 +59,5 @@ description: >-
 ## Related skills
 
 - `mesh-v2-directive-first` -- day-to-day authoring and multi-protocol → supergraph assembly.
-- Agent & AI hub: `/v2/ai.md`
+- Agent & AI hub: append `/v2/ai.md` to the docs base URL (`https://the-guild.dev/graphql/mesh` in
+  production; replace the **entire** base for root-mounted previews).
