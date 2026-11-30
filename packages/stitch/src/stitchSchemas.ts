@@ -191,10 +191,16 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
 /** Copy progressive-override opts onto stitchingInfo (reusable collections only). */
 function applyProgressiveOverrideOpts(
   stitchingInfo: StitchingInfo<any> | undefined,
-  options: Pick<IStitchSchemasOptions<any>, 'overrideLabels' | 'handleProgressiveOverride'>,
+  options: Pick<
+    IStitchSchemasOptions<any>,
+    'overrideLabels' | 'handleProgressiveOverride' | 'contextProviders'
+  >,
 ): void {
   if (stitchingInfo == null) {
     return;
+  }
+  if (options.contextProviders != null) {
+    stitchingInfo.contextProviders = options.contextProviders;
   }
   if (options.overrideLabels != null) {
     stitchingInfo.overrideLabels =

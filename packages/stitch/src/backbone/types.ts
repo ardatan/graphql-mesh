@@ -44,6 +44,8 @@ export interface StitchBatchAlias {
   representationsVariable?: string;
   /** Per-alias `@skip`/`@include` gate; off aliases send no representations. */
   runIf?: StitchRunIf;
+  /** Federation `@fromContext` args for this alias's entity selection. */
+  contextArguments?: StitchContextArgument[];
 }
 
 /**
@@ -53,6 +55,48 @@ export interface StitchBatchAlias {
  * returned from `buildStitchPlan` collapses them to a flat `Parallel` bag (or
  * a single hop); execute schedules solely from `dependsOn` / `completesIds`.
  */
+export type StitchContextPathSegment =
+  | {
+      Key: string;
+      /**
+       * Concrete response key to read when a context bridge was injected under
+       * an alias (`__mesh_ctx_currency_2`). Omit to use `Key` / bare bridge
+       * fallback.
+       */
+      ResponseKey?: string;
+    }
+  | { TypenameEquals: string[] }
+  | { Alternatives: StitchContextPathSegment[][] };
+
+/**
+ * How to fill one `@fromContext` argument on an entity Fetch from an ancestor
+ * in the in-flight response (Federation join `contextArguments`).
+ */
+export interface StitchContextArgument {
+  /** Field that owns the `@fromContext` argument (e.g. `amount`). */
+  fieldName: string;
+  /** Subgraph argument name. */
+  argName: string;
+  /** Variable name in the subgraph operation (e.g. `__context_0`). */
+  variableName: string;
+  /** GraphQL input type string for the variable. */
+  type: string;
+  /** How many object parents to walk up from the entity (from a representative path). */
+  parentDepth: number;
+  /**
+   * Types that provide this context (`@context` providers). Execute walks
+   * ancestors per entity to the nearest provider so coalesced multi-path
+   * Fetches still resolve the correct depth.
+   */
+  providerTypeNames: string[];
+  /** Selection from that ancestor (`Key` / `TypenameEquals` / `Alternatives`). */
+  selectionPath: StitchContextPathSegment[];
+  /**
+   * Concrete / inline-fragment type this rewrite was collected under.
+   */
+  typeCondition?: string;
+}
+
 export type StitchPlanNode =
   | { kind: 'Sequence'; nodes: StitchPlanNode[] }
   | { kind: 'Parallel'; nodes: StitchPlanNode[] }
@@ -101,6 +145,7 @@ export type StitchPlanNode =
        * Root `@skip`/`@include` stamp runIf so the hop set stays cacheable.
        */
       runIf?: StitchRunIf;
+      contextArguments?: StitchContextArgument[];
       /**
        * Hop ids whose results may already cover this entity selection.
        * Execute may copy by representation hash and skip HTTP.
@@ -134,6 +179,8 @@ export type StitchPlanNode =
       /** Hop-level gate (DNF); also checked before any alias work. */
       runIf?: StitchRunIf;
       reuseFrom?: string[];
+      /** Per-batch hop context args (applied when aliases share grouping). */
+      contextArguments?: StitchContextArgument[];
     }
   | {
       kind: 'Island';
