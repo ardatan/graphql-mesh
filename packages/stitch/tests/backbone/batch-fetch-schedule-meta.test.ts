@@ -145,6 +145,109 @@ describe('BatchFetch schedule meta through expand + same-subschema collapse', ()
     expect(magazine.dependsOn).toEqual(['provider']);
   });
 
+  it('expand ordinary BatchFetch then coalesce beside contextual keeps IDs and dependsOn', () => {
+    const { stitchingInfo, subschema } = stitchingInfoWithContext();
+    const bookTitle = parseSelectionSet('{ title }');
+    const magazineIssue = parseSelectionSet('{ issue }');
+    const itemLabel = parseSelectionSet('{ label }');
+
+    // Ordinary BatchFetch with two same-type Book aliases (not yet coalesced) plus
+    // Magazine. Expand first, then collapse with contextual Item so same-type
+    // coalesce + mixed Parallel run in one path.
+    const ordinaryBatch: Extract<StitchPlanNode, { kind: 'BatchFetch' }> = {
+      kind: 'BatchFetch',
+      id: 'bookL',
+      completesIds: ['bookL', 'bookR', 'magazine'],
+      dependsOn: ['provider'],
+      subschema,
+      aliases: [
+        {
+          alias: '_e0',
+          entityTypeName: 'Book',
+          selectionSet: bookTitle,
+          flattenPaths: [['shelves', 'book']],
+          completesIds: ['bookL'],
+        },
+        {
+          alias: '_e1',
+          entityTypeName: 'Book',
+          selectionSet: bookTitle,
+          flattenPaths: [['moreShelves', 'book']],
+          completesIds: ['bookR'],
+        },
+        {
+          alias: '_e2',
+          entityTypeName: 'Magazine',
+          selectionSet: magazineIssue,
+          flattenPaths: [['shelves', 'magazine']],
+          completesIds: ['magazine'],
+        },
+      ],
+    };
+
+    const expanded = expandBatchFetchForTest(ordinaryBatch);
+    expect(expanded).toHaveLength(3);
+    expect(expanded.map(f => f.id).sort()).toEqual(['bookL', 'bookR', 'magazine']);
+    expect(expanded.every(f => f.dependsOn?.[0] === 'provider')).toBe(true);
+
+    const collapsed = collapseSameSubschemaEntityFetchesForTest(stitchingInfo, [
+      ...(expanded as Array<
+        Extract<StitchPlanNode, { kind: 'Fetch' }> & { entityTypeName: string }
+      >),
+      {
+        kind: 'Fetch',
+        id: 'item',
+        completesIds: ['item'],
+        dependsOn: ['provider'],
+        subschema,
+        entityTypeName: 'Item',
+        selectionSet: itemLabel,
+        flattenPaths: [['shelves', 'item']],
+        contextArguments: [
+          {
+            fieldName: 'label',
+            argName: 'code',
+            variableName: '__context_0',
+            type: 'String',
+            parentDepth: 1,
+            providerTypeNames: ['Shelf'],
+            selectionPath: [{ Key: 'currency' }],
+          },
+        ],
+      },
+    ]);
+
+    expect(collapsed.kind).toBe('Parallel');
+    if (collapsed.kind !== 'Parallel') {
+      return;
+    }
+    const ordinary = collapsed.nodes.find(n => n.kind === 'BatchFetch');
+    const contextual = collapsed.nodes.find(n => n.kind === 'Fetch' && n.contextArguments?.length);
+    expect(ordinary).toBeDefined();
+    expect(contextual).toBeDefined();
+    if (ordinary?.kind !== 'BatchFetch' || contextual?.kind !== 'Fetch') {
+      return;
+    }
+
+    expect(ordinary.dependsOn).toEqual(['provider']);
+    expect(new Set(ordinary.completesIds)).toEqual(new Set(['bookL', 'bookR', 'magazine']));
+
+    const bookAlias = ordinary.aliases.find(a => a.entityTypeName === 'Book')!;
+    const magazineAlias = ordinary.aliases.find(a => a.entityTypeName === 'Magazine')!;
+    expect(bookAlias).toBeDefined();
+    expect(magazineAlias).toBeDefined();
+    // Same-type coalesce of the two expanded Book hops.
+    expect(new Set(bookAlias.completesIds)).toEqual(new Set(['bookL', 'bookR']));
+    expect(magazineAlias.completesIds).toEqual(['magazine']);
+    const bookPaths = bookAlias.flattenPaths ?? [];
+    expect(bookPaths.some(p => p[0] === 'shelves')).toBe(true);
+    expect(bookPaths.some(p => p[0] === 'moreShelves')).toBe(true);
+
+    expect(contextual.id).toBe('item');
+    expect(contextual.completesIds).toEqual(['item']);
+    expect(contextual.dependsOn).toEqual(['provider']);
+  });
+
   it('same-subschema collapse stamps per-alias IDs on ordinary BatchFetch beside contextual', () => {
     const { stitchingInfo, subschema } = stitchingInfoWithContext();
     const bookTitle = parseSelectionSet('{ title }');
