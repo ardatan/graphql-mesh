@@ -22,7 +22,7 @@ const data: Array<{
       score: 2,
     },
     Transforms: {
-      text: 'Optional Transform Subgraph (Automatic Compose transforms or edit the .graphql by hand) before Compose.',
+      text: 'Optional Transform Subgraph (Automatic Compose transforms or Manual edit of the .graphql) before Compose.',
       score: 2,
     },
     Gateway: {
@@ -41,7 +41,7 @@ const data: Array<{
       score: 1,
     },
     Transforms: {
-      text: 'Schema shape owned per subgraph codebase; no Mesh-style Automatic / By-hand transform path on composed SDL.',
+      text: 'Schema shape owned per subgraph codebase; no Mesh-style Automatic / Manual transform path on composed SDL.',
       score: 1,
     },
     Gateway: {
