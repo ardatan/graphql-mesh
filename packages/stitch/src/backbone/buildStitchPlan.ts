@@ -9366,14 +9366,25 @@ function expandFoldableToEntityFetches(hop: FoldableEntityHop): EntityFetchHop[]
   if (hop.kind === 'Fetch') {
     return [hop];
   }
-  return hop.aliases.map(a => ({
-    kind: 'Fetch' as const,
-    subschema: hop.subschema,
-    entityTypeName: a.entityTypeName,
-    selectionSet: a.selectionSet,
-    flattenPaths: a.flattenPaths,
-    runIf: a.runIf,
-  }));
+  // Schedule annotation assigns one completesId per alias on the BatchFetch.
+  // Preserve each alias's id/dependsOn so a later ordinary+contextual Parallel
+  // fold can give the ordinary BatchFetch real completion IDs (execute requires
+  // every hop to have an id).
+  const aliasIds = hop.completesIds?.length ? hop.completesIds : hop.id ? [hop.id] : [];
+  return hop.aliases.map((a, i) => {
+    const aliasId = aliasIds[i];
+    return {
+      kind: 'Fetch' as const,
+      ...(aliasId ? { id: aliasId, completesIds: [aliasId] as string[] } : {}),
+      ...(hop.dependsOn?.length ? { dependsOn: hop.dependsOn } : {}),
+      subschema: hop.subschema,
+      entityTypeName: a.entityTypeName,
+      selectionSet: a.selectionSet,
+      flattenPaths: a.flattenPaths,
+      runIf: a.runIf,
+      ...(a.contextArguments?.length ? { contextArguments: a.contextArguments } : {}),
+    };
+  });
 }
 
 function hopCompletesIdList(hop: { id?: string; completesIds?: string[] }): string[] {
@@ -9466,11 +9477,14 @@ function attachContextArgumentsToPlan(
   if (node.kind === 'BatchFetch') {
     // Contextual aliases must not share the raw BatchFetch document (no arg
     // injection). Expand them to Fetch hops that carry contextArguments.
-    // Preserve BatchFetch id/dependsOn on each expanded Fetch so dataflow
-    // schedule stays valid (completesIds covers the original batch id).
+    // Preserve each alias's completesId (annotation assigns one per alias).
+    const aliasIds = node.completesIds?.length ? node.completesIds : node.id ? [node.id] : [];
     const ordinary: typeof node.aliases = [];
+    const ordinaryIds: string[] = [];
     const contextual: StitchPlanNode[] = [];
-    for (const alias of node.aliases) {
+    for (let i = 0; i < node.aliases.length; i++) {
+      const alias = node.aliases[i]!;
+      const aliasId = aliasIds[i];
       if (
         !selectionHasContextArguments(
           stitchingInfo,
@@ -9480,6 +9494,9 @@ function attachContextArgumentsToPlan(
         )
       ) {
         ordinary.push(alias);
+        if (aliasId) {
+          ordinaryIds.push(aliasId);
+        }
         continue;
       }
       const path = alias.flattenPaths[0] ?? [];
@@ -9500,8 +9517,10 @@ function attachContextArgumentsToPlan(
       );
       contextual.push({
         kind: 'Fetch',
-        id: node.id,
-        completesIds: node.completesIds ?? (node.id ? [node.id] : undefined),
+        id: aliasId ?? node.id,
+        completesIds: aliasId
+          ? [aliasId]
+          : (node.completesIds ?? (node.id ? [node.id] : undefined)),
         dependsOn: node.dependsOn,
         subschema: node.subschema,
         entityTypeName: alias.entityTypeName,
@@ -9517,7 +9536,12 @@ function attachContextArgumentsToPlan(
     if (!ordinary.length) {
       return contextual.length === 1 ? contextual[0]! : { kind: 'Parallel', nodes: contextual };
     }
-    const batchRest: StitchPlanNode = { ...node, aliases: ordinary };
+    const batchRest: StitchPlanNode = {
+      ...node,
+      aliases: ordinary,
+      id: ordinaryIds[0] ?? node.id,
+      completesIds: ordinaryIds.length ? ordinaryIds : undefined,
+    };
     return { kind: 'Parallel', nodes: [batchRest, ...contextual] };
   }
   if (node.kind === 'Fetch') {

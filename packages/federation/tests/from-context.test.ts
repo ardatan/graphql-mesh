@@ -4491,6 +4491,202 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
     });
   });
 
+  it('keeps first fragment branch type when response keys overlap', async () => {
+    // `... on User { account { … } }` before `... on Org { account { … } }` must
+    // keep User as the concrete type for the shared `account` key so the User
+    // context provider still matches on the flatten-path walk.
+    const { typeNamesAlongFlattenPath } = await import('@graphql-tools/stitch');
+    const schema = buildSchema(/* GraphQL */ `
+      type Query {
+        parties: [Party]
+      }
+      union Party = User | Org
+      type User {
+        currency: String
+        account: Account
+      }
+      type Org {
+        account: Account
+      }
+      type Account {
+        id: ID
+        transactions: [Transaction]
+      }
+      type Transaction {
+        amount: Int
+      }
+    `);
+    const document = parse(`{
+      parties {
+        ... on User {
+          account { transactions { amount } }
+        }
+        ... on Org {
+          account { id }
+        }
+      }
+    }`);
+    const types = typeNamesAlongFlattenPath(schema, ['parties', 'account', 'transactions'], {
+      operation: document.definitions[0] as any,
+      rootType: schema.getQueryType()!,
+    });
+    // First-match User must win over later Org for the shared account key.
+    expect(types).toContain('User');
+    expect(types.indexOf('User')).toBeLessThan(types.indexOf('Account'));
+    expect(types).not.toContain('Org');
+  });
+
+  it('ordinary BatchFetch beside contextual Fetch keeps completion ids', async () => {
+    // Two ordinary entity types + one contextual type on the same subschema so
+    // late fold can produce Parallel(BatchFetch ordinary, Fetch contextual).
+    // Every executable hop must keep an id after expansion.
+    const { makeExecutableSchema } = await import('@graphql-tools/schema');
+    const { stitchSchemas } = await import('@graphql-tools/stitch');
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          title: String
+        }
+        type Magazine {
+          id: ID!
+          issue: String
+        }
+        type Item {
+          id: ID!
+          label(code: String): String
+        }
+        type Shelf {
+          id: ID!
+          currency: String
+          book: Book
+          magazine: Magazine
+          item: Item
+        }
+        type Query {
+          shelves: [Shelf]
+          bookById(id: ID!): Book
+          magazineById(id: ID!): Magazine
+          itemById(id: ID!): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          shelves: () => [
+            {
+              id: 's1',
+              currency: 'USD',
+              book: { id: 'b1', title: 'T' },
+              magazine: { id: 'm1', issue: '1' },
+              item: { id: 'i1' },
+            },
+          ],
+          bookById: (_: unknown, { id }: { id: string }) => ({ id, title: 'T' }),
+          magazineById: (_: unknown, { id }: { id: string }) => ({ id, issue: '1' }),
+          itemById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        Item: {
+          label: (_: unknown, { code }: { code?: string }) => `label:${code ?? ''}`,
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: subgraph,
+          executor: createDefaultExecutor(subgraph),
+          merge: {
+            Book: {
+              selectionSet: '{ id }',
+              fieldName: 'bookById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: { title: { selectionSet: '{ id }', computed: true } },
+            },
+            Magazine: {
+              selectionSet: '{ id }',
+              fieldName: 'magazineById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: { issue: { selectionSet: '{ id }', computed: true } },
+            },
+            Item: {
+              selectionSet: '{ id }',
+              fieldName: 'itemById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                label: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'shelfContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ currency }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { shelfContext: ['Shelf'] },
+    });
+    const document = parse(`{
+      shelves {
+        currency
+        book { title }
+        magazine { issue }
+        item { label }
+      }
+    }`);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    const hops: any[] = [];
+    const walk = (n: any) => {
+      if (n?.kind === 'Fetch' || n?.kind === 'BatchFetch') {
+        hops.push(n);
+      }
+      for (const c of n?.nodes ?? []) walk(c);
+      if (n?.continue) walk(n.continue);
+    };
+    walk(plan.root);
+    expect(hops.length).toBeGreaterThan(0);
+    for (const h of hops) {
+      expect(h.id || h.completesIds?.length).toBeTruthy();
+    }
+    // Prefer a Parallel that holds both ordinary BatchFetch and contextual Fetch.
+    const parallels: any[] = [];
+    const walkP = (n: any) => {
+      if (n?.kind === 'Parallel') parallels.push(n);
+      for (const c of n?.nodes ?? []) walkP(c);
+      if (n?.continue) walkP(n.continue);
+    };
+    walkP(plan.root);
+    const mixed = parallels.find(
+      p =>
+        (p.nodes ?? []).some((c: any) => c.kind === 'BatchFetch') &&
+        (p.nodes ?? []).some((c: any) => c.kind === 'Fetch' && c.contextArguments?.length),
+    );
+    if (mixed) {
+      const ordinary = mixed.nodes.find((c: any) => c.kind === 'BatchFetch');
+      expect(ordinary.id || ordinary.completesIds?.length).toBeTruthy();
+      expect(ordinary.completesIds ?? [ordinary.id]).not.toEqual(
+        expect.arrayContaining(
+          mixed.nodes
+            .filter((c: any) => c.kind === 'Fetch' && c.contextArguments?.length)
+            .flatMap((c: any) => c.completesIds ?? (c.id ? [c.id] : [])),
+        ),
+      );
+    }
+    const result = (await getBackboneExecutorBySchema(schema)({ document })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect((result.data as any).shelves[0].item.label).toBe('label:USD');
+  });
+
   it('combines repeated wrapper selections during context path walks', async () => {
     const { makeExecutableSchema } = await import('@graphql-tools/schema');
     const { stitchSchemas } = await import('@graphql-tools/stitch');
@@ -4596,11 +4792,32 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
       }
     `);
     const op = doc.definitions[0] as any;
-    const printed = printInjected(schema, op.selectionSet.selections);
-    // Predicted ResponseKey is natural `currency`; the client alias must not
-    // satisfy it, so an unaliased currency bridge is still injected.
-    expect(printed).toMatch(/\bcurrency\b/);
-    expect(printed).toMatch(/__mesh_ctx_currency\s*:\s*currency/);
+    const stitchingInfo = schema.extensions?.stitchingInfo as any;
+    const injected = injectContextBridgesIntoSelections(
+      schema,
+      stitchingInfo,
+      'Query',
+      op.selectionSet.selections,
+    );
+    const users = injected.find(
+      (s: any) => s.kind === Kind.FIELD && s.name.value === 'users',
+    ) as any;
+    const underUsers = (users?.selectionSet?.selections ?? []) as any[];
+    // Natural-key bridge must be an unaliased `currency` field — the client
+    // `__mesh_ctx_currency: currency` alone must not satisfy the check.
+    expect(
+      underUsers.some(
+        (s: any) => s.kind === Kind.FIELD && s.name.value === 'currency' && s.alias == null,
+      ),
+    ).toBe(true);
+    expect(
+      underUsers.some(
+        (s: any) =>
+          s.kind === Kind.FIELD &&
+          s.alias?.value === '__mesh_ctx_currency' &&
+          s.name.value === 'currency',
+      ),
+    ).toBe(true);
   });
 
   it('list-merge root failure reports only parents with a submitted key', async () => {

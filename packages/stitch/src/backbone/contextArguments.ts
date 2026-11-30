@@ -255,11 +255,17 @@ function resolveSelectionForResponseKey(
     childSelections?: readonly SelectionNode[];
     concreteType?: GraphQLNamedType;
   }) => {
-    matched = true;
-    fieldName = found.fieldName;
-    if (found.concreteType) {
-      concreteType = found.concreteType;
+    // Keep the first match's field/type for provider matching. Later mutually
+    // exclusive fragments (`... on User` then `... on Org`) must not overwrite
+    // concreteType with the last branch. Still combine children so repeated
+    // same-key selections (`wrapper { id }` + `wrapper { transactions }`) merge.
+    if (!matched) {
+      fieldName = found.fieldName;
+      if (found.concreteType) {
+        concreteType = found.concreteType;
+      }
     }
+    matched = true;
     if (found.childSelections?.length) {
       childParts.push(...found.childSelections);
     }
