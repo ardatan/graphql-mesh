@@ -60,18 +60,20 @@ especially for large specs.
 
 ## Prompt pattern (copyable)
 
-Absolute docs URLs (production includes `/graphql/mesh`). Swap the host for a root-mounted preview
-when needed.
+Absolute docs URLs below use the production base `https://the-guild.dev/graphql/mesh`. For a
+**root-mounted** PR preview, replace that **entire** base URL (including `/graphql/mesh`) with the
+preview origin -- do not keep `/graphql/mesh` after swapping only the host.
 
 ```text
 Prefer Mesh v2 selective expose (Generate + filter OK for large specs).
 Inputs may include OpenAPI, SQL, gRPC/proto, and/or .graphql -- equal weight.
 Field list: <X, Y, Z>.
+MESH_DOCS_BASE_URL=https://the-guild.dev/graphql/mesh
 Read:
-- https://the-guild.dev/graphql/mesh/skills/mesh-v2-directive-first/SKILL.md
-- https://the-guild.dev/graphql/mesh/v2/ai/agent-flow.md
-- https://the-guild.dev/graphql/mesh/v2/paths/hand-write.md
-- https://the-guild.dev/graphql/mesh/llms.txt (index only; skills are the agent lever)
+- $MESH_DOCS_BASE_URL/skills/mesh-v2-directive-first/SKILL.md
+- $MESH_DOCS_BASE_URL/v2/ai/agent-flow.md
+- $MESH_DOCS_BASE_URL/v2/paths/hand-write.md
+- $MESH_DOCS_BASE_URL/llms.txt (index only; skills are the agent lever)
 Output committed .graphql subgraph(s) + mesh.config.ts + compose/serve commands.
 ```
 
@@ -148,8 +150,8 @@ type Query {
         TrackId: $args.id
       """
       selection: """
-        TrackId: id
-        Name: name
+        id: TrackId
+        name: Name
       """
     )
 }
