@@ -1,12 +1,12 @@
 ---
-description: Transform Subgraph by hand -- edit subgraph SDL instead of Compose transform config
+description: Manual Transform Subgraph -- edit subgraph SDL instead of Compose transform config
 ---
 
 import { Callout, Cards } from '@theguild/components'
 
-# By hand
+# Manual
 
-**By hand** Transform Subgraph means the reshape lives in the committed `.graphql` -- not in
+**Manual** Transform Subgraph means the reshape lives in the committed `.graphql` -- not in
 `transforms: []`. You change GraphQL names, drop fields, and update directive binders in the same
 file Compose (or `buildSubgraphSchema`) will load. Use this when the edited schema is the source of
 truth; use [Automatic](/v2/transforms/automatic) when you want Compose to rewrite for you.
@@ -93,7 +93,7 @@ type Customer @key(fields: "id") {
 ```
 
 Automatic equivalent: a filter / prune transform with schema selectors such as `Query.!adminDump`
-and `Customer.!internalScore` -- see [Schema Coordinates](/v2/guides/schema-coordinates). By hand
+and `Customer.!internalScore` -- see [Schema Coordinates](/v2/guides/schema-coordinates). Manual
 wins when the prune is one-off or you want the slim file reviewed in git.
 
 ## Worked example: stamp Federation by editing SDL
@@ -142,8 +142,8 @@ Import those from the same Federation draft `@link` only when you need them -- f
 [Directives: @lookup](/v2/directives#lookup).
 
 Automatic equivalent: `createFederationTransform({ Type: { key: ..., fields: ... } })` -- see
-[Entity resolution](/v2/concepts/federation#entity-resolution). Prefer By hand when the subgraph
-file is already under authorship (Hand-write / Generate-then-edit).
+[Entity resolution](/v2/concepts/federation#entity-resolution). Prefer Manual when the subgraph file
+is already under authorship (Hand-write / Generate-then-edit).
 
 ## Checklist after a hand transform
 

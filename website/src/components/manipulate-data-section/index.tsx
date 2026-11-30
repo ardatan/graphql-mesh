@@ -32,7 +32,7 @@ export function ManipulateDataSection({ className }: { className?: string }) {
         />
         <ListItem
           title="Transform"
-          description="Optional reshape: Automatic Compose transforms or edit the .graphql by hand."
+          description="Optional reshape: Automatic Compose transforms or Manual edit of the .graphql."
           href="/v2/transforms"
         />
         <ListItem
