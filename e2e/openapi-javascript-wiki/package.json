@@ -15,6 +15,6 @@
     "graphql": "17.1.0",
     "graphql-scalars": "^2.0.1",
     "json-bigint-patch": "^0.0.9",
-    "typescript": "^6.0.3"
+    "typescript": "^7.0.2"
   }
 }

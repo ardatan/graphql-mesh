@@ -5507,7 +5507,7 @@ __metadata:
     graphql: "npm:17.1.0"
     graphql-scalars: "npm:^2.0.1"
     json-bigint-patch: "npm:^0.0.9"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6539,7 +6539,7 @@ __metadata:
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
     ts-node-dev: "npm:2.0.0"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6553,7 +6553,7 @@ __metadata:
     "@omnigraph/json-schema": "workspace:^"
     "@types/node": "npm:^26.2.0"
     graphql: "npm:^16.14.0"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6636,7 +6636,7 @@ __metadata:
     "@graphql-hive/gateway": "npm:^3.0.0"
     esbuild: "npm:^0.28.2"
     graphql: "npm:17.1.0"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6678,7 +6678,7 @@ __metadata:
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
     ts-node-dev: "npm:2.0.0"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6712,7 +6712,7 @@ __metadata:
     "@types/node": "npm:^26.2.0"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6724,7 +6724,7 @@ __metadata:
     "@types/node": "npm:^26.2.0"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6737,7 +6737,7 @@ __metadata:
     "@types/node": "npm:^26.2.0"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6750,7 +6750,7 @@ __metadata:
     "@types/node": "npm:^26.2.0"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6763,7 +6763,7 @@ __metadata:
     "@types/node": "npm:^26.2.0"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6779,7 +6779,7 @@ __metadata:
     graphql: "npm:^16.14.0"
     jest: "npm:30.4.2"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6792,7 +6792,7 @@ __metadata:
     "@graphql-mesh/json-schema": "npm:0.112.6"
     "@types/node": "npm:^26.2.0"
     graphql: "npm:17.1.0"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6816,7 +6816,7 @@ __metadata:
     react-dom: "npm:19.3.1"
     react-scripts: "npm:5.0.1"
     rxjs: "npm:7.8.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
     web-vitals: "npm:6.2.3"
   languageName: unknown
   linkType: soft
@@ -6835,7 +6835,7 @@ __metadata:
     sharp: "npm:0.35.5"
     ts-jest: "npm:29.4.12"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6855,7 +6855,7 @@ __metadata:
     jest: "npm:30.4.2"
     ts-jest: "npm:29.4.12"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6874,7 +6874,7 @@ __metadata:
     graphql: "npm:17.1.0"
     grpc-node-server-reflection: "npm:1.0.2"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6899,7 +6899,7 @@ __metadata:
     graphql: "npm:17.1.0"
     jest: "npm:30.4.2"
     tsx: "npm:^4.23.15"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6940,7 +6940,7 @@ __metadata:
     fets: "npm:^0.8.14"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -6955,7 +6955,7 @@ __metadata:
     fets: "npm:^0.8.14"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -7007,7 +7007,7 @@ __metadata:
     "@types/unzip-stream": "npm:0.3.4"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
     unzip-stream: "npm:0.3.4"
   languageName: unknown
   linkType: soft
@@ -7023,7 +7023,7 @@ __metadata:
     fets: "npm:0.8.14"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -7041,7 +7041,7 @@ __metadata:
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
     ts-node-dev: "npm:2.0.0"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -7104,7 +7104,7 @@ __metadata:
     next: "npm:16.4.5"
     react: "npm:19.3.1"
     react-dom: "npm:19.3.1"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -7123,7 +7123,7 @@ __metadata:
     next: "npm:16.4.5"
     react: "npm:19.3.1"
     react-dom: "npm:19.3.1"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -7149,7 +7149,7 @@ __metadata:
     "@types/node": "npm:^26.2.0"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:6.0.3"
+    typescript: "npm:7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -7198,7 +7198,7 @@ __metadata:
     "@graphql-mesh/openapi": "npm:0.112.7"
     graphql: "npm:17.1.0"
     moment: "npm:2.31.0"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -7237,7 +7237,7 @@ __metadata:
     graphql: "npm:17.1.0"
     react: "npm:19.3.1"
     react-dom: "npm:19.3.1"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
     vite: "npm:8.3.8"
   languageName: unknown
   linkType: soft
@@ -7290,7 +7290,7 @@ __metadata:
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
     ts-node-dev: "npm:2.0.0"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -7314,7 +7314,7 @@ __metadata:
     "@graphql-mesh/graphql": "npm:0.107.3"
     esbuild: "npm:^0.28.2"
     graphql: "npm:17.1.0"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -7347,7 +7347,7 @@ __metadata:
     cross-env: "npm:10.1.0"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -7364,7 +7364,7 @@ __metadata:
     graphql: "npm:17.1.0"
     jest: "npm:30.4.2"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:6.0.3"
+    typescript: "npm:7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -7453,7 +7453,7 @@ __metadata:
     graphql: "npm:17.1.0"
     thrift: "npm:0.25.0"
     ts-node: "npm:^10.9.2"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
@@ -8714,7 +8714,7 @@ __metadata:
     pascal-case: "npm:^3.1.2"
     rimraf: "npm:^6.1.3"
     tslib: "npm:^2.4.0"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
     ws: "npm:^8.22.1"
     yargs: "npm:^17.7.1"
   peerDependencies:
@@ -20941,7 +20941,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@typescript/native@npm:typescript@^7.0.2":
+"@typescript/native@npm:typescript@^7.0.2, typescript@npm:7.0.2, typescript@npm:^7.0.2":
   version: 7.0.2
   resolution: "typescript@npm:7.0.2"
   dependencies:
@@ -21012,7 +21012,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@typescript/old@npm:typescript@^6, typescript@npm:6.0.3, typescript@npm:^6.0.3":
+"@typescript/old@npm:typescript@^6":
   version: 6.0.3
   resolution: "typescript@npm:6.0.3"
   bin:
@@ -43050,13 +43050,74 @@ __metadata:
   languageName: node
   linkType: hard
 
-"typescript@patch:typescript@npm%3A6.0.3#optional!builtin<compat/typescript>, typescript@patch:typescript@npm%3A^6.0.3#optional!builtin<compat/typescript>":
-  version: 6.0.3
-  resolution: "typescript@patch:typescript@npm%3A6.0.3#optional!builtin<compat/typescript>::version=6.0.3&hash=5786d5"
+"typescript@patch:typescript@npm%3A7.0.2#optional!builtin<compat/typescript>, typescript@patch:typescript@npm%3A^7.0.2#optional!builtin<compat/typescript>":
+  version: 7.0.2
+  resolution: "typescript@patch:typescript@npm%3A7.0.2#optional!builtin<compat/typescript>::version=7.0.2&hash=3bafbf"
+  dependencies:
+    "@typescript/typescript-aix-ppc64": "npm:7.0.2"
+    "@typescript/typescript-darwin-arm64": "npm:7.0.2"
+    "@typescript/typescript-darwin-x64": "npm:7.0.2"
+    "@typescript/typescript-freebsd-arm64": "npm:7.0.2"
+    "@typescript/typescript-freebsd-x64": "npm:7.0.2"
+    "@typescript/typescript-linux-arm": "npm:7.0.2"
+    "@typescript/typescript-linux-arm64": "npm:7.0.2"
+    "@typescript/typescript-linux-loong64": "npm:7.0.2"
+    "@typescript/typescript-linux-mips64el": "npm:7.0.2"
+    "@typescript/typescript-linux-ppc64": "npm:7.0.2"
+    "@typescript/typescript-linux-riscv64": "npm:7.0.2"
+    "@typescript/typescript-linux-s390x": "npm:7.0.2"
+    "@typescript/typescript-linux-x64": "npm:7.0.2"
+    "@typescript/typescript-netbsd-arm64": "npm:7.0.2"
+    "@typescript/typescript-netbsd-x64": "npm:7.0.2"
+    "@typescript/typescript-openbsd-arm64": "npm:7.0.2"
+    "@typescript/typescript-openbsd-x64": "npm:7.0.2"
+    "@typescript/typescript-sunos-x64": "npm:7.0.2"
+    "@typescript/typescript-win32-arm64": "npm:7.0.2"
+    "@typescript/typescript-win32-x64": "npm:7.0.2"
+  dependenciesMeta:
+    "@typescript/typescript-aix-ppc64":
+      optional: true
+    "@typescript/typescript-darwin-arm64":
+      optional: true
+    "@typescript/typescript-darwin-x64":
+      optional: true
+    "@typescript/typescript-freebsd-arm64":
+      optional: true
+    "@typescript/typescript-freebsd-x64":
+      optional: true
+    "@typescript/typescript-linux-arm":
+      optional: true
+    "@typescript/typescript-linux-arm64":
+      optional: true
+    "@typescript/typescript-linux-loong64":
+      optional: true
+    "@typescript/typescript-linux-mips64el":
+      optional: true
+    "@typescript/typescript-linux-ppc64":
+      optional: true
+    "@typescript/typescript-linux-riscv64":
+      optional: true
+    "@typescript/typescript-linux-s390x":
+      optional: true
+    "@typescript/typescript-linux-x64":
+      optional: true
+    "@typescript/typescript-netbsd-arm64":
+      optional: true
+    "@typescript/typescript-netbsd-x64":
+      optional: true
+    "@typescript/typescript-openbsd-arm64":
+      optional: true
+    "@typescript/typescript-openbsd-x64":
+      optional: true
+    "@typescript/typescript-sunos-x64":
+      optional: true
+    "@typescript/typescript-win32-arm64":
+      optional: true
+    "@typescript/typescript-win32-x64":
+      optional: true
   bin:
     tsc: bin/tsc
-    tsserver: bin/tsserver
-  checksum: 10c0/2f25c74e65663c248fa1ade2b8459d9ce5372ff9dad07067310f132966ebec1d93f6c42f0baf77a6b6a7a91460463f708e6887013aaade22111037457c6b25df
+  checksum: 10c0/6b3cdc369cd829d46e00734ea64233ee84419c2825ad8fe408915adde77abced4b7a2401f7eed517d54a7a4f5d1c1869753cb99018df1c2159c761d9f33483a6
   languageName: node
   linkType: hard
 
@@ -44294,7 +44355,7 @@ __metadata:
     react-dom: "npm:^19.3.1"
     react-icons: "npm:^5.7.0"
     tailwindcss: "npm:3.4.19"
-    typescript: "npm:^6.0.3"
+    typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
 
