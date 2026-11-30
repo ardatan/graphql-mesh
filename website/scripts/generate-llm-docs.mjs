@@ -175,12 +175,15 @@ function writeMarkdownTwin(file, route) {
 
 function copySkills() {
   const published = [];
+  const publicSkillsRoot = path.join(publicRoot, 'skills');
+  // Always reconcile: drop stale published skills before copying current sources.
+  fs.rmSync(publicSkillsRoot, { recursive: true, force: true });
   if (!fs.existsSync(skillsRoot)) return published;
   for (const entry of fs.readdirSync(skillsRoot, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const skillFile = path.join(skillsRoot, entry.name, 'SKILL.md');
     if (!fs.existsSync(skillFile)) continue;
-    const dest = path.join(publicRoot, 'skills', entry.name, 'SKILL.md');
+    const dest = path.join(publicSkillsRoot, entry.name, 'SKILL.md');
     ensureDir(dest);
     fs.copyFileSync(skillFile, dest);
     published.push({
