@@ -2217,3 +2217,679 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
     }
   });
 });
+
+/**
+ * Apollo GraphOS "Use contexts to share data" doc scenarios:
+ * https://www.apollographql.com/docs/graphos/schema-design/federated-schemas/entities/use-contexts
+ */
+describe('Apollo GraphOS use-contexts doc scenarios', () => {
+  const DOC_JOIN_PREAMBLE = /* GraphQL */ `
+    schema
+      @link(url: "https://specs.apollo.dev/link/v1.0")
+      @link(url: "https://specs.apollo.dev/join/v0.5", for: EXECUTION)
+      @link(url: "https://specs.apollo.dev/context/v0.1", for: SECURITY) {
+      query: Query
+    }
+    directive @join__graph(name: String!, url: String!) on ENUM_VALUE
+    directive @join__field(
+      graph: join__Graph
+      requires: join__FieldSet
+      provides: join__FieldSet
+      type: String
+      external: Boolean
+      override: String
+      usedOverridden: Boolean
+      overrideLabel: String
+      contextArguments: [join__ContextArgument!]
+    ) repeatable on FIELD_DEFINITION | INPUT_FIELD_DEFINITION
+    input join__ContextArgument {
+      name: String!
+      type: String!
+      context: String!
+      selection: join__FieldValue!
+    }
+    directive @join__type(
+      graph: join__Graph!
+      key: join__FieldSet
+      extension: Boolean! = false
+      resolvable: Boolean! = true
+      isInterfaceObject: Boolean! = false
+    ) repeatable on OBJECT | INTERFACE | UNION | ENUM | INPUT_OBJECT | SCALAR
+    directive @link(
+      url: String
+      as: String
+      for: link__Purpose
+      import: [link__Import]
+    ) repeatable on SCHEMA
+    directive @context(name: String!) repeatable on OBJECT | INTERFACE | UNION
+    scalar join__FieldSet
+    scalar join__FieldValue
+    scalar link__Import
+    enum link__Purpose {
+      SECURITY
+      EXECUTION
+    }
+  `;
+
+  it('using one context: nested userCurrency { isoCode } fills amountInUserCurrency', async () => {
+    // Doc: User @context + Transaction.amountInUserCurrency(currencyCode: @fromContext
+    //   "$userContext { userCurrency { isoCode } }")
+    const supergraphSdl = /* GraphQL */ `
+      ${DOC_JOIN_PREAMBLE}
+      enum join__Graph {
+        ACCOUNTS @join__graph(name: "accounts", url: "http://accounts")
+      }
+      type Query @join__type(graph: ACCOUNTS) {
+        users: [User]
+      }
+      type Currency @join__type(graph: ACCOUNTS) {
+        id: ID!
+        isoCode: String
+      }
+      type User @join__type(graph: ACCOUNTS, key: "id") @context(name: "accounts__userContext") {
+        id: ID!
+        userCurrency: Currency
+        lastTransaction: Transaction
+      }
+      type Transaction @join__type(graph: ACCOUNTS, key: "id") {
+        id: ID!
+        amountInUserCurrency: Int
+          @join__field(
+            graph: ACCOUNTS
+            contextArguments: [
+              {
+                context: "accounts__userContext"
+                name: "currencyCode"
+                type: "String"
+                selection: " { userCurrency { isoCode } }"
+              }
+            ]
+          )
+      }
+    `;
+    const subgraph = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.8"
+              import: ["@key", "@context", "@fromContext"]
+            )
+          type Query {
+            users: [User]
+          }
+          type Currency {
+            id: ID!
+            isoCode: String
+          }
+          type User @key(fields: "id") @context(name: "userContext") {
+            id: ID!
+            userCurrency: Currency
+            lastTransaction: Transaction
+          }
+          type Transaction @key(fields: "id") {
+            id: ID!
+            amountInUserCurrency(
+              currencyCode: String
+                @fromContext(field: "$userContext { userCurrency { isoCode } }")
+            ): Int
+          }
+        `),
+        resolvers: {
+          Query: {
+            users: () => [
+              {
+                id: 'u1',
+                userCurrency: { id: 'c1', isoCode: 'USD' },
+                lastTransaction: { __typename: 'Transaction', id: 't1' },
+              },
+              {
+                id: 'u2',
+                userCurrency: { id: 'c2', isoCode: 'EUR' },
+                lastTransaction: { __typename: 'Transaction', id: 't2' },
+              },
+            ],
+          },
+          Transaction: {
+            amountInUserCurrency: (
+              _: unknown,
+              { currencyCode }: { currencyCode?: string | null },
+            ) => (currencyCode === 'USD' ? 100 : currencyCode === 'EUR' ? 90 : null),
+            __resolveReference: (ref: { id: string }) => ({
+              __typename: 'Transaction',
+              id: ref.id,
+            }),
+          },
+          User: {
+            __resolveReference: (ref: { id: string }) => ({
+              __typename: 'User',
+              id: ref.id,
+              userCurrency: {
+                id: ref.id === 'u1' ? 'c1' : 'c2',
+                isoCode: ref.id === 'u1' ? 'USD' : 'EUR',
+              },
+            }),
+          },
+        },
+      },
+    ]);
+    const schema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl,
+      onSubschemaConfig(subschema) {
+        subschema.executor = createDefaultExecutor(subgraph);
+      },
+    });
+    // Public API omits the contextual argument (doc note).
+    const tx = schema.getType('Transaction') as any;
+    expect(tx.getFields().amountInUserCurrency.args).toHaveLength(0);
+
+    const result = await getBackboneExecutorBySchema(schema)({
+      document: parse(`{ users { lastTransaction { amountInUserCurrency } } }`),
+    });
+    expect(result).toEqual({
+      data: {
+        users: [
+          { lastTransaction: { amountInUserCurrency: 100 } },
+          { lastTransaction: { amountInUserCurrency: 90 } },
+        ],
+      },
+    });
+  });
+
+  it('type conditions: prop1 branches by provider type; prop2 uses shared field', async () => {
+    // Doc: A/B/C all @context(name: "context1"); Child.prop1 uses
+    //   ... on A|B { someField } ... on C { someOtherField }; prop2 uses { field }.
+    const supergraphSdl = /* GraphQL */ `
+      ${DOC_JOIN_PREAMBLE}
+      enum join__Graph {
+        ACCOUNTS @join__graph(name: "accounts", url: "http://accounts")
+      }
+      type Query @join__type(graph: ACCOUNTS) {
+        a: A
+        b: B
+        c: C
+      }
+      type A @join__type(graph: ACCOUNTS, key: "id") @context(name: "accounts__context1") {
+        id: ID!
+        field: String
+        someField: String
+        child: Child
+      }
+      type B @join__type(graph: ACCOUNTS, key: "id") @context(name: "accounts__context1") {
+        id: ID!
+        field: String
+        someField: String
+        child: Child
+      }
+      type C @join__type(graph: ACCOUNTS, key: "id") @context(name: "accounts__context1") {
+        id: ID!
+        field: String
+        someOtherField: String
+        child: Child
+      }
+      type Child @join__type(graph: ACCOUNTS, key: "id") {
+        id: ID!
+        prop1: Int
+          @join__field(
+            graph: ACCOUNTS
+            contextArguments: [
+              {
+                context: "accounts__context1"
+                name: "arg"
+                type: "String"
+                selection: " ... on A { someField } ... on B { someField } ... on C { someOtherField }"
+              }
+            ]
+          )
+        prop2: Int
+          @join__field(
+            graph: ACCOUNTS
+            contextArguments: [
+              {
+                context: "accounts__context1"
+                name: "arg"
+                type: "String"
+                selection: " { field }"
+              }
+            ]
+          )
+      }
+    `;
+    const subgraph = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.8"
+              import: ["@key", "@context", "@fromContext"]
+            )
+          type Query {
+            a: A
+            b: B
+            c: C
+          }
+          type A @key(fields: "id") @context(name: "context1") {
+            id: ID!
+            field: String
+            someField: String
+            child: Child
+          }
+          type B @key(fields: "id") @context(name: "context1") {
+            id: ID!
+            field: String
+            someField: String
+            child: Child
+          }
+          type C @key(fields: "id") @context(name: "context1") {
+            id: ID!
+            field: String
+            someOtherField: String
+            child: Child
+          }
+          type Child @key(fields: "id") {
+            id: ID!
+            prop1(
+              arg: String
+                @fromContext(
+                  field: "$context1 ... on A { someField } ... on B { someField } ... on C { someOtherField }"
+                )
+            ): Int
+            prop2(arg: String @fromContext(field: "$context1 { field }")): Int
+          }
+        `),
+        resolvers: {
+          Query: {
+            a: () => ({
+              __typename: 'A',
+              id: 'a1',
+              field: 'fa',
+              someField: 'sa',
+              child: { __typename: 'Child', id: 'ca' },
+            }),
+            b: () => ({
+              __typename: 'B',
+              id: 'b1',
+              field: 'fb',
+              someField: 'sb',
+              child: { __typename: 'Child', id: 'cb' },
+            }),
+            c: () => ({
+              __typename: 'C',
+              id: 'c1',
+              field: 'fc',
+              someOtherField: 'sc',
+              child: { __typename: 'Child', id: 'cc' },
+            }),
+          },
+          Child: {
+            prop1: (_: unknown, { arg }: { arg?: string | null }) =>
+              arg === 'sa' ? 1 : arg === 'sb' ? 2 : arg === 'sc' ? 3 : null,
+            prop2: (_: unknown, { arg }: { arg?: string | null }) =>
+              arg === 'fa' ? 10 : arg === 'fb' ? 20 : arg === 'fc' ? 30 : null,
+            __resolveReference: (ref: { id: string }) => ({
+              __typename: 'Child',
+              id: ref.id,
+            }),
+          },
+          A: {
+            __resolveReference: (ref: { id: string }) => ({
+              __typename: 'A',
+              id: ref.id,
+              field: 'fa',
+              someField: 'sa',
+            }),
+          },
+          B: {
+            __resolveReference: (ref: { id: string }) => ({
+              __typename: 'B',
+              id: ref.id,
+              field: 'fb',
+              someField: 'sb',
+            }),
+          },
+          C: {
+            __resolveReference: (ref: { id: string }) => ({
+              __typename: 'C',
+              id: ref.id,
+              field: 'fc',
+              someOtherField: 'sc',
+            }),
+          },
+        },
+      },
+    ]);
+    const schema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl,
+      onSubschemaConfig(subschema) {
+        subschema.executor = createDefaultExecutor(subgraph);
+      },
+    });
+    const result = await getBackboneExecutorBySchema(schema)({
+      document: parse(`{
+        a { child { prop1 prop2 } }
+        b { child { prop1 prop2 } }
+        c { child { prop1 prop2 } }
+      }`),
+    });
+    expect(result).toEqual({
+      data: {
+        a: { child: { prop1: 1, prop2: 10 } },
+        b: { child: { prop1: 2, prop2: 20 } },
+        c: { child: { prop1: 3, prop2: 30 } },
+      },
+    });
+  });
+
+  it('disambiguating contexts: nearest ancestor wins over grandparent', async () => {
+    // Doc: A and B both @context(name: "context1"); C.prop uses $context1 { field }.
+    // Nested A → B → C: B is closer, so C must read B.field (not A.field).
+    const supergraphSdl = /* GraphQL */ `
+      ${DOC_JOIN_PREAMBLE}
+      enum join__Graph {
+        ACCOUNTS @join__graph(name: "accounts", url: "http://accounts")
+      }
+      type Query @join__type(graph: ACCOUNTS) {
+        a: A
+      }
+      type A @join__type(graph: ACCOUNTS, key: "id") @context(name: "accounts__context1") {
+        id: ID!
+        field: String
+        b: B
+      }
+      type B @join__type(graph: ACCOUNTS, key: "id") @context(name: "accounts__context1") {
+        id: ID!
+        field: String
+        c: C
+      }
+      type C @join__type(graph: ACCOUNTS, key: "id") {
+        id: ID!
+        prop: Int
+          @join__field(
+            graph: ACCOUNTS
+            contextArguments: [
+              {
+                context: "accounts__context1"
+                name: "arg"
+                type: "String"
+                selection: " { field }"
+              }
+            ]
+          )
+      }
+    `;
+    const subgraph = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.8"
+              import: ["@key", "@context", "@fromContext"]
+            )
+          type Query {
+            a: A
+          }
+          type A @key(fields: "id") @context(name: "context1") {
+            id: ID!
+            field: String
+            b: B
+          }
+          type B @key(fields: "id") @context(name: "context1") {
+            id: ID!
+            field: String
+            c: C
+          }
+          type C @key(fields: "id") {
+            id: ID!
+            prop(arg: String @fromContext(field: "$context1 { field }")): Int
+          }
+        `),
+        resolvers: {
+          Query: {
+            a: () => ({
+              __typename: 'A',
+              id: 'a1',
+              field: 'fromA',
+              b: {
+                __typename: 'B',
+                id: 'b1',
+                field: 'fromB',
+                c: { __typename: 'C', id: 'c1' },
+              },
+            }),
+          },
+          C: {
+            prop: (_: unknown, { arg }: { arg?: string | null }) => {
+              if (arg === 'fromB') return 2;
+              if (arg === 'fromA') return 1;
+              return null;
+            },
+            __resolveReference: (ref: { id: string }) => ({
+              __typename: 'C',
+              id: ref.id,
+            }),
+          },
+          A: {
+            __resolveReference: (ref: { id: string }) => ({
+              __typename: 'A',
+              id: ref.id,
+              field: 'fromA',
+            }),
+          },
+          B: {
+            __resolveReference: (ref: { id: string }) => ({
+              __typename: 'B',
+              id: ref.id,
+              field: 'fromB',
+            }),
+          },
+        },
+      },
+    ]);
+    const schema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl,
+      onSubschemaConfig(subschema) {
+        subschema.executor = createDefaultExecutor(subgraph);
+      },
+    });
+    // Plan must target parentDepth 1 (B), not 2 (A).
+    const plan = buildStitchPlan(
+      schema,
+      parse(`{ a { b { c { prop } } } }`).definitions[0] as any,
+      {},
+      {},
+    );
+    let depth: number | undefined;
+    const walk = (n: any) => {
+      if (n?.kind === 'Fetch' && n.contextArguments?.[0]) {
+        depth = n.contextArguments[0].parentDepth;
+      }
+      for (const c of n?.nodes ?? []) walk(c);
+      if (n?.continue) walk(n.continue);
+    };
+    walk(plan.root);
+    expect(depth).toBe(1);
+
+    const result = await getBackboneExecutorBySchema(schema)({
+      document: parse(`{ a { b { c { prop } } } }`),
+    });
+    expect(result).toEqual({
+      data: { a: { b: { c: { prop: 2 } } } },
+    });
+  });
+
+  it('cross-subgraph: @external userCurrency bridged into @fromContext', async () => {
+    // Doc: accounts owns User.userCurrency; transactions declares User @context
+    // with userCurrency @external and Transaction.amountInUserCurrency @fromContext.
+    const supergraphSdl = /* GraphQL */ `
+      ${DOC_JOIN_PREAMBLE}
+      enum join__Graph {
+        ACCOUNTS @join__graph(name: "accounts", url: "http://accounts")
+        TRANSACTIONS @join__graph(name: "transactions", url: "http://transactions")
+      }
+      type Query
+        @join__type(graph: ACCOUNTS)
+        @join__type(graph: TRANSACTIONS) {
+        user(id: ID!): User @join__field(graph: TRANSACTIONS)
+      }
+      type Currency
+        @join__type(graph: ACCOUNTS)
+        @join__type(graph: TRANSACTIONS) {
+        id: ID!
+        isoCode: String
+      }
+      type User
+        @join__type(graph: ACCOUNTS, key: "id")
+        @join__type(graph: TRANSACTIONS, key: "id")
+        @context(name: "transactions__userContext") {
+        id: ID!
+        userCurrency: Currency
+          @join__field(graph: ACCOUNTS)
+          @join__field(graph: TRANSACTIONS, external: true)
+        lastTransaction: Transaction @join__field(graph: TRANSACTIONS)
+      }
+      type Transaction @join__type(graph: TRANSACTIONS, key: "id") {
+        id: ID!
+        amountInUserCurrency: Int
+          @join__field(
+            graph: TRANSACTIONS
+            contextArguments: [
+              {
+                context: "transactions__userContext"
+                name: "currencyCode"
+                type: "String"
+                selection: " { userCurrency { isoCode } }"
+              }
+            ]
+          )
+      }
+    `;
+    const accounts = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.8"
+              import: ["@key", "@shareable"]
+            )
+          type Query {
+            _accountsPlaceholder: Boolean
+          }
+          type Currency @shareable {
+            id: ID!
+            isoCode: String
+          }
+          type User @key(fields: "id") {
+            id: ID!
+            userCurrency: Currency
+          }
+        `),
+        resolvers: {
+          User: {
+            __resolveReference: (ref: { id: string }) => ({
+              __typename: 'User',
+              id: ref.id,
+              userCurrency: {
+                id: 'c1',
+                isoCode: ref.id === 'u1' ? 'USD' : 'EUR',
+              },
+            }),
+            userCurrency: (u: { id: string; userCurrency?: { isoCode: string } }) =>
+              u.userCurrency ?? {
+                id: 'c1',
+                isoCode: u.id === 'u1' ? 'USD' : 'EUR',
+              },
+          },
+        },
+      },
+    ]);
+    const transactions = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.8"
+              import: ["@key", "@context", "@fromContext", "@external", "@shareable"]
+            )
+          type Query {
+            user(id: ID!): User
+          }
+          type Currency @shareable {
+            id: ID!
+            isoCode: String
+          }
+          type User @key(fields: "id") @context(name: "userContext") {
+            id: ID!
+            userCurrency: Currency @external
+            lastTransaction: Transaction
+          }
+          type Transaction @key(fields: "id") {
+            id: ID!
+            amountInUserCurrency(
+              currencyCode: String
+                @fromContext(field: "$userContext { userCurrency { isoCode } }")
+            ): Int
+          }
+        `),
+        resolvers: {
+          Query: {
+            user: (_: unknown, { id }: { id: string }) => ({
+              __typename: 'User',
+              id,
+              lastTransaction: { __typename: 'Transaction', id: `t-${id}` },
+            }),
+          },
+          User: {
+            __resolveReference: (ref: { id: string }) => ({
+              __typename: 'User',
+              id: ref.id,
+            }),
+            lastTransaction: (u: { id: string }) => ({
+              __typename: 'Transaction',
+              id: `t-${u.id}`,
+            }),
+          },
+          Transaction: {
+            amountInUserCurrency: (
+              _: unknown,
+              { currencyCode }: { currencyCode?: string | null },
+            ) => (currencyCode === 'USD' ? 100 : currencyCode === 'EUR' ? 90 : null),
+            __resolveReference: (ref: { id: string }) => ({
+              __typename: 'Transaction',
+              id: ref.id,
+            }),
+          },
+        },
+      },
+    ]);
+    const accountsExec = createDefaultExecutor(accounts);
+    const transactionsExec = createDefaultExecutor(transactions);
+    const schema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl,
+      onSubschemaConfig(subschema) {
+        const name = (subschema.name ?? '').toLowerCase();
+        if (name.includes('accounts')) {
+          subschema.executor = accountsExec;
+        } else {
+          subschema.executor = transactionsExec;
+        }
+      },
+    });
+    const result = await getBackboneExecutorBySchema(schema)({
+      document: parse(`{
+        user(id: "u1") {
+          userCurrency { isoCode }
+          lastTransaction { amountInUserCurrency }
+        }
+      }`),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result).toEqual({
+      data: {
+        user: {
+          userCurrency: { isoCode: 'USD' },
+          lastTransaction: { amountInUserCurrency: 100 },
+        },
+      },
+    });
+  });
+});
