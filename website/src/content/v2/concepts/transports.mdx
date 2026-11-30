@@ -15,9 +15,10 @@ gRPC, Thrift, ... Transports do **not** design schema;
 <ConceptRef name="loaders">loaders</ConceptRef> and hand SDL do that earlier.
 
 Hive Gateway resolves transports from `@transport(kind: ...)` (and built-in Connect). On **Node /
-Hive Gateway CLI**, omit `defineGatewayConfig({ transports })` for common kinds: the runtime
-dynamic-imports `@graphql-mesh/transport-${kind}` when the package is installed. Pass an **explicit
-`transports` map** for bundled / serverless deployments and `@graphql-hive/gateway-runtime` (no
+Hive Gateway CLI**, you do not need a gateway config at all to serve a composed supergraph: install
+the `transport-*` packages and run `hive-gateway supergraph`; the runtime dynamic-imports
+`@graphql-mesh/transport-${kind}`. Pass an **explicit `transports` map** (via `gatewayConfig` /
+`gateway.config.ts`) for bundled / serverless deployments and `@graphql-hive/gateway-runtime` (no
 dynamic import). Apollo Router executes Connect-compatible `@connect` / `@source` without Mesh
 transport packages.
 
@@ -50,15 +51,17 @@ Transports are **not** Compose, **not** the schema registry, and **not** Omnigra
 | Thrift TJSON `@connect`                    | Yes                          | Often                       |
 | Binary `@thrift__rpc`                      | Yes (`transport-thrift`)     | No                          |
 
-**Node / CLI** (packages installed, auto-load):
+**Node / CLI** (packages installed, auto-load): no `gatewayConfig` required.
 
-```ts
-export const gatewayConfig = defineGatewayConfig({})
+```bash
+hive-gateway supergraph
 ```
 
 **Bundled / serverless / `gateway-runtime`** (explicit map; register only stamped kinds):
 
 ```ts
+import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
+
 export const gatewayConfig = defineGatewayConfig({
   transports: {
     sql: import('@graphql-mesh/transport-sql'),

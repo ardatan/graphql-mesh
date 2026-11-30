@@ -138,7 +138,6 @@ import {
   defineConfig as defineComposeConfig,
   loadGraphQLHTTPSubgraph
 } from '@graphql-mesh/compose-cli'
-import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
 import { loadOpenAPISubgraph } from '@omnigraph/openapi'
 import { loadProtobufSubgraph } from '@omnigraph/protobuf'
 
@@ -167,13 +166,13 @@ export const composeConfig = defineComposeConfig({
     }
   ]
 })
-
-// Node / Hive Gateway CLI: omit `transports` -- kinds auto-load from installed
-// `@graphql-mesh/transport-*` packages. Keep those packages in dependencies.
-// Explicit `transports` map is required for bundled / serverless /
-// `@graphql-hive/gateway-runtime` (see Hive Gateway transports section).
-export const gatewayConfig = defineGatewayConfig({})
 ```
+
+No `gatewayConfig` yet: Node / Hive Gateway CLI serves the composed supergraph with
+`hive-gateway supergraph`. Keep `@graphql-mesh/transport-*` packages installed so kinds auto-load.
+Add `gatewayConfig` (or `gateway.config.ts`) only for plugins, `additionalResolvers`, or an explicit
+`transports` map on bundled / serverless / `@graphql-hive/gateway-runtime` -- see
+[Hive Gateway](/v2/serve/hive-gateway#transports).
 
 Compose once and inspect the printed roots. A "raw" merge looks like unwanted Queries, noisy names,
 and no hierarchy:

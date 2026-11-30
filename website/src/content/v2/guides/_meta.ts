@@ -5,6 +5,7 @@ export default {
   'build-subgraph-schema': 'buildSubgraphSchema',
   'schema-coordinates': 'Schema Coordinates',
   'selection-mapping': 'Selection mapping',
+  'entities-across-subgraphs': 'Working with Entities Across Subgraphs',
   'subscriptions-pubsub': 'Subscriptions and pubsub',
   auth: 'Authentication',
   'rate-limit': 'Rate limiting',

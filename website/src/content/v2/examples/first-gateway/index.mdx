@@ -108,9 +108,10 @@ query bestSellersByStore {
 ## Packages
 
 Compose + loaders + Hive Gateway + transport packages used across these chapters. Install the
-`transport-*` packages your SDL stamps; on Node / Hive Gateway CLI you can **omit** an explicit
-`transports` map in `defineGatewayConfig` (kinds auto-load). Bundled / serverless /
-`@graphql-hive/gateway-runtime` still need an explicit map -- see
+`transport-*` packages your SDL stamps. On Node / Hive Gateway CLI you need **no** `gatewayConfig`
+to serve a composed supergraph (`hive-gateway supergraph`); kinds auto-load from installed packages.
+Add `gatewayConfig` / `gateway.config.ts` for plugins, `additionalResolvers`, or an explicit
+`transports` map (required for bundled / serverless / `@graphql-hive/gateway-runtime`) -- see
 [Hive Gateway](/v2/serve/hive-gateway#transports).
 
 ```sh npm2yarn

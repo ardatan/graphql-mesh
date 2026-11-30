@@ -22,9 +22,13 @@ start at [Migration overview](/v2/guides/migration).
 2. Move compose into `mesh.config.ts` with `@graphql-mesh/compose-cli` (see
    [Composition](/v2/compose)).
 3. Serve on [Hive Gateway](/v2/serve/hive-gateway) (JS/TS). Use
-   [Apollo Router](/v2/serve/apollo-router) only for Connect-compatible slices.
+   [Apollo Router](/v2/serve/apollo-router) only for Connect-compatible slices. On Node / CLI,
+   `hive-gateway supergraph` needs no empty `gatewayConfig` -- add config only for plugins or an
+   explicit `transports` map.
 4. Prefer [Generate](/v2/paths/generate) / [Generate-then-edit](/v2/paths/generate-then-edit) /
    [Hand-write](/v2/paths/hand-write) over a single YAML black box.
+5. For a worked multi-source cutover (Books OpenAPI + Authors gRPC + Stores GraphQL), follow
+   [First Gateway](/v2/examples/first-gateway) rather than pasting the full guide here.
 
 ### Worked cutover: OpenAPI source
 
@@ -43,7 +47,6 @@ After (Compose + Hive Gateway):
 
 ```ts filename="mesh.config.ts"
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
-import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
 import { loadOpenAPISubgraph } from '@omnigraph/openapi'
 
 export const composeConfig = defineComposeConfig({
@@ -57,9 +60,9 @@ export const composeConfig = defineComposeConfig({
   ]
 })
 
-export const gatewayConfig = defineGatewayConfig({
-  // Connect often ships built-in; add other transports as needed
-})
+// No gatewayConfig required on Node / Hive Gateway CLI for compose + serve.
+// Add gatewayConfig / gateway.config.ts for plugins, additionalResolvers, or an
+// explicit transports map (bundled / serverless) -- see Hive Gateway.
 ```
 
 ```bash
@@ -106,7 +109,13 @@ That is a different starting point (programmatic `stitchSchemas`, not Mesh YAML/
   <Cards.Card arrow title="Migration overview" href="/v2/guides/migration" />
   <Cards.Card arrow title="From Schema Stitching" href="/v2/guides/migration/from-stitching" />
   <Cards.Card arrow title="Introduction" href="/v2" />
+  <Cards.Card arrow title="First Gateway" href="/v2/examples/first-gateway" />
   <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
+  <Cards.Card
+    arrow
+    title="Working with Entities Across Subgraphs"
+    href="/v2/guides/entities-across-subgraphs"
+  />
   <Cards.Card arrow title="Composition" href="/v2/compose" />
   <Cards.Card arrow title="Protocols" href="/v2/protocols" />
   <Cards.Card arrow title="FAQ" href="/v2/faq" />

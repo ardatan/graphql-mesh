@@ -129,7 +129,6 @@ Wire `Query.book`:
 ```ts filename="mesh.config.ts"
 import { OperationTypeNode } from 'graphql'
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
-import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
 import { loadJSONSchemaSubgraph } from '@omnigraph/json-schema'
 
 export const composeConfig = defineComposeConfig({
@@ -150,11 +149,11 @@ export const composeConfig = defineComposeConfig({
     }
   ]
 })
-
-// Node / Hive Gateway CLI: omit `transports` (auto-load). Explicit map for
-// bundled / serverless / `@graphql-hive/gateway-runtime`.
-export const gatewayConfig = defineGatewayConfig({})
 ```
+
+Compose-only is fine on Node / Hive Gateway CLI (`hive-gateway supergraph`). Add `gatewayConfig`
+only when you need plugins or an explicit `transports` map -- see
+[Hive Gateway](/v2/serve/hive-gateway#transports).
 
 <Callout type="info">
   URL arguments in `path` use the <code>{'{args.id}'}</code> placeholder form (same as v0

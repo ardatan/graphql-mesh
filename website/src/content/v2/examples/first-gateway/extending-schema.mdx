@@ -93,8 +93,10 @@ at runtime (path C in
 
 ### Gateway: resolvers module
 
-On Node / Hive Gateway CLI, omit `transports` so kinds auto-load from installed
-`@graphql-mesh/transport-*` packages (see [Hive Gateway](/v2/serve/hive-gateway#transports)):
+Earlier chapters needed no gateway config. Here you add `gatewayConfig` (Hive also loads
+`gateway.config.ts`, or the same export from `mesh.config.ts`) for `additionalResolvers`. On Node /
+CLI, still omit `transports` so kinds auto-load (see
+[Hive Gateway](/v2/serve/hive-gateway#transports)):
 
 ```ts filename="mesh.config.ts"
 import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'

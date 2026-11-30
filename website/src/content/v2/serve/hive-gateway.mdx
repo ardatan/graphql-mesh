@@ -32,21 +32,22 @@ Add more loaders/transports as needed (for example `@omnigraph/openapi`,
 `@graphql-mesh/transport-connect`, `@graphql-mesh/transport-protobuf`,
 `@graphql-mesh/transport-mongo`).
 
-Same `mesh.config.ts` can export compose + gateway config.
+`gatewayConfig` is **optional**. Compose prints a supergraph; on Node / Hive Gateway CLI,
+`hive-gateway supergraph` serves that file with no gateway config file. Export `gatewayConfig` from
+`gateway.config.ts` (or the same export in `mesh.config.ts` -- Hive loads both) only when you need
+plugins, `additionalResolvers`, auth / rate-limit / OTEL, or an explicit `transports` map.
 
 ### Transports
 
-| Runtime                                                    | `transports` in `defineGatewayConfig`                                                                                                        |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Hive Gateway **Node / CLI**                                | **Optional.** Omit the map; Hive dynamic-imports `@graphql-mesh/transport-${kind}` for each stamped kind (packages must still be installed). |
-| Bundled / **serverless** / `@graphql-hive/gateway-runtime` | **Required.** Pass an explicit `transports` map (bundlers cannot rely on dynamic import of `@graphql-mesh/transport-${kind}`).               |
+| Runtime                                                    | Gateway config / `transports`                                                                                                                            |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hive Gateway **Node / CLI**                                | **Optional.** No `gatewayConfig` required to serve. Kinds dynamic-import `@graphql-mesh/transport-${kind}` when those packages are installed.            |
+| Bundled / **serverless** / `@graphql-hive/gateway-runtime` | **Required.** Pass an explicit `transports` map via `defineGatewayConfig` (bundlers cannot rely on dynamic import of `@graphql-mesh/transport-${kind}`). |
 
-Install the `transport-*` packages your SDL stamps, then on Node / CLI start with an empty gateway
-config:
+Install the `transport-*` packages your SDL stamps. Node / CLI compose-only sketch:
 
 ```ts
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
-import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
 import { loadSqlSubgraph } from '@omnigraph/sql'
 
 export const composeConfig = defineComposeConfig({
@@ -59,13 +60,15 @@ export const composeConfig = defineComposeConfig({
   ]
 })
 
-// Node / CLI: kinds auto-load (keep `@graphql-mesh/transport-sql` installed)
-export const gatewayConfig = defineGatewayConfig({})
+// No gatewayConfig -- hive-gateway supergraph is enough on Node / CLI
+// (keep `@graphql-mesh/transport-sql` installed so kind `sql` auto-loads)
 ```
 
 Bundled / serverless example (explicit map; only stamped kinds):
 
 ```ts
+import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
+
 export const gatewayConfig = defineGatewayConfig({
   transports: {
     sql: import('@graphql-mesh/transport-sql')
@@ -91,15 +94,18 @@ kinds. Subgraph mode details: [Serve Subgraph](/v2/serve-subgraph).
 
 ## Use cases
 
-On Node / CLI, install only the transports your supergraph stamps and omit the map. For a Music
-Store graph that is SQL + protobuf (+ Connect Reviews); Thrift TJSON is Connect, so it does not need
-`transport-thrift`. OpenAPI callback / JSON Schema webhook subscriptions need `webhooks: true` when
-fields use `@pubsubOperation` / `@resolveTo` with `webhook:...` topics. For multi-instance EDFS,
-pass a shared `pubsub` broker -- see [Subscriptions and pubsub](/v2/guides/subscriptions-pubsub).
+On Node / CLI, install only the transports your supergraph stamps; no `gatewayConfig` is required to
+serve. For a Music Store graph that is SQL + protobuf (+ Connect Reviews); Thrift TJSON is Connect,
+so it does not need `transport-thrift`. OpenAPI callback / JSON Schema webhook subscriptions need
+`webhooks: true` on a gateway config when fields use `@pubsubOperation` / `@resolveTo` with
+`webhook:...` topics. For multi-instance EDFS, pass a shared `pubsub` broker -- see
+[Subscriptions and pubsub](/v2/guides/subscriptions-pubsub).
 
 Serverless / `gateway-runtime` still lists kinds explicitly:
 
 ```ts
+import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
+
 export const gatewayConfig = defineGatewayConfig({
   // Music Store: SQL catalog + gRPC recommendations (Connect Reviews is built in)
   transports: {
