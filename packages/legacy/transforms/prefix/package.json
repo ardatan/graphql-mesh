@@ -47,7 +47,7 @@
   },
   "devDependencies": {
     "@graphql-mesh/cache-localforage": "0.108.3",
-    "@graphql-tools/schema": "11.0.9",
+    "@graphql-tools/schema": "11.0.10",
     "graphql": "17.1.0"
   },
   "publishConfig": {
