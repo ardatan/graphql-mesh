@@ -404,6 +404,12 @@ new entity joins prefer Federation `@key` stubs plus Connect / protocol directiv
 an entry field that returns one object (Music Store / FHIR). Compose validates `sourceName` / field
 / arg names at compose time.
 
+Place `@resolveTo` in Compose `additionalTypeDefs` **or** in a subgraph `.graphql` (extra Compose
+subgraph entry / hand SDL). `additionalTypeDefs` is not required for `@resolveTo`. You can also skip
+`@resolveTo` and use type-only extensions plus Hive Gateway `additionalResolvers` with the
+[in-context SDK](/v2/examples/first-gateway/extending-schema#in-context-sdk-contextsourcequery).
+Guide: [Schema extensions](/v2/guides/schema-extensions).
+
 **Import**
 
 ```graphql
