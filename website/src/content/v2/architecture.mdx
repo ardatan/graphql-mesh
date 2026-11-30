@@ -49,7 +49,6 @@ treat both the same.
 
 ```ts filename="mesh.config.ts"
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
-import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
 import { loadOpenAPISubgraph } from '@omnigraph/openapi'
 import { loadSqlSubgraph } from '@omnigraph/sql'
 
@@ -68,9 +67,8 @@ export const composeConfig = defineComposeConfig({
   ]
 })
 
-// Node / CLI: omit `transports` (auto-load installed `@graphql-mesh/transport-*`).
-// Explicit map for bundled / serverless / `@graphql-hive/gateway-runtime`.
-export const gatewayConfig = defineGatewayConfig({})
+// No gatewayConfig needed on Node / CLI -- hive-gateway supergraph serves the file.
+// Add gatewayConfig for plugins or an explicit transports map (serverless / gateway-runtime).
 ```
 
 ```bash
