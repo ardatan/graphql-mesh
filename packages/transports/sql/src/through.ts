@@ -57,7 +57,10 @@ export function parseSqlThrough(raw?: string | null): SqlThroughJoin | undefined
   if (raw == null || !String(raw).trim()) return undefined;
   const lines = String(raw)
     .split('\n')
-    .map(l => l.replace(/#.*$/, '').trim())
+    .map(l => {
+      const hash = l.indexOf('#');
+      return (hash === -1 ? l : l.slice(0, hash)).trim();
+    })
     .filter(Boolean);
 
   const map = new Map<string, string>();
