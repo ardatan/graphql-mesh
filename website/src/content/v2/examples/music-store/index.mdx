@@ -185,7 +185,7 @@ Skill: [Generate-then-edit](/v2/paths/generate-then-edit) | Protocol:
 3. Query a review; [read the SDL](/v2/guides/reading-generated-sdl) (`@source`, `@connect`,
    `selection`).
 4. **Dislike** something concrete (field names, noisy types, Track join shape).
-5. Edit the emitted `.graphql` ([By hand](/v2/transforms/by-hand)) or apply optional
+5. Edit the emitted `.graphql` ([Manual](/v2/transforms/by-hand)) or apply optional
    [Automatic](/v2/transforms/automatic) transforms for rename-only cases.
 6. Re-compose. Run the Connect slice on **Hive Gateway** and **Apollo Router**.
 
@@ -350,7 +350,7 @@ pnpm exec hive-gateway supergraph
   [Entity resolution](/v2/concepts/federation#entity-resolution) /
   [Semantic conventions](/v2/compose#semantic-conventions).
 - Optional renames without rewriting SDL: [Automatic](/v2/transforms/automatic) Transform Subgraph
-  (including Federation transform); or edit SDL [By hand](/v2/transforms/by-hand).
+  (including Federation transform); or edit SDL [Manual](/v2/transforms/by-hand).
 - Publish subgraph SDL after Composition: [Schema registry](/v2/concepts/schema-registry).
 - Protocol family pages: [SQL](/v2/protocols/sql) / [HTTP / REST](/v2/protocols/http-rest) /
   [Protobuf](/v2/protocols/protobuf).

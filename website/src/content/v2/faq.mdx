@@ -158,12 +158,12 @@ Concrete configs: [Generate](/v2/paths/generate). After you edit the file, switc
 `schema: './….graphql'` and re-compose -- shell walkthrough:
 [Generate-then-edit: two configs](/v2/paths/generate-then-edit#two-configs).
 
-## Automatic transform or edit the SDL by hand?
+## Automatic transform or Manual edit?
 
 | Approach                              | When                                                                                          |
 | ------------------------------------- | --------------------------------------------------------------------------------------------- |
 | [Automatic](/v2/transforms/automatic) | Repeatable rename / filter / Federation stamp in `transforms: []` without touching `.graphql` |
-| [By hand](/v2/transforms/by-hand)     | The edited schema is the source of truth (binders, keys, prune in the same file)              |
+| [Manual](/v2/transforms/by-hand)      | The edited schema is the source of truth (binders, keys, prune in the same file)              |
 
 Skip transforms when Generate-then-edit or Hand-write already owns the public names.
 [Transform Subgraph](/v2/transforms).
