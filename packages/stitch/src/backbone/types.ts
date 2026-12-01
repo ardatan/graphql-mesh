@@ -290,6 +290,11 @@ export type StitchPlanNode =
        * (e.g. `Book.author` under `books`). Omit for root Islands.
        */
       flattenPaths?: PathSegment[][];
+      /**
+       * Encapsulate `@resolveTo(sourceFieldName: "__typename")`: write this
+       * string without calling a field resolver (no additionalResolvers bridge).
+       */
+      resolveToTypename?: string;
       /** Federated follow-up after the local resolver returns a merge key. */
       continue?: StitchPlanNode;
       /** When set, Island runs only if every clause matches. */
