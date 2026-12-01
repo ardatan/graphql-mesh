@@ -3433,6 +3433,22 @@ function sourceArgTemplatesFromResolveTo(
 }
 
 /**
+ * BatchFetch merges `sourceArgs` + `additionalArgs` into leaf templates.
+ * Flatten each map first so nested leaves under the same top-level key compose
+ * (`filter.country` from sourceArgs + `filter.language` from additionalArgs).
+ * Exact leaf collisions: `additionalArgs` wins (spread order).
+ */
+function mergeFlattenedResolveToArgTemplates(
+  sourceArgs: ResolveToArgMap | undefined,
+  additionalArgs: ResolveToArgMap | undefined,
+): Record<string, string> {
+  return {
+    ...flattenSourceArgTemplates(sourceArgs),
+    ...flattenSourceArgTemplates(additionalArgs),
+  };
+}
+
+/**
  * Parse `@resolveTo(result:)` like lodash `toPath`: `items[0]` / `items.0` →
  * `['items','0']`. Numeric segments are list indices (skipped when wrapping
  * selections; used when extracting from the subgraph payload).
@@ -3923,13 +3939,14 @@ function planLocalFieldIsland(
             },
           );
       const keysArgTop = resolveTo.keysArg.split('.', 1)[0]!;
+      // Flatten then merge so nested leaves under a shared top-level key compose
+      // (shallow `{...sourceArgs,...additionalArgs}` would drop sourceArgs leaves).
+      const mergedArgTemplates = mergeFlattenedResolveToArgTemplates(
+        resolveTo.sourceArgs,
+        resolveTo.additionalArgs,
+      );
       const argNames = new Set<string>([keysArgTop]);
-      for (const name of Object.keys(
-        flattenSourceArgTemplates({
-          ...(resolveTo.sourceArgs ?? {}),
-          ...(resolveTo.additionalArgs ?? {}),
-        }),
-      )) {
+      for (const name of Object.keys(mergedArgTemplates)) {
         argNames.add(name.split('.', 1)[0]!);
       }
       const argNodes: ArgumentNode[] = [...argNames].map(argName => ({
@@ -3978,10 +3995,9 @@ function planLocalFieldIsland(
           resultPath: resolveTo.result,
           rootField: sourceFieldNode,
           operation: sourceOperation,
-          additionalArgTemplates: sourceArgTemplatesFromResolveTo({
-            ...(resolveTo.sourceArgs ?? {}),
-            ...(resolveTo.additionalArgs ?? {}),
-          }),
+          additionalArgTemplates: Object.keys(mergedArgTemplates).length
+            ? mergedArgTemplates
+            : undefined,
           clientFieldNode: fieldNode,
           parentTypeName,
           sourceTypeName: resolveTo.sourceTypeName,
