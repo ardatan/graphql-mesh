@@ -5175,6 +5175,117 @@ describe('stitching backbone', () => {
     });
   });
 
+  it('keeps dotted-destination additionalArgs on Island (deepSetPath still nests safely)', async () => {
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          authors(ids: [ID], filter: AuthorFilter): [Author]
+        }
+        input AuthorFilter {
+          country: String
+          language: String
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: () => [],
+        },
+      },
+    });
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          authorId: ID!
+          country: String!
+          language: String!
+        }
+        type Query {
+          books: [Book]
+        }
+      `,
+      resolvers: {
+        Query: {
+          books: () => [{ id: '0', authorId: '1', country: 'TR', language: 'tr' }],
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+        { name: 'books', schema: books, executor: createDefaultExecutor(books) },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Book {
+          author: Author
+        }
+      `,
+      resolvers: {
+        Book: {
+          author: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Book') as any).getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'authors',
+            keyField: 'authorId',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+            // Dotted destinations stay Island; deepSetPath null-proto fix still
+            // covers nested keysArg / sibling intermediates on BatchFetch paths.
+            additionalArgs: {
+              'filter.country': '{root.country}',
+              'filter.language': '{root.language}',
+            },
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        books {
+          author {
+            id
+            name
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findAuthor = (n: any): any => {
+      if (!n) return null;
+      if (
+        (n.kind === 'Island' || n.kind === 'BatchFetch') &&
+        (n.fieldNode?.name?.value === 'author' || n.resolveToBatch?.responseKey === 'author')
+      ) {
+        return n;
+      }
+      if (n.continue) {
+        const c = findAuthor(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findAuthor(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    expect(findAuthor(plan.root)?.kind).toBe('Island');
+  });
+
   it('injects every {root.*} path from multi-placeholder additionalArgs', async () => {
     const authors = makeExecutableSchema({
       typeDefs: /* GraphQL */ `

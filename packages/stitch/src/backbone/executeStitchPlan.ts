@@ -5351,6 +5351,16 @@ function deepGetPath(obj: any, path: string): any {
   return cur;
 }
 
+function isPlainOrNullProtoObject(value: unknown): value is Record<string, any> {
+  if (value == null || typeof value !== 'object') {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  // Accept `{}` and `Object.create(null)` intermediates so nested sibling
+  // writes (`filter.country` then `filter.language`) keep prior keys.
+  return proto === Object.prototype || proto === null;
+}
+
 function deepSetPath(obj: Record<string, any>, path: string, value: any): void {
   const parts = path.split('.');
   if (parts.some(seg => !isSafePathSegment(seg))) {
@@ -5360,12 +5370,8 @@ function deepSetPath(obj: Record<string, any>, path: string, value: any): void {
   for (let i = 0; i < parts.length - 1; i++) {
     const seg = parts[i]!;
     const next = cur[seg];
-    if (
-      next == null ||
-      typeof next !== 'object' ||
-      Object.getPrototypeOf(next) !== Object.prototype
-    ) {
-      // Own plain object only; never walk into inherited / polluted bags.
+    if (!isPlainOrNullProtoObject(next)) {
+      // Own plain / null-proto object only; never walk into polluted bags.
       cur[seg] = Object.create(null);
     }
     cur = cur[seg];
