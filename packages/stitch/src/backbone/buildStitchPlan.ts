@@ -2811,7 +2811,10 @@ function expandFieldDependencies(
           (f.alias?.value ?? f.name.value) === responseKey &&
           fieldNodeKey(f) !== fieldNodeKey(toAdd),
       );
-      if (conflict && !conflict.selectionSet && !toAdd.selectionSet) {
+      // Isolate whenever response keys collide with different field identity —
+      // including composite required selections whose args differ from the
+      // client field (profile(lang:"tr") vs profile(lang:"en")).
+      if (conflict) {
         toAdd = isolateResolveToDepAgainstSelection(stitchingInfo, typeName, toAdd, responseKeys);
       }
       const key = fieldNodeKey(toAdd);
@@ -4124,6 +4127,32 @@ function planContinueAfterLocalField(
 }
 
 /**
+ * Schema that owns `sourceFieldName` on `sourceTypeName` for a subschema hop.
+ * Prefer transformedSchema when the public/renamed field exists there so
+ * resolveToBatchSourceSelection can resolve abstract result wrappers.
+ */
+function resolveToHopSourceSchema(
+  subschema: Subschema,
+  sourceTypeName: string | undefined,
+  sourceFieldName: string,
+): GraphQLSchema {
+  if (sourceTypeName) {
+    const transformed = subschema.transformedSchema;
+    if (transformed) {
+      const type = transformed.getType(sourceTypeName);
+      if (
+        type &&
+        (isObjectType(type) || isInterfaceType(type)) &&
+        type.getFields()[sourceFieldName] != null
+      ) {
+        return transformed;
+      }
+    }
+  }
+  return subschema.schema;
+}
+
+/**
  * Map a gateway `@resolveTo(sourceFieldName:)` onto the field name that exists
  * on the transport subgraph.
  *
@@ -4290,13 +4319,18 @@ function planLocalFieldIsland(
           ? mutationType
           : rawSchema?.getType(resolveTo.sourceTypeName);
     let remoteFieldName: string | undefined;
+    // Schema that owns remoteFieldName — must match for resolveToBatchSourceSelection
+    // abstract wrappers (transformed `writers` vs raw `authors`).
+    let remoteFieldSchema: GraphQLSchema | undefined = rawSchema;
     if (
       transformedRoot &&
+      transformedSchema &&
       (isObjectType(transformedRoot) || isInterfaceType(transformedRoot)) &&
       transformedRoot.getFields()[resolveTo.sourceFieldName] != null
     ) {
       // Public/transformed name — execute uses delegateToSchema when transforms exist.
       remoteFieldName = resolveTo.sourceFieldName;
+      remoteFieldSchema = transformedSchema;
     } else {
       // Prefer the field as it exists on the transport subgraph. Encapsulate
       // stamps `_encapsulated_<name>_<field>` on the gateway (subgraph or group
@@ -4344,7 +4378,7 @@ function planLocalFieldIsland(
             resolveTo.valueKeyField,
             {
               schema,
-              sourceSchema: subschema.schema,
+              sourceSchema: remoteFieldSchema ?? subschema.schema,
               sourceTypeName: resolveTo.sourceTypeName,
               sourceFieldName: remoteFieldName,
               targetTypeName: parentTypeName,
@@ -4507,6 +4541,14 @@ function planLocalFieldIsland(
         continue: continuePlan,
       };
       return gate.clauses.length ? stampRunIf(fetch, gate.clauses) : fetch;
+    }
+    // resolveTo was present with a resolvable remote field but neither
+    // BatchFetch nor Fetch qualified (unsupported sourceArgs roots, partial
+    // batch args, …). Do not silently Island with no resolver.
+    if (subschema && remoteHasField) {
+      incompleteReasons.push(
+        `@resolveTo for ${parentTypeName}.${fieldNode.name.value} could not be planned as a Fetch/BatchFetch hop`,
+      );
     }
   }
 
@@ -4951,12 +4993,18 @@ function mergeLocalFieldHops(
           rtb.resultPath,
           rtb.valueKeyField,
           {
-            sourceSchema: existing.subschema.schema,
+            sourceSchema: resolveToHopSourceSchema(
+              existing.subschema,
+              rtb.sourceTypeName,
+              rtb.rootField.name.value,
+            ),
             sourceTypeName: rtb.sourceTypeName,
             sourceFieldName: rtb.rootField.name.value,
             targetTypeName: rtb.parentTypeName,
             targetFieldName: rtb.clientFieldNode?.name.value ?? rtb.responseKey,
-            resultType: rtb.resultType ?? rtb.gatewayReturnTypeName,
+            // Only the configured resultType — never infer gatewayReturnTypeName
+            // (scalar Book.tag → tags:[String] must not become `... on String`).
+            resultType: rtb.resultType,
           },
         );
     const mergedContinue =
@@ -4990,6 +5038,47 @@ function mergeLocalFieldHops(
     };
   }
   return existing;
+}
+
+/** Recursively coalesce Parallel siblings that share a local-field contract. */
+function coalesceOverlappingParallelHops(
+  schema: GraphQLSchema,
+  node: StitchPlanNode,
+): StitchPlanNode {
+  if (node.kind === 'Parallel') {
+    return {
+      kind: 'Parallel',
+      nodes: mergeOverlappingLocalFieldHops(
+        schema,
+        node.nodes.map(child => coalesceOverlappingParallelHops(schema, child)),
+      ),
+    };
+  }
+  if (node.kind === 'Sequence') {
+    return {
+      kind: 'Sequence',
+      nodes: node.nodes.map(child => coalesceOverlappingParallelHops(schema, child)),
+    };
+  }
+  if (node.kind === 'Condition') {
+    return {
+      ...node,
+      ifClause: node.ifClause ? coalesceOverlappingParallelHops(schema, node.ifClause) : undefined,
+      elseClause: node.elseClause
+        ? coalesceOverlappingParallelHops(schema, node.elseClause)
+        : undefined,
+    };
+  }
+  if (
+    (node.kind === 'Fetch' || node.kind === 'BatchFetch' || node.kind === 'Island') &&
+    node.continue
+  ) {
+    return {
+      ...node,
+      continue: coalesceOverlappingParallelHops(schema, node.continue),
+    };
+  }
+  return node;
 }
 
 function mergeOverlappingLocalFieldHops(
@@ -5128,29 +5217,42 @@ function unionAbstractResolveToSelectionsOntoConcrete(
   type ResolveToFetch = Extract<StitchPlanNode, { kind: 'Fetch' }> & {
     resolveToWrite: NonNullable<Extract<StitchPlanNode, { kind: 'Fetch' }>['resolveToWrite']>;
   };
-  const rtwFetches = nodes.filter(
-    (n): n is ResolveToFetch => n.kind === 'Fetch' && n.resolveToWrite != null,
-  );
-  if (rtwFetches.length < 2) {
+  const abstracts = nodes.filter((n): n is ResolveToFetch => {
+    if (n.kind !== 'Fetch' || !n.resolveToWrite) {
+      return false;
+    }
+    const parent = n.parentTypeName ? schema.getType(n.parentTypeName) : undefined;
+    return !!parent && isAbstractType(parent);
+  });
+  if (!abstracts.length) {
     return nodes;
   }
   const out = nodes.slice();
   for (let ci = 0; ci < out.length; ci++) {
     const concrete = out[ci]!;
-    if (concrete.kind !== 'Fetch' || !concrete.resolveToWrite?.clientFieldNode) {
+    const fetchConcrete =
+      concrete.kind === 'Fetch' && concrete.resolveToWrite?.clientFieldNode ? concrete : null;
+    const batchConcrete =
+      concrete.kind === 'BatchFetch' && concrete.resolveToBatch?.clientFieldNode ? concrete : null;
+    if (!fetchConcrete && !batchConcrete) {
       continue;
     }
-    const concreteParent = concrete.parentTypeName;
+    const concreteParent = fetchConcrete
+      ? fetchConcrete.parentTypeName
+      : batchConcrete!.resolveToBatch!.parentTypeName;
+    const concreteResponseKey = fetchConcrete
+      ? fetchConcrete.resolveToWrite!.responseKey
+      : batchConcrete!.resolveToBatch!.responseKey;
     const concreteType = concreteParent ? schema.getType(concreteParent) : undefined;
     if (!concreteType || !isObjectType(concreteType)) {
       continue;
     }
-    let absorbed = concrete;
-    for (const abstract of rtwFetches) {
-      if (abstract === concrete) {
+    let absorbed: StitchPlanNode = concrete;
+    for (const abstract of abstracts) {
+      if (fetchConcrete && abstract === fetchConcrete) {
         continue;
       }
-      if (abstract.resolveToWrite.responseKey !== concrete.resolveToWrite.responseKey) {
+      if (abstract.resolveToWrite.responseKey !== concreteResponseKey) {
         continue;
       }
       const abstractParent = abstract.parentTypeName;
@@ -5170,25 +5272,83 @@ function unionAbstractResolveToSelectionsOntoConcrete(
       if (!abstract.resolveToWrite.clientFieldNode) {
         continue;
       }
-      const mergedClient = mergeFieldNodes(
-        clientFieldWithOccurrenceRunIfGates(absorbed),
-        clientFieldWithOccurrenceRunIfGates(abstract),
-      );
-      const resultPath = absorbed.resolveToWrite.resultPath;
-      const sourceSelection = wrapSelectionUnderResultPath(mergedClient.selectionSet, resultPath);
-      absorbed = {
-        ...absorbed,
-        rootField: absorbed.rootField
-          ? {
-              ...absorbed.rootField,
-              selectionSet: sourceSelection,
-            }
-          : absorbed.rootField,
-        resolveToWrite: {
-          ...absorbed.resolveToWrite,
-          clientFieldNode: mergedClient,
-        },
-      };
+      if (absorbed.kind === 'Fetch' && absorbed.resolveToWrite) {
+        const mergedClient = mergeFieldNodes(
+          clientFieldWithOccurrenceRunIfGates(absorbed),
+          clientFieldWithOccurrenceRunIfGates(abstract),
+        );
+        const resultPath = absorbed.resolveToWrite.resultPath;
+        // Preserve configured sourceSelectionSet (source field names). Only fall
+        // back to wrapping gateway client fields when no override is set.
+        const sourceSelection = absorbed.resolveToWrite.sourceSelectionSet
+          ? resolveToSourceSelection(mergedClient.selectionSet, {
+              result: resultPath,
+              sourceSelectionSet: absorbed.resolveToWrite.sourceSelectionSet,
+              resultType: absorbed.resolveToWrite.resultType,
+              valueKeyField: absorbed.resolveToWrite.valueKeyField,
+            })
+          : wrapSelectionUnderResultPath(mergedClient.selectionSet, resultPath);
+        absorbed = {
+          ...absorbed,
+          rootField: absorbed.rootField
+            ? {
+                ...absorbed.rootField,
+                selectionSet: sourceSelection,
+              }
+            : absorbed.rootField,
+          resolveToWrite: {
+            ...absorbed.resolveToWrite,
+            clientFieldNode: mergedClient,
+          },
+        };
+        continue;
+      }
+      if (absorbed.kind === 'BatchFetch' && absorbed.resolveToBatch) {
+        const rtb = absorbed.resolveToBatch;
+        const mergedClient = mergeFieldNodes(
+          batchClientWithOccurrenceRunIfGates(absorbed),
+          clientFieldWithOccurrenceRunIfGates(abstract),
+        );
+        const sourceSelection = rtb.sourceSelectionSet
+          ? resolveToSourceSelection(mergedClient.selectionSet, {
+              result: rtb.resultPath,
+              sourceSelectionSet: rtb.sourceSelectionSet,
+              resultType: rtb.resultType,
+              valueKeyField: rtb.valueKeyField,
+            })
+          : resolveToBatchSourceSelection(
+              mergedClient.selectionSet,
+              rtb.resultPath,
+              rtb.valueKeyField,
+              {
+                sourceSchema: resolveToHopSourceSchema(
+                  absorbed.subschema,
+                  rtb.sourceTypeName,
+                  rtb.rootField.name.value,
+                ),
+                sourceTypeName: rtb.sourceTypeName,
+                sourceFieldName: rtb.rootField.name.value,
+                targetTypeName: rtb.parentTypeName,
+                targetFieldName: rtb.clientFieldNode?.name.value ?? rtb.responseKey,
+                resultType: rtb.resultType,
+              },
+            );
+        const rootField: FieldNode = {
+          ...rtb.rootField,
+          selectionSet: sourceSelection.selections.length ? sourceSelection : undefined,
+        };
+        absorbed = {
+          ...absorbed,
+          aliases: absorbed.aliases.map((alias, i) =>
+            i === 0 ? { ...alias, selectionSet: sourceSelection } : alias,
+          ),
+          resolveToBatch: {
+            ...rtb,
+            clientFieldNode: mergedClient,
+            rootField,
+          },
+        };
+      }
     }
     if (absorbed !== concrete) {
       out[ci] = absorbed;
@@ -5992,11 +6152,10 @@ function planRootField(
             const idx = indexByKey.get(key);
             if (idx != null && merged[idx]?.kind === Kind.FIELD) {
               const existing = merged[idx] as FieldNode;
-              if (
-                !existing.selectionSet &&
-                !toMerge.selectionSet &&
-                fieldNodeKey(existing) !== fieldNodeKey(toMerge)
-              ) {
+              if (fieldNodeKey(existing) !== fieldNodeKey(toMerge)) {
+                // Different args / identity under the same response key: keep
+                // the requiredSelectionSet subtree under `__mesh_rss_*` instead
+                // of merging into the client's argued field.
                 const occupied = new Set(indexByKey.keys());
                 toMerge = isolateResolveToDepAgainstSelection(
                   stitchingInfo,
@@ -10837,7 +10996,9 @@ function buildCompletePlan(
     fieldNodesByField: stitchingInfo.fieldNodesByField,
   });
   // Final plan: no Sequence barriers — flat bag + dependsOn schedule.
-  const root = flattenPlanControlFlow(withDocs);
+  // Flatten can lift identical resolveTo BatchFetches from nested continues into
+  // Parallel siblings; coalesce overlapping local hops again before scheduling.
+  const root = coalesceOverlappingParallelHops(schema, flattenPlanControlFlow(withDocs));
   let schedule: StitchPlan['schedule'];
   if (!planHasCondition(root)) {
     const hops = [];
@@ -13337,7 +13498,137 @@ function assignDepsOnly(
     }
     return node;
   };
-  return assign(root, []);
+  // Post-pass: index resolveTo BatchFetch/Fetch writes by gateway path and add
+  // BatchFetch arg/keyField waits. pathProducersFor above only sees Fetches
+  // visited so far (Parallel sibling order), so batch→batch deps need a full scan.
+  return wireResolveToBatchArgDeps(assign(root, []));
+}
+
+/**
+ * After ids are assigned, make resolveToBatch hops wait on sibling hops that
+ * write `{root.*}` / keyField inputs (including other resolveTo BatchFetches).
+ */
+function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode {
+  type WriteProducer = { id: string; paths: PathSegment[][] };
+  const writes: WriteProducer[] = [];
+  const collectWrites = (node: StitchPlanNode): void => {
+    if (node.kind === 'Fetch' && node.id) {
+      if (node.resolveToWrite?.responseKey) {
+        writes.push({
+          id: node.id,
+          paths: (node.flattenPaths ?? []).map(fp => [...fp, node.resolveToWrite!.responseKey]),
+        });
+      } else {
+        for (const fp of fetchFlattenPaths(node)) {
+          writes.push({ id: node.id, paths: [fp] });
+        }
+        if (node.rootField) {
+          const rk = node.rootField.alias?.value ?? node.rootField.name.value;
+          writes.push({ id: node.id, paths: [[rk]] });
+        }
+      }
+    }
+    if (node.kind === 'BatchFetch' && node.resolveToBatch && node.id) {
+      const rk = node.resolveToBatch.responseKey;
+      writes.push({
+        id: node.id,
+        paths: node.aliases.flatMap(a => a.flattenPaths.map(fp => [...fp, rk])),
+      });
+    }
+    if (
+      (node.kind === 'Fetch' || node.kind === 'BatchFetch' || node.kind === 'Island') &&
+      node.continue
+    ) {
+      collectWrites(node.continue);
+    } else if (node.kind === 'Condition') {
+      if (node.ifClause) {
+        collectWrites(node.ifClause);
+      }
+      if (node.elseClause) {
+        collectWrites(node.elseClause);
+      }
+    } else if (node.kind === 'Sequence' || node.kind === 'Parallel') {
+      for (const child of node.nodes) {
+        collectWrites(child);
+      }
+    }
+  };
+  collectWrites(root);
+
+  const producersFor = (path: PathSegment[]): string[] => {
+    const ids: string[] = [];
+    for (const w of writes) {
+      for (const wp of w.paths) {
+        if (pathIsPrefix(wp, path) || pathsEqual(wp, path)) {
+          ids.push(w.id);
+        }
+      }
+    }
+    return ids;
+  };
+
+  const rewrite = (node: StitchPlanNode): StitchPlanNode => {
+    if (node.kind === 'BatchFetch' && node.resolveToBatch) {
+      const batch = node.resolveToBatch;
+      const dependsOn = new Set(node.dependsOn ?? []);
+      const inputSuffixes: PathSegment[][] = [];
+      if (batch.keyField && SIMPLE_RESOLVE_TO_PARENT_PATH.test(batch.keyField)) {
+        inputSuffixes.push(batch.keyField.split('.'));
+      }
+      for (const expr of Object.values(batch.additionalArgTemplates ?? {})) {
+        if (typeof expr !== 'string') {
+          continue;
+        }
+        for (const key of getInterpolationKeys(expr)) {
+          if (!key.startsWith('root.')) {
+            continue;
+          }
+          const rest = key.slice('root.'.length);
+          if (rest && SIMPLE_RESOLVE_TO_PARENT_PATH.test(rest)) {
+            inputSuffixes.push(rest.split('.'));
+          }
+        }
+      }
+      const selfIds = new Set(
+        node.completesIds?.length ? node.completesIds : node.id ? [node.id] : [],
+      );
+      for (const base of node.aliases.flatMap(a => a.flattenPaths)) {
+        for (const suffix of inputSuffixes) {
+          const full = [...base, ...suffix];
+          for (let len = base.length + 1; len <= full.length; len++) {
+            for (const id of producersFor(full.slice(0, len))) {
+              if (!selfIds.has(id)) {
+                dependsOn.add(id);
+              }
+            }
+          }
+        }
+      }
+      return {
+        ...node,
+        dependsOn: [...dependsOn],
+        continue: node.continue ? rewrite(node.continue) : undefined,
+      };
+    }
+    if (node.kind === 'Fetch' || node.kind === 'Island') {
+      return {
+        ...node,
+        continue: node.continue ? rewrite(node.continue) : undefined,
+      };
+    }
+    if (node.kind === 'Condition') {
+      return {
+        ...node,
+        ifClause: node.ifClause ? rewrite(node.ifClause) : undefined,
+        elseClause: node.elseClause ? rewrite(node.elseClause) : undefined,
+      };
+    }
+    if (node.kind === 'Sequence' || node.kind === 'Parallel') {
+      return { kind: node.kind, nodes: node.nodes.map(rewrite) };
+    }
+    return node;
+  };
+  return rewrite(root);
 }
 
 function collectAnnotatedIds(node: StitchPlanNode, out: string[]): void {

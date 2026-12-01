@@ -5159,6 +5159,19 @@ function planHasActiveConcreteResolveToWrite(
     ) {
       return true;
     }
+    // Concrete batch `@resolveTo` (keysArg) must also suppress the abstract hop.
+    if (
+      n.kind === 'BatchFetch' &&
+      n.resolveToBatch?.responseKey === responseKey &&
+      n.resolveToBatch.parentTypeName === concreteTypeName &&
+      evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
+      resolveToWriteFlattenPathsOverlap(
+        n.aliases.flatMap(a => a.flattenPaths),
+        abstractFlattenPath,
+      )
+    ) {
+      return true;
+    }
     if (n.kind === 'Parallel' || n.kind === 'Sequence') {
       for (const c of n.nodes) {
         stack.push(c);
@@ -5650,12 +5663,17 @@ function executeResolveToBatchFetch(
   } = batch;
   const declaringTypeName = parentTypeName ?? node.aliases[0]?.entityTypeName;
   const declaringType = declaringTypeName ? ctx.schema.getType(declaringTypeName) : undefined;
-  const parentsWithPaths: ParentWithGatewayPath[] = [];
-  const seen = new Set<Record<string, any>>();
+  // One entry per unique parent; keep every gateway path so errors fan out
+  // when the same object appears at multiple list indices (parity with resolveToWrite).
+  const parentsWithPaths: Array<{
+    parent: Record<string, any>;
+    gatewayPaths: Array<Array<string | number>>;
+  }> = [];
+  const byParent = new Map<Record<string, any>, number>();
   for (const alias of node.aliases) {
     for (const path of alias.flattenPaths) {
       for (const { entity: p, gatewayPath } of collectEntitiesAtPathWithPaths(ctx.data, path)) {
-        if (p == null || typeof p !== 'object' || seen.has(p)) {
+        if (p == null || typeof p !== 'object') {
           continue;
         }
         // entityTypeName is the declaring parent type for resolveToBatch.
@@ -5667,8 +5685,13 @@ function executeResolveToBatchFetch(
         ) {
           continue;
         }
-        seen.add(p);
-        parentsWithPaths.push({ parent: p, gatewayPath });
+        const existingIdx = byParent.get(p);
+        if (existingIdx != null) {
+          parentsWithPaths[existingIdx]!.gatewayPaths.push(gatewayPath);
+          continue;
+        }
+        byParent.set(p, parentsWithPaths.length);
+        parentsWithPaths.push({ parent: p, gatewayPaths: [gatewayPath] });
       }
     }
   }
@@ -5678,7 +5701,18 @@ function executeResolveToBatchFetch(
 
   const assignResolveToField = (parent: Record<string, any>, fieldValue: any) => {
     const apply = (obj: Record<string, any>) => {
-      obj[responseKey] = fieldValue;
+      // Same dual-write merge as resolveToWrite: overlapping interface hops can
+      // both write author { id } / author { name }; replace still wins for null.
+      if (
+        fieldValue != null &&
+        isPlanResolvedField(obj, responseKey) &&
+        Object.prototype.hasOwnProperty.call(obj, responseKey) &&
+        obj[responseKey] != null
+      ) {
+        obj[responseKey] = mergeRootValues(obj[responseKey], fieldValue);
+      } else {
+        obj[responseKey] = fieldValue;
+      }
       markPlanResolvedField(obj, responseKey);
     };
     apply(parent);
@@ -5753,18 +5787,24 @@ function executeResolveToBatchFetch(
   const groupByExtraArgs = new Map<string, BatchArgGroup>();
 
   for (let i = 0; i < parentsWithPaths.length; i++) {
-    const { parent, gatewayPath } = parentsWithPaths[i]!;
-    // Root parents are the empty ctx.data bag; read keys / `{root…}` from rootValue.
-    const keySource =
-      parent === ctx.data && gatewayPath.length === 0 ? (ctx.rootValue ?? parent) : parent;
+    const { parent, gatewayPaths } = parentsWithPaths[i]!;
+    // Root parents are the empty ctx.data bag; read keys / `{root…}` from
+    // rootValue only (never ctx.data — sibling mutation results live there).
+    const isRootParent = parent === ctx.data && gatewayPaths.every(p => p.length === 0);
+    const keySource: Record<string, any> = isRootParent
+      ? ctx.rootValue != null && typeof ctx.rootValue === 'object'
+        ? (ctx.rootValue as Record<string, any>)
+        : Object.create(null)
+      : parent;
     const extraArgs: Record<string, any> = {};
     if (templateEntries.length) {
       const gatewayParentType =
         declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
           ? declaringType
           : getDefinedRootType(ctx.schema, ctx.operation.operation);
+      const primaryPath = gatewayPaths[0] ?? [];
       const infoPath = responsePathFromSegments(
-        [...gatewayPath, responseKey],
+        [...primaryPath, responseKey],
         gatewayParentType.name,
       );
       const clientFieldName = clientFieldNode?.name.value ?? responseKey;
@@ -5851,10 +5891,8 @@ function executeResolveToBatchFetch(
     deepSetPath(args, keysArg, keys);
 
     const firstParentIdx = parentIndices[0]!;
-    const infoPath = responsePathFromSegments([
-      ...parentsWithPaths[firstParentIdx]!.gatewayPath,
-      responseKey,
-    ]);
+    const firstPrimaryPath = parentsWithPaths[firstParentIdx]!.gatewayPaths[0] ?? [];
+    const infoPath = responsePathFromSegments([...firstPrimaryPath, responseKey]);
     const info = {
       schema: ctx.schema,
       parentType: getDefinedRootType(ctx.schema, ctx.operation.operation),
@@ -5879,19 +5917,20 @@ function executeResolveToBatchFetch(
         if (parentKeyIndex[m]! < 0) {
           continue;
         }
-        const { parent, gatewayPath } = parentsWithPaths[parentIndices[m]!]!;
-        const errPath = [...gatewayPath, responseKey];
+        const { parent, gatewayPaths } = parentsWithPaths[parentIndices[m]!]!;
         const gqlErr = errorFromFetchThrow(value, node.subschema, responseKey, sourceField);
-        ctx.errors.push(
-          new GraphQLError(gqlErr.message, {
-            originalError: gqlErr.originalError ?? (value instanceof Error ? value : undefined),
-            nodes: gqlErr.nodes,
-            source: gqlErr.source,
-            positions: gqlErr.positions,
-            path: errPath,
-            extensions: gqlErr.extensions,
-          }),
-        );
+        for (const gatewayPath of gatewayPaths) {
+          ctx.errors.push(
+            new GraphQLError(gqlErr.message, {
+              originalError: gqlErr.originalError ?? (value instanceof Error ? value : undefined),
+              nodes: gqlErr.nodes,
+              source: gqlErr.source,
+              positions: gqlErr.positions,
+              path: [...gatewayPath, responseKey],
+              extensions: gqlErr.extensions,
+            }),
+          );
+        }
         assignResolveToField(parent, null);
         maybeAbortIfRootNull(parent, null);
       }
@@ -5903,7 +5942,9 @@ function executeResolveToBatchFetch(
         : undefined;
 
     const mapResultsToParents = (raw: any) => {
-      let payload = unwrapNullabilityAliases(raw);
+      // Delegation already handles generated overlap aliases; a second unwrap
+      // can rename client `_nullable_*` response keys (parity with resolveToWrite).
+      let payload = raw;
       if (resultPath) {
         // Same extraction as per-parent resolveToWrite, then list-wrap for key map.
         if (Array.isArray(payload)) {
@@ -5986,26 +6027,28 @@ function executeResolveToBatchFetch(
           continue;
         }
         const value = perKey[ki];
-        const { parent, gatewayPath } = parentsWithPaths[parentIndices[m]!]!;
-        const errPath = [...gatewayPath, responseKey];
+        const { parent, gatewayPaths } = parentsWithPaths[parentIndices[m]!]!;
+        const primaryErrPath = [...(gatewayPaths[0] ?? []), responseKey];
         if (value instanceof Error || isGraphQLErrorLike(value)) {
           const gqlErr = errorFromFetchThrow(value, node.subschema, responseKey, sourceField);
-          ctx.errors.push(
-            new GraphQLError(gqlErr.message, {
-              originalError: gqlErr.originalError ?? (value instanceof Error ? value : undefined),
-              nodes: gqlErr.nodes,
-              source: gqlErr.source,
-              positions: gqlErr.positions,
-              path: errPath,
-              extensions: gqlErr.extensions,
-            }),
-          );
+          for (const gatewayPath of gatewayPaths) {
+            ctx.errors.push(
+              new GraphQLError(gqlErr.message, {
+                originalError: gqlErr.originalError ?? (value instanceof Error ? value : undefined),
+                nodes: gqlErr.nodes,
+                source: gqlErr.source,
+                positions: gqlErr.positions,
+                path: [...gatewayPath, responseKey],
+                extensions: gqlErr.extensions,
+              }),
+            );
+          }
           // Errors write null (not []) so non-null list fields still propagate.
           assignResolveToField(parent, null);
           maybeAbortIfRootNull(parent, null);
           continue;
         }
-        const harvested = harvestBatchResolveToErrors(value, errPath, ctx.errors);
+        const harvested = harvestBatchResolveToErrors(value, primaryErrPath, ctx.errors);
         const written = prepareResolveToWriteValue(
           harvested,
           gatewayFieldType,

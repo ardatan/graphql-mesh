@@ -7485,10 +7485,8 @@ describe('stitching backbone', () => {
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
     expect(result.errors).toBeUndefined();
-    // Nested list parents may schedule more than one identical batch hop; every
-    // call must still carry the requiredSelectionSet-derived tag.
-    expect(seen.length).toBeGreaterThanOrEqual(1);
-    expect(seen.every(s => s.ids[0] === '1' && s.tag === 'tag-tr')).toBe(true);
+    // Coalesced BatchFetch: one packed call with requiredSelectionSet-derived tag.
+    expect(seen).toEqual([{ ids: ['1'], tag: 'tag-tr' }]);
     expect(result.data).toEqual({
       library: { books: [{ author: { id: '1', name: 'tag-tr:1' } }] },
     });
