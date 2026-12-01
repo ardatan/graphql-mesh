@@ -3660,7 +3660,6 @@ function executeFetchNode(
           : Object.create(null)
         : parent;
       const primaryPath = gatewayPaths[0] ?? [];
-      const infoPath = responsePathFromSegments([...primaryPath, responseKey]);
       // Gateway GraphQLResolveInfo for `{info.*}` (classic additionalResolvers
       // bind the stitched field, not the remote root field). Keep `returnType`
       // only on the interpolator copy — `delegateToSchema` must not inherit the
@@ -3669,6 +3668,12 @@ function executeFetchNode(
         declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
           ? declaringType
           : ctx.rootType;
+      // Stamp leaf typename so `{info.path.typename}` resolves to the gateway
+      // parent (e.g. Target), not undefined / Query.
+      const infoPath = responsePathFromSegments(
+        [...primaryPath, responseKey],
+        gatewayParentType.name,
+      );
       const infoBase = {
         schema: ctx.schema,
         parentType: gatewayParentType,
@@ -5722,7 +5727,7 @@ function executeResolveToBatchFetch(
         context: ctx.contextValue,
         info: {
           ...info,
-          returnType: gatewayField?.type,
+          returnType: gatewayFieldType,
         },
         env: typeof process !== 'undefined' ? process.env : {},
       };
