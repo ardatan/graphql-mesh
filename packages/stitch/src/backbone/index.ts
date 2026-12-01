@@ -7,6 +7,7 @@ export {
   entityBatchKey,
   expandBatchFetchForTest,
   localFieldHopContractKey,
+  mergeLocalFieldHopsForTest,
   optimizeStitchPlanForTest,
 } from './buildStitchPlan.js';
 export { executeStitchPlan } from './executeStitchPlan.js';

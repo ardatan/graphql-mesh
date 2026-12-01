@@ -1,0 +1,270 @@
+import { parse, print } from 'graphql';
+import { createDefaultExecutor } from '@graphql-tools/delegate';
+import { makeExecutableSchema } from '@graphql-tools/schema';
+import type { ExecutionResult } from '@graphql-tools/utils';
+import {
+  buildStitchPlan,
+  getBackboneExecutorBySchema,
+} from '../../../src/backbone/index';
+import { stitchSchemas } from '../../../src/stitchSchemas';
+
+async function exec(
+  executor: ReturnType<typeof getBackboneExecutorBySchema>,
+  request: Parameters<typeof executor>[0],
+): Promise<ExecutionResult> {
+  return (await executor(request)) as ExecutionResult;
+}
+
+describe('resolveTo requiredSelectionSet', () => {
+  it('isolates nested requiredSelectionSet arg conflicts under library.books', async () => {
+    // partitionSelectionsForSubschema must not merge client profile(lang:"en")
+    // with required profile(lang:"tr") { id } by response key alone.
+    const seen: Array<{ ids: string[] }> = [];
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          authors(ids: [ID]): [Author]
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: (_: unknown, args: { ids: string[] }) => {
+            seen.push(args);
+            return args.ids.map(id => ({ id, name: `A${id}` }));
+          },
+        },
+      },
+    });
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Profile {
+          id: ID!
+          lang: String
+        }
+        type Book {
+          id: ID!
+          authorId: ID!
+          profile(lang: String): Profile
+        }
+        type Library {
+          books: [Book]
+        }
+        type Query {
+          library: Library
+        }
+      `,
+      resolvers: {
+        Query: {
+          library: () => ({
+            books: [
+              {
+                id: '0',
+                authorId: 'from-en', // overwritten if wrong profile merges
+                profile: null,
+              },
+            ],
+          }),
+        },
+        Book: {
+          profile: (parent: { id: string }, { lang }: { lang?: string }) => ({
+            id: lang === 'tr' ? '1' : 'from-en',
+            lang: lang ?? '',
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+        { name: 'books', schema: books, executor: createDefaultExecutor(books) },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Book {
+          author: Author
+        }
+      `,
+      resolvers: {
+        Book: {
+          author: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Book') as any).getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'authors',
+            keyField: 'profile.id',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+            requiredSelectionSet: '{ profile(lang: "tr") { id } }',
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        library {
+          books {
+            profile(lang: "en") {
+              id
+            }
+            author {
+              id
+              name
+            }
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findBy = (n: any, pred: (x: any) => boolean): any => {
+      if (!n) return null;
+      if (pred(n)) return n;
+      if (n.continue) {
+        const c = findBy(n.continue, pred);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findBy(c, pred);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const libraryFetch = findBy(
+      plan.root,
+      n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
+    );
+    expect(libraryFetch).toBeTruthy();
+    const printed = print(libraryFetch.selectionSet ?? libraryFetch.rootField?.selectionSet);
+    expect(printed).toMatch(/profile\s*\(\s*lang:\s*"en"\s*\)/);
+    expect(printed).toMatch(/__mesh_rss_profile\s*:\s*profile\s*\(\s*lang:\s*"tr"\s*\)/);
+
+    const authorBatch = findBy(
+      plan.root,
+      n => n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author',
+    );
+    expect(authorBatch.resolveToBatch.keyField).toBe('__mesh_rss_profile.id');
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    // Author join must use the Turkish profile id ("1"), not the English one.
+    expect(seen).toEqual([{ ids: ['1'] }]);
+    expect(result.data).toEqual({
+      library: {
+        books: [
+          {
+            profile: { id: 'from-en' },
+            author: { id: '1', name: 'A1' },
+          },
+        ],
+      },
+    });
+  });
+
+  it('does not leak inferred resolveTo deps into shared stitchingInfo.fieldNodesByField', () => {
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String
+        }
+        type Query {
+          authors(ids: [ID]): [Author]
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: (_: unknown, { ids }: { ids: string[] }) =>
+            ids.map(id => ({ id, name: `A${id}` })),
+        },
+      },
+    });
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          authorId: ID!
+        }
+        type Query {
+          books: [Book]
+          viewer: Book
+        }
+      `,
+      resolvers: {
+        Query: {
+          books: () => [{ id: '0', authorId: '1' }],
+          viewer: () => ({ id: 'v', authorId: '1' }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+        { name: 'books', schema: books, executor: createDefaultExecutor(books) },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Book {
+          author: Author
+        }
+      `,
+      resolvers: {
+        Book: {
+          author: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Book') as any).getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'authors',
+            keyField: 'authorId',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+          },
+        ],
+      },
+    };
+    const stitchingInfo = (schema.extensions as any).stitchingInfo;
+    const before = JSON.stringify(stitchingInfo.fieldNodesByField?.Book?.author ?? null);
+
+    buildStitchPlan(
+      schema,
+      parse(`{ books { author { id } } }`).definitions[0] as any,
+      {},
+      undefined,
+    );
+    const afterAuthorPlan = JSON.stringify(stitchingInfo.fieldNodesByField?.Book?.author ?? null);
+    expect(afterAuthorPlan).toBe(before);
+
+    // Later plan that does not select author must not inherit Book.author → authorId.
+    const viewerPlan = buildStitchPlan(
+      schema,
+      parse(`{ viewer { id } }`).definitions[0] as any,
+      {},
+      undefined,
+    );
+    const printed = print(
+      (viewerPlan.root as any).selectionSet ??
+        (viewerPlan.root as any).rootField?.selectionSet ??
+        parse('{ viewer { id } }').definitions[0],
+    );
+    expect(printed).not.toMatch(/authorId/);
+  });
+});

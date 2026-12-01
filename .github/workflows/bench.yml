@@ -111,23 +111,70 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BASE_BRANCH: ${{ github.base_ref }}
+          # Bind sticky ratios to the PR's exact base commit tree (stack-aware).
+          # Prefer push/workflow_dispatch runs for that SHA over pull_request
+          # merge-checkout artifacts. Child PR merge checkout stays unchanged.
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           mkdir -p baseline-bench-artifacts/bench-results-node
-          pick_run() {
+          # Encode query params via -f (branch names may contain `&` etc.).
+          pick_run_for_sha() {
+            local sha="$1"
+            local id
+            id="$(gh api --method GET \
+              "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
+              -f head_sha="$sha" \
+              -f status=success \
+              -f per_page=20 \
+              --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")][0].id // empty')"
+            if [ -n "$id" ]; then
+              echo "$id"
+              return
+            fi
+            gh api --method GET \
+              "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
+              -f head_sha="$sha" \
+              -f status=success \
+              -f per_page=1 \
+              --jq '.workflow_runs[0].id // empty'
+          }
+          pick_run_for_branch() {
             local branch="$1"
-            gh api "repos/${{ github.repository }}/actions/workflows/bench.yml/runs?branch=${branch}&status=success&per_page=1" \
+            local id
+            id="$(gh api --method GET \
+              "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
+              -f branch="$branch" \
+              -f event=push \
+              -f status=success \
+              -f per_page=1 \
+              --jq '.workflow_runs[0].id // empty')"
+            if [ -n "$id" ]; then
+              echo "$id"
+              return
+            fi
+            gh api --method GET \
+              "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
+              -f branch="$branch" \
+              -f status=success \
+              -f per_page=1 \
               --jq '.workflow_runs[0].id // empty'
           }
           REQUESTED="${BASE_BRANCH:-master}"
           BRANCH="$REQUESTED"
           FALLBACK=false
-          RUN_ID="$(pick_run "$BRANCH")"
+          RUN_ID=""
+          if [ -n "${BASE_SHA:-}" ]; then
+            RUN_ID="$(pick_run_for_sha "$BASE_SHA")"
+          fi
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID="$(pick_run_for_branch "$BRANCH")"
+          fi
           if [ -z "$RUN_ID" ] && [ "$BRANCH" != "master" ]; then
-            echo "No successful Bench on base branch ${BRANCH}; falling back to master."
+            echo "No successful Bench for base ${BASE_SHA:-?} / branch ${BRANCH}; falling back to master."
             BRANCH=master
             FALLBACK=true
-            RUN_ID="$(pick_run master)"
+            RUN_ID="$(pick_run_for_branch master)"
           fi
           if [ -z "$RUN_ID" ]; then
             echo "No successful baseline Bench run; skip ratio/hop gate."
@@ -142,7 +189,7 @@ jobs:
           echo "requested=$REQUESTED" >> "$GITHUB_OUTPUT"
           echo "fallback=$FALLBACK" >> "$GITHUB_OUTPUT"
           echo "available=true" >> "$GITHUB_OUTPUT"
-          echo "Using comparison branch=${BRANCH} requested=${REQUESTED} fallback=${FALLBACK} run_id=${RUN_ID}"
+          echo "Using comparison branch=${BRANCH} requested=${REQUESTED} fallback=${FALLBACK} base_sha=${BASE_SHA:-} run_id=${RUN_ID}"
           gh run download "$RUN_ID" -n bench-results-node -D baseline-bench-artifacts/bench-results-node -R "${{ github.repository }}"
       - name: Format bench markdown + ratio gate
         id: md

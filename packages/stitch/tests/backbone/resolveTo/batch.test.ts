@@ -1,0 +1,337 @@
+import { GraphQLError, Kind, parse, print } from 'graphql';
+import { createDefaultExecutor } from '@graphql-tools/delegate';
+import { makeExecutableSchema } from '@graphql-tools/schema';
+import type { ExecutionResult } from '@graphql-tools/utils';
+import {
+  buildPlanSchedule,
+  buildStitchPlan,
+  collectExecutableHops,
+  getBackboneExecutorBySchema,
+  mergeLocalFieldHopsForTest,
+  type StitchPlanNode,
+} from '../../../src/backbone/index';
+import { stitchSchemas } from '../../../src/stitchSchemas';
+
+async function exec(
+  executor: ReturnType<typeof getBackboneExecutorBySchema>,
+  request: Parameters<typeof executor>[0],
+): Promise<ExecutionResult> {
+  return (await executor(request)) as ExecutionResult;
+}
+
+describe('resolveTo BatchFetch', () => {
+  it('fans embedded batch errors to every shared parent gateway path', async () => {
+    // Nullable `name` keeps an embedded GraphQLError leaf (not null-bubbled).
+    const authorsNullable = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String
+        }
+        type Query {
+          authors(ids: [ID]): [Author]
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: (_: unknown, { ids }: { ids: string[] }) =>
+            ids.map(id => ({
+              id,
+              name: new GraphQLError('bad name', { path: ['authors', 0, 'name'] }),
+            })),
+        },
+      },
+    });
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          authorId: ID!
+        }
+        type Query {
+          books: [Book]
+        }
+      `,
+      resolvers: {
+        Query: {
+          books: () => {
+            // Same parent object at two response positions.
+            const shared = { id: '0', authorId: '1' };
+            return [shared, shared];
+          },
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'authors',
+          schema: authorsNullable,
+          executor: createDefaultExecutor(authorsNullable),
+        },
+        { name: 'books', schema: books, executor: createDefaultExecutor(books) },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String
+        }
+        extend type Book {
+          author: Author
+        }
+      `,
+      resolvers: {
+        Book: {
+          author: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Book') as any).getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'authors',
+            keyField: 'authorId',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        books {
+          id
+          author {
+            id
+            name
+          }
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors?.length).toBeGreaterThanOrEqual(2);
+    const paths = (result.errors ?? []).map(e => e.path);
+    expect(paths).toContainEqual(['books', 0, 'author', 'name']);
+    expect(paths).toContainEqual(['books', 1, 'author', 'name']);
+    expect(result.data).toEqual({
+      books: [
+        { id: '0', author: { id: '1', name: null } },
+        { id: '0', author: { id: '1', name: null } },
+      ],
+    });
+  });
+
+  it('preserves both hops completesIds/dependsOn when coalescing overlapping BatchFetches', () => {
+    const subschema = { name: 'authors' } as any;
+    const clientField = parse('{ author { id } }').definitions[0] as any;
+    const fieldNode = clientField.selectionSet.selections[0];
+    const rootField = parse('{ authors { id } }').definitions[0] as any;
+    const rf = rootField.selectionSet.selections[0];
+    const emptySel = { kind: Kind.SELECTION_SET, selections: [] as const };
+    const baseBatch = {
+      kind: 'BatchFetch' as const,
+      subschema,
+      aliases: [
+        {
+          alias: '_e0',
+          entityTypeName: 'Book',
+          selectionSet: emptySel,
+          flattenPaths: [['books']],
+        },
+      ],
+      resolveToBatch: {
+        responseKey: 'author',
+        keyField: 'authorId',
+        keysArg: 'ids',
+        valueKeyField: 'id',
+        rootField: rf,
+        clientFieldNode: fieldNode,
+        parentTypeName: 'Book',
+        sourceTypeName: 'Query',
+      },
+    };
+    const booksFetch: StitchPlanNode = {
+      kind: 'Fetch',
+      id: 'booksFetch',
+      completesIds: ['booksFetch'],
+      subschema,
+      selectionSet: emptySel,
+    };
+    const accountFetch: StitchPlanNode = {
+      kind: 'Fetch',
+      id: 'accountFetch',
+      completesIds: ['accountFetch'],
+      subschema,
+      selectionSet: emptySel,
+    };
+    const a: StitchPlanNode = {
+      ...baseBatch,
+      id: 'f1',
+      completesIds: ['f1'],
+      dependsOn: ['booksFetch'],
+    };
+    const b: StitchPlanNode = {
+      ...baseBatch,
+      id: 'f2',
+      completesIds: ['f2'],
+      dependsOn: ['accountFetch'],
+      continue: {
+        kind: 'Fetch',
+        id: 'cont',
+        completesIds: ['cont'],
+        dependsOn: ['f2'],
+        subschema,
+        selectionSet: emptySel,
+      },
+    };
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          _empty: String
+        }
+      `,
+    });
+    const merged = mergeLocalFieldHopsForTest(schema, a, b);
+    expect(merged.kind).toBe('BatchFetch');
+    expect(new Set(merged.completesIds)).toEqual(new Set(['f1', 'f2']));
+    expect(new Set(merged.dependsOn)).toEqual(new Set(['booksFetch', 'accountFetch']));
+    // Continuation still waits on f2 — merged hop must complete that id.
+    expect(merged.continue?.kind).toBe('Fetch');
+    expect((merged.continue as any).dependsOn).toContain('f2');
+    const hops: any[] = [];
+    collectExecutableHops(
+      { kind: 'Parallel', nodes: [booksFetch, accountFetch, merged] },
+      hops,
+      {},
+    );
+    // Schedule must accept continuation dependsOn against preserved completesIds.
+    expect(() => buildPlanSchedule(hops)).not.toThrow();
+  });
+
+  it('keeps Author wrapper when rebuilding overlapping batch selections over abstract result', async () => {
+    // people → [Node]; gateway Book.author → Author. Overlapping fragment merge
+    // rebuilds via resolveToBatchSourceSelection and must pass gateway schema
+    // so `name` stays under `... on Author` (not bare items { name }).
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        interface Node {
+          id: ID!
+        }
+        type Author implements Node {
+          id: ID!
+          name: String!
+        }
+        type AuthorConnection {
+          items: [Node]
+        }
+        type Query {
+          people(ids: [ID!]!): AuthorConnection
+        }
+      `,
+      resolvers: {
+        Query: {
+          people: (_: unknown, { ids }: { ids: string[] }) => ({
+            items: ids.map(id => ({ __typename: 'Author', id, name: `A${id}` })),
+          }),
+        },
+        Node: { __resolveType: () => 'Author' },
+      },
+    });
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          authorId: ID!
+        }
+        type Query {
+          books: [Book]
+        }
+      `,
+      resolvers: {
+        Query: {
+          books: () => [{ id: '0', authorId: '1' }],
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+        { name: 'books', schema: books, executor: createDefaultExecutor(books) },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        extend type Book {
+          author: Author
+        }
+      `,
+      resolvers: {
+        Book: {
+          author: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Book') as any).getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'people',
+            keyField: 'authorId',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+            result: 'items',
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        books {
+          ... on Book {
+            author {
+              name
+            }
+          }
+          ... on Book {
+            author {
+              id
+            }
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const batches: any[] = [];
+    const walk = (n: any) => {
+      if (!n) return;
+      if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') batches.push(n);
+      if (n.continue) walk(n.continue);
+      if (n.nodes) for (const c of n.nodes) walk(c);
+    };
+    walk(plan.root);
+    expect(batches).toHaveLength(1);
+    const printed = print(batches[0].resolveToBatch.rootField.selectionSet).replace(/\s+/g, ' ');
+    expect(printed).toMatch(/\.\.\.\s*on\s+Author/);
+    expect(printed).toMatch(/name/);
+    expect(printed).not.toMatch(/items\s*\{\s*name\s*\}/);
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      books: [{ author: { name: 'A1', id: '1' } }],
+    });
+  });
+});
