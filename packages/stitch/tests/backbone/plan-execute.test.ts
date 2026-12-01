@@ -5046,7 +5046,8 @@ describe('stitching backbone', () => {
     });
   });
 
-  it('keeps batch @resolveTo with {root.*} additionalArgs on Island', async () => {
+  it('groups resolveToBatch parents by evaluated {root.*} additionalArgs', async () => {
+    const seen: Array<{ ids: string[]; locale?: string }> = [];
     const authors = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Author {
@@ -5059,7 +5060,10 @@ describe('stitching backbone', () => {
       `,
       resolvers: {
         Query: {
-          authors: () => [],
+          authors: (_: unknown, args: { ids: string[]; locale?: string }) => {
+            seen.push(args);
+            return args.ids.map(id => ({ id, name: `${args.locale ?? ''}:${id}` }));
+          },
         },
       },
     });
@@ -5076,7 +5080,12 @@ describe('stitching backbone', () => {
       `,
       resolvers: {
         Query: {
-          books: () => [{ id: '0', authorId: '1', locale: 'en' }],
+          books: () => [
+            { id: '0', authorId: '1', locale: 'en' },
+            { id: '1', authorId: '1', locale: 'en' },
+            { id: '2', authorId: '2', locale: 'tr' },
+            { id: '3', authorId: '3', locale: 'tr' },
+          ],
         },
       },
     });
@@ -5116,6 +5125,7 @@ describe('stitching backbone', () => {
     const document = parse(/* GraphQL */ `
       {
         books {
+          id
           author {
             id
             name
@@ -5126,12 +5136,7 @@ describe('stitching backbone', () => {
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     const findAuthor = (n: any): any => {
       if (!n) return null;
-      if (
-        (n.kind === 'Island' || n.kind === 'BatchFetch') &&
-        (n.fieldNode?.name?.value === 'author' || n.resolveToBatch?.responseKey === 'author')
-      ) {
-        return n;
-      }
+      if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') return n;
       if (n.continue) {
         const c = findAuthor(n.continue);
         if (c) return c;
@@ -5144,8 +5149,27 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    // Parent-scoped `{root.*}` must not share one batch evaluation across parents.
-    expect(findAuthor(plan.root)?.kind).toBe('Island');
+    expect(findAuthor(plan.root)?.kind).toBe('BatchFetch');
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    // One packed call per distinct locale; shared keys still dedupe inside a group.
+    expect(seen).toEqual(
+      expect.arrayContaining([
+        { ids: ['1'], locale: 'en' },
+        { ids: ['2', '3'], locale: 'tr' },
+      ]),
+    );
+    expect(seen).toHaveLength(2);
+    expect(result.data).toEqual({
+      books: [
+        { id: '0', author: { id: '1', name: 'en:1' } },
+        { id: '1', author: { id: '1', name: 'en:1' } },
+        { id: '2', author: { id: '2', name: 'tr:2' } },
+        { id: '3', author: { id: '3', name: 'tr:3' } },
+      ],
+    });
   });
 
   it('writes null and parent-path errors when resolveToBatch delegation fails', async () => {
