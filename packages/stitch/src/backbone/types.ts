@@ -188,6 +188,16 @@ export type StitchPlanNode =
         /** Gateway field node (for `{args.*}` via getArgumentValues). */
         clientFieldNode?: FieldNode;
         resultPath?: string;
+        /**
+         * Classic `@resolveTo(sourceSelectionSet:)` — full remote selection.
+         * Kept so overlapping LocalField merges can rebuild via
+         * `resolveToSourceSelection` instead of wrapping the client only.
+         */
+        sourceSelectionSet?: string;
+        /** Classic `@resolveTo(resultType:)` inline-fragment type condition. */
+        resultType?: string;
+        /** Classic `@resolveTo(keyField:)` inject path (inside resultType). */
+        valueKeyField?: string;
         /** Subgraph root operation (`sourceTypeName` Query/Mutation). */
         operation?: OperationTypeNode;
       };
@@ -259,6 +269,9 @@ export type StitchPlanNode =
         /** Gateway field return type name (concrete wrapper under abstract result). */
         gatewayReturnTypeName?: string;
         /** Optional `@resolveTo(resultType:)`. */
+        /** Classic `@resolveTo(sourceSelectionSet:)` for LocalField rematerialize. */
+        sourceSelectionSet?: string;
+        /** Classic `@resolveTo(resultType:)` for LocalField rematerialize. */
         resultType?: string;
       };
       /** Nested hops after this batch completes (resolveToBatch / Island parity). */
