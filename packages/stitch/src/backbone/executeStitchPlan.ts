@@ -3655,12 +3655,16 @@ function executeFetchNode(
         : parent;
       const primaryPath = gatewayPaths[0] ?? [];
       const infoPath = responsePathFromSegments([...primaryPath, responseKey]);
+      // Gateway GraphQLResolveInfo for `{info.*}` (classic additionalResolvers
+      // bind the stitched field, not the remote root field).
+      const gatewayParentType = declaringType ?? ctx.rootType;
       const info = {
         ...(ctx.infoStub as any),
         schema: ctx.schema,
-        parentType: getDefinedRootType(ctx.schema, ctx.operation.operation),
-        fieldName: sourceField.name.value,
-        fieldNodes: [sourceField],
+        parentType: gatewayParentType,
+        returnType: gatewayFieldType,
+        fieldName: clientFieldName,
+        fieldNodes: clientFieldNode ? [clientFieldNode] : [sourceField],
         fragments: ctx.fragments,
         operation: ctx.operation,
         variableValues: ctx.variableValues,
@@ -3677,8 +3681,8 @@ function executeFetchNode(
           info,
           env: typeof process !== 'undefined' ? process.env : {},
         };
-        for (const [argName, template] of Object.entries(sourceArgTemplates)) {
-          args[argName] = stringInterpolator.parse(template, resolverData);
+        for (const [argPath, template] of Object.entries(sourceArgTemplates)) {
+          deepSetPath(args, argPath, stringInterpolator.parse(template, resolverData));
         }
       } else {
         if (argsFromParent) {
@@ -5633,21 +5637,22 @@ function executeResolveToBatchFetch(
       parent === ctx.data && gatewayPath.length === 0 ? (ctx.rootValue ?? parent) : parent;
     const extraArgs: Record<string, any> = {};
     if (templateEntries.length) {
-      // Same resolverData shape as resolveToWrite / classic additionalResolvers
-      // (no ctx.infoStub — removed from BackboneExecutionContext).
+      const infoPath = responsePathFromSegments([...gatewayPath, responseKey]);
+      const gatewayParentType =
+        declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
+          ? declaringType
+          : ctx.rootType;
+      const clientFieldName = clientFieldNode?.name.value ?? responseKey;
+      // Same resolverData shape as resolveToWrite (no infoStub).
       const info = {
         schema: ctx.schema,
-        parentType: getDefinedRootType(ctx.schema, ctx.operation.operation),
-        fieldName: sourceField.name.value,
-        fieldNodes: [sourceField],
+        parentType: gatewayParentType,
+        fieldName: clientFieldName,
+        fieldNodes: clientFieldNode ? [clientFieldNode] : [sourceField],
         fragments: ctx.fragments,
         operation: ctx.operation,
         variableValues: ctx.variableValues,
-        path: responsePathFromSegments([...gatewayPath, responseKey]) ?? {
-          typename: undefined,
-          key: responseKey,
-          prev: undefined,
-        },
+        path: infoPath ?? { typename: undefined, key: responseKey, prev: undefined },
         rootValue: ctx.rootValue,
       };
       const resolverData = {
@@ -5720,7 +5725,7 @@ function executeResolveToBatchFetch(
     ]);
     const info = {
       schema: ctx.schema,
-      parentType: getDefinedRootType(ctx.schema, ctx.operation.operation),
+      parentType: ctx.rootType,
       fieldName: sourceField.name.value,
       fieldNodes: [sourceField],
       fragments: ctx.fragments,

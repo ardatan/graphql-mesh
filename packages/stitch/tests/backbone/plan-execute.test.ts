@@ -1502,7 +1502,7 @@ describe('stitching backbone', () => {
     });
   });
 
-  it('keeps bracket / JSON-pointer {root…} sourceArgs on Island', async () => {
+  it('plans bracket / JSON-pointer {root…} sourceArgs as Fetch + resolveToWrite', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Item {
@@ -1514,11 +1514,30 @@ describe('stitching backbone', () => {
       `,
       resolvers: {
         Query: {
-          complexData: () => ({ key: 'k' }),
+          complexData: (_: unknown, { id }: { id: string }) => ({ key: `from:${id}` }),
         },
       },
     });
-    const makeSchema = (sourceArgs: Record<string, string>) => {
+    const cases: Array<{
+      sourceArgs: Record<string, string>;
+      parent: Record<string, any>;
+      expectedKey: string;
+      expectedParentPath: string;
+    }> = [
+      {
+        sourceArgs: { id: '{root.accountIds[0]}' },
+        parent: { accountIds: ['a0', 'a1'] },
+        expectedKey: 'from:a0',
+        expectedParentPath: 'accountIds',
+      },
+      {
+        sourceArgs: { id: '{root.account#/id}' },
+        parent: { account: { id: 'ptr1' } },
+        expectedKey: 'from:ptr1',
+        expectedParentPath: 'account',
+      },
+    ];
+    for (const { sourceArgs, parent, expectedKey, expectedParentPath } of cases) {
       const schema = stitchSchemas({
         subschemas: [
           {
@@ -1529,8 +1548,15 @@ describe('stitching backbone', () => {
         ],
         typeDefs: /* GraphQL */ `
           type Target {
-            id: String
+            accountIds: [String]
+            account: Account
             complexDataItem: Item
+          }
+          type Account {
+            id: String
+          }
+          type Item {
+            key: String
           }
           extend type Query {
             targets: [Target]
@@ -1538,7 +1564,7 @@ describe('stitching backbone', () => {
         `,
         resolvers: {
           Query: {
-            targets: () => [{ id: 'full' }],
+            targets: () => [parent],
           },
           Target: {
             complexDataItem: () => null,
@@ -1559,47 +1585,44 @@ describe('stitching backbone', () => {
           ],
         },
       };
-      return schema;
-    };
-    const document = parse(/* GraphQL */ `
-      {
-        targets {
-          complexDataItem {
-            key
+      const document = parse(/* GraphQL */ `
+        {
+          targets {
+            complexDataItem {
+              key
+            }
           }
         }
-      }
-    `);
-    const findComplex = (n: any): any => {
-      if (!n) return null;
-      if (
-        (n.kind === 'Island' || n.kind === 'Fetch') &&
-        (n.fieldNode?.name?.value === 'complexDataItem' ||
-          n.resolveToWrite?.responseKey === 'complexDataItem')
-      ) {
-        return n;
-      }
-      if (n.continue) {
-        const c = findComplex(n.continue);
-        if (c) return c;
-      }
-      if (n.nodes) {
-        for (const c of n.nodes) {
-          const f = findComplex(c);
-          if (f) return f;
-        }
-      }
-      return null;
-    };
-    for (const sourceArgs of [
-      { id: '{root.accountIds[0]}' },
-      { id: '{root.account#/id}' },
-    ] as Record<string, string>[]) {
-      const schema = makeSchema(sourceArgs);
+      `);
       const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      const findComplex = (n: any): any => {
+        if (!n) return null;
+        if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') {
+          return n;
+        }
+        if (n.continue) {
+          const c = findComplex(n.continue);
+          if (c) return c;
+        }
+        if (n.nodes) {
+          for (const c of n.nodes) {
+            const f = findComplex(c);
+            if (f) return f;
+          }
+        }
+        return null;
+      };
       const node = findComplex(plan.root);
-      expect(node?.kind).toBe('Island');
-      expect(node.resolveToWrite).toBeUndefined();
+      expect(node?.kind).toBe('Fetch');
+      expect(node.resolveToWrite.sourceArgTemplates).toEqual(sourceArgs);
+      expect(node.resolveToWrite.argsFromParent).toEqual({ id: expectedParentPath });
+
+      const executor = getBackboneExecutorBySchema(schema);
+      const result = await exec(executor, { document, context: {} });
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        targets: [{ complexDataItem: { key: expectedKey } }],
+      });
     }
   });
 
@@ -2039,23 +2062,41 @@ describe('stitching backbone', () => {
     });
   });
 
-  it('keeps bare {root} and {info.*} sourceArgs on Island', async () => {
+  it('plans bare {root} and {info.*} sourceArgs as Fetch + resolveToWrite', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Item {
           key: String
         }
+        input TargetPayload {
+          id: String
+        }
         type Query {
-          complexData(payload: String, field: String): Item
+          complexData(payload: TargetPayload, field: String): Item
         }
       `,
       resolvers: {
         Query: {
-          complexData: () => ({ key: 'k' }),
+          complexData: (
+            _: unknown,
+            { payload, field }: { payload?: { id?: string }; field?: string },
+          ) => {
+            if (field != null) {
+              return { key: `field:${field}` };
+            }
+            return { key: `payload:${payload?.id ?? 'none'}` };
+          },
         },
       },
     });
-    const makeSchema = (sourceArgs: Record<string, string>) => {
+    const cases: Array<{
+      sourceArgs: Record<string, string>;
+      expectedKey: string;
+    }> = [
+      { sourceArgs: { payload: '{root}' }, expectedKey: 'payload:full' },
+      { sourceArgs: { field: '{info.fieldName}' }, expectedKey: 'field:complexDataItem' },
+    ];
+    for (const { sourceArgs, expectedKey } of cases) {
       const schema = stitchSchemas({
         subschemas: [
           {
@@ -2068,6 +2109,9 @@ describe('stitching backbone', () => {
           type Target {
             id: String
             complexDataItem: Item
+          }
+          type Item {
+            key: String
           }
           extend type Query {
             targets: [Target]
@@ -2082,8 +2126,7 @@ describe('stitching backbone', () => {
           },
         },
       });
-      const targetType = schema.getType('Target') as any;
-      const field = targetType.getFields().complexDataItem;
+      const field = (schema.getType('Target') as any).getFields().complexDataItem;
       field.extensions = {
         ...field.extensions,
         directives: {
@@ -2097,53 +2140,47 @@ describe('stitching backbone', () => {
           ],
         },
       };
-      return schema;
-    };
-    const document = parse(/* GraphQL */ `
-      {
-        targets {
-          complexDataItem {
-            key
+      const document = parse(/* GraphQL */ `
+        {
+          targets {
+            complexDataItem {
+              key
+            }
           }
         }
-      }
-    `);
-    const findComplex = (n: any): any => {
-      if (!n) return null;
-      if (
-        (n.kind === 'Island' || n.kind === 'Fetch') &&
-        (n.fieldNode?.name?.value === 'complexDataItem' ||
-          n.resolveToWrite?.responseKey === 'complexDataItem')
-      ) {
-        return n;
-      }
-      if (n.continue) {
-        const c = findComplex(n.continue);
-        if (c) return c;
-      }
-      if (n.nodes) {
-        for (const c of n.nodes) {
-          const f = findComplex(c);
-          if (f) return f;
-        }
-      }
-      return null;
-    };
-
-    for (const sourceArgs of [{ payload: '{root}' }, { field: '{info.fieldName}' }] as Record<
-      string,
-      string
-    >[]) {
-      const schema = makeSchema(sourceArgs);
+      `);
       const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      const findComplex = (n: any): any => {
+        if (!n) return null;
+        if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') {
+          return n;
+        }
+        if (n.continue) {
+          const c = findComplex(n.continue);
+          if (c) return c;
+        }
+        if (n.nodes) {
+          for (const c of n.nodes) {
+            const f = findComplex(c);
+            if (f) return f;
+          }
+        }
+        return null;
+      };
       const node = findComplex(plan.root);
-      expect(node).toBeTruthy();
-      expect(node.kind).toBe('Island');
-      expect(node.resolveToWrite).toBeUndefined();
+      expect(node?.kind).toBe('Fetch');
+      expect(node.resolveToWrite.sourceArgTemplates).toEqual(sourceArgs);
+
+      const executor = getBackboneExecutorBySchema(schema);
+      const result = await exec(executor, { document, context: {} });
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        targets: [{ complexDataItem: { key: expectedKey } }],
+      });
     }
   });
 
-  it('keeps @resolveTo with dotted destination sourceArgs keys on Island', async () => {
+  it('plans @resolveTo with dotted destination sourceArgs as Fetch + resolveToWrite', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Item {
@@ -2158,7 +2195,9 @@ describe('stitching backbone', () => {
       `,
       resolvers: {
         Query: {
-          complexData: () => ({ key: 'k' }),
+          complexData: (_: unknown, { input }: { input: { id: string } }) => ({
+            key: `from:${input.id}`,
+          }),
         },
       },
     });
@@ -2174,6 +2213,9 @@ describe('stitching backbone', () => {
         type Target {
           id: String
           complexDataItem: Item
+        }
+        type Item {
+          key: String
         }
         extend type Query {
           targets: [Target]
@@ -2212,25 +2254,53 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expectIslandFallbackOnly(plan.root);
+    const findComplex = (n: any): any => {
+      if (!n) return null;
+      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') {
+        return n;
+      }
+      if (n.continue) {
+        const c = findComplex(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findComplex(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const node = findComplex(plan.root);
+    expect(node?.kind).toBe('Fetch');
+    expect(node.resolveToWrite.sourceArgTemplates).toEqual({ 'input.id': '{root.id}' });
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      targets: [{ complexDataItem: { key: 'from:full' } }],
+    });
   });
 
-  it('keeps @resolveTo with sourceSelectionSet / resultType on Island', async () => {
+  it('plans @resolveTo with nested object sourceArgs as Fetch + resolveToWrite', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Item {
           key: String
         }
-        type Bundle {
-          items: [Item]
+        input ComplexInput {
+          id: String!
         }
         type Query {
-          complexData(id: String!): Bundle
+          complexData(input: ComplexInput!): Item
         }
       `,
       resolvers: {
         Query: {
-          complexData: () => ({ items: [{ key: 'k' }] }),
+          complexData: (_: unknown, { input }: { input: { id: string } }) => ({
+            key: `nested:${input.id}`,
+          }),
         },
       },
     });
@@ -2246,6 +2316,112 @@ describe('stitching backbone', () => {
         type Target {
           id: String
           complexDataItem: Item
+        }
+        type Item {
+          key: String
+        }
+        extend type Query {
+          targets: [Target]
+        }
+      `,
+      resolvers: {
+        Query: {
+          targets: () => [{ id: 'full' }],
+        },
+        Target: {
+          complexDataItem: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Target') as any).getFields().complexDataItem;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'complexData',
+            sourceArgs: { input: { id: '{root.id}' } },
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        targets {
+          complexDataItem {
+            key
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findComplex = (n: any): any => {
+      if (!n) return null;
+      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') {
+        return n;
+      }
+      if (n.continue) {
+        const c = findComplex(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findComplex(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const node = findComplex(plan.root);
+    expect(node?.kind).toBe('Fetch');
+    expect(node.resolveToWrite.sourceArgTemplates).toEqual({ 'input.id': '{root.id}' });
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      targets: [{ complexDataItem: { key: 'nested:full' } }],
+    });
+  });
+
+  it('plans @resolveTo with sourceSelectionSet as Fetch + resolveToWrite', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+        }
+        type Bundle {
+          items: [Item]
+        }
+        type Query {
+          complexData(id: String!): Bundle
+        }
+      `,
+      resolvers: {
+        Query: {
+          complexData: (_: unknown, { id }: { id: string }) => ({
+            items: [{ key: `sel:${id}` }],
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Target {
+          id: String
+          complexDataItem: Item
+        }
+        type Item {
+          key: String
         }
         extend type Query {
           targets: [Target]
@@ -2271,7 +2447,7 @@ describe('stitching backbone', () => {
             sourceFieldName: 'complexData',
             sourceArgs: { id: '{root.id}' },
             result: 'items[0]',
-            sourceSelectionSet: '{ items(limit: 1) { key } }',
+            sourceSelectionSet: '{ items { key } }',
           },
         ],
       },
@@ -2286,7 +2462,34 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expectIslandFallbackOnly(plan.root);
+    const findComplex = (n: any): any => {
+      if (!n) return null;
+      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') {
+        return n;
+      }
+      if (n.continue) {
+        const c = findComplex(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findComplex(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const node = findComplex(plan.root);
+    expect(node?.kind).toBe('Fetch');
+    expect(node.resolveToWrite.resultPath).toBe('items[0]');
+    expect(print(node.selectionSet)).toContain('items');
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      targets: [{ complexDataItem: { key: 'sel:full' } }],
+    });
   });
 
   it('plans @resolveTo mutation against custom-named mutation root', async () => {
@@ -5175,7 +5378,7 @@ describe('stitching backbone', () => {
     });
   });
 
-  it('keeps dotted-destination additionalArgs on Island (deepSetPath still nests safely)', async () => {
+  it('plans dotted-destination additionalArgs as BatchFetch + resolveToBatch', async () => {
     const authors = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Author {
@@ -5192,7 +5395,14 @@ describe('stitching backbone', () => {
       `,
       resolvers: {
         Query: {
-          authors: () => [],
+          authors: (
+            _: unknown,
+            { ids, filter }: { ids?: string[]; filter?: { country?: string; language?: string } },
+          ) =>
+            (ids ?? []).map(id => ({
+              id,
+              name: `${filter?.language ?? ''}:${filter?.country ?? ''}:${id}`,
+            })),
         },
       },
     });
@@ -5210,7 +5420,10 @@ describe('stitching backbone', () => {
       `,
       resolvers: {
         Query: {
-          books: () => [{ id: '0', authorId: '1', country: 'TR', language: 'tr' }],
+          books: () => [
+            { id: '0', authorId: '1', country: 'TR', language: 'tr' },
+            { id: '1', authorId: '2', country: 'US', language: 'en' },
+          ],
         },
       },
     });
@@ -5242,8 +5455,6 @@ describe('stitching backbone', () => {
             keyField: 'authorId',
             keysArg: 'ids',
             valueKeyField: 'id',
-            // Dotted destinations stay Island; deepSetPath null-proto fix still
-            // covers nested keysArg / sibling intermediates on BatchFetch paths.
             additionalArgs: {
               'filter.country': '{root.country}',
               'filter.language': '{root.language}',
@@ -5265,10 +5476,7 @@ describe('stitching backbone', () => {
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     const findAuthor = (n: any): any => {
       if (!n) return null;
-      if (
-        (n.kind === 'Island' || n.kind === 'BatchFetch') &&
-        (n.fieldNode?.name?.value === 'author' || n.resolveToBatch?.responseKey === 'author')
-      ) {
+      if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') {
         return n;
       }
       if (n.continue) {
@@ -5283,7 +5491,19 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    expect(findAuthor(plan.root)?.kind).toBe('Island');
+    const node = findAuthor(plan.root);
+    expect(node?.kind).toBe('BatchFetch');
+    expect(node.resolveToBatch.additionalArgTemplates).toEqual({
+      'filter.country': '{root.country}',
+      'filter.language': '{root.language}',
+    });
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      books: [{ author: { id: '1', name: 'tr:TR:1' } }, { author: { id: '2', name: 'en:US:2' } }],
+    });
   });
 
   it('injects every {root.*} path from multi-placeholder additionalArgs', async () => {

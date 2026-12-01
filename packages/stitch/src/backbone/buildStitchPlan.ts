@@ -27,7 +27,8 @@ import {
 import { getInterpolationKeys } from '@graphql-mesh/string-interpolation';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { handleOverrideByDelegation, leftOverByDelegationPlan } from '@graphql-tools/delegate';
-import { getDefinedRootType, getDirectiveExtensions } from '@graphql-tools/utils';
+import { getDefinedRootType, getDirectiveExtensions, parseSelectionSet } from '@graphql-tools/utils';
+import { getStitchingInfo } from '../getStitchingInfo.js';
 import {
   buildContextArgumentsForFetch,
   getContextProviders,
@@ -3021,18 +3022,21 @@ function collectFieldsForConcreteType(
   return fields;
 }
 
+/** Nested or flat `@resolveTo` arg maps (classic deeplySetArgs shape). */
+type ResolveToArgMap = { [key: string]: string | ResolveToArgMap };
+
 /** `@resolveTo` directive args used by the backbone planner. */
 interface ResolveToPlanConfig {
   sourceName: string;
   sourceTypeName: string;
   sourceFieldName: string;
-  sourceArgs?: Record<string, string>;
+  sourceArgs?: ResolveToArgMap;
   /** Batch join: extra args merged beside the packed `keysArg` list. */
-  additionalArgs?: Record<string, string>;
+  additionalArgs?: ResolveToArgMap;
   result?: string;
-  /** Classic selection override; Fetch/BatchFetch path does not implement this yet. */
+  /** Classic selection override used instead of the client field selection. */
   sourceSelectionSet?: string;
-  /** Classic abstract-result fragment; Fetch/BatchFetch path does not implement this yet. */
+  /** Classic abstract-result fragment under `result` when the path is abstract. */
   resultType?: string;
   /** Batch join: pack parent `keyField` values under `keysArg`. */
   keyField?: string;
@@ -3068,31 +3072,70 @@ function findSubschemaByName(
 
 /**
  * Resolver-data namespaces the Mesh string interpolator can evaluate for
- * first-class resolveToWrite hops (`root.*` / `args` / `context` / `env`).
- * Bare `{root}` stays Island (no field-level dep edge). `{info.*}` / aliases
- * that need gateway GraphQLResolveInfo stay Island (Fetch builds subgraph
- * `info`). Nested object `sourceArgs` still stay Island (classic deeplySetArgs).
+ * first-class resolveTo hops (`root` / `root.*` / `args` / `context` / `env` /
+ * `info`, including brackets, JSON-pointer `#`, and modifiers).
  */
-const RESOLVE_TO_WRITE_INTERPOLATION_ROOTS = new Set(['root', 'args', 'context', 'env']);
+const RESOLVE_TO_WRITE_INTERPOLATION_ROOTS = new Set(['root', 'args', 'context', 'env', 'info']);
 
-/** Map `@resolveTo(sourceArgs:)` `{root…}` keys -> parent path for deps/coalesce. */
-function argsFromParentTemplates(
-  sourceArgs: Record<string, string> | undefined,
+/**
+ * Flatten nested `@resolveTo` arg maps to dotted destinations (classic
+ * deeplySetArgs / `dset` parity): `{ input: { id: '{root.id}' } }` →
+ * `{ 'input.id': '{root.id}' }`.
+ */
+function flattenSourceArgTemplates(
+  sourceArgs: ResolveToArgMap | undefined,
+  prefix = '',
 ): Record<string, string> {
   const out: Record<string, string> = {};
   if (!sourceArgs) {
     return out;
   }
-  for (const [argName, expr] of Object.entries(sourceArgs)) {
-    if (typeof expr !== 'string') {
+  for (const [key, value] of Object.entries(sourceArgs)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    if (typeof value === 'string') {
+      out[path] = value;
       continue;
     }
+    if (value != null && typeof value === 'object' && !Array.isArray(value)) {
+      Object.assign(out, flattenSourceArgTemplates(value, path));
+    }
+  }
+  return out;
+}
+
+/**
+ * Field segments to inject from a `{root…}` interpolation key. Bare `{root}`
+ * needs no field inject. Brackets / JSON-pointer heads map to identifier
+ * segments only (`accountIds[0]` → `accountIds`, `account#/id` → `account`).
+ */
+function parentFieldPathFromRootInterpolationKey(key: string): string[] | null {
+  if (key === 'root') {
+    return null;
+  }
+  if (!key.startsWith('root.')) {
+    return null;
+  }
+  let rest = key.slice('root.'.length).split('|', 1)[0]!;
+  const hashIdx = rest.indexOf('#');
+  if (hashIdx >= 0) {
+    rest = rest.slice(0, hashIdx);
+  }
+  return parseResolveToResultPath(rest).filter(p => p.length > 0 && !/^\d+$/.test(p));
+}
+
+/** Map flattened `{root…}` templates -> parent path for deps/coalesce. */
+function argsFromParentTemplates(sourceArgs: ResolveToArgMap | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [argName, expr] of Object.entries(flattenSourceArgTemplates(sourceArgs))) {
     for (const key of getInterpolationKeys(expr)) {
       if (key === 'root' || !key.startsWith('root.')) {
         continue;
       }
       // First `{root…}` path wins per arg (coalesce identity uses one path).
-      out[argName] = key.slice('root.'.length);
+      const fieldPath = parentFieldPathFromRootInterpolationKey(key);
+      if (fieldPath?.length) {
+        out[argName] = fieldPath.join('.');
+      }
       break;
     }
   }
@@ -3100,37 +3143,25 @@ function argsFromParentTemplates(
 }
 
 /** Every `{root.*}` path in string templates (multi-placeholder args included). */
-function rootPathsFromSourceArgTemplates(sourceArgs: Record<string, string> | undefined): string[] {
+function rootPathsFromSourceArgTemplates(sourceArgs: ResolveToArgMap | undefined): string[] {
   const out: string[] = [];
-  if (!sourceArgs) {
-    return out;
-  }
-  for (const expr of Object.values(sourceArgs)) {
-    if (typeof expr !== 'string') {
-      continue;
-    }
+  for (const expr of Object.values(flattenSourceArgTemplates(sourceArgs))) {
     for (const key of getInterpolationKeys(expr)) {
-      if (key === 'root' || !key.startsWith('root.')) {
-        continue;
+      const fieldPath = parentFieldPathFromRootInterpolationKey(key);
+      if (fieldPath?.length) {
+        out.push(fieldPath.join('.'));
       }
-      out.push(key.slice('root.'.length));
     }
   }
   return out;
 }
 
-/** Map `@resolveTo(sourceArgs:)` `{args…}` keys -> gateway field arg path. */
+/** Map flattened `{args…}` templates -> gateway field arg path. */
 function argsFromFieldArgTemplates(
-  sourceArgs: Record<string, string> | undefined,
+  sourceArgs: ResolveToArgMap | undefined,
 ): Record<string, string> {
   const out: Record<string, string> = {};
-  if (!sourceArgs) {
-    return out;
-  }
-  for (const [argName, expr] of Object.entries(sourceArgs)) {
-    if (typeof expr !== 'string') {
-      continue;
-    }
+  for (const [argName, expr] of Object.entries(flattenSourceArgTemplates(sourceArgs))) {
     for (const key of getInterpolationKeys(expr)) {
       if (key === 'args' || !key.startsWith('args.')) {
         continue;
@@ -3174,99 +3205,71 @@ function resolveToKeyFieldSelectsList(
 }
 
 /**
- * Simple dotted identifier path after `root.` / `args.` (no brackets /
- * JSON-pointer `#`). Dep extraction and coalesce identity only understand
- * these segments today.
+ * Nested / string `sourceArgs` whose leaves only reference interpolator roots
+ * we bind at execute. Destination keys may be dotted (`input.id`).
  */
-const SIMPLE_INTERPOLATION_PATH = /^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*$/;
-
-/**
- * String `sourceArgs` that only reference interpolator roots we can bind at
- * execute (`root.*` / `args` / `context` / `env`), including dotted
- * `{root.a.b}`, `{context.*}`, literals, and modifiers. Bare `{root}`,
- * `{info.*}`, bracket / JSON-pointer parent paths (`accountIds[0]`,
- * `account#/id`), nested object maps, and dotted destination keys (`input.id`
- * needing `dset`) stay on the classic Island / additionalResolvers bridge.
- */
-function sourceArgsSupportedByResolveToWrite(
-  sourceArgs: Record<string, string> | undefined,
-): boolean {
+function sourceArgsSupportedByResolveToWrite(sourceArgs: ResolveToArgMap | undefined): boolean {
   if (!sourceArgs) {
     return true;
   }
   for (const [argName, expr] of Object.entries(sourceArgs)) {
-    // Classic additionalResolvers expand dotted destinations with `dset`.
-    if (argName.includes('.') || argName.includes('[')) {
+    if (argName.includes('[')) {
       return false;
     }
-    if (typeof expr !== 'string') {
-      return false;
-    }
-    for (const key of getInterpolationKeys(expr)) {
-      // Bare `{root}` has no field-level dep; keep Island until whole-parent
-      // enrichment ordering is modeled.
-      if (key === 'root') {
-        return false;
-      }
-      const root = key.split('.', 1)[0]!;
-      if (!RESOLVE_TO_WRITE_INTERPOLATION_ROOTS.has(root)) {
-        return false;
-      }
-      // Bracket / JSON-pointer paths need Island until dep extraction matches
-      // interpolator semantics (`lodash.get` + `#` pointer).
-      if (root === 'root' || root === 'args') {
-        const rest = key.slice(root.length + 1);
-        if (rest && !SIMPLE_INTERPOLATION_PATH.test(rest)) {
+    if (typeof expr === 'string') {
+      for (const key of getInterpolationKeys(expr)) {
+        const root = key.split(/[.#|[\]]/, 1)[0]!;
+        if (!RESOLVE_TO_WRITE_INTERPOLATION_ROOTS.has(root)) {
           return false;
         }
       }
+      continue;
     }
+    if (expr != null && typeof expr === 'object' && !Array.isArray(expr)) {
+      if (!sourceArgsSupportedByResolveToWrite(expr)) {
+        return false;
+      }
+      continue;
+    }
+    return false;
   }
   return true;
 }
 
-/** Parent property paths needed by resolveToWrite (`account.id` → `['account','id']`). */
+/** Parent property paths needed by resolveToWrite for selection deps. */
 function resolveToWriteNeededParentPaths(
   write: NonNullable<Extract<StitchPlanNode, { kind: 'Fetch' }>['resolveToWrite']>,
 ): string[][] {
   const out: string[][] = [];
-  const add = (path: string) => {
-    if (!path || !SIMPLE_INTERPOLATION_PATH.test(path)) {
+  const add = (parts: string[]) => {
+    if (!parts.length) {
       return;
     }
-    out.push(path.split('.'));
+    out.push(parts);
   };
   if (write.argsFromParent) {
     for (const path of Object.values(write.argsFromParent)) {
-      add(path);
+      add(path.split('.').filter(p => p.length > 0 && !/^\d+$/.test(p)));
     }
   }
   if (write.sourceArgTemplates) {
     for (const expr of Object.values(write.sourceArgTemplates)) {
       for (const key of getInterpolationKeys(expr)) {
-        if (key === 'root' || !key.startsWith('root.')) {
-          continue;
+        const parts = parentFieldPathFromRootInterpolationKey(key);
+        if (parts?.length) {
+          add(parts);
         }
-        add(key.slice('root.'.length));
       }
     }
   }
   return out;
 }
 
-/** Copy string `sourceArgs` for execute-time `stringInterpolator.parse`. */
+/** Flatten nested / string `sourceArgs` for execute-time interpolation. */
 function sourceArgTemplatesFromResolveTo(
-  sourceArgs: Record<string, string> | undefined,
+  sourceArgs: ResolveToArgMap | undefined,
 ): Record<string, string> | undefined {
-  if (!sourceArgs) {
-    return undefined;
-  }
-  const out: Record<string, string> = {};
-  for (const [argName, expr] of Object.entries(sourceArgs)) {
-    if (typeof expr === 'string') {
-      out[argName] = expr;
-    }
-  }
+  const out = flattenSourceArgTemplates(sourceArgs);
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -3377,6 +3380,56 @@ function ensureSelectionContainsPath(
   return { kind: Kind.SELECTION_SET, selections };
 }
 
+/**
+ * Classic selection factory parity: `sourceSelectionSet` replaces the client
+ * selection; otherwise wrap the client (optionally with `resultType` fragment)
+ * under `result`. `valueKeyField` is ensured before wrapping.
+ */
+function resolveToSourceSelection(
+  clientSelectionSet: SelectionSetNode | undefined,
+  resolveTo: Pick<
+    ResolveToPlanConfig,
+    'result' | 'sourceSelectionSet' | 'resultType' | 'valueKeyField'
+  >,
+): SelectionSetNode {
+  let clientSelection: SelectionSetNode;
+  if (resolveTo.sourceSelectionSet) {
+    clientSelection = parseSelectionSet(resolveTo.sourceSelectionSet);
+  } else {
+    clientSelection = clientSelectionSet ?? {
+      kind: Kind.SELECTION_SET,
+      selections: [],
+    };
+    if (resolveTo.resultType) {
+      clientSelection = {
+        kind: Kind.SELECTION_SET,
+        selections: [
+          {
+            kind: Kind.INLINE_FRAGMENT,
+            typeCondition: {
+              kind: Kind.NAMED_TYPE,
+              name: { kind: Kind.NAME, value: resolveTo.resultType },
+            },
+            selectionSet: clientSelection,
+          },
+        ],
+      };
+    }
+  }
+  if (resolveTo.valueKeyField) {
+    clientSelection = ensureSelectionContainsPath(
+      clientSelection,
+      parseResolveToResultPath(resolveTo.valueKeyField),
+    );
+  }
+  if (resolveTo.sourceSelectionSet) {
+    // Classic: sourceSelectionSet is the full remote selection; `result` is
+    // only used for payload extraction at execute.
+    return clientSelection;
+  }
+  return wrapSelectionUnderResultPath(clientSelection, resolveTo.result);
+}
+
 /** Client selection + optional valueKeyField, then wrap under `result`. */
 /**
  * Walk a GraphQL output type along a result path (skipping list indexes),
@@ -3427,6 +3480,14 @@ function resolveToBatchSourceSelection(
     resultType?: string;
   },
 ): SelectionSetNode {
+  // Unified sourceSelection path when abstract-result opts are absent.
+  if (!opts?.sourceSchema || !resultPath || !opts.sourceTypeName || !opts.sourceFieldName) {
+    return resolveToSourceSelection(clientSelectionSet, {
+      result: resultPath,
+      valueKeyField,
+      resultType: opts?.resultType,
+    });
+  }
   let clientSelection: SelectionSetNode = clientSelectionSet ?? {
     kind: Kind.SELECTION_SET,
     selections: [],
@@ -3631,11 +3692,12 @@ function planLocalFieldIsland(
 
   // First-class `@resolveTo`:
   // - Batch (`keysArg` + `keyField`): BatchFetch + resolveToBatch (one packed
-  //   keys call). Nested object additionalArgs/sourceArgs stay Island.
+  //   keys call). Nested / dotted additionalArgs+sourceArgs flatten to templates.
   //   Parent-scoped `{root…}` extra args stay BatchFetch; execute groups
   //   parents by identical evaluated args so locales do not leak across parents.
-  // - Per-parent string templates: Fetch + resolveToWrite via interpolator.
-  // - `sourceSelectionSet` / `resultType` stay Island (not implemented yet).
+  // - Per-parent string templates: Fetch + resolveToWrite via interpolator
+  //   (including bare `{root}`, `{info.*}`, brackets, JSON-pointer, nested
+  //   object args, `sourceSelectionSet`, and `resultType`).
   if (resolveTo) {
     const subschema = findSubschemaByName(stitchingInfo, resolveTo.sourceName);
     // Prefer the field as it exists on the transport subgraph. Encapsulate
@@ -3668,50 +3730,38 @@ function planLocalFieldIsland(
       remoteHasField &&
       resolveTo.keysArg &&
       resolveTo.keyField &&
-      !resolveTo.sourceSelectionSet &&
-      !resolveTo.resultType &&
-      SIMPLE_RESOLVE_TO_PARENT_PATH.test(resolveTo.keyField) &&
-      (!resolveTo.valueKeyField ||
-        SIMPLE_RESOLVE_TO_PARENT_PATH.test(resolveTo.valueKeyField) ||
-        // Bracket-indexed value keys are ok at execute (path parser); only reject
-        // JSON-pointer / empty.
-        /^[A-Za-z_][\w]*(?:(?:\.[A-Za-z_][\w]*)|\[\d+\])*$/.test(resolveTo.valueKeyField)) &&
-      !resolveToKeyFieldSelectsList(
-        parentType && (isObjectType(parentType) || isInterfaceType(parentType))
-          ? parentType
-          : undefined,
-        resolveTo.keyField,
-      ) &&
       sourceArgsSupportedByResolveToWrite(resolveTo.additionalArgs) &&
       sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs)
     ) {
       // Inject valueKeyField into the client subtree first, then wrap under
-      // `result` (`{ items { name id } }`, not `{ items { name } id }`).
-      const sourceSelection = resolveToBatchSourceSelection(
-        fieldNode.selectionSet,
-        resolveTo.result,
-        resolveTo.valueKeyField,
-        {
-          schema,
-          sourceSchema: subschema.schema,
-          sourceTypeName: resolveTo.sourceTypeName,
-          sourceFieldName: remoteFieldName,
-          targetTypeName: parentTypeName,
-          targetFieldName: fieldNode.name.value,
-          resultType: resolveTo.resultType,
-        },
-      );
+      // `result` (`{ items { name id } }`, not `{ items { name } id }`), unless
+      // `sourceSelectionSet` supplies the full remote selection. Prefer the
+      // abstract-result wrapper when schemas are available.
+      const sourceSelection = resolveTo.sourceSelectionSet
+        ? resolveToSourceSelection(fieldNode.selectionSet, resolveTo)
+        : resolveToBatchSourceSelection(
+            fieldNode.selectionSet,
+            resolveTo.result,
+            resolveTo.valueKeyField,
+            {
+              schema,
+              sourceSchema: subschema.schema,
+              sourceTypeName: resolveTo.sourceTypeName,
+              sourceFieldName: remoteFieldName,
+              targetTypeName: parentTypeName,
+              targetFieldName: fieldNode.name.value,
+              resultType: resolveTo.resultType,
+            },
+          );
       const keysArgTop = resolveTo.keysArg.split('.', 1)[0]!;
       const argNames = new Set<string>([keysArgTop]);
-      if (resolveTo.additionalArgs) {
-        for (const name of Object.keys(resolveTo.additionalArgs)) {
-          argNames.add(name.split('.', 1)[0]!);
-        }
-      }
-      if (resolveTo.sourceArgs) {
-        for (const name of Object.keys(resolveTo.sourceArgs)) {
-          argNames.add(name.split('.', 1)[0]!);
-        }
+      for (const name of Object.keys(
+        flattenSourceArgTemplates({
+          ...(resolveTo.sourceArgs ?? {}),
+          ...(resolveTo.additionalArgs ?? {}),
+        }),
+      )) {
+        argNames.add(name.split('.', 1)[0]!);
       }
       const argNodes: ArgumentNode[] = [...argNames].map(argName => ({
         kind: Kind.ARGUMENT,
@@ -3779,27 +3829,27 @@ function planLocalFieldIsland(
       !resolveTo.keysArg &&
       !resolveTo.keyField &&
       !resolveTo.valueKeyField &&
-      !resolveTo.sourceSelectionSet &&
-      !resolveTo.resultType &&
       sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs)
     ) {
       const sourceArgs = resolveTo.sourceArgs;
+      const flatTemplates = flattenSourceArgTemplates(sourceArgs);
       const argNodes: ArgumentNode[] = [];
-      if (sourceArgs) {
-        for (const argName of Object.keys(sourceArgs)) {
-          // Values filled at execute from parent / variables; AST placeholders
-          // keep the field name for buildRootDocument / delegate.
-          argNodes.push({
-            kind: Kind.ARGUMENT,
-            name: { kind: Kind.NAME, value: argName },
-            value: { kind: Kind.STRING, value: '' },
-          });
+      const seenArgNames = new Set<string>();
+      for (const argPath of Object.keys(flatTemplates)) {
+        const argName = argPath.split('.', 1)[0]!;
+        if (seenArgNames.has(argName)) {
+          continue;
         }
+        seenArgNames.add(argName);
+        // Values filled at execute from parent / variables; AST placeholders
+        // keep the field name for buildRootDocument / delegate.
+        argNodes.push({
+          kind: Kind.ARGUMENT,
+          name: { kind: Kind.NAME, value: argName },
+          value: { kind: Kind.STRING, value: '' },
+        });
       }
-      const sourceSelection = wrapSelectionUnderResultPath(
-        fieldNode.selectionSet,
-        resolveTo.result,
-      );
+      const sourceSelection = resolveToSourceSelection(fieldNode.selectionSet, resolveTo);
       const sourceFieldNode: FieldNode = {
         kind: Kind.FIELD,
         name: { kind: Kind.NAME, value: remoteFieldName },
