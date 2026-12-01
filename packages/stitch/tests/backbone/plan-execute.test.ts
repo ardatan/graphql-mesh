@@ -1351,6 +1351,124 @@ describe('stitching backbone', () => {
     });
   });
 
+  // Colliding remote suffixes: prefer gateway field name over first underscore split.
+  it('maps encapsulate group-prefixed resolveTo using gateway field name when suffixes collide', async () => {
+    const seen: string[] = [];
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          heartbeat: String!
+          group_heartbeat: String!
+        }
+      `,
+      resolvers: {
+        Query: {
+          heartbeat: () => {
+            seen.push('heartbeat');
+            return 'hb';
+          },
+          group_heartbeat: () => {
+            seen.push('group_heartbeat');
+            return 'ghb';
+          },
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'BooksService',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type LibraryQuery {
+          heartbeat: String!
+        }
+        extend type Query {
+          library: LibraryQuery!
+        }
+      `,
+      resolvers: {
+        Query: {
+          library: () => ({}),
+        },
+        LibraryQuery: {
+          heartbeat: () => {
+            throw new Error('resolveTo Fetch should run without this resolver');
+          },
+        },
+      },
+    });
+    const libraryField = (schema.getType('Query') as any).getFields().library;
+    libraryField.extensions = {
+      ...libraryField.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'BooksService',
+            sourceTypeName: 'Query',
+            sourceFieldName: '__typename',
+          },
+        ],
+      },
+    };
+    delete libraryField.resolve;
+    const heartbeatField = (schema.getType('LibraryQuery') as any).getFields().heartbeat;
+    heartbeatField.extensions = {
+      ...heartbeatField.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'BooksService',
+            sourceTypeName: 'Query',
+            // First underscore split would pick group_heartbeat; gateway field is heartbeat.
+            sourceFieldName: '_encapsulated_library_group_heartbeat',
+          },
+        ],
+      },
+    };
+    delete heartbeatField.resolve;
+
+    const document = parse(/* GraphQL */ `
+      {
+        library {
+          heartbeat
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findHb = (n: any): any => {
+      if (!n) return null;
+      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'heartbeat') {
+        return n;
+      }
+      if (n.continue) {
+        const c = findHb(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findHb(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const hop = findHb(plan.root);
+    expect(hop?.kind).toBe('Fetch');
+    expect(hop?.rootField?.name.value).toBe('heartbeat');
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(seen).toEqual(['heartbeat']);
+    expect(result.data).toEqual({
+      library: { heartbeat: 'hb' },
+    });
+  });
+
   it('plans @resolveTo as Fetch with resolveToWrite (first-class hop)', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
@@ -2090,7 +2208,7 @@ describe('stitching backbone', () => {
     }
   });
 
-  it('keeps quoted-bracket root paths on Island', () => {
+  it('plans quoted-bracket root paths as Fetch with field-path deps', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Item {
@@ -2102,7 +2220,7 @@ describe('stitching backbone', () => {
       `,
       resolvers: {
         Query: {
-          complexData: () => ({ key: 'x' }),
+          complexData: (_: unknown, { id }: { id?: string }) => ({ key: `from:${id ?? 'none'}` }),
         },
       },
     });
@@ -2180,7 +2298,15 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    expect(findComplex(plan.root)?.kind).toBe('Island');
+    const node = findComplex(plan.root);
+    expect(node?.kind).toBe('Fetch');
+    expect(node.resolveToWrite.argsFromParent).toEqual({ id: 'id' });
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      targets: [{ complexDataItem: { key: 'from:t1' } }],
+    });
   });
 
   it('plans numeric dotted destinations as Fetch with array deepSetPath', async () => {
@@ -2472,7 +2598,7 @@ describe('stitching backbone', () => {
     expect(node.resolveToWrite.argsFromParent).toEqual({ id: 'meta' });
   });
 
-  it('keeps union JSON-pointer {root.account#/id} on Island', () => {
+  it('plans union JSON-pointer {root.account#/id} as Fetch with parent-only deps', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Item {
@@ -2484,7 +2610,7 @@ describe('stitching backbone', () => {
       `,
       resolvers: {
         Query: {
-          complexData: () => ({ key: 'x' }),
+          complexData: (_: unknown, { id }: { id: string }) => ({ key: `from:${id}` }),
         },
       },
     });
@@ -2541,6 +2667,11 @@ describe('stitching backbone', () => {
     const document = parse(/* GraphQL */ `
       {
         targets {
+          account {
+            ... on PersonalAccount {
+              id
+            }
+          }
           complexDataItem {
             key
           }
@@ -2569,7 +2700,21 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    expect(findComplex(plan.root)?.kind).toBe('Island');
+    const node = findComplex(plan.root);
+    expect(node?.kind).toBe('Fetch');
+    // Union pointer: parent-only dep (`account`); interpolator applies `#/id`.
+    expect(node.resolveToWrite.argsFromParent).toEqual({ id: 'account' });
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      targets: [
+        {
+          account: { id: 'a1' },
+          complexDataItem: { key: 'from:a1' },
+        },
+      ],
+    });
   });
 
   it('injects valueKeyField under result path inside sourceSelectionSet', () => {

@@ -3109,8 +3109,8 @@ function flattenSourceArgTemplates(
 }
 
 /**
- * True when an interpolator key uses quoted-bracket property access we do not
- * normalize into GraphQL selections (`root['id']`, `args["x"]`).
+ * True when an interpolator key uses quoted-bracket property access
+ * (`root['id']`, `args["x"]`). Used for args forms we do not yet normalize.
  */
 function interpolationKeyHasQuotedBrackets(key: string): boolean {
   return /\[['"`]/.test(key);
@@ -3122,11 +3122,11 @@ function decodeJsonPointerToken(seg: string): string {
 }
 
 /**
- * Normalize unquoted root brackets (`root[id][x]` → `root.id.x`) so dependency
- * collectors share the `root.…` path. Quoted brackets stay unsupported.
+ * Normalize root brackets into dotted paths for dependency collectors:
+ * `root[id][x]` / `root['id']` / `root["id"]` → `root.id.x`.
  * Returns null when the bracket form is malformed.
  */
-function normalizeUnquotedRootBrackets(key: string): string | null {
+function normalizeRootBrackets(key: string): string | null {
   if (!key.startsWith('root[')) {
     return key;
   }
@@ -3137,8 +3137,18 @@ function normalizeUnquotedRootBrackets(key: string): string | null {
     if (end < 0) {
       return null;
     }
-    const seg = rest.slice(1, end);
-    if (!seg.length || /['"`]/.test(seg)) {
+    let seg = rest.slice(1, end);
+    if (!seg.length) {
+      return null;
+    }
+    // Strip matching quotes around the property name.
+    const q = seg[0];
+    if ((q === "'" || q === '"' || q === '`') && seg.length >= 2 && seg[seg.length - 1] === q) {
+      seg = seg.slice(1, -1);
+      if (!seg.length || /['"`]/.test(seg)) {
+        return null;
+      }
+    } else if (/['"`]/.test(seg)) {
       return null;
     }
     parts.push(seg);
@@ -3155,17 +3165,14 @@ function normalizeUnquotedRootBrackets(key: string): string | null {
 
 /**
  * Split a `{root…}` interpolation key into GraphQL base segments + JSON-pointer
- * identifier segments. Bare `{root}` / quoted brackets → null (unsupported for
- * field-path deps). Accepts `root.id`, `root[id]`, and `root#/id`.
+ * identifier segments. Bare `{root}` → null (unsupported for field-path deps).
+ * Accepts `root.id`, `root[id]`, `root['id']`, and `root#/id`.
  */
 function splitRootInterpolationKey(key: string): { base: string[]; pointer: string[] } | null {
   if (key === 'root') {
     return null;
   }
-  if (interpolationKeyHasQuotedBrackets(key)) {
-    return null;
-  }
-  const normalized = normalizeUnquotedRootBrackets(key);
+  const normalized = normalizeRootBrackets(key);
   if (normalized == null) {
     return null;
   }
@@ -3225,54 +3232,11 @@ function namedTypeAtFieldPath(
 }
 
 /**
- * True when a `{root…#/…}` path goes through a union (or otherwise cannot
- * produce a nested GraphQL dependency). `fieldNodesByField` only stores Field
- * nodes, so concrete-member fragments are not available — keep Island.
- */
-function rootPointerRequiresIsland(
-  key: string,
-  schema?: GraphQLSchema,
-  parentTypeName?: string,
-): boolean {
-  const split = splitRootInterpolationKey(key);
-  if (!split?.pointer.length || !schema || !parentTypeName) {
-    return false;
-  }
-  const leaf = namedTypeAtFieldPath(schema, parentTypeName, split.base);
-  if (!leaf) {
-    return false;
-  }
-  if (isUnionType(leaf)) {
-    return true;
-  }
-  if (!(isObjectType(leaf) || isInterfaceType(leaf))) {
-    // Scalar / leaf: parent-only deps are valid.
-    return false;
-  }
-  let cur: GraphQLNamedType | undefined = leaf;
-  for (const seg of split.pointer) {
-    if (!cur || isUnionType(cur)) {
-      return true;
-    }
-    if (!(isObjectType(cur) || isInterfaceType(cur))) {
-      return true;
-    }
-    const field = cur.getFields()[seg];
-    if (!field) {
-      return true;
-    }
-    cur = getNamedType(field.type as GraphQLOutputType);
-  }
-  return false;
-}
-
-/**
  * Field segments to inject / coalesce for a `{root…}` key. JSON-pointer tails
  * append GraphQL field segments only when the pointed-to parent is an object /
- * interface (`account#/id` → `account.id`). Scalar / leaf parents keep the
- * parent field only (`meta#/foo` when `meta` is a JSON scalar → `meta`).
- * Unions with pointer tails return null (caller Islands — see
- * `rootPointerRequiresIsland`).
+ * interface (`account#/id` → `account.id`). Scalar / leaf / union parents keep
+ * the parent field only (`meta#/foo`, `account#/id` when `account` is a union):
+ * the interpolator still applies `#` on the runtime object (no Island).
  */
 function parentFieldPathFromRootInterpolationKey(
   key: string,
@@ -3288,15 +3252,13 @@ function parentFieldPathFromRootInterpolationKey(
     return base.length ? base : null;
   }
   if (schema && parentTypeName) {
-    if (rootPointerRequiresIsland(key, schema, parentTypeName)) {
-      return null;
-    }
     const leaf = namedTypeAtFieldPath(schema, parentTypeName, base);
     if (leaf && (isObjectType(leaf) || isInterfaceType(leaf))) {
       const path = [...base];
       let cur: GraphQLNamedType | undefined = leaf;
       for (const seg of pointer) {
-        if (!cur || !(isObjectType(cur) || isInterfaceType(cur))) {
+        if (!cur || isUnionType(cur) || !(isObjectType(cur) || isInterfaceType(cur))) {
+          // Union / leaf mid-path: stop; parent-only path is enough for deps.
           break;
         }
         const field = cur.getFields()[seg];
@@ -3308,7 +3270,7 @@ function parentFieldPathFromRootInterpolationKey(
       }
       return path;
     }
-    // Scalar / enum / leaf: parent field only; interpolator still applies `#`.
+    // Scalar / enum / union / leaf: parent field only; interpolator still applies `#`.
     return base.length ? base : null;
   }
   // No schema context (legacy callers): keep pointer segments.
@@ -3416,7 +3378,7 @@ function resolveToKeyFieldSelectsList(
  * Nested / string `sourceArgs` whose leaves only reference interpolator roots
  * we bind at execute. Destination keys may be dotted (`input.id`, `input.ids.0`);
  * execute `deepSetPath` creates array intermediates for integer segments (dset).
- * JSON-pointer paths through unions stay Island (no concrete-member dep inject).
+ * Quoted-bracket `args[…]` forms stay unsupported (root brackets normalize).
  */
 function sourceArgsSupportedByResolveToWrite(
   sourceArgs: ResolveToArgMap | undefined,
@@ -3432,10 +3394,13 @@ function sourceArgsSupportedByResolveToWrite(
     }
     if (typeof expr === 'string') {
       for (const key of getInterpolationKeys(expr)) {
-        if (interpolationKeyHasQuotedBrackets(key)) {
-          return false;
-        }
-        if (rootPointerRequiresIsland(key, schema, parentTypeName)) {
+        // Quoted-bracket args (`args['x']`) stay unsupported; root brackets
+        // normalize via splitRootInterpolationKey / normalizeRootBrackets.
+        if (key === 'args' || key.startsWith('args')) {
+          if (interpolationKeyHasQuotedBrackets(key)) {
+            return false;
+          }
+        } else if (key.startsWith('root') && normalizeRootBrackets(key) == null) {
           return false;
         }
         const root = key.split(/[.#|[\]]/, 1)[0]!;
@@ -3909,13 +3874,14 @@ function planContinueAfterLocalField(
  * - some paths use the subgraph/`sourceName` (`_encapsulated_BooksService_heartbeat`)
  * - the encapsulate transform uses the group name (`_encapsulated_library_heartbeat`)
  * Transport still exposes the original field (`heartbeat`). Prefer an exact
- * remote hit, then sourceName prefix, then any encapsulate group-prefix split
- * that yields an existing remote field (group names may contain `_`).
+ * remote hit, then the gateway field name (authoritative encapsulate original),
+ * then sourceName prefix, then a unique encapsulate group-prefix split.
  */
 function remoteFieldNameForResolveTo(
   remoteRoot: GraphQLObjectType | GraphQLInterfaceType | GraphQLNamedType | null | undefined,
   sourceFieldName: string,
   sourceName: string,
+  gatewayFieldName?: string,
 ): string | undefined {
   if (!remoteRoot || (!isObjectType(remoteRoot) && !isInterfaceType(remoteRoot))) {
     return undefined;
@@ -3923,6 +3889,17 @@ function remoteFieldNameForResolveTo(
   const fields = remoteRoot.getFields();
   if (fields[sourceFieldName] != null) {
     return sourceFieldName;
+  }
+  // Encapsulate stamps `_encapsulated_<group>_<originalField>` while the gateway
+  // field keeps the original name. Prefer that over guessing underscore splits
+  // when both `heartbeat` and `group_heartbeat` exist on the remote.
+  if (
+    gatewayFieldName &&
+    fields[gatewayFieldName] != null &&
+    sourceFieldName.startsWith('_encapsulated_') &&
+    sourceFieldName.endsWith(`_${gatewayFieldName}`)
+  ) {
+    return gatewayFieldName;
   }
   const bySource = `_encapsulated_${sourceName}_`;
   if (sourceFieldName.startsWith(bySource)) {
@@ -3933,11 +3910,17 @@ function remoteFieldNameForResolveTo(
   }
   if (sourceFieldName.startsWith('_encapsulated_')) {
     const rest = sourceFieldName.slice('_encapsulated_'.length);
+    const matches: string[] = [];
     for (let i = rest.indexOf('_'); i !== -1; i = rest.indexOf('_', i + 1)) {
       const candidate = rest.slice(i + 1);
       if (candidate.length > 0 && fields[candidate] != null) {
-        return candidate;
+        matches.push(candidate);
       }
+    }
+    // Ambiguous suffix matches (e.g. heartbeat vs group_heartbeat): refuse to
+    // guess without an authoritative gateway field name.
+    if (matches.length === 1) {
+      return matches[0];
     }
   }
   return undefined;
@@ -4032,8 +4015,16 @@ function planLocalFieldIsland(
       remoteRoot,
       resolveTo.sourceFieldName,
       resolveTo.sourceName,
+      fieldNode.name.value,
     );
     const remoteHasField = remoteFieldName != null;
+    if (!subschema || !remoteHasField) {
+      incompleteReasons.push(
+        !subschema
+          ? `@resolveTo source "${resolveTo.sourceName}" not found for ${parentTypeName}.${fieldNode.name.value}`
+          : `@resolveTo source field "${resolveTo.sourceFieldName}" not found on ${resolveTo.sourceName}.${resolveTo.sourceTypeName} for ${parentTypeName}.${fieldNode.name.value}`,
+      );
+    }
     // Operation from the subschema's actual root type (custom names / encapsulate).
     const sourceOperation =
       mutationType && resolveTo.sourceTypeName === mutationType.name
