@@ -1221,6 +1221,7 @@ describe('stitching backbone', () => {
     expect(resolveFetch.subschema.name).toBe('Subgraph1');
     expect(resolveFetch.rootField.name.value).toBe('complexData');
     expect(resolveFetch.resolveToWrite.argsFromParent).toEqual({ id: 'id' });
+    expect(resolveFetch.resolveToWrite.sourceArgTemplates).toEqual({ id: '{root.id}' });
     expect(resolveFetch.resolveToWrite.resultPath).toBe('items[0]');
     expect(resolveFetch.parentTypeName).toBe('Target');
     expect(resolveFetch.resolveToWrite.operation).toBe('query');
@@ -1335,7 +1336,7 @@ describe('stitching backbone', () => {
     expect(hops.some(h => h.kind === 'Fetch' && h.resolveToWrite)).toBe(false);
   }
 
-  it('keeps @resolveTo with dotted {root.a.b} sourceArgs on Island', async () => {
+  it('plans @resolveTo with dotted {root.a.b} sourceArgs as Fetch + resolveToWrite', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Item {
@@ -1347,7 +1348,7 @@ describe('stitching backbone', () => {
       `,
       resolvers: {
         Query: {
-          complexData: () => ({ key: 'k' }),
+          complexData: (_: unknown, { id }: { id: string }) => ({ key: `from:${id}` }),
         },
       },
     });
@@ -1407,22 +1408,52 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expectIslandFallbackOnly(plan.root);
+    expect(plan.incompleteReasons).toEqual([]);
+    const findResolveToFetch = (n: any): any => {
+      if (!n) return null;
+      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') return n;
+      if (n.continue) {
+        const c = findResolveToFetch(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findResolveToFetch(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const node = findResolveToFetch(plan.root);
+    expect(node).toBeTruthy();
+    expect(node.kind).toBe('Fetch');
+    expect(node.resolveToWrite.argsFromParent).toEqual({ id: 'account.id' });
+    expect(node.resolveToWrite.sourceArgTemplates).toEqual({ id: '{root.account.id}' });
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      targets: [{ complexDataItem: { key: 'from:acc1' } }],
+    });
   });
 
-  it('keeps @resolveTo with {context.*} / literal sourceArgs on Island', async () => {
+  it('plans @resolveTo with {context.*} / literal sourceArgs as Fetch + resolveToWrite', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Item {
           key: String
         }
         type Query {
-          complexData(id: String!, locale: String): Item
+          complexData(id: String!, locale: String, label: String): Item
         }
       `,
       resolvers: {
         Query: {
-          complexData: () => ({ key: 'k' }),
+          complexData: (
+            _: unknown,
+            { id, locale, label }: { id: string; locale?: string; label?: string },
+          ) => ({ key: `${id}:${locale}:${label}` }),
         },
       },
     });
@@ -1465,6 +1496,7 @@ describe('stitching backbone', () => {
             sourceArgs: {
               id: '{root.id}',
               locale: '{context.locale}',
+              label: 'static',
             },
           },
         ],
@@ -1483,7 +1515,37 @@ describe('stitching backbone', () => {
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual([]);
-    expectIslandFallbackOnly(plan.root);
+    const findResolveToFetch = (n: any): any => {
+      if (!n) return null;
+      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') return n;
+      if (n.continue) {
+        const c = findResolveToFetch(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findResolveToFetch(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const node = findResolveToFetch(plan.root);
+    expect(node).toBeTruthy();
+    expect(node.kind).toBe('Fetch');
+    expect(node.resolveToWrite.argsFromParent).toEqual({ id: 'id' });
+    expect(node.resolveToWrite.sourceArgTemplates).toEqual({
+      id: '{root.id}',
+      locale: '{context.locale}',
+      label: 'static',
+    });
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: { locale: 'tr-TR' } });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      targets: [{ id: 'full', complexDataItem: { key: 'full:tr-TR:static' } }],
+    });
   });
 
   it('keeps @resolveTo with dotted destination sourceArgs keys on Island', async () => {

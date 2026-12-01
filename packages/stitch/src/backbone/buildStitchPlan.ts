@@ -21,6 +21,7 @@ import {
   type SelectionSetNode,
   type ValueNode,
 } from 'graphql';
+import { getInterpolationKeys } from '@graphql-mesh/string-interpolation';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { handleOverrideByDelegation, leftOverByDelegationPlan } from '@graphql-tools/delegate';
 import { getDefinedRootType, getDirectiveExtensions } from '@graphql-tools/utils';
@@ -2885,14 +2886,13 @@ function findSubschemaByName(
 }
 
 /**
- * Flat single-segment templates only (`{root.id}`, `{args.id}`).
- * Dotted paths (`{root.account.id}`) are not supported by resolveToWrite
- * (executor does `parent[key]`, not deep get).
+ * Resolver-data namespaces the Mesh string interpolator can evaluate for
+ * first-class resolveToWrite hops (`root` / `args` / `context` / `env` /
+ * `info`). Nested object `sourceArgs` still stay Island (classic deeplySetArgs).
  */
-const FLAT_ROOT_ARG_TEMPLATE = /^\{root\.([A-Za-z_][\w]*)\}$/;
-const FLAT_ARGS_ARG_TEMPLATE = /^\{args\.([A-Za-z_][\w]*)\}$/;
+const RESOLVE_TO_WRITE_INTERPOLATION_ROOTS = new Set(['root', 'args', 'context', 'env', 'info']);
 
-/** Map `@resolveTo(sourceArgs: { id: "{root.id}" })` -> `{ id: "id" }`. */
+/** Map `@resolveTo(sourceArgs:)` `{root…}` keys -> parent path for deps/coalesce. */
 function argsFromParentTemplates(
   sourceArgs: Record<string, string> | undefined,
 ): Record<string, string> {
@@ -2904,15 +2904,19 @@ function argsFromParentTemplates(
     if (typeof expr !== 'string') {
       continue;
     }
-    const m = FLAT_ROOT_ARG_TEMPLATE.exec(expr);
-    if (m?.[1]) {
-      out[argName] = m[1];
+    for (const key of getInterpolationKeys(expr)) {
+      if (key === 'root' || !key.startsWith('root.')) {
+        continue;
+      }
+      // First `{root…}` path wins per arg (deps use the top-level segment).
+      out[argName] = key.slice('root.'.length);
+      break;
     }
   }
   return out;
 }
 
-/** Map `@resolveTo(sourceArgs: { id: "{args.id}" })` -> `{ id: "id" }`. */
+/** Map `@resolveTo(sourceArgs:)` `{args…}` keys -> gateway field arg path. */
 function argsFromFieldArgTemplates(
   sourceArgs: Record<string, string> | undefined,
 ): Record<string, string> {
@@ -2924,19 +2928,23 @@ function argsFromFieldArgTemplates(
     if (typeof expr !== 'string') {
       continue;
     }
-    const m = FLAT_ARGS_ARG_TEMPLATE.exec(expr);
-    if (m?.[1]) {
-      out[argName] = m[1];
+    for (const key of getInterpolationKeys(expr)) {
+      if (key === 'args' || !key.startsWith('args.')) {
+        continue;
+      }
+      out[argName] = key.slice('args.'.length);
+      break;
     }
   }
   return out;
 }
 
 /**
- * First-class resolveToWrite only delivers flat `{root.id}` / `{args.id}` into
- * flat destination arg names. Literals, `{context.*}`, `{env.*}`, dotted
- * `{root.a.b}`, and dotted destination keys (`input.id` needing `dset`) stay
- * Island.
+ * String `sourceArgs` that only reference interpolator roots we can bind at
+ * execute (`root` / `args` / `context` / `env` / `info`), including dotted
+ * `{root.a.b}`, `{context.*}`, literals, and modifiers. Nested object maps
+ * and dotted destination keys (`input.id` needing `dset`) stay on the classic
+ * Island / additionalResolvers bridge.
  */
 function sourceArgsSupportedByResolveToWrite(
   sourceArgs: Record<string, string> | undefined,
@@ -2952,12 +2960,30 @@ function sourceArgsSupportedByResolveToWrite(
     if (typeof expr !== 'string') {
       return false;
     }
-    if (FLAT_ROOT_ARG_TEMPLATE.test(expr) || FLAT_ARGS_ARG_TEMPLATE.test(expr)) {
-      continue;
+    for (const key of getInterpolationKeys(expr)) {
+      const root = key.split('.', 1)[0]!;
+      if (!RESOLVE_TO_WRITE_INTERPOLATION_ROOTS.has(root)) {
+        return false;
+      }
     }
-    return false;
   }
   return true;
+}
+
+/** Copy string `sourceArgs` for execute-time `stringInterpolator.parse`. */
+function sourceArgTemplatesFromResolveTo(
+  sourceArgs: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  if (!sourceArgs) {
+    return undefined;
+  }
+  const out: Record<string, string> = {};
+  for (const [argName, expr] of Object.entries(sourceArgs)) {
+    if (typeof expr === 'string') {
+      out[argName] = expr;
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /**
@@ -3159,7 +3185,9 @@ function planLocalFieldIsland(
   // Batch `@resolveTo` (`keysArg` / `keyField` / `valueKeyField`) still needs
   // classic additionalResolvers (argsFromKeys + value-key remapping). First-class
   // resolveToWrite is per-parent only — leave those as Island. Same for
-  // `sourceArgs` / selection options the Fetch path cannot deliver.
+  // `sourceSelectionSet` / `resultType` and nested / dotted-destination
+  // `sourceArgs`. String templates (dotted `{root…}`, `{context.*}`, literals,
+  // modifiers) go through the interpolator on Fetch.
   if (
     resolveTo &&
     !resolveTo.keysArg &&
@@ -3244,6 +3272,7 @@ function planLocalFieldIsland(
           responseKey,
           argsFromParent: argsFromParentTemplates(sourceArgs),
           argsFromFieldArgs: argsFromFieldArgTemplates(sourceArgs),
+          sourceArgTemplates: sourceArgTemplatesFromResolveTo(sourceArgs),
           clientFieldNode: fieldNode,
           resultPath: resolveTo.result,
           operation: sourceOperation,
@@ -6319,9 +6348,9 @@ export function coalesceFetchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }
         .map(p => p.join('\0'))
         .join('/')}:${JSON.stringify(node.resolveToWrite.argsFromParent ?? null)}:${JSON.stringify(
         node.resolveToWrite.argsFromFieldArgs ?? null,
-      )}:${clientFieldArgsIdentity(node.resolveToWrite.clientFieldNode)}:${
-        node.resolveToWrite.resultPath ?? ''
-      }:${node.resolveToWrite.operation ?? ''}`;
+      )}:${JSON.stringify(node.resolveToWrite.sourceArgTemplates ?? null)}:${clientFieldArgsIdentity(
+        node.resolveToWrite.clientFieldNode,
+      )}:${node.resolveToWrite.resultPath ?? ''}:${node.resolveToWrite.operation ?? ''}`;
     }
     return key;
   }
@@ -7346,18 +7375,43 @@ function keySelectionSetsForSubschema(
  */
 /**
  * Same-path enrichment for first-class `@resolveTo`: later.resolveToWrite
- * reads parent props via argsFromParent; earlier must select those fields.
+ * reads parent props via argsFromParent / sourceArgTemplates (`{root…}`);
+ * earlier must select those fields (top-level segment of dotted paths).
  * Kept out of the prefix loop's same-path exclusion (avoids A↔B cycles there).
  */
 function resolveToArgsDependsOn(
   later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
 ): boolean {
-  const argsFromParent = later.resolveToWrite?.argsFromParent;
-  if (!argsFromParent || !Object.keys(argsFromParent).length) {
+  const write = later.resolveToWrite;
+  if (!write) {
     return false;
   }
-  const needed = new Set(Object.values(argsFromParent));
+  const needed = new Set<string>();
+  if (write.argsFromParent) {
+    for (const path of Object.values(write.argsFromParent)) {
+      const top = path.split('.', 1)[0];
+      if (top) {
+        needed.add(top);
+      }
+    }
+  }
+  if (write.sourceArgTemplates) {
+    for (const expr of Object.values(write.sourceArgTemplates)) {
+      for (const key of getInterpolationKeys(expr)) {
+        if (key === 'root' || !key.startsWith('root.')) {
+          continue;
+        }
+        const top = key.slice('root.'.length).split('.', 1)[0];
+        if (top) {
+          needed.add(top);
+        }
+      }
+    }
+  }
+  if (!needed.size) {
+    return false;
+  }
   const laterPaths = fetchFlattenPaths(later);
   const earlierPaths = fetchFlattenPaths(earlier);
   let samePath = false;

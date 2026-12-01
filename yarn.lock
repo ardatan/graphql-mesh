@@ -9573,7 +9573,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@graphql-mesh/string-interpolation@npm:^0.5.18, @graphql-mesh/string-interpolation@workspace:packages/string-interpolation":
+"@graphql-mesh/string-interpolation@npm:^0.5.18, @graphql-mesh/string-interpolation@workspace:*, @graphql-mesh/string-interpolation@workspace:packages/string-interpolation":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/string-interpolation@workspace:packages/string-interpolation"
   dependencies:
@@ -11109,6 +11109,7 @@ __metadata:
   resolution: "@graphql-tools/stitch@workspace:packages/stitch"
   dependencies:
     "@apollo/client": "npm:^4.3.8"
+    "@graphql-mesh/string-interpolation": "workspace:*"
     "@graphql-tools/batch-delegate": "workspace:*"
     "@graphql-tools/delegate": "workspace:*"
     "@graphql-tools/executor": "npm:^4.1.9"

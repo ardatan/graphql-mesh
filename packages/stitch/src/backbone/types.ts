@@ -166,14 +166,23 @@ export type StitchPlanNode =
       /**
        * `@resolveTo` into parent objects at `flattenPaths`: fetch a subgraph
        * root field per parent, write `responseKey` (optional `resultPath`).
-       * `argsFromParent` maps subgraph arg name -> parent property (`{root.id}`).
+       * `argsFromParent` maps subgraph arg name -> parent path (`{root.id}` /
+       * `{root.account.id}` → `id` / `account.id`) for plan deps + coalesce.
+       * Runtime arg values come from `sourceArgTemplates` via the Mesh string
+       * interpolator (`root` / `args` / `context` / `env`, modifiers).
        */
       resolveToWrite?: {
         responseKey: string;
-        /** Subgraph arg name -> parent property (`{root.id}`). */
+        /** Subgraph arg name -> parent property path (`{root.id}`, `{root.a.b}`). */
         argsFromParent?: Record<string, string>;
         /** Subgraph arg name -> gateway field arg path (`{args.id}`). */
         argsFromFieldArgs?: Record<string, string>;
+        /**
+         * Full `@resolveTo(sourceArgs:)` templates for
+         * `stringInterpolator.parse` at execute (`{root…}`, `{args.*}`,
+         * `{context.*}`, `{env.*}`, literals, modifiers).
+         */
+        sourceArgTemplates?: Record<string, string>;
         /** Gateway field node (for `{args.*}` via getArgumentValues). */
         clientFieldNode?: FieldNode;
         resultPath?: string;

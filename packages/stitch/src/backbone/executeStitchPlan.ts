@@ -30,6 +30,7 @@ import {
   type TypeNode,
   type VariableDefinitionNode,
 } from 'graphql';
+import { getInterpolationKeys, stringInterpolator } from '@graphql-mesh/string-interpolation';
 import {
   createDefaultExecutor,
   delegateToSchema,
@@ -3369,6 +3370,7 @@ function executeFetchNode(
       responseKey,
       argsFromParent,
       argsFromFieldArgs,
+      sourceArgTemplates,
       clientFieldNode,
       resultPath,
       operation: sourceOperation,
@@ -3436,8 +3438,16 @@ function executeFetchNode(
     if (!parentsWithPaths.length) {
       return;
     }
+    const templatesNeedFieldArgs =
+      !!sourceArgTemplates &&
+      Object.values(sourceArgTemplates).some(expr =>
+        getInterpolationKeys(expr).some(key => key === 'args' || key.startsWith('args.')),
+      );
     let fieldArgs: Record<string, any> = {};
-    if (argsFromFieldArgs && clientFieldNode && Object.keys(argsFromFieldArgs).length) {
+    if (
+      clientFieldNode &&
+      ((argsFromFieldArgs && Object.keys(argsFromFieldArgs).length) || templatesNeedFieldArgs)
+    ) {
       let gatewayField: { type: any; args?: any } | undefined;
       if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
         gatewayField = declaringType.getFields()[clientFieldNode.name.value];
@@ -3631,27 +3641,15 @@ function executeFetchNode(
       }
     };
     const jobs = parentsWithPaths.map(({ parent, gatewayPaths }) => {
-      const args: Record<string, any> = {};
-      if (argsFromParent) {
-        // Root `@resolveTo` parents are `ctx.data` (empty bag); `{root.*}` must
-        // read only GraphQL rootValue — never fall back to sibling mutation
-        // results already written into `ctx.data`.
-        const isRootParent = parent === ctx.data && gatewayPaths.every(p => p.length === 0);
-        for (const [argName, parentKey] of Object.entries(argsFromParent)) {
-          if (isRootParent) {
-            if (ctx.rootValue != null && typeof ctx.rootValue === 'object') {
-              args[argName] = (ctx.rootValue as Record<string, any>)[parentKey];
-            }
-          } else {
-            args[argName] = parent[parentKey];
-          }
-        }
-      }
-      if (argsFromFieldArgs) {
-        for (const [argName, argsKey] of Object.entries(argsFromFieldArgs)) {
-          args[argName] = fieldArgs[argsKey];
-        }
-      }
+      // Root `@resolveTo` parents are `ctx.data` (empty bag); `{root.*}` must
+      // read only GraphQL rootValue — never fall back to sibling mutation
+      // results already written into `ctx.data`.
+      const isRootParent = parent === ctx.data && gatewayPaths.every(p => p.length === 0);
+      const rootArgSource: Record<string, any> = isRootParent
+        ? ctx.rootValue != null && typeof ctx.rootValue === 'object'
+          ? (ctx.rootValue as Record<string, any>)
+          : Object.create(null)
+        : parent;
       const primaryPath = gatewayPaths[0] ?? [];
       const infoPath = responsePathFromSegments([...primaryPath, responseKey]);
       const info = {
@@ -3666,6 +3664,40 @@ function executeFetchNode(
         path: infoPath ?? { typename: undefined, key: responseKey, prev: undefined },
         rootValue: ctx.rootValue,
       };
+      const args: Record<string, any> = {};
+      if (sourceArgTemplates && Object.keys(sourceArgTemplates).length) {
+        // Same resolverData shape as classic additionalResolvers / deeplySetArgs.
+        const resolverData = {
+          root: rootArgSource,
+          args: fieldArgs,
+          context: ctx.contextValue,
+          info,
+          env: typeof process !== 'undefined' ? process.env : {},
+        };
+        for (const [argName, template] of Object.entries(sourceArgTemplates)) {
+          args[argName] = stringInterpolator.parse(template, resolverData);
+        }
+      } else {
+        if (argsFromParent) {
+          for (const [argName, parentKey] of Object.entries(argsFromParent)) {
+            // Flat key or dotted path (`account.id`) from plan-time templates.
+            args[argName] = parentKey.includes('.')
+              ? parentKey
+                  .split('.')
+                  .reduce((cur: any, seg) => (cur == null ? cur : cur[seg]), rootArgSource)
+              : rootArgSource[parentKey];
+          }
+        }
+        if (argsFromFieldArgs) {
+          for (const [argName, argsKey] of Object.entries(argsFromFieldArgs)) {
+            args[argName] = argsKey.includes('.')
+              ? argsKey
+                  .split('.')
+                  .reduce((cur: any, seg) => (cur == null ? cur : cur[seg]), fieldArgs)
+              : fieldArgs[argsKey];
+          }
+        }
+      }
       return handleMaybePromise(
         () =>
           delegateToSchema({
