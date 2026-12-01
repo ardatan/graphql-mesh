@@ -3528,8 +3528,14 @@ function isUnconditionallyOmittedByDirectives(
  * so execute does not overwrite and drop subfields (`Node.author` +
  * `Book.author`). Incompatible parent types under the same contract stay
  * separate (see `parentTypeNamesCanShareRuntimeParent`).
+ *
+ * Includes `sourceArgTemplates` so different literal/context templates do not
+ * collapse via `mergeLocalFieldHops` (coalesceFetchKey runs later and cannot
+ * recover a discarded template map).
+ *
+ * @internal Exported for resolveToWrite merge-identity regressions.
  */
-function localFieldHopContractKey(node: StitchPlanNode): string | null {
+export function localFieldHopContractKey(node: StitchPlanNode): string | null {
   if (node.kind === 'Island') {
     return `Island:${node.fieldNode.alias?.value ?? node.fieldNode.name.value}:${islandFlattenPaths(
       node,
@@ -3550,7 +3556,9 @@ function localFieldHopContractKey(node: StitchPlanNode): string | null {
         '/',
       )}:${node.subschema.name ?? ''}:${rootFieldName}:${rtw.resultPath ?? ''}:${rtw.operation ?? ''}:${JSON.stringify(
       rtw.argsFromParent ?? null,
-    )}:${JSON.stringify(rtw.argsFromFieldArgs ?? null)}`;
+    )}:${JSON.stringify(rtw.argsFromFieldArgs ?? null)}:${JSON.stringify(
+      rtw.sourceArgTemplates ?? null,
+    )}`;
   }
   return null;
 }
@@ -7474,11 +7482,10 @@ function resolveToArgsDependsOn(
         continue;
       }
       // earlier at a nested path under later: must match a prefix of a needed
-      // parent path and select the next segment (targets.account → id).
-      // Only applies when earlier is an ordinary selection Fetch (not rtw).
-      if (earlier.resolveToWrite) {
-        continue;
-      }
+      // parent path and provide the next segment (targets.account → num).
+      // Ordinary Fetches use selection names; nested resolveToWrite hops use
+      // `responseKey` only (via `provided` above) so author { id } nested
+      // selections cannot fake a `{root.id}` provider.
       if (!(pathIsPrefix(lp, ep) && ep.length > lp.length)) {
         continue;
       }

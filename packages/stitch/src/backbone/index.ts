@@ -6,6 +6,7 @@ export {
   collapseSameSubschemaEntityFetchesForTest,
   entityBatchKey,
   expandBatchFetchForTest,
+  localFieldHopContractKey,
   optimizeStitchPlanForTest,
 } from './buildStitchPlan.js';
 export { executeStitchPlan } from './executeStitchPlan.js';
