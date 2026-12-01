@@ -1225,6 +1225,132 @@ describe('stitching backbone', () => {
     });
   });
 
+  // Encapsulate transform stamps `_encapsulated_<groupName>_<field>` (not
+  // sourceName). Without stripping the group prefix, Fetch planning misses the
+  // remote field and falls back to a dead Island (#4962 / bridge-drop).
+  it('plans encapsulate group-prefixed @resolveTo as Fetch (not Island)', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          heartbeat: String!
+        }
+      `,
+      resolvers: {
+        Query: {
+          heartbeat: () => 'ok',
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'BooksService',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type LibraryQuery {
+          heartbeat: String!
+        }
+        type PlatformQuery {
+          library: LibraryQuery!
+        }
+        extend type Query {
+          platform: PlatformQuery!
+        }
+      `,
+      resolvers: {
+        Query: {
+          platform: () => {
+            throw new Error('resolveToTypename should write without this resolver');
+          },
+        },
+        PlatformQuery: {
+          library: () => {
+            throw new Error('resolveToTypename should write without this resolver');
+          },
+        },
+        LibraryQuery: {
+          heartbeat: () => {
+            throw new Error('resolveTo Fetch should run without this resolver');
+          },
+        },
+      },
+    });
+    const platformField = (schema.getType('Query') as any).getFields().platform;
+    platformField.extensions = {
+      ...platformField.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'BooksService',
+            sourceTypeName: 'Query',
+            sourceFieldName: '__typename',
+          },
+        ],
+      },
+    };
+    delete platformField.resolve;
+    const libraryField = (schema.getType('PlatformQuery') as any).getFields().library;
+    libraryField.extensions = {
+      ...libraryField.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'BooksService',
+            sourceTypeName: 'Query',
+            sourceFieldName: '__typename',
+          },
+        ],
+      },
+    };
+    delete libraryField.resolve;
+    const heartbeatField = (schema.getType('LibraryQuery') as any).getFields().heartbeat;
+    heartbeatField.extensions = {
+      ...heartbeatField.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'BooksService',
+            sourceTypeName: 'Query',
+            // Group name prefix from encapsulate transform (not sourceName).
+            sourceFieldName: '_encapsulated_library_heartbeat',
+          },
+        ],
+      },
+    };
+    delete heartbeatField.resolve;
+
+    const document = parse(/* GraphQL */ `
+      {
+        platform {
+          library {
+            heartbeat
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.root.kind).toBe('Island');
+    expect((plan.root as any).resolveToTypename).toBe('Query');
+    const libraryIsland = (plan.root as any).continue;
+    expect(libraryIsland?.kind).toBe('Island');
+    expect(libraryIsland?.resolveToTypename).toBe('Query');
+    const heartbeatHop = libraryIsland?.continue;
+    expect(heartbeatHop?.kind).toBe('Fetch');
+    expect(heartbeatHop?.resolveToWrite?.responseKey).toBe('heartbeat');
+    expect(heartbeatHop?.rootField?.name.value).toBe('heartbeat');
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      platform: { library: { heartbeat: 'ok' } },
+    });
+  });
+
   it('plans @resolveTo as Fetch with resolveToWrite (first-class hop)', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
