@@ -3116,34 +3116,89 @@ function interpolationKeyHasQuotedBrackets(key: string): boolean {
   return /\[['"`]/.test(key);
 }
 
+/** RFC 6901 JSON-pointer token unescape (`~1` → `/`, `~0` → `~`). */
+function decodeJsonPointerToken(seg: string): string {
+  return seg.replace(/~1/g, '/').replace(/~0/g, '~');
+}
+
+/**
+ * Normalize unquoted root brackets (`root[id][x]` → `root.id.x`) so dependency
+ * collectors share the `root.…` path. Quoted brackets stay unsupported.
+ * Returns null when the bracket form is malformed.
+ */
+function normalizeUnquotedRootBrackets(key: string): string | null {
+  if (!key.startsWith('root[')) {
+    return key;
+  }
+  let rest = key.slice('root'.length);
+  const parts: string[] = [];
+  while (rest.startsWith('[')) {
+    const end = rest.indexOf(']');
+    if (end < 0) {
+      return null;
+    }
+    const seg = rest.slice(1, end);
+    if (!seg.length || /['"`]/.test(seg)) {
+      return null;
+    }
+    parts.push(seg);
+    rest = rest.slice(end + 1);
+  }
+  if (rest.length && !rest.startsWith('.') && !rest.startsWith('#') && !rest.startsWith('|')) {
+    return null;
+  }
+  if (!parts.length) {
+    return `root${rest}`;
+  }
+  return `root.${parts.join('.')}${rest}`;
+}
+
 /**
  * Split a `{root…}` interpolation key into GraphQL base segments + JSON-pointer
- * identifier segments. Bare `{root}` / quoted brackets → null (unsupported).
+ * identifier segments. Bare `{root}` / quoted brackets → null (unsupported for
+ * field-path deps). Accepts `root.id`, `root[id]`, and `root#/id`.
  */
 function splitRootInterpolationKey(key: string): { base: string[]; pointer: string[] } | null {
   if (key === 'root') {
     return null;
   }
-  if (!key.startsWith('root.')) {
-    return null;
-  }
   if (interpolationKeyHasQuotedBrackets(key)) {
     return null;
   }
-  let rest = key.slice('root.'.length).split('|', 1)[0]!;
-  const pointer: string[] = [];
+  const normalized = normalizeUnquotedRootBrackets(key);
+  if (normalized == null) {
+    return null;
+  }
+  const parsePointer = (ptrBody: string): string[] => {
+    const pointer: string[] = [];
+    if (!ptrBody.startsWith('/')) {
+      return pointer;
+    }
+    for (const seg of ptrBody.slice(1).split('/')) {
+      if (!seg.length || /^\d+$/.test(seg)) {
+        continue;
+      }
+      pointer.push(decodeJsonPointerToken(seg));
+    }
+    return pointer;
+  };
+  // Whole-root pointer: `{root#/id}` — empty GraphQL base, pointer segments only.
+  if (normalized.startsWith('root#')) {
+    const rest = normalized.slice('root'.length).split('|', 1)[0]!;
+    if (!rest.startsWith('#')) {
+      return null;
+    }
+    return { base: [], pointer: parsePointer(rest.slice(1)) };
+  }
+  if (!normalized.startsWith('root.')) {
+    return null;
+  }
+  let rest = normalized.slice('root.'.length).split('|', 1)[0]!;
+  let pointer: string[] = [];
   const hashIdx = rest.indexOf('#');
   if (hashIdx >= 0) {
-    const ptr = rest.slice(hashIdx + 1);
+    pointer = parsePointer(rest.slice(hashIdx + 1));
     rest = rest.slice(0, hashIdx);
-    if (ptr.startsWith('/')) {
-      for (const seg of ptr.slice(1).split('/')) {
-        if (!seg.length || /^\d+$/.test(seg)) {
-          continue;
-        }
-        pointer.push(decodeURIComponent(seg));
-      }
-    }
   }
   const base = parseResolveToResultPath(rest).filter(p => p.length > 0 && !/^\d+$/.test(p));
   return { base, pointer };
@@ -3269,7 +3324,13 @@ function argsFromParentTemplates(
   const out: Record<string, string> = {};
   for (const [argName, expr] of Object.entries(flattenSourceArgTemplates(sourceArgs))) {
     for (const key of getInterpolationKeys(expr)) {
-      if (key === 'root' || !key.startsWith('root.')) {
+      // Bare `{root}`: no field-path deps yet (whole-parent enrichment not modeled).
+      // Keep Fetch (Island would regress working hops); sibling hydration races
+      // stay a known limitation until enrichment deps land.
+      if (
+        key === 'root' ||
+        (!key.startsWith('root.') && !key.startsWith('root[') && !key.startsWith('root#'))
+      ) {
         continue;
       }
       // First `{root…}` path wins per arg (coalesce identity uses one path).
@@ -3502,7 +3563,12 @@ function wrapSelectionUnderResultPath(
   return sel;
 }
 
-/** Ensure `path` fields exist in a selection set (for `valueKeyField` joins). */
+/**
+ * Ensure `path` fields exist in a selection set (for `valueKeyField` joins).
+ * When the leaf level is typed inline fragments only (e.g. sourceSelectionSet
+ * `{ ... on Author { name } }`), inject inside those fragments so keys that
+ * exist only on concrete types are not stripped as undefined interface fields.
+ */
 function ensureSelectionContainsPath(
   selectionSet: SelectionSetNode,
   path: string[],
@@ -3541,6 +3607,28 @@ function ensureSelectionContainsPath(
             }
           : s,
       ),
+    };
+  }
+  // Prefer concrete-type fragments over a sibling field when the selection is
+  // fragment-shaped (interface remotes drop undeclared top-level key fields).
+  const typedFragments = selections.filter(
+    (s): s is InlineFragmentNode => s.kind === Kind.INLINE_FRAGMENT && s.typeCondition != null,
+  );
+  if (typedFragments.length) {
+    return {
+      kind: Kind.SELECTION_SET,
+      selections: selections.map(s => {
+        if (s.kind !== Kind.INLINE_FRAGMENT || !s.typeCondition) {
+          return s;
+        }
+        return {
+          ...s,
+          selectionSet: ensureSelectionContainsPath(
+            s.selectionSet ?? { kind: Kind.SELECTION_SET, selections: [] },
+            fieldParts,
+          ),
+        };
+      }),
     };
   }
   const nested =
