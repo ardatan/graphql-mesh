@@ -3304,6 +3304,11 @@ interface ResolveToPlanConfig {
   result?: string;
   /** Classic selection override used instead of the client field selection. */
   sourceSelectionSet?: string;
+  /**
+   * Parent fields this hop needs available after projection (merged into
+   * `fieldNodesByField` deps before inferred `{root.*}` / keyField paths).
+   */
+  requiredSelectionSet?: string;
   /** Classic abstract-result fragment under `result` when the path is abstract. */
   resultType?: string;
   /** Batch join: pack parent `keyField` values under `keysArg`. */
