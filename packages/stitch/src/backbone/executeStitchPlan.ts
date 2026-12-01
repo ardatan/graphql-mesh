@@ -5543,9 +5543,13 @@ function executeResolveToBatchFetch(
         if (p == null || typeof p !== 'object' || seen.has(p)) {
           continue;
         }
-        // resolveToBatch aliases stamp parent typenames on possibleEntityTypenames
-        // (entityTypeName is the declaring parent type).
-        if (!parentMatchesIslandType(p, alias.possibleEntityTypenames)) {
+        // entityTypeName is the declaring parent type for resolveToBatch.
+        const aliasParentType = ctx.schema.getType(alias.entityTypeName);
+        if (
+          aliasParentType &&
+          (isObjectType(aliasParentType) || isInterfaceType(aliasParentType)) &&
+          !parentMatchesIslandType(p, aliasParentType, ctx.schema)
+        ) {
           continue;
         }
         seen.add(p);
