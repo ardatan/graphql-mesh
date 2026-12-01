@@ -102,32 +102,67 @@ jobs:
           pattern: bench-results-*
           path: bench-artifacts
           merge-multiple: false
-      # Absolute Hz drifts across runners/days; sticky ratios are gated vs master.
-      - name: Download master node baseline
-        id: master_baseline
+      # Absolute Hz drifts across runners/days; sticky ratios/hops are gated vs the
+      # PR base branch (stack-aware). Fall back to master only when base has no
+      # successful Bench run yet.
+      - name: Download baseline node bench
+        id: baseline
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_BRANCH: ${{ github.base_ref }}
+          # Bind sticky ratios to the PR's exact base commit tree (stack-aware).
+          # Prefer push/workflow_dispatch runs for that SHA over pull_request
+          # merge-checkout artifacts. Child PR merge checkout stays unchanged.
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          mkdir -p master-bench-artifacts/bench-results-node
-          RUN_ID=$(gh api "repos/${{ github.repository }}/actions/workflows/bench.yml/runs?branch=master&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          mkdir -p baseline-bench-artifacts/bench-results-node
+          # Encode query params via -f (branch names may contain `&` etc.).
+          # Exact-SHA baseline only: push/workflow_dispatch on BASE_SHA.
+          # Never use pull_request runs (merge tree) or other-branch commits.
+          pick_run_for_sha() {
+            local sha="$1"
+            gh api --method GET \
+              "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
+              -f head_sha="$sha" \
+              -f status=success \
+              -f per_page=20 \
+              --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")][0].id // empty'
+          }
+          REQUESTED="${BASE_BRANCH:-master}"
+          BRANCH="$REQUESTED"
+          FALLBACK=false
+          RUN_ID=""
+          if [ -n "${BASE_SHA:-}" ]; then
+            RUN_ID="$(pick_run_for_sha "$BASE_SHA")"
+          fi
           if [ -z "$RUN_ID" ]; then
-            echo "No successful master Bench run; skip ratio gate."
+            echo "No successful Bench artifact for exact base SHA ${BASE_SHA:-?}; skip ratio/hop gate."
             echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "branch=" >> "$GITHUB_OUTPUT"
+            echo "requested=$REQUESTED" >> "$GITHUB_OUTPUT"
+            echo "fallback=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "requested=$REQUESTED" >> "$GITHUB_OUTPUT"
+          echo "fallback=$FALLBACK" >> "$GITHUB_OUTPUT"
           echo "available=true" >> "$GITHUB_OUTPUT"
-          gh run download "$RUN_ID" -n bench-results-node -D master-bench-artifacts/bench-results-node -R "${{ github.repository }}"
+          echo "Using exact base_sha=${BASE_SHA} comparison branch=${BRANCH} requested=${REQUESTED} run_id=${RUN_ID}"
+          gh run download "$RUN_ID" -n bench-results-node -D baseline-bench-artifacts/bench-results-node -R "${{ github.repository }}"
       - name: Format bench markdown + ratio gate
         id: md
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          # Fail when a sticky ratio drops more than this fraction vs master (0.10 = 10%).
+          # Fail when a sticky ratio drops more than this fraction vs PR base (0.10 = 10%).
           BENCH_RATIO_REGRESSION_MAX: '0.10'
-          MASTER_BASELINE_AVAILABLE: ${{ steps.master_baseline.outputs.available }}
-          MASTER_BASELINE_RUN_ID: ${{ steps.master_baseline.outputs.run_id }}
+          BASELINE_AVAILABLE: ${{ steps.baseline.outputs.available }}
+          BASELINE_RUN_ID: ${{ steps.baseline.outputs.run_id }}
+          BASELINE_BRANCH: ${{ steps.baseline.outputs.branch }}
+          BASELINE_REQUESTED: ${{ steps.baseline.outputs.requested }}
+          BASELINE_FALLBACK: ${{ steps.baseline.outputs.fallback }}
         with:
           script: |
             const fs = require('fs');
@@ -226,19 +261,26 @@ jobs:
             const ratioBlock = ratioLines.length ? `\n${ratioLines.join('\n')}\n` : '';
 
             const maxDrop = Number(process.env.BENCH_RATIO_REGRESSION_MAX || '0.10');
-            const masterAvailable = process.env.MASTER_BASELINE_AVAILABLE === 'true';
-            const masterRunId = process.env.MASTER_BASELINE_RUN_ID || '';
+            const baselineAvailable = process.env.BASELINE_AVAILABLE === 'true';
+            const baselineRunId = process.env.BASELINE_RUN_ID || '';
+            const baselineBranch = process.env.BASELINE_BRANCH || 'master';
+            const baselineRequested =
+              process.env.BASELINE_REQUESTED || baselineBranch;
+            const baselineFallback = process.env.BASELINE_FALLBACK === 'true';
             const regressions = [];
-            let vsMaster = '';
-            if (masterAvailable) {
-              const masterNode = rows(loadFrom('master-bench-artifacts', 'node'));
-              const masterRatios = stickyRatios(masterNode);
-              const masterByKey = new Map(masterRatios.map((r) => [r.key, r.value]));
+            let vsBaseline = '';
+            let fallbackNote = '';
+            if (baselineAvailable) {
+              const baselineNode = rows(loadFrom('baseline-bench-artifacts', 'node'));
+              const baselineRatios = stickyRatios(baselineNode);
+              const baselineByKey = new Map(baselineRatios.map((r) => [r.key, r.value]));
               const lines = [];
               for (const pr of prRatios) {
-                const base = masterByKey.get(pr.key);
+                const base = baselineByKey.get(pr.key);
                 if (!isFiniteNumber(base) || base <= 0) {
-                  lines.push(`- ${pr.key}: PR **${pr.value.toFixed(2)}×** (no master baseline)`);
+                  lines.push(
+                    `- ${pr.key}: PR **${pr.value.toFixed(2)}×** (no \`${baselineBranch}\` baseline)`,
+                  );
                   continue;
                 }
                 const delta = (pr.value - base) / base;
@@ -246,30 +288,33 @@ jobs:
                 const bad = delta < -maxDrop;
                 if (bad) {
                   regressions.push(
-                    `${pr.key}: ${pr.value.toFixed(2)}× vs master ${base.toFixed(2)}× (${pct}; limit -${(maxDrop * 100).toFixed(0)}%)`,
+                    `${pr.key}: ${pr.value.toFixed(2)}× vs ${baselineBranch} ${base.toFixed(2)}× (${pct}; limit -${(maxDrop * 100).toFixed(0)}%)`,
                   );
                 }
                 lines.push(
-                  `- ${pr.key}: PR **${pr.value.toFixed(2)}×** vs master **${base.toFixed(2)}×** (${pct})${bad ? ' ❌' : ''}`,
+                  `- ${pr.key}: PR **${pr.value.toFixed(2)}×** vs \`${baselineBranch}\` **${base.toFixed(2)}×** (${pct})${bad ? ' ❌' : ''}`,
                 );
               }
-              const runLink = masterRunId
-                ? ` · [master run](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${masterRunId})`
+              const runLink = baselineRunId
+                ? ` · [\`${baselineBranch}\`](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${baselineRunId})`
                 : '';
-              vsMaster = [
+              vsBaseline = [
                 '',
-                `### vs master (sticky ratios)${runLink}`,
+                `### vs \`${baselineBranch}\` (sticky ratios)${runLink}`,
                 '',
                 ...lines,
                 '',
-                `_Gate: fail if a sticky ratio drops more than ${(maxDrop * 100).toFixed(0)}% vs master._`,
+                `_Gate: fail if a sticky ratio drops more than ${(maxDrop * 100).toFixed(0)}% vs \`${baselineBranch}\`._`,
               ].join('\n');
+              if (baselineFallback) {
+                fallbackNote = `\n_No successful Bench on PR base \`${baselineRequested}\`; fell back to \`master\`._\n`;
+              }
             } else {
-              vsMaster =
-                '\n_No successful master Bench baseline — ratio gate skipped._\n';
+              vsBaseline =
+                '\n_No matching exact-SHA `push`/`workflow_dispatch` Bench run for the PR base commit; ratio gate skipped._\n';
             }
 
-            // Hop counts sticky + gate: fail if Mesh > master OR Mesh > Hive
+            // Hop counts sticky + gate: fail if Mesh > PR-base Mesh OR Mesh > Hive
             // Router QP for that query. No ceil(Hive×1.15)+2 cushion. No cold plan Hz.
             function loadPlanningLargeHops(dir, runner) {
               const p = path.join(dir, `bench-results-${runner}`, 'planning-large-hops.json');
@@ -281,8 +326,8 @@ jobs:
               }
             }
             const hopsPr = loadPlanningLargeHops(root, 'node');
-            const hopsMaster = masterAvailable
-              ? loadPlanningLargeHops('master-bench-artifacts', 'node')
+            const hopsBaseline = baselineAvailable
+              ? loadPlanningLargeHops('baseline-bench-artifacts', 'node')
               : null;
             let hopsBlock = '';
             if (hopsPr?.queries) {
@@ -290,13 +335,13 @@ jobs:
                 '',
                 '### planning-large hop counts',
                 '',
-                '| Query | Mesh hops | Hive Router QP | vs master Mesh |',
+                `| Query | Mesh hops | Hive Router QP | vs \`${baselineBranch}\` Mesh |`,
                 '|---|---:|---:|---:|',
               ];
               for (const [name, row] of Object.entries(hopsPr.queries)) {
                 const backbone = row.backbone;
                 const hive = row.hiveRouterRustQp;
-                const masterHop = hopsMaster?.queries?.[name]?.backbone;
+                const baselineHop = hopsBaseline?.queries?.[name]?.backbone;
                 let vs = '—';
                 let hopBad = false;
                 if (isFiniteNumber(backbone) && isFiniteNumber(hive) && backbone > hive) {
@@ -305,17 +350,17 @@ jobs:
                     `${name}: Mesh ${backbone} hops > Hive Router QP ${hive}`,
                   );
                 }
-                if (isFiniteNumber(backbone) && isFiniteNumber(masterHop)) {
-                  const d = backbone - masterHop;
-                  vs = `${backbone} vs ${masterHop} (${d >= 0 ? '+' : ''}${d})`;
-                  if (backbone > masterHop) {
+                if (isFiniteNumber(backbone) && isFiniteNumber(baselineHop)) {
+                  const d = backbone - baselineHop;
+                  vs = `${backbone} vs ${baselineHop} (${d >= 0 ? '+' : ''}${d})`;
+                  if (backbone > baselineHop) {
                     hopBad = true;
                     regressions.push(
-                      `${name}: Mesh ${backbone} hops > master ${masterHop} (+${d})`,
+                      `${name}: Mesh ${backbone} hops > ${baselineBranch} ${baselineHop} (+${d})`,
                     );
                   }
                 } else if (isFiniteNumber(backbone)) {
-                  vs = `${backbone} (no master hops baseline)`;
+                  vs = `${backbone} (no \`${baselineBranch}\` hops baseline)`;
                 }
                 lines.push(
                   `| \`${name}\` | ${backbone} | ${hive} | ${vs}${hopBad ? ' ❌' : ''} |`,
@@ -329,7 +374,7 @@ jobs:
               }
               lines.push(
                 '',
-                '_Hop gate: fail if Mesh hops > master hops, or Mesh hops > Hive Router QP hops. No cold plan Hz._',
+                `_Hop gate: fail if Mesh hops > \`${baselineBranch}\` hops, or Mesh hops > Hive Router QP hops. No cold plan Hz._`,
               );
               hopsBlock = lines.join('\n');
             }
@@ -343,8 +388,9 @@ jobs:
               '',
               table.trim(),
               ratioBlock,
-              vsMaster,
+              vsBaseline,
               hopsBlock,
+              fallbackNote,
               '',
               '_Updated by the Bench workflow (sticky)._',
             ].join('\n');
@@ -361,6 +407,6 @@ jobs:
       - name: Fail on sticky Hz or hop regression
         if: steps.md.outputs.has_regress == 'true'
         run: |
-          echo "Sticky bench regression (Hz vs master and/or hop counts):"
+          echo "Sticky bench regression (Hz vs PR base and/or hop counts):"
           cat bench-ratio-regressions.txt
           exit 1

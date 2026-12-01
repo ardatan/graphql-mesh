@@ -38,6 +38,7 @@ import { BackboneStatus, getBackboneStatus } from './backbone/backboneStatus.js'
 import { defaultMergedResolver as backboneDefaultMergedResolver } from './backbone/defaultMergedResolver.js';
 import { isPlanResolvedField } from './backbone/planResolvedFields.js';
 import { installRootProxyingResolvers } from './backbone/rootProxyingResolvers.js';
+import { getStitchingInfo } from './getStitchingInfo.js';
 import { resolveLocalFieldResult } from './resolveLocalFieldResult.js';
 import { addStitchingInfo, completeStitchingInfo, createStitchingInfo } from './stitchingInfo.js';
 import {
@@ -165,8 +166,8 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
     const before = schema;
     const next = onStitchedSchema(schema) || schema;
     if (next !== before) {
-      const beforeInfo = before.extensions?.stitchingInfo;
-      const nextInfo = next.extensions?.stitchingInfo;
+      const beforeInfo = getStitchingInfo(before);
+      const nextInfo = getStitchingInfo(next);
       if (beforeInfo != null && nextInfo == null) {
         const extensions = { ...next.extensions, stitchingInfo: beforeInfo };
         schema = new GraphQLSchema({ ...next.toConfig(), extensions });
@@ -179,10 +180,7 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
   // Re-apply after onStitchedSchema so a replacement stitchingInfo still gets
   // progressive-override metadata from stitch opts (federation no longer writes
   // these via schemaExtensions / post-hook mutation).
-  applyProgressiveOverrideOpts(
-    schema.extensions?.stitchingInfo as StitchingInfo | undefined,
-    options,
-  );
+  applyProgressiveOverrideOpts(getStitchingInfo(schema), options);
 
   // Shared executor + root proxies (plan/locals from info.schema).
   return installRootProxyingResolvers(schema);

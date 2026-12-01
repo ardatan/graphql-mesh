@@ -173,13 +173,16 @@ export function executor(
   const plan = getCachedPlan(schema, request, operation);
 
   if (plan.incomplete) {
+    // Dedupe: the same @resolveTo / ownership miss can be recorded from multiple
+    // planLocalFieldIsland entry points (e.g. nested + continue), which used to
+    // render as "reason; reason" in one GraphQLError.
+    const reasons = [...new Set(plan.incompleteReasons)];
     return {
       data: null,
       errors: [
-        new GraphQLError(
-          `Incomplete stitch plan: ${plan.incompleteReasons.join('; ') || 'unknown'}`,
-          { extensions: { code: 'INCOMPLETE_STITCH_PLAN' } },
-        ),
+        new GraphQLError(`Incomplete stitch plan: ${reasons.join('; ') || 'unknown'}`, {
+          extensions: { code: 'INCOMPLETE_STITCH_PLAN' },
+        }),
       ],
     };
   }
