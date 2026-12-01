@@ -27,6 +27,7 @@ import {
 import { memoize1, memoize2, memoize3 } from '@graphql-tools/utils';
 import { coalesceAdjacentDelegationMaps, optimizeDelegationMap } from './delegationPlanOptimize.js';
 import { getFieldsNotInSubschema } from './getFieldsNotInSubschema.js';
+import { getStitchingInfo } from './getStitchingInfo.js';
 import {
   memoizeDelegationPlanBuilder,
   parentFieldPresenceKey,
@@ -455,14 +456,6 @@ export const calculateSelectionScore = memoize2(function calculateSelectionScore
   return score;
 });
 
-function getStitchingInfo(schema: GraphQLSchema): StitchingInfo {
-  const stitchingInfo = schema.extensions?.stitchingInfo as StitchingInfo | undefined;
-  if (!stitchingInfo) {
-    throw new Error(`Schema is not a stitched schema.`);
-  }
-  return stitchingInfo;
-}
-
 export function createDelegationPlanBuilder(mergedTypeInfo: MergedTypeInfo): DelegationPlanBuilder {
   mergedTypeInfo.nonMemoizedDelegationPlanBuilder = function delegationPlanBuilder(
     schema: GraphQLSchema,
@@ -475,6 +468,9 @@ export function createDelegationPlanBuilder(mergedTypeInfo: MergedTypeInfo): Del
     parent?: any,
   ): Array<Map<Subschema, SelectionSetNode>> {
     const stitchingInfo = getStitchingInfo(schema);
+    if (!stitchingInfo) {
+      throw new Error(`Schema is not a stitched schema.`);
+    }
     const targetSubschemas = mergedTypeInfo?.targetSubschemas.get(sourceSubschema);
     if (!targetSubschemas || !targetSubschemas.length) {
       return [];

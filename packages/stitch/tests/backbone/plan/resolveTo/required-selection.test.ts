@@ -2,8 +2,8 @@ import { parse, print } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
-import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../src/backbone/index';
-import { stitchSchemas } from '../../../src/stitchSchemas';
+import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../src/backbone/index';
+import { stitchSchemas } from '../../../../src/stitchSchemas';
 
 async function exec(
   executor: ReturnType<typeof getBackboneExecutorBySchema>,

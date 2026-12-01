@@ -53,6 +53,7 @@ import {
   type ExecutionResult,
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import { getStitchingInfo } from '../getStitchingInfo.js';
 import { asGetArgumentValuesVariables } from '../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import {
@@ -63,6 +64,14 @@ import {
   resolveContextAncestor,
   stableStringifyContext,
 } from './contextArguments.js';
+import { executeResolveToBatchFetch } from './execute/resolveTo/batch.js';
+import {
+  coerceProjectedResolveToLeaf,
+  extractResolveToResult,
+  parseResolveToResultSegments,
+  prepareResolveToWriteValue,
+  resolveToHopReturnType,
+} from './execute/resolveTo/write.js';
 import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
@@ -79,14 +88,6 @@ import {
   freshWaits,
   type ScheduledHop,
 } from './planSchedule.js';
-import { executeResolveToBatchFetch } from './resolveTo/execute/batch.js';
-import {
-  coerceProjectedResolveToLeaf,
-  extractResolveToResult,
-  parseResolveToResultSegments,
-  prepareResolveToWriteValue,
-  resolveToHopReturnType,
-} from './resolveTo/execute/write.js';
 import { getOriginalRootResolve } from './rootProxyingResolvers.js';
 import { ensureVariableValue, evaluateRunIf } from './runIf.js';
 import type {
@@ -3858,7 +3859,7 @@ function executeFetchNode(
   }
   const parents: Array<Record<string, any>> = parentsWithPaths.map(pp => pp.parent);
 
-  const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+  const stitchingInfo = getStitchingInfo(ctx.schema);
   const mergedTypeInfo = stitchingInfo?.mergedTypes[node.entityTypeName];
   if (!mergedTypeInfo) {
     return;
@@ -4005,7 +4006,7 @@ function executeFetchNode(
         ),
       resolverResult => {
         if (resolverResult == null || typeof resolverResult !== 'object') {
-          const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+          const stitchingInfo = getStitchingInfo(ctx.schema);
           for (const { parent: p } of siblings) {
             markNullEntityKeys(
               p,
@@ -4080,7 +4081,7 @@ function tryExecuteEntitiesBatch(
   const parents = parentsWithPaths.map(pp => pp.parent);
   const parentGatewayPaths = parentsWithPaths.map(pp => pp.gatewayPath);
 
-  const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+  const stitchingInfo = getStitchingInfo(ctx.schema);
   const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
   const keyFn = entry.key;
   const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
@@ -4164,7 +4165,7 @@ function tryExecuteEntitiesBatch(
           parents[i]!,
           hopSubschema,
           typeName,
-          ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined,
+          getStitchingInfo(ctx.schema),
           node.selectionSet,
         );
         continue;
@@ -5499,7 +5500,7 @@ function executeBatchFetchNode(
                   prep.parents[i]!,
                   node.subschema,
                   prep.entityTypeName,
-                  ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined,
+                  getStitchingInfo(ctx.schema),
                   // Alias selection may differ; stamp from type keys only.
                 );
                 continue;

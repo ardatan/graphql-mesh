@@ -10,6 +10,7 @@ import {
 import { isExternalObject, type StitchingInfo, type Subschema } from '@graphql-tools/delegate';
 import { mergeDeep } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
+import { getStitchingInfo } from './getStitchingInfo.js';
 
 // presence-based only: values are not type-checked, a null leaf counts as
 // satisfied while a null object with a requested sub-selection does not
@@ -71,7 +72,7 @@ export function resolveLocalFieldResult<TContext extends Record<string, any> = R
   result: any,
   context: TContext,
   info: GraphQLResolveInfo,
-  stitchingInfo = info.schema.extensions?.stitchingInfo as StitchingInfo<TContext>,
+  stitchingInfo = getStitchingInfo<TContext>(info.schema),
   providedFields?: ReadonlySet<string>,
 ): any {
   if (stitchingInfo == null || result == null) {

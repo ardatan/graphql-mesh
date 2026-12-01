@@ -1,6 +1,5 @@
 import { GraphQLError, Kind, OperationTypeNode, parse, print } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
-import type { StitchingInfo } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import {
@@ -13,6 +12,7 @@ import {
   localFieldHopContractKey,
   type StitchPlanNode,
 } from '../../src/backbone/index';
+import { getStitchingInfo } from '../../src/getStitchingInfo';
 import { stitchSchemas } from '../../src/stitchSchemas';
 
 /** Mesh `@resolveTo` directive + scalar for typeDefs-based plan-execute cases. */
@@ -1050,7 +1050,7 @@ describe('stitching backbone', () => {
       },
     });
 
-    const stitchingInfo = schema.extensions?.['stitchingInfo'] as StitchingInfo;
+    const stitchingInfo = getStitchingInfo(schema)!;
     expect(stitchingInfo.localFields.get('Query')?.has('me')).toBe(true);
 
     const executor = getBackboneExecutorBySchema(schema);
@@ -1198,7 +1198,7 @@ describe('stitching backbone', () => {
       },
     });
 
-    const stitchingInfo = schema.extensions?.['stitchingInfo'] as StitchingInfo;
+    const stitchingInfo = getStitchingInfo(schema)!;
     expect(stitchingInfo.localFields.get('Query')?.has('Group')).toBe(true);
     expect(stitchingInfo.localFields.get('GroupQuery')?.has('echo')).toBe(true);
 
@@ -8853,7 +8853,7 @@ describe('stitching backbone', () => {
       },
     });
 
-    const stitchingInfo = schema.extensions?.['stitchingInfo'] as StitchingInfo;
+    const stitchingInfo = getStitchingInfo(schema)!;
     expect(stitchingInfo.localFields.get('TargetType')?.has('label')).toBe(true);
 
     const document = parse(/* GraphQL */ `
@@ -8967,7 +8967,7 @@ describe('stitching backbone', () => {
       },
     });
 
-    const stitchingInfo = schema.extensions?.['stitchingInfo'] as StitchingInfo;
+    const stitchingInfo = getStitchingInfo(schema)!;
     expect(stitchingInfo.localFields.get('Book')?.has('author')).toBe(true);
 
     const document = parse(/* GraphQL */ `

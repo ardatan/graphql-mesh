@@ -33,6 +33,7 @@ import {
   getDirectiveExtensions,
   parseSelectionSet,
 } from '@graphql-tools/utils';
+import { getStitchingInfo } from '../getStitchingInfo.js';
 import {
   buildContextArgumentsForFetch,
   getContextProviders,
@@ -45,9 +46,6 @@ import {
 } from './contextArguments.js';
 import { isLocalField } from './localFields.js';
 import { getBatchedMergeEntry, inferMergeArgName } from './mergeEntry.js';
-import { buildPlanSchedule, collectExecutableHops, planHasCondition } from './planSchedule.js';
-import { flattenPlanControlFlow } from './planShape.js';
-import { preparePlanDocuments } from './preparePlanDocuments.js';
 import {
   argsFromFieldArgTemplates,
   argsFromParentTemplates,
@@ -62,8 +60,7 @@ import {
   resolveToWriteNeededParentPaths,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
   sourceArgsSupportedByResolveToWrite,
-  wrapSelectionUnderResultPath,
-} from './resolveTo/plan/config.js';
+} from './plan/resolveTo/config.js';
 import {
   ensureResolveToKeyFieldDeps,
   isolateResolveToDepAgainstSelection,
@@ -71,7 +68,10 @@ import {
   remapRootPathsInResolveToTemplates,
   resolveToRssRemapsForField,
   type PlanCtx,
-} from './resolveTo/plan/deps.js';
+} from './plan/resolveTo/deps.js';
+import { buildPlanSchedule, collectExecutableHops, planHasCondition } from './planSchedule.js';
+import { flattenPlanControlFlow } from './planShape.js';
+import { preparePlanDocuments } from './preparePlanDocuments.js';
 import {
   andRunIf,
   collectVariableDefaults,
@@ -4192,16 +4192,15 @@ function unionAbstractResolveToSelectionsOntoConcrete(
           clientFieldWithOccurrenceRunIfGates(abstract),
         );
         const resultPath = absorbed.resolveToWrite.resultPath;
-        // Preserve configured sourceSelectionSet (source field names). Only fall
-        // back to wrapping gateway client fields when no override is set.
-        const sourceSelection = absorbed.resolveToWrite.sourceSelectionSet
-          ? resolveToSourceSelection(mergedClient.selectionSet, {
-              result: resultPath,
-              sourceSelectionSet: absorbed.resolveToWrite.sourceSelectionSet,
-              resultType: absorbed.resolveToWrite.resultType,
-              valueKeyField: absorbed.resolveToWrite.valueKeyField,
-            })
-          : wrapSelectionUnderResultPath(mergedClient.selectionSet, resultPath);
+        // Always rebuild via resolveToSourceSelection so resultType /
+        // sourceSelectionSet / valueKeyField stay intact when absorbing
+        // abstract siblings (wrapSelectionUnderResultPath alone drops resultType).
+        const sourceSelection = resolveToSourceSelection(mergedClient.selectionSet, {
+          result: resultPath,
+          sourceSelectionSet: absorbed.resolveToWrite.sourceSelectionSet,
+          resultType: absorbed.resolveToWrite.resultType,
+          valueKeyField: absorbed.resolveToWrite.valueKeyField,
+        });
         absorbed = {
           ...absorbed,
           rootField: absorbed.rootField
@@ -6673,7 +6672,7 @@ export function buildStitchPlan(
   activeLabels?: Iterable<string> | null,
 ): StitchPlan {
   const incompleteReasons: string[] = [];
-  const stitchingInfo = schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+  const stitchingInfo = getStitchingInfo(schema);
 
   if (!stitchingInfo) {
     return {

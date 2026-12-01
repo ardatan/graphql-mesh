@@ -613,7 +613,10 @@ export function executeResolveToBatchFetch(
                   originalError: err instanceof Error ? err : undefined,
                   path: harvestBasePath,
                 });
-          const suffix = errorPathSuffixUnder(gqlErr.path, harvestBasePath, resultSegs);
+          // Harvest already stripped resultPath when relocating — derive the
+          // fan-out suffix from that path only (a second strip would drop a
+          // nested field that reuses a resultPath segment, e.g. profile.profile).
+          const suffix = errorPathSuffixUnder(gqlErr.path, harvestBasePath);
           for (const gatewayPath of gatewayPaths) {
             ctx.errors.push(
               new GraphQLError(gqlErr.message, {
