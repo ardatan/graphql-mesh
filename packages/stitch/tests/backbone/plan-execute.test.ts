@@ -1913,6 +1913,371 @@ describe('stitching backbone', () => {
     expect(node.resolveToWrite.argsFromParent).toEqual({ id: 'meta' });
   });
 
+  it('keeps union JSON-pointer {root.account#/id} on Island', () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+        }
+        type Query {
+          complexData(id: String!): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          complexData: () => ({ key: 'x' }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        union Account = PersonalAccount
+        type PersonalAccount {
+          id: String
+        }
+        type Target {
+          account: Account
+          complexDataItem: Item
+        }
+        type Item {
+          key: String
+        }
+        extend type Query {
+          targets: [Target]
+        }
+      `,
+      resolvers: {
+        Query: {
+          targets: () => [{ account: { id: 'a1', __typename: 'PersonalAccount' } }],
+        },
+        Account: {
+          __resolveType: () => 'PersonalAccount',
+        },
+        Target: {
+          complexDataItem: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Target') as any).getFields().complexDataItem;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'complexData',
+            sourceArgs: { id: '{root.account#/id}' },
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        targets {
+          complexDataItem {
+            key
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findComplex = (n: any): any => {
+      if (!n) return null;
+      if (
+        (n.kind === 'Island' || n.kind === 'Fetch') &&
+        (n.fieldNode?.name?.value === 'complexDataItem' ||
+          n.resolveToWrite?.responseKey === 'complexDataItem')
+      ) {
+        return n;
+      }
+      if (n.continue) {
+        const c = findComplex(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findComplex(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    expect(findComplex(plan.root)?.kind).toBe('Island');
+  });
+
+  it('injects valueKeyField under result path inside sourceSelectionSet', () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String
+        }
+        type Wrapper {
+          items: [Author]
+          id: ID
+        }
+        type Query {
+          authors(ids: [ID!]!): Wrapper
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: () => ({ items: [], id: 'wrap' }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Book {
+          authorId: ID
+          author: Author
+        }
+        type Author {
+          id: ID!
+          name: String
+        }
+        extend type Query {
+          books: [Book]
+        }
+      `,
+      resolvers: {
+        Query: {
+          books: () => [{ authorId: 'a1' }],
+        },
+        Book: {
+          author: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Book') as any).getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'authors',
+            keysArg: 'ids',
+            keyField: 'authorId',
+            result: 'items',
+            valueKeyField: 'id',
+            sourceSelectionSet: '{ items { name } }',
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        books {
+          author {
+            name
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findBatch = (n: any): any => {
+      if (!n) return null;
+      if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') {
+        return n;
+      }
+      if (n.continue) {
+        const c = findBatch(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findBatch(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const node = findBatch(plan.root);
+    expect(node?.kind).toBe('BatchFetch');
+    const printed = print(node.resolveToBatch.rootField.selectionSet).replace(/\s+/g, ' ');
+    // Key under items, not as a sibling of items on the wrapper.
+    expect(printed).toMatch(/items\s*\{\s*(?:name\s+id|id\s+name)\s*\}/);
+    expect(printed).not.toMatch(/\}\s*id\b/);
+  });
+
+  it('preserves mixed named+integer deepSet destinations as an object', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        scalar JSON
+        type Item {
+          key: String
+        }
+        type Query {
+          byPayload(payload: JSON!): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          byPayload: (_: unknown, { payload }: { payload: Record<string, any> }) => ({
+            key: `p:${payload['01']}:${payload['0']}`,
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Target {
+          a: String
+          b: String
+          complexDataItem: Item
+        }
+        type Item {
+          key: String
+        }
+        extend type Query {
+          targets: [Target]
+        }
+      `,
+      resolvers: {
+        Query: {
+          targets: () => [{ a: 'named', b: 'idx' }],
+        },
+        Target: {
+          complexDataItem: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Target') as any).getFields().complexDataItem;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'byPayload',
+            // Leading zero is not an integer-string segment; `0` is. Mixed
+            // destinations must keep both keys on one object.
+            sourceArgs: {
+              'payload.01': '{root.a}',
+              'payload.0': '{root.b}',
+            },
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        targets {
+          complexDataItem {
+            key
+          }
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      targets: [{ complexDataItem: { key: 'p:named:idx' } }],
+    });
+  });
+
+  it('sets info.path.typename from gateway parent on resolveToWrite interpolation', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+        }
+        type Query {
+          complexData(id: String!): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          complexData: (_: unknown, { id }: { id: string }) => ({ key: `from:${id}` }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Target {
+          id: String
+          complexDataItem: Item
+        }
+        type Item {
+          key: String
+        }
+        extend type Query {
+          targets: [Target]
+        }
+      `,
+      resolvers: {
+        Query: {
+          targets: () => [{ id: 't1' }],
+        },
+        Target: {
+          complexDataItem: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Target') as any).getFields().complexDataItem;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'complexData',
+            sourceArgs: { id: '{info.path.typename}' },
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        targets {
+          complexDataItem {
+            key
+          }
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      targets: [{ complexDataItem: { key: 'from:Target' } }],
+    });
+  });
+
   it('does not pass gateway returnType into resolveToWrite delegateToSchema', async () => {
     // High-prio Copilot: gateway String + remote object + resultPath must not
     // coerce the wrapper as String before extraction.
@@ -4637,6 +5002,18 @@ describe('stitching backbone', () => {
         }
         type Query {
           wrapped(id: ID!): Wrapper
+  it('preserves sourceSelectionSet args when merging overlapping resolveToWrite fragments', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+          extra: String
+        }
+        type Wrapper {
+          items(limit: Int!): [Item]
+        }
+        type Query {
+          complexData(id: String!): Wrapper
         }
       `,
       resolvers: {
@@ -4706,6 +5083,74 @@ describe('stitching backbone', () => {
           projected {
             profile {
               name
+          complexData: (_: unknown, { id }: { id: string }) => ({
+            items: ({ limit }: { limit: number }) =>
+              Array.from({ length: limit }, (_, i) => ({
+                key: `k:${id}:${i}`,
+                extra: `e:${id}:${i}`,
+              })),
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Target {
+          id: String
+          complexDataItem: Item
+        }
+        type Item {
+          key: String
+          extra: String
+        }
+        extend type Query {
+          targets: [Target]
+        }
+      `,
+      resolvers: {
+        Query: {
+          targets: () => [{ id: 't1' }],
+        },
+        Target: {
+          complexDataItem: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Target') as any).getFields().complexDataItem;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'complexData',
+            sourceArgs: { id: '{root.id}' },
+            result: 'items[0]',
+            // Override must survive LocalField merge (limit is required remotely).
+            sourceSelectionSet: '{ items(limit: 1) { key extra } }',
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        targets {
+          ... on Target {
+            complexDataItem {
+              key
+            }
+          }
+          ... on Target {
+            complexDataItem {
+              extra
             }
           }
         }
@@ -4730,6 +5175,28 @@ describe('stitching backbone', () => {
     const fieldPaths = (atField.errors ?? []).map(e => (e as GraphQLError).path?.join('.'));
     expect(fieldPaths).toContain('book.projected');
     expect(fieldPaths.some(p => p?.includes('items'))).toBe(false);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findComplex = (n: any, acc: any[] = []): any[] => {
+      if (!n) return acc;
+      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') acc.push(n);
+      if (n.continue) findComplex(n.continue, acc);
+      if (n.nodes) for (const c of n.nodes) findComplex(c, acc);
+      return acc;
+    };
+    const hops = findComplex(plan.root);
+    expect(hops).toHaveLength(1);
+    expect(hops[0].resolveToWrite.sourceSelectionSet).toBe('{ items(limit: 1) { key extra } }');
+    const printed = print(hops[0].rootField.selectionSet);
+    expect(printed).toMatch(/items\s*\(\s*limit:\s*1\s*\)/);
+    expect(printed).toContain('key');
+    expect(printed).toContain('extra');
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      targets: [{ complexDataItem: { key: 'k:t1:0', extra: 'e:t1:0' } }],
+    });
   });
 
   it('harvestEmbeddedErrors strips resultPath before walk-leaf suffix fallback', async () => {
@@ -5177,6 +5644,131 @@ describe('stitching backbone', () => {
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({
       books: [{ author: { id: '1', name: 'Jane Doe' } }],
+    });
+  });
+
+  it('merges overlapping BatchFetch fragments with resultType when client omits valueKeyField', async () => {
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        union Person = Author
+        type Author {
+          id: ID!
+          name: String!
+          bio: String
+        }
+        type Query {
+          people(ids: [ID!]!): [Person]
+        }
+      `,
+      resolvers: {
+        Query: {
+          people: (_: unknown, { ids }: { ids: string[] }) =>
+            ids.map(id =>
+              id === '1' ? { __typename: 'Author', id: '1', name: 'Jane', bio: 'bio' } : null,
+            ),
+        },
+        Person: {
+          __resolveType: () => 'Author',
+        },
+      },
+    });
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          authorId: ID!
+        }
+        type Query {
+          books: [Book]
+        }
+      `,
+      resolvers: {
+        Query: {
+          books: () => [{ id: '0', authorId: '1' }],
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+        { name: 'books', schema: books, executor: createDefaultExecutor(books) },
+      ],
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+          bio: String
+        }
+        extend type Book {
+          author: Author
+        }
+      `,
+      resolvers: {
+        Book: {
+          author: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Book') as any).getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'people',
+            keyField: 'authorId',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+            resultType: 'Author',
+          },
+        ],
+      },
+    };
+    // Client omits `id` (the join key) across both overlapping fragments.
+    const document = parse(/* GraphQL */ `
+      {
+        books {
+          ... on Book {
+            author {
+              name
+            }
+          }
+          ... on Book {
+            author {
+              bio
+            }
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const batches: any[] = [];
+    const walk = (n: any) => {
+      if (!n) return;
+      if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') batches.push(n);
+      if (n.continue) walk(n.continue);
+      if (n.nodes) for (const c of n.nodes) walk(c);
+    };
+    walk(plan.root);
+    expect(batches).toHaveLength(1);
+    expect(batches[0].resolveToBatch.resultType).toBe('Author');
+    expect(batches[0].resolveToBatch.valueKeyField).toBe('id');
+    const printed = print(batches[0].resolveToBatch.rootField.selectionSet).replace(/\s+/g, ' ');
+    // Key injected inside resultType fragment after merge; client never asked for it.
+    expect(printed).toMatch(
+      /\.\.\.\s*on\s+Author\s*\{\s*(?:(?:name|bio|id)\s+){2}(?:name|bio|id)\s*\}/,
+    );
+    expect(printed).toContain('id');
+    expect(printed).toContain('name');
+    expect(printed).toContain('bio');
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      books: [{ author: { name: 'Jane', bio: 'bio' } }],
     });
   });
 

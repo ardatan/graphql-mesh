@@ -3170,10 +3170,54 @@ function namedTypeAtFieldPath(
 }
 
 /**
+ * True when a `{root…#/…}` path goes through a union (or otherwise cannot
+ * produce a nested GraphQL dependency). `fieldNodesByField` only stores Field
+ * nodes, so concrete-member fragments are not available — keep Island.
+ */
+function rootPointerRequiresIsland(
+  key: string,
+  schema?: GraphQLSchema,
+  parentTypeName?: string,
+): boolean {
+  const split = splitRootInterpolationKey(key);
+  if (!split?.pointer.length || !schema || !parentTypeName) {
+    return false;
+  }
+  const leaf = namedTypeAtFieldPath(schema, parentTypeName, split.base);
+  if (!leaf) {
+    return false;
+  }
+  if (isUnionType(leaf)) {
+    return true;
+  }
+  if (!(isObjectType(leaf) || isInterfaceType(leaf))) {
+    // Scalar / leaf: parent-only deps are valid.
+    return false;
+  }
+  let cur: GraphQLNamedType | undefined = leaf;
+  for (const seg of split.pointer) {
+    if (!cur || isUnionType(cur)) {
+      return true;
+    }
+    if (!(isObjectType(cur) || isInterfaceType(cur))) {
+      return true;
+    }
+    const field = cur.getFields()[seg];
+    if (!field) {
+      return true;
+    }
+    cur = getNamedType(field.type as GraphQLOutputType);
+  }
+  return false;
+}
+
+/**
  * Field segments to inject / coalesce for a `{root…}` key. JSON-pointer tails
- * append GraphQL field segments only when the pointed-to parent is composite
- * (`account#/id` → `account.id` on `Account`). Scalar / leaf parents keep the
+ * append GraphQL field segments only when the pointed-to parent is an object /
+ * interface (`account#/id` → `account.id`). Scalar / leaf parents keep the
  * parent field only (`meta#/foo` when `meta` is a JSON scalar → `meta`).
+ * Unions with pointer tails return null (caller Islands — see
+ * `rootPointerRequiresIsland`).
  */
 function parentFieldPathFromRootInterpolationKey(
   key: string,
@@ -3189,14 +3233,15 @@ function parentFieldPathFromRootInterpolationKey(
     return base.length ? base : null;
   }
   if (schema && parentTypeName) {
+    if (rootPointerRequiresIsland(key, schema, parentTypeName)) {
+      return null;
+    }
     const leaf = namedTypeAtFieldPath(schema, parentTypeName, base);
-    if (leaf && (isObjectType(leaf) || isInterfaceType(leaf) || isUnionType(leaf))) {
-      // Walk pointer segments only while they remain valid GraphQL fields.
-      // Unions need fragments; stop rather than inventing invalid selections.
+    if (leaf && (isObjectType(leaf) || isInterfaceType(leaf))) {
       const path = [...base];
       let cur: GraphQLNamedType | undefined = leaf;
       for (const seg of pointer) {
-        if (!cur || isUnionType(cur) || !(isObjectType(cur) || isInterfaceType(cur))) {
+        if (!cur || !(isObjectType(cur) || isInterfaceType(cur))) {
           break;
         }
         const field = cur.getFields()[seg];
@@ -3310,8 +3355,13 @@ function resolveToKeyFieldSelectsList(
  * Nested / string `sourceArgs` whose leaves only reference interpolator roots
  * we bind at execute. Destination keys may be dotted (`input.id`, `input.ids.0`);
  * execute `deepSetPath` creates array intermediates for integer segments (dset).
+ * JSON-pointer paths through unions stay Island (no concrete-member dep inject).
  */
-function sourceArgsSupportedByResolveToWrite(sourceArgs: ResolveToArgMap | undefined): boolean {
+function sourceArgsSupportedByResolveToWrite(
+  sourceArgs: ResolveToArgMap | undefined,
+  schema?: GraphQLSchema,
+  parentTypeName?: string,
+): boolean {
   if (!sourceArgs) {
     return true;
   }
@@ -3324,6 +3374,9 @@ function sourceArgsSupportedByResolveToWrite(sourceArgs: ResolveToArgMap | undef
         if (interpolationKeyHasQuotedBrackets(key)) {
           return false;
         }
+        if (rootPointerRequiresIsland(key, schema, parentTypeName)) {
+          return false;
+        }
         const root = key.split(/[.#|[\]]/, 1)[0]!;
         if (!RESOLVE_TO_WRITE_INTERPOLATION_ROOTS.has(root)) {
           return false;
@@ -3332,7 +3385,7 @@ function sourceArgsSupportedByResolveToWrite(sourceArgs: ResolveToArgMap | undef
       continue;
     }
     if (expr != null && typeof expr === 'object' && !Array.isArray(expr)) {
-      if (!sourceArgsSupportedByResolveToWrite(expr)) {
+      if (!sourceArgsSupportedByResolveToWrite(expr, schema, parentTypeName)) {
         return false;
       }
       continue;
@@ -3491,6 +3544,8 @@ function ensureSelectionContainsPath(
  * selection; otherwise wrap the client (optionally with `resultType` fragment)
  * under `result`. Inject `valueKeyField` into the client selection *before*
  * the `resultType` fragment so batch keys stay inside `... on Type { … }`.
+ * With `sourceSelectionSet` + `result`, inject the key under the result path
+ * (`items { name id }`, not wrapper-level `id` beside `items`).
  */
 function resolveToSourceSelection(
   clientSelectionSet: SelectionSetNode | undefined,
@@ -3502,22 +3557,29 @@ function resolveToSourceSelection(
   let clientSelection: SelectionSetNode;
   if (resolveTo.sourceSelectionSet) {
     clientSelection = parseSelectionSet(resolveTo.sourceSelectionSet);
-  } else {
-    clientSelection = clientSelectionSet ?? {
-      kind: Kind.SELECTION_SET,
-      selections: [],
-    };
+    if (resolveTo.valueKeyField) {
+      const resultFieldParts = parseResolveToResultPath(resolveTo.result).filter(
+        p => p.length > 0 && !/^\d+$/.test(p),
+      );
+      const keyParts = parseResolveToResultPath(resolveTo.valueKeyField);
+      clientSelection = ensureSelectionContainsPath(clientSelection, [
+        ...resultFieldParts,
+        ...keyParts,
+      ]);
+    }
+    // Classic: sourceSelectionSet is the full remote selection; `result` is
+    // only used for payload extraction at execute.
+    return clientSelection;
   }
+  clientSelection = clientSelectionSet ?? {
+    kind: Kind.SELECTION_SET,
+    selections: [],
+  };
   if (resolveTo.valueKeyField) {
     clientSelection = ensureSelectionContainsPath(
       clientSelection,
       parseResolveToResultPath(resolveTo.valueKeyField),
     );
-  }
-  if (resolveTo.sourceSelectionSet) {
-    // Classic: sourceSelectionSet is the full remote selection; `result` is
-    // only used for payload extraction at execute.
-    return clientSelection;
   }
   if (resolveTo.resultType) {
     clientSelection = {
@@ -3837,8 +3899,8 @@ function planLocalFieldIsland(
       remoteHasField &&
       resolveTo.keysArg &&
       resolveTo.keyField &&
-      sourceArgsSupportedByResolveToWrite(resolveTo.additionalArgs) &&
-      sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs)
+      sourceArgsSupportedByResolveToWrite(resolveTo.additionalArgs, schema, parentTypeName) &&
+      sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs, schema, parentTypeName)
     ) {
       // Inject valueKeyField into the client subtree first, then wrap under
       // `result` (`{ items { name id } }`, not `{ items { name } id }`), unless
@@ -3938,7 +4000,7 @@ function planLocalFieldIsland(
       !resolveTo.keysArg &&
       !resolveTo.keyField &&
       !resolveTo.valueKeyField &&
-      sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs)
+      sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs, schema, parentTypeName)
     ) {
       const sourceArgs = resolveTo.sourceArgs;
       const flatTemplates = flattenSourceArgTemplates(sourceArgs);
