@@ -2379,6 +2379,7 @@ function ensureResolveToKeyFieldDeps(
   typeName: string,
   fieldNodes: readonly FieldNode[],
   stack: Set<string> = new Set(),
+  fragments: Record<string, FragmentDefinitionNode> = EMPTY_FRAGMENTS,
 ): void {
   const parentType = schema.getType(typeName);
   if (!parentType || !(isObjectType(parentType) || isInterfaceType(parentType))) {
@@ -2457,12 +2458,22 @@ function ensureResolveToKeyFieldDeps(
     }
     if (isUnionType(named)) {
       for (const sel of selectionSet.selections) {
-        if (sel.kind !== Kind.INLINE_FRAGMENT || !sel.typeCondition) {
+        if (sel.kind === Kind.INLINE_FRAGMENT && sel.typeCondition) {
+          const cond = schema.getType(sel.typeCondition.name.value);
+          if (cond && (isObjectType(cond) || isInterfaceType(cond) || isUnionType(cond))) {
+            walkNested(cond, sel.selectionSet);
+          }
           continue;
         }
-        const cond = schema.getType(sel.typeCondition.name.value);
-        if (cond && (isObjectType(cond) || isInterfaceType(cond) || isUnionType(cond))) {
-          walkNested(cond, sel.selectionSet);
+        if (sel.kind === Kind.FRAGMENT_SPREAD) {
+          const fragment = fragments[sel.name.value];
+          if (!fragment) {
+            continue;
+          }
+          const cond = schema.getType(fragment.typeCondition.name.value);
+          if (cond && (isObjectType(cond) || isInterfaceType(cond) || isUnionType(cond))) {
+            walkNested(cond, fragment.selectionSet);
+          }
         }
       }
       return;
@@ -2480,12 +2491,33 @@ function ensureResolveToKeyFieldDeps(
         } else {
           walkNested(named, sel.selectionSet);
         }
+      } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+        const fragment = fragments[sel.name.value];
+        if (!fragment) {
+          continue;
+        }
+        const condType = schema.getType(fragment.typeCondition.name.value);
+        if (
+          condType &&
+          (isObjectType(condType) || isInterfaceType(condType) || isUnionType(condType))
+        ) {
+          walkNested(condType, fragment.selectionSet);
+        } else {
+          walkNested(named, fragment.selectionSet);
+        }
       }
     }
     if (nestedFields.length) {
       // Registers this type's `@resolveTo` deps and recurses into nested
       // selections (including further object/interface/union fields).
-      ensureResolveToKeyFieldDeps(schema, stitchingInfo, named.name, nestedFields, stack);
+      ensureResolveToKeyFieldDeps(
+        schema,
+        stitchingInfo,
+        named.name,
+        nestedFields,
+        stack,
+        fragments,
+      );
     }
   };
   for (const fieldNode of fieldNodes) {
@@ -2506,8 +2538,9 @@ function expandFieldDependencies(
   stitchingInfo: StitchingInfo,
   typeName: string,
   fieldNodes: FieldNode[],
+  fragments: Record<string, FragmentDefinitionNode> = EMPTY_FRAGMENTS,
 ): FieldNode[] {
-  ensureResolveToKeyFieldDeps(schema, stitchingInfo, typeName, fieldNodes);
+  ensureResolveToKeyFieldDeps(schema, stitchingInfo, typeName, fieldNodes, new Set(), fragments);
   const fieldNodesByField = stitchingInfo.fieldNodesByField?.[typeName];
   if (!fieldNodesByField) {
     return fieldNodes;
@@ -5255,7 +5288,7 @@ function planRootField(
 
   const withDeps =
     returnTypeName && requested.length
-      ? expandFieldDependencies(schema, stitchingInfo, returnTypeName, requested)
+      ? expandFieldDependencies(schema, stitchingInfo, returnTypeName, requested, fragments)
       : requested;
 
   // Preserve inline-fragment @skip/@include wrappers for subgraph evaluation.
@@ -6554,6 +6587,7 @@ function planRootField(
           stitchingInfo,
           returnType.name,
           interfaceFields,
+          fragments,
         );
         const bridge = withDeps.filter(
           fn =>
@@ -6671,7 +6705,13 @@ function planRootField(
       if (!missing.length) {
         continue;
       }
-      const withDeps = expandFieldDependencies(schema, stitchingInfo, concrete.name, missing);
+      const withDeps = expandFieldDependencies(
+        schema,
+        stitchingInfo,
+        concrete.name,
+        missing,
+        fragments,
+      );
       const bridge = withDeps.filter(
         fn =>
           fn.name.value !== '__typename' &&
@@ -6746,6 +6786,7 @@ function planRootField(
       stitchingInfo,
       returnTypeName,
       followUpFieldNodes,
+      fragments,
     );
     const bridges = withDeps.filter(
       fn =>
@@ -8035,9 +8076,7 @@ function resolveToArgsDependsOn(
   // provider for `{root.id}` / sibling deps. Ordinary entity Fetches still use
   // selection-based matching.
   const provided = earlier.resolveToWrite
-    ? new Set(
-        earlier.resolveToWrite.responseKey ? [earlier.resolveToWrite.responseKey] : [],
-      )
+    ? new Set(earlier.resolveToWrite.responseKey ? [earlier.resolveToWrite.responseKey] : [])
     : collectSelectedFieldNames(earlier.selectionSet);
   for (const lp of laterPaths) {
     for (const ep of earlierPaths) {
@@ -12312,6 +12351,11 @@ function annotateEntityReuse(root: StitchPlanNode): StitchPlanNode {
           }
         }
       } else if (src.kind === 'BatchFetch') {
+        // resolveToBatch selectionSet is the remote return type, not parent
+        // entity fields — do not treat it as a reuse source.
+        if (src.resolveToBatch) {
+          continue;
+        }
         for (const a of src.aliases) {
           if (a.entityTypeName === hop.entityTypeName && selectionCovers(a.selectionSet, needed)) {
             const srcId = src.id ?? id;

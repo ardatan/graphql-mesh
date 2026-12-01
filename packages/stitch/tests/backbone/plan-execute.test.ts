@@ -5656,6 +5656,105 @@ describe('stitching backbone', () => {
     });
   });
 
+  it('injects resolveToBatch keyField deps through nested named fragments', async () => {
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          authors(ids: [ID]): [Author]
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: (_: unknown, { ids }: { ids: string[] }) =>
+            ids.map(id => ({ id, name: `A${id}` })),
+        },
+      },
+    });
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          authorId: ID!
+        }
+        type Library {
+          id: ID!
+          books: [Book]
+        }
+        type Query {
+          library: Library
+        }
+      `,
+      resolvers: {
+        Query: {
+          library: () => ({
+            id: 'L1',
+            books: [{ id: '0', authorId: '1' }],
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+        { name: 'books', schema: books, executor: createDefaultExecutor(books) },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Book {
+          author: Author
+        }
+      `,
+      resolvers: {
+        Book: {
+          author: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Book') as any).getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'authors',
+            keyField: 'authorId',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        library {
+          books {
+            ...BookFields
+          }
+        }
+      }
+      fragment BookFields on Book {
+        id
+        author {
+          id
+          name
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      library: {
+        books: [{ id: '0', author: { id: '1', name: 'A1' } }],
+      },
+    });
+  });
+
   // reproduction-9435: gateway-local field under a non-local list path
   // (TargetQuery.targets[] -> TargetType.complexDataItem @resolveTo).
   it('plans deeper locals under non-local nested list paths', async () => {

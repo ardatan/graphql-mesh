@@ -5425,52 +5425,60 @@ function harvestBatchResolveToErrors(
     return null;
   }
   if (typeof value === 'object') {
+    // Stack-only cycle guard: shared records at different response positions
+    // must each harvest their own errors (e.g. `[shared, shared]`).
     if (seen.has(value)) {
       return value;
     }
     seen.add(value);
   }
-  if (Array.isArray(value)) {
-    let out: any[] | null = null;
-    for (let i = 0; i < value.length; i++) {
-      const next = harvestBatchResolveToErrors(
-        value[i],
-        [...path, i] as Array<string | number>,
-        errors,
-        seen,
-      );
-      if (next !== value[i]) {
-        if (!out) {
-          out = value.slice();
+  try {
+    if (Array.isArray(value)) {
+      let out: any[] | null = null;
+      for (let i = 0; i < value.length; i++) {
+        const next = harvestBatchResolveToErrors(
+          value[i],
+          [...path, i] as Array<string | number>,
+          errors,
+          seen,
+        );
+        if (next !== value[i]) {
+          if (!out) {
+            out = value.slice();
+          }
+          out[i] = next;
         }
-        out[i] = next;
       }
+      return out ?? value;
     }
-    return out ?? value;
-  }
-  if (typeof value === 'object') {
-    const proto = Object.getPrototypeOf(value);
-    if (proto !== Object.prototype && proto !== null) {
-      return value;
-    }
-    let out: Record<string, any> | null = null;
-    for (const key of Object.keys(value as object)) {
-      const next = harvestBatchResolveToErrors(
-        value[key],
-        [...path, key] as Array<string | number>,
-        errors,
-        seen,
-      );
-      if (next !== value[key]) {
-        if (!out) {
-          out = Object.assign(Object.create(null), value) as Record<string, any>;
+    if (typeof value === 'object') {
+      const proto = Object.getPrototypeOf(value);
+      if (proto !== Object.prototype && proto !== null) {
+        return value;
+      }
+      let out: Record<string, any> | null = null;
+      for (const key of Object.keys(value as object)) {
+        const next = harvestBatchResolveToErrors(
+          value[key],
+          [...path, key] as Array<string | number>,
+          errors,
+          seen,
+        );
+        if (next !== value[key]) {
+          if (!out) {
+            out = Object.assign(Object.create(null), value) as Record<string, any>;
+          }
+          out[key] = next;
         }
-        out[key] = next;
       }
+      return out ?? value;
     }
-    return out ?? value;
+    return value;
+  } finally {
+    if (typeof value === 'object' && value != null) {
+      seen.delete(value);
+    }
   }
-  return value;
 }
 
 function isPlainOrNullProtoObject(value: unknown): value is Record<string, any> {
@@ -5532,11 +5540,9 @@ function executeResolveToBatchFetch(
         if (p == null || typeof p !== 'object' || seen.has(p)) {
           continue;
         }
-        if (
-          declaringType &&
-          (isObjectType(declaringType) || isInterfaceType(declaringType)) &&
-          !parentMatchesIslandType(p, declaringType, ctx.schema)
-        ) {
+        // resolveToBatch aliases stamp parent typenames on possibleEntityTypenames
+        // (entityTypeName is the declaring parent type).
+        if (!parentMatchesIslandType(p, alias.possibleEntityTypenames)) {
           continue;
         }
         seen.add(p);
@@ -5619,11 +5625,28 @@ function executeResolveToBatchFetch(
       parent === ctx.data && gatewayPath.length === 0 ? (ctx.rootValue ?? parent) : parent;
     const extraArgs: Record<string, any> = {};
     if (templateEntries.length) {
+      // Same resolverData shape as resolveToWrite / classic additionalResolvers
+      // (no ctx.infoStub — removed from BackboneExecutionContext).
+      const info = {
+        schema: ctx.schema,
+        parentType: getDefinedRootType(ctx.schema, ctx.operation.operation),
+        fieldName: sourceField.name.value,
+        fieldNodes: [sourceField],
+        fragments: ctx.fragments,
+        operation: ctx.operation,
+        variableValues: ctx.variableValues,
+        path: responsePathFromSegments([...gatewayPath, responseKey]) ?? {
+          typename: undefined,
+          key: responseKey,
+          prev: undefined,
+        },
+        rootValue: ctx.rootValue,
+      };
       const resolverData = {
         root: keySource,
         args: fieldArgs,
         context: ctx.contextValue,
-        info: ctx.infoStub,
+        info,
         env: typeof process !== 'undefined' ? process.env : {},
       };
       for (const [argPath, template] of templateEntries) {
@@ -5688,7 +5711,6 @@ function executeResolveToBatchFetch(
       responseKey,
     ]);
     const info = {
-      ...(ctx.infoStub as any),
       schema: ctx.schema,
       parentType: getDefinedRootType(ctx.schema, ctx.operation.operation),
       fieldName: sourceField.name.value,
