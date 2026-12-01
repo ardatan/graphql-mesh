@@ -3444,7 +3444,13 @@ function executeFetchNode(
     const templatesNeedFieldArgs =
       !!sourceArgTemplates &&
       Object.values(sourceArgTemplates).some(expr =>
-        getInterpolationKeys(expr).some(key => key === 'args' || key.startsWith('args.')),
+        getInterpolationKeys(expr).some(
+          key =>
+            key === 'args' ||
+            key.startsWith('args.') ||
+            key.startsWith('args[') ||
+            key.startsWith('args#'),
+        ),
       );
     let fieldArgs: Record<string, any> = {};
     if (
@@ -3656,13 +3662,16 @@ function executeFetchNode(
       const primaryPath = gatewayPaths[0] ?? [];
       const infoPath = responsePathFromSegments([...primaryPath, responseKey]);
       // Gateway GraphQLResolveInfo for `{info.*}` (classic additionalResolvers
-      // bind the stitched field, not the remote root field).
-      const gatewayParentType = declaringType ?? ctx.rootType;
-      const info = {
-        ...(ctx.infoStub as any),
+      // bind the stitched field, not the remote root field). Keep `returnType`
+      // only on the interpolator copy — `delegateToSchema` must not inherit the
+      // gateway field's returnType or it skips remote type validation.
+      const gatewayParentType =
+        declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
+          ? declaringType
+          : ctx.rootType;
+      const infoBase = {
         schema: ctx.schema,
         parentType: gatewayParentType,
-        returnType: gatewayFieldType,
         fieldName: clientFieldName,
         fieldNodes: clientFieldNode ? [clientFieldNode] : [sourceField],
         fragments: ctx.fragments,
@@ -3671,6 +3680,10 @@ function executeFetchNode(
         path: infoPath ?? { typename: undefined, key: responseKey, prev: undefined },
         rootValue: ctx.rootValue,
       };
+      const interpolationInfo = {
+        ...infoBase,
+        returnType: gatewayFieldType,
+      };
       const args: Record<string, any> = {};
       if (sourceArgTemplates && Object.keys(sourceArgTemplates).length) {
         // Same resolverData shape as classic additionalResolvers / deeplySetArgs.
@@ -3678,7 +3691,7 @@ function executeFetchNode(
           root: rootArgSource,
           args: fieldArgs,
           context: ctx.contextValue,
-          info,
+          info: interpolationInfo,
           env: typeof process !== 'undefined' ? process.env : {},
         };
         for (const [argPath, template] of Object.entries(sourceArgTemplates)) {
@@ -3714,7 +3727,7 @@ function executeFetchNode(
             args,
             selectionSet: sourceField.selectionSet,
             context: ctx.contextValue,
-            info: info as any,
+            info: infoBase as any,
             skipTypeMerging: true,
           }),
         value => writeResolveTo(parent, gatewayPaths, value),
@@ -5498,6 +5511,11 @@ function isPlainOrNullProtoObject(value: unknown): value is Record<string, any> 
   return proto === Object.prototype || proto === null;
 }
 
+/** dset parity: integer-string segments create / keep array intermediates. */
+function isIntegerPathSegment(seg: string): boolean {
+  return /^(?:0|[1-9]\d*)$/.test(seg);
+}
+
 function deepSetPath(obj: Record<string, any>, path: string, value: any): void {
   const parts = path.split('.');
   if (parts.some(seg => !isSafePathSegment(seg))) {
@@ -5506,9 +5524,17 @@ function deepSetPath(obj: Record<string, any>, path: string, value: any): void {
   let cur: any = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     const seg = parts[i]!;
+    const nextSeg = parts[i + 1]!;
     const next = cur[seg];
-    if (!isPlainOrNullProtoObject(next)) {
+    // When the following segment is an integer string, create/keep an array
+    // (dset 3.x). Otherwise keep plain / null-proto object intermediates.
+    if (isIntegerPathSegment(nextSeg)) {
+      if (!Array.isArray(next)) {
+        cur[seg] = [];
+      }
+    } else if (!isPlainOrNullProtoObject(next)) {
       // Own plain / null-proto object only; never walk into polluted bags.
+      // Arrays are replaced here when the next key is not an index.
       cur[seg] = Object.create(null);
     }
     cur = cur[seg];
@@ -5595,9 +5621,20 @@ function executeResolveToBatchFetch(
   const templates = additionalArgTemplates ?? {};
   const templateEntries = Object.entries(templates);
   const templatesNeedFieldArgs = templateEntries.some(([, expr]) =>
-    getInterpolationKeys(expr).some(key => key === 'args' || key.startsWith('args.')),
+    getInterpolationKeys(expr).some(
+      key =>
+        key === 'args' ||
+        key.startsWith('args.') ||
+        key.startsWith('args[') ||
+        key.startsWith('args#'),
+    ),
   );
   let fieldArgs: Record<string, any> = {};
+  let gatewayFieldType: GraphQLOutputType | undefined;
+  if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
+    const gf = declaringType.getFields()[clientFieldNode?.name.value ?? responseKey];
+    gatewayFieldType = gf?.type;
+  }
   if (clientFieldNode && templatesNeedFieldArgs) {
     let gatewayField: { type: any; args?: any } | undefined;
     if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
@@ -5659,7 +5696,10 @@ function executeResolveToBatchFetch(
         root: keySource,
         args: fieldArgs,
         context: ctx.contextValue,
-        info,
+        info: {
+          ...info,
+          returnType: gatewayField?.type,
+        },
         env: typeof process !== 'undefined' ? process.env : {},
       };
       for (const [argPath, template] of templateEntries) {

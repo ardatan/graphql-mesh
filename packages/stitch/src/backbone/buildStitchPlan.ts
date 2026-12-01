@@ -14,6 +14,7 @@ import {
   type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLInterfaceType,
+  type GraphQLNamedType,
   type GraphQLObjectType,
   type GraphQLOutputType,
   type GraphQLSchema,
@@ -2416,10 +2417,14 @@ function ensureResolveToKeyFieldDeps(
     // Batch `{root…}` additionalArgs/sourceArgs need the parent fields present
     // after projection so execute can group by evaluated args. Collect every
     // `root.*` placeholder in a template (`{root.a}-{root.b}`), not only the first.
-    for (const path of rootPathsFromSourceArgTemplates(resolveTo.additionalArgs)) {
+    for (const path of rootPathsFromSourceArgTemplates(
+      resolveTo.additionalArgs,
+      schema,
+      typeName,
+    )) {
       addPath(path);
     }
-    for (const path of rootPathsFromSourceArgTemplates(resolveTo.sourceArgs)) {
+    for (const path of rootPathsFromSourceArgTemplates(resolveTo.sourceArgs, schema, typeName)) {
       addPath(path);
     }
     if (!parentPaths.length) {
@@ -3104,27 +3109,118 @@ function flattenSourceArgTemplates(
 }
 
 /**
- * Field segments to inject from a `{root…}` interpolation key. Bare `{root}`
- * needs no field inject. Brackets / JSON-pointer heads map to identifier
- * segments only (`accountIds[0]` → `accountIds`, `account#/id` → `account`).
+ * True when an interpolator key uses quoted-bracket property access we do not
+ * normalize into GraphQL selections (`root['id']`, `args["x"]`).
  */
-function parentFieldPathFromRootInterpolationKey(key: string): string[] | null {
+function interpolationKeyHasQuotedBrackets(key: string): boolean {
+  return /\[['"`]/.test(key);
+}
+
+/**
+ * Split a `{root…}` interpolation key into GraphQL base segments + JSON-pointer
+ * identifier segments. Bare `{root}` / quoted brackets → null (unsupported).
+ */
+function splitRootInterpolationKey(key: string): { base: string[]; pointer: string[] } | null {
   if (key === 'root') {
     return null;
   }
   if (!key.startsWith('root.')) {
     return null;
   }
+  if (interpolationKeyHasQuotedBrackets(key)) {
+    return null;
+  }
   let rest = key.slice('root.'.length).split('|', 1)[0]!;
+  const pointer: string[] = [];
   const hashIdx = rest.indexOf('#');
   if (hashIdx >= 0) {
+    const ptr = rest.slice(hashIdx + 1);
     rest = rest.slice(0, hashIdx);
+    if (ptr.startsWith('/')) {
+      for (const seg of ptr.slice(1).split('/')) {
+        if (!seg.length || /^\d+$/.test(seg)) {
+          continue;
+        }
+        pointer.push(decodeURIComponent(seg));
+      }
+    }
   }
-  return parseResolveToResultPath(rest).filter(p => p.length > 0 && !/^\d+$/.test(p));
+  const base = parseResolveToResultPath(rest).filter(p => p.length > 0 && !/^\d+$/.test(p));
+  return { base, pointer };
+}
+
+/** Named type at the end of a field path under `parentTypeName`, or undefined. */
+function namedTypeAtFieldPath(
+  schema: GraphQLSchema,
+  parentTypeName: string,
+  fieldPath: readonly string[],
+): GraphQLNamedType | undefined {
+  let type: GraphQLNamedType | undefined | null = schema.getType(parentTypeName);
+  for (const seg of fieldPath) {
+    if (!type || !(isObjectType(type) || isInterfaceType(type))) {
+      return undefined;
+    }
+    const field = type.getFields()[seg];
+    if (!field) {
+      return undefined;
+    }
+    type = getNamedType(field.type as GraphQLOutputType);
+  }
+  return type ?? undefined;
+}
+
+/**
+ * Field segments to inject / coalesce for a `{root…}` key. JSON-pointer tails
+ * append GraphQL field segments only when the pointed-to parent is composite
+ * (`account#/id` → `account.id` on `Account`). Scalar / leaf parents keep the
+ * parent field only (`meta#/foo` when `meta` is a JSON scalar → `meta`).
+ */
+function parentFieldPathFromRootInterpolationKey(
+  key: string,
+  schema?: GraphQLSchema,
+  parentTypeName?: string,
+): string[] | null {
+  const split = splitRootInterpolationKey(key);
+  if (!split) {
+    return null;
+  }
+  const { base, pointer } = split;
+  if (!pointer.length) {
+    return base.length ? base : null;
+  }
+  if (schema && parentTypeName) {
+    const leaf = namedTypeAtFieldPath(schema, parentTypeName, base);
+    if (leaf && (isObjectType(leaf) || isInterfaceType(leaf) || isUnionType(leaf))) {
+      // Walk pointer segments only while they remain valid GraphQL fields.
+      // Unions need fragments; stop rather than inventing invalid selections.
+      const path = [...base];
+      let cur: GraphQLNamedType | undefined = leaf;
+      for (const seg of pointer) {
+        if (!cur || isUnionType(cur) || !(isObjectType(cur) || isInterfaceType(cur))) {
+          break;
+        }
+        const field = cur.getFields()[seg];
+        if (!field) {
+          break;
+        }
+        path.push(seg);
+        cur = getNamedType(field.type as GraphQLOutputType);
+      }
+      return path;
+    }
+    // Scalar / enum / leaf: parent field only; interpolator still applies `#`.
+    return base.length ? base : null;
+  }
+  // No schema context (legacy callers): keep pointer segments.
+  return [...base, ...pointer];
 }
 
 /** Map flattened `{root…}` templates -> parent path for deps/coalesce. */
-function argsFromParentTemplates(sourceArgs: ResolveToArgMap | undefined): Record<string, string> {
+function argsFromParentTemplates(
+  sourceArgs: ResolveToArgMap | undefined,
+  schema?: GraphQLSchema,
+  parentTypeName?: string,
+): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [argName, expr] of Object.entries(flattenSourceArgTemplates(sourceArgs))) {
     for (const key of getInterpolationKeys(expr)) {
@@ -3132,7 +3228,7 @@ function argsFromParentTemplates(sourceArgs: ResolveToArgMap | undefined): Recor
         continue;
       }
       // First `{root…}` path wins per arg (coalesce identity uses one path).
-      const fieldPath = parentFieldPathFromRootInterpolationKey(key);
+      const fieldPath = parentFieldPathFromRootInterpolationKey(key, schema, parentTypeName);
       if (fieldPath?.length) {
         out[argName] = fieldPath.join('.');
       }
@@ -3143,11 +3239,15 @@ function argsFromParentTemplates(sourceArgs: ResolveToArgMap | undefined): Recor
 }
 
 /** Every `{root.*}` path in string templates (multi-placeholder args included). */
-function rootPathsFromSourceArgTemplates(sourceArgs: ResolveToArgMap | undefined): string[] {
+function rootPathsFromSourceArgTemplates(
+  sourceArgs: ResolveToArgMap | undefined,
+  schema?: GraphQLSchema,
+  parentTypeName?: string,
+): string[] {
   const out: string[] = [];
   for (const expr of Object.values(flattenSourceArgTemplates(sourceArgs))) {
     for (const key of getInterpolationKeys(expr)) {
-      const fieldPath = parentFieldPathFromRootInterpolationKey(key);
+      const fieldPath = parentFieldPathFromRootInterpolationKey(key, schema, parentTypeName);
       if (fieldPath?.length) {
         out.push(fieldPath.join('.'));
       }
@@ -3166,6 +3266,8 @@ function argsFromFieldArgTemplates(
       if (key === 'args' || !key.startsWith('args.')) {
         continue;
       }
+      // Dotted property only — bracket / pointer forms stay Island or rely on
+      // interpolator + fieldArgs loading (see interpolationKeyNeedsFieldArgs).
       out[argName] = key.slice('args.'.length);
       break;
     }
@@ -3206,7 +3308,8 @@ function resolveToKeyFieldSelectsList(
 
 /**
  * Nested / string `sourceArgs` whose leaves only reference interpolator roots
- * we bind at execute. Destination keys may be dotted (`input.id`).
+ * we bind at execute. Destination keys may be dotted (`input.id`, `input.ids.0`);
+ * execute `deepSetPath` creates array intermediates for integer segments (dset).
  */
 function sourceArgsSupportedByResolveToWrite(sourceArgs: ResolveToArgMap | undefined): boolean {
   if (!sourceArgs) {
@@ -3218,6 +3321,9 @@ function sourceArgsSupportedByResolveToWrite(sourceArgs: ResolveToArgMap | undef
     }
     if (typeof expr === 'string') {
       for (const key of getInterpolationKeys(expr)) {
+        if (interpolationKeyHasQuotedBrackets(key)) {
+          return false;
+        }
         const root = key.split(/[.#|[\]]/, 1)[0]!;
         if (!RESOLVE_TO_WRITE_INTERPOLATION_ROOTS.has(root)) {
           return false;
@@ -3383,7 +3489,8 @@ function ensureSelectionContainsPath(
 /**
  * Classic selection factory parity: `sourceSelectionSet` replaces the client
  * selection; otherwise wrap the client (optionally with `resultType` fragment)
- * under `result`. `valueKeyField` is ensured before wrapping.
+ * under `result`. Inject `valueKeyField` into the client selection *before*
+ * the `resultType` fragment so batch keys stay inside `... on Type { … }`.
  */
 function resolveToSourceSelection(
   clientSelectionSet: SelectionSetNode | undefined,
@@ -3400,21 +3507,6 @@ function resolveToSourceSelection(
       kind: Kind.SELECTION_SET,
       selections: [],
     };
-    if (resolveTo.resultType) {
-      clientSelection = {
-        kind: Kind.SELECTION_SET,
-        selections: [
-          {
-            kind: Kind.INLINE_FRAGMENT,
-            typeCondition: {
-              kind: Kind.NAMED_TYPE,
-              name: { kind: Kind.NAME, value: resolveTo.resultType },
-            },
-            selectionSet: clientSelection,
-          },
-        ],
-      };
-    }
   }
   if (resolveTo.valueKeyField) {
     clientSelection = ensureSelectionContainsPath(
@@ -3426,6 +3518,21 @@ function resolveToSourceSelection(
     // Classic: sourceSelectionSet is the full remote selection; `result` is
     // only used for payload extraction at execute.
     return clientSelection;
+  }
+  if (resolveTo.resultType) {
+    clientSelection = {
+      kind: Kind.SELECTION_SET,
+      selections: [
+        {
+          kind: Kind.INLINE_FRAGMENT,
+          typeCondition: {
+            kind: Kind.NAMED_TYPE,
+            name: { kind: Kind.NAME, value: resolveTo.resultType },
+          },
+          selectionSet: clientSelection,
+        },
+      ],
+    };
   }
   return wrapSelectionUnderResultPath(clientSelection, resolveTo.result);
 }
@@ -3817,6 +3924,8 @@ function planLocalFieldIsland(
           parentTypeName,
           sourceTypeName: resolveTo.sourceTypeName,
           gatewayReturnTypeName: field ? getNamedType(field.type).name : undefined,
+          sourceSelectionSet: resolveTo.sourceSelectionSet,
+          resultType: resolveTo.resultType,
         },
         continue: continuePlan,
       };
@@ -3880,11 +3989,14 @@ function planLocalFieldIsland(
         parentTypeName,
         resolveToWrite: {
           responseKey,
-          argsFromParent: argsFromParentTemplates(sourceArgs),
+          argsFromParent: argsFromParentTemplates(sourceArgs, schema, parentTypeName),
           argsFromFieldArgs: argsFromFieldArgTemplates(sourceArgs),
           sourceArgTemplates: sourceArgTemplatesFromResolveTo(sourceArgs),
           clientFieldNode: fieldNode,
           resultPath: resolveTo.result,
+          sourceSelectionSet: resolveTo.sourceSelectionSet,
+          resultType: resolveTo.resultType,
+          valueKeyField: resolveTo.valueKeyField,
           operation: sourceOperation,
         },
         continue: continuePlan,
@@ -4278,8 +4390,15 @@ function mergeLocalFieldHops(
       clientFieldWithOccurrenceRunIfGates(existing),
       clientFieldWithOccurrenceRunIfGates(incoming),
     );
-    const resultPath = existing.resolveToWrite.resultPath;
-    const sourceSelection = wrapSelectionUnderResultPath(mergedClient.selectionSet, resultPath);
+    const rtw = existing.resolveToWrite;
+    // Rebuild with classic options so sourceSelectionSet / resultType /
+    // valueKeyField survive overlapping LocalField merges.
+    const sourceSelection = resolveToSourceSelection(mergedClient.selectionSet, {
+      result: rtw.resultPath,
+      sourceSelectionSet: rtw.sourceSelectionSet,
+      resultType: rtw.resultType,
+      valueKeyField: rtw.valueKeyField,
+    });
     const mergedContinue =
       existing.continue && incoming.continue
         ? ({
@@ -4298,7 +4417,7 @@ function mergeLocalFieldHops(
       },
       selectionSet: sourceSelection,
       resolveToWrite: {
-        ...existing.resolveToWrite,
+        ...rtw,
         clientFieldNode: mergedClient,
       },
       runIf: orRunIf(existing.runIf, incoming.runIf),
@@ -4316,19 +4435,26 @@ function mergeLocalFieldHops(
       batchClientWithOccurrenceRunIfGates(incoming),
     );
     const rtb = existing.resolveToBatch;
-    const sourceSelection = resolveToBatchSourceSelection(
-      mergedClient.selectionSet,
-      rtb.resultPath,
-      rtb.valueKeyField,
-      {
-        sourceSchema: existing.subschema.schema,
-        sourceTypeName: rtb.sourceTypeName,
-        sourceFieldName: rtb.rootField.name.value,
-        targetTypeName: rtb.parentTypeName,
-        targetFieldName: rtb.clientFieldNode?.name.value ?? rtb.responseKey,
-        resultType: rtb.resultType ?? rtb.gatewayReturnTypeName,
-      },
-    );
+    const sourceSelection = rtb.sourceSelectionSet
+      ? resolveToSourceSelection(mergedClient.selectionSet, {
+          result: rtb.resultPath,
+          sourceSelectionSet: rtb.sourceSelectionSet,
+          resultType: rtb.resultType,
+          valueKeyField: rtb.valueKeyField,
+        })
+      : resolveToBatchSourceSelection(
+          mergedClient.selectionSet,
+          rtb.resultPath,
+          rtb.valueKeyField,
+          {
+            sourceSchema: existing.subschema.schema,
+            sourceTypeName: rtb.sourceTypeName,
+            sourceFieldName: rtb.rootField.name.value,
+            targetTypeName: rtb.parentTypeName,
+            targetFieldName: rtb.clientFieldNode?.name.value ?? rtb.responseKey,
+            resultType: rtb.resultType ?? rtb.gatewayReturnTypeName,
+          },
+        );
     const mergedContinue =
       existing.continue && incoming.continue
         ? ({
