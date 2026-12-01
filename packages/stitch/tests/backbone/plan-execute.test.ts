@@ -1089,6 +1089,86 @@ describe('stitching backbone', () => {
     expect(result.data).toEqual({ __typename: 'Query' });
   });
 
+  it('plans encapsulate @resolveTo(__typename) as Island with resolveToTypename', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          echo(argument: String): String
+        }
+      `,
+      resolvers: {
+        Query: {
+          echo: (_: unknown, { argument }: { argument?: string | null }) => argument ?? null,
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Subgraph1',
+          schema: source,
+          executor: createDefaultExecutor(source),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        type GroupQuery {
+          echo(argument: String): String
+        }
+        extend type Query {
+          Group: GroupQuery!
+        }
+      `,
+      resolvers: {
+        // Register Query.Group as a local field for planning; execute uses
+        // resolveToTypename (no generated additionalResolvers bridge).
+        Query: {
+          Group: () => {
+            throw new Error('resolveToTypename should write without this resolver');
+          },
+        },
+        // Nested field is a true user additionalResolver (non-resolveTo).
+        GroupQuery: {
+          echo: (_root: unknown, { argument }: { argument?: string | null }) => argument ?? null,
+        },
+      },
+    });
+    // Stamp encapsulate `@resolveTo(__typename)` without a generated resolver.
+    const groupField = (schema.getType('Query') as any).getFields().Group;
+    groupField.extensions = {
+      ...groupField.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Subgraph1',
+            sourceTypeName: 'Query',
+            sourceFieldName: '__typename',
+          },
+        ],
+      },
+    };
+    delete groupField.resolve;
+
+    const document = parse(/* GraphQL */ `
+      {
+        Group {
+          echo(argument: "hi")
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.root.kind).toBe('Island');
+    expect((plan.root as any).resolveToTypename).toBe('Query');
+    expect((plan.root as any).fieldNode.name.value).toBe('Group');
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      Group: { echo: 'hi' },
+    });
+  });
+
   // Encapsulate `@resolveTo(__typename)` returns a string parent; nested locals
   // must be planned on the root Island continue or projectDataToOperation
   // leaves `"Group": "Query"`.

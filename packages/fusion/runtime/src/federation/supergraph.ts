@@ -147,6 +147,15 @@ const RESOLVE_TO_DIRECTIVE_DEF: DocumentNode = parse(/* GraphQL */ `
   ) on FIELD_DEFINITION
 `);
 
+/**
+ * Merge gateway `additionalTypeDefs` that carry `@resolveTo` onto the stitch
+ * typeDefs and ensure the `@resolveTo` directive definition is present.
+ *
+ * Fetch / BatchFetch / encapsulate-`__typename` hops are planned first-class by
+ * the stitch backbone from directive extensions. Do not synthesize classic
+ * additionalResolvers from `@resolveTo` here (except `pubsubTopic` subscription
+ * wiring, which is not a Fetch hop).
+ */
 export function handleResolveToDirectives(
   typeDefsOpt: TypeSource,
   additionalTypeDefs: TypeSource,
@@ -172,6 +181,10 @@ export function handleResolveToDirectives(
           .value;
         const targetFieldName = field.name.value;
         for (const resolveToDirective of resolveToDirectives) {
+          // Subscription `@resolveTo(pubsubTopic:)` still needs classic resolvers.
+          if (!('pubsubTopic' in resolveToDirective) || !resolveToDirective.pubsubTopic) {
+            continue;
+          }
           additionalResolvers.push(
             resolveAdditionalResolversWithoutImport({
               ...resolveToDirective,

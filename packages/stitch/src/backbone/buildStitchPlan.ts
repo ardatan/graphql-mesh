@@ -3958,6 +3958,8 @@ function planLocalFieldIsland(
       parentTypeName,
       fieldNode: stripOwnSkipIncludeDirectives(fieldNode),
       flattenPaths: islandFlattenPaths,
+      // Encapsulate namespace: write sourceTypeName without additionalResolvers.
+      resolveToTypename: resolveTo.sourceTypeName,
       continue: continuePlan,
     };
     return gate.clauses.length ? stampRunIf(island, gate.clauses) : island;

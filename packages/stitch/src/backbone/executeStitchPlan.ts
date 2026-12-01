@@ -4387,9 +4387,38 @@ function executeIslandNode(
     return;
   }
 
+  // Encapsulate `@resolveTo(sourceFieldName: "__typename")`: write the source
+  // type name string without a generated additionalResolvers bridge.
+  if (node.resolveToTypename != null) {
+    const typename = node.resolveToTypename;
+    const flattenPaths = node.flattenPaths;
+    if (flattenPaths?.length) {
+      const seen = new Set<Record<string, any>>();
+      for (const path of flattenPaths) {
+        for (const p of collectEntitiesAtPath(ctx.data, path)) {
+          if (
+            p != null &&
+            typeof p === 'object' &&
+            !seen.has(p) &&
+            parentMatchesIslandType(p, parentType, ctx.schema)
+          ) {
+            seen.add(p);
+            p[responseKey] = typename;
+            markPlanResolvedField(p, responseKey);
+          }
+        }
+      }
+      return;
+    }
+    ctx.data[responseKey] = typename;
+    markPlanResolvedField(ctx.data, responseKey);
+    return;
+  }
+
   // `__schema` / `__type` are not on `getFields()` — resolve via stock
   // introspection (createDefaultExecutor) so mixed ops keep these roots.
   // Safe: meta-fields are never root-proxied, so this cannot re-enter the plan.
+  // (#9922 tip later stamps Island.document and drops this rebuild.)
   if (fieldName === '__schema' || fieldName === '__type') {
     const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
     if (parentType !== rootType || ctx.operation.operation !== 'query') {
