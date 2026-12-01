@@ -169,8 +169,8 @@ export type StitchPlanNode =
        * `argsFromParent` maps subgraph arg name -> parent path (`{root.id}` /
        * `{root.account.id}` → `id` / `account.id`) for plan deps + coalesce.
        * Runtime arg values come from `sourceArgTemplates` via the Mesh string
-       * interpolator (`root.*` / `args` / `context` / `env`, modifiers).
-       * Bare `{root}` and `{info.*}` stay on the Island path.
+       * interpolator (`root` / `root.*` / `args` / `context` / `env` / `info`,
+       * brackets, JSON-pointer, modifiers). Dotted destinations use deepSet.
        */
       resolveToWrite?: {
         responseKey: string;
@@ -180,8 +180,9 @@ export type StitchPlanNode =
         argsFromFieldArgs?: Record<string, string>;
         /**
          * Full `@resolveTo(sourceArgs:)` templates for
-         * `stringInterpolator.parse` at execute (`{root.*}`, `{args.*}`,
-         * `{context.*}`, `{env.*}`, literals, modifiers).
+         * `stringInterpolator.parse` at execute (`{root}`, `{root.*}`, `{args.*}`,
+         * `{context.*}`, `{env.*}`, `{info.*}`, literals, modifiers). Keys may
+         * be dotted destinations (`input.id`).
          */
         sourceArgTemplates?: Record<string, string>;
         /** Gateway field node (for `{args.*}` via getArgumentValues). */
