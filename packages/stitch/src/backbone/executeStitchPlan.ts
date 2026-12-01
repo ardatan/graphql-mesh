@@ -5340,15 +5340,137 @@ function isSafePathSegment(seg: string): boolean {
 }
 
 function deepGetPath(obj: any, path: string): any {
-  const parts = path.includes('.') ? path.split('.') : [path];
+  // Same dot/bracket segments as plan-time valueKeyField / result path parsing.
+  const parts = parseResolveToResultSegments(path);
   let cur: any = obj;
   for (const seg of parts) {
     if (cur == null || !isSafePathSegment(seg)) {
       return undefined;
     }
-    cur = cur[seg];
+    // Numeric segments index arrays; otherwise property access.
+    if (Array.isArray(cur) && /^\d+$/.test(seg)) {
+      cur = cur[Number(seg)];
+    } else {
+      cur = cur[seg];
+    }
   }
   return cur;
+}
+
+/** Clone plain args without JSON round-trip (preserves BigInt / Date / custom scalars). */
+function clonePlainBatchArgs(value: any): any {
+  if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(clonePlainBatchArgs);
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return value;
+  }
+  const out: { [k: string]: any } = Object.create(null);
+  for (const key of Object.keys(value as object)) {
+    out[key] = clonePlainBatchArgs((value as { [k: string]: any })[key]);
+  }
+  return out;
+}
+
+/** Stable group key for evaluated extra args without requiring lossless JSON. */
+function stableBatchArgsIdentity(value: unknown): string {
+  return JSON.stringify(value, (_key, v) => {
+    if (typeof v === 'bigint') {
+      return `\0bigint:${v}`;
+    }
+    if (v instanceof Date) {
+      return `\0date:${v.toISOString()}`;
+    }
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const record = v as Record<string, unknown>;
+      const sorted: Record<string, unknown> = Object.create(null);
+      for (const k of Object.keys(record).sort()) {
+        sorted[k] = record[k];
+      }
+      return sorted;
+    }
+    return v;
+  });
+}
+
+/**
+ * Like harvestEmbeddedErrors, but always repaths GraphQLError leaves to the
+ * mapped parent path (batch packed paths from the first parent are wrong for
+ * later parents / shared keys).
+ */
+function harvestBatchResolveToErrors(
+  value: any,
+  path: ReadonlyArray<string | number>,
+  errors: Error[],
+  seen: WeakSet<object> = new WeakSet(),
+): any {
+  if (value == null) {
+    return value;
+  }
+  if (value instanceof Error) {
+    if (value instanceof GraphQLError) {
+      errors.push(relocatedError(value, path as Array<string | number>));
+    } else {
+      errors.push(
+        new GraphQLError(value.message, {
+          originalError: value,
+          path: path as ReadonlyArray<string | number>,
+        }),
+      );
+    }
+    return null;
+  }
+  if (typeof value === 'object') {
+    if (seen.has(value)) {
+      return value;
+    }
+    seen.add(value);
+  }
+  if (Array.isArray(value)) {
+    let out: any[] | null = null;
+    for (let i = 0; i < value.length; i++) {
+      const next = harvestBatchResolveToErrors(
+        value[i],
+        [...path, i] as Array<string | number>,
+        errors,
+        seen,
+      );
+      if (next !== value[i]) {
+        if (!out) {
+          out = value.slice();
+        }
+        out[i] = next;
+      }
+    }
+    return out ?? value;
+  }
+  if (typeof value === 'object') {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      return value;
+    }
+    let out: Record<string, any> | null = null;
+    for (const key of Object.keys(value as object)) {
+      const next = harvestBatchResolveToErrors(
+        value[key],
+        [...path, key] as Array<string | number>,
+        errors,
+        seen,
+      );
+      if (next !== value[key]) {
+        if (!out) {
+          out = Object.assign(Object.create(null), value) as Record<string, any>;
+        }
+        out[key] = next;
+      }
+    }
+    return out ?? value;
+  }
+  return value;
 }
 
 function isPlainOrNullProtoObject(value: unknown): value is Record<string, any> {
@@ -5508,7 +5630,7 @@ function executeResolveToBatchFetch(
         deepSetPath(extraArgs, argPath, stringInterpolator.parse(template, resolverData));
       }
     }
-    const groupIdentity = JSON.stringify(extraArgs);
+    const groupIdentity = stableBatchArgsIdentity(extraArgs);
     let group = groupByExtraArgs.get(groupIdentity);
     if (!group) {
       group = {
@@ -5525,9 +5647,9 @@ function executeResolveToBatchFetch(
     const key = deepGetPath(keySource, keyField);
     if (key == null) {
       group.parentKeyIndex.push(-1);
-      const nullish = listReturnType ? [] : null;
-      assignResolveToField(parent, nullish);
-      if (parent === ctx.data && nullish == null) {
+      // Classic batchDelegate: null/undefined join key resolves to null (not []).
+      assignResolveToField(parent, null);
+      if (parent === ctx.data) {
         maybeAbortMutationAfterNullifiedRoot(
           ctx,
           responseKey,
@@ -5536,7 +5658,7 @@ function executeResolveToBatchFetch(
       }
       continue;
     }
-    const identity = JSON.stringify(key);
+    const identity = stableBatchArgsIdentity(key);
     let idx = group.identityToIndex.get(identity);
     if (idx == null) {
       idx = group.keys.length;
@@ -5554,8 +5676,9 @@ function executeResolveToBatchFetch(
   const runGroup = (group: BatchArgGroup): MaybePromise<void> => {
     const { keys, parentIndices, parentKeyIndex, extraArgs } = group;
     // Clone so nested keysArg writes cannot mutate the group's shared extraArgs.
+    // Avoid JSON round-trip so BigInt / Date / custom scalar values survive.
     const args: Record<string, any> = Object.keys(extraArgs).length
-      ? (JSON.parse(JSON.stringify(extraArgs)) as Record<string, any>)
+      ? (clonePlainBatchArgs(extraArgs) as Record<string, any>)
       : {};
     deepSetPath(args, keysArg, keys);
 
@@ -5607,6 +5730,11 @@ function executeResolveToBatchFetch(
       }
     };
 
+    const gatewayFieldType =
+      declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
+        ? declaringType.getFields()[clientFieldName]?.type
+        : undefined;
+
     const mapResultsToParents = (raw: any) => {
       let payload = unwrapNullabilityAliases(raw);
       if (resultPath) {
@@ -5615,6 +5743,21 @@ function executeResolveToBatchFetch(
           payload = payload.map(item => extractResolveToResult(item, resultPath));
         } else {
           payload = extractResolveToResult(payload, resultPath);
+        }
+      }
+      if (payload instanceof Error || isGraphQLErrorLike(payload)) {
+        writeErrorToGroupParents(payload);
+        return;
+      }
+      if (
+        Array.isArray(payload) &&
+        payload.some(item => item instanceof Error || isGraphQLErrorLike(item))
+      ) {
+        // A resultPath extraction error on the sole payload should null every parent.
+        const errItem = payload.find(item => item instanceof Error || isGraphQLErrorLike(item));
+        if (errItem && payload.length === 1) {
+          writeErrorToGroupParents(errItem);
+          return;
         }
       }
       const items = Array.isArray(payload) ? payload : payload == null ? [] : [payload];
@@ -5695,7 +5838,8 @@ function executeResolveToBatchFetch(
           maybeAbortIfRootNull(parent, null);
           continue;
         }
-        const written = harvestEmbeddedErrors(value, errPath, ctx.errors);
+        const harvested = harvestBatchResolveToErrors(value, errPath, ctx.errors);
+        const written = prepareResolveToWriteValue(harvested, gatewayFieldType, node.subschema);
         assignResolveToField(parent, written);
         maybeAbortIfRootNull(parent, written);
       }

@@ -248,6 +248,12 @@ export type StitchPlanNode =
         additionalArgTemplates?: Record<string, string>;
         clientFieldNode?: FieldNode;
         parentTypeName?: string;
+        /** Source root type name (for rebuilding abstract `result` wrappers). */
+        sourceTypeName?: string;
+        /** Gateway field return type name (concrete wrapper under abstract result). */
+        gatewayReturnTypeName?: string;
+        /** Optional `@resolveTo(resultType:)`. */
+        resultType?: string;
       };
       /** Nested hops after this batch completes (resolveToBatch / Island parity). */
       continue?: StitchPlanNode;

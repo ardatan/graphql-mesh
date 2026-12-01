@@ -2361,15 +2361,24 @@ function fieldNodeKey(field: FieldNode): string {
 }
 
 /**
+ * Simple dotted identifier path (no brackets / JSON-pointer). Used when
+ * injecting parent selections for `@resolveTo` join keys / `{root.*}` args.
+ */
+const SIMPLE_RESOLVE_TO_PARENT_PATH = /^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*$/;
+
+/**
  * Register `@resolveTo(keyField:)` (and dotted path head) onto
  * `fieldNodesByField` so parent Fetches pull join keys the client omitted
  * (classic additionalResolvers `selectionSet: "{ keyField }"`).
+ * Walks nested selections / inline fragments so a fresh schema still injects
+ * deps for nested `@resolveTo` fields before Fetch partitioning.
  */
 function ensureResolveToKeyFieldDeps(
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
   typeName: string,
   fieldNodes: readonly FieldNode[],
+  stack: Set<string> = new Set(),
 ): void {
   const parentType = schema.getType(typeName);
   if (!parentType || !(isObjectType(parentType) || isInterfaceType(parentType))) {
@@ -2388,7 +2397,12 @@ function ensureResolveToKeyFieldDeps(
     }
     const parentPaths: string[][] = [];
     const addPath = (path: string) => {
-      const parts = path.split('.').filter(p => p.length > 0 && !/^\d+$/.test(p));
+      // Reject bracket / JSON-pointer segments so Island configs cannot pollute
+      // fieldNodesByField with invalid GraphQL names.
+      if (!SIMPLE_RESOLVE_TO_PARENT_PATH.test(path)) {
+        return;
+      }
+      const parts = path.split('.').filter(p => p.length > 0);
       if (!parts.length || parts[0] === '__typename') {
         return;
       }
@@ -2429,6 +2443,62 @@ function ensureResolveToKeyFieldDeps(
     }
     byType[fieldName] = deps;
   }
+
+  if (stack.has(typeName)) {
+    return;
+  }
+  stack.add(typeName);
+  const walkNested = (
+    named: GraphQLObjectType | GraphQLInterfaceType | GraphQLUnionType,
+    selectionSet: SelectionSetNode | undefined,
+  ): void => {
+    if (!selectionSet) {
+      return;
+    }
+    if (isUnionType(named)) {
+      for (const sel of selectionSet.selections) {
+        if (sel.kind !== Kind.INLINE_FRAGMENT || !sel.typeCondition) {
+          continue;
+        }
+        const cond = schema.getType(sel.typeCondition.name.value);
+        if (cond && (isObjectType(cond) || isInterfaceType(cond) || isUnionType(cond))) {
+          walkNested(cond, sel.selectionSet);
+        }
+      }
+      return;
+    }
+    const nestedFields: FieldNode[] = [];
+    for (const sel of selectionSet.selections) {
+      if (sel.kind === Kind.FIELD) {
+        nestedFields.push(sel);
+      } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+        if (sel.typeCondition) {
+          const cond = schema.getType(sel.typeCondition.name.value);
+          if (cond && (isObjectType(cond) || isInterfaceType(cond) || isUnionType(cond))) {
+            walkNested(cond, sel.selectionSet);
+          }
+        } else {
+          walkNested(named, sel.selectionSet);
+        }
+      }
+    }
+    if (nestedFields.length) {
+      // Registers this type's `@resolveTo` deps and recurses into nested
+      // selections (including further object/interface/union fields).
+      ensureResolveToKeyFieldDeps(schema, stitchingInfo, named.name, nestedFields, stack);
+    }
+  };
+  for (const fieldNode of fieldNodes) {
+    const field = fields[fieldNode.name.value];
+    if (!field?.type || !fieldNode.selectionSet) {
+      continue;
+    }
+    const nestedNamed = getNamedType(field.type);
+    if (isObjectType(nestedNamed) || isInterfaceType(nestedNamed) || isUnionType(nestedNamed)) {
+      walkNested(nestedNamed, fieldNode.selectionSet);
+    }
+  }
+  stack.delete(typeName);
 }
 
 function expandFieldDependencies(
@@ -3039,6 +3109,37 @@ function argsFromFieldArgTemplates(
   return out;
 }
 
+/** True when `keyField` ends on a list-valued parent field (classic loadMany). */
+function resolveToKeyFieldSelectsList(
+  parentType: GraphQLObjectType | GraphQLInterfaceType | null | undefined,
+  keyField: string,
+): boolean {
+  if (
+    !parentType ||
+    !(isObjectType(parentType) || isInterfaceType(parentType)) ||
+    !SIMPLE_RESOLVE_TO_PARENT_PATH.test(keyField)
+  ) {
+    return false;
+  }
+  let current: GraphQLObjectType | GraphQLInterfaceType = parentType;
+  const parts = keyField.split('.');
+  for (let i = 0; i < parts.length; i++) {
+    const field = current.getFields()[parts[i]!];
+    if (!field) {
+      return false;
+    }
+    if (i === parts.length - 1) {
+      return isListType(getNullableType(field.type));
+    }
+    const next = getNamedType(field.type);
+    if (!isObjectType(next) && !isInterfaceType(next)) {
+      return false;
+    }
+    current = next;
+  }
+  return false;
+}
+
 /**
  * Simple dotted identifier path after `root.` / `args.` (no brackets /
  * JSON-pointer `#`). Dep extraction and coalesce identity only understand
@@ -3244,10 +3345,54 @@ function ensureSelectionContainsPath(
 }
 
 /** Client selection + optional valueKeyField, then wrap under `result`. */
+/**
+ * Walk a GraphQL output type along a result path (skipping list indexes),
+ * matching classic additionalResolvers `getTypeByPath`.
+ */
+function namedTypeAtResolveToResultPath(
+  rootType: GraphQLOutputType | undefined,
+  resultPath: string | undefined,
+): ReturnType<typeof getNamedType> | undefined {
+  if (rootType == null) {
+    return undefined;
+  }
+  let current: GraphQLOutputType = rootType;
+  for (const seg of parseResolveToResultPath(resultPath)) {
+    if (/^\d+$/.test(seg)) {
+      current = getNamedType(current) as GraphQLOutputType;
+      continue;
+    }
+    const named = getNamedType(current);
+    if (!isObjectType(named) && !isInterfaceType(named)) {
+      return named;
+    }
+    const field = named.getFields()[seg];
+    if (!field) {
+      return undefined;
+    }
+    current = field.type;
+  }
+  return getNamedType(current);
+}
+
 function resolveToBatchSourceSelection(
   clientSelectionSet: SelectionSetNode | undefined,
   resultPath: string | undefined,
   valueKeyField: string | undefined,
+  opts?: {
+    /** Gateway schema (for target field return type). */
+    schema?: GraphQLSchema;
+    /** Source/subgraph schema (for `result` field type). */
+    sourceSchema?: GraphQLSchema;
+    sourceTypeName?: string;
+    sourceFieldName?: string;
+    /** Parent type declaring the `@resolveTo` field (e.g. Book). */
+    targetTypeName?: string;
+    /** Gateway field name with `@resolveTo` (e.g. author). */
+    targetFieldName?: string;
+    /** Optional `@resolveTo(resultType:)`. */
+    resultType?: string;
+  },
 ): SelectionSetNode {
   let clientSelection: SelectionSetNode = clientSelectionSet ?? {
     kind: Kind.SELECTION_SET,
@@ -3256,9 +3401,49 @@ function resolveToBatchSourceSelection(
   if (valueKeyField) {
     clientSelection = ensureSelectionContainsPath(
       clientSelection,
-      parseResolveToResultPath(valueKeyField),
+      parseResolveToResultPath(valueKeyField).filter(p => p.length && !/^\d+$/.test(p)),
     );
   }
+
+  // Classic generateSelectionSetFactory: when `result` lands on an abstract
+  // type and the gateway field returns a concrete implementation, wrap
+  // client/key selections in `... on Concrete` before nesting under result.
+  const sourceSchema = opts?.sourceSchema;
+  if (resultPath && sourceSchema && opts?.sourceTypeName && opts.sourceFieldName) {
+    const sourceType = sourceSchema.getType(opts.sourceTypeName);
+    const sourceField =
+      sourceType && (isObjectType(sourceType) || isInterfaceType(sourceType))
+        ? sourceType.getFields()[opts.sourceFieldName]
+        : undefined;
+    const resultFieldType = namedTypeAtResolveToResultPath(sourceField?.type, resultPath);
+    if (resultFieldType && isAbstractType(resultFieldType)) {
+      let concreteName = opts.resultType;
+      if (!concreteName && opts.schema && opts.targetTypeName && opts.targetFieldName) {
+        const parent = opts.schema.getType(opts.targetTypeName);
+        const gwField =
+          parent && (isObjectType(parent) || isInterfaceType(parent))
+            ? parent.getFields()[opts.targetFieldName]
+            : undefined;
+        concreteName = gwField ? getNamedType(gwField.type).name : undefined;
+      }
+      if (concreteName && concreteName !== resultFieldType.name) {
+        clientSelection = {
+          kind: Kind.SELECTION_SET,
+          selections: [
+            {
+              kind: Kind.INLINE_FRAGMENT,
+              typeCondition: {
+                kind: Kind.NAMED_TYPE,
+                name: { kind: Kind.NAME, value: concreteName },
+              },
+              selectionSet: clientSelection,
+            },
+          ],
+        };
+      }
+    }
+  }
+
   return wrapSelectionUnderResultPath(clientSelection, resultPath);
 }
 
@@ -3452,6 +3637,18 @@ function planLocalFieldIsland(
       resolveTo.keyField &&
       !resolveTo.sourceSelectionSet &&
       !resolveTo.resultType &&
+      SIMPLE_RESOLVE_TO_PARENT_PATH.test(resolveTo.keyField) &&
+      (!resolveTo.valueKeyField ||
+        SIMPLE_RESOLVE_TO_PARENT_PATH.test(resolveTo.valueKeyField) ||
+        // Bracket-indexed value keys are ok at execute (path parser); only reject
+        // JSON-pointer / empty.
+        /^[A-Za-z_][\w]*(?:(?:\.[A-Za-z_][\w]*)|\[\d+\])*$/.test(resolveTo.valueKeyField)) &&
+      !resolveToKeyFieldSelectsList(
+        parentType && (isObjectType(parentType) || isInterfaceType(parentType))
+          ? parentType
+          : undefined,
+        resolveTo.keyField,
+      ) &&
       sourceArgsSupportedByResolveToWrite(resolveTo.additionalArgs) &&
       sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs)
     ) {
@@ -3461,6 +3658,15 @@ function planLocalFieldIsland(
         fieldNode.selectionSet,
         resolveTo.result,
         resolveTo.valueKeyField,
+        {
+          schema,
+          sourceSchema: subschema.schema,
+          sourceTypeName: resolveTo.sourceTypeName,
+          sourceFieldName: remoteFieldName,
+          targetTypeName: parentTypeName,
+          targetFieldName: fieldNode.name.value,
+          resultType: resolveTo.resultType,
+        },
       );
       const keysArgTop = resolveTo.keysArg.split('.', 1)[0]!;
       const argNames = new Set<string>([keysArgTop]);
@@ -3526,6 +3732,8 @@ function planLocalFieldIsland(
           }),
           clientFieldNode: fieldNode,
           parentTypeName,
+          sourceTypeName: resolveTo.sourceTypeName,
+          gatewayReturnTypeName: field ? getNamedType(field.type).name : undefined,
         },
         continue: continuePlan,
       };
@@ -4029,6 +4237,14 @@ function mergeLocalFieldHops(
       mergedClient.selectionSet,
       rtb.resultPath,
       rtb.valueKeyField,
+      {
+        sourceSchema: existing.subschema.schema,
+        sourceTypeName: rtb.sourceTypeName,
+        sourceFieldName: rtb.rootField.name.value,
+        targetTypeName: rtb.parentTypeName,
+        targetFieldName: rtb.clientFieldNode?.name.value ?? rtb.responseKey,
+        resultType: rtb.resultType ?? rtb.gatewayReturnTypeName,
+      },
     );
     const mergedContinue =
       existing.continue && incoming.continue
@@ -11406,7 +11622,10 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
           next = { ...node, dependsOn: filtered };
         }
       }
-      if ((next.kind === 'Island' || next.kind === 'Fetch') && next.continue) {
+      if (
+        (next.kind === 'Island' || next.kind === 'Fetch' || next.kind === 'BatchFetch') &&
+        next.continue
+      ) {
         return { ...next, continue: rewrite(next.continue) };
       }
       return next;
@@ -11829,7 +12048,11 @@ function foldEntityHopsByKey(
     if (rep) {
       return rep;
     }
-    if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
+    if (
+      node.kind === 'Island' ||
+      (node.kind === 'Fetch' && node.continue) ||
+      (node.kind === 'BatchFetch' && node.continue)
+    ) {
       const cont = node.continue ? rewrite(node.continue) : undefined;
       return cont === node.continue ? node : { ...node, continue: cont ?? undefined };
     }
@@ -12269,11 +12492,41 @@ function assignDepsOnly(
         counter++;
       }
       // resolveToBatch only: wait for parent-producing Fetches (Book.author
-      // waits for books). Skip for entity-merge BatchFetch; path producers
-      // there inflate planning-large hops.
+      // waits for books) and for descendant producers of keyField / `{root.*}`
+      // paths (books waits for books.account when keyField is account.num).
+      // Skip for entity-merge BatchFetch; path producers there inflate hops.
       if (node.resolveToBatch) {
-        for (const id of pathProducersFor(node.aliases.flatMap(a => a.flattenPaths))) {
-          dependsOn.add(id);
+        const batch = node.resolveToBatch;
+        const inputSuffixes: PathSegment[][] = [];
+        if (batch.keyField && SIMPLE_RESOLVE_TO_PARENT_PATH.test(batch.keyField)) {
+          inputSuffixes.push(batch.keyField.split('.'));
+        }
+        for (const expr of Object.values(batch.additionalArgTemplates ?? {})) {
+          if (typeof expr !== 'string') {
+            continue;
+          }
+          for (const key of getInterpolationKeys(expr)) {
+            if (!key.startsWith('root.')) {
+              continue;
+            }
+            const rest = key.slice('root.'.length);
+            if (rest && SIMPLE_RESOLVE_TO_PARENT_PATH.test(rest)) {
+              inputSuffixes.push(rest.split('.'));
+            }
+          }
+        }
+        for (const base of node.aliases.flatMap(a => a.flattenPaths)) {
+          for (const id of pathProducersFor([base])) {
+            dependsOn.add(id);
+          }
+          for (const suffix of inputSuffixes) {
+            const full = [...base, ...suffix];
+            for (let len = base.length + 1; len <= full.length; len++) {
+              for (const id of pathProducersFor([full.slice(0, len)])) {
+                dependsOn.add(id);
+              }
+            }
+          }
         }
       }
       for (const id of completesIds) {
