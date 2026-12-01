@@ -247,6 +247,11 @@ export type StitchPlanNode =
          */
         additionalArgTemplates?: Record<string, string>;
         clientFieldNode?: FieldNode;
+        /**
+         * Plan-time: variables referenced by {@link clientFieldNode}.
+         * Execute fills defaults without re-walking the AST.
+         */
+        usedVariableNames?: readonly string[];
         parentTypeName?: string;
         /** Source root type name (for rebuilding abstract `result` wrappers). */
         sourceTypeName?: string;

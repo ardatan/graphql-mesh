@@ -3333,6 +3333,7 @@ function prepareResolveToWriteValue(
   value: any,
   returnType: GraphQLOutputType | undefined,
   subschema: Subschema,
+  _schema?: GraphQLSchema,
 ): any {
   if (value == null || returnType == null) {
     if (value != null && typeof value === 'object') {
@@ -3341,13 +3342,15 @@ function prepareResolveToWriteValue(
     return value;
   }
   if (isNonNullType(returnType)) {
-    return prepareResolveToWriteValue(value, returnType.ofType, subschema);
+    return prepareResolveToWriteValue(value, returnType.ofType, subschema, _schema);
   }
   if (isListType(returnType)) {
     if (!Array.isArray(value)) {
-      return prepareResolveToWriteValue(value, returnType.ofType, subschema);
+      return prepareResolveToWriteValue(value, returnType.ofType, subschema, _schema);
     }
-    return value.map(item => prepareResolveToWriteValue(item, returnType.ofType, subschema));
+    return value.map(item =>
+      prepareResolveToWriteValue(item, returnType.ofType, subschema, _schema),
+    );
   }
   if (isLeafType(getNamedType(returnType))) {
     return value;
@@ -5594,7 +5597,8 @@ function executeResolveToBatchFetch(
     }
     if (gatewayField) {
       ensureUsedVariableValues(
-        collectUsedVariableNames(clientFieldNode),
+        batch.usedVariableNames ??
+          (clientFieldNode ? [...collectUsedVariableNames(clientFieldNode)] : []),
         ctx.variableValues,
         ctx.variableDefaults,
       );
@@ -5861,7 +5865,12 @@ function executeResolveToBatchFetch(
           continue;
         }
         const harvested = harvestBatchResolveToErrors(value, errPath, ctx.errors);
-        const written = prepareResolveToWriteValue(harvested, gatewayFieldType, node.subschema);
+        const written = prepareResolveToWriteValue(
+          harvested,
+          gatewayFieldType,
+          node.subschema,
+          ctx.schema,
+        );
         assignResolveToField(parent, written);
         maybeAbortIfRootNull(parent, written);
       }
