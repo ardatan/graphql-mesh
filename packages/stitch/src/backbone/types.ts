@@ -222,6 +222,35 @@ export type StitchPlanNode =
       reuseFrom?: string[];
       /** Per-batch hop context args (applied when aliases share grouping). */
       contextArguments?: StitchContextArgument[];
+      /**
+       * `@resolveTo` batch join (`keysArg` / `keyField`): one subgraph root
+       * field call for all parents at alias flattenPaths, write `responseKey`.
+       * Entity merge BatchFetch leaves this unset.
+       */
+      resolveToBatch?: {
+        responseKey: string;
+        /** Parent property path for the join key (`authorId`, `sku`). */
+        keyField: string;
+        /** Subgraph arg path for the packed keys (`ids`, `filters.SKU.in`). */
+        keysArg: string;
+        /** Optional result property used to re-associate rows to keys. */
+        valueKeyField?: string;
+        /** Gateway field returns a list (valueKeyField buckets stay arrays). */
+        listReturnType?: boolean;
+        resultPath?: string;
+        /** Subgraph root field to call (selection already wrapped for result). */
+        rootField: FieldNode;
+        operation?: OperationTypeNode;
+        /**
+         * `@resolveTo(additionalArgs:)` / leftover string templates evaluated
+         * once per batch (shared context / env; first parent as `root`).
+         */
+        additionalArgTemplates?: Record<string, string>;
+        clientFieldNode?: FieldNode;
+        parentTypeName?: string;
+      };
+      /** Nested hops after this batch completes (resolveToBatch / Island parity). */
+      continue?: StitchPlanNode;
     }
   | {
       kind: 'Island';

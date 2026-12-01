@@ -5334,10 +5334,289 @@ function bindMergeHopVariables(
  * result array by key ranges. Nested alias selections fall back to parallel
  * Fetches (gateway `batch` executor still collapses same-tick merge fields).
  */
+function deepGetPath(obj: any, path: string): any {
+  if (!path.includes('.')) {
+    return obj?.[path];
+  }
+  return path.split('.').reduce((cur: any, seg) => (cur == null ? cur : cur[seg]), obj);
+}
+
+function deepSetPath(obj: Record<string, any>, path: string, value: any): void {
+  const parts = path.split('.');
+  let cur: any = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const seg = parts[i]!;
+    if (cur[seg] == null || typeof cur[seg] !== 'object') {
+      cur[seg] = {};
+    }
+    cur = cur[seg];
+  }
+  cur[parts[parts.length - 1]!] = value;
+}
+
+/**
+ * `@resolveTo` keysArg/keyField batch: one subgraph root-field call for all
+ * parents, then write `responseKey` (optional valueKeyField / resultPath).
+ */
+function executeResolveToBatchFetch(
+  node: Extract<StitchPlanNode, { kind: 'BatchFetch' }>,
+  ctx: BackboneExecutionContext,
+): MaybePromise<void> {
+  const batch = node.resolveToBatch!;
+  const {
+    responseKey,
+    keyField,
+    keysArg,
+    valueKeyField,
+    listReturnType,
+    resultPath,
+    rootField: sourceField,
+    operation: sourceOperation,
+    additionalArgTemplates,
+    parentTypeName,
+  } = batch;
+  const declaringTypeName = parentTypeName ?? node.aliases[0]?.entityTypeName;
+  const declaringType = declaringTypeName ? ctx.schema.getType(declaringTypeName) : undefined;
+  const parentsWithPaths: ParentWithGatewayPath[] = [];
+  const seen = new Set<Record<string, any>>();
+  for (const alias of node.aliases) {
+    for (const path of alias.flattenPaths) {
+      for (const { entity: p, gatewayPath } of collectEntitiesAtPathWithPaths(ctx.data, path)) {
+        if (p == null || typeof p !== 'object' || seen.has(p)) {
+          continue;
+        }
+        if (
+          declaringType &&
+          (isObjectType(declaringType) || isInterfaceType(declaringType)) &&
+          !parentMatchesIslandType(p, declaringType, ctx.schema)
+        ) {
+          continue;
+        }
+        seen.add(p);
+        parentsWithPaths.push({ parent: p, gatewayPath });
+      }
+    }
+  }
+  if (!parentsWithPaths.length) {
+    return;
+  }
+
+  const keys: any[] = [];
+  const parentKeyIndex: number[] = [];
+  for (const { parent } of parentsWithPaths) {
+    const key = deepGetPath(parent, keyField);
+    if (key == null) {
+      parentKeyIndex.push(-1);
+      continue;
+    }
+    parentKeyIndex.push(keys.length);
+    keys.push(key);
+  }
+
+  const assignResolveToField = (parent: Record<string, any>, fieldValue: any) => {
+    const apply = (obj: Record<string, any>) => {
+      obj[responseKey] = fieldValue;
+      markPlanResolvedField(obj, responseKey);
+    };
+    apply(parent);
+    const forksMap = ctx.entityForks;
+    if (!forksMap) {
+      return;
+    }
+    const seenForks = new Set<Record<string, any>>([parent]);
+    const queue = [...(forksMap.get(parent) ?? [])];
+    while (queue.length) {
+      const fork = queue.shift()!;
+      if (seenForks.has(fork)) {
+        continue;
+      }
+      seenForks.add(fork);
+      apply(fork);
+      const next = forksMap.get(fork);
+      if (next?.length) {
+        queue.push(...next);
+      }
+    }
+  };
+
+  // Parents with null keys get null writes without an HTTP call.
+  for (let i = 0; i < parentsWithPaths.length; i++) {
+    if (parentKeyIndex[i] === -1) {
+      assignResolveToField(parentsWithPaths[i]!.parent, listReturnType ? [] : null);
+    }
+  }
+  if (!keys.length) {
+    return;
+  }
+
+  const args: Record<string, any> = {};
+  deepSetPath(args, keysArg, keys);
+  if (additionalArgTemplates && Object.keys(additionalArgTemplates).length) {
+    const firstParent = parentsWithPaths[0]!.parent;
+    const resolverData = {
+      root: firstParent,
+      args: {},
+      context: ctx.contextValue,
+      info: ctx.infoStub,
+      env: typeof process !== 'undefined' ? process.env : {},
+    };
+    for (const [argPath, template] of Object.entries(additionalArgTemplates)) {
+      deepSetPath(args, argPath, stringInterpolator.parse(template, resolverData));
+    }
+  }
+
+  const infoPath = responsePathFromSegments([...parentsWithPaths[0]!.gatewayPath, responseKey]);
+  const info = {
+    ...(ctx.infoStub as any),
+    schema: ctx.schema,
+    parentType: getDefinedRootType(ctx.schema, ctx.operation.operation),
+    fieldName: sourceField.name.value,
+    fieldNodes: [sourceField],
+    fragments: ctx.fragments,
+    operation: ctx.operation,
+    variableValues: ctx.variableValues,
+    path: infoPath ?? { typename: undefined, key: responseKey, prev: undefined },
+    rootValue: ctx.rootValue,
+  };
+
+  const mapResultsToParents = (raw: any) => {
+    let payload = unwrapNullabilityAliases(raw);
+    if (resultPath) {
+      // Same extraction as per-parent resolveToWrite, then list-wrap for key map.
+      if (Array.isArray(payload)) {
+        payload = payload.map(item => extractResolveToResult(item, resultPath));
+      } else {
+        payload = extractResolveToResult(payload, resultPath);
+      }
+    }
+    const items = Array.isArray(payload) ? payload : payload == null ? [] : [payload];
+    let perKey: any[];
+    if (valueKeyField) {
+      const matchesByKey = new Map<any, any[]>();
+      for (const item of items) {
+        if (item == null) {
+          continue;
+        }
+        const resultKey = deepGetPath(item, valueKeyField);
+        if (resultKey == null) {
+          continue;
+        }
+        const bucket = matchesByKey.get(resultKey);
+        if (bucket) {
+          bucket.push(item);
+        } else {
+          matchesByKey.set(resultKey, [item]);
+        }
+      }
+      perKey = keys.map(key => {
+        const matches = matchesByKey.get(key);
+        if (listReturnType) {
+          return matches ?? [];
+        }
+        return matches?.[0] ?? null;
+      });
+    } else {
+      // Index-aligned batch (DataLoader / argsFromKeys parity).
+      perKey = keys.map((_, i) => items[i] ?? null);
+    }
+    for (let i = 0; i < parentsWithPaths.length; i++) {
+      const ki = parentKeyIndex[i]!;
+      if (ki < 0) {
+        continue;
+      }
+      const value = perKey[ki];
+      if (value instanceof Error || isGraphQLErrorLike(value)) {
+        const { parent, gatewayPath } = parentsWithPaths[i]!;
+        const errPath = [...gatewayPath, responseKey];
+        const gqlErr = errorFromFetchThrow(value, node.subschema, responseKey, sourceField);
+        ctx.errors.push(
+          new GraphQLError(gqlErr.message, {
+            originalError: gqlErr.originalError ?? (value instanceof Error ? value : undefined),
+            nodes: gqlErr.nodes,
+            source: gqlErr.source,
+            positions: gqlErr.positions,
+            path: errPath,
+            extensions: gqlErr.extensions,
+          }),
+        );
+        assignResolveToField(parent, listReturnType ? [] : null);
+        continue;
+      }
+      assignResolveToField(parentsWithPaths[i]!.parent, value);
+    }
+  };
+
+  return handleMaybePromise(
+    () =>
+      delegateToSchema({
+        schema: node.subschema,
+        operation: sourceOperation ?? OperationTypeNode.QUERY,
+        fieldName: sourceField.name.value,
+        args,
+        selectionSet: sourceField.selectionSet,
+        context: ctx.contextValue,
+        info: info as any,
+        skipTypeMerging: true,
+      }),
+    value => {
+      if (value instanceof Error || isGraphQLErrorLike(value)) {
+        for (let i = 0; i < parentsWithPaths.length; i++) {
+          if (parentKeyIndex[i]! < 0) {
+            continue;
+          }
+          const { parent, gatewayPath } = parentsWithPaths[i]!;
+          const errPath = [...gatewayPath, responseKey];
+          const gqlErr = errorFromFetchThrow(value, node.subschema, responseKey, sourceField);
+          ctx.errors.push(
+            new GraphQLError(gqlErr.message, {
+              originalError: gqlErr.originalError ?? (value instanceof Error ? value : undefined),
+              nodes: gqlErr.nodes,
+              source: gqlErr.source,
+              positions: gqlErr.positions,
+              path: errPath,
+              extensions: gqlErr.extensions,
+            }),
+          );
+          assignResolveToField(parent, listReturnType ? [] : null);
+        }
+        return;
+      }
+      mapResultsToParents(value);
+    },
+    err => {
+      for (let i = 0; i < parentsWithPaths.length; i++) {
+        if (parentKeyIndex[i]! < 0) {
+          continue;
+        }
+        const { parent, gatewayPath } = parentsWithPaths[i]!;
+        const errPath = [...gatewayPath, responseKey];
+        const gqlErr = errorFromFetchThrow(err, node.subschema, responseKey, sourceField);
+        ctx.errors.push(
+          new GraphQLError(gqlErr.message, {
+            originalError: gqlErr.originalError ?? (err instanceof Error ? err : undefined),
+            nodes: gqlErr.nodes,
+            source: gqlErr.source,
+            positions: gqlErr.positions,
+            path: errPath,
+            extensions: gqlErr.extensions,
+          }),
+        );
+        assignResolveToField(parent, listReturnType ? [] : null);
+      }
+    },
+  );
+}
+
 function executeBatchFetchNode(
   node: Extract<StitchPlanNode, { kind: 'BatchFetch' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
+  if (node.resolveToBatch) {
+    if (!evaluateRunIf(node.runIf, ctx.variableValues, ctx.variableDefaults)) {
+      return;
+    }
+    return executeResolveToBatchFetch(node, ctx);
+  }
   if (!node.aliases.length) {
     return;
   }

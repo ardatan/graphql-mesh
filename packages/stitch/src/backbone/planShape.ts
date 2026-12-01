@@ -32,7 +32,11 @@ export function flattenPlanControlFlow(node: StitchPlanNode): StitchPlanNode {
       elseClause: node.elseClause ? flattenPlanControlFlow(node.elseClause) : undefined,
     };
   }
-  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
+  if (
+    node.kind === 'Island' ||
+    (node.kind === 'Fetch' && node.continue) ||
+    (node.kind === 'BatchFetch' && node.continue)
+  ) {
     return {
       ...node,
       continue: node.continue ? flattenPlanControlFlow(node.continue) : undefined,
@@ -55,7 +59,10 @@ export function planHasSequence(node: StitchPlanNode): boolean {
       (node.elseClause != null && planHasSequence(node.elseClause))
     );
   }
-  if ((node.kind === 'Island' || node.kind === 'Fetch') && node.continue) {
+  if (
+    (node.kind === 'Island' || node.kind === 'Fetch' || node.kind === 'BatchFetch') &&
+    node.continue
+  ) {
     return planHasSequence(node.continue);
   }
   return false;

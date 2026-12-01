@@ -842,6 +842,16 @@ export function preparePlanDocuments(
     };
   }
   if (root.kind === 'BatchFetch') {
+    // `@resolveTo` batch hops call a subgraph root field via resolveToBatch;
+    // skip entity merge-document prep (no MergedTypeConfig for the parent).
+    if (root.resolveToBatch) {
+      return root.continue
+        ? {
+            ...root,
+            continue: preparePlanDocuments(root.continue, options),
+          }
+        : root;
+    }
     const schema = targetSchema(root.subschema);
     const filteredAliases = root.aliases.map(a => ({
       ...a,

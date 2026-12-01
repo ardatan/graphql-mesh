@@ -1,8 +1,10 @@
 import {
   getNamedType,
+  getNullableType,
   isAbstractType,
   isInterfaceType,
   isLeafType,
+  isListType,
   isObjectType,
   isUnionType,
   Kind,
@@ -13,6 +15,7 @@ import {
   type FragmentDefinitionNode,
   type GraphQLInterfaceType,
   type GraphQLObjectType,
+  type GraphQLOutputType,
   type GraphQLSchema,
   type GraphQLUnionType,
   type InlineFragmentNode,
@@ -2357,11 +2360,63 @@ function fieldNodeKey(field: FieldNode): string {
   return `${alias ?? ''}:${name}:${args}`;
 }
 
+/**
+ * Register `@resolveTo(keyField:)` (and dotted path head) onto
+ * `fieldNodesByField` so parent Fetches pull join keys the client omitted
+ * (classic additionalResolvers `selectionSet: "{ keyField }"`).
+ */
+function ensureResolveToKeyFieldDeps(
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+  typeName: string,
+  fieldNodes: readonly FieldNode[],
+): void {
+  const parentType = schema.getType(typeName);
+  if (!parentType || !(isObjectType(parentType) || isInterfaceType(parentType))) {
+    return;
+  }
+  const fields = parentType.getFields();
+  for (const fieldNode of fieldNodes) {
+    const fieldName = fieldNode.name.value;
+    if (!isLocalField(stitchingInfo.localFields, typeName, fieldName)) {
+      continue;
+    }
+    const field = fields[fieldName];
+    const resolveTo = readResolveToConfig(field);
+    if (!resolveTo?.keyField) {
+      continue;
+    }
+    const keyTop = resolveTo.keyField.split('.', 1)[0]!;
+    if (!keyTop || keyTop === '__typename') {
+      continue;
+    }
+    // Only inject keys the parent subgraph can actually return.
+    let byType = stitchingInfo.fieldNodesByField?.[typeName];
+    if (!byType) {
+      if (!stitchingInfo.fieldNodesByField) {
+        stitchingInfo.fieldNodesByField = Object.create(null);
+      }
+      byType = Object.create(null);
+      stitchingInfo.fieldNodesByField![typeName] = byType;
+    }
+    const deps = byType[fieldName] ?? (byType[fieldName] = []);
+    if (deps.some(d => d.name.value === keyTop)) {
+      continue;
+    }
+    deps.push({
+      kind: Kind.FIELD,
+      name: { kind: Kind.NAME, value: keyTop },
+    });
+  }
+}
+
 function expandFieldDependencies(
+  schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
   typeName: string,
   fieldNodes: FieldNode[],
 ): FieldNode[] {
+  ensureResolveToKeyFieldDeps(schema, stitchingInfo, typeName, fieldNodes);
   const fieldNodesByField = stitchingInfo.fieldNodesByField?.[typeName];
   if (!fieldNodesByField) {
     return fieldNodes;
@@ -2848,12 +2903,14 @@ interface ResolveToPlanConfig {
   sourceTypeName: string;
   sourceFieldName: string;
   sourceArgs?: Record<string, string>;
+  /** Batch join: extra args merged beside the packed `keysArg` list. */
+  additionalArgs?: Record<string, string>;
   result?: string;
-  /** Classic selection override; Fetch path does not implement this yet. */
+  /** Classic selection override; Fetch/BatchFetch path does not implement this yet. */
   sourceSelectionSet?: string;
-  /** Classic abstract-result fragment; Fetch path does not implement this yet. */
+  /** Classic abstract-result fragment; Fetch/BatchFetch path does not implement this yet. */
   resultType?: string;
-  /** Batch join: pack parent `keyField` values under `keysArg` (classic path). */
+  /** Batch join: pack parent `keyField` values under `keysArg`. */
   keyField?: string;
   keysArg?: string;
   valueKeyField?: string;
@@ -3092,6 +3149,59 @@ function wrapSelectionUnderResultPath(
   return sel;
 }
 
+/** Ensure `path` fields exist in a selection set (for `valueKeyField` joins). */
+function ensureSelectionContainsPath(
+  selectionSet: SelectionSetNode,
+  path: string[],
+): SelectionSetNode {
+  const fieldParts = path.filter(p => p.length && !/^\d+$/.test(p));
+  if (!fieldParts.length) {
+    return selectionSet;
+  }
+  const [head, ...rest] = fieldParts;
+  const selections = [...selectionSet.selections];
+  const existing = selections.find(
+    (s): s is FieldNode => s.kind === Kind.FIELD && s.name.value === head,
+  );
+  if (existing) {
+    if (!rest.length) {
+      return selectionSet;
+    }
+    const nested = ensureSelectionContainsPath(
+      existing.selectionSet ?? { kind: Kind.SELECTION_SET, selections: [] },
+      rest,
+    );
+    return {
+      kind: Kind.SELECTION_SET,
+      selections: selections.map(s =>
+        s === existing
+          ? {
+              ...existing,
+              selectionSet: nested.selections.length ? nested : existing.selectionSet,
+            }
+          : s,
+      ),
+    };
+  }
+  const nested =
+    rest.length > 0
+      ? ensureSelectionContainsPath({ kind: Kind.SELECTION_SET, selections: [] }, rest)
+      : undefined;
+  selections.push({
+    kind: Kind.FIELD,
+    name: { kind: Kind.NAME, value: head! },
+    selectionSet: nested?.selections.length ? nested : undefined,
+  });
+  return { kind: Kind.SELECTION_SET, selections };
+}
+
+function isGatewayListField(type: GraphQLOutputType | undefined): boolean {
+  if (type == null) {
+    return false;
+  }
+  return isListType(getNullableType(type));
+}
+
 function planContinueAfterLocalField(
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
@@ -3234,21 +3344,12 @@ function planLocalFieldIsland(
     return gate.clauses.length ? stampRunIf(island, gate.clauses) : island;
   }
 
-  // Batch `@resolveTo` (`keysArg` / `keyField` / `valueKeyField`) still needs
-  // classic additionalResolvers (argsFromKeys + value-key remapping). First-class
-  // resolveToWrite is per-parent only — leave those as Island. Same for
-  // `sourceSelectionSet` / `resultType` and nested / dotted-destination
-  // `sourceArgs`. String templates (dotted `{root…}`, `{context.*}`, literals,
-  // modifiers) go through the interpolator on Fetch.
-  if (
-    resolveTo &&
-    !resolveTo.keysArg &&
-    !resolveTo.keyField &&
-    !resolveTo.valueKeyField &&
-    !resolveTo.sourceSelectionSet &&
-    !resolveTo.resultType &&
-    sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs)
-  ) {
+  // First-class `@resolveTo`:
+  // - Batch (`keysArg` + `keyField`): BatchFetch + resolveToBatch (one packed
+  //   keys call). Nested object additionalArgs/sourceArgs stay Island.
+  // - Per-parent string templates: Fetch + resolveToWrite via interpolator.
+  // - `sourceSelectionSet` / `resultType` stay Island (not implemented yet).
+  if (resolveTo) {
     const subschema = findSubschemaByName(stitchingInfo, resolveTo.sourceName);
     // Prefer the field as it exists on the transport subgraph. Encapsulate
     // stamps `_encapsulated_<sourceName>_<field>` on the gateway; the remote
@@ -3269,7 +3370,109 @@ function planLocalFieldIsland(
       remoteRoot &&
       (isObjectType(remoteRoot) || isInterfaceType(remoteRoot)) &&
       remoteRoot.getFields()[remoteFieldName] != null;
-    if (subschema && remoteHasField) {
+    // Operation from the subschema's actual root type (custom names / encapsulate).
+    const sourceOperation =
+      mutationType && resolveTo.sourceTypeName === mutationType.name
+        ? OperationTypeNode.MUTATION
+        : OperationTypeNode.QUERY;
+
+    if (
+      subschema &&
+      remoteHasField &&
+      resolveTo.keysArg &&
+      resolveTo.keyField &&
+      !resolveTo.sourceSelectionSet &&
+      !resolveTo.resultType &&
+      sourceArgsSupportedByResolveToWrite(resolveTo.additionalArgs) &&
+      sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs)
+    ) {
+      let sourceSelection = wrapSelectionUnderResultPath(fieldNode.selectionSet, resolveTo.result);
+      if (resolveTo.valueKeyField) {
+        sourceSelection = ensureSelectionContainsPath(
+          sourceSelection,
+          parseResolveToResultPath(resolveTo.valueKeyField),
+        );
+      }
+      const keysArgTop = resolveTo.keysArg.split('.', 1)[0]!;
+      const argNames = new Set<string>([keysArgTop]);
+      if (resolveTo.additionalArgs) {
+        for (const name of Object.keys(resolveTo.additionalArgs)) {
+          argNames.add(name.split('.', 1)[0]!);
+        }
+      }
+      if (resolveTo.sourceArgs) {
+        for (const name of Object.keys(resolveTo.sourceArgs)) {
+          argNames.add(name.split('.', 1)[0]!);
+        }
+      }
+      const argNodes: ArgumentNode[] = [...argNames].map(argName => ({
+        kind: Kind.ARGUMENT,
+        name: { kind: Kind.NAME, value: argName },
+        value: { kind: Kind.STRING, value: '' },
+      }));
+      const sourceFieldNode: FieldNode = {
+        kind: Kind.FIELD,
+        name: { kind: Kind.NAME, value: remoteFieldName },
+        arguments: argNodes.length ? argNodes : undefined,
+        selectionSet: sourceSelection.selections.length ? sourceSelection : undefined,
+      };
+      // Continue against the @resolveTo source — not the first merged target.
+      const continuePlan = field
+        ? planContinueAfterLocalField(
+            schema,
+            stitchingInfo,
+            field,
+            fieldNode,
+            fragments,
+            variableValues,
+            childPath,
+            planCtx,
+            incompleteReasons,
+            subschema,
+          )
+        : undefined;
+      const batch: StitchPlanNode = {
+        kind: 'BatchFetch',
+        subschema,
+        aliases: [
+          {
+            alias: responseKey,
+            entityTypeName: parentTypeName,
+            selectionSet: sourceSelection,
+            flattenPaths: [flattenPath],
+          },
+        ],
+        resolveToBatch: {
+          responseKey,
+          keyField: resolveTo.keyField,
+          keysArg: resolveTo.keysArg,
+          valueKeyField: resolveTo.valueKeyField,
+          listReturnType: isGatewayListField(field?.type),
+          resultPath: resolveTo.result,
+          rootField: sourceFieldNode,
+          operation: sourceOperation,
+          additionalArgTemplates: sourceArgTemplatesFromResolveTo({
+            ...(resolveTo.sourceArgs ?? {}),
+            ...(resolveTo.additionalArgs ?? {}),
+          }),
+          clientFieldNode: fieldNode,
+          parentTypeName,
+        },
+        continue: continuePlan,
+      };
+      return gate.clauses.length ? stampRunIf(batch, gate.clauses) : batch;
+    }
+
+    if (
+      subschema &&
+      remoteHasField &&
+      !resolveTo.keysArg &&
+      !resolveTo.keyField &&
+      !resolveTo.valueKeyField &&
+      !resolveTo.sourceSelectionSet &&
+      !resolveTo.resultType &&
+      sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs)
+    ) {
       const sourceArgs = resolveTo.sourceArgs;
       const argNodes: ArgumentNode[] = [];
       if (sourceArgs) {
@@ -3293,11 +3496,6 @@ function planLocalFieldIsland(
         arguments: argNodes.length ? argNodes : undefined,
         selectionSet: sourceSelection.selections.length ? sourceSelection : undefined,
       };
-      // Operation from the subschema's actual root type (custom names / encapsulate).
-      const sourceOperation =
-        mutationType && resolveTo.sourceTypeName === mutationType.name
-          ? OperationTypeNode.MUTATION
-          : OperationTypeNode.QUERY;
       // Continue against the @resolveTo source — not the first merged target.
       const continuePlan = field
         ? planContinueAfterLocalField(
@@ -4697,7 +4895,7 @@ function planRootField(
 
   const withDeps =
     returnTypeName && requested.length
-      ? expandFieldDependencies(stitchingInfo, returnTypeName, requested)
+      ? expandFieldDependencies(schema, stitchingInfo, returnTypeName, requested)
       : requested;
 
   // Preserve inline-fragment @skip/@include wrappers for subgraph evaluation.
@@ -5991,7 +6189,12 @@ function planRootField(
       // Expand requires bridges for interface fields onto the root Fetch.
       const bridgeFragments: SelectionNode[] = [];
       if (interfaceFields.length) {
-        const withDeps = expandFieldDependencies(stitchingInfo, returnType.name, interfaceFields);
+        const withDeps = expandFieldDependencies(
+          schema,
+          stitchingInfo,
+          returnType.name,
+          interfaceFields,
+        );
         const bridge = withDeps.filter(
           fn =>
             !isFieldCovered(fn.name.value, returnType.name) &&
@@ -6108,7 +6311,7 @@ function planRootField(
       if (!missing.length) {
         continue;
       }
-      const withDeps = expandFieldDependencies(stitchingInfo, concrete.name, missing);
+      const withDeps = expandFieldDependencies(schema, stitchingInfo, concrete.name, missing);
       const bridge = withDeps.filter(
         fn =>
           fn.name.value !== '__typename' &&
@@ -6178,7 +6381,12 @@ function planRootField(
     // Nested key fields not owned by the root subgraph (Product.pid on
     // PRODUCTS) are stripped - Hive fetches them via an earlier entity hop.
     let rooted = rootNode;
-    const withDeps = expandFieldDependencies(stitchingInfo, returnTypeName, followUpFieldNodes);
+    const withDeps = expandFieldDependencies(
+      schema,
+      stitchingInfo,
+      returnTypeName,
+      followUpFieldNodes,
+    );
     const bridges = withDeps.filter(
       fn =>
         fn.name.value !== '__typename' &&
@@ -9122,6 +9330,7 @@ function assignRunIfDeep(node: StitchPlanNode, runIf: StitchRunIf | undefined): 
         ...a,
         runIf: andRunIf(a.runIf, runIf),
       })),
+      continue: node.continue ? assignRunIfDeep(node.continue, runIf) : undefined,
     };
   }
   if (node.kind === 'Island') {
@@ -10090,7 +10299,8 @@ function isEntityFetchHop(n: StitchPlanNode): n is EntityFetchHop {
 }
 
 function isFoldableEntityHop(n: StitchPlanNode): n is FoldableEntityHop {
-  return isEntityFetchHop(n) || n.kind === 'BatchFetch';
+  // `@resolveTo` BatchFetch (resolveToBatch) is not an entity merge hop.
+  return isEntityFetchHop(n) || (n.kind === 'BatchFetch' && !n.resolveToBatch);
 }
 
 /**
@@ -10400,6 +10610,20 @@ function attachContextArgumentsToPlan(
       : node;
   }
   if (node.kind === 'BatchFetch') {
+    if (node.resolveToBatch) {
+      return node.continue
+        ? {
+            ...node,
+            continue: attachContextArgumentsToPlan(
+              node.continue,
+              schema,
+              stitchingInfo,
+              planCtx,
+              variableCounter,
+            ),
+          }
+        : node;
+    }
     // Contextual aliases must not share the raw BatchFetch document (no arg
     // injection). Expand them to Fetch hops that carry contextArguments.
     // Use per-alias completesIds when present (same-type coalesce into batch).
@@ -11896,14 +12120,23 @@ function assignDepsOnly(
         }
         counter++;
       }
+      // Same as Island: wait for Fetches that produce objects at flattenPaths
+      // (Book.author batch waits for books Fetch even when dep-map is empty).
+      for (const id of pathProducersFor(node.aliases.flatMap(a => a.flattenPaths))) {
+        dependsOn.add(id);
+      }
       for (const id of completesIds) {
         dependsOn.delete(id);
       }
+      const batchId = completesIds[0];
       return {
         ...node,
-        id: completesIds[0],
+        id: batchId,
         completesIds,
         dependsOn: [...dependsOn],
+        continue: node.continue
+          ? assign(node.continue, batchId ? [...islandBarrier, batchId] : islandBarrier)
+          : undefined,
       };
     }
     if (node.kind === 'Island') {
@@ -11964,7 +12197,10 @@ function collectAnnotatedIds(node: StitchPlanNode, out: string[]): void {
     } else if (node.id) {
       out.push(node.id);
     }
-    if ((node.kind === 'Island' || node.kind === 'Fetch') && node.continue) {
+    if (
+      (node.kind === 'Island' || node.kind === 'Fetch' || node.kind === 'BatchFetch') &&
+      node.continue
+    ) {
       collectAnnotatedIds(node.continue, out);
     }
     return;

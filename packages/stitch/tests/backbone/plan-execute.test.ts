@@ -4279,9 +4279,7 @@ describe('stitching backbone', () => {
     });
   });
 
-  // Batch `@resolveTo` (`keysArg`/`keyField`/`valueKeyField`) still needs
-  // classic additionalResolvers — first-class resolveToWrite is per-parent only.
-  it('plans batch @resolveTo (keysArg) as Island, not resolveToWrite Fetch', async () => {
+  it('plans batch @resolveTo (keysArg) as BatchFetch + resolveToBatch', async () => {
     const authors = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Author {
@@ -4294,7 +4292,8 @@ describe('stitching backbone', () => {
       `,
       resolvers: {
         Query: {
-          authors: () => [{ id: '1', name: 'Jane Doe' }],
+          authors: (_: unknown, { ids }: { ids: string[] }) =>
+            ids.map(id => (id === '1' ? { id: '1', name: 'Jane Doe' } : null)),
         },
       },
     });
@@ -4306,11 +4305,16 @@ describe('stitching backbone', () => {
           authorId: ID!
         }
         type Query {
+          books: [Book]
           book(id: ID!): Book
         }
       `,
       resolvers: {
         Query: {
+          books: () => [
+            { id: '0', title: 'Lorem Ipsum', authorId: '1' },
+            { id: '1', title: 'Dolor Sit', authorId: '1' },
+          ],
           book: () => ({ id: '0', title: 'Lorem Ipsum', authorId: '1' }),
         },
       },
@@ -4343,6 +4347,7 @@ describe('stitching backbone', () => {
             sourceFieldName: 'authors',
             keyField: 'authorId',
             keysArg: 'ids',
+            valueKeyField: 'id',
           },
         ],
       },
@@ -4350,7 +4355,7 @@ describe('stitching backbone', () => {
 
     const document = parse(/* GraphQL */ `
       {
-        book(id: "0") {
+        books {
           id
           author {
             id
@@ -4361,24 +4366,41 @@ describe('stitching backbone', () => {
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual([]);
-    // keysArg batch stays Island on this tip — collect every author hop (both
-    // Condition arms) and identify Fetches by resolveToWrite.responseKey so an
-    // unintended Fetch cannot hide behind the first Island.
-    const collectAuthorHops = (n: any, acc: any[] = []): any[] => {
-      if (!n) return acc;
-      if (n.kind === 'Island' && n.fieldNode?.name?.value === 'author') acc.push(n);
-      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'author') acc.push(n);
-      if (n.continue) collectAuthorHops(n.continue, acc);
-      if (n.nodes) for (const c of n.nodes) collectAuthorHops(c, acc);
-      if (n.kind === 'Condition') {
-        if (n.ifClause) collectAuthorHops(n.ifClause, acc);
-        if (n.elseClause) collectAuthorHops(n.elseClause, acc);
+    const findAuthorBatch = (n: any): any => {
+      if (!n) return null;
+      if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') return n;
+      if (n.continue) {
+        const c = findAuthorBatch(n.continue);
+        if (c) return c;
       }
-      return acc;
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findAuthorBatch(c);
+          if (f) return f;
+        }
+      }
+      return null;
     };
-    const authorHops = collectAuthorHops(plan.root);
-    expect(authorHops.some(h => h.kind === 'Island')).toBe(true);
-    expect(authorHops.some(h => h.kind === 'Fetch' && h.resolveToWrite)).toBe(false);
+    const authorNode = findAuthorBatch(plan.root);
+    expect(authorNode).toBeTruthy();
+    expect(authorNode.kind).toBe('BatchFetch');
+    expect(authorNode.resolveToBatch).toMatchObject({
+      responseKey: 'author',
+      keyField: 'authorId',
+      keysArg: 'ids',
+      valueKeyField: 'id',
+    });
+    expect(authorNode.resolveToWrite).toBeUndefined();
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      books: [
+        { id: '0', author: { id: '1', name: 'Jane Doe' } },
+        { id: '1', author: { id: '1', name: 'Jane Doe' } },
+      ],
+    });
   });
 
   // reproduction-9435: gateway-local field under a non-local list path
