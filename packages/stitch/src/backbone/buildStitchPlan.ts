@@ -2942,10 +2942,18 @@ function argsFromFieldArgTemplates(
 }
 
 /**
+ * Simple dotted identifier path after `root.` / `args.` (no brackets /
+ * JSON-pointer `#`). Dep extraction and coalesce identity only understand
+ * these segments today.
+ */
+const SIMPLE_INTERPOLATION_PATH = /^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*$/;
+
+/**
  * String `sourceArgs` that only reference interpolator roots we can bind at
  * execute (`root.*` / `args` / `context` / `env`), including dotted
  * `{root.a.b}`, `{context.*}`, literals, and modifiers. Bare `{root}`,
- * `{info.*}`, nested object maps, and dotted destination keys (`input.id`
+ * `{info.*}`, bracket / JSON-pointer parent paths (`accountIds[0]`,
+ * `account#/id`), nested object maps, and dotted destination keys (`input.id`
  * needing `dset`) stay on the classic Island / additionalResolvers bridge.
  */
 function sourceArgsSupportedByResolveToWrite(
@@ -2972,9 +2980,46 @@ function sourceArgsSupportedByResolveToWrite(
       if (!RESOLVE_TO_WRITE_INTERPOLATION_ROOTS.has(root)) {
         return false;
       }
+      // Bracket / JSON-pointer paths need Island until dep extraction matches
+      // interpolator semantics (`lodash.get` + `#` pointer).
+      if (root === 'root' || root === 'args') {
+        const rest = key.slice(root.length + 1);
+        if (rest && !SIMPLE_INTERPOLATION_PATH.test(rest)) {
+          return false;
+        }
+      }
     }
   }
   return true;
+}
+
+/** Parent property paths needed by resolveToWrite (`account.id` → `['account','id']`). */
+function resolveToWriteNeededParentPaths(
+  write: NonNullable<Extract<StitchPlanNode, { kind: 'Fetch' }>['resolveToWrite']>,
+): string[][] {
+  const out: string[][] = [];
+  const add = (path: string) => {
+    if (!path || !SIMPLE_INTERPOLATION_PATH.test(path)) {
+      return;
+    }
+    out.push(path.split('.'));
+  };
+  if (write.argsFromParent) {
+    for (const path of Object.values(write.argsFromParent)) {
+      add(path);
+    }
+  }
+  if (write.sourceArgTemplates) {
+    for (const expr of Object.values(write.sourceArgTemplates)) {
+      for (const key of getInterpolationKeys(expr)) {
+        if (key === 'root' || !key.startsWith('root.')) {
+          continue;
+        }
+        add(key.slice('root.'.length));
+      }
+    }
+  }
+  return out;
 }
 
 /** Copy string `sourceArgs` for execute-time `stringInterpolator.parse`. */
@@ -7381,9 +7426,12 @@ function keySelectionSetsForSubschema(
  * `later`'s subschema needs to build `_entities` representations.
  */
 /**
- * Same-path enrichment for first-class `@resolveTo`: later.resolveToWrite
- * reads parent props via argsFromParent / sourceArgTemplates (`{root…}`);
- * earlier must select those fields (top-level segment of dotted paths).
+ * Enrichment for first-class `@resolveTo`: later.resolveToWrite reads parent
+ * props via argsFromParent / sourceArgTemplates (`{root…}`).
+ * - Same flatten path: earlier selects the first segment (`account` for
+ *   `account.id`).
+ * - Descendant path: earlier at `laterPath + account` selecting `id` also
+ *   gates a hop that needs `account.id` (remote nested hydration).
  * Kept out of the prefix loop's same-path exclusion (avoids A↔B cycles there).
  */
 function resolveToArgsDependsOn(
@@ -7394,48 +7442,12 @@ function resolveToArgsDependsOn(
   if (!write) {
     return false;
   }
-  const needed = new Set<string>();
-  if (write.argsFromParent) {
-    for (const path of Object.values(write.argsFromParent)) {
-      const top = path.split('.', 1)[0];
-      if (top) {
-        needed.add(top);
-      }
-    }
-  }
-  if (write.sourceArgTemplates) {
-    for (const expr of Object.values(write.sourceArgTemplates)) {
-      for (const key of getInterpolationKeys(expr)) {
-        if (key === 'root' || !key.startsWith('root.')) {
-          continue;
-        }
-        const top = key.slice('root.'.length).split('.', 1)[0];
-        if (top) {
-          needed.add(top);
-        }
-      }
-    }
-  }
-  if (!needed.size) {
+  const neededPaths = resolveToWriteNeededParentPaths(write);
+  if (!neededPaths.length) {
     return false;
   }
   const laterPaths = fetchFlattenPaths(later);
   const earlierPaths = fetchFlattenPaths(earlier);
-  let samePath = false;
-  for (const lp of laterPaths) {
-    for (const ep of earlierPaths) {
-      if (pathsEqual(lp, ep)) {
-        samePath = true;
-        break;
-      }
-    }
-    if (samePath) {
-      break;
-    }
-  }
-  if (!samePath) {
-    return false;
-  }
   // Root resolveToWrite reads `{root.*}` from GraphQL rootValue, not from
   // sibling root mutation results. Enrichment waits here can invert mutation
   // document order after equal-depth cycle stripping.
@@ -7451,9 +7463,45 @@ function resolveToArgsDependsOn(
         earlier.resolveToWrite.responseKey ? [earlier.resolveToWrite.responseKey] : [],
       )
     : collectSelectedFieldNames(earlier.selectionSet);
-  for (const k of needed) {
-    if (provided.has(k)) {
-      return true;
+  for (const lp of laterPaths) {
+    for (const ep of earlierPaths) {
+      if (pathsEqual(lp, ep)) {
+        for (const need of neededPaths) {
+          if (need[0] && provided.has(need[0])) {
+            return true;
+          }
+        }
+        continue;
+      }
+      // earlier at a nested path under later: must match a prefix of a needed
+      // parent path and select the next segment (targets.account → id).
+      // Only applies when earlier is an ordinary selection Fetch (not rtw).
+      if (earlier.resolveToWrite) {
+        continue;
+      }
+      if (!(pathIsPrefix(lp, ep) && ep.length > lp.length)) {
+        continue;
+      }
+      const into = ep.slice(lp.length).map(String);
+      for (const need of neededPaths) {
+        if (into.length >= need.length) {
+          continue;
+        }
+        let prefixMatch = true;
+        for (let i = 0; i < into.length; i++) {
+          if (into[i] !== need[i]) {
+            prefixMatch = false;
+            break;
+          }
+        }
+        if (!prefixMatch) {
+          continue;
+        }
+        const next = need[into.length];
+        if (next && provided.has(next)) {
+          return true;
+        }
+      }
     }
   }
   return false;

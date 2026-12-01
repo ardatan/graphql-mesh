@@ -1438,6 +1438,265 @@ describe('stitching backbone', () => {
     });
   });
 
+  it('keeps bracket / JSON-pointer {root…} sourceArgs on Island', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+        }
+        type Query {
+          complexData(id: String!): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          complexData: () => ({ key: 'k' }),
+        },
+      },
+    });
+    const makeSchema = (sourceArgs: Record<string, string>) => {
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            name: 'Subgraph1',
+            schema: source,
+            executor: createDefaultExecutor(source),
+          },
+        ],
+        typeDefs: /* GraphQL */ `
+          type Target {
+            id: String
+            complexDataItem: Item
+          }
+          extend type Query {
+            targets: [Target]
+          }
+        `,
+        resolvers: {
+          Query: {
+            targets: () => [{ id: 'full' }],
+          },
+          Target: {
+            complexDataItem: () => null,
+          },
+        },
+      });
+      const field = (schema.getType('Target') as any).getFields().complexDataItem;
+      field.extensions = {
+        ...field.extensions,
+        directives: {
+          resolveTo: [
+            {
+              sourceName: 'Subgraph1',
+              sourceTypeName: 'Query',
+              sourceFieldName: 'complexData',
+              sourceArgs,
+            },
+          ],
+        },
+      };
+      return schema;
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        targets {
+          complexDataItem {
+            key
+          }
+        }
+      }
+    `);
+    const findComplex = (n: any): any => {
+      if (!n) return null;
+      if (
+        (n.kind === 'Island' || n.kind === 'Fetch') &&
+        (n.fieldNode?.name?.value === 'complexDataItem' ||
+          n.resolveToWrite?.responseKey === 'complexDataItem')
+      ) {
+        return n;
+      }
+      if (n.continue) {
+        const c = findComplex(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findComplex(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    for (const sourceArgs of [
+      { id: '{root.accountIds[0]}' },
+      { id: '{root.account#/id}' },
+    ] as Record<string, string>[]) {
+      const schema = makeSchema(sourceArgs);
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      const node = findComplex(plan.root);
+      expect(node?.kind).toBe('Island');
+      expect(node.resolveToWrite).toBeUndefined();
+    }
+  });
+
+  it('waits on descendant Fetch before dotted {root.account.num} resolveToWrite', async () => {
+    const targets = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Account {
+          id: ID!
+        }
+        type Target {
+          id: ID!
+          account: Account
+        }
+        type Query {
+          targets: [Target]
+        }
+      `,
+      resolvers: {
+        Query: {
+          // Account stub is merge-key only; num is hydrated by Accounts.
+          targets: () => [{ id: 't1', account: { id: 'acc1' } }],
+        },
+      },
+    });
+    const accounts = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Account {
+          id: ID!
+          num: String
+        }
+        type Query {
+          account(id: ID!): Account
+        }
+      `,
+      resolvers: {
+        Query: {
+          account: (_: unknown, { id }: { id: string }) => ({ id, num: `n-${id}` }),
+        },
+      },
+    });
+    const items = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+        }
+        type Query {
+          complexData(id: String!): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          complexData: (_: unknown, { id }: { id: string }) => ({ key: `from:${id}` }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Targets',
+          schema: targets,
+          executor: createDefaultExecutor(targets),
+        },
+        {
+          name: 'Accounts',
+          schema: accounts,
+          executor: createDefaultExecutor(accounts),
+          merge: {
+            Account: {
+              selectionSet: '{ id }',
+              fieldName: 'account',
+              args: ({ id }: { id: string }) => ({ id }),
+            },
+          },
+        },
+        {
+          name: 'Items',
+          schema: items,
+          executor: createDefaultExecutor(items),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Target {
+          complexDataItem: Item
+        }
+        type Item {
+          key: String
+        }
+      `,
+      resolvers: {
+        Target: {
+          complexDataItem: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Target') as any).getFields().complexDataItem;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'Items',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'complexData',
+            sourceArgs: { id: '{root.account.num}' },
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        targets {
+          account {
+            num
+          }
+          complexDataItem {
+            key
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+    const findBy = (n: any, pred: (x: any) => boolean): any => {
+      if (!n) return null;
+      if (pred(n)) return n;
+      if (n.continue) {
+        const c = findBy(n.continue, pred);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findBy(c, pred);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const resolveFetch = findBy(
+      plan.root,
+      n => n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem',
+    );
+    const accountFetch = findBy(
+      plan.root,
+      n => n.kind === 'Fetch' && n.entityTypeName === 'Account',
+    );
+    expect(resolveFetch).toBeTruthy();
+    expect(accountFetch).toBeTruthy();
+    expect(resolveFetch.resolveToWrite.sourceArgTemplates).toEqual({
+      id: '{root.account.num}',
+    });
+    // Descendant Account enrichment must complete before this hop.
+    expect(resolveFetch.dependsOn).toEqual(expect.arrayContaining([accountFetch.id]));
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      targets: [{ account: { num: 'n-acc1' }, complexDataItem: { key: 'from:n-acc1' } }],
+    });
+  });
+
   it('plans @resolveTo with {context.*} / literal sourceArgs as Fetch + resolveToWrite', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
