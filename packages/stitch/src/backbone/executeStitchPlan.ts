@@ -3677,7 +3677,11 @@ function executeFetchNode(
         fragments: ctx.fragments,
         operation: ctx.operation,
         variableValues: ctx.variableValues,
-        path: infoPath ?? { typename: undefined, key: responseKey, prev: undefined },
+        path: infoPath ?? {
+          typename: gatewayParentType.name,
+          key: responseKey,
+          prev: undefined,
+        },
         rootValue: ctx.rootValue,
       };
       const interpolationInfo = {
@@ -5526,15 +5530,28 @@ function deepSetPath(obj: Record<string, any>, path: string, value: any): void {
     const seg = parts[i]!;
     const nextSeg = parts[i + 1]!;
     const next = cur[seg];
-    // When the following segment is an integer string, create/keep an array
-    // (dset 3.x). Otherwise keep plain / null-proto object intermediates.
+    // Integer next → prefer array (dset list parity), but keep an existing
+    // plain object so mixed named+integer destinations (`payload.01` then
+    // `payload.0`) do not drop earlier keys. Named next → plain object; if an
+    // array is already there, promote indices into an object so named keys
+    // survive JSON serialization.
     if (isIntegerPathSegment(nextSeg)) {
-      if (!Array.isArray(next)) {
+      if (Array.isArray(next) || isPlainOrNullProtoObject(next)) {
+        // keep
+      } else {
         cur[seg] = [];
       }
-    } else if (!isPlainOrNullProtoObject(next)) {
-      // Own plain / null-proto object only; never walk into polluted bags.
-      // Arrays are replaced here when the next key is not an index.
+    } else if (isPlainOrNullProtoObject(next)) {
+      // keep
+    } else if (Array.isArray(next)) {
+      const promoted: Record<string, any> = Object.create(null);
+      for (let j = 0; j < next.length; j++) {
+        if (Object.prototype.hasOwnProperty.call(next, j) && next[j] !== undefined) {
+          promoted[String(j)] = next[j];
+        }
+      }
+      cur[seg] = promoted;
+    } else {
       cur[seg] = Object.create(null);
     }
     cur = cur[seg];
@@ -5674,11 +5691,14 @@ function executeResolveToBatchFetch(
       parent === ctx.data && gatewayPath.length === 0 ? (ctx.rootValue ?? parent) : parent;
     const extraArgs: Record<string, any> = {};
     if (templateEntries.length) {
-      const infoPath = responsePathFromSegments([...gatewayPath, responseKey]);
       const gatewayParentType =
         declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
           ? declaringType
           : ctx.rootType;
+      const infoPath = responsePathFromSegments(
+        [...gatewayPath, responseKey],
+        gatewayParentType.name,
+      );
       const clientFieldName = clientFieldNode?.name.value ?? responseKey;
       // Same resolverData shape as resolveToWrite (no infoStub).
       const info = {
@@ -5689,7 +5709,11 @@ function executeResolveToBatchFetch(
         fragments: ctx.fragments,
         operation: ctx.operation,
         variableValues: ctx.variableValues,
-        path: infoPath ?? { typename: undefined, key: responseKey, prev: undefined },
+        path: infoPath ?? {
+          typename: gatewayParentType.name,
+          key: responseKey,
+          prev: undefined,
+        },
         rootValue: ctx.rootValue,
       };
       const resolverData = {
