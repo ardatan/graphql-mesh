@@ -2887,10 +2887,12 @@ function findSubschemaByName(
 
 /**
  * Resolver-data namespaces the Mesh string interpolator can evaluate for
- * first-class resolveToWrite hops (`root` / `args` / `context` / `env` /
+ * first-class resolveToWrite hops (`root.*` / `args` / `context` / `env`).
+ * Bare `{root}` stays Island (no field-level dep edge). `{info.*}` / aliases
+ * that need gateway GraphQLResolveInfo stay Island (Fetch builds subgraph
  * `info`). Nested object `sourceArgs` still stay Island (classic deeplySetArgs).
  */
-const RESOLVE_TO_WRITE_INTERPOLATION_ROOTS = new Set(['root', 'args', 'context', 'env', 'info']);
+const RESOLVE_TO_WRITE_INTERPOLATION_ROOTS = new Set(['root', 'args', 'context', 'env']);
 
 /** Map `@resolveTo(sourceArgs:)` `{root…}` keys -> parent path for deps/coalesce. */
 function argsFromParentTemplates(
@@ -2941,10 +2943,10 @@ function argsFromFieldArgTemplates(
 
 /**
  * String `sourceArgs` that only reference interpolator roots we can bind at
- * execute (`root` / `args` / `context` / `env` / `info`), including dotted
- * `{root.a.b}`, `{context.*}`, literals, and modifiers. Nested object maps
- * and dotted destination keys (`input.id` needing `dset`) stay on the classic
- * Island / additionalResolvers bridge.
+ * execute (`root.*` / `args` / `context` / `env`), including dotted
+ * `{root.a.b}`, `{context.*}`, literals, and modifiers. Bare `{root}`,
+ * `{info.*}`, nested object maps, and dotted destination keys (`input.id`
+ * needing `dset`) stay on the classic Island / additionalResolvers bridge.
  */
 function sourceArgsSupportedByResolveToWrite(
   sourceArgs: Record<string, string> | undefined,
@@ -2961,6 +2963,11 @@ function sourceArgsSupportedByResolveToWrite(
       return false;
     }
     for (const key of getInterpolationKeys(expr)) {
+      // Bare `{root}` has no field-level dep; keep Island until whole-parent
+      // enrichment ordering is modeled.
+      if (key === 'root') {
+        return false;
+      }
       const root = key.split('.', 1)[0]!;
       if (!RESOLVE_TO_WRITE_INTERPOLATION_ROOTS.has(root)) {
         return false;

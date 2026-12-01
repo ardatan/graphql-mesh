@@ -1548,6 +1548,110 @@ describe('stitching backbone', () => {
     });
   });
 
+  it('keeps bare {root} and {info.*} sourceArgs on Island', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          key: String
+        }
+        type Query {
+          complexData(payload: String, field: String): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          complexData: () => ({ key: 'k' }),
+        },
+      },
+    });
+    const makeSchema = (sourceArgs: Record<string, string>) => {
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            name: 'Subgraph1',
+            schema: source,
+            executor: createDefaultExecutor(source),
+          },
+        ],
+        typeDefs: /* GraphQL */ `
+          type Target {
+            id: String
+            complexDataItem: Item
+          }
+          extend type Query {
+            targets: [Target]
+          }
+        `,
+        resolvers: {
+          Query: {
+            targets: () => [{ id: 'full' }],
+          },
+          Target: {
+            complexDataItem: () => null,
+          },
+        },
+      });
+      const targetType = schema.getType('Target') as any;
+      const field = targetType.getFields().complexDataItem;
+      field.extensions = {
+        ...field.extensions,
+        directives: {
+          resolveTo: [
+            {
+              sourceName: 'Subgraph1',
+              sourceTypeName: 'Query',
+              sourceFieldName: 'complexData',
+              sourceArgs,
+            },
+          ],
+        },
+      };
+      return schema;
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        targets {
+          complexDataItem {
+            key
+          }
+        }
+      }
+    `);
+    const findComplex = (n: any): any => {
+      if (!n) return null;
+      if (
+        (n.kind === 'Island' || n.kind === 'Fetch') &&
+        (n.fieldNode?.name?.value === 'complexDataItem' ||
+          n.resolveToWrite?.responseKey === 'complexDataItem')
+      ) {
+        return n;
+      }
+      if (n.continue) {
+        const c = findComplex(n.continue);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const c of n.nodes) {
+          const f = findComplex(c);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+
+    for (const sourceArgs of [{ payload: '{root}' }, { field: '{info.fieldName}' }] as Record<
+      string,
+      string
+    >[]) {
+      const schema = makeSchema(sourceArgs);
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      const node = findComplex(plan.root);
+      expect(node).toBeTruthy();
+      expect(node.kind).toBe('Island');
+      expect(node.resolveToWrite).toBeUndefined();
+    }
+  });
+
   it('keeps @resolveTo with dotted destination sourceArgs keys on Island', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
