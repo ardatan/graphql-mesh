@@ -2386,11 +2386,12 @@ function ensureResolveToKeyFieldDeps(
     if (!resolveTo?.keyField) {
       continue;
     }
-    const keyTop = resolveTo.keyField.split('.', 1)[0]!;
-    if (!keyTop || keyTop === '__typename') {
+    const keyParts = resolveTo.keyField.split('.').filter(p => p.length > 0 && !/^\d+$/.test(p));
+    if (!keyParts.length || keyParts[0] === '__typename') {
       continue;
     }
-    // Only inject keys the parent subgraph can actually return.
+    // Only inject keys the parent subgraph can actually return. Dotted
+    // keyField (author.id) needs a nested selection, not a bare object field.
     let byType = stitchingInfo.fieldNodesByField?.[typeName];
     if (!byType) {
       if (!stitchingInfo.fieldNodesByField) {
@@ -2400,13 +2401,11 @@ function ensureResolveToKeyFieldDeps(
       stitchingInfo.fieldNodesByField![typeName] = byType;
     }
     const deps = byType[fieldName] ?? (byType[fieldName] = []);
-    if (deps.some(d => d.name.value === keyTop)) {
-      continue;
-    }
-    deps.push({
-      kind: Kind.FIELD,
-      name: { kind: Kind.NAME, value: keyTop },
-    });
+    const withKey = ensureSelectionContainsPath(
+      { kind: Kind.SELECTION_SET, selections: deps },
+      keyParts,
+    );
+    byType[fieldName] = withKey.selections.filter((s): s is FieldNode => s.kind === Kind.FIELD);
   }
 }
 
@@ -3160,8 +3159,15 @@ function ensureSelectionContainsPath(
   }
   const [head, ...rest] = fieldParts;
   const selections = [...selectionSet.selections];
+  // Classic ensurePathInSelectionSet: only unaliased, unconditional fields
+  // count as the key (`{ authorId: id }` / `@skip` on `id` must not satisfy
+  // valueKeyField `id`).
   const existing = selections.find(
-    (s): s is FieldNode => s.kind === Kind.FIELD && s.name.value === head,
+    (s): s is FieldNode =>
+      s.kind === Kind.FIELD &&
+      !s.alias &&
+      s.name.value === head &&
+      !(s.directives ?? []).some(d => d.name.value === 'skip' || d.name.value === 'include'),
   );
   if (existing) {
     if (!rest.length) {
@@ -3193,6 +3199,25 @@ function ensureSelectionContainsPath(
     selectionSet: nested?.selections.length ? nested : undefined,
   });
   return { kind: Kind.SELECTION_SET, selections };
+}
+
+/** Client selection + optional valueKeyField, then wrap under `result`. */
+function resolveToBatchSourceSelection(
+  clientSelectionSet: SelectionSetNode | undefined,
+  resultPath: string | undefined,
+  valueKeyField: string | undefined,
+): SelectionSetNode {
+  let clientSelection: SelectionSetNode = clientSelectionSet ?? {
+    kind: Kind.SELECTION_SET,
+    selections: [],
+  };
+  if (valueKeyField) {
+    clientSelection = ensureSelectionContainsPath(
+      clientSelection,
+      parseResolveToResultPath(valueKeyField),
+    );
+  }
+  return wrapSelectionUnderResultPath(clientSelection, resultPath);
 }
 
 function isGatewayListField(type: GraphQLOutputType | undefined): boolean {
@@ -3386,13 +3411,13 @@ function planLocalFieldIsland(
       sourceArgsSupportedByResolveToWrite(resolveTo.additionalArgs) &&
       sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs)
     ) {
-      let sourceSelection = wrapSelectionUnderResultPath(fieldNode.selectionSet, resolveTo.result);
-      if (resolveTo.valueKeyField) {
-        sourceSelection = ensureSelectionContainsPath(
-          sourceSelection,
-          parseResolveToResultPath(resolveTo.valueKeyField),
-        );
-      }
+      // Inject valueKeyField into the client subtree first, then wrap under
+      // `result` (`{ items { name id } }`, not `{ items { name } id }`).
+      const sourceSelection = resolveToBatchSourceSelection(
+        fieldNode.selectionSet,
+        resolveTo.result,
+        resolveTo.valueKeyField,
+      );
       const keysArgTop = resolveTo.keysArg.split('.', 1)[0]!;
       const argNames = new Set<string>([keysArgTop]);
       if (resolveTo.additionalArgs) {
@@ -3758,6 +3783,17 @@ export function localFieldHopContractKey(node: StitchPlanNode): string | null {
       rtw.sourceArgTemplates ?? null,
     )}`;
   }
+  if (node.kind === 'BatchFetch' && node.resolveToBatch) {
+    const rtb = node.resolveToBatch;
+    const flatten = node.aliases.flatMap(a => a.flattenPaths);
+    return `BatchRtb:${rtb.parentTypeName ?? ''}.${rtb.responseKey}:${flatten
+      .map(p => p.join('\0'))
+      .join('/')}:${node.subschema.name ?? ''}:${rtb.keyField}:${rtb.keysArg}:${
+      rtb.valueKeyField ?? ''
+    }:${rtb.resultPath ?? ''}:${rtb.operation ?? ''}:${JSON.stringify(
+      rtb.additionalArgTemplates ?? null,
+    )}`;
+  }
   return null;
 }
 
@@ -3853,6 +3889,24 @@ function clientFieldWithOccurrenceRunIfGates(
   };
 }
 
+function batchClientWithOccurrenceRunIfGates(
+  batch: Extract<StitchPlanNode, { kind: 'BatchFetch' }>,
+): FieldNode {
+  const fn = batch.resolveToBatch!.clientFieldNode;
+  const runIf = batch.runIf;
+  if (!fn.selectionSet || !runIf?.length || runIf.length !== 1) {
+    return fn;
+  }
+  const dirs = directivesFromRunIfClauses(runIf[0]!);
+  if (!dirs.length) {
+    return fn;
+  }
+  return {
+    ...fn,
+    selectionSet: wrapSelectionsWithGateDirectives(fn.selectionSet.selections, dirs),
+  };
+}
+
 function mergeLocalFieldHops(
   schema: GraphQLSchema,
   existing: StitchPlanNode,
@@ -3910,6 +3964,52 @@ function mergeLocalFieldHops(
       selectionSet: sourceSelection,
       resolveToWrite: {
         ...existing.resolveToWrite,
+        clientFieldNode: mergedClient,
+      },
+      runIf: orRunIf(existing.runIf, incoming.runIf),
+      continue: mergedContinue,
+    };
+  }
+  if (
+    existing.kind === 'BatchFetch' &&
+    incoming.kind === 'BatchFetch' &&
+    existing.resolveToBatch &&
+    incoming.resolveToBatch
+  ) {
+    const mergedClient = mergeFieldNodes(
+      batchClientWithOccurrenceRunIfGates(existing),
+      batchClientWithOccurrenceRunIfGates(incoming),
+    );
+    const rtb = existing.resolveToBatch;
+    const sourceSelection = resolveToBatchSourceSelection(
+      mergedClient.selectionSet,
+      rtb.resultPath,
+      rtb.valueKeyField,
+    );
+    const mergedContinue =
+      existing.continue && incoming.continue
+        ? ({
+            kind: 'Parallel' as const,
+            nodes: [existing.continue, incoming.continue],
+          } satisfies StitchPlanNode)
+        : (existing.continue ?? incoming.continue);
+    const rootField: FieldNode = {
+      ...rtb.rootField,
+      selectionSet: sourceSelection.selections.length ? sourceSelection : undefined,
+    };
+    return {
+      ...existing,
+      aliases: existing.aliases.map((alias, i) =>
+        i === 0
+          ? {
+              ...alias,
+              selectionSet: sourceSelection,
+            }
+          : alias,
+      ),
+      resolveToBatch: {
+        ...rtb,
+        rootField,
         clientFieldNode: mergedClient,
       },
       runIf: orRunIf(existing.runIf, incoming.runIf),
@@ -9780,6 +9880,10 @@ function collectExecutableFetches(
         selectionSet: alias.selectionSet,
         flattenPaths: alias.flattenPaths,
       });
+    }
+    // Match assignDepsOnly: visit continue so counters stay aligned.
+    if (node.continue) {
+      collectExecutableFetches(node.continue, out);
     }
     return;
   }

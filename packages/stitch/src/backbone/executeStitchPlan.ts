@@ -5422,14 +5422,26 @@ function executeResolveToBatchFetch(
 
   const keys: any[] = [];
   const parentKeyIndex: number[] = [];
-  for (const { parent } of parentsWithPaths) {
-    const key = deepGetPath(parent, keyField);
+  const identityToIndex = new Map<string, number>();
+  const keySources: any[] = [];
+  for (const { parent, gatewayPath } of parentsWithPaths) {
+    // Root parents are the empty ctx.data bag; read keys from GraphQL rootValue.
+    const keySource =
+      parent === ctx.data && gatewayPath.length === 0 ? (ctx.rootValue ?? parent) : parent;
+    keySources.push(keySource);
+    const key = deepGetPath(keySource, keyField);
     if (key == null) {
       parentKeyIndex.push(-1);
       continue;
     }
-    parentKeyIndex.push(keys.length);
-    keys.push(key);
+    const identity = JSON.stringify(key);
+    let idx = identityToIndex.get(identity);
+    if (idx == null) {
+      idx = keys.length;
+      identityToIndex.set(identity, idx);
+      keys.push(key);
+    }
+    parentKeyIndex.push(idx);
   }
 
   const assignResolveToField = (parent: Record<string, any>, fieldValue: any) => {
@@ -5471,10 +5483,33 @@ function executeResolveToBatchFetch(
   const args: Record<string, any> = {};
   deepSetPath(args, keysArg, keys);
   if (additionalArgTemplates && Object.keys(additionalArgTemplates).length) {
-    const firstParent = parentsWithPaths[0]!.parent;
+    const firstKeySource = keySources[0] ?? parentsWithPaths[0]!.parent;
+    const clientFieldNode = batch.clientFieldNode;
+    const templatesNeedFieldArgs = Object.values(additionalArgTemplates).some(expr =>
+      getInterpolationKeys(expr).some(key => key === 'args' || key.startsWith('args.')),
+    );
+    let fieldArgs: Record<string, any> = {};
+    if (clientFieldNode && templatesNeedFieldArgs) {
+      let gatewayField: { type: any; args?: any } | undefined;
+      if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
+        gatewayField = declaringType.getFields()[clientFieldNode.name.value];
+      }
+      if (gatewayField) {
+        ensureUsedVariableValues(
+          collectUsedVariableNames(clientFieldNode),
+          ctx.variableValues,
+          ctx.variableDefaults,
+        );
+        fieldArgs = getArgumentValues(
+          gatewayField as any,
+          clientFieldNode,
+          asGetArgumentValuesVariables(ctx.variableValues),
+        );
+      }
+    }
     const resolverData = {
-      root: firstParent,
-      args: {},
+      root: firstKeySource,
+      args: fieldArgs,
       context: ctx.contextValue,
       info: ctx.infoStub,
       env: typeof process !== 'undefined' ? process.env : {},
@@ -5513,6 +5548,21 @@ function executeResolveToBatchFetch(
     if (valueKeyField) {
       const matchesByKey = new Map<any, any[]>();
       for (const item of items) {
+        if (item instanceof Error || isGraphQLErrorLike(item)) {
+          // No valueKeyField to attribute to one parent; record once unpathed.
+          const gqlErr = errorFromFetchThrow(item, node.subschema, responseKey, sourceField);
+          ctx.errors.push(
+            new GraphQLError(gqlErr.message, {
+              originalError: gqlErr.originalError ?? (item instanceof Error ? item : undefined),
+              nodes: gqlErr.nodes,
+              source: gqlErr.source,
+              positions: gqlErr.positions,
+              path: gqlErr.path,
+              extensions: gqlErr.extensions,
+            }),
+          );
+          continue;
+        }
         if (item == null) {
           continue;
         }
@@ -5544,9 +5594,9 @@ function executeResolveToBatchFetch(
         continue;
       }
       const value = perKey[ki];
+      const { parent, gatewayPath } = parentsWithPaths[i]!;
+      const errPath = [...gatewayPath, responseKey];
       if (value instanceof Error || isGraphQLErrorLike(value)) {
-        const { parent, gatewayPath } = parentsWithPaths[i]!;
-        const errPath = [...gatewayPath, responseKey];
         const gqlErr = errorFromFetchThrow(value, node.subschema, responseKey, sourceField);
         ctx.errors.push(
           new GraphQLError(gqlErr.message, {
@@ -5558,10 +5608,11 @@ function executeResolveToBatchFetch(
             extensions: gqlErr.extensions,
           }),
         );
-        assignResolveToField(parent, listReturnType ? [] : null);
+        // Errors write null (not []) so non-null list fields still propagate.
+        assignResolveToField(parent, null);
         continue;
       }
-      assignResolveToField(parentsWithPaths[i]!.parent, value);
+      assignResolveToField(parent, harvestEmbeddedErrors(value, errPath, ctx.errors));
     }
   };
 
@@ -5596,7 +5647,7 @@ function executeResolveToBatchFetch(
               extensions: gqlErr.extensions,
             }),
           );
-          assignResolveToField(parent, listReturnType ? [] : null);
+          assignResolveToField(parent, null);
         }
         return;
       }
@@ -5620,7 +5671,7 @@ function executeResolveToBatchFetch(
             extensions: gqlErr.extensions,
           }),
         );
-        assignResolveToField(parent, listReturnType ? [] : null);
+        assignResolveToField(parent, null);
       }
     },
   );
