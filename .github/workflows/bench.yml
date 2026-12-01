@@ -119,25 +119,30 @@ jobs:
             gh api "repos/${{ github.repository }}/actions/workflows/bench.yml/runs?branch=${branch}&status=success&per_page=1" \
               --jq '.workflow_runs[0].id // empty'
           }
-          BRANCH="${BASE_BRANCH:-master}"
-          LABEL="$BRANCH"
+          REQUESTED="${BASE_BRANCH:-master}"
+          BRANCH="$REQUESTED"
+          FALLBACK=false
           RUN_ID="$(pick_run "$BRANCH")"
           if [ -z "$RUN_ID" ] && [ "$BRANCH" != "master" ]; then
             echo "No successful Bench on base branch ${BRANCH}; falling back to master."
             BRANCH=master
-            LABEL=master
+            FALLBACK=true
             RUN_ID="$(pick_run master)"
           fi
           if [ -z "$RUN_ID" ]; then
             echo "No successful baseline Bench run; skip ratio/hop gate."
             echo "available=false" >> "$GITHUB_OUTPUT"
             echo "branch=" >> "$GITHUB_OUTPUT"
+            echo "requested=" >> "$GITHUB_OUTPUT"
+            echo "fallback=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
-          echo "branch=$LABEL" >> "$GITHUB_OUTPUT"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "requested=$REQUESTED" >> "$GITHUB_OUTPUT"
+          echo "fallback=$FALLBACK" >> "$GITHUB_OUTPUT"
           echo "available=true" >> "$GITHUB_OUTPUT"
-          echo "Using baseline branch=${LABEL} run_id=${RUN_ID}"
+          echo "Using comparison branch=${BRANCH} requested=${REQUESTED} fallback=${FALLBACK} run_id=${RUN_ID}"
           gh run download "$RUN_ID" -n bench-results-node -D baseline-bench-artifacts/bench-results-node -R "${{ github.repository }}"
       - name: Format bench markdown + ratio gate
         id: md
@@ -148,6 +153,8 @@ jobs:
           BASELINE_AVAILABLE: ${{ steps.baseline.outputs.available }}
           BASELINE_RUN_ID: ${{ steps.baseline.outputs.run_id }}
           BASELINE_BRANCH: ${{ steps.baseline.outputs.branch }}
+          BASELINE_REQUESTED: ${{ steps.baseline.outputs.requested }}
+          BASELINE_FALLBACK: ${{ steps.baseline.outputs.fallback }}
         with:
           script: |
             const fs = require('fs');
@@ -249,8 +256,12 @@ jobs:
             const baselineAvailable = process.env.BASELINE_AVAILABLE === 'true';
             const baselineRunId = process.env.BASELINE_RUN_ID || '';
             const baselineBranch = process.env.BASELINE_BRANCH || 'master';
+            const baselineRequested =
+              process.env.BASELINE_REQUESTED || baselineBranch;
+            const baselineFallback = process.env.BASELINE_FALLBACK === 'true';
             const regressions = [];
             let vsBaseline = '';
+            let fallbackNote = '';
             if (baselineAvailable) {
               const baselineNode = rows(loadFrom('baseline-bench-artifacts', 'node'));
               const baselineRatios = stickyRatios(baselineNode);
@@ -277,7 +288,7 @@ jobs:
                 );
               }
               const runLink = baselineRunId
-                ? ` · [baseline run](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${baselineRunId})`
+                ? ` · [\`${baselineBranch}\`](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${baselineRunId})`
                 : '';
               vsBaseline = [
                 '',
@@ -285,11 +296,14 @@ jobs:
                 '',
                 ...lines,
                 '',
-                `_Gate: fail if a sticky ratio drops more than ${(maxDrop * 100).toFixed(0)}% vs the PR base branch (\`${baselineBranch}\`)._`,
+                `_Gate: fail if a sticky ratio drops more than ${(maxDrop * 100).toFixed(0)}% vs \`${baselineBranch}\`._`,
               ].join('\n');
+              if (baselineFallback) {
+                fallbackNote = `\n_No successful Bench on PR base \`${baselineRequested}\`; fell back to \`master\`._\n`;
+              }
             } else {
               vsBaseline =
-                '\n_No successful PR-base (or master fallback) Bench baseline — ratio gate skipped._\n';
+                '\n_No successful Bench on PR base (or master) — ratio gate skipped._\n';
             }
 
             // Hop counts sticky + gate: fail if Mesh > PR-base Mesh OR Mesh > Hive
@@ -368,6 +382,7 @@ jobs:
               ratioBlock,
               vsBaseline,
               hopsBlock,
+              fallbackNote,
               '',
               '_Updated by the Bench workflow (sticky)._',
             ].join('\n');
