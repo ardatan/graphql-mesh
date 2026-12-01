@@ -3902,6 +3902,48 @@ function planContinueAfterLocalField(
 }
 
 /**
+ * Map a gateway `@resolveTo(sourceFieldName:)` onto the field name that exists
+ * on the transport subgraph.
+ *
+ * Encapsulate hides the real source as `_encapsulated_<name>_<field>`:
+ * - some paths use the subgraph/`sourceName` (`_encapsulated_BooksService_heartbeat`)
+ * - the encapsulate transform uses the group name (`_encapsulated_library_heartbeat`)
+ * Transport still exposes the original field (`heartbeat`). Prefer an exact
+ * remote hit, then sourceName prefix, then any encapsulate group-prefix split
+ * that yields an existing remote field (group names may contain `_`).
+ */
+function remoteFieldNameForResolveTo(
+  remoteRoot: GraphQLObjectType | GraphQLInterfaceType | GraphQLNamedType | null | undefined,
+  sourceFieldName: string,
+  sourceName: string,
+): string | undefined {
+  if (!remoteRoot || (!isObjectType(remoteRoot) && !isInterfaceType(remoteRoot))) {
+    return undefined;
+  }
+  const fields = remoteRoot.getFields();
+  if (fields[sourceFieldName] != null) {
+    return sourceFieldName;
+  }
+  const bySource = `_encapsulated_${sourceName}_`;
+  if (sourceFieldName.startsWith(bySource)) {
+    const stripped = sourceFieldName.slice(bySource.length);
+    if (stripped.length > 0 && fields[stripped] != null) {
+      return stripped;
+    }
+  }
+  if (sourceFieldName.startsWith('_encapsulated_')) {
+    const rest = sourceFieldName.slice('_encapsulated_'.length);
+    for (let i = rest.indexOf('_'); i !== -1; i = rest.indexOf('_', i + 1)) {
+      const candidate = rest.slice(i + 1);
+      if (candidate.length > 0 && fields[candidate] != null) {
+        return candidate;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
  * Gateway-local field (additionalResolvers / @resolveTo).
  * Prefer a first-class Fetch hop when `@resolveTo` names a subgraph field;
  * `__typename` (encapsulate) stays an Island. Nested locals hang on `continue`.
@@ -3975,13 +4017,6 @@ function planLocalFieldIsland(
   //   object args, `sourceSelectionSet`, and `resultType`).
   if (resolveTo) {
     const subschema = findSubschemaByName(stitchingInfo, resolveTo.sourceName);
-    // Prefer the field as it exists on the transport subgraph. Encapsulate
-    // stamps `_encapsulated_<sourceName>_<field>` on the gateway; the remote
-    // still exposes the original field name.
-    const encPrefix = `_encapsulated_${resolveTo.sourceName}_`;
-    const remoteFieldName = resolveTo.sourceFieldName.startsWith(encPrefix)
-      ? resolveTo.sourceFieldName.slice(encPrefix.length)
-      : resolveTo.sourceFieldName;
     const queryType = subschema?.schema.getQueryType();
     const mutationType = subschema?.schema.getMutationType();
     const remoteRoot =
@@ -3990,10 +4025,15 @@ function planLocalFieldIsland(
         : mutationType && resolveTo.sourceTypeName === mutationType.name
           ? mutationType
           : subschema?.schema.getType(resolveTo.sourceTypeName);
-    const remoteHasField =
-      remoteRoot &&
-      (isObjectType(remoteRoot) || isInterfaceType(remoteRoot)) &&
-      remoteRoot.getFields()[remoteFieldName] != null;
+    // Prefer the field as it exists on the transport subgraph. Encapsulate
+    // stamps `_encapsulated_<name>_<field>` on the gateway (subgraph or group
+    // name); the remote still exposes the original field name.
+    const remoteFieldName = remoteFieldNameForResolveTo(
+      remoteRoot,
+      resolveTo.sourceFieldName,
+      resolveTo.sourceName,
+    );
+    const remoteHasField = remoteFieldName != null;
     // Operation from the subschema's actual root type (custom names / encapsulate).
     const sourceOperation =
       mutationType && resolveTo.sourceTypeName === mutationType.name
