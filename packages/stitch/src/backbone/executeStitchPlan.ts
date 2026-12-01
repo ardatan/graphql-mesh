@@ -5584,6 +5584,14 @@ function executeResolveToBatchFetch(
         }
         return matches?.[0] ?? null;
       });
+    } else if (Array.isArray(payload) && payload.length !== keys.length) {
+      // Deduped keys expect one positional entry each; a shorter/longer remote
+      // list would silently shift later parents onto the wrong values.
+      const mismatch = new GraphQLError(
+        `Batch @resolveTo field "${responseKey}" returned ${payload.length} items for ${keys.length} keys`,
+        { path: [responseKey] },
+      );
+      perKey = keys.map(() => mismatch);
     } else {
       // Index-aligned batch (DataLoader / argsFromKeys parity).
       perKey = keys.map((_, i) => items[i] ?? null);

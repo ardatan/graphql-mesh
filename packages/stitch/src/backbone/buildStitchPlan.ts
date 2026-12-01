@@ -3049,6 +3049,34 @@ function sourceArgsSupportedByResolveToWrite(
   return true;
 }
 
+/**
+ * Batch `@resolveTo` packs many parents into one call. `{root…}` templates are
+ * parent-scoped, so one shared evaluation would apply the first parent's value
+ * to every parent. Keep those hops on the classic Island / per-parent path.
+ * Shared namespaces (`args` / `context` / `env`) stay eligible for BatchFetch.
+ */
+function sourceArgsSupportedByResolveToBatch(
+  sourceArgs: Record<string, string> | undefined,
+): boolean {
+  if (!sourceArgsSupportedByResolveToWrite(sourceArgs)) {
+    return false;
+  }
+  if (!sourceArgs) {
+    return true;
+  }
+  for (const expr of Object.values(sourceArgs)) {
+    if (typeof expr !== 'string') {
+      return false;
+    }
+    for (const key of getInterpolationKeys(expr)) {
+      if (key === 'root' || key.startsWith('root.')) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 /** Parent property paths needed by resolveToWrite (`account.id` → `['account','id']`). */
 function resolveToWriteNeededParentPaths(
   write: NonNullable<Extract<StitchPlanNode, { kind: 'Fetch' }>['resolveToWrite']>,
@@ -3371,7 +3399,8 @@ function planLocalFieldIsland(
 
   // First-class `@resolveTo`:
   // - Batch (`keysArg` + `keyField`): BatchFetch + resolveToBatch (one packed
-  //   keys call). Nested object additionalArgs/sourceArgs stay Island.
+  //   keys call). Nested object args and parent-scoped `{root…}` templates
+  //   stay Island (classic per-parent path).
   // - Per-parent string templates: Fetch + resolveToWrite via interpolator.
   // - `sourceSelectionSet` / `resultType` stay Island (not implemented yet).
   if (resolveTo) {
@@ -3408,8 +3437,8 @@ function planLocalFieldIsland(
       resolveTo.keyField &&
       !resolveTo.sourceSelectionSet &&
       !resolveTo.resultType &&
-      sourceArgsSupportedByResolveToWrite(resolveTo.additionalArgs) &&
-      sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs)
+      sourceArgsSupportedByResolveToBatch(resolveTo.additionalArgs) &&
+      sourceArgsSupportedByResolveToBatch(resolveTo.sourceArgs)
     ) {
       // Inject valueKeyField into the client subtree first, then wrap under
       // `result` (`{ items { name id } }`, not `{ items { name } id }`).
