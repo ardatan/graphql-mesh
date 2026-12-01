@@ -1497,6 +1497,26 @@ function partitionSelectionsForSubschema(
       if (idx != null) {
         const prev = available[idx];
         if (prev?.kind === Kind.FIELD) {
+          // Same response key / different identity (e.g. required
+          // profile(lang:"tr") inserted before client profile(lang:"en")):
+          // isolate the earlier field under __mesh_rss_* and keep the new
+          // selection as the client-facing key. Merging by response key alone
+          // would retain the dependency's args.
+          if (stitchingInfo && fieldNodeKey(prev) !== fieldNodeKey(sel)) {
+            const occupied = new Set(availableNames.keys());
+            const isolated = isolateResolveToDepAgainstSelection(
+              stitchingInfo,
+              planCtx,
+              typeName,
+              prev,
+              occupied,
+            );
+            available[idx] = sel;
+            const aliasKey = isolated.alias?.value ?? isolated.name.value;
+            availableNames.set(aliasKey, available.length);
+            available.push(isolated);
+            return;
+          }
           available[idx] = mergeFieldNodes(prev, sel);
         }
         return;
@@ -3765,20 +3785,123 @@ function mergeLocalFieldHopScheduleMeta<
 }
 
 /**
+ * True when coalescing `a`+`b` would create a dependsOn cycle using the
+ * *original* schedules (before mergeLocalFieldHopScheduleMeta strips self
+ * completesIds). Includes transitive waits through hops outside the pair.
+ */
+function localFieldHopMergeWouldCreateDependsOnCycle(
+  a: { id?: string; completesIds?: string[]; dependsOn?: string[] },
+  b: { id?: string; completesIds?: string[]; dependsOn?: string[] },
+  hopByCompletesId?: Map<string, { dependsOn?: string[] }>,
+): boolean {
+  const aIds = hopCompletesIdList(a);
+  const bIds = hopCompletesIdList(b);
+  const groupIds = new Set([...aIds, ...bIds]);
+  if (!groupIds.size) {
+    return false;
+  }
+  const aDeps = a.dependsOn ?? [];
+  const bDeps = b.dependsOn ?? [];
+  // Direct: either hop waits on the other's completion id.
+  for (const d of aDeps) {
+    if (bIds.includes(d)) {
+      return true;
+    }
+  }
+  for (const d of bDeps) {
+    if (aIds.includes(d)) {
+      return true;
+    }
+  }
+  if (!hopByCompletesId?.size) {
+    return false;
+  }
+  // Transitive: outside wait → … → group member (A→X→B when merging A+B).
+  const outsideDeps = new Set<string>();
+  for (const d of aDeps) {
+    if (!groupIds.has(d)) {
+      outsideDeps.add(d);
+    }
+  }
+  for (const d of bDeps) {
+    if (!groupIds.has(d)) {
+      outsideDeps.add(d);
+    }
+  }
+  if (!outsideDeps.size) {
+    return false;
+  }
+  const seen = new Set<string>();
+  const stack = [...outsideDeps];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (groupIds.has(id)) {
+      return true;
+    }
+    if (seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+    const hop = hopByCompletesId.get(id);
+    if (!hop) {
+      continue;
+    }
+    for (const d of hop.dependsOn ?? []) {
+      stack.push(d);
+    }
+  }
+  return false;
+}
+
+/**
  * @internal Exported for post-flatten coalesce schedule-meta regressions.
  */
 export function mergeLocalFieldHopsForTest(
   schema: GraphQLSchema,
   existing: StitchPlanNode,
   incoming: StitchPlanNode,
+  siblingHops?: ReadonlyArray<StitchPlanNode>,
 ): StitchPlanNode {
-  return mergeLocalFieldHops(schema, existing, incoming);
+  const hopByCompletesId = siblingHops?.length ? indexHopsByCompletesId(siblingHops) : undefined;
+  return mergeLocalFieldHops(schema, existing, incoming, hopByCompletesId);
+}
+
+function indexHopsByCompletesId(
+  hops: ReadonlyArray<StitchPlanNode>,
+): Map<string, { dependsOn?: string[] }> {
+  const map = new Map<string, { dependsOn?: string[] }>();
+  const visit = (n: StitchPlanNode) => {
+    if (n.kind === 'Fetch' || n.kind === 'BatchFetch' || n.kind === 'Island') {
+      for (const id of hopCompletesIdList(n)) {
+        map.set(id, n);
+      }
+      if (n.continue) {
+        visit(n.continue);
+      }
+    } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+      for (const c of n.nodes) {
+        visit(c);
+      }
+    } else if (n.kind === 'Condition') {
+      if (n.ifClause) {
+        visit(n.ifClause);
+      }
+      if (n.elseClause) {
+        visit(n.elseClause);
+      }
+    }
+  };
+  for (const h of hops) {
+    visit(h);
+  }
+  return map;
 }
 
 function mergeLocalFieldHops(
   schema: GraphQLSchema,
   existing: StitchPlanNode,
   incoming: StitchPlanNode,
+  hopByCompletesId?: Map<string, { dependsOn?: string[] }>,
 ): StitchPlanNode {
   if (existing.kind === 'Island' && incoming.kind === 'Island') {
     const mergedContinue =
@@ -3857,6 +3980,11 @@ function mergeLocalFieldHops(
     existing.resolveToBatch &&
     incoming.resolveToBatch
   ) {
+    // Check original schedules before mergeLocalFieldHopScheduleMeta strips
+    // self completesIds from dependsOn (which would hide A↔B and A→X→B cycles).
+    if (localFieldHopMergeWouldCreateDependsOnCycle(existing, incoming, hopByCompletesId)) {
+      return existing;
+    }
     const mergedClient = mergeFieldNodes(
       batchClientWithOccurrenceRunIfGates(existing),
       batchClientWithOccurrenceRunIfGates(incoming),
@@ -3921,11 +4049,6 @@ function mergeLocalFieldHops(
       },
       [existing, incoming],
     );
-    // Merged waits must stay acyclic (post-deps query coalesce).
-    const selfIds = new Set(hopCompletesIdList(merged));
-    if ((merged.dependsOn ?? []).some(id => selfIds.has(id))) {
-      return existing;
-    }
     return merged;
   }
   return existing;
@@ -3988,6 +4111,8 @@ function mergeOverlappingLocalFieldHops(
   if (nodes.length < 2) {
     return nodes;
   }
+  // Full sibling graph for transitive BatchFetch coalesce cycle checks.
+  const hopByCompletesId = indexHopsByCompletesId(nodes);
   const out: StitchPlanNode[] = [];
   const indicesByKey = new Map<string, number[]>();
   for (const node of nodes) {
@@ -4016,12 +4141,18 @@ function mergeOverlappingLocalFieldHops(
           localFieldHopParentTypeName(node),
         )
       ) {
-        const next = mergeLocalFieldHops(schema, existing, node);
+        const next = mergeLocalFieldHops(schema, existing, node, hopByCompletesId);
         // Cycle-guarded BatchFetch merge can refuse; keep both slots.
         if (next === existing && hopHasAssignedScheduleIds(node)) {
           continue;
         }
         out[existingIdx] = next;
+        // Keep index fresh so later merges see updated dependsOn/completesIds.
+        if (next.kind === 'Fetch' || next.kind === 'BatchFetch' || next.kind === 'Island') {
+          for (const id of hopCompletesIdList(next)) {
+            hopByCompletesId.set(id, next);
+          }
+        }
         merged = true;
         break;
       }

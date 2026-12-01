@@ -311,7 +311,7 @@ jobs:
               }
             } else {
               vsBaseline =
-                '\n_No successful Bench on PR base (or master); ratio gate skipped._\n';
+                '\n_No matching exact-SHA `push`/`workflow_dispatch` Bench run for the PR base commit; ratio gate skipped._\n';
             }
 
             // Hop counts sticky + gate: fail if Mesh > PR-base Mesh OR Mesh > Hive
