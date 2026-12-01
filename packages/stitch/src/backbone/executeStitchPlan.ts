@@ -671,6 +671,33 @@ function getSubschemaExecutor(subschema: Subschema) {
 }
 
 /**
+ * Return type for `@resolveTo` hops that call `delegateToSchema` with a
+ * transformed (public) field name. `getDelegationContext` looks up the field
+ * on the raw transport schema unless `returnType` / `info.returnType` is set;
+ * rename transforms expose public names (`writers`) that only exist on
+ * `transformedSchema`. Prefer that, then fall back to the raw schema
+ * (encapsulate/prefix stamps the transport name). Never use the gateway
+ * field's type here — that skips remote type validation.
+ */
+function resolveToHopReturnType(
+  subschema: Subschema,
+  operation: OperationTypeNode,
+  fieldName: string,
+): GraphQLOutputType | undefined {
+  for (const schema of [subschema.transformedSchema, subschema.schema]) {
+    if (schema == null) {
+      continue;
+    }
+    const root = getDefinedRootType(schema, operation);
+    const field = root.getFields()[fieldName];
+    if (field != null) {
+      return field.type;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Hive Parallel pattern: only real promises enter `Promise.all`. Sync
  * completions stay sync - never `Promise.resolve` every job (extra microtasks).
  */
@@ -3717,16 +3744,23 @@ function executeFetchNode(
           }
         }
       }
+      const hopOperation = sourceOperation ?? OperationTypeNode.QUERY;
+      const hopReturnType = resolveToHopReturnType(
+        node.subschema,
+        hopOperation,
+        sourceField.name.value,
+      );
       return handleMaybePromise(
         () =>
           delegateToSchema({
             schema: node.subschema,
-            operation: sourceOperation ?? OperationTypeNode.QUERY,
+            operation: hopOperation,
             fieldName: sourceField.name.value,
             args,
             selectionSet: sourceField.selectionSet,
             context: ctx.contextValue,
             info: infoBase as any,
+            returnType: hopReturnType,
             skipTypeMerging: true,
           }),
         value => writeResolveTo(parent, gatewayPaths, value),
@@ -5983,16 +6017,23 @@ function executeResolveToBatchFetch(
       }
     };
 
+    const hopOperation = sourceOperation ?? OperationTypeNode.QUERY;
+    const hopReturnType = resolveToHopReturnType(
+      node.subschema,
+      hopOperation,
+      sourceField.name.value,
+    );
     return handleMaybePromise(
       () =>
         delegateToSchema({
           schema: node.subschema,
-          operation: sourceOperation ?? OperationTypeNode.QUERY,
+          operation: hopOperation,
           fieldName: sourceField.name.value,
           args,
           selectionSet: sourceField.selectionSet,
           context: ctx.contextValue,
           info: info as any,
+          returnType: hopReturnType,
           skipTypeMerging: true,
         }),
       value => {

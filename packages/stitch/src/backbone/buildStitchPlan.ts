@@ -4267,23 +4267,48 @@ function planLocalFieldIsland(
   //   object args, `sourceSelectionSet`, and `resultType`).
   if (resolveTo) {
     const subschema = findSubschemaByName(stitchingInfo, resolveTo.sourceName);
-    const queryType = subschema?.schema.getQueryType();
-    const mutationType = subschema?.schema.getMutationType();
-    const remoteRoot =
+    // Prefer transformedSchema: rename transforms expose public names
+    // (`writers`) that delegateToSchema remaps to transport (`authors`).
+    // Raw schema is only for encapsulate/prefix fallbacks that strip to the
+    // original transport field.
+    const transformedSchema = subschema?.transformedSchema;
+    const rawSchema = subschema?.schema;
+    const transformedQuery = transformedSchema?.getQueryType();
+    const transformedMutation = transformedSchema?.getMutationType();
+    const transformedRoot =
+      transformedQuery && resolveTo.sourceTypeName === transformedQuery.name
+        ? transformedQuery
+        : transformedMutation && resolveTo.sourceTypeName === transformedMutation.name
+          ? transformedMutation
+          : transformedSchema?.getType(resolveTo.sourceTypeName);
+    const queryType = rawSchema?.getQueryType();
+    const mutationType = rawSchema?.getMutationType();
+    const rawRoot =
       queryType && resolveTo.sourceTypeName === queryType.name
         ? queryType
         : mutationType && resolveTo.sourceTypeName === mutationType.name
           ? mutationType
-          : subschema?.schema.getType(resolveTo.sourceTypeName);
-    // Prefer the field as it exists on the transport subgraph. Encapsulate
-    // stamps `_encapsulated_<name>_<field>` on the gateway (subgraph or group
-    // name); the remote still exposes the original field name.
-    const remoteFieldName = remoteFieldNameForResolveTo(
-      remoteRoot,
-      resolveTo.sourceFieldName,
-      resolveTo.sourceName,
-      fieldNode.name.value,
-    );
+          : rawSchema?.getType(resolveTo.sourceTypeName);
+    let remoteFieldName: string | undefined;
+    if (
+      transformedRoot &&
+      (isObjectType(transformedRoot) || isInterfaceType(transformedRoot)) &&
+      transformedRoot.getFields()[resolveTo.sourceFieldName] != null
+    ) {
+      // Public/transformed name — execute uses delegateToSchema when transforms exist.
+      remoteFieldName = resolveTo.sourceFieldName;
+    } else {
+      // Prefer the field as it exists on the transport subgraph. Encapsulate
+      // stamps `_encapsulated_<name>_<field>` on the gateway (subgraph or group
+      // name); the remote still exposes the original field name. Prefix
+      // transforms may also leave `Githubsearch` on the public config.
+      remoteFieldName = remoteFieldNameForResolveTo(
+        rawRoot,
+        resolveTo.sourceFieldName,
+        resolveTo.sourceName,
+        fieldNode.name.value,
+      );
+    }
     const remoteHasField = remoteFieldName != null;
     if (!subschema || !remoteHasField) {
       incompleteReasons.push(
@@ -4294,7 +4319,8 @@ function planLocalFieldIsland(
     }
     // Operation from the subschema's actual root type (custom names / encapsulate).
     const sourceOperation =
-      mutationType && resolveTo.sourceTypeName === mutationType.name
+      (transformedMutation && resolveTo.sourceTypeName === transformedMutation.name) ||
+      (mutationType && resolveTo.sourceTypeName === mutationType.name)
         ? OperationTypeNode.MUTATION
         : OperationTypeNode.QUERY;
 
