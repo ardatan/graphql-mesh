@@ -12120,10 +12120,13 @@ function assignDepsOnly(
         }
         counter++;
       }
-      // Same as Island: wait for Fetches that produce objects at flattenPaths
-      // (Book.author batch waits for books Fetch even when dep-map is empty).
-      for (const id of pathProducersFor(node.aliases.flatMap(a => a.flattenPaths))) {
-        dependsOn.add(id);
+      // resolveToBatch only: wait for parent-producing Fetches (Book.author
+      // waits for books). Skip for entity-merge BatchFetch; path producers
+      // there inflate planning-large hops.
+      if (node.resolveToBatch) {
+        for (const id of pathProducersFor(node.aliases.flatMap(a => a.flattenPaths))) {
+          dependsOn.add(id);
+        }
       }
       for (const id of completesIds) {
         dependsOn.delete(id);

@@ -5334,20 +5334,39 @@ function bindMergeHopVariables(
  * result array by key ranges. Nested alias selections fall back to parallel
  * Fetches (gateway `batch` executor still collapses same-tick merge fields).
  */
+/** Reject `__proto__` / `constructor` / `prototype` segments (CodeQL / pollution). */
+function isSafePathSegment(seg: string): boolean {
+  return seg !== '__proto__' && seg !== 'constructor' && seg !== 'prototype';
+}
+
 function deepGetPath(obj: any, path: string): any {
-  if (!path.includes('.')) {
-    return obj?.[path];
+  const parts = path.includes('.') ? path.split('.') : [path];
+  let cur: any = obj;
+  for (const seg of parts) {
+    if (cur == null || !isSafePathSegment(seg)) {
+      return undefined;
+    }
+    cur = cur[seg];
   }
-  return path.split('.').reduce((cur: any, seg) => (cur == null ? cur : cur[seg]), obj);
+  return cur;
 }
 
 function deepSetPath(obj: Record<string, any>, path: string, value: any): void {
   const parts = path.split('.');
+  if (parts.some(seg => !isSafePathSegment(seg))) {
+    return;
+  }
   let cur: any = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     const seg = parts[i]!;
-    if (cur[seg] == null || typeof cur[seg] !== 'object') {
-      cur[seg] = {};
+    const next = cur[seg];
+    if (
+      next == null ||
+      typeof next !== 'object' ||
+      Object.getPrototypeOf(next) !== Object.prototype
+    ) {
+      // Own plain object only; never walk into inherited / polluted bags.
+      cur[seg] = Object.create(null);
     }
     cur = cur[seg];
   }
