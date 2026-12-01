@@ -103,29 +103,36 @@ jobs:
           path: bench-artifacts
           merge-multiple: false
       # Absolute Hz drifts across runners/days; sticky ratios/hops are gated vs the
-      # PR base branch (stack-aware). Fall back to master only when base has no
-      # successful Bench run yet.
+      # PR base commit when a push/workflow_dispatch Bench exists for that SHA.
+      # If that SHA has no successful run yet (race with master Bench, concurrency
+      # cancel, or stack base never pushed), use the latest successful
+      # push/workflow_dispatch on the PR base branch, then master. Never use
+      # pull_request runs (merge-checkout tree ≠ base tip).
       - name: Download baseline node bench
         id: baseline
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BASE_BRANCH: ${{ github.base_ref }}
-          # Bind sticky ratios to the PR's exact base commit tree (stack-aware).
-          # Prefer push/workflow_dispatch runs for that SHA over pull_request
-          # merge-checkout artifacts. Child PR merge checkout stays unchanged.
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           mkdir -p baseline-bench-artifacts/bench-results-node
           # Encode query params via -f (branch names may contain `&` etc.).
-          # Exact-SHA baseline only: push/workflow_dispatch on BASE_SHA.
-          # Never use pull_request runs (merge tree) or other-branch commits.
           pick_run_for_sha() {
             local sha="$1"
             gh api --method GET \
               "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
               -f head_sha="$sha" \
+              -f status=success \
+              -f per_page=20 \
+              --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")][0].id // empty'
+          }
+          pick_run_for_branch() {
+            local branch="$1"
+            gh api --method GET \
+              "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
+              -f branch="$branch" \
               -f status=success \
               -f per_page=20 \
               --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")][0].id // empty'
@@ -138,7 +145,20 @@ jobs:
             RUN_ID="$(pick_run_for_sha "$BASE_SHA")"
           fi
           if [ -z "$RUN_ID" ]; then
-            echo "No successful Bench artifact for exact base SHA ${BASE_SHA:-?}; skip ratio/hop gate."
+            echo "No exact-SHA push/workflow_dispatch Bench for ${BASE_SHA:-?}; trying latest on ${BRANCH}."
+            RUN_ID="$(pick_run_for_branch "$BRANCH")"
+            if [ -n "$RUN_ID" ]; then
+              FALLBACK=true
+            fi
+          fi
+          if [ -z "$RUN_ID" ] && [ "$BRANCH" != "master" ]; then
+            echo "No successful Bench on base branch ${BRANCH}; falling back to master."
+            BRANCH=master
+            FALLBACK=true
+            RUN_ID="$(pick_run_for_branch master)"
+          fi
+          if [ -z "$RUN_ID" ]; then
+            echo "No successful push/workflow_dispatch Bench on PR base (or master); skip ratio/hop gate."
             echo "available=false" >> "$GITHUB_OUTPUT"
             echo "branch=" >> "$GITHUB_OUTPUT"
             echo "requested=$REQUESTED" >> "$GITHUB_OUTPUT"
@@ -150,7 +170,11 @@ jobs:
           echo "requested=$REQUESTED" >> "$GITHUB_OUTPUT"
           echo "fallback=$FALLBACK" >> "$GITHUB_OUTPUT"
           echo "available=true" >> "$GITHUB_OUTPUT"
-          echo "Using exact base_sha=${BASE_SHA} comparison branch=${BRANCH} requested=${REQUESTED} run_id=${RUN_ID}"
+          if [ "$FALLBACK" = "true" ]; then
+            echo "Using fallback comparison branch=${BRANCH} requested=${REQUESTED} base_sha=${BASE_SHA:-?} run_id=${RUN_ID}"
+          else
+            echo "Using exact base_sha=${BASE_SHA} comparison branch=${BRANCH} requested=${REQUESTED} run_id=${RUN_ID}"
+          fi
           gh run download "$RUN_ID" -n bench-results-node -D baseline-bench-artifacts/bench-results-node -R "${{ github.repository }}"
       - name: Format bench markdown + ratio gate
         id: md
@@ -307,11 +331,15 @@ jobs:
                 `_Gate: fail if a sticky ratio drops more than ${(maxDrop * 100).toFixed(0)}% vs \`${baselineBranch}\`._`,
               ].join('\n');
               if (baselineFallback) {
-                fallbackNote = `\n_No successful Bench on PR base \`${baselineRequested}\`; fell back to \`master\`._\n`;
+                if (baselineRequested === baselineBranch) {
+                  fallbackNote = `\n_No exact-SHA \`push\`/\`workflow_dispatch\` Bench for the PR base commit yet; using latest successful \`${baselineBranch}\` Bench._\n`;
+                } else {
+                  fallbackNote = `\n_No successful Bench on PR base \`${baselineRequested}\`; fell back to \`master\`._\n`;
+                }
               }
             } else {
               vsBaseline =
-                '\n_No matching exact-SHA `push`/`workflow_dispatch` Bench run for the PR base commit; ratio gate skipped._\n';
+                '\n_No successful `push`/`workflow_dispatch` Bench on PR base (or master); ratio gate skipped._\n';
             }
 
             // Hop counts sticky + gate: fail if Mesh > PR-base Mesh OR Mesh > Hive
