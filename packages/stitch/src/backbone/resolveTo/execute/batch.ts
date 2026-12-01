@@ -9,18 +9,12 @@ import {
 } from 'graphql';
 import { getInterpolationKeys, stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { delegateToSchema } from '@graphql-tools/delegate';
-import { getDefinedRootType, relocatedError } from '@graphql-tools/utils';
+import { getDefinedRootType, isDangerousObjectKey, relocatedError } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { asGetArgumentValuesVariables } from '../../../variableValues.js';
 import {
-  coerceProjectedResolveToLeaf,
-  extractResolveToResult,
-  parseResolveToResultSegments,
-  prepareResolveToWriteValue,
-  resolveToHopReturnType,
-} from './write.js';
-import {
   collectEntitiesAtPathWithPaths,
+  collectUsedVariableNames,
   deepSetPath,
   ensureUsedVariableValues,
   errorFromFetchThrow,
@@ -31,25 +25,24 @@ import {
   mergeRootValues,
   parentMatchesIslandType,
   responsePathFromSegments,
-  collectUsedVariableNames,
 } from '../../executeStitchPlan.js';
-import {
-  isPlanResolvedField,
-  markPlanResolvedField,
-} from '../../planResolvedFields.js';
+import { isPlanResolvedField, markPlanResolvedField } from '../../planResolvedFields.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../../types.js';
-
-/** Reject `__proto__` / `constructor` / `prototype` segments (CodeQL / pollution). */
-function isSafePathSegment(seg: string): boolean {
-  return seg !== '__proto__' && seg !== 'constructor' && seg !== 'prototype';
-}
+import {
+  coerceProjectedResolveToLeaf,
+  extractResolveToResult,
+  parseResolveToResultSegments,
+  prepareResolveToWriteValue,
+  resolveToHopReturnType,
+} from './write.js';
 
 export function deepGetPath(obj: any, path: string): any {
   // Same dot/bracket segments as plan-time valueKeyField / result path parsing.
   const parts = parseResolveToResultSegments(path);
   let cur: any = obj;
   for (const seg of parts) {
-    if (cur == null || !isSafePathSegment(seg)) {
+    // Reject `__proto__` / `constructor` / `prototype` (CodeQL / pollution).
+    if (cur == null || isDangerousObjectKey(seg)) {
       return undefined;
     }
     // Numeric segments index arrays; otherwise property access.

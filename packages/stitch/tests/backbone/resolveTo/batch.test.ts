@@ -8,7 +8,6 @@ import {
   collectExecutableHops,
   getBackboneExecutorBySchema,
   mergeLocalFieldHopsForTest,
-  type StitchPlanNode,
 } from '../../../src/backbone/index';
 import { stitchSchemas } from '../../../src/stitchSchemas';
 
@@ -133,7 +132,10 @@ describe('resolveTo BatchFetch', () => {
     const fieldNode = clientField.selectionSet.selections[0];
     const rootField = parse('{ authors { id } }').definitions[0] as any;
     const rf = rootField.selectionSet.selections[0];
-    const emptySel = { kind: Kind.SELECTION_SET, selections: [] as const };
+    const emptySel = {
+      kind: Kind.SELECTION_SET as typeof Kind.SELECTION_SET,
+      selections: [] as const,
+    };
     const baseBatch = {
       kind: 'BatchFetch' as const,
       subschema,
@@ -156,33 +158,33 @@ describe('resolveTo BatchFetch', () => {
         sourceTypeName: 'Query',
       },
     };
-    const booksFetch: StitchPlanNode = {
-      kind: 'Fetch',
+    const booksFetch = {
+      kind: 'Fetch' as const,
       id: 'booksFetch',
       completesIds: ['booksFetch'],
       subschema,
       selectionSet: emptySel,
     };
-    const accountFetch: StitchPlanNode = {
-      kind: 'Fetch',
+    const accountFetch = {
+      kind: 'Fetch' as const,
       id: 'accountFetch',
       completesIds: ['accountFetch'],
       subschema,
       selectionSet: emptySel,
     };
-    const a: StitchPlanNode = {
+    const a = {
       ...baseBatch,
       id: 'f1',
       completesIds: ['f1'],
       dependsOn: ['booksFetch'],
     };
-    const b: StitchPlanNode = {
+    const b = {
       ...baseBatch,
       id: 'f2',
       completesIds: ['f2'],
       dependsOn: ['accountFetch'],
       continue: {
-        kind: 'Fetch',
+        kind: 'Fetch' as const,
         id: 'cont',
         completesIds: ['cont'],
         dependsOn: ['f2'],
@@ -199,6 +201,9 @@ describe('resolveTo BatchFetch', () => {
     });
     const merged = mergeLocalFieldHopsForTest(schema, a, b);
     expect(merged.kind).toBe('BatchFetch');
+    if (merged.kind !== 'BatchFetch') {
+      throw new Error('expected BatchFetch');
+    }
     expect(new Set(merged.completesIds)).toEqual(new Set(['f1', 'f2']));
     expect(new Set(merged.dependsOn)).toEqual(new Set(['booksFetch', 'accountFetch']));
     // Continuation still waits on f2 — merged hop must complete that id.

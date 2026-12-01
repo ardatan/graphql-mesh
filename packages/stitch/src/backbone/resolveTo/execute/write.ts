@@ -4,6 +4,7 @@ import {
   isListType,
   isNonNullType,
   type GraphQLOutputType,
+  type GraphQLSchema,
   type OperationTypeNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
@@ -103,7 +104,10 @@ export function extractResolveToResultSegments(value: any, segments: string[]): 
  * Coerce a wire leaf extracted via `resultPath` (delegation parsed the wrapper
  * object only) into gateway-internal form before LOCAL_ROOT_LEAF marking.
  */
-export function coerceProjectedResolveToLeaf(value: any, returnType: GraphQLOutputType | undefined): any {
+export function coerceProjectedResolveToLeaf(
+  value: any,
+  returnType: GraphQLOutputType | undefined,
+): any {
   if (value == null || returnType == null) {
     return value;
   }

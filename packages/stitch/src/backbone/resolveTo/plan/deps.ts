@@ -17,6 +17,7 @@ import type { StitchingInfo } from '@graphql-tools/delegate';
 import { parseSelectionSet } from '@graphql-tools/utils';
 import { fieldNodeKey, stampSkipIncludeOntoFields } from '../../buildStitchPlan.js';
 import { isLocalField } from '../../localFields.js';
+import { EMPTY_FRAGMENTS } from '../../types.js';
 import {
   ensureSelectionContainsPath,
   readResolveToConfig,
@@ -24,7 +25,6 @@ import {
   rootPathsFromSourceArgTemplates,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
 } from './config.js';
-import { EMPTY_FRAGMENTS } from '../../types.js';
 
 /**
  * Explicit planning bag for one `buildStitchPlan` call. Threaded into planners
@@ -51,7 +51,10 @@ export type PlanCtx = {
   resolveToRssRemaps: Map<string, Record<string, string>>;
 };
 
-export function allocateResolveToRssAlias(fieldName: string, occupied: ReadonlySet<string>): string {
+export function allocateResolveToRssAlias(
+  fieldName: string,
+  occupied: ReadonlySet<string>,
+): string {
   const base = `${RESOLVE_TO_RSS_ALIAS_PREFIX}${fieldName}`;
   if (!occupied.has(base)) {
     return base;
@@ -97,7 +100,10 @@ export function planFieldNodesByField(
   return out;
 }
 
-export function overlayDepsForType(planCtx: PlanCtx, typeName: string): Record<string, FieldNode[]> {
+export function overlayDepsForType(
+  planCtx: PlanCtx,
+  typeName: string,
+): Record<string, FieldNode[]> {
   let byType = planCtx.fieldNodesByFieldOverlay[typeName];
   if (!byType) {
     byType = Object.create(null);

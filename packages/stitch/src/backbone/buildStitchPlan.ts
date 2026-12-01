@@ -49,6 +49,30 @@ import { buildPlanSchedule, collectExecutableHops, planHasCondition } from './pl
 import { flattenPlanControlFlow } from './planShape.js';
 import { preparePlanDocuments } from './preparePlanDocuments.js';
 import {
+  argsFromFieldArgTemplates,
+  argsFromParentTemplates,
+  flattenSourceArgTemplates,
+  mergeFlattenedResolveToArgTemplates,
+  normalizeRootBrackets,
+  readResolveToConfig,
+  remoteFieldNameForResolveTo,
+  resolveToBatchSourceSelection,
+  resolveToHopSourceSchema,
+  resolveToSourceSelection,
+  resolveToWriteNeededParentPaths,
+  SIMPLE_RESOLVE_TO_PARENT_PATH,
+  sourceArgsSupportedByResolveToWrite,
+  wrapSelectionUnderResultPath,
+} from './resolveTo/plan/config.js';
+import {
+  ensureResolveToKeyFieldDeps,
+  isolateResolveToDepAgainstSelection,
+  planFieldNodesByField,
+  remapRootPathsInResolveToTemplates,
+  resolveToRssRemapsForField,
+  type PlanCtx,
+} from './resolveTo/plan/deps.js';
+import {
   andRunIf,
   collectVariableDefaults,
   flattenConditionsToRunIf,
@@ -69,31 +93,6 @@ import {
   type StitchRunIf,
   type StitchRunIfClause,
 } from './types.js';
-
-import {
-  SIMPLE_RESOLVE_TO_PARENT_PATH,
-  argsFromFieldArgTemplates,
-  argsFromParentTemplates,
-  flattenSourceArgTemplates,
-  mergeFlattenedResolveToArgTemplates,
-  normalizeRootBrackets,
-  readResolveToConfig,
-  remoteFieldNameForResolveTo,
-  resolveToBatchSourceSelection,
-  resolveToHopSourceSchema,
-  resolveToSourceSelection,
-  resolveToWriteNeededParentPaths,
-  sourceArgsSupportedByResolveToWrite,
-  wrapSelectionUnderResultPath,
-} from './resolveTo/plan/config.js';
-import {
-  type PlanCtx,
-  ensureResolveToKeyFieldDeps,
-  isolateResolveToDepAgainstSelection,
-  planFieldNodesByField,
-  remapRootPathsInResolveToTemplates,
-  resolveToRssRemapsForField,
-} from './resolveTo/plan/deps.js';
 
 /**
  * Aggressive (earliest-wave) fold only kicks in when the plan still has many
@@ -3740,7 +3739,10 @@ function batchClientWithOccurrenceRunIfGates(
  */
 function mergeLocalFieldHopScheduleMeta<
   T extends { id?: string; completesIds?: string[]; dependsOn?: string[] },
->(hop: T, sources: ReadonlyArray<{ id?: string; completesIds?: string[]; dependsOn?: string[] }>): T {
+>(
+  hop: T,
+  sources: ReadonlyArray<{ id?: string; completesIds?: string[]; dependsOn?: string[] }>,
+): T {
   const completesIds = [...new Set(sources.flatMap(hopCompletesIdList))];
   const dependsOn = new Set<string>();
   for (const h of sources) {
@@ -3975,10 +3977,7 @@ function coalesceOverlappingParallelHops(
 }
 
 function hopHasAssignedScheduleIds(node: StitchPlanNode): boolean {
-  return !!(
-    ('completesIds' in node && node.completesIds?.length) ||
-    ('id' in node && node.id)
-  );
+  return !!(('completesIds' in node && node.completesIds?.length) || ('id' in node && node.id));
 }
 
 function mergeOverlappingLocalFieldHops(
@@ -8981,6 +8980,8 @@ export function optimizeStitchPlanForTest(
       [OVERRIDE_LABELS_CONTEXT_KEY]: new Set<string>(),
     },
     planVars: Object.create(null),
+    fieldNodesByFieldOverlay: Object.create(null),
+    resolveToRssRemaps: new Map(),
   });
 }
 

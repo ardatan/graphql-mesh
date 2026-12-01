@@ -79,6 +79,14 @@ import {
   freshWaits,
   type ScheduledHop,
 } from './planSchedule.js';
+import { executeResolveToBatchFetch } from './resolveTo/execute/batch.js';
+import {
+  coerceProjectedResolveToLeaf,
+  extractResolveToResult,
+  parseResolveToResultSegments,
+  prepareResolveToWriteValue,
+  resolveToHopReturnType,
+} from './resolveTo/execute/write.js';
 import { getOriginalRootResolve } from './rootProxyingResolvers.js';
 import { ensureVariableValue, evaluateRunIf } from './runIf.js';
 import type {
@@ -89,15 +97,6 @@ import type {
   StitchPlanNode,
   StitchPlanSchedule,
 } from './types.js';
-
-import {
-  coerceProjectedResolveToLeaf,
-  extractResolveToResult,
-  parseResolveToResultSegments,
-  prepareResolveToWriteValue,
-  resolveToHopReturnType,
-} from './resolveTo/execute/write.js';
-import { executeResolveToBatchFetch } from './resolveTo/execute/batch.js';
 
 /** Explicit wire/input values for raw subgraph hops (GQL17 sources[].value). */
 export const WIRE_VARIABLE_VALUES = Symbol.for('graphql-tools.stitch.wireVariableValues');

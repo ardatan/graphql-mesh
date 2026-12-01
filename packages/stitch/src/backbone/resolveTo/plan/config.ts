@@ -163,7 +163,9 @@ export function normalizeRootBrackets(key: string): string | null {
  * identifier segments. Bare `{root}` → null (unsupported for field-path deps).
  * Accepts `root.id`, `root[id]`, `root['id']`, and `root#/id`.
  */
-export function splitRootInterpolationKey(key: string): { base: string[]; pointer: string[] } | null {
+export function splitRootInterpolationKey(
+  key: string,
+): { base: string[]; pointer: string[] } | null {
   if (key === 'root') {
     return null;
   }
