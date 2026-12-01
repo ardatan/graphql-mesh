@@ -5083,8 +5083,10 @@ describe('stitching backbone', () => {
           books: () => [
             { id: '0', authorId: '1', locale: 'en' },
             { id: '1', authorId: '1', locale: 'en' },
-            { id: '2', authorId: '2', locale: 'tr' },
-            { id: '3', authorId: '3', locale: 'tr' },
+            // Same key as en, different locale: must not reuse the en result.
+            { id: '2', authorId: '1', locale: 'tr' },
+            { id: '3', authorId: '2', locale: 'tr' },
+            { id: '4', authorId: '3', locale: 'tr' },
           ],
         },
       },
@@ -5154,11 +5156,11 @@ describe('stitching backbone', () => {
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
     expect(result.errors).toBeUndefined();
-    // One packed call per distinct locale; shared keys still dedupe inside a group.
+    // One packed call per distinct locale; keys dedupe inside a group only.
     expect(seen).toEqual(
       expect.arrayContaining([
         { ids: ['1'], locale: 'en' },
-        { ids: ['2', '3'], locale: 'tr' },
+        { ids: ['1', '2', '3'], locale: 'tr' },
       ]),
     );
     expect(seen).toHaveLength(2);
@@ -5166,9 +5168,97 @@ describe('stitching backbone', () => {
       books: [
         { id: '0', author: { id: '1', name: 'en:1' } },
         { id: '1', author: { id: '1', name: 'en:1' } },
-        { id: '2', author: { id: '2', name: 'tr:2' } },
-        { id: '3', author: { id: '3', name: 'tr:3' } },
+        { id: '2', author: { id: '1', name: 'tr:1' } },
+        { id: '3', author: { id: '2', name: 'tr:2' } },
+        { id: '4', author: { id: '3', name: 'tr:3' } },
       ],
+    });
+  });
+
+  it('injects every {root.*} path from multi-placeholder additionalArgs', async () => {
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          authors(ids: [ID], label: String): [Author]
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: (_: unknown, { ids, label }: { ids: string[]; label?: string }) =>
+            ids.map(id => ({ id, name: `${label ?? ''}:${id}` })),
+        },
+      },
+    });
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          authorId: ID!
+          country: String!
+          language: String!
+        }
+        type Query {
+          books: [Book]
+        }
+      `,
+      resolvers: {
+        Query: {
+          books: () => [{ id: '0', authorId: '1', country: 'TR', language: 'tr' }],
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+        { name: 'books', schema: books, executor: createDefaultExecutor(books) },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Book {
+          author: Author
+        }
+      `,
+      resolvers: {
+        Book: {
+          author: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Book') as any).getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'authors',
+            keyField: 'authorId',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+            additionalArgs: { label: '{root.country}-{root.language}' },
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        books {
+          author {
+            id
+            name
+          }
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      books: [{ author: { id: '1', name: 'TR-tr:1' } }],
     });
   });
 

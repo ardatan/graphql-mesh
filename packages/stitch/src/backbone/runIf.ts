@@ -336,6 +336,7 @@ export function stampRunIf(node: StitchPlanNode, extra: StitchRunIfClause[]): St
     return {
       ...node,
       runIf: mergeRunIf(node.runIf, extraDnf),
+      continue: node.continue ? stampRunIf(node.continue, extra) : undefined,
       aliases: node.aliases.map(a => ({
         ...a,
         runIf: mergeRunIf(a.runIf, extraDnf),

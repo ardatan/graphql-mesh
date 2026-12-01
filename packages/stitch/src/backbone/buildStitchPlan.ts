@@ -2398,11 +2398,12 @@ function ensureResolveToKeyFieldDeps(
       addPath(resolveTo.keyField);
     }
     // Batch `{root…}` additionalArgs/sourceArgs need the parent fields present
-    // after projection so execute can group by evaluated args.
-    for (const path of Object.values(argsFromParentTemplates(resolveTo.additionalArgs))) {
+    // after projection so execute can group by evaluated args. Collect every
+    // `root.*` placeholder in a template (`{root.a}-{root.b}`), not only the first.
+    for (const path of rootPathsFromSourceArgTemplates(resolveTo.additionalArgs)) {
       addPath(path);
     }
-    for (const path of Object.values(argsFromParentTemplates(resolveTo.sourceArgs))) {
+    for (const path of rootPathsFromSourceArgTemplates(resolveTo.sourceArgs)) {
       addPath(path);
     }
     if (!parentPaths.length) {
@@ -2987,9 +2988,29 @@ function argsFromParentTemplates(
       if (key === 'root' || !key.startsWith('root.')) {
         continue;
       }
-      // First `{root…}` path wins per arg (deps use the top-level segment).
+      // First `{root…}` path wins per arg (coalesce identity uses one path).
       out[argName] = key.slice('root.'.length);
       break;
+    }
+  }
+  return out;
+}
+
+/** Every `{root.*}` path in string templates (multi-placeholder args included). */
+function rootPathsFromSourceArgTemplates(sourceArgs: Record<string, string> | undefined): string[] {
+  const out: string[] = [];
+  if (!sourceArgs) {
+    return out;
+  }
+  for (const expr of Object.values(sourceArgs)) {
+    if (typeof expr !== 'string') {
+      continue;
+    }
+    for (const key of getInterpolationKeys(expr)) {
+      if (key === 'root' || !key.startsWith('root.')) {
+        continue;
+      }
+      out.push(key.slice('root.'.length));
     }
   }
   return out;

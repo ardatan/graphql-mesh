@@ -5519,7 +5519,15 @@ function executeResolveToBatchFetch(
     const key = deepGetPath(keySource, keyField);
     if (key == null) {
       group.parentKeyIndex.push(-1);
-      assignResolveToField(parent, listReturnType ? [] : null);
+      const nullish = listReturnType ? [] : null;
+      assignResolveToField(parent, nullish);
+      if (parent === ctx.data && nullish == null) {
+        maybeAbortMutationAfterNullifiedRoot(
+          ctx,
+          responseKey,
+          batch.clientFieldNode?.name.value ?? responseKey,
+        );
+      }
       continue;
     }
     const identity = JSON.stringify(key);
@@ -5563,6 +5571,13 @@ function executeResolveToBatchFetch(
       rootValue: ctx.rootValue,
     };
 
+    const clientFieldName = batch.clientFieldNode?.name.value ?? responseKey;
+    const maybeAbortIfRootNull = (parent: Record<string, any>, written: any) => {
+      if (parent === ctx.data && written == null) {
+        maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
+      }
+    };
+
     const writeErrorToGroupParents = (value: unknown) => {
       for (let m = 0; m < parentIndices.length; m++) {
         if (parentKeyIndex[m]! < 0) {
@@ -5582,6 +5597,7 @@ function executeResolveToBatchFetch(
           }),
         );
         assignResolveToField(parent, null);
+        maybeAbortIfRootNull(parent, null);
       }
     };
 
@@ -5670,9 +5686,12 @@ function executeResolveToBatchFetch(
           );
           // Errors write null (not []) so non-null list fields still propagate.
           assignResolveToField(parent, null);
+          maybeAbortIfRootNull(parent, null);
           continue;
         }
-        assignResolveToField(parent, harvestEmbeddedErrors(value, errPath, ctx.errors));
+        const written = harvestEmbeddedErrors(value, errPath, ctx.errors);
+        assignResolveToField(parent, written);
+        maybeAbortIfRootNull(parent, written);
       }
     };
 
