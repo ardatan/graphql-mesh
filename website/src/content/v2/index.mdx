@@ -21,17 +21,16 @@ import { V2JourneyCards } from '../../components/v2-journey-cards'
 supergraph). Authors work in GraphQL SDL with Mesh
 <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> and Mesh protocol directives.
 
-**Selective connect/expose** in committed `.graphql` is a good starting path. **Generate + filter**
-(Compose transforms or [Generate-then-edit](/v2/paths/generate-then-edit)) is also valid, especially
-for large specs. REST/OpenAPI, SQL, gRPC/Protobuf, GraphQL, and other protocols have **equal
-weight**. See [Hand-write](/v2/paths/hand-write), [Generate](/v2/paths/generate), and
-[Agent flow](/v2/ai/agent-flow).
+Start with [Generate](/v2/paths/generate) to get a working subgraph fast, trim and own it with
+[Generate-then-edit](/v2/paths/generate-then-edit), or [Hand-write](/v2/paths/hand-write) selective
+SDL directly (the advanced, agent-friendly path) -- see [Protocols](/v2/protocols) for
+protocol-specific pages.
 
 - **Already on Federation?** Extend the graph with REST/SQL/gRPC subgraphs and transforms -- keep
   Router / Hive / your registry ([why Mesh](/v2/faq#already-have-federation-why-mesh) /
   [enhance](#enhance-an-existing-federation)).
-- **New to Federation?** Hand-write selective SDL, or Generate from OpenAPI / SQL / more and filter
-  to the fields you serve.
+- **New to Federation?** Start with Generate from OpenAPI / SQL / more, trim with
+  Generate-then-edit, or Hand-write selective SDL directly.
 - Platform / registry / gateway **independent**: Compose with Mesh Compose, Hive, Rover, or another
   composer; publish to any <ConceptRef name="schema-registry">schema registry</ConceptRef> (or
   none); run on any Federation-compatible <ConceptRef name="gateway">gateway</ConceptRef>.
@@ -47,8 +46,8 @@ Already on Apollo GraphOS + Router, Hive Gateway + Registry, or another Federati
 Typical pattern:
 
 1. Keep your current subgraphs, composer, registry, and gateway.
-2. [Build your Subgraph](/v2/paths/hand-write) for the new surface (REST, SQL, gRPC, …) as
-   Federation SDL -- Hand-write, Generate, or Generate-then-edit.
+2. [Build your Subgraph](/v2/paths/generate) for the new surface (REST, SQL, gRPC, …) as Federation
+   SDL -- Generate, Generate-then-edit, or Hand-write.
 3. Publish that SDL to the same registry, **or** [Serve Subgraph](/v2/serve-subgraph) so the
    existing gateway can call a Mesh-backed Federation URL (`buildSubgraphSchema` / Hive subgraph
    mode).
@@ -76,8 +75,9 @@ answers: [FAQ: existing Federation](/v2/faq#can-mesh-drop-into-an-existing-feder
 
 ## Build your Subgraph
 
-Three peer journeys. Selective Hand-write is a good starting path; Generate shines on large
-catalogs.
+Start with **Generate** for a fast first subgraph, move to **Generate-then-edit** when you want to
+trim and own the SDL, or use **Hand-write** as the advanced, selective, directive-first and
+agent-friendly path.
 
 <V2JourneyCards />
 
@@ -99,8 +99,10 @@ composed graph, see [Serve Supergraph](/v2/serve).
 ## Where to go next
 
 <Cards>
-  <Cards.Card arrow title="Hand-write" href="/v2/paths/hand-write" />
   <Cards.Card arrow title="Generate" href="/v2/paths/generate" />
+  <Cards.Card arrow title="Generate-then-edit" href="/v2/paths/generate-then-edit" />
+  <Cards.Card arrow title="Hand-write" href="/v2/paths/hand-write" />
+  <Cards.Card arrow title="Publish (Hive & GraphOS)" href="/v2/registry" />
   <Cards.Card arrow title="Agent & AI" href="/v2/ai" />
   <Cards.Card arrow title="Agent flow" href="/v2/ai/agent-flow" />
   <Cards.Card arrow title="Transform Subgraph" href="/v2/transforms" />
