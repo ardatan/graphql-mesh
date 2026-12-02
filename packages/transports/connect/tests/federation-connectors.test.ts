@@ -1478,4 +1478,40 @@ describe('Federation Connectors HTTP / templates', () => {
     expect(result.errors).toBeUndefined();
     expect(JSON.parse(bodies[0])).toEqual({ api_key: 'secret', name: 'Ada' });
   });
+
+  it('preserves literal ampersands in connector path segments under url-join@6', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "API", http: { baseURL: "https://example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        item: Ok @connect(source: "API", http: { GET: "/a&b" }, selection: "ok")
+      }
+
+      type Ok {
+        ok: Boolean
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(url);
+        return Response.json({ ok: true });
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          item {
+            ok
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(urls).toEqual(['https://example.com/a&b']);
+  });
 });

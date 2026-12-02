@@ -38,6 +38,23 @@ function normalizeUrl(url: string) {
   return new URL(url).toString();
 }
 
+const PATH_AMPERSAND_SENTINEL = '\uE000';
+
+// url-join@6 splits before '#' on /[?&]+/, rewriting literal '&' in path segments into '?'.
+function joinUrlPreservingPathAmpersands(...parts: string[]): string {
+  const escaped = parts.map(part => {
+    const queryOrHashIdx = part.search(/[?#]/);
+    if (queryOrHashIdx === -1) {
+      return part.replace(/&/g, PATH_AMPERSAND_SENTINEL);
+    }
+    return (
+      part.slice(0, queryOrHashIdx).replace(/&/g, PATH_AMPERSAND_SENTINEL) +
+      part.slice(queryOrHashIdx)
+    );
+  });
+  return urlJoin(...escaped).replaceAll(PATH_AMPERSAND_SENTINEL, '&');
+}
+
 /**
  * Collapse `.` / `..` segments so the same file reached via different relative
  * `$ref`s (`utils.json` vs `../../utils.json`) shares one cache key.
@@ -75,7 +92,7 @@ export function getAbsolutePath(path: string, cwd: string) {
     return path;
   }
   if (isUrl(cwd)) {
-    return normalizeUrl(urlJoin(cwd, path));
+    return normalizeUrl(joinUrlPreservingPathAmpersands(cwd, path));
   }
   if (path.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(path)) {
     return normalizeFsPath(path);

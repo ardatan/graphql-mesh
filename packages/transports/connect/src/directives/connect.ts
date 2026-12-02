@@ -50,6 +50,23 @@ import {
   xmlToJsObject,
 } from './xmlCodec.js';
 
+const PATH_AMPERSAND_SENTINEL = '\uE000';
+
+// url-join@6 splits before '#' on /[?&]+/, rewriting literal '&' in path segments into '?'.
+function joinConnectorUrl(...parts: string[]): string {
+  const escaped = parts.map(part => {
+    const queryOrHashIdx = part.search(/[?#]/);
+    if (queryOrHashIdx === -1) {
+      return part.replace(/&/g, PATH_AMPERSAND_SENTINEL);
+    }
+    return (
+      part.slice(0, queryOrHashIdx).replace(/&/g, PATH_AMPERSAND_SENTINEL) +
+      part.slice(queryOrHashIdx)
+    );
+  });
+  return urlJoin(...escaped).replaceAll(PATH_AMPERSAND_SENTINEL, '&');
+}
+
 type ResolveReferenceFn = (reference: any, context: any, info: GraphQLResolveInfo) => any;
 
 /**
@@ -2555,7 +2572,8 @@ export function addConnectFieldResolver(
     const path = resolveTemplate(picked.path, vars, { encodeValues: true });
     let fullPath = /^https?:\/\//i.test(path)
       ? collapseExtraSlashes(path)
-      : (baseURL ? urlJoin(baseURL, path) : urlJoin(path.replace(/^\/+/, ''))) || path;
+      : (baseURL ? joinConnectorUrl(baseURL, path) : joinConnectorUrl(path.replace(/^\/+/, ''))) ||
+        path;
 
     const resolveArg = (argName: string, value: any) => {
       const argDef = activeField.args?.find(arg => arg.name === argName);

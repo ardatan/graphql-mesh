@@ -1,13 +1,13 @@
 const {
   readdirSync,
   lstatSync,
+  readlinkSync,
   ensureSymlinkSync,
   chmodSync,
   writeFileSync,
   unlinkSync,
-  existsSync,
 } = require('fs-extra');
-const { resolve, join } = require('path');
+const { dirname, resolve, join } = require('path');
 
 const absoluteExamplesDirPath = resolve(__dirname, '../examples');
 const absoluteGraphqlMeshBinPath = resolve(__dirname, '../packages/legacy/cli/dist/esm/bin.js');
@@ -20,7 +20,25 @@ for (const path of dir) {
     for (const execName of execNames) {
       const targetPath = join(absolutePath, 'node_modules', '.bin', execName);
       try {
-        ensureSymlinkSync(absoluteGraphqlMeshBinPath, targetPath, 'file');
+        let needsSymlink = true;
+        try {
+          const stat = lstatSync(targetPath);
+          if (
+            stat.isSymbolicLink() &&
+            resolve(dirname(targetPath), readlinkSync(targetPath)) === absoluteGraphqlMeshBinPath
+          ) {
+            needsSymlink = false;
+          } else {
+            unlinkSync(targetPath);
+          }
+        } catch (err) {
+          if (err?.code !== 'ENOENT') {
+            throw err;
+          }
+        }
+        if (needsSymlink) {
+          ensureSymlinkSync(absoluteGraphqlMeshBinPath, targetPath, 'file');
+        }
         chmodSync(targetPath, '755');
         const targetCmdPath = targetPath + '.cmd';
         writeFileSync(
