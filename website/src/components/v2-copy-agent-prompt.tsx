@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   buildPagePromptContext as buildContext,
   buildPrompt as formatPrompt,
+  getToolbarSkillHref,
   type PagePromptContext,
 } from './v2-copy-agent-prompt-builder.mjs';
 
@@ -120,7 +121,7 @@ export function V2CopyAgentPrompt({ route, title, taskHint }: Props) {
         </a>
         <span className="text-neutral-400">·</span>
         <a
-          href="/skills/mesh-v2-directive-first/SKILL.md"
+          href={getToolbarSkillHref(route)}
           className="hive-focus text-neutral-600 underline-offset-2 hover:underline dark:text-neutral-400"
         >
           Skills

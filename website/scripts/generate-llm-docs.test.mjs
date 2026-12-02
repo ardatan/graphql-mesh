@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildPagePromptContext,
   buildPrompt,
+  getToolbarSkillHref,
 } from '../src/components/v2-copy-agent-prompt-builder.mjs';
 import { rewriteInternalLinks, rewriteInternalUrl } from './generate-llm-docs.mjs';
 
@@ -300,4 +301,25 @@ test('generated llms.txt orders Build your Subgraph paths as Generate -> Hand-wr
   const handIdx = content.indexOf('/v2/paths/hand-write.md');
   const editIdx = content.indexOf('/v2/paths/generate-then-edit.md');
   assert.ok(genIdx > 0 && handIdx > genIdx && editIdx > handIdx);
+});
+
+test('getToolbarSkillHref routes migration pages to mesh-v2-migration and multi/no-skill pages to /v2/ai/agent-skills', () => {
+  assert.equal(getToolbarSkillHref('/v2/guides/migration'), '/skills/mesh-v2-migration/SKILL.md');
+  assert.equal(
+    getToolbarSkillHref('/v2/guides/migration/from-v0-v1'),
+    '/skills/mesh-v2-migration/SKILL.md',
+  );
+  assert.equal(
+    getToolbarSkillHref('/v2/guides/migration/from-stitching'),
+    '/skills/mesh-v2-migration/SKILL.md',
+  );
+  assert.equal(getToolbarSkillHref('/v2'), '/skills/mesh-v2-directive-first/SKILL.md');
+  assert.equal(
+    getToolbarSkillHref('/v2/paths/hand-write'),
+    '/skills/mesh-v2-directive-first/SKILL.md',
+  );
+  assert.equal(getToolbarSkillHref('/v2/ai'), '/v2/ai/agent-skills');
+  assert.equal(getToolbarSkillHref('/v2/ai/agent-skills'), '/v2/ai/agent-skills');
+  assert.equal(getToolbarSkillHref('/v2/protocols/sql'), '/v2/ai/agent-skills');
+  assert.equal(getToolbarSkillHref('/v2/registry'), '/v2/ai/agent-skills');
 });

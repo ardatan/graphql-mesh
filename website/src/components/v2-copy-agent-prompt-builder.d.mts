@@ -31,3 +31,5 @@ export function buildPrompt(
   taskHint?: string,
   resolveUrl?: UrlResolver,
 ): string;
+
+export function getToolbarSkillHref(route: string): string;

@@ -30,7 +30,8 @@ more teams own subgraphs, a schema registry becomes the operational hub:
 
 Both paths start from the exact same committed subgraph file (`catalog.graphql`). This stock
 HTTP/REST Connect example uses `@source` + `@connect` (`connect/v0.4`) and a Federation `@key`, so
-one subgraph contract works on both Hive Console and Apollo GraphOS:
+one subgraph contract works on Apollo GraphOS natively and on Hive Console with External Schema
+Composition enabled:
 
 {/* prettier-ignore */}
 ```graphql filename="catalog.graphql"
@@ -82,6 +83,22 @@ Set your registry token and target (`<org>/<project>/<target>` for org-scoped to
 export HIVE_TOKEN="your-hive-registry-token"
 export HIVE_TARGET="my-org/my-project/production"
 ```
+
+<Callout type="warning">
+  **Composition prerequisite for Apollo Connectors (`@source` / `@connect`):** Hive Console's
+  built-in Federation composition supports Federation v1 and v2.0 to v2.9 directives, and does
+  **not** support Apollo Connectors yet (see [Hive Federation
+  support](https://the-guild.dev/graphql/hive/federation-support)). Installing
+  `@graphql-mesh/transport-connect` configures Hive Gateway at runtime, not registry composition. To
+  check and publish `catalog.graphql` above in a Hive Federation project, enable [External Schema
+  Composition](https://the-guild.dev/graphql/hive/docs/schema-registry/external-schema-composition)
+  under **Project Settings → External Composition** using a composition endpoint backed by
+  `@apollo/composition` (for example with `@graphql-hive/external-composition` or the
+  `ghcr.io/graphql-hive/composition-federation-2` container). Standard Federation v1/v2 subgraphs
+  without `@source` / `@connect` (including subgraphs exposed via [Serve
+  Subgraph](/v2/serve-subgraph)) compose natively in Hive Console without an external composition
+  service.
+</Callout>
 
 ### Check and publish the subgraph
 

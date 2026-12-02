@@ -589,3 +589,17 @@ export function buildPrompt(route, title, taskHint, resolveUrl = defaultResolveU
 
   return lines.join('\n');
 }
+
+/**
+ * Resolve the toolbar "Skills" link destination for a given docs route:
+ * when the page context targets a single skill (for example migration pages ->
+ * mesh-v2-migration, or directive-first pages -> mesh-v2-directive-first), link
+ * directly to that SKILL.md; otherwise link to the skills hub at /v2/ai/agent-skills.
+ */
+export function getToolbarSkillHref(route) {
+  const ctx = buildPagePromptContext(route);
+  if (ctx.skills.length === 1) {
+    return ctx.skills[0].href;
+  }
+  return '/v2/ai/agent-skills';
+}

@@ -249,7 +249,7 @@ schema
 type Query {
   recommendation(trackId: ID!): Recommendation!
     @protobuf__rpc(
-      service: "Recommendations"
+      service: "recommendations.Recommendations"
       method: "GetRecommendation"
       args: """
         1(string): $args.trackId
