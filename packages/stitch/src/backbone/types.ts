@@ -5,6 +5,7 @@ import type {
   GraphQLResolveInfo,
   GraphQLSchema,
   OperationDefinitionNode,
+  OperationTypeNode,
   SelectionSetNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
@@ -46,6 +47,12 @@ export interface StitchBatchAlias {
   runIf?: StitchRunIf;
   /** Federation `@fromContext` args for this alias's entity selection. */
   contextArguments?: StitchContextArgument[];
+  /**
+   * Completion IDs this alias owns when a same-type multi-path Fetch was
+   * folded into the batch. Re-expand must restore the full set (not map
+   * node-level `completesIds` by alias index).
+   */
+  completesIds?: string[];
 }
 
 /**
@@ -115,6 +122,11 @@ export type StitchPlanNode =
       subschema: Subschema;
       /** Root field hops write into `data[responseKey]`. */
       rootField?: FieldNode;
+      /**
+       * Declaring parent type for `@resolveTo` / local hops (concrete or
+       * interface). Used to filter parents and resolve `{args.*}` defaults.
+       */
+      parentTypeName?: string;
       /** Entity hops: type used for merge field / merge resolver. */
       entityTypeName?: string;
       /** Selections to request from the target subschema. */
@@ -151,6 +163,46 @@ export type StitchPlanNode =
        * Execute may copy by representation hash and skip HTTP.
        */
       reuseFrom?: string[];
+      /**
+       * `@resolveTo` into parent objects at `flattenPaths`: fetch a subgraph
+       * root field per parent, write `responseKey` (optional `resultPath`).
+       * `argsFromParent` maps subgraph arg name -> parent path (`{root.id}` /
+       * `{root.account.id}` → `id` / `account.id`) for plan deps + coalesce.
+       * Runtime arg values come from `sourceArgTemplates` via the Mesh string
+       * interpolator (`root` / `root.*` / `args` / `context` / `env` / `info`,
+       * brackets, JSON-pointer, modifiers). Dotted destinations use deepSet.
+       */
+      resolveToWrite?: {
+        responseKey: string;
+        /** Subgraph arg name -> parent property path (`{root.id}`, `{root.a.b}`). */
+        argsFromParent?: Record<string, string>;
+        /** Subgraph arg name -> gateway field arg path (`{args.id}`). */
+        argsFromFieldArgs?: Record<string, string>;
+        /**
+         * Full `@resolveTo(sourceArgs:)` templates for
+         * `stringInterpolator.parse` at execute (`{root}`, `{root.*}`, `{args.*}`,
+         * `{context.*}`, `{env.*}`, `{info.*}`, literals, modifiers). Keys may
+         * be dotted destinations (`input.id`).
+         */
+        sourceArgTemplates?: Record<string, string>;
+        /** Gateway field node (for `{args.*}` via getArgumentValues). */
+        clientFieldNode?: FieldNode;
+        resultPath?: string;
+        /**
+         * Classic `@resolveTo(sourceSelectionSet:)` — full remote selection.
+         * Kept so overlapping LocalField merges can rebuild via
+         * `resolveToSourceSelection` instead of wrapping the client only.
+         */
+        sourceSelectionSet?: string;
+        /** Classic `@resolveTo(resultType:)` inline-fragment type condition. */
+        resultType?: string;
+        /** Classic `@resolveTo(keyField:)` inject path (inside resultType). */
+        valueKeyField?: string;
+        /** Subgraph root operation (`sourceTypeName` Query/Mutation). */
+        operation?: OperationTypeNode;
+      };
+      /** Nested hops after this Fetch completes (same dataflow barrier as Island). */
+      continue?: StitchPlanNode;
     }
   | {
       kind: 'BatchFetch';
@@ -181,6 +233,49 @@ export type StitchPlanNode =
       reuseFrom?: string[];
       /** Per-batch hop context args (applied when aliases share grouping). */
       contextArguments?: StitchContextArgument[];
+      /**
+       * `@resolveTo` batch join (`keysArg` / `keyField`): one subgraph root
+       * field call for all parents at alias flattenPaths, write `responseKey`.
+       * Entity merge BatchFetch leaves this unset.
+       */
+      resolveToBatch?: {
+        responseKey: string;
+        /** Parent property path for the join key (`authorId`, `sku`). */
+        keyField: string;
+        /** Subgraph arg path for the packed keys (`ids`, `filters.SKU.in`). */
+        keysArg: string;
+        /** Optional result property used to re-associate rows to keys. */
+        valueKeyField?: string;
+        /** Gateway field returns a list (valueKeyField buckets stay arrays). */
+        listReturnType?: boolean;
+        resultPath?: string;
+        /** Subgraph root field to call (selection already wrapped for result). */
+        rootField: FieldNode;
+        operation?: OperationTypeNode;
+        /**
+         * `@resolveTo(additionalArgs:)` / leftover string templates evaluated
+         * once per batch (shared context / env; first parent as `root`).
+         */
+        additionalArgTemplates?: Record<string, string>;
+        clientFieldNode?: FieldNode;
+        /**
+         * Plan-time: variables referenced by {@link clientFieldNode}.
+         * Execute fills defaults without re-walking the AST.
+         */
+        usedVariableNames?: readonly string[];
+        parentTypeName?: string;
+        /** Source root type name (for rebuilding abstract `result` wrappers). */
+        sourceTypeName?: string;
+        /** Gateway field return type name (concrete wrapper under abstract result). */
+        gatewayReturnTypeName?: string;
+        /** Optional `@resolveTo(resultType:)`. */
+        /** Classic `@resolveTo(sourceSelectionSet:)` for LocalField rematerialize. */
+        sourceSelectionSet?: string;
+        /** Classic `@resolveTo(resultType:)` for LocalField rematerialize. */
+        resultType?: string;
+      };
+      /** Nested hops after this batch completes (resolveToBatch / Island parity). */
+      continue?: StitchPlanNode;
     }
   | {
       kind: 'Island';
@@ -195,6 +290,11 @@ export type StitchPlanNode =
        * (e.g. `Book.author` under `books`). Omit for root Islands.
        */
       flattenPaths?: PathSegment[][];
+      /**
+       * Encapsulate `@resolveTo(sourceFieldName: "__typename")`: write this
+       * string without calling a field resolver (no additionalResolvers bridge).
+       */
+      resolveToTypename?: string;
       /** Federated follow-up after the local resolver returns a merge key. */
       continue?: StitchPlanNode;
       /** When set, Island runs only if every clause matches. */
@@ -210,6 +310,25 @@ export type StitchPlanNode =
       condition: string;
       ifClause?: StitchPlanNode;
       elseClause?: StitchPlanNode;
+    }
+  | {
+      /**
+       * Subscription root `@resolveTo(pubsubTopic:)`: subscribe once, then per
+       * event hydrate the payload. Stitched gateway schemas (always the case for
+       * planner-produced hops) hydrate by missing-field merge so event leaves
+       * win; {@link continue} (Fetch/BatchFetch tree) only runs when the schema
+       * has no stitching info.
+       */
+      kind: 'Subscription';
+      parentTypeName: string;
+      fieldNode: FieldNode;
+      responseKey: string;
+      /** Topic template (Mesh string interpolator). */
+      pubsubTopic: string;
+      filterBy?: string;
+      /** Optional valuesFromResults path on the payload. */
+      result?: string;
+      continue?: StitchPlanNode;
     };
 
 /** Shared empty fragments map (incomplete plans / stub ResolveInfo). */
@@ -267,6 +386,11 @@ export interface BackboneExecutionContext {
    */
   wireVariableValues?: Record<string, any>;
   /**
+   * GraphQL 17 variable `sources` from the request's own coercion (direct
+   * executor path). Absent on GraphQL 16 and when the caller already coerced.
+   */
+  variableSources?: Record<string, unknown>;
+  /**
    * Names the client actually supplied (GQL17 `sources` with own `value`,
    * including null). Raw hop binders forward these; plan defaults without a
    * client value stay off the wire so subgraphs see AST defaults.
@@ -279,7 +403,6 @@ export interface BackboneExecutionContext {
   signal?: AbortSignal;
   data: Record<string, any>;
   errors: Error[];
-  infoStub: Partial<GraphQLResolveInfo>;
   /**
    * Representation-hash → entity object for reuse across hops (always on for
    * queries; skipped for mutations / after errors).
@@ -292,6 +415,11 @@ export interface BackboneExecutionContext {
    * response position.
    */
   entityForks?: WeakMap<Record<string, any>, Array<Record<string, any>>>;
+  /**
+   * Plan root for execute-time sibling lookups (e.g. whether a concrete
+   * resolveToWrite hop will replace an abstract hop for the same responseKey).
+   */
+  planRoot?: StitchPlanNode;
   /**
    * Set when a non-null mutation root field fails. Remaining hops (including
    * later mutation roots) are released without running — graphql-js /

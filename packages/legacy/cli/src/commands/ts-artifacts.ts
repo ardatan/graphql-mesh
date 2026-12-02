@@ -1,7 +1,14 @@
+// eslint-disable-next-line import/no-nodejs-modules
+import { execFile } from 'node:child_process';
+// eslint-disable-next-line import/no-nodejs-modules
+import { createRequire } from 'node:module';
+// eslint-disable-next-line import/no-nodejs-modules
+import { tmpdir } from 'node:os';
+// eslint-disable-next-line import/no-nodejs-modules
+import { promisify } from 'node:util';
 import { getTsconfig } from 'get-tsconfig';
 import type { GraphQLSchema } from 'graphql';
 import JSON5 from 'json5';
-import ts from 'typescript';
 import { codegen } from '@graphql-codegen/core';
 import * as typedDocumentNodePlugin from '@graphql-codegen/typed-document-node';
 import * as typescriptGenericSdk from '@graphql-codegen/typescript-generic-sdk';
@@ -156,6 +163,28 @@ export function readResolvedTsConfigModule(projectDir: string): string | undefin
   return typeof moduleOption === 'string' ? moduleOption : undefined;
 }
 
+// typescript-operations v7 re-emits the schema enums and inputs used by the documents unless
+// `importSchemaTypesFrom` is set. Those types already come from the `typescript` plugin in the same file,
+// so point it at a placeholder module and drop the resulting import.
+const tsOperationsPluginWithoutSchemaTypes: typeof tsOperationsPlugin = {
+  ...tsOperationsPlugin,
+  plugin: async (schema, documents, config, info) => {
+    const result = await tsOperationsPlugin.plugin(
+      schema,
+      documents,
+      { importSchemaTypesFrom: 'mesh-schema-types', namespacedImportName: '', ...config },
+      info,
+    );
+    if (config.importSchemaTypesFrom || typeof result === 'string') {
+      return result;
+    }
+    return {
+      ...result,
+      prepend: result.prepend?.filter(statement => !statement.includes('mesh-schema-types')),
+    };
+  },
+};
+
 async function loadTypeScriptCodegenPlugin() {
   return defaultImportFn('@graphql-codegen/typescript');
 }
@@ -269,7 +298,7 @@ export async function generateTsArtifacts(
         // skipDocumentsValidation: true,
         pluginMap: {
           typescript: tsBasePlugin,
-          typescriptOperations: tsOperationsPlugin,
+          typescriptOperations: tsOperationsPluginWithoutSchemaTypes,
           typedDocumentNode: typedDocumentNodePlugin,
           typescriptGenericSdk,
           resolvers: tsResolversPlugin,
@@ -468,7 +497,7 @@ const baseDir = (() => {
 
     if (fileType !== 'ts') {
       log.info(`Compiling TS file as ES Module to "index.${ext}"`);
-      compileTS(tsFilePath, ts.ModuleKind.ESNext, [jsFilePath, dtsFilePath]);
+      await compileTS(tsFilePath, 'ESNext', [jsFilePath, dtsFilePath]);
 
       if (ext === 'mjs') {
         const mjsFilePath = pathModule.join(artifactsDir, 'index.mjs');
@@ -492,7 +521,7 @@ const baseDir = (() => {
     }
     if (fileType !== 'ts') {
       log.info('Compiling TS file as CommonJS Module to `index.js`');
-      compileTS(tsFilePath, ts.ModuleKind.CommonJS, [jsFilePath, dtsFilePath]);
+      await compileTS(tsFilePath, 'CommonJS', [jsFilePath, dtsFilePath]);
 
       log.info('Deleting index.ts');
       await fs.promises.unlink(tsFilePath);
@@ -560,29 +589,123 @@ const baseDir = (() => {
   }
 }
 
-export function compileTS(tsFilePath: string, module: ts.ModuleKind, outputFilePaths: string[]) {
-  const options: ts.CompilerOptions = {
-    target: ts.ScriptTarget.ESNext,
-    module,
-    sourceMap: false,
-    inlineSourceMap: false,
-    importHelpers: true,
-    allowSyntheticDefaultImports: true,
-    esModuleInterop: true,
-    declaration: true,
-  };
-  const host = ts.createCompilerHost(options);
+const execFileAsync = promisify(execFile);
 
-  const hostWriteFile = host.writeFile.bind(host);
-  host.writeFile = (fileName, ...rest) => {
-    if (outputFilePaths.some(f => pathModule.normalize(f) === pathModule.normalize(fileName))) {
-      return hostWriteFile(fileName, ...rest);
+export type CompileTSModuleKind = 'ESNext' | 'CommonJS';
+
+async function resolveTscPath(): Promise<string> {
+  let tsPackageJsonPath: string;
+  if (typeof __filename === 'string') {
+    const req = createRequire(__filename);
+    tsPackageJsonPath = req.resolve('typescript/package.json');
+  } else {
+    const { resolveTypeScriptPackageJson } = await import('./resolve-tsc.js');
+    tsPackageJsonPath = resolveTypeScriptPackageJson();
+  }
+  const tsPackageDir = pathModule.dirname(tsPackageJsonPath);
+  const tscJsPath = pathModule.join(tsPackageDir, 'lib', 'tsc.js');
+  if (await pathExists(tscJsPath)) {
+    return tscJsPath;
+  }
+  const tsPackageJson = JSON.parse(await fs.promises.readFile(tsPackageJsonPath, 'utf8'));
+  const tscBin =
+    typeof tsPackageJson.bin === 'string'
+      ? tsPackageJson.bin
+      : (tsPackageJson.bin?.tsc ??
+        Object.entries(tsPackageJson.bin ?? {}).find(([name]) => /^tsc\d+$/.test(name))?.[1]);
+  const tscBinPath =
+    typeof tscBin === 'string' ? pathModule.resolve(tsPackageDir, tscBin) : undefined;
+  if (tscBinPath && (await pathExists(tscBinPath))) {
+    return tscBinPath;
+  }
+  throw new Error(`Could not locate tsc executable in TypeScript package at "${tsPackageDir}".`);
+}
+
+async function collectFilesRecursive(dir: string, baseDir = dir): Promise<string[]> {
+  const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  const files: string[] = [];
+  for (const entry of entries) {
+    const fullPath = pathModule.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await collectFilesRecursive(fullPath, baseDir)));
+    } else if (entry.isFile()) {
+      files.push(pathModule.relative(baseDir, fullPath).split('\\').join('/'));
     }
-  };
+  }
+  return files;
+}
 
-  // Prepare and emit the d.ts files
-  const program = ts.createProgram([tsFilePath], options, host);
-  program.emit();
+function normalizeForSuffixMatch(filePath: string): string {
+  const normalized = pathModule.resolve(filePath).split('\\').join('/');
+  return globalThis.process?.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+export async function compileTS(
+  tsFilePath: string,
+  module: CompileTSModuleKind,
+  outputFilePaths: string[],
+) {
+  const tscPath = await resolveTscPath();
+  const outDir = await fs.promises.mkdtemp(pathModule.join(tmpdir(), 'mesh-tsc-'));
+  try {
+    let tscFailureOutput = '';
+    try {
+      await execFileAsync(
+        globalThis.process.execPath,
+        [
+          tscPath,
+          tsFilePath,
+          '--ignoreConfig',
+          '--target',
+          'ESNext',
+          '--module',
+          module,
+          '--sourceMap',
+          'false',
+          '--inlineSourceMap',
+          'false',
+          '--importHelpers',
+          '--allowSyntheticDefaultImports',
+          '--esModuleInterop',
+          '--declaration',
+          '--skipLibCheck',
+          '--outDir',
+          outDir,
+        ],
+        {
+          cwd: pathModule.dirname(tsFilePath),
+          maxBuffer: 10 * 1024 * 1024,
+        },
+      );
+    } catch (err: any) {
+      // tsc exits non-zero when diagnostics are reported even if JS/.d.ts emit succeeded.
+      if (typeof err?.code !== 'number') {
+        throw err;
+      }
+      tscFailureOutput = [err.stdout, err.stderr].filter(Boolean).join('\n').trim();
+    }
+
+    const emittedRelPaths = await collectFilesRecursive(outDir);
+    const sortedRelPaths = [...emittedRelPaths].sort((a, b) => b.length - a.length);
+
+    for (const outputFilePath of outputFilePaths) {
+      const targetNorm = normalizeForSuffixMatch(outputFilePath);
+      const matchedRel = sortedRelPaths.find(rel => {
+        const relNorm = globalThis.process?.platform === 'win32' ? rel.toLowerCase() : rel;
+        return targetNorm === relNorm || targetNorm.endsWith(`/${relNorm}`);
+      });
+      if (!matchedRel) {
+        const details = tscFailureOutput ? `\n${tscFailureOutput}` : '';
+        throw new Error(
+          `Failed to compile "${tsFilePath}" to "${outputFilePath}" via tsc.${details}`,
+        );
+      }
+      await fs.promises.mkdir(pathModule.dirname(outputFilePath), { recursive: true });
+      await fs.promises.copyFile(pathModule.join(outDir, matchedRel), outputFilePath);
+    }
+  } finally {
+    await fs.promises.rm(outDir, { recursive: true, force: true });
+  }
 }
 
 /**

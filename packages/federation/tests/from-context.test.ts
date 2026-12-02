@@ -1796,17 +1796,44 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
       ],
       contextProviders: { userContext: ['User'], cartContext: ['Cart'] },
     });
-    const result = (await getBackboneExecutorBySchema(schema)({
-      document: parse(`{
-        users {
-          x: id
-          __mesh_ctx_x: id
-          carts {
-            x_1: id
-            transactions { amount fee }
-          }
+    const document = parse(`{
+      users {
+        x: id
+        __mesh_ctx_x: id
+        carts {
+          x_1: id
+          transactions { amount fee }
         }
-      }`),
+      }
+    }`);
+    // Both context arguments must share one Fetch (provider-scoped allocation
+    // on a single hop). Separate Fetches would not exercise the occurrence map.
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const contextualFetches: any[] = [];
+    const walk = (n: any) => {
+      if (n?.kind === 'Fetch' && n.contextArguments?.length) {
+        contextualFetches.push(n);
+      }
+      for (const c of n?.nodes ?? []) walk(c);
+      if (n?.continue) walk(n.continue);
+      for (const a of n?.aliases ?? []) {
+        if (a?.contextArguments?.length) {
+          contextualFetches.push({ ...n, contextArguments: a.contextArguments });
+        }
+      }
+    };
+    walk(plan.root);
+    expect(contextualFetches.length).toBeGreaterThanOrEqual(1);
+    const shared = contextualFetches.find(
+      f =>
+        (f.contextArguments as any[]).some((ca: any) => ca.fieldName === 'amount') &&
+        (f.contextArguments as any[]).some((ca: any) => ca.fieldName === 'fee'),
+    );
+    expect(shared).toBeDefined();
+    expect(shared.contextArguments.length).toBeGreaterThanOrEqual(2);
+
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document,
     })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({
@@ -4349,5 +4376,582 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
     // Must not leave the internal merge field name as the sole path prefix.
     expect(paths.some(p => p?.[0] === 'localeById')).toBe(false);
     expect(paths).toContainEqual(['users', 0, 'orders', 0, 'locale', 'label']);
+  });
+
+  it('injects currency under buyer only, not sibling reviewer User', async () => {
+    const { makeExecutableSchema } = await import('@graphql-tools/schema');
+    const { stitchSchemas } = await import('@graphql-tools/stitch');
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          currency: String!
+          transactions: [Transaction]
+        }
+        type Transaction {
+          id: ID!
+          amount(code: String): Int
+        }
+        type Org {
+          id: ID!
+          buyer: User
+          reviewer: User
+        }
+        type Query {
+          org: Org
+          transactionById(id: ID!): Transaction
+        }
+      `,
+      resolvers: {
+        Query: {
+          org: () => ({
+            id: 'o1',
+            buyer: { id: 'b1', currency: 'USD', transactions: [{ id: 't1' }] },
+            reviewer: { id: 'r1', currency: 'EUR' },
+          }),
+          transactionById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        Transaction: {
+          amount: (_: unknown, { code }: { code?: string }) => (code === 'USD' ? 100 : 0),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: subgraph,
+          executor: createDefaultExecutor(subgraph),
+          merge: {
+            Transaction: {
+              selectionSet: '{ id }',
+              fieldName: 'transactionById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                amount: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'userContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ currency }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { userContext: ['User'] },
+    });
+    const op = parse(`{
+      org {
+        buyer { transactions { amount } }
+        reviewer { id }
+      }
+    }`).definitions[0] as any;
+    const stitchingInfo = schema.extensions?.stitchingInfo as any;
+    const injected = injectContextBridgesIntoSelections(
+      schema,
+      stitchingInfo,
+      'Query',
+      op.selectionSet.selections,
+    );
+    const printed = print({
+      kind: Kind.DOCUMENT,
+      definitions: [
+        {
+          kind: Kind.OPERATION_DEFINITION,
+          operation: 'query',
+          selectionSet: { kind: Kind.SELECTION_SET, selections: injected },
+        },
+      ],
+    });
+    // currency is injected under buyer (after nested transactions), not reviewer.
+    expect(printed).toMatch(/buyer\s*\{[\s\S]*?\bcurrency\b[\s\S]*?\}\s*reviewer/);
+    expect(printed).not.toMatch(/reviewer\s*\{[\s\S]*?\bcurrency\b/);
+
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(`{
+        org {
+          buyer { transactions { amount } }
+          reviewer { id }
+        }
+      }`),
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      org: {
+        buyer: { transactions: [{ amount: 100 }] },
+        reviewer: { id: 'r1' },
+      },
+    });
+  });
+
+  it('keeps first fragment branch type when response keys overlap', async () => {
+    // `... on User { account { … } }` before `... on Org { account { … } }` must
+    // keep User as the concrete type for the shared `account` key so the User
+    // context provider still matches on the flatten-path walk.
+    const { typeNamesAlongFlattenPath } = await import('@graphql-tools/stitch');
+    const schema = buildSchema(/* GraphQL */ `
+      type Query {
+        parties: [Party]
+      }
+      union Party = User | Org
+      type User {
+        currency: String
+        account: Account
+      }
+      type Org {
+        account: Account
+      }
+      type Account {
+        id: ID
+        transactions: [Transaction]
+      }
+      type Transaction {
+        amount: Int
+      }
+    `);
+    const document = parse(`{
+      parties {
+        ... on User {
+          account { transactions { amount } }
+        }
+        ... on Org {
+          account { id }
+        }
+      }
+    }`);
+    const types = typeNamesAlongFlattenPath(schema, ['parties', 'account', 'transactions'], {
+      operation: document.definitions[0] as any,
+      rootType: schema.getQueryType()!,
+    });
+    // First-match User must win over later Org for the shared account key.
+    expect(types).toContain('User');
+    expect(types.indexOf('User')).toBeLessThan(types.indexOf('Account'));
+    expect(types).not.toContain('Org');
+  });
+
+  it('ordinary BatchFetch beside contextual Fetch keeps completion ids', async () => {
+    // Two subgraphs so Book/Magazine need entity Fetches. Dual-root coalesce +
+    // Magazine batch beside contextual Item. (Per-alias multi-id re-expand is
+    // covered by packages/stitch/tests/backbone/batch-fetch-schedule-meta.test.ts.)
+    const { makeExecutableSchema } = await import('@graphql-tools/schema');
+    const { stitchSchemas } = await import('@graphql-tools/stitch');
+    const shelves = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+        }
+        type Magazine {
+          id: ID!
+        }
+        type Item {
+          id: ID!
+        }
+        type Shelf {
+          id: ID!
+          currency: String
+          book: Book
+          magazine: Magazine
+          item: Item
+        }
+        type Query {
+          shelves: [Shelf]
+          moreShelves: [Shelf]
+        }
+      `,
+      resolvers: {
+        Query: {
+          shelves: () => [
+            {
+              id: 's1',
+              currency: 'USD',
+              book: { id: 'b1' },
+              magazine: { id: 'm1' },
+              item: { id: 'i1' },
+            },
+          ],
+          moreShelves: () => [
+            {
+              id: 's2',
+              currency: 'EUR',
+              book: { id: 'b2' },
+              magazine: { id: 'm2' },
+              item: { id: 'i2' },
+            },
+          ],
+        },
+      },
+    });
+    const inventory = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          title: String
+        }
+        type Magazine {
+          id: ID!
+          issue: String
+        }
+        type Item {
+          id: ID!
+          label(code: String): String
+        }
+        type Query {
+          bookById(id: ID!): Book
+          magazineById(id: ID!): Magazine
+          itemById(id: ID!): Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          bookById: (_: unknown, { id }: { id: string }) => ({
+            id,
+            title: id === 'b1' ? 'T' : 'U',
+          }),
+          magazineById: (_: unknown, { id }: { id: string }) => ({
+            id,
+            issue: id === 'm1' ? '1' : '2',
+          }),
+          itemById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        Item: {
+          label: (_: unknown, { code }: { code?: string }) => `label:${code ?? ''}`,
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { schema: shelves, executor: createDefaultExecutor(shelves) },
+        {
+          schema: inventory,
+          executor: createDefaultExecutor(inventory),
+          merge: {
+            Book: {
+              selectionSet: '{ id }',
+              fieldName: 'bookById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: { title: { selectionSet: '{ id }', computed: true } },
+            },
+            Magazine: {
+              selectionSet: '{ id }',
+              fieldName: 'magazineById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: { issue: { selectionSet: '{ id }', computed: true } },
+            },
+            Item: {
+              selectionSet: '{ id }',
+              fieldName: 'itemById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                label: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'shelfContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ currency }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { shelfContext: ['Shelf'] },
+    });
+    const document = parse(`{
+      shelves {
+        currency
+        book { title }
+        magazine { issue }
+        item { label }
+      }
+      moreShelves {
+        currency
+        book { title }
+        magazine { issue }
+        item { label }
+      }
+    }`);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+
+    const hops: any[] = [];
+    const walk = (n: any) => {
+      if (n?.kind === 'Fetch' || n?.kind === 'BatchFetch') {
+        hops.push(n);
+      }
+      for (const c of n?.nodes ?? []) walk(c);
+      if (n?.continue) walk(n.continue);
+    };
+    walk(plan.root);
+    expect(hops.length).toBeGreaterThan(0);
+    for (const h of hops) {
+      expect(typeof h.id).toBe('string');
+      expect(h.id.length).toBeGreaterThan(0);
+    }
+
+    // Require a real ordinary BatchFetch (Book+Magazine) beside contextual Item —
+    // not a flat Parallel coincidence of unrelated root Fetches.
+    const ordinary = hops.find(
+      (h: any) =>
+        h.kind === 'BatchFetch' &&
+        h.aliases?.some((a: any) => a.entityTypeName === 'Book') &&
+        h.aliases?.some((a: any) => a.entityTypeName === 'Magazine'),
+    );
+    const contextual = hops.find(
+      (h: any) => h.kind === 'Fetch' && h.entityTypeName === 'Item' && h.contextArguments?.length,
+    );
+    expect(ordinary).toBeDefined();
+    expect(contextual).toBeDefined();
+    const bookAlias = ordinary.aliases.find((a: any) => a.entityTypeName === 'Book');
+    const magazineAlias = ordinary.aliases.find((a: any) => a.entityTypeName === 'Magazine');
+    expect(bookAlias).toBeDefined();
+    expect(magazineAlias).toBeDefined();
+    const bookPaths = (bookAlias.flattenPaths ?? []) as string[][];
+    expect(bookPaths.some((p: string[]) => p[0] === 'shelves')).toBe(true);
+    expect(bookPaths.some((p: string[]) => p[0] === 'moreShelves')).toBe(true);
+    expect(ordinary.dependsOn?.length).toBeGreaterThan(0);
+    expect(contextual.dependsOn?.length).toBeGreaterThan(0);
+    const contextualIds = new Set(contextual.completesIds ?? [contextual.id]);
+    for (const id of ordinary.completesIds ?? [ordinary.id]) {
+      expect(contextualIds.has(id)).toBe(false);
+    }
+    const aliasIdUnion = new Set(ordinary.aliases.flatMap((a: any) => a.completesIds ?? []));
+    // When aliases carry completesIds, they must cover the node-level union.
+    if (aliasIdUnion.size) {
+      for (const id of ordinary.completesIds ?? []) {
+        expect(aliasIdUnion.has(id)).toBe(true);
+      }
+    }
+
+    const result = (await getBackboneExecutorBySchema(schema)({ document })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect((result.data as any).shelves[0].item.label).toBe('label:USD');
+    expect((result.data as any).moreShelves[0].item.label).toBe('label:EUR');
+  });
+
+  it('combines repeated wrapper selections during context path walks', async () => {
+    const { makeExecutableSchema } = await import('@graphql-tools/schema');
+    const { stitchSchemas } = await import('@graphql-tools/stitch');
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          currency: String
+          wrapper: Wrapper
+        }
+        type Wrapper {
+          id: ID!
+          transactions: [Transaction]
+        }
+        type Transaction {
+          id: ID!
+          amount(code: String): Int
+        }
+        type Query {
+          users: [User]
+          transactionById(id: ID!): Transaction
+        }
+      `,
+      resolvers: {
+        Query: {
+          users: () => [
+            {
+              id: 'u1',
+              currency: 'USD',
+              wrapper: { id: 'w1', transactions: [{ id: 't1' }] },
+            },
+          ],
+          transactionById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+        Transaction: {
+          amount: (_: unknown, { code }: { code?: string }) => (code === 'USD' ? 100 : 0),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: subgraph,
+          executor: createDefaultExecutor(subgraph),
+          merge: {
+            Transaction: {
+              selectionSet: '{ id }',
+              fieldName: 'transactionById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                amount: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'userContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ currency }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { userContext: ['User'] },
+    });
+    // Two wrapper selections: first has id only, second has transactions.
+    // Path walk must combine them so amount still plans under User.currency.
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(`{
+        users {
+          currency
+          wrapper { id }
+          wrapper { transactions { amount } }
+        }
+      }`),
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      users: [
+        {
+          currency: 'USD',
+          wrapper: { id: 'w1', transactions: [{ amount: 100 }] },
+        },
+      ],
+    });
+  });
+
+  it('client __mesh_ctx_currency alias does not satisfy a natural-key bridge', async () => {
+    const schema = createGateway();
+    const doc = parse(/* GraphQL */ `
+      {
+        users {
+          __mesh_ctx_currency: currency
+          transactions {
+            amount
+          }
+        }
+      }
+    `);
+    const op = doc.definitions[0] as any;
+    const stitchingInfo = schema.extensions?.stitchingInfo as any;
+    const injected = injectContextBridgesIntoSelections(
+      schema,
+      stitchingInfo,
+      'Query',
+      op.selectionSet.selections,
+    );
+    const users = injected.find(
+      (s: any) => s.kind === Kind.FIELD && s.name.value === 'users',
+    ) as any;
+    const underUsers = (users?.selectionSet?.selections ?? []) as any[];
+    // Natural-key bridge must be an unaliased `currency` field — the client
+    // `__mesh_ctx_currency: currency` alone must not satisfy the check.
+    expect(
+      underUsers.some(
+        (s: any) => s.kind === Kind.FIELD && s.name.value === 'currency' && s.alias == null,
+      ),
+    ).toBe(true);
+    expect(
+      underUsers.some(
+        (s: any) =>
+          s.kind === Kind.FIELD &&
+          s.alias?.value === '__mesh_ctx_currency' &&
+          s.name.value === 'currency',
+      ),
+    ).toBe(true);
+  });
+
+  it('list-merge root failure reports only parents with a submitted key', async () => {
+    const { makeExecutableSchema } = await import('@graphql-tools/schema');
+    const { stitchSchemas } = await import('@graphql-tools/stitch');
+    const { GraphQLError } = await import('graphql');
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          currency: String
+          transactions: [Transaction]
+        }
+        type Transaction {
+          id: ID!
+          amount(code: String): Int
+        }
+        type Query {
+          users: [User]
+          transactionsByIds(ids: [ID!]!): [Transaction]
+        }
+      `,
+      resolvers: {
+        Query: {
+          users: () => [
+            { id: 'u1', currency: 'USD', transactions: [{ id: 't1' }] },
+            { id: 'u2', currency: 'EUR', transactions: [null] },
+          ],
+          transactionsByIds: () => {
+            throw new GraphQLError('batch failed', { path: ['transactionsByIds'] });
+          },
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: subgraph,
+          executor: createDefaultExecutor(subgraph),
+          merge: {
+            Transaction: {
+              selectionSet: '{ id }',
+              fieldName: 'transactionsByIds',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ ids }),
+              valuesFromResults: (results: readonly any[], keys: readonly string[]) =>
+                keys.map(k => results.find((r: any) => r?.id === k) ?? null),
+              fields: {
+                amount: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'userContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ currency }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { userContext: ['User'] },
+    });
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(`{
+        users {
+          currency
+          transactions { amount }
+        }
+      }`),
+    })) as ExecutionResult;
+    const paths = (result.errors ?? []).map(e => e.path);
+    // Only the parent that submitted a key (u1/t1) gets the list-root error.
+    expect(paths).toContainEqual(['users', 0, 'transactions', 0, 'amount']);
+    expect(paths.some(p => Array.isArray(p) && p[1] === 1)).toBe(false);
   });
 });

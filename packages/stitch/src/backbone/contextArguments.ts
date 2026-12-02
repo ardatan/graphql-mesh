@@ -242,6 +242,35 @@ function resolveSelectionForResponseKey(
   childSelections?: readonly SelectionNode[];
   concreteType?: GraphQLNamedType;
 } | null {
+  // Combine every same-response-key selection (including via named/inline
+  // fragments) so `{ wrapper { id } wrapper { transactions } }` still reaches
+  // nested fields under the second selection.
+  let fieldName: string | undefined;
+  let concreteType: GraphQLNamedType | undefined;
+  const childParts: SelectionNode[] = [];
+  let matched = false;
+
+  const consider = (found: {
+    fieldName: string;
+    childSelections?: readonly SelectionNode[];
+    concreteType?: GraphQLNamedType;
+  }) => {
+    // Keep the first match's field/type for provider matching. Later mutually
+    // exclusive fragments (`... on User` then `... on Org`) must not overwrite
+    // concreteType with the last branch. Still combine children so repeated
+    // same-key selections (`wrapper { id }` + `wrapper { transactions }`) merge.
+    if (!matched) {
+      fieldName = found.fieldName;
+      if (found.concreteType) {
+        concreteType = found.concreteType;
+      }
+    }
+    matched = true;
+    if (found.childSelections?.length) {
+      childParts.push(...found.childSelections);
+    }
+  };
+
   for (const sel of selections) {
     if (sel.kind === Kind.FRAGMENT_SPREAD) {
       const frag = fragments?.[sel.name.value];
@@ -261,10 +290,10 @@ function resolveSelectionForResponseKey(
         fragments,
       );
       if (found) {
-        return {
+        consider({
           ...found,
           concreteType: found.concreteType ?? (named && named !== parentType ? named : undefined),
-        };
+        });
       }
       continue;
     }
@@ -284,10 +313,10 @@ function resolveSelectionForResponseKey(
         fragments,
       );
       if (found) {
-        return {
+        consider({
           ...found,
           concreteType: found.concreteType ?? (sel.typeCondition ? fragType : undefined),
-        };
+        });
       }
       continue;
     }
@@ -298,12 +327,19 @@ function resolveSelectionForResponseKey(
     if (key !== responseKey) {
       continue;
     }
-    return {
+    consider({
       fieldName: sel.name.value,
       childSelections: sel.selectionSet?.selections,
-    };
+    });
   }
-  return null;
+  if (!matched || fieldName == null) {
+    return null;
+  }
+  return {
+    fieldName,
+    childSelections: childParts.length ? childParts : undefined,
+    concreteType,
+  };
 }
 
 /** True when `typeName` is a listed provider or implements a provider interface. */
@@ -1300,7 +1336,7 @@ export function injectContextBridgesIntoSelections(
             selections: mergeBridgeFields(
               // Same object level — pass occupied keys through nested fragments.
               inject(on, sel.selectionSet.selections, levelOccupied),
-              bridgesFor(on),
+              bridgesForOccurrence(on, sel.selectionSet.selections),
               fragments,
               levelOccupied,
             ),
@@ -1325,7 +1361,7 @@ export function injectContextBridgesIntoSelections(
             kind: Kind.SELECTION_SET,
             selections: mergeBridgeFields(
               inject(on, frag.selectionSet.selections, levelOccupied),
-              bridgesFor(on),
+              bridgesForOccurrence(on, frag.selectionSet.selections),
               fragments,
               levelOccupied,
             ),
@@ -1354,7 +1390,7 @@ export function injectContextBridgesIntoSelections(
           // New object level — do not inherit this level's occupied keys.
           selections: mergeBridgeFields(
             inject(returnType.name, sel.selectionSet.selections),
-            bridgesFor(returnType.name),
+            bridgesForOccurrence(returnType.name, sel.selectionSet.selections),
             fragments,
           ),
         },
@@ -1363,14 +1399,117 @@ export function injectContextBridgesIntoSelections(
     return next;
   }
 
-  function bridgesFor(typeName: string): SelectionNode[] {
-    const byName = bridgesByProvider.get(typeName);
-    return byName ? [...byName.values()] : [];
+  /**
+   * Bridges for one provider occurrence only. `buyer` and `reviewer` may both
+   * be `User`, but only the occurrence that is the nearest provider for a
+   * contextual descendant (e.g. buyer→transactions→amount) receives the bridge.
+   */
+  function bridgesForOccurrence(
+    providerTypeName: string,
+    occurrenceSels: readonly SelectionNode[],
+  ): SelectionNode[] {
+    const catalog = bridgesByProvider.get(providerTypeName);
+    if (!catalog?.size) {
+      return [];
+    }
+    const neededKeys = new Set<string>();
+    const visit = (
+      typeName: string,
+      sels: readonly SelectionNode[],
+      ancestors: string[],
+      visitedFragments?: Set<string>,
+    ): void => {
+      const visited = visitedFragments ?? new Set<string>();
+      for (const sel of sels) {
+        if (sel.kind === Kind.INLINE_FRAGMENT) {
+          const on = sel.typeCondition?.name.value ?? typeName;
+          visit(on, sel.selectionSet.selections, [...ancestors, on], visited);
+          continue;
+        }
+        if (sel.kind === Kind.FRAGMENT_SPREAD) {
+          if (!fragments || visited.has(sel.name.value)) {
+            continue;
+          }
+          visited.add(sel.name.value);
+          const frag = fragments[sel.name.value];
+          if (!frag) {
+            visited.delete(sel.name.value);
+            continue;
+          }
+          const on = frag.typeCondition.name.value;
+          visit(on, frag.selectionSet.selections, [...ancestors, on], visited);
+          visited.delete(sel.name.value);
+          continue;
+        }
+        if (sel.kind !== Kind.FIELD || sel.name.value.startsWith('__')) {
+          continue;
+        }
+        for (const cfg of fieldConfigsWithContextArguments(
+          stitchingInfo,
+          typeName,
+          sel.name.value,
+        )) {
+          for (const ca of cfg.contextArguments!) {
+            const providers = getContextProviders(schema, stitchingInfo, ca.context);
+            let nearestIdx = -1;
+            for (let i = ancestors.length - 1; i >= 0; i--) {
+              if (typeMatchesContextProvider(schema, ancestors[i]!, providers)) {
+                nearestIdx = i;
+                break;
+              }
+            }
+            // ancestors[0] is this occurrence; only inject when it is nearest.
+            if (nearestIdx !== 0) {
+              continue;
+            }
+            for (const bridge of selectionStringToBridgeFields(ca.selection)) {
+              for (const adapted of adaptBridgeForAbstractProviderPath(
+                schema,
+                providerTypeName,
+                providers,
+                bridge,
+              )) {
+                neededKeys.add(bridgeSelectionKey(adapted));
+              }
+            }
+          }
+        }
+        if (!sel.selectionSet) {
+          continue;
+        }
+        const parentType = schema.getType(typeName);
+        const field =
+          parentType && (isObjectType(parentType) || isInterfaceType(parentType))
+            ? parentType.getFields()[sel.name.value]
+            : undefined;
+        if (!field) {
+          continue;
+        }
+        const returnType = getNamedType(field.type as GraphQLOutputType);
+        visit(
+          returnType.name,
+          sel.selectionSet.selections,
+          [...ancestors, returnType.name],
+          visited,
+        );
+      }
+    };
+    visit(providerTypeName, occurrenceSels, [providerTypeName]);
+    if (!neededKeys.size) {
+      return [];
+    }
+    const out: SelectionNode[] = [];
+    for (const [key, bridge] of catalog) {
+      if (neededKeys.has(key)) {
+        out.push(bridge);
+      }
+    }
+    return out;
   }
 
   return mergeBridgeFields(
     inject(parentTypeName, selections),
-    bridgesFor(parentTypeName),
+    bridgesForOccurrence(parentTypeName, selections),
     fragments,
   );
 }

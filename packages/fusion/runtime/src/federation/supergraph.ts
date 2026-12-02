@@ -1,19 +1,7 @@
-import {
-  Kind,
-  parse,
-  visit,
-  type DocumentNode,
-  type GraphQLSchema,
-  type ObjectTypeDefinitionNode,
-} from 'graphql';
+import { Kind, parse, visit, type DocumentNode, type GraphQLSchema } from 'graphql';
 import { LegacyLogger, Logger } from '@graphql-hive/logger';
 import { type YamlConfig } from '@graphql-mesh/types';
-import {
-  getInContextSDK,
-  getResolverForPubSubOperation,
-  resolveAdditionalResolversWithoutImport,
-  type PubSubOperationOptions,
-} from '@graphql-mesh/utils';
+import { getInContextSDK } from '@graphql-mesh/utils';
 import { createDefaultExecutor, type SubschemaConfig } from '@graphql-tools/delegate';
 import { getStitchedSchemaFromSupergraphSdl } from '@graphql-tools/federation';
 import { mergeTypeDefs } from '@graphql-tools/merge';
@@ -26,7 +14,6 @@ import {
   MapperKind,
   mapSchema,
   memoize1,
-  type IResolvers,
   type TypeSource,
 } from '@graphql-tools/utils';
 import { wrapExecutorWithPubsubPublish } from '../pubsubPublish.js';
@@ -147,11 +134,15 @@ const RESOLVE_TO_DIRECTIVE_DEF: DocumentNode = parse(/* GraphQL */ `
   ) on FIELD_DEFINITION
 `);
 
-export function handleResolveToDirectives(
-  typeDefsOpt: TypeSource,
-  additionalTypeDefs: TypeSource,
-  additionalResolvers: IResolvers[],
-) {
+/**
+ * Merge gateway `additionalTypeDefs` that carry `@resolveTo` onto the stitch
+ * typeDefs and ensure the `@resolveTo` directive definition is present.
+ *
+ * All `@resolveTo` hops — including `pubsubTopic` subscriptions — are planned
+ * first-class by the stitch backbone from directive extensions. Do not
+ * synthesize classic additionalResolvers from `@resolveTo` here.
+ */
+export function handleResolveToDirectives(typeDefsOpt: TypeSource, additionalTypeDefs: TypeSource) {
   let mergedTypeDefs = mergeTypeDefs([typeDefsOpt, additionalTypeDefs]);
   let resolveToUsed = false;
   let resolveToDirectiveDefined = false;
@@ -161,25 +152,12 @@ export function handleResolveToDirectives(
         resolveToDirectiveDefined = true;
       }
     },
-    [Kind.FIELD_DEFINITION](field, _key, _parent, _path, ancestors) {
+    [Kind.FIELD_DEFINITION](field) {
       const fieldDirectives = getDirectiveExtensions<{
         resolveTo: YamlConfig.AdditionalStitchingResolverObject;
       }>({ astNode: field });
-      const resolveToDirectives = fieldDirectives?.resolveTo;
-      if (resolveToDirectives?.length) {
+      if (fieldDirectives?.resolveTo?.length) {
         resolveToUsed = true;
-        const targetTypeName = (ancestors[ancestors.length - 1] as ObjectTypeDefinitionNode).name
-          .value;
-        const targetFieldName = field.name.value;
-        for (const resolveToDirective of resolveToDirectives) {
-          additionalResolvers.push(
-            resolveAdditionalResolversWithoutImport({
-              ...resolveToDirective,
-              targetTypeName,
-              targetFieldName,
-            }),
-          );
-        }
       }
     },
   });
@@ -215,26 +193,6 @@ export const handleFederationSupergraph = function ({
   const stitchingDirectivesTransformer = getStitchingDirectivesTransformerForSubschema();
   const realSubgraphNameMap = getRealSubgraphNameMap(unifiedGraph);
 
-  // register pubsub resolvers before stitching so local merged-type results get wrapped for hydration
-  const subscriptionType = unifiedGraph.getSubscriptionType();
-  if (subscriptionType) {
-    for (const field of Object.values(subscriptionType.getFields())) {
-      // the generic only projects the return type; the validated unified graph guarantees the directive args
-      const pubsubOperations = getDirectiveExtensions<{
-        pubsubOperation: PubSubOperationOptions;
-      }>(field, unifiedGraph).pubsubOperation;
-      if (pubsubOperations?.length) {
-        const resolver: Record<string, unknown> = {};
-        for (const pubsubOperationArgs of pubsubOperations) {
-          Object.assign(resolver, getResolverForPubSubOperation(pubsubOperationArgs));
-        }
-        additionalResolvers.push({
-          [subscriptionType.name]: { [field.name]: resolver },
-        });
-      }
-    }
-  }
-
   const unifiedGraphDirectives = getDirectiveExtensions(unifiedGraph);
 
   const executableUnifiedGraph = getStitchedSchemaFromSupergraphSdl({
@@ -262,11 +220,7 @@ export const handleFederationSupergraph = function ({
     },
     onStitchingOptions(opts) {
       subschemas = opts.subschemas;
-      opts.typeDefs = handleResolveToDirectives(
-        opts.typeDefs,
-        additionalTypeDefs,
-        additionalResolvers,
-      );
+      opts.typeDefs = handleResolveToDirectives(opts.typeDefs, additionalTypeDefs);
       opts.resolvers = additionalResolvers;
       opts.inheritResolversFromInterfaces = true;
     },

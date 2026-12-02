@@ -38,6 +38,7 @@ import { BackboneStatus, getBackboneStatus } from './backbone/backboneStatus.js'
 import { defaultMergedResolver as backboneDefaultMergedResolver } from './backbone/defaultMergedResolver.js';
 import { isPlanResolvedField } from './backbone/planResolvedFields.js';
 import { installRootProxyingResolvers } from './backbone/rootProxyingResolvers.js';
+import { getStitchingInfo } from './getStitchingInfo.js';
 import { resolveLocalFieldResult } from './resolveLocalFieldResult.js';
 import { addStitchingInfo, completeStitchingInfo, createStitchingInfo } from './stitchingInfo.js';
 import {
@@ -161,12 +162,14 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
   // Optional pre-attach transform. Stitch stays generic — federation owns
   // filterInternalFieldsAndTypes and wires it via this hook. Replacements must
   // keep extensions.stitchingInfo (restore from the pre-hook schema when omitted).
+  let subscribeBeforeHook: Map<string, unknown> | undefined;
   if (onStitchedSchema) {
     const before = schema;
+    subscribeBeforeHook = collectSubscribeFunctions(schema);
     const next = onStitchedSchema(schema) || schema;
     if (next !== before) {
-      const beforeInfo = before.extensions?.stitchingInfo;
-      const nextInfo = next.extensions?.stitchingInfo;
+      const beforeInfo = getStitchingInfo(before);
+      const nextInfo = getStitchingInfo(next);
       if (beforeInfo != null && nextInfo == null) {
         const extensions = { ...next.extensions, stitchingInfo: beforeInfo };
         schema = new GraphQLSchema({ ...next.toConfig(), extensions });
@@ -176,16 +179,52 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
     }
   }
 
+  // A `subscribe` the hook installed is a user override just like one from the
+  // resolver map: keep that field on the classic path. Functions stitching
+  // generated for subschema fields were captured before the hook and don't count.
+  if (subscribeBeforeHook != null) {
+    const userSubscribeFields = getStitchingInfo(schema)?.userSubscribeFields;
+    if (userSubscribeFields != null) {
+      const finalSubscribe = collectSubscribeFunctions(schema);
+      // A resolver-map `subscribe` the hook removed no longer overrides anything.
+      const subscriptionTypeName = schema.getSubscriptionType()?.name;
+      for (const key of [...userSubscribeFields]) {
+        if (subscriptionTypeName != null && key.startsWith(`${subscriptionTypeName}.`)) {
+          if (!finalSubscribe.has(key)) {
+            userSubscribeFields.delete(key);
+          }
+        }
+      }
+      for (const [key, subscribe] of finalSubscribe) {
+        if (subscribeBeforeHook.get(key) !== subscribe) {
+          userSubscribeFields.add(key);
+        }
+      }
+    }
+  }
+
   // Re-apply after onStitchedSchema so a replacement stitchingInfo still gets
   // progressive-override metadata from stitch opts (federation no longer writes
   // these via schemaExtensions / post-hook mutation).
-  applyProgressiveOverrideOpts(
-    schema.extensions?.stitchingInfo as StitchingInfo | undefined,
-    options,
-  );
+  applyProgressiveOverrideOpts(getStitchingInfo(schema), options);
 
   // Shared executor + root proxies (plan/locals from info.schema).
   return installRootProxyingResolvers(schema);
+}
+
+/** `Subscription.field` -> the field's `subscribe` function, for every subscription root field. */
+function collectSubscribeFunctions(schema: GraphQLSchema): Map<string, unknown> {
+  const result = new Map<string, unknown>();
+  const subscriptionType = schema.getSubscriptionType();
+  if (subscriptionType == null) {
+    return result;
+  }
+  for (const [fieldName, field] of Object.entries(subscriptionType.getFields())) {
+    if (typeof field.subscribe === 'function') {
+      result.set(`${subscriptionType.name}.${fieldName}`, field.subscribe);
+    }
+  }
+  return result;
 }
 
 /** Copy progressive-override opts onto stitchingInfo (reusable collections only). */
@@ -453,6 +492,7 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
 ): void {
   const subschemaFields = new Set<string>();
   const localFields = new Map<string, Set<string>>();
+  const userSubscribeFields = new Set<string>();
   for (const typeName in typeCandidates) {
     for (const candidate of typeCandidates[typeName]!) {
       if (!isObjectType(candidate.type) && !isInterfaceType(candidate.type)) {
@@ -490,10 +530,15 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
         continue;
       }
       fields.add(String(fieldName));
+      const fieldResolver = (typeResolvers as Record<string, any>)[fieldName];
+      if (typeof fieldResolver?.subscribe === 'function') {
+        userSubscribeFields.add(`${typeName}.${fieldName}`);
+      }
     }
   }
   // Persist for the backbone planner (Island nodes).
   stitchingInfo.localFields = localFields;
+  stitchingInfo.userSubscribeFields = userSubscribeFields;
 
   for (const [typeName, fieldNames] of localFields) {
     const type = schema.getType(typeName);

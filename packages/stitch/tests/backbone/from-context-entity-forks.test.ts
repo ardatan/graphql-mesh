@@ -164,7 +164,6 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
           ],
         },
         errors: [],
-        infoStub: {},
         entityByRepHash: new Map(),
       };
       expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
@@ -334,7 +333,6 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         ],
       },
       errors: [],
-      infoStub: {},
       entityByRepHash: new Map(),
     };
     expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
@@ -631,7 +629,6 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       rootValue: undefined,
       data: { bags: [bag1, bag2] },
       errors: [],
-      infoStub: {},
       entityByRepHash: new Map(),
     };
     expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
@@ -876,7 +873,6 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       rootValue: undefined,
       data: { bags: [bag0] },
       errors: [],
-      infoStub: {},
       entityByRepHash: new Map(),
     };
 
@@ -1148,7 +1144,6 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       rootValue: undefined,
       data: { bags: [bag] },
       errors: [],
-      infoStub: {},
       entityByRepHash: new Map(),
     };
 
@@ -1158,5 +1153,166 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     const paths = ctx.errors.map(e => (e as { path?: ReadonlyArray<string | number> }).path);
     expect(paths).toContainEqual(['bags', 0, 'item', 'tag']);
     expect(paths.every(p => p && p[p.length - 1] !== 'item')).toBe(true);
+  });
+
+  it('pathless rejection skips typed-fragment leaves for the wrong runtime type', async () => {
+    // Covering Fetch may wrap Book-only and Movie-only fields in sibling
+    // `... on Book` / `... on Movie` fragments. A Movie parent must not get
+    // Book-only response keys on a pathless rejection.
+    let releaseReject!: () => void;
+    const rejectGate = new Promise<void>(resolve => {
+      releaseReject = resolve;
+    });
+
+    const mediaSubgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          bookLabel(code: String): String
+        }
+        type Movie {
+          id: ID!
+          movieLabel(code: String): String
+        }
+        type Shelf {
+          id: ID!
+          currency: String
+          movie: Movie
+        }
+        type Query {
+          shelves: [Shelf]
+          movieById(id: ID!): Movie
+        }
+      `,
+      resolvers: {
+        Query: {
+          shelves: () => [],
+          movieById: () => ({ __typename: 'Movie', id: 'm1' }),
+        },
+        Movie: {
+          movieLabel: () => 'unused',
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: mediaSubgraph,
+          executor: createDefaultExecutor(mediaSubgraph),
+          merge: {
+            Movie: {
+              selectionSet: '{ id }',
+              fieldName: 'movieById',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ id: ids[0] }),
+              fields: {
+                movieLabel: {
+                  selectionSet: '{ id }',
+                  computed: true,
+                  contextArguments: [
+                    {
+                      context: 'shelfContext',
+                      name: 'code',
+                      type: 'String',
+                      selection: '{ currency }',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      contextProviders: { shelfContext: ['Shelf'] },
+    });
+
+    const document = parse(`{
+      shelves {
+        currency
+        movie { movieTag: movieLabel }
+      }
+    }`);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons).toEqual([]);
+
+    const entityHops = collectEntityHops(plan.root);
+    const labelHop = entityHops.find(
+      h => h.kind === 'Fetch' && h.contextArguments?.length,
+    ) as Extract<StitchPlanNode, { kind: 'Fetch' }>;
+    expect(labelHop).toBeDefined();
+
+    // Covering-type coalesce: Book + Movie sibling fragments on one selection.
+    const coveringSelection: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [
+        {
+          kind: Kind.INLINE_FRAGMENT,
+          typeCondition: {
+            kind: Kind.NAMED_TYPE,
+            name: { kind: Kind.NAME, value: 'Book' },
+          },
+          selectionSet: {
+            kind: Kind.SELECTION_SET,
+            selections: [
+              {
+                kind: Kind.FIELD,
+                alias: { kind: Kind.NAME, value: 'bookTag' },
+                name: { kind: Kind.NAME, value: 'bookLabel' },
+              },
+            ],
+          },
+        },
+        {
+          kind: Kind.INLINE_FRAGMENT,
+          typeCondition: {
+            kind: Kind.NAMED_TYPE,
+            name: { kind: Kind.NAME, value: 'Movie' },
+          },
+          selectionSet: labelHop.selectionSet,
+        },
+      ],
+    };
+    const hop: Extract<StitchPlanNode, { kind: 'Fetch' }> = {
+      ...labelHop,
+      id: 'mixed-leaf',
+      dependsOn: [],
+      completesIds: ['mixed-leaf'],
+      selectionSet: coveringSelection,
+    };
+
+    const movie: Record<string, any> = { __typename: 'Movie', id: 'm1' };
+    movie[OBJECT_SUBSCHEMA_SYMBOL as any] = hop.subschema;
+    const shelf: Record<string, any> = {
+      __typename: 'Shelf',
+      id: 's1',
+      currency: 'USD',
+      movie,
+    };
+
+    const base = hop.subschema.executor!;
+    hop.subschema.executor = (async () => {
+      releaseReject();
+      throw new Error('connection reset');
+    }) as typeof base;
+
+    const ctx: BackboneExecutionContext = {
+      schema,
+      document,
+      operation: plan.operation,
+      fragments: plan.fragments,
+      variableValues: {},
+      contextValue: {},
+      rootValue: undefined,
+      data: { shelves: [shelf] },
+      errors: [],
+      entityByRepHash: new Map(),
+    };
+
+    await awaitPlan(executeDataflowPlan(hop, ctx));
+    await rejectGate;
+
+    const paths = ctx.errors.map(e => (e as { path?: ReadonlyArray<string | number> }).path);
+    expect(paths).toContainEqual(['shelves', 0, 'movie', 'movieTag']);
+    expect(paths.some(p => p && p[p.length - 1] === 'bookTag')).toBe(false);
   });
 });

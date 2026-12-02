@@ -7,6 +7,7 @@ import {
   isInterfaceType,
   isLeafType,
   isListType,
+  isNonNullType,
   isNullableType,
   isObjectType,
   isTypeSubTypeOf,
@@ -29,6 +30,7 @@ import {
   type TypeNode,
   type VariableDefinitionNode,
 } from 'graphql';
+import { getInterpolationKeys, stringInterpolator } from '@graphql-mesh/string-interpolation';
 import {
   createDefaultExecutor,
   delegateToSchema,
@@ -44,12 +46,14 @@ import {
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import {
   getDefinedRootType,
+  getDirectiveExtensions,
   mergeDeep,
   relocatedError,
   type ExecutionRequest,
   type ExecutionResult,
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import { getStitchingInfo } from '../getStitchingInfo.js';
 import { asGetArgumentValuesVariables } from '../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import {
@@ -60,12 +64,25 @@ import {
   resolveContextAncestor,
   stableStringifyContext,
 } from './contextArguments.js';
+import { executeResolveToBatchFetch } from './execute/resolveTo/batch.js';
+import { executeSubscription, findRootSubscription } from './execute/resolveTo/subscription.js';
+import {
+  coerceProjectedResolveToLeaf,
+  extractResolveToResult,
+  parseResolveToResultSegments,
+  prepareResolveToWriteValue,
+  resolveToHopReturnType,
+} from './execute/resolveTo/write.js';
 import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
   inferMergeArgName,
 } from './mergeEntry.js';
-import { markPlanResolvedField } from './planResolvedFields.js';
+import {
+  copyPlanResolvedFields,
+  isPlanResolvedField,
+  markPlanResolvedField,
+} from './planResolvedFields.js';
 import {
   buildPlanSchedule,
   collectExecutableHops,
@@ -119,7 +136,7 @@ function shouldForwardRawHopVariable(ctx: BackboneExecutionContext, name: string
 export const LOCAL_ROOT_LEAF_KEYS = Symbol.for('graphql-tools.stitch.localRootLeafKeys');
 
 /** True when the named type (after non-null / list wrappers) is a leaf. */
-function isLeafOutputType(returnType: GraphQLOutputType): boolean {
+export function isLeafOutputType(returnType: GraphQLOutputType): boolean {
   return isLeafType(getNamedType(returnType));
 }
 
@@ -737,7 +754,7 @@ function stampSubschema(
  * Concrete root/list payloads omit planner-injected `__typename` in the outbound
  * query; stamp the known object type so later entity hops can match parents.
  */
-function stampConcreteTypename(value: any, returnType: GraphQLOutputType): void {
+export function stampConcreteTypename(value: any, returnType: GraphQLOutputType): void {
   const named = getNamedType(returnType);
   if (!isObjectType(named)) {
     return;
@@ -834,7 +851,7 @@ function locateRootFieldErrors(
 }
 
 /** Build a graphql-js response path linked list from path segments. */
-function responsePathFromSegments(
+export function responsePathFromSegments(
   segments: ReadonlyArray<string | number>,
   leafTypename?: string,
 ): { prev: any; key: string | number; typename?: string } | undefined {
@@ -850,6 +867,79 @@ function responsePathFromSegments(
 }
 
 /**
+ * Keep deeper GraphQLError.path segments under `basePath` when relocating.
+ * Prefer `basePath` as a prefix / contiguous subsequence. Fall back to the
+ * first (not last) occurrence of the walk leaf so repeated keys
+ * (`profile.profile.name`) keep the inner segments — `lastIndexOf` dropped them.
+ *
+ * When `resultPathSegments` is set (post-`resultPath` extract), strip those
+ * consumed projection segments from the source-relative path first so the
+ * walk-leaf fallback cannot latch onto an earlier `items.0` index and repeat
+ * projected segments under the gateway path.
+ */
+export function errorPathSuffixUnder(
+  original: ReadonlyArray<string | number> | undefined,
+  basePath: ReadonlyArray<string | number>,
+  resultPathSegments?: readonly string[],
+): ReadonlyArray<string | number> {
+  if (!original?.length || !basePath.length) {
+    return [];
+  }
+  let path: ReadonlyArray<string | number> = original;
+  if (resultPathSegments?.length) {
+    // Prefer stripping after the known gateway/delegation prefix (`basePath`)
+    // so an aliased root that shares a name with `resultPath` is not removed
+    // (e.g. `profile.projected.profile…` with result:`profile`).
+    let stripped = false;
+    for (let start = 0; start <= original.length - basePath.length; start++) {
+      if (!basePath.every((seg, i) => original[start + i] === seg)) {
+        continue;
+      }
+      const afterBase = start + basePath.length;
+      if (
+        afterBase + resultPathSegments.length <= original.length &&
+        resultPathSegments.every((seg, i) => String(original[afterBase + i]) === seg)
+      ) {
+        path = [
+          ...original.slice(0, afterBase),
+          ...original.slice(afterBase + resultPathSegments.length),
+        ];
+        stripped = true;
+        break;
+      }
+    }
+    if (!stripped) {
+      // Source-relative paths often omit the gateway prefix — first match.
+      for (let start = 0; start <= original.length - resultPathSegments.length; start++) {
+        if (resultPathSegments.every((seg, i) => String(original[start + i]) === seg)) {
+          path = [
+            ...original.slice(0, start),
+            ...original.slice(start + resultPathSegments.length),
+          ];
+          break;
+        }
+      }
+    }
+  }
+  if (path.length > basePath.length && basePath.every((seg, i) => path[i] === seg)) {
+    return path.slice(basePath.length);
+  }
+  for (let start = 0; start <= path.length - basePath.length; start++) {
+    if (basePath.every((seg, i) => path[start + i] === seg)) {
+      return path.slice(start + basePath.length);
+    }
+  }
+  // Source-relative paths (post-`resultPath` extract) often share only the
+  // walk leaf with the gateway path — take the suffix after its first hit.
+  const walkLeaf = basePath[basePath.length - 1]!;
+  const idx = path.indexOf(walkLeaf);
+  if (idx >= 0 && idx < path.length - 1) {
+    return path.slice(idx + 1);
+  }
+  return [];
+}
+
+/**
  * `delegateToSchema` / checkResultAndHandleErrors embeds GraphQLError leaves in
  * the returned object tree. Classic graphql-js completion reports those; the
  * backbone projects them to `null` without touching `ctx.errors`. Lift them out
@@ -860,23 +950,41 @@ function harvestEmbeddedErrors(
   path: ReadonlyArray<string | number>,
   errors: Error[],
   seen: WeakSet<object> = new WeakSet(),
+  /**
+   * When true, always relocate errors onto `path` (ignore GraphQLError.path).
+   * Used after `extractResolveToResult` so pre-extraction paths (e.g. `items.0`)
+   * do not leak into the gateway response path.
+   */
+  relocateToPath = false,
+  /** Consumed `@resolveTo(result:)` segments; strip before suffix fallback. */
+  resultPathSegments?: readonly string[],
 ): any {
   if (value == null) {
     return value;
   }
   if (value instanceof Error) {
-    if (value instanceof GraphQLError && value.path?.length) {
-      errors.push(value);
-    } else if (value instanceof GraphQLError) {
+    if (value instanceof GraphQLError) {
+      let relocatedPath: ReadonlyArray<string | number> = path;
+      if (relocateToPath) {
+        // Null-bubbled errors keep a deeper original path (e.g. profile.name
+        // while the value sits at profile). Preserve that suffix under the
+        // walk path so fan-out does not stop at the nullable ancestor.
+        const suffix = errorPathSuffixUnder(value.path, path, resultPathSegments);
+        if (suffix.length) {
+          relocatedPath = [...path, ...suffix];
+        }
+      }
       errors.push(
-        new GraphQLError(value.message, {
-          originalError: value.originalError ?? value,
-          nodes: value.nodes,
-          source: value.source,
-          positions: value.positions,
-          path: path as ReadonlyArray<string | number>,
-          extensions: value.extensions,
-        }),
+        relocateToPath || !value.path?.length
+          ? new GraphQLError(value.message, {
+              originalError: value.originalError ?? value,
+              nodes: value.nodes,
+              source: value.source,
+              positions: value.positions,
+              path: relocatedPath,
+              extensions: value.extensions,
+            })
+          : value,
       );
     } else {
       errors.push(
@@ -906,6 +1014,8 @@ function harvestEmbeddedErrors(
           [...path, i] as Array<string | number>,
           errors,
           seen,
+          relocateToPath,
+          resultPathSegments,
         );
         if (next !== value[i]) {
           if (!out) {
@@ -930,6 +1040,8 @@ function harvestEmbeddedErrors(
           [...path, key] as Array<string | number>,
           errors,
           seen,
+          relocateToPath,
+          resultPathSegments,
         );
         if (next !== value[key]) {
           if (!out) {
@@ -948,7 +1060,7 @@ function harvestEmbeddedErrors(
   }
 }
 
-function isGraphQLErrorLike(err: unknown): err is GraphQLError {
+export function isGraphQLErrorLike(err: unknown): err is GraphQLError {
   return (
     err instanceof GraphQLError ||
     (typeof err === 'object' &&
@@ -962,7 +1074,7 @@ function isGraphQLErrorLike(err: unknown): err is GraphQLError {
  * Preserve GraphQLError extensions from onSubgraphExecute plugins (demand
  * control COST_*). Only synthesize DOWNSTREAM_SERVICE_ERROR for unknown throws.
  */
-function errorFromFetchThrow(
+export function errorFromFetchThrow(
   err: unknown,
   subschema: Subschema,
   responseKey: string,
@@ -996,7 +1108,7 @@ function errorFromFetchThrow(
  * without downstream errors (nullable subgraph field under NonNull gateway).
  * Missing keys (root not written yet) must not abort.
  */
-function maybeAbortMutationAfterNullifiedRoot(
+export function maybeAbortMutationAfterNullifiedRoot(
   ctx: BackboneExecutionContext,
   responseKey: string,
   fieldName: string,
@@ -1021,9 +1133,34 @@ function maybeAbortMutationAfterNullifiedRoot(
  * Walks inline fragments: coalesced covering-type Fetches wrap more-specific
  * fields in `... on Concrete { … }`, and pathless contextual rejections must
  * still expand onto those nested response keys (including aliases).
+ *
+ * When `runtimeTypeName` is set, typed fragments that do not apply to that
+ * runtime (e.g. `... on Book` under a Movie parent) are skipped so a mixed
+ * covering Fetch does not report Book-only leaves on a Movie path.
  */
-function leafResponseKeysFromSelection(selectionSet: SelectionSetNode): string[] {
+function leafResponseKeysFromSelection(
+  selectionSet: SelectionSetNode,
+  schema?: GraphQLSchema,
+  runtimeTypeName?: string,
+): string[] {
   const keys: string[] = [];
+  const fragmentApplies = (typeConditionName: string): boolean => {
+    if (runtimeTypeName == null) {
+      return true;
+    }
+    if (runtimeTypeName === typeConditionName) {
+      return true;
+    }
+    const runtime = schema?.getType(runtimeTypeName);
+    const condition = schema?.getType(typeConditionName);
+    return (
+      schema != null &&
+      runtime != null &&
+      condition != null &&
+      isObjectType(runtime) &&
+      isTypeSubTypeOf(schema, runtime, condition)
+    );
+  };
   const visit = (selections: readonly SelectionNode[]) => {
     for (const sel of selections) {
       if (sel.kind === Kind.FIELD) {
@@ -1033,6 +1170,9 @@ function leafResponseKeysFromSelection(selectionSet: SelectionSetNode): string[]
         continue;
       }
       if (sel.kind === Kind.INLINE_FRAGMENT) {
+        if (sel.typeCondition && !fragmentApplies(sel.typeCondition.name.value)) {
+          continue;
+        }
         visit(sel.selectionSet.selections);
       }
       // Named fragment spreads are not used on planned entity-hop selection
@@ -1054,7 +1194,7 @@ function pushMergeFailureErrors(
   flattenPath: PathSegment[],
   selectionSet: SelectionSetNode,
 ): void {
-  const leaves = leafResponseKeysFromSelection(selectionSet);
+  const leaves = leafResponseKeysFromSelection(selectionSet, ctx.schema);
   const targets = leaves.length ? leaves : [flattenPath.at(-1)].filter(x => x != null);
   const message = err instanceof Error ? err.message : String(err);
   const gqlErr = err instanceof GraphQLError ? err : undefined;
@@ -1292,7 +1432,7 @@ function errorFromIslandThrow(
 }
 
 /** After plan execute: fill missing nullable roots with null; bubble non-null. */
-function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
+export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
   const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
   const data: Record<string, any> = { ...ctx.data };
   let nullWhole = false;
@@ -1387,7 +1527,7 @@ function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
  * (shared/cow nodes after harvest or merge) — many-plans Node trees
  * otherwise blow the stack in annotateValue.
  */
-function annotateValue(
+export function annotateValue(
   value: any,
   errors: readonly any[],
   subschema: Subschema,
@@ -1628,7 +1768,7 @@ function mergeEntityIntoParentOne(
  * Merge Parallel shared-root Fetch results into one object/list. Preserves
  * external-object symbols from the left-hand side when both sides are objects.
  */
-function mergeRootValues(existing: any, incoming: any): any {
+export function mergeRootValues(existing: any, incoming: any): any {
   if (existing == null) {
     return incoming;
   }
@@ -1684,7 +1824,7 @@ function mergeRootValues(existing: any, incoming: any): any {
 
 /** Drop @skip/@include - already evaluated at plan time. */
 
-function collectUsedVariableNames(node: SelectionNode): Set<string> {
+export function collectUsedVariableNames(node: SelectionNode): Set<string> {
   const used = new Set<string>();
   visit(node, {
     Variable(v) {
@@ -1706,8 +1846,16 @@ function isPlainObject(value: object): boolean {
  * at multiple response positions (subgraph returned one shared ref), the
  * unwrapped tree keeps one shared copy so contextual hops can detect the
  * shared parent and fork. A fresh WeakMap is used per root call.
+ *
+ * When `type` is provided, leaf values (scalars / enums / JSON scalars) are
+ * left untouched so payload keys like `message` / `extensions` are not
+ * rewritten as if they were nullability aliases.
  */
-function unwrapNullabilityAliases(value: any, seen?: WeakMap<object, any>): any {
+function unwrapNullabilityAliases(
+  value: any,
+  seen?: WeakMap<object, any>,
+  type?: GraphQLOutputType | null,
+): any {
   if (value == null || typeof value !== 'object') {
     return value;
   }
@@ -1716,12 +1864,19 @@ function unwrapNullabilityAliases(value: any, seen?: WeakMap<object, any>): any 
   if (cached !== undefined) {
     return cached;
   }
+
+  let effectiveType = type ?? undefined;
+  while (effectiveType && isNonNullType(effectiveType)) {
+    effectiveType = effectiveType.ofType;
+  }
+
   if (Array.isArray(value)) {
+    const itemType = effectiveType && isListType(effectiveType) ? effectiveType.ofType : undefined;
     const out: any[] = [];
     // Register before recursing so cycles / shared tails reuse this array.
     cache.set(value, out);
     for (const item of value) {
-      out.push(unwrapNullabilityAliases(item, cache));
+      out.push(unwrapNullabilityAliases(item, cache, itemType));
     }
     return out;
   }
@@ -1729,6 +1884,15 @@ function unwrapNullabilityAliases(value: any, seen?: WeakMap<object, any>): any 
   if (!isPlainObject(value)) {
     return value;
   }
+  // Leaf (incl. custom / JSON scalars): keep wire keys as-is.
+  if (effectiveType && isLeafType(getNamedType(effectiveType))) {
+    return value;
+  }
+
+  const named = effectiveType ? getNamedType(effectiveType) : undefined;
+  const objectFields =
+    named && (isObjectType(named) || isInterfaceType(named)) ? named.getFields() : undefined;
+
   const out: Record<string, any> = {};
   cache.set(value, out);
   for (const [key, v] of Object.entries(value)) {
@@ -1737,12 +1901,13 @@ function unwrapNullabilityAliases(value: any, seen?: WeakMap<object, any>): any 
       : key.startsWith('_nonNullable_')
         ? key.slice('_nonNullable_'.length)
         : key;
-    out[unwrapped] = unwrapNullabilityAliases(v, cache);
+    const fieldType = objectFields?.[unwrapped]?.type;
+    out[unwrapped] = unwrapNullabilityAliases(v, cache, fieldType);
   }
   return out;
 }
 
-function ensureUsedVariableValues(
+export function ensureUsedVariableValues(
   names: Iterable<string>,
   variableValues: Record<string, any>,
   variableDefaults?: Record<string, any>,
@@ -1760,7 +1925,7 @@ function collectEntitiesAtPath(data: any, path: PathSegment[]): Array<Record<str
  * Like {@link collectEntitiesAtPath} but retains each entity's concrete gateway
  * path (with list indices) for error remapping on batched merges.
  */
-function collectEntitiesAtPathWithPaths(
+export function collectEntitiesAtPathWithPaths(
   data: any,
   path: PathSegment[],
 ): Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }> {
@@ -1900,6 +2065,9 @@ function forkEntityAtGatewayPath(
   ctx?: BackboneExecutionContext,
 ): Record<string, any> {
   const fork: Record<string, any> = { ...entity };
+  // PLAN_RESOLVED_KEYS is non-enumerable — spread does not copy it. Without the
+  // marker a later dual-write on the fork replaces instead of mergeRootValues.
+  copyPlanResolvedFields(entity, fork);
   if (OBJECT_SUBSCHEMA_SYMBOL in entity) {
     fork[OBJECT_SUBSCHEMA_SYMBOL as any] = (entity as any)[OBJECT_SUBSCHEMA_SYMBOL];
   }
@@ -1939,6 +2107,10 @@ function forkEntityAtGatewayPath(
       clone = child.slice();
     } else if (typeof child === 'object') {
       clone = { ...child };
+      // PLAN_RESOLVED_KEYS is non-enumerable — same as the leaf fork above.
+      // Without it a later dual-write on this ancestor clone replaces instead
+      // of merging (e.g. loses author.id written before the contextual fork).
+      copyPlanResolvedFields(child, clone);
       if (OBJECT_SUBSCHEMA_SYMBOL in child) {
         clone[OBJECT_SUBSCHEMA_SYMBOL as any] = (child as any)[OBJECT_SUBSCHEMA_SYMBOL];
       }
@@ -2723,7 +2895,11 @@ function pushContextEntityError(
   item: ContextLocatedEntity,
   selectionSet?: SelectionSetNode,
 ): void {
-  const leaves = selectionSet ? leafResponseKeysFromSelection(selectionSet) : [];
+  const runtimeTypeName =
+    typeof item.entity?.__typename === 'string' ? item.entity.__typename : undefined;
+  const leaves = selectionSet
+    ? leafResponseKeysFromSelection(selectionSet, ctx.schema, runtimeTypeName)
+    : [];
   const expandOntoLeaves = (error: GraphQLError) => {
     if (leaves.length) {
       for (const leaf of leaves) {
@@ -2770,7 +2946,6 @@ function pushMappedContextBatchErrors(
   mergeReturnsList: boolean,
   selectionSet?: SelectionSetNode,
 ): void {
-  const leaves = selectionSet ? leafResponseKeysFromSelection(selectionSet) : [];
   const relocateToParents = (
     error: GraphQLError,
     items: ContextLocatedEntity[],
@@ -2782,7 +2957,14 @@ function pushMappedContextBatchErrors(
         continue;
       }
       // Pathless / merge-root-only: expand onto each selected leaf response key
-      // (including aliases) so clients can identify the failed field.
+      // (including aliases) so clients can identify the failed field. Filter
+      // typed fragments by this parent's runtime type so a covering Book/Movie
+      // Fetch does not report Book-only leaves on a Movie parent.
+      const runtimeTypeName =
+        typeof item.entity?.__typename === 'string' ? item.entity.__typename : undefined;
+      const leaves = selectionSet
+        ? leafResponseKeysFromSelection(selectionSet, ctx.schema, runtimeTypeName)
+        : [];
       if (leaves.length) {
         for (const leaf of leaves) {
           ctx.errors.push(relocatedError(error, [...item.gatewayPath, leaf]));
@@ -3066,6 +3248,404 @@ function executeFetchNode(
 ): MaybePromise<void> {
   const executor = getSubschemaExecutor(node.subschema);
 
+  // First-class `@resolveTo`: fetch a subgraph root field for each parent at
+  // flattenPaths and write into parent[responseKey] (optional resultPath).
+  if (node.resolveToWrite && node.rootField && node.flattenPaths?.length) {
+    const {
+      responseKey,
+      argsFromParent,
+      argsFromFieldArgs,
+      sourceArgTemplates,
+      clientFieldNode,
+      resultPath,
+      operation: sourceOperation,
+    } = node.resolveToWrite;
+    const sourceField = node.rootField;
+    const declaringTypeName =
+      node.parentTypeName ??
+      (node.flattenPaths[0]?.length
+        ? undefined
+        : getDefinedRootType(ctx.schema, ctx.operation.operation)?.name);
+    const declaringType = declaringTypeName ? ctx.schema.getType(declaringTypeName) : undefined;
+    // One fetch per unique parent, but keep every gateway path so errors
+    // surface under each response location (shared parent, multi flattenPaths).
+    const parentsWithPaths: Array<{
+      parent: Record<string, any>;
+      gatewayPaths: Array<Array<string | number>>;
+    }> = [];
+    const byParent = new Map<Record<string, any>, number>();
+    for (const path of node.flattenPaths) {
+      for (const { entity: p, gatewayPath } of collectEntitiesAtPathWithPaths(ctx.data, path)) {
+        if (p == null || typeof p !== 'object') {
+          continue;
+        }
+        if (
+          declaringType &&
+          (isObjectType(declaringType) || isInterfaceType(declaringType)) &&
+          !parentMatchesIslandType(p, declaringType, ctx.schema)
+        ) {
+          continue;
+        }
+        // Concrete type with its own @resolveTo source must not also receive an
+        // abstract hop's different source — but only when a concrete hop for the
+        // same responseKey is actually in the plan (Book-only-under-Node must
+        // still get nodeAuthor).
+        if (
+          declaringType &&
+          isInterfaceType(declaringType) &&
+          clientFieldHasDifferentResolveToSource(
+            p,
+            declaringType,
+            ctx.schema,
+            sourceField,
+            clientFieldNode,
+            node.subschema,
+            node.resolveToWrite?.operation,
+          ) &&
+          planHasActiveConcreteResolveToWrite(ctx, p.__typename, responseKey, path)
+        ) {
+          continue;
+        }
+        const existingIdx = byParent.get(p);
+        if (existingIdx != null) {
+          parentsWithPaths[existingIdx]!.gatewayPaths.push(gatewayPath);
+          continue;
+        }
+        byParent.set(p, parentsWithPaths.length);
+        parentsWithPaths.push({ parent: p, gatewayPaths: [gatewayPath] });
+      }
+    }
+    if (!parentsWithPaths.length) {
+      return;
+    }
+    const templatesNeedFieldArgs =
+      !!sourceArgTemplates &&
+      Object.values(sourceArgTemplates).some(expr =>
+        getInterpolationKeys(expr).some(
+          key =>
+            key === 'args' ||
+            key.startsWith('args.') ||
+            key.startsWith('args[') ||
+            key.startsWith('args#'),
+        ),
+      );
+    let fieldArgs: Record<string, any> = {};
+    if (
+      clientFieldNode &&
+      ((argsFromFieldArgs && Object.keys(argsFromFieldArgs).length) || templatesNeedFieldArgs)
+    ) {
+      let gatewayField: { type: any; args?: any } | undefined;
+      if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
+        gatewayField = declaringType.getFields()[clientFieldNode.name.value];
+      }
+      if (gatewayField) {
+        // Match Island / transform-root: apply operation-variable defaults
+        // before reading client field args for `{args.*}`.
+        ensureUsedVariableValues(
+          collectUsedVariableNames(clientFieldNode),
+          ctx.variableValues,
+          ctx.variableDefaults,
+        );
+        fieldArgs = getArgumentValues(
+          gatewayField as any,
+          clientFieldNode,
+          asGetArgumentValuesVariables(ctx.variableValues),
+        );
+      }
+    }
+    const clientFieldName = clientFieldNode?.name.value ?? sourceField.name.value;
+    /** Write value + resolved marker onto parent and any contextual forks. */
+    const assignResolveToField = (parent: Record<string, any>, fieldValue: any) => {
+      const apply = (obj: Record<string, any>) => {
+        // Partially overlapping interface hops stay separate so OnlyA/OnlyB are
+        // not skipped, but a Shared parent can match both. Merge composite
+        // writes into the same responseKey (author { id } ∪ author { name })
+        // instead of letting the later hop overwrite. Seeded parent properties
+        // (Query.item returned tags) are not prior plan writes — replace those.
+        // Null/error still replaces.
+        if (
+          fieldValue != null &&
+          isPlanResolvedField(obj, responseKey) &&
+          Object.prototype.hasOwnProperty.call(obj, responseKey) &&
+          obj[responseKey] != null
+        ) {
+          obj[responseKey] = mergeRootValues(obj[responseKey], fieldValue);
+        } else {
+          obj[responseKey] = fieldValue;
+        }
+        markPlanResolvedField(obj, responseKey);
+      };
+      apply(parent);
+      const forksMap = ctx.entityForks;
+      if (!forksMap) {
+        return;
+      }
+      const seenForks = new Set<Record<string, any>>([parent]);
+      const queue = [...(forksMap.get(parent) ?? [])];
+      while (queue.length) {
+        const fork = queue.shift()!;
+        if (seenForks.has(fork)) {
+          continue;
+        }
+        seenForks.add(fork);
+        apply(fork);
+        const next = forksMap.get(fork);
+        if (next?.length) {
+          queue.push(...next);
+        }
+      }
+    };
+    let gatewayFieldType: GraphQLOutputType | undefined;
+    if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
+      gatewayFieldType = declaringType.getFields()[clientFieldName]?.type;
+    }
+    const writeResolveTo = (
+      parent: Record<string, any>,
+      gatewayPaths: Array<Array<string | number>>,
+      value: any,
+    ) => {
+      const pushFieldError = (raw: unknown) => {
+        const gqlErr = errorFromFetchThrow(raw, node.subschema, responseKey, sourceField);
+        const originalPath =
+          (raw instanceof GraphQLError ? raw.path : undefined) ??
+          (gqlErr instanceof GraphQLError ? gqlErr.path : undefined);
+        for (const gatewayPath of gatewayPaths) {
+          const fieldPath = [...gatewayPath, responseKey];
+          let suffix = [...errorPathSuffixUnder(originalPath, fieldPath)];
+          // After `resultPath` projection the GraphQLError.path is still
+          // source-relative (`items.0.profile.name`). Strip consumed projection
+          // segments from the suffix (or recover them from the original path)
+          // so we never report `book.projected.items.0.profile.name`.
+          if (resultPath && originalPath?.length) {
+            const resultSegs = parseResolveToResultSegments(resultPath);
+            if (
+              resultSegs.length &&
+              suffix.length >= resultSegs.length &&
+              resultSegs.every((seg, i) => String(suffix[i]) === seg)
+            ) {
+              suffix = suffix.slice(resultSegs.length);
+            } else if (!suffix.length) {
+              for (let start = 0; start <= originalPath.length - resultSegs.length; start++) {
+                if (resultSegs.every((seg, i) => String(originalPath[start + i]) === seg)) {
+                  suffix = originalPath.slice(start + resultSegs.length).map(s => s);
+                  break;
+                }
+              }
+            }
+          }
+          ctx.errors.push(
+            new GraphQLError(gqlErr.message, {
+              originalError: gqlErr.originalError ?? (raw instanceof Error ? raw : undefined),
+              nodes: gqlErr.nodes,
+              source: gqlErr.source,
+              positions: gqlErr.positions,
+              path: [...fieldPath, ...suffix],
+              extensions: gqlErr.extensions,
+            }),
+          );
+        }
+        assignResolveToField(parent, null);
+        if (parent === ctx.data) {
+          maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
+        }
+      };
+      // Only real Error / GraphQLError — duck-typed `{message,extensions}` JSON
+      // scalars must not be treated as GraphQL errors.
+      if (value instanceof Error) {
+        pushFieldError(value);
+        return;
+      }
+      // Extract first (list projection + index walk), then harvest embedded
+      // GraphQLError leaves along the gateway path and re-annotate / coerce.
+      const extracted = extractResolveToResult(value, resultPath);
+      if (extracted instanceof Error) {
+        pushFieldError(extracted);
+        return;
+      }
+      const primaryPath = [...(gatewayPaths[0] ?? []), responseKey];
+      // Relocate embedded errors onto the gateway field path (post-resultPath
+      // extract) and fan out to every shared-parent response location.
+      const harvestedErrors: Error[] = [];
+      const harvested = harvestEmbeddedErrors(
+        extracted,
+        primaryPath,
+        harvestedErrors,
+        undefined,
+        true,
+        resultPath ? parseResolveToResultSegments(resultPath) : undefined,
+      );
+      for (const err of harvestedErrors) {
+        const gqlErr = err instanceof GraphQLError ? err : new GraphQLError(String(err));
+        const suffix =
+          Array.isArray(gqlErr.path) &&
+          gqlErr.path.length >= primaryPath.length &&
+          primaryPath.every((seg, i) => gqlErr.path![i] === seg)
+            ? gqlErr.path.slice(primaryPath.length)
+            : [];
+        for (const gatewayPath of gatewayPaths) {
+          ctx.errors.push(
+            new GraphQLError(gqlErr.message, {
+              originalError: gqlErr.originalError ?? (err instanceof Error ? err : undefined),
+              nodes: gqlErr.nodes,
+              source: gqlErr.source,
+              positions: gqlErr.positions,
+              path: [...gatewayPath, responseKey, ...suffix],
+              extensions: gqlErr.extensions,
+            }),
+          );
+        }
+      }
+      // Do not unwrapNullabilityAliases here — delegate already handled overlap
+      // aliases; a second unwrap would rename client `_nullable_*` response keys.
+      let written = prepareResolveToWriteValue(harvested, gatewayFieldType, node.subschema);
+      // `resultPath` extraction yields wire leaves (delegation parsed the
+      // wrapper object, not the projected child). Coerce once before marking
+      // LOCAL_ROOT_LEAF so projection does not serialize wire as internal.
+      if (
+        resultPath &&
+        written != null &&
+        gatewayFieldType != null &&
+        isLeafOutputType(gatewayFieldType)
+      ) {
+        written = coerceProjectedResolveToLeaf(written, gatewayFieldType);
+      }
+      assignResolveToField(parent, written);
+      // Root scalar resolveToWrite: mark LOCAL_ROOT_LEAF_KEYS like Island leaves
+      // so mixed Fetch siblings don't re-parse the internal value.
+      if (
+        parent === ctx.data &&
+        written != null &&
+        gatewayFieldType != null &&
+        isLeafOutputType(gatewayFieldType)
+      ) {
+        markLocalRootLeafKey(ctx.data, responseKey);
+      }
+      if (parent === ctx.data && written == null) {
+        maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
+      }
+    };
+    const jobs = parentsWithPaths.map(({ parent, gatewayPaths }) => {
+      // Root `@resolveTo` parents are `ctx.data` (empty bag); `{root.*}` must
+      // read only GraphQL rootValue — never fall back to sibling mutation
+      // results already written into `ctx.data`.
+      const isRootParent = parent === ctx.data && gatewayPaths.every(p => p.length === 0);
+      const rootArgSource: Record<string, any> = isRootParent
+        ? ctx.rootValue != null && typeof ctx.rootValue === 'object'
+          ? (ctx.rootValue as Record<string, any>)
+          : Object.create(null)
+        : parent;
+      const primaryPath = gatewayPaths[0] ?? [];
+      // Gateway GraphQLResolveInfo for `{info.*}` (classic additionalResolvers
+      // bind the stitched field, not the remote root field). Keep `returnType`
+      // only on the interpolator copy — `delegateToSchema` must not inherit the
+      // gateway field's returnType or it skips remote type validation.
+      const gatewayParentType =
+        declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
+          ? declaringType
+          : getDefinedRootType(ctx.schema, ctx.operation.operation);
+      // Stamp leaf typename so `{info.path.typename}` resolves to the gateway
+      // parent (e.g. Target), not undefined / Query.
+      const infoPath = responsePathFromSegments(
+        [...primaryPath, responseKey],
+        gatewayParentType.name,
+      );
+      const infoBase = {
+        schema: ctx.schema,
+        parentType: gatewayParentType,
+        fieldName: clientFieldName,
+        fieldNodes: clientFieldNode ? [clientFieldNode] : [sourceField],
+        fragments: ctx.fragments,
+        operation: ctx.operation,
+        variableValues: ctx.variableValues,
+        path: infoPath ?? {
+          typename: gatewayParentType.name,
+          key: responseKey,
+          prev: undefined,
+        },
+        rootValue: ctx.rootValue,
+      };
+      const interpolationInfo = {
+        ...infoBase,
+        returnType: gatewayFieldType,
+      };
+      const args: Record<string, any> = {};
+      if (sourceArgTemplates && Object.keys(sourceArgTemplates).length) {
+        // Same resolverData shape as classic additionalResolvers / deeplySetArgs.
+        const resolverData = {
+          root: rootArgSource,
+          args: fieldArgs,
+          context: ctx.contextValue,
+          info: interpolationInfo,
+          env: typeof process !== 'undefined' ? process.env : {},
+        };
+        for (const [argPath, template] of Object.entries(sourceArgTemplates)) {
+          deepSetPath(args, argPath, stringInterpolator.parse(template, resolverData));
+        }
+      } else {
+        if (argsFromParent) {
+          for (const [argName, parentKey] of Object.entries(argsFromParent)) {
+            // Flat key or dotted path (`account.id`) from plan-time templates.
+            args[argName] = parentKey.includes('.')
+              ? parentKey
+                  .split('.')
+                  .reduce((cur: any, seg) => (cur == null ? cur : cur[seg]), rootArgSource)
+              : rootArgSource[parentKey];
+          }
+        }
+        if (argsFromFieldArgs) {
+          for (const [argName, argsKey] of Object.entries(argsFromFieldArgs)) {
+            args[argName] = argsKey.includes('.')
+              ? argsKey
+                  .split('.')
+                  .reduce((cur: any, seg) => (cur == null ? cur : cur[seg]), fieldArgs)
+              : fieldArgs[argsKey];
+          }
+        }
+      }
+      const hopOperation = sourceOperation ?? OperationTypeNode.QUERY;
+      const hopReturnType = resolveToHopReturnType(
+        node.subschema,
+        hopOperation,
+        sourceField.name.value,
+      );
+      return handleMaybePromise(
+        () =>
+          delegateToSchema({
+            schema: node.subschema,
+            operation: hopOperation,
+            fieldName: sourceField.name.value,
+            args,
+            selectionSet: sourceField.selectionSet,
+            context: ctx.contextValue,
+            info: infoBase as any,
+            returnType: hopReturnType,
+            skipTypeMerging: true,
+          }),
+        value => writeResolveTo(parent, gatewayPaths, value),
+        err => {
+          const gqlErr = errorFromFetchThrow(err, node.subschema, responseKey, sourceField);
+          for (const gatewayPath of gatewayPaths) {
+            ctx.errors.push(
+              new GraphQLError(gqlErr.message, {
+                originalError: gqlErr.originalError ?? (err instanceof Error ? err : undefined),
+                nodes: gqlErr.nodes,
+                source: gqlErr.source,
+                positions: gqlErr.positions,
+                path: [...gatewayPath, responseKey],
+                extensions: gqlErr.extensions,
+              }),
+            );
+          }
+          assignResolveToField(parent, null);
+          if (parent === ctx.data) {
+            maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, clientFieldName);
+          }
+        },
+      );
+    });
+    return awaitMaybePromises(jobs);
+  }
+
   if (node.rootField) {
     const responseKey = node.rootField.alias?.value ?? node.rootField.name.value;
     const rootFieldNode = node.rootField;
@@ -3150,7 +3730,6 @@ function executeFetchNode(
           )
         : {};
       const info = {
-        ...(ctx.infoStub as any),
         schema: ctx.schema,
         parentType: rootType,
         returnType: fieldDef?.type,
@@ -3161,7 +3740,7 @@ function executeFetchNode(
         variableValues: ctx.variableValues,
         path: { typename: rootType.name, key: responseKey, prev: undefined },
         rootValue: ctx.rootValue,
-      };
+      } as any;
       return handleMaybePromise(
         () =>
           delegateToSchema({
@@ -3280,7 +3859,7 @@ function executeFetchNode(
   }
   const parents: Array<Record<string, any>> = parentsWithPaths.map(pp => pp.parent);
 
-  const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+  const stitchingInfo = getStitchingInfo(ctx.schema);
   const mergedTypeInfo = stitchingInfo?.mergedTypes[node.entityTypeName];
   if (!mergedTypeInfo) {
     return;
@@ -3309,7 +3888,6 @@ function executeFetchNode(
       const sourceSubschema =
         ((parent as any)[OBJECT_SUBSCHEMA_SYMBOL] as Subschema | undefined) ?? node.subschema;
       const info = {
-        ...(ctx.infoStub as any),
         schema: ctx.schema,
         parentType: type,
         returnType: type,
@@ -3323,7 +3901,7 @@ function executeFetchNode(
           key: flattenPaths[0]!.at(-1),
           prev: undefined,
         },
-      };
+      } as any;
       jobs.push(
         mergeFields(mergedTypeInfo, parent, sourceSubschema, ctx.contextValue, info, [
           planningParentField,
@@ -3342,7 +3920,6 @@ function executeFetchNode(
   }
 
   const info = {
-    ...(ctx.infoStub as any),
     schema: ctx.schema,
     parentType: type,
     returnType: type,
@@ -3362,7 +3939,7 @@ function executeFetchNode(
       key: flattenPaths[0]!.at(-1),
       prev: undefined,
     },
-  };
+  } as any;
 
   const hopSubschema = node.subschema;
 
@@ -3427,7 +4004,7 @@ function executeFetchNode(
         ),
       resolverResult => {
         if (resolverResult == null || typeof resolverResult !== 'object') {
-          const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+          const stitchingInfo = getStitchingInfo(ctx.schema);
           for (const { parent: p } of siblings) {
             markNullEntityKeys(
               p,
@@ -3502,7 +4079,7 @@ function tryExecuteEntitiesBatch(
   const parents = parentsWithPaths.map(pp => pp.parent);
   const parentGatewayPaths = parentsWithPaths.map(pp => pp.gatewayPath);
 
-  const stitchingInfo = ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+  const stitchingInfo = getStitchingInfo(ctx.schema);
   const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
   const keyFn = entry.key;
   const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
@@ -3586,7 +4163,7 @@ function tryExecuteEntitiesBatch(
           parents[i]!,
           hopSubschema,
           typeName,
-          ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined,
+          getStitchingInfo(ctx.schema),
           node.selectionSet,
         );
         continue;
@@ -3689,9 +4266,38 @@ function executeIslandNode(
     return;
   }
 
+  // Encapsulate `@resolveTo(sourceFieldName: "__typename")`: write the source
+  // type name string without a generated additionalResolvers bridge.
+  if (node.resolveToTypename != null) {
+    const typename = node.resolveToTypename;
+    const flattenPaths = node.flattenPaths;
+    if (flattenPaths?.length) {
+      const seen = new Set<Record<string, any>>();
+      for (const path of flattenPaths) {
+        for (const p of collectEntitiesAtPath(ctx.data, path)) {
+          if (
+            p != null &&
+            typeof p === 'object' &&
+            !seen.has(p) &&
+            parentMatchesIslandType(p, parentType, ctx.schema)
+          ) {
+            seen.add(p);
+            p[responseKey] = typename;
+            markPlanResolvedField(p, responseKey);
+          }
+        }
+      }
+      return;
+    }
+    ctx.data[responseKey] = typename;
+    markPlanResolvedField(ctx.data, responseKey);
+    return;
+  }
+
   // `__schema` / `__type` are not on `getFields()` — resolve via stock
   // introspection (createDefaultExecutor) so mixed ops keep these roots.
   // Safe: meta-fields are never root-proxied, so this cannot re-enter the plan.
+  // (#9922 tip later stamps Island.document and drops this rebuild.)
   if (fieldName === '__schema' || fieldName === '__type') {
     const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
     if (parentType !== rootType || ctx.operation.operation !== 'query') {
@@ -3812,7 +4418,6 @@ function executeIslandNode(
       // `propertyById.bookings.*` rather than a bare `bookings.*`.
       const pathSegments: Array<string | number> = [...(flattenPaths[0] ?? []), responseKey];
       const info = {
-        ...(ctx.infoStub as any),
         schema: ctx.schema,
         parentType,
         returnType: field.type,
@@ -3822,14 +4427,27 @@ function executeIslandNode(
         operation: ctx.operation,
         variableValues: ctx.variableValues,
         path: responsePathFromSegments(pathSegments, node.parentTypeName),
-      };
+      } as any;
       // Call via `{ [fieldName]: resolve }[fieldName](...)` so V8 stacks keep
       // `at Object.throwMe` (classic graphql-js / getMesh stack-trace parity).
       const callResolve = { [fieldName]: resolve! }[fieldName]!;
       return handleMaybePromise(
         () => callResolve(parent, args, ctx.contextValue, info),
         result => {
-          parent[responseKey] = harvestEmbeddedErrors(result, pathSegments, ctx.errors);
+          const harvested = harvestEmbeddedErrors(result, pathSegments, ctx.errors);
+          // Same Shared-parent dual-write merge as resolveToWrite: keep both
+          // composite selections when overlapping interface Islands match.
+          // Seeded parent properties are not prior plan writes — replace those.
+          if (
+            harvested != null &&
+            isPlanResolvedField(parent, responseKey) &&
+            Object.prototype.hasOwnProperty.call(parent, responseKey) &&
+            parent[responseKey] != null
+          ) {
+            parent[responseKey] = mergeRootValues(parent[responseKey], harvested);
+          } else {
+            parent[responseKey] = harvested;
+          }
           markPlanResolvedField(parent, responseKey);
         },
         err => {
@@ -3847,7 +4465,6 @@ function executeIslandNode(
   // Root Island: write into ctx.data[responseKey].
   const rootPathSegments: Array<string | number> = [responseKey];
   const info = {
-    ...(ctx.infoStub as any),
     schema: ctx.schema,
     parentType: rootType,
     returnType: field.type,
@@ -3857,7 +4474,7 @@ function executeIslandNode(
     operation: ctx.operation,
     variableValues: ctx.variableValues,
     path: responsePathFromSegments(rootPathSegments, rootType.name),
-  };
+  } as any;
 
   const callRootResolve = { [fieldName]: resolve! }[fieldName]!;
   return handleMaybePromise(
@@ -3890,6 +4507,11 @@ type ExecutableHop = ScheduledHop;
 
 function rootResponseKey(hop: Extract<StitchPlanNode, { kind: 'Fetch' }>): string | null {
   if (!hop.rootField) {
+    return null;
+  }
+  // Per-parent `@resolveTo` hops look like root Fetches (rootField set) but
+  // must not enter runSameKeyRootFetches (that replaces ctx.data with {}).
+  if (hop.resolveToWrite) {
     return null;
   }
   return hop.rootField.alias?.value ?? hop.rootField.name.value;
@@ -4330,7 +4952,7 @@ function matchEntityParent(
  * (`User` + `Team`). Only invoke the resolver for objects that match the
  * Island's parent type (exact concrete, or interface implementers).
  */
-function parentMatchesIslandType(
+export function parentMatchesIslandType(
   parent: Record<string, any>,
   parentType: GraphQLObjectType | GraphQLInterfaceType,
   schema: GraphQLSchema,
@@ -4344,6 +4966,173 @@ function parentMatchesIslandType(
   }
   const runtime = schema.getType(tn);
   return isObjectType(runtime) && isTypeSubTypeOf(schema, runtime, parentType);
+}
+
+/** Plan flattenPaths share the same parent location as `abstractPath`. */
+function resolveToWriteFlattenPathsOverlap(
+  concretePaths: PathSegment[][] | undefined,
+  abstractPath: PathSegment[],
+): boolean {
+  if (!concretePaths?.length) {
+    return abstractPath.length === 0;
+  }
+  for (const cp of concretePaths) {
+    if (cp.length === abstractPath.length && cp.every((seg, i) => seg === abstractPath[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when the plan includes an *active* resolveToWrite hop for `responseKey`
+ * whose parentTypeName is exactly `concreteTypeName`: runIf must pass and
+ * flattenPaths must match the abstract hop's parent path. Skipped `@include` /
+ * different-path concretes do not suppress the interface Fetch.
+ */
+function planHasActiveConcreteResolveToWrite(
+  ctx: BackboneExecutionContext,
+  concreteTypeName: string | undefined,
+  responseKey: string,
+  abstractFlattenPath: PathSegment[],
+): boolean {
+  const planRoot = ctx.planRoot;
+  if (!planRoot || !concreteTypeName) {
+    return false;
+  }
+  const stack: StitchPlanNode[] = [planRoot];
+  while (stack.length) {
+    const n = stack.pop()!;
+    if (
+      n.kind === 'Fetch' &&
+      n.resolveToWrite?.responseKey === responseKey &&
+      n.parentTypeName === concreteTypeName &&
+      evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
+      resolveToWriteFlattenPathsOverlap(n.flattenPaths, abstractFlattenPath)
+    ) {
+      return true;
+    }
+    // Concrete batch `@resolveTo` (keysArg) must also suppress the abstract hop.
+    if (
+      n.kind === 'BatchFetch' &&
+      n.resolveToBatch?.responseKey === responseKey &&
+      n.resolveToBatch.parentTypeName === concreteTypeName &&
+      evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
+      resolveToWriteFlattenPathsOverlap(
+        n.aliases.flatMap(a => a.flattenPaths),
+        abstractFlattenPath,
+      )
+    ) {
+      return true;
+    }
+    if (n.kind === 'Parallel' || n.kind === 'Sequence') {
+      for (const c of n.nodes) {
+        stack.push(c);
+      }
+    } else if (n.kind === 'Condition') {
+      // Same arm selection as collectExecutableHops / the scheduler.
+      const value = ensureVariableValue(ctx.variableValues, n.condition, ctx.variableDefaults);
+      const taken = value === true ? n.ifClause : n.elseClause;
+      if (taken) {
+        stack.push(taken);
+      }
+    } else if ('continue' in n && n.continue) {
+      stack.push(n.continue);
+    }
+  }
+  return false;
+}
+
+/**
+ * When an abstract resolveToWrite hop runs, detect concretes whose own field
+ * `@resolveTo` names a different subgraph source than this hop (after stripping
+ * `_encapsulated_<sourceName>_`). Also treat a different `sourceName` vs hop
+ * subschema as a different source.
+ */
+function resolveToSourceTypeNameAsOperation(
+  sourceTypeName: string | undefined,
+  subschema: Subschema,
+): OperationTypeNode | undefined {
+  if (!sourceTypeName) {
+    return undefined;
+  }
+  if (
+    sourceTypeName === 'Query' ||
+    sourceTypeName === 'Mutation' ||
+    sourceTypeName === 'Subscription'
+  ) {
+    return sourceTypeName.toLowerCase() as OperationTypeNode;
+  }
+  const ss = subschema.schema;
+  if (ss.getQueryType()?.name === sourceTypeName) {
+    return OperationTypeNode.QUERY;
+  }
+  if (ss.getMutationType()?.name === sourceTypeName) {
+    return OperationTypeNode.MUTATION;
+  }
+  if (ss.getSubscriptionType()?.name === sourceTypeName) {
+    return OperationTypeNode.SUBSCRIPTION;
+  }
+  return undefined;
+}
+
+function clientFieldHasDifferentResolveToSource(
+  parent: Record<string, any>,
+  declaringType: GraphQLInterfaceType,
+  schema: GraphQLSchema,
+  hopRootField: FieldNode,
+  clientFieldNode: FieldNode | undefined,
+  hopSubschema: Subschema,
+  hopOperation?: OperationTypeNode,
+): boolean {
+  const tn = parent.__typename;
+  if (tn == null || tn === declaringType.name) {
+    return false;
+  }
+  const concrete = schema.getType(tn);
+  if (!isObjectType(concrete)) {
+    return false;
+  }
+  const clientFieldName = clientFieldNode?.name.value ?? hopRootField.name.value;
+  const field = concrete.getFields()[clientFieldName];
+  if (!field) {
+    return false;
+  }
+  const dirs = getDirectiveExtensions<{
+    resolveTo: {
+      sourceName?: string;
+      sourceTypeName?: string;
+      sourceFieldName?: string;
+    };
+  }>(field as any);
+  const concreteResolveTo = dirs?.resolveTo?.[0];
+  const concreteSource = concreteResolveTo?.sourceFieldName;
+  if (!concreteResolveTo || !concreteSource) {
+    return false;
+  }
+  if (
+    concreteResolveTo.sourceName &&
+    hopSubschema.name &&
+    concreteResolveTo.sourceName !== hopSubschema.name
+  ) {
+    return true;
+  }
+  // Query vs Mutation (incl. renamed roots) with the same field name are
+  // different sources — match planner identity via sourceTypeName / operation.
+  if (hopOperation) {
+    const concreteOp = resolveToSourceTypeNameAsOperation(
+      concreteResolveTo.sourceTypeName,
+      hopSubschema,
+    );
+    if (concreteOp != null && concreteOp !== hopOperation) {
+      return true;
+    }
+  }
+  const encPrefix = `_encapsulated_${concreteResolveTo.sourceName ?? ''}_`;
+  const normalizedConcreteSource = concreteSource.startsWith(encPrefix)
+    ? concreteSource.slice(encPrefix.length)
+    : concreteSource;
+  return normalizedConcreteSource !== hopRootField.name.value;
 }
 
 function collectAliasParents(
@@ -4497,10 +5286,77 @@ function bindMergeHopVariables(
  * result array by key ranges. Nested alias selections fall back to parallel
  * Fetches (gateway `batch` executor still collapses same-tick merge fields).
  */
+
+function isPlainOrNullProtoObject(value: unknown): value is Record<string, any> {
+  if (value == null || typeof value !== 'object') {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  // Accept `{}` and `Object.create(null)` intermediates so nested sibling
+  // writes (`filter.country` then `filter.language`) keep prior keys.
+  return proto === Object.prototype || proto === null;
+}
+
+/** dset parity: integer-string segments create / keep array intermediates. */
+function isIntegerPathSegment(seg: string): boolean {
+  return /^(?:0|[1-9]\d*)$/.test(seg);
+}
+
+export function deepSetPath(obj: Record<string, any>, path: string, value: any): void {
+  const parts = path.split('.');
+  // Inline dangerous-key checks at every write so CodeQL js/prototype-pollution-utility
+  // sees the guard (helper-only early returns are often missed by the query).
+  let cur: any = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const seg = parts[i]!;
+    if (seg === '__proto__' || seg === 'constructor' || seg === 'prototype') {
+      return;
+    }
+    const nextSeg = parts[i + 1]!;
+    const next = cur[seg];
+    // Integer next → prefer array (dset list parity), but keep an existing
+    // plain object so mixed named+integer destinations (`payload.01` then
+    // `payload.0`) do not drop earlier keys. Named next → plain object; if an
+    // array is already there, promote indices into an object so named keys
+    // survive JSON serialization.
+    if (isIntegerPathSegment(nextSeg)) {
+      if (Array.isArray(next) || isPlainOrNullProtoObject(next)) {
+        // keep
+      } else {
+        cur[seg] = [];
+      }
+    } else if (isPlainOrNullProtoObject(next)) {
+      // keep
+    } else if (Array.isArray(next)) {
+      const promoted: Record<string, any> = Object.create(null);
+      for (let j = 0; j < next.length; j++) {
+        if (Object.prototype.hasOwnProperty.call(next, j) && next[j] !== undefined) {
+          promoted[String(j)] = next[j];
+        }
+      }
+      cur[seg] = promoted;
+    } else {
+      cur[seg] = Object.create(null);
+    }
+    cur = cur[seg];
+  }
+  const last = parts[parts.length - 1]!;
+  if (last === '__proto__' || last === 'constructor' || last === 'prototype') {
+    return;
+  }
+  cur[last] = value;
+}
+
 function executeBatchFetchNode(
   node: Extract<StitchPlanNode, { kind: 'BatchFetch' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
+  if (node.resolveToBatch) {
+    if (!evaluateRunIf(node.runIf, ctx.variableValues, ctx.variableDefaults)) {
+      return;
+    }
+    return executeResolveToBatchFetch(node, ctx);
+  }
   if (!node.aliases.length) {
     return;
   }
@@ -4640,7 +5496,7 @@ function executeBatchFetchNode(
                   prep.parents[i]!,
                   node.subschema,
                   prep.entityTypeName,
-                  ctx.schema.extensions?.stitchingInfo as StitchingInfo | undefined,
+                  getStitchingInfo(ctx.schema),
                   // Alias selection may differ; stamp from type keys only.
                 );
                 continue;
@@ -4699,7 +5555,12 @@ export function buildDualVariableBags(
   operation: { variableDefinitions?: readonly VariableDefinitionNode[] | null },
   request: ExecutionRequest,
 ):
-  | { ok: true; wire: Record<string, any>; coerced: Record<string, any> }
+  | {
+      ok: true;
+      wire: Record<string, any>;
+      coerced: Record<string, any>;
+      sources?: Record<string, unknown>;
+    }
   | { ok: false; errors: GraphQLError[] } {
   const requestVariables: Record<string, any> = { ...(request.variables ?? {}) };
   const wireAttached = (request as any)[WIRE_VARIABLE_VALUES] as Record<string, any> | undefined;
@@ -4731,21 +5592,21 @@ export function buildDualVariableBags(
   // graphql 16: `{ coerced }`; graphql 17: `{ variableValues: { coerced, sources } }`
   const coercedAny = coercedResult as {
     coerced?: Record<string, unknown>;
-    variableValues?: { coerced: Record<string, unknown> };
+    variableValues?: { coerced: Record<string, unknown>; sources?: Record<string, unknown> };
   };
   const coerced = {
     ...((coercedAny.variableValues != null
       ? coercedAny.variableValues.coerced
       : coercedAny.coerced) as Record<string, any>),
   };
-  return { ok: true, wire, coerced };
+  return { ok: true, wire, coerced, sources: coercedAny.variableValues?.sources };
 }
 
 export function executeStitchPlan(
   schema: GraphQLSchema,
   plan: StitchPlan,
   request: ExecutionRequest,
-): MaybePromise<ExecutionResult> {
+): MaybePromise<ExecutionResult | AsyncIterable<ExecutionResult>> {
   // Live coerced map for Island / local getArgumentValues; wire bag for raw hops.
   // Defaults / Yoga `undefined` ghosts are still handled on first read via
   // `ensureVariableValue` (Condition / runIf / hop binds / Island args).
@@ -4778,10 +5639,6 @@ export function executeStitchPlan(
     request.context != null && typeof request.context === 'object'
       ? request.context
       : Object.create(null);
-  // Let root proxying / defaultMergedResolver know Island resolvers must use
-  // originals while the plan runs (WeakMap — no Symbol on caller context).
-  setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
-
   const ctx: BackboneExecutionContext = {
     schema,
     document: request.document,
@@ -4789,6 +5646,7 @@ export function executeStitchPlan(
     fragments: plan.fragments,
     variableValues,
     wireVariableValues,
+    variableSources: bags.sources,
     suppliedVariableNames,
     variableDefaults: plan.variableDefaults,
     contextValue,
@@ -4796,10 +5654,21 @@ export function executeStitchPlan(
     signal: request.signal,
     data: {},
     errors: [],
-    infoStub: {},
     entityByRepHash: new Map(),
+    planRoot: plan.root,
   };
 
+  const subscriptionRoot = findRootSubscription(plan.root);
+  if (subscriptionRoot != null && plan.operation.operation === 'subscription') {
+    // Subscription hop yields an AsyncIterable; status flips EXECUTING ->
+    // HYDRATED per event inside executeSubscription (never left EXECUTING on
+    // the caller's context when the stream ends before the first event).
+    return executeSubscription(schema, subscriptionRoot, ctx);
+  }
+
+  // Let root proxying / defaultMergedResolver know Island resolvers must use
+  // originals while the plan runs (WeakMap — no Symbol on caller context).
+  setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
   return handleMaybePromise(
     () => executeDataflowPlan(plan.root, ctx, plan.schedule),
     () => finalizeRootResult(ctx),

@@ -24,9 +24,9 @@
     "tsx": "^4.23.15"
   },
   "devDependencies": {
-    "@graphql-codegen/cli": "7.2.0",
-    "@graphql-codegen/typescript": "7.0.0",
-    "@graphql-codegen/typescript-resolvers": "6.1.0",
+    "@graphql-codegen/cli": "8.0.0",
+    "@graphql-codegen/typescript": "7.0.1",
+    "@graphql-codegen/typescript-resolvers": "7.0.1",
     "@graphql-mesh/compose-cli": "1.8.4",
     "@types/node": "^26.2.0",
     "esbuild": "^0.28.2",
