@@ -117,48 +117,77 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          mkdir -p baseline-bench-artifacts/bench-results-node
-          # Encode query params via -f (branch names may contain `&` etc.).
-          pick_run_for_sha() {
-            local sha="$1"
-            gh api --method GET \
-              "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
-              -f head_sha="$sha" \
-              -f status=success \
-              -f per_page=20 \
-              --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")][0].id // empty'
+          DEST=baseline-bench-artifacts/bench-results-node
+          # Newest successful push/workflow_dispatch run ids, newest first. Event is
+          # filtered in the API request so pull_request runs cannot fill the page.
+          # Extra args are query params via -f (branch names may contain `&` etc.).
+          latest_runs() {
+            local ev lines cands=""
+            for ev in push workflow_dispatch; do
+              lines="$(gh api --method GET \
+                "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
+                -f event="$ev" \
+                -f status=success \
+                -f per_page=5 \
+                "$@" \
+                --jq '.workflow_runs[] | "\(.created_at) \(.id)"')" || lines=""
+              if [ -n "$lines" ]; then
+                cands="${cands}${lines}"$'\n'
+              fi
+            done
+            printf '%s' "$cands" | sort -r | awk '{ print $2 }'
           }
-          pick_run_for_branch() {
-            local branch="$1"
-            gh api --method GET \
-              "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
-              -f branch="$branch" \
-              -f status=success \
-              -f per_page=20 \
-              --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")][0].id // empty'
+          # A candidate is usable only when its node artifact still exists
+          # (artifacts expire or get deleted independently of the run) and
+          # results.json parses.
+          try_download() {
+            local run_id="$1"
+            [ -n "$run_id" ] || return 1
+            rm -rf "$DEST"
+            mkdir -p "$DEST"
+            if ! gh run download "$run_id" -n bench-results-node -D "$DEST" -R "${{ github.repository }}"; then
+              echo "Bench run ${run_id}: node artifact unavailable."
+              return 1
+            fi
+            if ! jq -e . "$DEST/results.json" > /dev/null 2>&1; then
+              echo "Bench run ${run_id}: results.json missing or unreadable."
+              return 1
+            fi
+          }
+          # Sets RUN_ID to the first candidate whose artifact is usable.
+          pick_usable() {
+            local id
+            RUN_ID=""
+            for id in $(latest_runs "$@"); do
+              if try_download "$id"; then
+                RUN_ID="$id"
+                return 0
+              fi
+            done
+            return 1
           }
           REQUESTED="${BASE_BRANCH:-master}"
           BRANCH="$REQUESTED"
           FALLBACK=false
           RUN_ID=""
           if [ -n "${BASE_SHA:-}" ]; then
-            RUN_ID="$(pick_run_for_sha "$BASE_SHA")"
+            pick_usable -f head_sha="$BASE_SHA" || true
           fi
           if [ -z "$RUN_ID" ]; then
-            echo "No exact-SHA push/workflow_dispatch Bench for ${BASE_SHA:-?}; trying latest on ${BRANCH}."
-            RUN_ID="$(pick_run_for_branch "$BRANCH")"
-            if [ -n "$RUN_ID" ]; then
+            echo "No usable exact-SHA push/workflow_dispatch Bench for ${BASE_SHA:-?}; trying latest on ${REQUESTED}."
+            if pick_usable -f branch="$REQUESTED"; then
               FALLBACK=true
             fi
           fi
-          if [ -z "$RUN_ID" ] && [ "$BRANCH" != "master" ]; then
-            echo "No successful Bench on base branch ${BRANCH}; falling back to master."
-            BRANCH=master
-            FALLBACK=true
-            RUN_ID="$(pick_run_for_branch master)"
+          if [ -z "$RUN_ID" ] && [ "$REQUESTED" != "master" ]; then
+            echo "No usable Bench on base branch ${REQUESTED}; falling back to master."
+            if pick_usable -f branch=master; then
+              BRANCH=master
+              FALLBACK=true
+            fi
           fi
           if [ -z "$RUN_ID" ]; then
-            echo "No successful push/workflow_dispatch Bench on PR base (or master); skip ratio/hop gate."
+            echo "No usable push/workflow_dispatch Bench on PR base (or master); skip ratio/hop gate."
             echo "available=false" >> "$GITHUB_OUTPUT"
             echo "branch=" >> "$GITHUB_OUTPUT"
             echo "requested=$REQUESTED" >> "$GITHUB_OUTPUT"
@@ -175,7 +204,6 @@ jobs:
           else
             echo "Using exact base_sha=${BASE_SHA} comparison branch=${BRANCH} requested=${REQUESTED} run_id=${RUN_ID}"
           fi
-          gh run download "$RUN_ID" -n bench-results-node -D baseline-bench-artifacts/bench-results-node -R "${{ github.repository }}"
       - name: Format bench markdown + ratio gate
         id: md
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
