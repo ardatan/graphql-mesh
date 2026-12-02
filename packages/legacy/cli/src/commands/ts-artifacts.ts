@@ -156,6 +156,28 @@ export function readResolvedTsConfigModule(projectDir: string): string | undefin
   return typeof moduleOption === 'string' ? moduleOption : undefined;
 }
 
+// typescript-operations v7 re-emits the schema enums and inputs used by the documents unless
+// `importSchemaTypesFrom` is set. Those types already come from the `typescript` plugin in the same file,
+// so point it at a placeholder module and drop the resulting import.
+const tsOperationsPluginWithoutSchemaTypes: typeof tsOperationsPlugin = {
+  ...tsOperationsPlugin,
+  plugin: async (schema, documents, config, info) => {
+    const result = await tsOperationsPlugin.plugin(
+      schema,
+      documents,
+      { importSchemaTypesFrom: 'mesh-schema-types', namespacedImportName: '', ...config },
+      info,
+    );
+    if (config.importSchemaTypesFrom || typeof result === 'string') {
+      return result;
+    }
+    return {
+      ...result,
+      prepend: result.prepend?.filter(statement => !statement.includes('mesh-schema-types')),
+    };
+  },
+};
+
 async function loadTypeScriptCodegenPlugin() {
   return defaultImportFn('@graphql-codegen/typescript');
 }
@@ -269,7 +291,7 @@ export async function generateTsArtifacts(
         // skipDocumentsValidation: true,
         pluginMap: {
           typescript: tsBasePlugin,
-          typescriptOperations: tsOperationsPlugin,
+          typescriptOperations: tsOperationsPluginWithoutSchemaTypes,
           typedDocumentNode: typedDocumentNodePlugin,
           typescriptGenericSdk,
           resolvers: tsResolversPlugin,

@@ -93,6 +93,7 @@ if (process.env.E2E_TEST && process.env.CI && !isLinux) {
 const ESM_PACKAGES = [
   '@neo4j/cypher-builder',
   '@graphql-codegen/typescript/node_modules/auto-bind',
+  '@graphql-codegen/typescript-generic-sdk/node_modules/@graphql-codegen/visitor-plugin-common/node_modules/auto-bind',
   '@graphql-codegen/visitor-plugin-common/node_modules/auto-bind',
   'auto-bind',
   'commander',
