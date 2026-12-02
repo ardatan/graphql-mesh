@@ -194,7 +194,43 @@ Specs used: [`https://specs.graphql-mesh.dev/sql/v0.1`](https://specs.graphql-me
 [`https://specs.graphql-mesh.dev/core/v0.1`](https://specs.graphql-mesh.dev/core/v0.1), and
 [`https://graphql.github.io/graphql-federation-spec/`](https://graphql.github.io/graphql-federation-spec/).
 
-### 1. Write `catalog.graphql`
+### 1. Create and seed `chinook.db`
+
+`@graphql-mesh/transport-sql` opens the SQLite file at the path given in `@transport(location:)`,
+but it does not create tables for you. Place `chinook.db` in the same project directory as
+`mesh.config.ts` (matching `location: "file:chinook.db"`).
+
+Run this one-liner with Node 22+ built-in `node:sqlite` to create the `artists` and `albums` tables
+with the exact column names used below (or substitute a real Chinook SQLite database that exposes
+the same `artists` / `albums` tables):
+
+```bash
+node << 'EOF'
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync('chinook.db');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS artists (
+    ArtistId INTEGER PRIMARY KEY,
+    Name TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS albums (
+    AlbumId INTEGER PRIMARY KEY,
+    Title TEXT NOT NULL,
+    ArtistId INTEGER NOT NULL REFERENCES artists(ArtistId)
+  );
+  INSERT OR IGNORE INTO artists (ArtistId, Name) VALUES
+    (1, 'AC/DC'),
+    (2, 'Accept');
+  INSERT OR IGNORE INTO albums (AlbumId, Title, ArtistId) VALUES
+    (1, 'For Those About To Rock We Salute You', 1),
+    (4, 'Let There Be Rock', 1),
+    (2, 'Balls to the Wall', 2);
+`);
+db.close();
+EOF
+```
+
+### 2. Write `catalog.graphql`
 
 This SQLite subgraph exposes two tables (`artists` and `albums`) selectively:
 
@@ -332,7 +368,7 @@ type Album
 }
 ```
 
-### 2. Wire `mesh.config.ts`
+### 3. Wire `mesh.config.ts`
 
 You can compose `catalog.graphql` alone or alongside `reviews.graphql` in the same `composeConfig`:
 
@@ -353,7 +389,7 @@ export const composeConfig = defineComposeConfig({
 })
 ```
 
-### 3. Compose and serve
+### 4. Compose and serve
 
 ```sh npm2yarn
 npm i @graphql-mesh/compose-cli @graphql-hive/gateway \
@@ -371,12 +407,29 @@ pnpm exec hive-gateway supergraph
   peer via [Serve Subgraph](/v2/serve-subgraph).
 </Callout>
 
-### 4. Verify with a query
+### 5. Verify with a query
 
 ```bash
 curl -s http://localhost:4000/graphql \
   -H 'content-type: application/json' \
   -d '{"query":"{ artist(id: \"1\") { id name albums(limit: 3) { id title } } }"}'
+```
+
+Expected response against the seeded `chinook.db`:
+
+```json
+{
+  "data": {
+    "artist": {
+      "id": "1",
+      "name": "AC/DC",
+      "albums": [
+        { "id": "1", "title": "For Those About To Rock We Salute You" },
+        { "id": "4", "title": "Let There Be Rock" }
+      ]
+    }
+  }
+}
 ```
 
 ---
