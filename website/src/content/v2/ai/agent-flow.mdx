@@ -79,17 +79,18 @@ Output committed .graphql subgraph(s) + mesh.config.ts + compose/serve commands.
 
 ## Sketch: OpenAPI / REST Connect + GraphQL stub
 
-Reviews from OpenAPI (only `reviews` / `createReview`), catalog already GraphQL with `Track`.
+Reviews from OpenAPI (only `Track.reviews`), catalog already GraphQL with `Track`.
 
-`@link` Federation as **v2.14** (major.minor only). Composition for Connect v0.4 still needs
-Federation **2.14.1+**. The reviews subgraph must **resolve** `Track`: resolvable `@key` plus a
-type-level entity `@connect` (not `resolvable: false` alone).
+Use `@link` Federation **v2.6** with `mesh-compose` (if composing Connect v0.4 with Apollo Rover /
+GraphOS, `@link` Federation **v2.14**, major.minor only; composition **2.14.1+**). The reviews
+subgraph must **resolve** `Track`: resolvable `@key` plus a type-level entity `@connect` (not
+`resolvable: false` alone).
 
 {/* prettier-ignore */}
 ```graphql
 extend schema
   @link(url: "https://specs.apollo.dev/link/v1.0")
-  @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key"])
   @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
   @source(name: "reviews", http: { baseURL: "https://api.example.com" })
 
@@ -124,17 +125,55 @@ type Review {
 
 ## Sketch: SQL (selective `@sql`)
 
-Named table / entry fields only -- Hive Gateway (or Serve Subgraph behind Apollo Router):
+Named table / entry fields only -- Hive Gateway (or Serve Subgraph behind Apollo Router). For
+non-Connect Mesh directives you `@composeDirective`, include matching local `directive` definitions
+so composition can resolve them. The `Track` object type also carries a type-level `@sql` resolver
+with `$this.id` so Federation `_entities` can resolve `Track`:
 
 {/* prettier-ignore */}
 ```graphql
 extend schema
   @link(url: "https://specs.apollo.dev/link/v1.0")
-  @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key", "@composeDirective"])
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key", "@composeDirective"])
   @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
   @link(url: "https://specs.graphql-mesh.dev/sql/v0.1", import: ["@sql"])
   @composeDirective(name: "@transport")
   @composeDirective(name: "@sql")
+
+directive @transport(
+  subgraph: String!
+  kind: String!
+  location: String
+  headers: [[String]]
+  options: TransportOptions
+) repeatable on SCHEMA
+
+directive @sql(
+  subgraph: String
+  table: String!
+  kind: SqlKind!
+  where: String
+  orderBy: String
+  limit: String
+  offset: String
+  first: String
+  after: String
+  set: String
+  selection: String
+  through: String
+) repeatable on FIELD_DEFINITION | OBJECT
+
+scalar TransportOptions
+
+enum SqlKind {
+  ROW
+  ROWS
+  CONNECTION
+  COUNT
+  INSERT
+  UPDATE
+  DELETE
+}
 
 schema
   @transport(subgraph: "catalog", kind: "sql", location: "file:chinook.db") {
@@ -156,7 +195,19 @@ type Query {
     )
 }
 
-type Track @key(fields: "id") {
+type Track
+  @key(fields: "id")
+  @sql(
+    kind: ROW
+    table: "Track"
+    where: """
+      TrackId: $this.id
+    """
+    selection: """
+      id: TrackId
+      name: Name
+    """
+  ) {
   id: ID!
   name: String
 }
@@ -170,11 +221,30 @@ Full shapes: [SQL protocol](/v2/protocols/sql) / [Music Store Example](/v2/examp
 ```graphql
 extend schema
   @link(url: "https://specs.apollo.dev/link/v1.0")
-  @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key", "@composeDirective"])
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key", "@composeDirective"])
   @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
   @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
   @composeDirective(name: "@transport")
   @composeDirective(name: "@protobuf__rpc")
+
+directive @transport(
+  subgraph: String!
+  kind: String!
+  location: String
+  headers: [[String]]
+  options: TransportOptions
+) repeatable on SCHEMA
+
+directive @protobuf__rpc(
+  service: String
+  method: String
+  args: String
+  selection: String
+  stream: Boolean
+  entity: Boolean
+) on FIELD_DEFINITION
+
+scalar TransportOptions
 
 schema
   @transport(subgraph: "recommendations", kind: "protobuf", location: "http://localhost:50051") {

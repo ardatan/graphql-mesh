@@ -9,7 +9,8 @@
     "dev": "node scripts/generate-llm-docs.mjs && next dev --webpack",
     "generate:llm-docs": "node scripts/generate-llm-docs.mjs",
     "pagefind": "pagefind --site .next/server/app --output-path out/_pagefind",
-    "start": "next start --webpack"
+    "start": "next start --webpack",
+    "test:llm-docs": "node --test scripts/generate-llm-docs.test.mjs"
   },
   "dependencies": {
     "@theguild/components": "9.11.3",
