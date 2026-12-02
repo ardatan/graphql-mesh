@@ -52,3 +52,10 @@ updates:
           - 'major'
           - 'minor'
           - 'patch'
+      graphql-codegen:
+        patterns:
+          - '@graphql-codegen/*'
+        update-types:
+          - 'major'
+          - 'minor'
+          - 'patch'

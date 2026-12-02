@@ -1,5 +1,17 @@
-import { parse } from 'graphql';
+import {
+  buildSchema,
+  execute,
+  GraphQLObjectType,
+  GraphQLSchema,
+  GraphQLString,
+  parse,
+  subscribe,
+} from 'graphql';
+import { useServer } from 'graphql-ws/use/ws';
+// eslint-disable-next-line import/no-extraneous-dependencies
+import { WebSocketServer } from 'ws';
 import { DisposableSymbols } from '@whatwg-node/disposablestack';
+import { createDisposableServer } from '../../../testing/createDisposableServer.js';
 import { buildGraphQLWSExecutor } from '../src/index.js';
 
 /** Undici rejects bare `ws://localhost`; use a host:port form. Never connects: tests patch iterate. */
@@ -139,5 +151,130 @@ describe('buildGraphQLWSExecutor', () => {
     expect(created).toBe(21);
     expect(disposed.length).toBeGreaterThan(0);
     await (executor as any)[DisposableSymbols.asyncDispose]();
+  });
+
+  it('connects using global WebSocket and forwards upgrade headers and connectionParams', async () => {
+    let seenUpgradeHeader: string | undefined;
+    let seenSubprotocol: string | undefined;
+    let seenConnectionParams: Record<string, unknown> | undefined;
+
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: {
+          hello: {
+            type: GraphQLString,
+            resolve: () => 'world',
+          },
+        },
+      }),
+      subscription: new GraphQLObjectType({
+        name: 'Subscription',
+        fields: {
+          ticks: {
+            type: GraphQLString,
+            async *subscribe() {
+              yield { ticks: 'one' };
+              yield { ticks: 'two' };
+            },
+          },
+        },
+      }),
+    });
+
+    await using httpServer = await createDisposableServer();
+    const wsServer = new WebSocketServer({
+      server: httpServer.server,
+      path: '/graphql',
+    });
+    wsServer.on('connection', (socket, req) => {
+      seenUpgradeHeader = req.headers['x-custom-header'] as string | undefined;
+      seenSubprotocol = socket.protocol;
+    });
+    const serverCleanup = useServer(
+      {
+        schema,
+        execute,
+        subscribe,
+        onConnect(ctx) {
+          seenConnectionParams = ctx.connectionParams;
+          return true;
+        },
+      },
+      wsServer,
+    );
+
+    try {
+      const port = httpServer.address().port;
+      await using executor = buildGraphQLWSExecutor({
+        url: `ws://127.0.0.1:${port}/graphql`,
+        headers: {
+          'x-custom-header': 'from-global-ws',
+        },
+        connectionParams: {
+          token: 'secret-token',
+        },
+      });
+
+      const queryResult = await executor({
+        document: parse('{ hello }'),
+      });
+      expect(queryResult).toEqual({ data: { hello: 'world' } });
+      expect(seenUpgradeHeader).toBe('from-global-ws');
+      expect(seenSubprotocol).toBe('graphql-transport-ws');
+      expect(seenConnectionParams).toEqual({ token: 'secret-token' });
+
+      const subResult = await executor({
+        document: parse('subscription { ticks }'),
+      });
+      const received: any[] = [];
+      for await (const item of subResult as AsyncIterable<any>) {
+        received.push(item);
+      }
+      expect(received).toEqual([{ data: { ticks: 'one' } }, { data: { ticks: 'two' } }]);
+    } finally {
+      await serverCleanup.dispose();
+      wsServer.close();
+    }
+  });
+
+  it('connects using global WebSocket without custom headers', async () => {
+    const schema = buildSchema(/* GraphQL */ `
+      type Query {
+        ping: String
+      }
+    `);
+
+    await using httpServer = await createDisposableServer();
+    const wsServer = new WebSocketServer({
+      server: httpServer.server,
+      path: '/graphql',
+    });
+    const serverCleanup = useServer(
+      {
+        schema,
+        roots: {
+          query: {
+            ping: () => 'pong',
+          },
+        },
+      },
+      wsServer,
+    );
+
+    try {
+      const port = httpServer.address().port;
+      await using executor = buildGraphQLWSExecutor({
+        url: `ws://127.0.0.1:${port}/graphql`,
+      });
+
+      const result = await executor({
+        document: parse('{ ping }'),
+      });
+      expect(result).toEqual({ data: { ping: 'pong' } });
+    } finally {
+      await serverCleanup.dispose();
+      wsServer.close();
+    }
   });
 });
