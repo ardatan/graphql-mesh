@@ -4,7 +4,7 @@
   "private": true,
   "dependencies": {
     "@graphql-hive/gateway": "^3.0.0",
-    "@graphql-tools/schema": "^11.0.9",
+    "@graphql-tools/schema": "^11.0.10",
     "graphql": "17.1.0"
   }
 }

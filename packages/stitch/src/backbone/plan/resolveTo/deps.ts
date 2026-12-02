@@ -1,0 +1,485 @@
+import {
+  getNamedType,
+  isInterfaceType,
+  isObjectType,
+  isUnionType,
+  Kind,
+  type FieldNode,
+  type FragmentDefinitionNode,
+  type GraphQLInterfaceType,
+  type GraphQLObjectType,
+  type GraphQLSchema,
+  type GraphQLUnionType,
+  type OperationDefinitionNode,
+  type SelectionSetNode,
+} from 'graphql';
+import type { StitchingInfo } from '@graphql-tools/delegate';
+import { parseSelectionSet } from '@graphql-tools/utils';
+import { fieldNodeKey, stampSkipIncludeOntoFields } from '../../buildStitchPlan.js';
+import { isLocalField } from '../../localFields.js';
+import { EMPTY_FRAGMENTS } from '../../types.js';
+import {
+  ensureSelectionContainsPath,
+  readResolveToConfig,
+  RESOLVE_TO_RSS_ALIAS_PREFIX,
+  rootPathsFromSourceArgTemplates,
+  SIMPLE_RESOLVE_TO_PARENT_PATH,
+} from './config.js';
+
+/**
+ * Explicit planning bag for one `buildStitchPlan` call. Threaded into planners
+ * (no module globals / AsyncLocalStorage).
+ */
+export type FieldNodesByFieldTable = Record<string, Record<string, FieldNode[]>>;
+
+export type PlanCtx = {
+  schema: GraphQLSchema;
+  /** Labels-only bag for progressive-override / DPB handlers */
+  context: any;
+  /** Forced @skip/@include bag for DPB / getFieldsNotInSubschema */
+  planVars: Record<string, any>;
+  /** In-flight operation (alias-aware `@context` provider path walks). */
+  operation?: OperationDefinitionNode;
+  fragments?: Record<string, FragmentDefinitionNode>;
+  /**
+   * Per-plan overlay for inferred `@resolveTo` key / requiredSelectionSet deps
+   * and conflict aliases. Must not mutate shared `stitchingInfo.fieldNodesByField`
+   * (stitch-time @requires / merge deps stay there).
+   */
+  fieldNodesByFieldOverlay: FieldNodesByFieldTable;
+  /** Per-plan `{root.*}` remaps after requiredSelectionSet isolation. */
+  resolveToRssRemaps: Map<string, Record<string, string>>;
+};
+
+export function allocateResolveToRssAlias(
+  fieldName: string,
+  occupied: ReadonlySet<string>,
+): string {
+  const base = `${RESOLVE_TO_RSS_ALIAS_PREFIX}${fieldName}`;
+  if (!occupied.has(base)) {
+    return base;
+  }
+  let n = 1;
+  while (occupied.has(`${base}_${n}`)) {
+    n++;
+  }
+  return `${base}_${n}`;
+}
+
+/** Merged stitch-time deps + per-plan overlay (overlay wins per type.field). */
+export function planFieldNodesByField(
+  stitchingInfo: StitchingInfo,
+  planCtx: PlanCtx | undefined,
+): FieldNodesByFieldTable | undefined {
+  const base = stitchingInfo.fieldNodesByField as FieldNodesByFieldTable | undefined;
+  const overlay = planCtx?.fieldNodesByFieldOverlay;
+  if (!overlay || Object.keys(overlay).length === 0) {
+    return base;
+  }
+  if (!base) {
+    return overlay;
+  }
+  const out: FieldNodesByFieldTable = Object.create(null);
+  for (const typeName of new Set([...Object.keys(base), ...Object.keys(overlay)])) {
+    const baseType = base[typeName];
+    const overType = overlay[typeName];
+    if (!overType) {
+      out[typeName] = baseType!;
+      continue;
+    }
+    if (!baseType) {
+      out[typeName] = overType;
+      continue;
+    }
+    const merged: Record<string, FieldNode[]> = Object.create(null);
+    for (const fieldName of new Set([...Object.keys(baseType), ...Object.keys(overType)])) {
+      merged[fieldName] = overType[fieldName] ?? baseType[fieldName]!;
+    }
+    out[typeName] = merged;
+  }
+  return out;
+}
+
+export function overlayDepsForType(
+  planCtx: PlanCtx,
+  typeName: string,
+): Record<string, FieldNode[]> {
+  let byType = planCtx.fieldNodesByFieldOverlay[typeName];
+  if (!byType) {
+    byType = Object.create(null);
+    planCtx.fieldNodesByFieldOverlay[typeName] = byType;
+  }
+  return byType;
+}
+
+export function rememberResolveToRssRemap(
+  planCtx: PlanCtx,
+  typeName: string,
+  fieldName: string,
+  naturalKey: string,
+  alias: string,
+): void {
+  const mapKey = `${typeName}.${fieldName}`;
+  const remaps = planCtx.resolveToRssRemaps.get(mapKey) ?? {};
+  remaps[naturalKey] = alias;
+  planCtx.resolveToRssRemaps.set(mapKey, remaps);
+}
+
+export function resolveToRssRemapsForField(
+  planCtx: PlanCtx,
+  typeName: string,
+  fieldName: string,
+): Record<string, string> {
+  return planCtx.resolveToRssRemaps.get(`${typeName}.${fieldName}`) ?? {};
+}
+
+/** Rewrite `{root.X}` / `{root.X.…}` placeholders onto aliased response keys. */
+export function remapRootPathsInResolveToTemplates(
+  templates: Record<string, string>,
+  remaps: Record<string, string>,
+): Record<string, string> {
+  const entries = Object.entries(remaps);
+  if (!entries.length) {
+    return templates;
+  }
+  const out: Record<string, string> = {};
+  for (const [arg, template] of Object.entries(templates)) {
+    let next = template;
+    for (const [from, to] of entries) {
+      next = next.split(`{root.${from}}`).join(`{root.${to}}`);
+      next = next.split(`{root.${from}.`).join(`{root.${to}.`);
+      next = next.split(`{root[${JSON.stringify(from)}]`).join(`{root[${JSON.stringify(to)}]`);
+      next = next.split(`{root['${from}']`).join(`{root['${to}']`);
+      next = next.split(`{root["${from}"]`).join(`{root["${to}"]`);
+    }
+    out[arg] = next;
+  }
+  return out;
+}
+
+/**
+ * Top-level Field nodes from a selection set (inline fragments flattened with
+ * `@skip`/`@include` stamped onto fields; fragment spreads ignored). Used for
+ * `@resolveTo(requiredSelectionSet:)`.
+ */
+export function collectTopLevelFieldsFromSelectionSet(selectionSet: SelectionSetNode): FieldNode[] {
+  const out: FieldNode[] = [];
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      out.push(sel);
+      continue;
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {
+      out.push(
+        ...stampSkipIncludeOntoFields(
+          collectTopLevelFieldsFromSelectionSet(sel.selectionSet),
+          sel.directives,
+        ),
+      );
+    }
+  }
+  return out;
+}
+
+/** fieldNodeKey identity ignoring alias (for idempotent requiredSelectionSet merges). */
+export function fieldNodeKeyIgnoringAlias(field: FieldNode): string {
+  return fieldNodeKey({ ...field, alias: undefined });
+}
+
+/**
+ * Union requiredSelectionSet fields into deps, preserving aliases / args and
+ * merging nested selections when the same name+args already exists (including
+ * under an `__mesh_rss_*` alias from conflict isolation).
+ */
+export function mergeRequiredSelectionFields(
+  deps: readonly FieldNode[],
+  required: readonly FieldNode[],
+): FieldNode[] {
+  const byKey = new Map<string, FieldNode>();
+  const byIdentity = new Map<string, string>();
+  for (const dep of deps) {
+    const key = fieldNodeKey(dep);
+    byKey.set(key, dep);
+    byIdentity.set(fieldNodeKeyIgnoringAlias(dep), key);
+  }
+  for (const field of required) {
+    const identity = fieldNodeKeyIgnoringAlias(field);
+    const existingKey = byIdentity.get(identity);
+    const existing = existingKey ? byKey.get(existingKey) : undefined;
+    if (!existing) {
+      const key = fieldNodeKey(field);
+      byKey.set(key, field);
+      byIdentity.set(identity, key);
+      continue;
+    }
+    const existingSelections = existing.selectionSet?.selections ?? [];
+    const incomingSelections = field.selectionSet?.selections ?? [];
+    // Only skip when the incoming selection set itself is empty — fragment-only
+    // nests (e.g. `profile { ... on Profile { email } }`) must still merge.
+    if (!incomingSelections.length) {
+      continue;
+    }
+    const existingNested = existingSelections.filter((s): s is FieldNode => s.kind === Kind.FIELD);
+    const incomingNested = incomingSelections.filter((s): s is FieldNode => s.kind === Kind.FIELD);
+    const mergedNested = incomingNested.length
+      ? mergeRequiredSelectionFields(existingNested, incomingNested)
+      : existingNested;
+    const otherExisting = existingSelections.filter(s => s.kind !== Kind.FIELD);
+    const otherIncoming = incomingSelections.filter(s => s.kind !== Kind.FIELD);
+    byKey.set(existingKey!, {
+      ...existing,
+      selectionSet: {
+        kind: Kind.SELECTION_SET,
+        selections: [...otherExisting, ...otherIncoming, ...mergedNested],
+      },
+    });
+  }
+  return [...byKey.values()];
+}
+
+export function ensureResolveToKeyFieldDeps(
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+  planCtx: PlanCtx,
+  typeName: string,
+  fieldNodes: readonly FieldNode[],
+  stack: Set<string> = new Set(),
+  fragments: Record<string, FragmentDefinitionNode> = EMPTY_FRAGMENTS,
+): void {
+  const parentType = schema.getType(typeName);
+  if (!parentType || !(isObjectType(parentType) || isInterfaceType(parentType))) {
+    return;
+  }
+  const fields = parentType.getFields();
+  for (const fieldNode of fieldNodes) {
+    const fieldName = fieldNode.name.value;
+    if (!isLocalField(stitchingInfo.localFields, typeName, fieldName)) {
+      continue;
+    }
+    const field = fields[fieldName];
+    const resolveTo = readResolveToConfig(field);
+    if (!resolveTo) {
+      continue;
+    }
+    const parentPaths: string[][] = [];
+    const addPath = (path: string) => {
+      // Reject bracket / JSON-pointer segments so Island configs cannot pollute
+      // fieldNodesByField with invalid GraphQL names.
+      if (!SIMPLE_RESOLVE_TO_PARENT_PATH.test(path)) {
+        return;
+      }
+      const parts = path.split('.').filter(p => p.length > 0);
+      if (!parts.length || parts[0] === '__typename') {
+        return;
+      }
+      parentPaths.push(parts);
+    };
+    if (resolveTo.keyField) {
+      addPath(resolveTo.keyField);
+    }
+    // Batch `{root…}` additionalArgs/sourceArgs need the parent fields present
+    // after projection so execute can group by evaluated args. Collect every
+    // `root.*` placeholder in a template (`{root.a}-{root.b}`), not only the first.
+    for (const path of rootPathsFromSourceArgTemplates(
+      resolveTo.additionalArgs,
+      schema,
+      typeName,
+    )) {
+      addPath(path);
+    }
+    for (const path of rootPathsFromSourceArgTemplates(resolveTo.sourceArgs, schema, typeName)) {
+      addPath(path);
+    }
+    const requiredFieldsRaw = resolveTo.requiredSelectionSet
+      ? collectTopLevelFieldsFromSelectionSet(parseSelectionSet(resolveTo.requiredSelectionSet))
+      : [];
+    if (!parentPaths.length && !requiredFieldsRaw.length) {
+      continue;
+    }
+    // Inferred deps live on the per-plan overlay only — never mutate shared
+    // stitchingInfo.fieldNodesByField (would leak into later operations).
+    const byType = overlayDepsForType(planCtx, typeName);
+    let deps = byType[fieldName];
+    if (!deps) {
+      const baseDeps = stitchingInfo.fieldNodesByField?.[typeName]?.[fieldName];
+      deps = byType[fieldName] = baseDeps ? [...baseDeps] : [];
+    }
+    // Merge required selections before inferred `{root.*}` / keyField paths so
+    // argued fields (e.g. `profile(lang: "tr")`) are reused by path injection
+    // instead of a bare `profile` winning the later response-key merge.
+    // Response-key conflicts with client selections are isolated later under
+    // `__mesh_rss_*` (see `isolateResolveToDepAgainstSelection`).
+    if (requiredFieldsRaw.length) {
+      deps = mergeRequiredSelectionFields(deps, requiredFieldsRaw);
+    }
+    const rssRemaps = resolveToRssRemapsForField(planCtx, typeName, fieldName);
+    for (const parts of parentPaths) {
+      const head = parts[0]!;
+      // After conflict isolation, argued required fields live under `__mesh_rss_*`.
+      // That remapped dep already satisfies `{root.head}` — do not re-inject a bare
+      // `head` (that would later overwrite client args on merge). Explicit aliases
+      // like `joinId: authorId` must NOT block a bare `authorId` keyField path.
+      const rssCovered = deps.some(
+        d =>
+          d.name.value === head &&
+          typeof d.alias?.value === 'string' &&
+          d.alias.value.startsWith(RESOLVE_TO_RSS_ALIAS_PREFIX),
+      );
+      if (rssRemaps[head] || rssCovered) {
+        if (parts.length === 1) {
+          continue;
+        }
+        const aliased =
+          deps.find(d => d.alias?.value === rssRemaps[head]) ??
+          deps.find(
+            d =>
+              d.name.value === head &&
+              typeof d.alias?.value === 'string' &&
+              d.alias.value.startsWith(RESOLVE_TO_RSS_ALIAS_PREFIX),
+          );
+        if (aliased) {
+          const nested = ensureSelectionContainsPath(
+            aliased.selectionSet ?? { kind: Kind.SELECTION_SET, selections: [] },
+            parts.slice(1),
+          );
+          deps = deps.map(d =>
+            d === aliased
+              ? {
+                  ...aliased,
+                  selectionSet: nested.selections.length ? nested : aliased.selectionSet,
+                }
+              : d,
+          );
+          continue;
+        }
+      }
+      const withPath = ensureSelectionContainsPath(
+        { kind: Kind.SELECTION_SET, selections: deps },
+        parts,
+      );
+      deps = withPath.selections.filter((s): s is FieldNode => s.kind === Kind.FIELD);
+    }
+    byType[fieldName] = deps;
+  }
+
+  if (stack.has(typeName)) {
+    return;
+  }
+  stack.add(typeName);
+  const walkNested = (
+    named: GraphQLObjectType | GraphQLInterfaceType | GraphQLUnionType,
+    selectionSet: SelectionSetNode | undefined,
+  ): void => {
+    if (!selectionSet) {
+      return;
+    }
+    if (isUnionType(named)) {
+      for (const sel of selectionSet.selections) {
+        if (sel.kind === Kind.INLINE_FRAGMENT && sel.typeCondition) {
+          const cond = schema.getType(sel.typeCondition.name.value);
+          if (cond && (isObjectType(cond) || isInterfaceType(cond) || isUnionType(cond))) {
+            walkNested(cond, sel.selectionSet);
+          }
+          continue;
+        }
+        if (sel.kind === Kind.FRAGMENT_SPREAD) {
+          const fragment = fragments[sel.name.value];
+          if (!fragment) {
+            continue;
+          }
+          const cond = schema.getType(fragment.typeCondition.name.value);
+          if (cond && (isObjectType(cond) || isInterfaceType(cond) || isUnionType(cond))) {
+            walkNested(cond, fragment.selectionSet);
+          }
+        }
+      }
+      return;
+    }
+    const nestedFields: FieldNode[] = [];
+    for (const sel of selectionSet.selections) {
+      if (sel.kind === Kind.FIELD) {
+        nestedFields.push(sel);
+      } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+        if (sel.typeCondition) {
+          const cond = schema.getType(sel.typeCondition.name.value);
+          if (cond && (isObjectType(cond) || isInterfaceType(cond) || isUnionType(cond))) {
+            walkNested(cond, sel.selectionSet);
+          }
+        } else {
+          walkNested(named, sel.selectionSet);
+        }
+      } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+        const fragment = fragments[sel.name.value];
+        if (!fragment) {
+          continue;
+        }
+        const condType = schema.getType(fragment.typeCondition.name.value);
+        if (
+          condType &&
+          (isObjectType(condType) || isInterfaceType(condType) || isUnionType(condType))
+        ) {
+          walkNested(condType, fragment.selectionSet);
+        } else {
+          walkNested(named, fragment.selectionSet);
+        }
+      }
+    }
+    if (nestedFields.length) {
+      // Registers this type's `@resolveTo` deps and recurses into nested
+      // selections (including further object/interface/union fields).
+      ensureResolveToKeyFieldDeps(
+        schema,
+        stitchingInfo,
+        planCtx,
+        named.name,
+        nestedFields,
+        stack,
+        fragments,
+      );
+    }
+  };
+  for (const fieldNode of fieldNodes) {
+    const field = fields[fieldNode.name.value];
+    if (!field?.type || !fieldNode.selectionSet) {
+      continue;
+    }
+    const nestedNamed = getNamedType(field.type);
+    if (isObjectType(nestedNamed) || isInterfaceType(nestedNamed) || isUnionType(nestedNamed)) {
+      walkNested(nestedNamed, fieldNode.selectionSet);
+    }
+  }
+  stack.delete(typeName);
+}
+
+export function isolateResolveToDepAgainstSelection(
+  stitchingInfo: StitchingInfo,
+  planCtx: PlanCtx,
+  typeName: string,
+  dep: FieldNode,
+  occupiedResponseKeys: ReadonlySet<string>,
+): FieldNode {
+  const naturalKey = dep.alias?.value ?? dep.name.value;
+  const alias = allocateResolveToRssAlias(dep.name.value, occupiedResponseKeys);
+  const aliased: FieldNode = {
+    ...dep,
+    alias: { kind: Kind.NAME, value: alias },
+  };
+  const beforeKey = fieldNodeKey(dep);
+  // Update overlay copies only — seed from stitch-time base when first touched.
+  const mergedType = planFieldNodesByField(stitchingInfo, planCtx)?.[typeName];
+  if (mergedType) {
+    const byType = overlayDepsForType(planCtx, typeName);
+    for (const [ownerField, ownerDeps] of Object.entries(mergedType)) {
+      for (let i = 0; i < ownerDeps.length; i++) {
+        if (fieldNodeKey(ownerDeps[i]!) === beforeKey) {
+          if (!byType[ownerField]) {
+            byType[ownerField] = [...ownerDeps];
+          }
+          byType[ownerField]![i] = aliased;
+          rememberResolveToRssRemap(planCtx, typeName, ownerField, naturalKey, alias);
+        }
+      }
+    }
+  }
+  return aliased;
+}

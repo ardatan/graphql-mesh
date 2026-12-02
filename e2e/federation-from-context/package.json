@@ -1,0 +1,10 @@
+{
+  "name": "@e2e/federation-from-context",
+  "private": true,
+  "dependencies": {
+    "@apollo/subgraph": "^2.17.0",
+    "@graphql-hive/gateway": "^3.0.0",
+    "graphql": "^16.14.0",
+    "graphql-yoga": "^6.1.1"
+  }
+}

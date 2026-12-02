@@ -91,6 +91,11 @@ export interface IStitchSchemasOptions<TContext = Record<string, any>> extends O
    * Sync `true` enables the label; promises are not awaited.
    */
   handleProgressiveOverride?: (label: string, context: any, info: GraphQLResolveInfo) => boolean;
+  /**
+   * Federation `@context` providers: context name -> type names that declare
+   * that context. Copied onto `stitchingInfo.contextProviders`.
+   */
+  contextProviders?: Record<string, string[]>;
 }
 
 export type SubschemaConfigTransform<TContext = Record<string, any>> = (
