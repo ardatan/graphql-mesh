@@ -5604,7 +5604,7 @@ __metadata:
     "@graphql-mesh/transport-protobuf": "workspace:*"
     "@graphql-tools/executor-http": "npm:^4.0.0"
     "@graphql-tools/utils": "npm:^13.2.3"
-    "@grpc/grpc-js": "npm:^1.14.5"
+    "@grpc/grpc-js": "npm:^1.14.7"
     "@grpc/proto-loader": "npm:^0.8.1"
     "@omnigraph/protobuf": "workspace:*"
     graphql: "npm:17.1.0"
@@ -5638,7 +5638,7 @@ __metadata:
     "@graphql-hive/gateway": "npm:^3.0.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@graphql-mesh/transport-protobuf": "workspace:*"
-    "@grpc/grpc-js": "npm:^1.14.5"
+    "@grpc/grpc-js": "npm:^1.14.7"
     "@grpc/proto-loader": "npm:^0.8.1"
     "@grpc/reflection": "npm:^1.0.4"
     "@omnigraph/protobuf": "workspace:*"
@@ -5653,7 +5653,7 @@ __metadata:
     "@graphql-hive/gateway": "npm:^3.0.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@graphql-mesh/transport-protobuf": "workspace:*"
-    "@grpc/grpc-js": "npm:^1.14.5"
+    "@grpc/grpc-js": "npm:^1.14.7"
     "@grpc/proto-loader": "npm:^0.8.1"
     "@grpc/reflection": "npm:^1.0.4"
     "@omnigraph/protobuf": "workspace:*"
@@ -6846,7 +6846,7 @@ __metadata:
     "@graphql-mesh/cli": "npm:0.103.4"
     "@graphql-mesh/grpc": "npm:0.112.2"
     "@graphql-mesh/transform-naming-convention": "npm:0.108.3"
-    "@grpc/grpc-js": "npm:1.14.5"
+    "@grpc/grpc-js": "npm:1.14.7"
     "@grpc/proto-loader": "npm:0.8.1"
     "@types/node": "npm:^26.2.0"
     concurrently: "npm:10.0.6"
@@ -6866,7 +6866,7 @@ __metadata:
     "@graphql-mesh/cli": "npm:0.103.4"
     "@graphql-mesh/grpc": "npm:0.112.2"
     "@graphql-mesh/transform-naming-convention": "npm:0.108.3"
-    "@grpc/grpc-js": "npm:1.14.5"
+    "@grpc/grpc-js": "npm:1.14.7"
     "@grpc/proto-loader": "npm:0.8.1"
     "@types/node": "npm:^26.2.0"
     concurrently: "npm:10.0.6"
@@ -10150,7 +10150,7 @@ __metadata:
     "@graphql-mesh/types": "npm:^0.107.3"
     "@graphql-mesh/utils": "npm:^0.107.3"
     "@graphql-tools/utils": "npm:^13.2.3"
-    "@grpc/grpc-js": "npm:^1.14.5"
+    "@grpc/grpc-js": "npm:^1.14.7"
     "@grpc/proto-loader": "npm:^0.8.1"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     "@whatwg-node/fetch": "npm:^0.12.1"
@@ -11490,13 +11490,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@grpc/grpc-js@npm:1.14.5":
-  version: 1.14.5
-  resolution: "@grpc/grpc-js@npm:1.14.5"
+"@grpc/grpc-js@npm:1.14.7":
+  version: 1.14.7
+  resolution: "@grpc/grpc-js@npm:1.14.7"
   dependencies:
     "@grpc/proto-loader": "npm:^0.8.0"
     "@js-sdsl/ordered-map": "npm:^4.4.2"
-  checksum: 10c0/25a44d80127ed166181fc3db25d9815a62081e33331938bdae31830296ec94a1c8ed3ade79fae26642ec3158e97a79936145c680f95c19528ffff334cca491e0
+  checksum: 10c0/9f6dd28237edbd868f4aeb775f2c9f51a57b1b5ed35cc8dad36cd7b1c7d40010abe3bcba525035fea99dbbffa800a2ead88f57f08af2f623c0962861b68a059a
   languageName: node
   linkType: hard
 
@@ -14095,7 +14095,7 @@ __metadata:
     "@graphql-mesh/utils": "npm:^0.107.3"
     "@graphql-tools/load-files": "npm:^8.0.10"
     "@graphql-tools/utils": "npm:^13.2.3"
-    "@grpc/grpc-js": "npm:^1.14.5"
+    "@grpc/grpc-js": "npm:^1.14.7"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     graphql: "npm:17.1.0"
     graphql-compose: "npm:^9.3.0"
