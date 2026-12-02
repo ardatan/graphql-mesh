@@ -456,6 +456,9 @@ The same hand-write pattern applies to other Mesh protocols:
 | SQL fields return `null` or unknown column errors                                             | Reversed alias in `selection` (wrote `SQLColumn: graphqlField`)                        | Always map `GraphQLField: SQLColumn` in `selection` (e.g. `id: ArtistId`), and `SQLColumn: $args...` in `where`  |
 | Gateway fails to load transport kind at runtime                                               | Missing `@graphql-mesh/transport-<kind>` package (or non-Connect SDL on Apollo Router) | Install the matching transport package for Hive Gateway, or use [Serve Subgraph](/v2/serve-subgraph) for Router  |
 
+[Apollo's VS Code extension](https://www.apollographql.com/docs/ide-support/vs-code) supports Apollo
+Connectors. Mesh doesn't have an editor extension yet.
+
 ---
 
 ## Publish, serve, or run standalone
