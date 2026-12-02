@@ -132,6 +132,8 @@ jobs:
     name: leak / node 22 / graphql v${{matrix.graphql-version}} / shard ${{matrix.shard}}/2
     timeout-minutes: 60
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -185,6 +187,8 @@ jobs:
     needs: [leak-shard]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Check leak shards
         if: needs.leak-shard.result != 'success'
