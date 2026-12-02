@@ -9,8 +9,8 @@ import {
 } from '../src/components/v2-copy-agent-prompt-builder.mjs';
 import { rewriteInternalLinks, rewriteInternalUrl } from './generate-llm-docs.mjs';
 
-const PROD_BASE = 'https://the-guild.dev/graphql/mesh';
-const PREVIEW_BASE = 'https://preview-9905.pages.dev';
+const PROD_BASE = 'https://graphql-mesh.dev';
+const PREVIEW_BASE = 'https://pr-9905.graphql-mesh-ai3.pages.dev';
 
 test('rewriteInternalUrl rewrites /v2 pages to base-path-aware Markdown twins', () => {
   const routes = new Set(['/v2', '/v2/protocols/sql', '/v2/directives', '/v2/ai/agent-flow']);
@@ -68,8 +68,8 @@ test('rewriteInternalUrl avoids duplicating basePath and leaves non-root URLs un
   const routes = new Set(['/v2/protocols/sql']);
 
   assert.equal(
-    rewriteInternalUrl('/graphql/mesh/v2/protocols/sql', PROD_BASE, routes),
-    `${PROD_BASE}/v2/protocols/sql.md`,
+    rewriteInternalUrl('/subpath/v2/protocols/sql', 'https://example.com/subpath', routes),
+    'https://example.com/subpath/v2/protocols/sql.md',
   );
   assert.equal(
     rewriteInternalUrl('https://specs.graphql-mesh.dev/llms.txt', PROD_BASE, routes),
@@ -168,8 +168,8 @@ test('buildPrompt keeps general overview and general links on /v2 intro only', (
   assert.match(intro, /Generate, Hand-write, Generate-then-edit/);
   assert.match(intro, /prefer Hand-write selective \.graphql subgraph SDL first/i);
   assert.match(intro, /https:\/\/specs\.graphql-mesh\.dev\//);
-  assert.match(intro, /1\. This page \(Mesh v2\): https:\/\/the-guild\.dev\/graphql\/mesh\/v2\.md/);
-  assert.match(intro, /Site index for LLMs: https:\/\/the-guild\.dev\/graphql\/mesh\/llms\.txt$/m);
+  assert.match(intro, /1\. This page \(Mesh v2\): https:\/\/graphql-mesh\.dev\/v2\.md/);
+  assert.match(intro, /Site index for LLMs: https:\/\/graphql-mesh\.dev\/llms\.txt$/m);
   assert.match(intro, /mesh-v2-directive-first\/SKILL\.md/);
   const genPos = intro.indexOf('/v2/paths/generate.md');
   const handPos = intro.indexOf('/v2/paths/hand-write.md');
@@ -182,18 +182,15 @@ test('buildPrompt keeps general overview and general links on /v2 intro only', (
   assert.doesNotMatch(sql, /agent-skills/);
   assert.doesNotMatch(sql, /mesh-v2-directive-first/);
   assert.doesNotMatch(sql, /Validate with mesh-compose/);
-  assert.match(
-    sql,
-    /1\. This page \(SQL\): https:\/\/the-guild\.dev\/graphql\/mesh\/v2\/protocols\/sql\.md/,
-  );
+  assert.match(sql, /1\. This page \(SQL\): https:\/\/graphql-mesh\.dev\/v2\/protocols\/sql\.md/);
   assert.match(sql, /https:\/\/specs\.graphql-mesh\.dev\/sql\/v0\.1/);
   assert.match(sql, /https:\/\/specs\.graphql-mesh\.dev\/core\/v0\.1/);
   assert.match(sql, /federation\/v2\.6/);
   assert.match(sql, /mesh-compose/);
   assert.match(sql, /@graphql-mesh\/transport-sql/);
-  assert.match(sql, /https:\/\/the-guild\.dev\/graphql\/mesh\/v2\/protocols\.md/);
-  assert.match(sql, /https:\/\/the-guild\.dev\/graphql\/mesh\/v2\/directives\.md/);
-  assert.match(sql, /Site index for LLMs: https:\/\/the-guild\.dev\/graphql\/mesh\/llms\.txt$/m);
+  assert.match(sql, /https:\/\/graphql-mesh\.dev\/v2\/protocols\.md/);
+  assert.match(sql, /https:\/\/graphql-mesh\.dev\/v2\/directives\.md/);
+  assert.match(sql, /Site index for LLMs: https:\/\/graphql-mesh\.dev\/llms\.txt$/m);
 });
 
 test('buildPrompt gives every protocol page its own family spec URL without unrelated links', () => {
@@ -291,7 +288,7 @@ test('buildPrompt gives /v2/registry Hive and GraphOS links plus example specs o
     [`${PROD_BASE}/v2/serve/hive-gateway.md`, `${PROD_BASE}/v2/serve/apollo-router.md`],
   );
   assert.match(prompt, /1\. This page .*\/v2\/registry\.md/);
-  assert.match(prompt, /Site index for LLMs: https:\/\/the-guild\.dev\/graphql\/mesh\/llms\.txt$/m);
+  assert.match(prompt, /Site index for LLMs: https:\/\/graphql-mesh\.dev\/llms\.txt$/m);
   assert.doesNotMatch(
     prompt,
     /agent-flow|agent-skills|mesh-v2-directive-first|protocols have equal weight/i,
