@@ -325,3 +325,40 @@ test('getToolbarSkillHref routes migration pages to mesh-v2-migration and multi/
   assert.equal(getToolbarSkillHref('/v2/protocols/sql'), '/v2/ai/agent-skills');
   assert.equal(getToolbarSkillHref('/v2/registry'), '/v2/ai/agent-skills');
 });
+
+test('website workflow sets SITE_URL to production on master and to the PR preview origin otherwise', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const workflow = fs.readFileSync(
+    path.resolve(__dirname, '../../.github/workflows/website.yml'),
+    'utf8',
+  );
+  const entry = /SITE_URL:([\s\S]*?\}\})/.exec(workflow);
+  assert.ok(entry, 'expected a SITE_URL entry in website.yml');
+  const expression = entry[1].replace(/\s+/g, ' ');
+  assert.match(expression, /github\.ref == 'refs\/heads\/master' && 'https:\/\/graphql-mesh\.dev'/);
+  assert.match(
+    expression,
+    /format\('https:\/\/pr-\{0\}\.graphql-mesh-ai3\.pages\.dev', github\.event\.pull_request\.number\)/,
+  );
+  assert.doesNotMatch(expression, /\|\| ''/);
+});
+
+test('generated llms.txt links all point at the same origin as the generated twin canonical', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const llmsPath = path.resolve(__dirname, '../public/llms.txt');
+  const twinPath = path.resolve(__dirname, '../public/v2/ai/agent-flow.md');
+  if (!fs.existsSync(llmsPath) || !fs.existsSync(twinPath)) return;
+
+  const canonical = /^canonical:\s*"([^"]+)"/m.exec(fs.readFileSync(twinPath, 'utf8'));
+  assert.ok(canonical, 'expected canonical frontmatter in agent-flow.md');
+  const origin = new URL(canonical[1]).origin;
+
+  const links = [...fs.readFileSync(llmsPath, 'utf8').matchAll(/\]\((https?:\/\/[^)\s]+)\)/g)].map(
+    m => new URL(m[1]),
+  );
+  const own = links.filter(u => u.pathname.startsWith('/v2') || u.pathname.startsWith('/skills'));
+  assert.ok(own.length > 0);
+  for (const u of own) {
+    assert.equal(u.origin, origin, `${u.href} should use ${origin}`);
+  }
+});

@@ -47,7 +47,9 @@ jobs:
         name: build and deploy website
         env:
           NEXT_BASE_PATH: ''
-          SITE_URL: ${{ github.ref == 'refs/heads/master' && 'https://graphql-mesh.dev' || '' }}
+          SITE_URL:
+            ${{ github.ref == 'refs/heads/master' && 'https://graphql-mesh.dev' ||
+            format('https://pr-{0}.graphql-mesh-ai3.pages.dev', github.event.pull_request.number) }}
         with:
           cloudflareAccountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           cloudflareApiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
