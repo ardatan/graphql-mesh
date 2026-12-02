@@ -21,11 +21,11 @@ starting point.
   ]}
 />
 
-| Era    | Docs             | Product shape                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **v0** | [`/docs`](/docs) | YAML `.meshrc`, built-in serve, handlers / plugins / cache -- config-first gateway                                                                                                                                                                                                                                                                                                                                                                             |
-| **v1** | [`/v1`](/v1)     | **Generate-first** Mesh-specific <ConceptRef name="composition" label="Composition" /> (Mesh Compose) + <ConceptRef name="gateway" label="Hive Gateway" /> -- loaders emit subgraph / supergraph SDL; serve is a separate runtime                                                                                                                                                                                                                              |
-| **v2** | [`/v2`](/v2)     | **Mesh specification** (hand-writable `.graphql`) / <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef>-adapted: selective [Hand-write](/v2/paths/hand-write) (good starting path) peer to [Generate](/v2/paths/generate) + filter (esp. large specs) and [Generate-then-edit](/v2/paths/generate-then-edit); protocols equal weight; Federation-ready subgraphs; Hive Gateway + Apollo Router peers; [Agent & AI](/v2/ai) for skills / agent flow |
+| Era    | Docs             | Product shape                                                                                                                                                                                                                                                                                                                                                                |
+| ------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **v0** | [`/docs`](/docs) | YAML `.meshrc`, built-in serve, handlers / plugins / cache -- config-first gateway                                                                                                                                                                                                                                                                                           |
+| **v1** | [`/v1`](/v1)     | **Generate-first** Mesh-specific <ConceptRef name="composition" label="Composition" /> (Mesh Compose) + <ConceptRef name="gateway" label="Hive Gateway" /> -- loaders emit subgraph / supergraph SDL; serve is a separate runtime                                                                                                                                            |
+| **v2** | [`/v2`](/v2)     | **Mesh specification** (hand-writable `.graphql`) / <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef>-adapted: equal [Generate](/v2/paths/generate) / [Hand-write](/v2/paths/hand-write) / [Generate-then-edit](/v2/paths/generate-then-edit); Federation-ready subgraphs; Hive Gateway + Apollo Router peers under [Serve Supergraph](/v2/serve/hive-gateway) |
 
 ## What changed
 
@@ -41,13 +41,10 @@ v1 split that into the Federation shape the ecosystem already used:
 
 The default story stayed **generate-first**. Hand-authored SDL existed but was not an equal path.
 
-### v1 -> v2: Mesh specification / selective SDL
+### v1 -> v2: Mesh specification / hand-writable SDL
 
-v2 keeps Composition + Hive Gateway, and keeps Generate (especially useful for large specs). What
-shifts is the **authoring contract**:
+v2 keeps Composition + Hive Gateway, and keeps generate. What shifts is the **authoring contract**:
 
-- **Selective expose (good starting path):** connect/expose chosen fields in committed `.graphql`
-  ([Hand-write](/v2/paths/hand-write)). **Generate + filter** remains a first-class peer.
 - **Hand-writable Mesh SDL:** generated, edited, and scratch-authored `.graphql` share one path
   through [Composition](/v2/compose), optional [schema registry](/v2/concepts/schema-registry), and
   [Serve Supergraph](/v2/serve/hive-gateway). The Mesh specification is that directive surface --
@@ -56,8 +53,10 @@ shifts is the **authoring contract**:
   <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef>
   (`@connect` / `@source`). Connectors are native in both Hive Gateway and Apollo Router; Mesh
   protocols (<ProtocolRef name="sql" />, <ProtocolRef name="protobuf" />, ...) stay first-class on
-  Hive Gateway (or behind Apollo Router via [Serve Subgraph](/v2/serve-subgraph)) -- **equal
-  weight** with REST.
+  Hive Gateway (or behind Apollo Router via [Serve Subgraph](/v2/serve-subgraph)).
+- **Hand-write as a first-class skill:** humans and AI write (or edit) the same directive surface
+  loaders emit -- [Hand-write](/v2/paths/hand-write),
+  [Reading generated SDL](/v2/guides/reading-generated-sdl).
 - **Agent & AI docs:** [Agent & AI](/v2/ai) hub (skills, agent flow, copy prompt, AI-assisted
   authoring); `llms.txt` stays the site-for-LLMs index.
 

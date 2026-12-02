@@ -11,9 +11,8 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 **Mesh** is a GraphQL Federation framework: it turns GraphQL and non-GraphQL sources into
 **Federation-ready subgraphs** (and optionally a composed supergraph). Authors work in GraphQL SDL
 with <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> and Mesh protocol directives.
-Selective Hand-write is a good starting path; loaders can Generate SDL (then filter), especially for
-large specs. Protocols have equal weight. Compose and the gateway treat authored and generated SDL
-the same.
+Loaders can emit that SDL; humans and AI can hand-write it. Compose and the gateway treat both the
+same.
 
 ## Where it lives
 

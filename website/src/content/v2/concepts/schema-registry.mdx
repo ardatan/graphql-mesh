@@ -37,27 +37,16 @@ composition in the stack ([Architecture](/v2/architecture)).
 
 ## Short example
 
-1. Compose subgraphs (loader + hand SDL) -- same pipeline for both ([Composition](/v2/compose)).
-2. Emit one subgraph file per service, then publish (same CLI UX whether the SDL came from
-   `loadSqlSubgraph` or a checked-in `.graphql`):
+1. Compose or author your subgraph `.graphql` file ([Composition](/v2/compose) /
+   [Hand-write](/v2/paths/hand-write)).
+2. Check and publish the subgraph SDL to Hive Console (`hive schema:publish`) or Apollo GraphOS
+   (`rover subgraph publish`).
+3. Point <ApiRef name="hive-gateway" /> (Hive CDN) or Apollo Router (GraphOS graph ref, for
+   Connect-only graphs) at the published supergraph -- or serve a local
+   `mesh-compose -o supergraph.graphql` file directly.
 
-```bash
-mesh-compose --subgraph catalog -o catalog-subgraph.graphql
-
-hive schema:publish \
-  --registry.accessToken "$HIVE_TOKEN" \
-  --service="catalog" \
-  --url="http://localhost:4001/graphql" \
-  --author "you" \
-  --commit "catalog-v1" \
-  catalog-subgraph.graphql
-```
-
-3. Point <ApiRef name="hive-gateway" /> (or Apollo Router for Connect-only) at the registry
-   supergraph -- or at a local `mesh-compose -o supergraph.graphql` file for CI / local demos.
-
-Full step-through (multi-subgraph Music Store names):
-[Composition → Registry publish](/v2/compose#registry-publish).
+Full step-through for both Hive Console and Apollo GraphOS:
+[Publish and serve (Hive Console & GraphOS)](/v2/registry).
 
 ### Use cases
 
@@ -92,6 +81,7 @@ and no root `Query`, composed beside loader-emitted patients / observations.
 Details expand on [Composition](/v2/compose) (registry publish section).
 
 <Cards>
+  <Cards.Card arrow title="Publish (Hive & GraphOS)" href="/v2/registry" />
   <Cards.Card arrow title="Composition" href="/v2/compose" />
   <Cards.Card arrow title="Gateway" href="/v2/concepts/gateway" />
   <Cards.Card arrow title="Concepts overview" href="/v2/concepts" />

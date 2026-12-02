@@ -34,7 +34,7 @@ function v2RouteFromMdxPath(mdxPath: string[] | undefined): string | null {
 
 const AGENT_TASK_HINTS: Record<string, string> = {
   '/v2/ai/agent-flow':
-    'Given OpenAPI and/or SQL and/or gRPC/proto and/or .graphql inputs plus a field list, assemble one Mesh v2 supergraph with selective expose (Generate + filter OK for large specs). Protocols have equal weight.',
+    'Given OpenAPI and/or SQL and/or gRPC/proto and/or .graphql inputs plus a field list, assemble one Mesh v2 supergraph with selective Hand-write SDL (or Generate + filter for large specs), and validate with mesh-compose.',
   '/v2/ai/agent-skills':
     'Install or follow the Mesh v2 selective-expose and migration skills for this project.',
   '/v2/ai/copy-prompt':
