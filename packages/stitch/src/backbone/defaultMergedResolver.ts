@@ -11,8 +11,8 @@ import {
   isExternalObject,
   resolveExternalValue,
   type ExternalObject,
-  type StitchingInfo,
 } from '@graphql-tools/delegate';
+import { getStitchingInfo } from '../getStitchingInfo.js';
 import { resolveLocalFieldResult } from '../resolveLocalFieldResult.js';
 import { BackboneStatus, getBackboneStatus } from './backboneStatus.js';
 
@@ -159,7 +159,7 @@ function hydrateIfMerged(value: any, context: Record<string, any>, info: GraphQL
     }
     // Plain stubs still fall through to resolveLocalFieldResult below.
   }
-  const stitchingInfo = info.schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+  const stitchingInfo = getStitchingInfo(info.schema);
   if (stitchingInfo == null || value == null) {
     return value;
   }

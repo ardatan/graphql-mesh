@@ -1,5 +1,5 @@
 import { parse } from 'graphql';
-import { createDefaultExecutor, type StitchingInfo } from '@graphql-tools/delegate';
+import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { parseSelectionSet, type ExecutionResult } from '@graphql-tools/utils';
 import {
@@ -12,6 +12,7 @@ import {
   type StitchPlanNode,
   type StitchRunIf,
 } from '../../src/backbone/index';
+import { getStitchingInfo } from '../../src/getStitchingInfo';
 import { stitchSchemas } from '../../src/stitchSchemas';
 
 async function exec(
@@ -1395,7 +1396,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         },
       ],
     });
-    const stitchingInfo = schema.extensions?.stitchingInfo as StitchingInfo;
+    const stitchingInfo = getStitchingInfo(schema)!;
     const clones = [...stitchingInfo.subschemaMap.values()].filter(s => s.name === 'inventory');
     expect(clones.length).toBe(2);
     const selectionSet = parseSelectionSet('{ shippingEstimate }');
@@ -1502,7 +1503,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         },
       ],
     });
-    const stitchingInfo = schema.extensions?.stitchingInfo as StitchingInfo;
+    const stitchingInfo = getStitchingInfo(schema)!;
     const inv = [...stitchingInfo.subschemaMap.values()].find(s => s.name === 'inventory');
     expect(inv).toBeDefined();
     const selectionSet = parseSelectionSet('{ shippingEstimate }');

@@ -185,9 +185,19 @@ export function getFieldsNotInSubschema(
           });
         }
       }
-      const isComputedField = subschema.merge?.[gatewayType.name]?.fields?.[fieldName]?.computed;
-      if ((isComputedField || fieldNotInSchema) && fieldNodesByFieldForType) {
-        let addedThisNode = false;
+      const mergeField = subschema.merge?.[gatewayType.name]?.fields?.[fieldName];
+      const isComputedField = !!mergeField?.computed;
+      const hasContextArguments = (mergeField?.contextArguments?.length ?? 0) > 0;
+      // Computed / `@fromContext` fields must re-enter via an entity hop even when
+      // the field exists on this subgraph (deps may already be present as keys).
+      if (isComputedField || hasContextArguments) {
+        fieldsNotInSchema.add(subFieldNode);
+      }
+      if (
+        (isComputedField || hasContextArguments || fieldNotInSchema) &&
+        fieldNodesByFieldForType
+      ) {
+        let addedThisNode = isComputedField || hasContextArguments;
         const visitedFieldNames = new Set<string>();
         addMissingRequiredFields({
           fieldName,

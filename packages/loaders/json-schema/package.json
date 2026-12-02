@@ -62,7 +62,7 @@
     "url-join": "4.0.1"
   },
   "devDependencies": {
-    "@graphql-tools/executor": "^4.1.8",
+    "@graphql-tools/executor": "^4.1.9",
     "@types/qs": "6.15.1",
     "@types/to-json-schema": "0.2.4",
     "@types/url-join": "4.0.3",

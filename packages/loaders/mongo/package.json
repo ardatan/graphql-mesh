@@ -43,7 +43,7 @@
     "@graphql-tools/utils": "^13.2.3",
     "graphql-compose": "^9.3.0",
     "graphql-scalars": "^2.0.1",
-    "mongodb": "^7.0.0"
+    "mongodb": "^7.9.1"
   },
   "devDependencies": {
     "graphql": "17.1.0",

@@ -80,6 +80,25 @@ describe('parseSqlMapping', () => {
     });
   });
 
+  it('strips # comments in @sql(through) blocks', () => {
+    expect(
+      parseSqlThrough(`
+        # junction for playlist <-> track
+        table: playlist_track # junction table
+        local: PlaylistId
+        remote: TrackId
+        parent: $this.id
+        target: TrackId
+      `),
+    ).toEqual({
+      table: 'playlist_track',
+      localColumn: 'PlaylistId',
+      remoteColumn: 'TrackId',
+      parentPath: ['id'],
+      targetColumn: 'TrackId',
+    });
+  });
+
   it('throws on nonempty incomplete @sql(through) config', () => {
     expect(() =>
       parseSqlThrough(`

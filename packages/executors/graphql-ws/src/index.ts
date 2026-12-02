@@ -11,7 +11,6 @@ import {
   type EventPingListener,
   type EventPongListener,
 } from 'graphql-ws';
-import { WebSocket } from 'isows';
 import { defaultPrintFn, serializeExecutionRequest } from '@graphql-tools/executor-common';
 import {
   getOperationASTFromRequest,
@@ -146,26 +145,26 @@ export function buildGraphQLWSExecutor(
     }
 
     const headers = clientOptionsOrClient.headers;
+    const NativeWebSocket = globalThis.WebSocket;
     const webSocketImpl =
       clientOptionsOrClient.webSocketImpl ??
-      (headers
-        ? class WebSocketWithHeaders extends WebSocket {
+      (headers && NativeWebSocket
+        ? class WebSocketWithHeaders extends NativeWebSocket {
             constructor(url: string, protocol: string) {
               if (isBrowser()) {
                 // browser
                 super(url, protocol);
               } else {
                 super(url, {
-                  // we pass both protocols and protocol to satisfy different implementations
-                  // @ts-expect-error rest of environments supporting native WebSocket (Deno, Bun, Node 22+)
+                  // we pass both protocols and protocol to satisfy different implementations (Deno, Bun, Node 22+)
                   protocols: [protocol],
                   protocol,
                   headers,
-                });
+                } as any);
               }
             }
           }
-        : WebSocket);
+        : NativeWebSocket);
 
     const clientOptions = clientOptionsOrClient;
     const createWSClient = (extensionsConnectionParams?: Record<string, unknown>) => {
