@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { addBasePath } from 'next/dist/client/add-base-path';
 import {
   buildPagePromptContext as buildContext,
@@ -46,6 +46,16 @@ export function buildPrompt(
 export function V2CopyAgentPrompt({ route, title, taskHint }: Props) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [fallbackText, setFallbackText] = useState<string | null>(null);
+  const resetTimerRef = useRef<number | null>(null);
+
+  const clearResetTimer = useCallback(() => {
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearResetTimer, [clearResetTimer]);
 
   const onCopy = useCallback(async () => {
     const text = buildPrompt(route, title, taskHint);
@@ -71,15 +81,19 @@ export function V2CopyAgentPrompt({ route, title, taskHint }: Props) {
         }
       }
     }
+    clearResetTimer();
     if (ok) {
       setFallbackText(null);
       setStatus('copied');
-      window.setTimeout(() => setStatus('idle'), 2000);
+      resetTimerRef.current = window.setTimeout(() => {
+        resetTimerRef.current = null;
+        setStatus('idle');
+      }, 2000);
     } else {
       setFallbackText(text);
       setStatus('failed');
     }
-  }, [route, title, taskHint]);
+  }, [clearResetTimer, route, title, taskHint]);
 
   const label =
     status === 'copied' ? 'Copied' : status === 'failed' ? 'Copy failed' : 'Copy prompt for agent';

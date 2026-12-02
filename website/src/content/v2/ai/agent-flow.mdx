@@ -95,13 +95,7 @@ extend schema
 
 type Track
   @key(fields: "id")
-  @connect(
-    source: "reviews"
-    http: { GET: "/tracks/{$this.id}" }
-    selection: """
-      id
-    """
-  ) {
+  @connect(selection: "id: $this.id") {
   id: ID!
   reviews: [Review!]
     @connect(

@@ -121,18 +121,40 @@ test('rewriteInternalLinks rewrites Markdown, multiline, inline-code labels, ima
   assert.equal(rewriteInternalLinks(input, PROD_BASE, routes), expected);
 });
 
-test('generated agent-flow.md twin contains rewritten base-path-aware links when present', async () => {
+test('generated agent-flow.md twin rewrites links against its own canonical base URL (prod or preview)', () => {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const agentFlowTwin = path.resolve(__dirname, '../public/v2/ai/agent-flow.md');
   if (!fs.existsSync(agentFlowTwin)) return;
 
   const content = fs.readFileSync(agentFlowTwin, 'utf8');
-  assert.match(content, /https:\/\/the-guild\.dev\/graphql\/mesh\/v2\/protocols\/sql\.md/);
-  assert.match(
-    content,
-    /https:\/\/the-guild\.dev\/graphql\/mesh\/skills\/mesh-v2-directive-first\/SKILL\.md/,
-  );
+  const canonicalMatch = /^canonical:\s*"([^"]+)"/m.exec(content);
+  assert.ok(canonicalMatch, 'expected canonical frontmatter in agent-flow.md');
+  const base = canonicalMatch[1].replace(/\/v2\/ai\/agent-flow$/, '');
+
+  assert.ok(content.includes(`${base}/v2/protocols/sql.md`));
+  assert.ok(content.includes(`${base}/skills/mesh-v2-directive-first/SKILL.md`));
+  assert.ok(content.includes(`${base}/llms.txt`));
   assert.doesNotMatch(content, /\]\(\/v2\/protocols\/sql\)/);
+});
+
+test('rewriteInternalLinks on agent-flow.mdx works for both production and root-mounted preview bases', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const src = fs.readFileSync(
+    path.resolve(__dirname, '../src/content/v2/ai/agent-flow.mdx'),
+    'utf8',
+  );
+  const routes = new Set(['/v2/protocols/sql', '/v2/examples/music-store', '/v2/paths/hand-write']);
+
+  for (const base of [PROD_BASE, PREVIEW_BASE]) {
+    const out = rewriteInternalLinks(src, base, routes);
+    assert.ok(out.includes(`${base}/v2/protocols/sql.md`), `${base} missing sql.md`);
+    assert.ok(
+      out.includes(`${base}/skills/mesh-v2-directive-first/SKILL.md`),
+      `${base} missing skill link`,
+    );
+    assert.ok(out.includes(`${base}/llms.txt`), `${base} missing llms.txt link`);
+    assert.doesNotMatch(out, /\]\(\/v2\/protocols\/sql\)/);
+  }
 });
 
 const resolveProd = p => `${PROD_BASE}${p}`;

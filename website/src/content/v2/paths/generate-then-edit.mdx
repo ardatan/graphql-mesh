@@ -169,20 +169,15 @@ type Query {
 }
 ```
 
-After edit -- extend a catalog entity (resolvable `@key` with type-level entity `@connect`, plus
-field `@connect`). Binders use `$this.id` on `Track` and `Track.reviews`:
+After edit -- extend a catalog entity (resolvable `@key` with a virtual type-level `@connect`
+returning `$this.id`, plus field-level `@connect` calling the Reviews API's
+`GET /reviews?trackId=...` route). Binders use `$this.id` on `Track` and `Track.reviews`:
 
 {/* prettier-ignore */}
-```graphql {2-9,13}
+```graphql {2-3,7}
 type Track
   @key(fields: "id")
-  @connect(
-    source: "reviews"
-    http: { GET: "/tracks/{$this.id}" }
-    selection: """
-      id
-    """
-  ) {
+  @connect(selection: "id: $this.id") {
   id: ID!
   reviews: [Review!]
     @connect(
