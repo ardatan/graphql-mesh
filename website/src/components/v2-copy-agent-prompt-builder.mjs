@@ -54,7 +54,7 @@ const MESH_FAMILY_SPECS = {
 };
 
 const SHARED_INTRO_PARAGRAPH =
-  'Mesh v2 docs cover three authoring paths (Generate, Hand-write, Generate-then-edit). As an agent, prefer Hand-write selective .graphql subgraph SDL first; use Generate + filter (Compose transforms or Generate-then-edit) for large upstream specs (big OpenAPI, wide SQL schemas, protobuf).';
+  'GraphQL Mesh docs cover three authoring paths (Generate, Hand-write, Generate-then-edit). As an agent, prefer Hand-write selective .graphql subgraph SDL first; use Generate + filter (Compose transforms or Generate-then-edit) for large upstream specs (big OpenAPI, wide SQL schemas, protobuf).';
 
 const VALIDATION_LINE =
   'Validate with mesh-compose, then serve on Hive Gateway (full Mesh surface) or Apollo Router (Connect-compatible).';
@@ -64,43 +64,43 @@ const PROTOCOL_CONFIG = {
     specs: [MESH_FAMILY_SPECS.sql, CORE_SPEC],
     focus:
       'SQL subgraphs with @sql (ROW, ROWS, CONNECTION, COUNT, INSERT, UPDATE, DELETE), @omnigraph/sql, and @graphql-mesh/transport-sql on Hive Gateway (or Serve Subgraph behind Apollo Router).',
-    task: 'Author selective Mesh v2 SQL subgraph SDL using @link federation/v2.6, @sql, and @transport(kind: "sql") from the specs above (include @composeDirective + local directive definitions, GraphQLField: SQLColumn selection aliases, and type-level $this entity resolvers). Compose with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-sql (or Serve Subgraph behind Apollo Router).',
+    task: 'Author selective GraphQL Mesh SQL subgraph SDL using @link federation/v2.6, @sql, and @transport(kind: "sql") from the specs above (include @composeDirective + local directive definitions, GraphQLField: SQLColumn selection aliases, and type-level $this entity resolvers). Compose with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-sql (or Serve Subgraph behind Apollo Router).',
   },
   protobuf: {
     specs: [MESH_FAMILY_SPECS.protobuf, CORE_SPEC],
     focus:
       'Protobuf / gRPC subgraphs with @protobuf__rpc field-number args/selection mapping and @graphql-mesh/transport-protobuf on Hive Gateway (or Serve Subgraph behind Apollo Router).',
-    task: 'Author selective Mesh v2 Protobuf/gRPC subgraph SDL using @link federation/v2.6, @protobuf__rpc, and @transport(kind: "protobuf") from the specs above (include @composeDirective + local directive definitions). Compose with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-protobuf (or Serve Subgraph behind Apollo Router).',
+    task: 'Author selective GraphQL Mesh Protobuf/gRPC subgraph SDL using @link federation/v2.6, @protobuf__rpc, and @transport(kind: "protobuf") from the specs above (include @composeDirective + local directive definitions). Compose with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-protobuf (or Serve Subgraph behind Apollo Router).',
   },
   thrift: {
     specs: [MESH_FAMILY_SPECS.thrift, CORE_SPEC],
     focus:
       'Binary Thrift RPC subgraphs with @thrift__rpc (CALL/ONEWAY) and @graphql-mesh/transport-thrift on Hive Gateway; TJSON over HTTP uses HTTP/REST Connectors (@connect).',
-    task: 'Author selective Mesh v2 Thrift subgraph SDL using @link federation/v2.6, @thrift__rpc, and @transport(kind: "thrift") from the specs above (include @composeDirective + local directive definitions). Compose with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-thrift.',
+    task: 'Author selective GraphQL Mesh Thrift subgraph SDL using @link federation/v2.6, @thrift__rpc, and @transport(kind: "thrift") from the specs above (include @composeDirective + local directive definitions). Compose with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-thrift.',
   },
   mongo: {
     specs: [MESH_FAMILY_SPECS.mongo, CORE_SPEC],
     focus:
       'MongoDB subgraphs with @mongo__* operation directives (@mongo__findOne, @mongo__find, CRUD) and @graphql-mesh/transport-mongo on Hive Gateway (or Serve Subgraph behind Apollo Router).',
-    task: 'Author selective Mesh v2 MongoDB subgraph SDL using @link federation/v2.6, @mongo__*, and @transport(kind: "mongo") from the specs above (include @composeDirective + local directive definitions). Compose with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-mongo.',
+    task: 'Author selective GraphQL Mesh MongoDB subgraph SDL using @link federation/v2.6, @mongo__*, and @transport(kind: "mongo") from the specs above (include @composeDirective + local directive definitions). Compose with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-mongo.',
   },
   neo4j: {
     specs: [MESH_FAMILY_SPECS.neo4j, CORE_SPEC],
     focus:
       'Neo4j subgraphs using Neo4j GraphQL directives (@node, @relationship, @relationshipProperties) with @transport(kind: "neo4j") and @graphql-mesh/transport-neo4j on Hive Gateway.',
-    task: 'Author Mesh v2 Neo4j subgraph SDL using @link federation/v2.6, the Neo4j spec, and @transport(kind: "neo4j") above (include @composeDirective + local directive definitions). Compose with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-neo4j.',
+    task: 'Author GraphQL Mesh Neo4j subgraph SDL using @link federation/v2.6, the Neo4j spec, and @transport(kind: "neo4j") above (include @composeDirective + local directive definitions). Compose with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-neo4j.',
   },
   'http-rest': {
     specs: [CONNECT_SPEC],
     focus:
       'HTTP/REST Connectors (@connect / @source) for OpenAPI, JSON Schema, OData, and SOAP-as-Connect (@graphql-mesh/transport-connect on Hive Gateway; native on Apollo Router for stock Connect).',
-    task: 'Author selective Mesh v2 HTTP/REST subgraph SDL using @link connect/v0.4 (@source and @connect, no @composeDirective needed; use federation/v2.6 for mesh-compose or federation/v2.14 / composition 2.14.1+ for Apollo Rover/GraphOS). Validate with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-connect (or Apollo Router for stock Connect).',
+    task: 'Author selective GraphQL Mesh HTTP/REST subgraph SDL using @link connect/v0.4 (@source and @connect, no @composeDirective needed; use federation/v2.6 for mesh-compose or federation/v2.14 / composition 2.14.1+ for Apollo Rover/GraphOS). Validate with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-connect (or Apollo Router for stock Connect).',
   },
   odata: {
     specs: [CONNECT_SPEC],
     focus:
       'OData subgraphs emitted or hand-written as HTTP/REST Connectors (@connect / @source) with $this entity paths and @odata.type selection mapping.',
-    task: 'Author selective Mesh v2 OData subgraph SDL using @link connect/v0.4 (@source and @connect) per the Connect spec above. Validate with mesh-compose and serve on Hive Gateway or Apollo Router (when Connect-compatible).',
+    task: 'Author selective GraphQL Mesh OData subgraph SDL using @link connect/v0.4 (@source and @connect) per the Connect spec above. Validate with mesh-compose and serve on Hive Gateway or Apollo Router (when Connect-compatible).',
   },
   graphql: {
     specs: [FEDERATION_SPEC, CORE_SPEC],
@@ -141,8 +141,8 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
   const root = parts[0] || 'index';
   const leaf = parts[parts.length - 1] || 'index';
 
-  let section = 'Mesh v2 docs';
-  let focus = `Mesh v2 reference page: ${pageLabel}.`;
+  let section = 'GraphQL Mesh docs';
+  let focus = `GraphQL Mesh reference page: ${pageLabel}.`;
   let specs = [];
   let skills = [];
   let related = [];
@@ -150,12 +150,12 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
   let validationLine = null;
   let task =
     taskHint?.trim() ||
-    `Use this page (${pageLabel}) as the primary reference to complete the user's Mesh v2 task.`;
+    `Use this page (${pageLabel}) as the primary reference to complete the user's GraphQL Mesh task.`;
 
   if (root === 'index' || route === '/v2') {
     section = 'Introduction';
     focus =
-      'Mesh v2 overview: GraphQL Federation subgraphs from REST, SQL, gRPC, GraphQL, and more via Generate, Hand-write, or Generate-then-edit.';
+      'GraphQL Mesh overview: GraphQL Federation subgraphs from REST, SQL, gRPC, GraphQL, and more via Generate, Hand-write, or Generate-then-edit.';
     introParagraph = SHARED_INTRO_PARAGRAPH;
     specs = [SPEC_INDEX];
     skills = [directiveSkill];
@@ -167,7 +167,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
     ];
     task =
       taskHint?.trim() ||
-      `Use this page (${pageLabel}) as the primary reference. Produce Mesh v2 subgraph SDL and Compose config appropriate to this topic; prefer selective Hand-write first, or Generate + filter when the upstream spec is large.`;
+      `Use this page (${pageLabel}) as the primary reference. Produce GraphQL Mesh subgraph SDL and Compose config appropriate to this topic; prefer selective Hand-write first, or Generate + filter when the upstream spec is large.`;
   } else if (root === 'protocols') {
     section = 'Protocols';
     const protocol = !leaf || leaf === 'index' || parts.length === 1 ? 'overview' : leaf;
@@ -175,10 +175,10 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
       specs = [SPEC_INDEX];
       related = [docLink('/v2/directives', 'Directives')];
       focus =
-        'Overview of Mesh v2 protocol families (HTTP/REST Connect, SQL, Protobuf/gRPC, Thrift, Mongo, Neo4j, GraphQL HTTP) and their transports.';
+        'Overview of GraphQL Mesh protocol families (HTTP/REST Connect, SQL, Protobuf/gRPC, Thrift, Mongo, Neo4j, GraphQL HTTP) and their transports.';
       task =
         taskHint?.trim() ||
-        'Pick the Mesh v2 protocol family that matches the upstream and outline the subgraph SDL and transport setup using the matching protocol doc and spec.';
+        'Pick the GraphQL Mesh protocol family that matches the upstream and outline the subgraph SDL and transport setup using the matching protocol doc and spec.';
     } else if (PROTOCOL_CONFIG[protocol]) {
       const cfg = PROTOCOL_CONFIG[protocol];
       specs = cfg.specs;
@@ -194,10 +194,10 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         docLink('/v2/protocols', 'Protocols overview'),
         docLink('/v2/directives', 'Directives'),
       ];
-      focus = `Mesh v2 ${protocol} protocol subgraph SDL and transport configuration.`;
+      focus = `GraphQL Mesh ${protocol} protocol subgraph SDL and transport configuration.`;
       task =
         taskHint?.trim() ||
-        `Produce selective Mesh v2 subgraph SDL for the ${protocol} upstream using this page and the specs above, then validate with mesh-compose.`;
+        `Produce selective GraphQL Mesh subgraph SDL for the ${protocol} upstream using this page and the specs above, then validate with mesh-compose.`;
     }
   } else if (root === 'paths') {
     section = 'Build your Subgraph';
@@ -253,7 +253,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
       docLink('/v2/serve/apollo-router', 'Apollo Router'),
     ];
     focus =
-      'Publish one hand-written Mesh v2 subgraph SDL to Hive Console (serve from Hive CDN on Hive Gateway) or Apollo GraphOS (rover subgraph check/publish, serve on Apollo Router with graph ref).';
+      'Publish one hand-written GraphQL Mesh subgraph SDL to Hive Console (serve from Hive CDN on Hive Gateway) or Apollo GraphOS (rover subgraph check/publish, serve on Apollo Router with graph ref).';
     task =
       taskHint?.trim() ||
       'Set up schema check, publish, and gateway serving for the described subgraph SDL on Hive Console / Hive Gateway (federation/v2.6 for mesh-compose) and/or Apollo GraphOS / Apollo Router (federation/v2.14 / composition 2.14.1+ for Connect v0.4), noting Apollo Router limits for non-Connect Mesh protocols.';
@@ -347,17 +347,18 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         docLink('/v2/ai/agent-skills', 'Agent skills'),
       ];
       focus =
-        'Multi-protocol agent assembly: turn upstream specs (OpenAPI, SQL, gRPC/Protobuf, GraphQL) and a field list into one Mesh v2 supergraph.';
+        'Multi-protocol agent assembly: turn upstream specs (OpenAPI, SQL, gRPC/Protobuf, GraphQL) and a field list into one GraphQL Mesh supergraph.';
       task =
         taskHint?.trim() ||
-        'Given the attached upstream specs and field list, assemble one Mesh v2 supergraph with selective Hand-write SDL (or Generate + filter for large specs), and validate with mesh-compose.';
+        'Given the attached upstream specs and field list, assemble one GraphQL Mesh supergraph with selective Hand-write SDL (or Generate + filter for large specs), and validate with mesh-compose.';
     } else if (leaf === 'agent-skills' || route.endsWith('/agent-skills')) {
       skills = [directiveSkill, migrationSkill];
       related = [docLink('/v2/ai', 'Agent & AI hub')];
-      focus = 'Install and use Mesh v2 Agent Skills (SKILL.md); llms.txt is only the site index.';
+      focus =
+        'Install and use GraphQL Mesh Agent Skills (SKILL.md); llms.txt is only the site index.';
       task =
         taskHint?.trim() ||
-        'Install or follow the Mesh v2 selective-expose and/or migration skills for this project.';
+        'Install or follow the GraphQL Mesh selective-expose and/or migration skills for this project.';
     } else if (leaf === 'ai-assisted-authoring' || route.endsWith('/ai-assisted-authoring')) {
       skills = [directiveSkill];
       related = [
@@ -377,7 +378,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
       focus = 'Per-page Copy prompt for agent: prompts are scoped to the current docs route.';
       task =
         taskHint?.trim() ||
-        'Explain or extend page-scoped agent prompts for Mesh v2 docs; keep prompts tied to the page, its specs, and its task.';
+        'Explain or extend page-scoped agent prompts for GraphQL Mesh docs; keep prompts tied to the page, its specs, and its task.';
     } else {
       skills = [directiveSkill, migrationSkill];
       related = [
@@ -385,7 +386,8 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         docLink('/v2/ai/agent-flow', 'Agent flow'),
         docLink('/v2/ai/copy-prompt', 'Copy prompt'),
       ];
-      focus = 'Agent & AI hub for Mesh v2: skills, agent flow, copy prompt, AI-assisted authoring.';
+      focus =
+        'Agent & AI hub for GraphQL Mesh: skills, agent flow, copy prompt, AI-assisted authoring.';
     }
   } else if (root === 'directives') {
     section = 'Directives';
@@ -406,10 +408,11 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         docLink('/v2/examples/music-store', 'Music Store Example'),
         docLink('/v2/examples/community-connectors', 'Community Connectors'),
       ];
-      focus = 'Mesh v2 worked examples across SQL, HTTP/REST Connect, gRPC/Protobuf, and GraphQL.';
+      focus =
+        'GraphQL Mesh worked examples across SQL, HTTP/REST Connect, gRPC/Protobuf, and GraphQL.';
       task =
         taskHint?.trim() ||
-        'Pick the closest Mesh v2 example and adapt its subgraph SDL and Compose config to the described sources.';
+        'Pick the closest GraphQL Mesh example and adapt its subgraph SDL and Compose config to the described sources.';
     } else {
       related = [docLink('/v2/examples', 'Examples')];
       if (exampleSlug.includes('recommendations-grpc')) {
@@ -466,7 +469,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         'Event-driven subscriptions and webhooks with @pubsubOperation / @pubsubPublish on Hive Gateway.';
       task =
         taskHint?.trim() ||
-        'Author Mesh v2 subscription/webhook SDL using the PubSub spec above and configure Hive Gateway pubsub/webhooks.';
+        'Author GraphQL Mesh subscription/webhook SDL using the PubSub spec above and configure Hive Gateway pubsub/webhooks.';
     } else if (leaf === 'auth') {
       specs = [MESH_FAMILY_SPECS.auth, FEDERATION_SPEC];
       related = [docLink('/v2/directives', 'Directives')];
@@ -499,7 +502,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         'Wire buildSubgraphSchema from @graphql-mesh/subgraph for the described subgraph SDL and custom resolvers.';
     } else {
       related = [docLink('/v2/directives', 'Directives')];
-      focus = `Mesh v2 guide: ${pageLabel}.`;
+      focus = `GraphQL Mesh guide: ${pageLabel}.`;
     }
   } else if (root === 'concepts') {
     section = 'Concepts';
@@ -509,17 +512,17 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
       specs = [FEDERATION_SPEC, CORE_SPEC];
     }
     related = leaf === 'index' ? [] : [docLink('/v2/concepts', 'Concepts overview')];
-    focus = `Mesh v2 concept: ${pageLabel}.`;
+    focus = `GraphQL Mesh concept: ${pageLabel}.`;
   } else if (root === 'architecture') {
     section = 'Architecture';
     related = [docLink('/v2/compose', 'Composition'), docLink('/v2/serve', 'Serve Supergraph')];
     focus =
-      'Mesh v2 architecture: sources, loaders/authored SDL, Composition, optional registry, and gateway transports.';
+      'GraphQL Mesh architecture: sources, loaders/authored SDL, Composition, optional registry, and gateway transports.';
   } else if (root === 'faq') {
     section = 'FAQ';
     related = [docLink('/v2', 'Introduction')];
     focus =
-      'Mesh v2 FAQ: gateway choice, Serve Subgraph vs Serve Supergraph, transforms, migration.';
+      'GraphQL Mesh FAQ: gateway choice, Serve Subgraph vs Serve Supergraph, transforms, migration.';
   }
 
   // Deduplicate related links against this page's .md twin so this page is always #1 alone.
@@ -561,7 +564,7 @@ export function buildPrompt(route, title, taskHint, resolveUrl = defaultResolveU
   ];
 
   const lines = [
-    'You are working with GraphQL Mesh v2.',
+    'You are working with GraphQL Mesh.',
     '',
     `Current docs page: ${ctx.pageLabel}`,
     `Path: ${route}`,

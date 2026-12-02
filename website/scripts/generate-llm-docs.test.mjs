@@ -161,15 +161,17 @@ test('rewriteInternalLinks on agent-flow.mdx works for both production and root-
 const resolveProd = p => `${PROD_BASE}${p}`;
 
 test('buildPrompt keeps general overview and general links on /v2 intro only', () => {
-  const intro = buildPrompt('/v2', 'Mesh v2', undefined, resolveProd);
+  const intro = buildPrompt('/v2', 'GraphQL Mesh', undefined, resolveProd);
   const sql = buildPrompt('/v2/protocols/sql', 'SQL', undefined, resolveProd);
 
   assert.notEqual(intro, sql);
+  assert.match(intro, /^You are working with GraphQL Mesh\./);
+  assert.doesNotMatch(intro, /Mesh v2/);
   assert.doesNotMatch(intro, /equal weight|good starting path/i);
   assert.match(intro, /Generate, Hand-write, Generate-then-edit/);
   assert.match(intro, /prefer Hand-write selective \.graphql subgraph SDL first/i);
   assert.match(intro, /https:\/\/specs\.graphql-mesh\.dev\//);
-  assert.match(intro, /1\. This page \(Mesh v2\): https:\/\/graphql-mesh\.dev\/v2\.md/);
+  assert.match(intro, /1\. This page \(GraphQL Mesh\): https:\/\/graphql-mesh\.dev\/v2\.md/);
   assert.match(intro, /Site index for LLMs: https:\/\/graphql-mesh\.dev\/llms\.txt$/m);
   assert.match(intro, /mesh-v2-directive-first\/SKILL\.md/);
   const genPos = intro.indexOf('/v2/paths/generate.md');

@@ -1,12 +1,12 @@
 ---
 name: mesh-v2-directive-first
 description: >-
-  Author and assemble GraphQL Mesh v2 supergraphs with selective Hand-write SDL (@connect / Mesh
+  Author and assemble GraphQL Mesh supergraphs with selective Hand-write SDL (@connect / Mesh
   protocol directives), or Generate + filter for large specs across OpenAPI, SQL, gRPC, GraphQL, and
-  more. Use for Mesh v2 setups and AI-assisted subgraph authoring.
+  more. Use for GraphQL Mesh setups and AI-assisted subgraph authoring.
 ---
 
-# Mesh v2: selective expose
+# GraphQL Mesh: selective expose
 
 ## Paths
 

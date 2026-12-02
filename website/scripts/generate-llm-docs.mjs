@@ -323,7 +323,7 @@ function main() {
     '',
     '## Agent skills (preferred agent lever)',
     '',
-    'Skills teach the recommended Mesh v2 path. Use these before relying on this index alone.',
+    'Skills teach the recommended GraphQL Mesh path. Use these before relying on this index alone.',
     '',
     ...skills.map(s => `- [${s.name}](${s.url})`),
     skills.length ? '' : '- (no skills published yet)',
@@ -332,7 +332,7 @@ function main() {
     '',
     `- [Mesh directive specs (llms.txt)](${specsLlms})`,
     '',
-    '## Mesh v2 documentation (site-for-LLMs page index)',
+    '## GraphQL Mesh documentation (site-for-LLMs page index)',
     '',
     ...pages.map(p => {
       const desc = p.description ? `: ${p.description}` : '';

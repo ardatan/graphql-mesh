@@ -34,13 +34,13 @@ function v2RouteFromMdxPath(mdxPath: string[] | undefined): string | null {
 
 const AGENT_TASK_HINTS: Record<string, string> = {
   '/v2/ai/agent-flow':
-    'Given OpenAPI and/or SQL and/or gRPC/proto and/or .graphql inputs plus a field list, assemble one Mesh v2 supergraph with selective Hand-write SDL (or Generate + filter for large specs), and validate with mesh-compose.',
+    'Given OpenAPI and/or SQL and/or gRPC/proto and/or .graphql inputs plus a field list, assemble one GraphQL Mesh supergraph with selective Hand-write SDL (or Generate + filter for large specs), and validate with mesh-compose.',
   '/v2/ai/agent-skills':
-    'Install or follow the Mesh v2 selective-expose and migration skills for this project.',
+    'Install or follow the GraphQL Mesh selective-expose and migration skills for this project.',
   '/v2/ai/copy-prompt':
-    'Use or extend page-scoped agent prompts (path, title, section skills/task) for Mesh v2 docs.',
+    'Use or extend page-scoped agent prompts (path, title, section skills/task) for GraphQL Mesh docs.',
   '/v2/ai':
-    'Orient on Mesh v2 Agent & AI docs: skills, agent flow, copy prompt, and AI-assisted authoring.',
+    'Orient on GraphQL Mesh Agent & AI docs: skills, agent flow, copy prompt, and AI-assisted authoring.',
   '/v2/guides/migration':
     'Migrate this project to Mesh v2 using the migration skill; selective .graphql or Generate + filter as appropriate.',
   '/v2/paths/hand-write':

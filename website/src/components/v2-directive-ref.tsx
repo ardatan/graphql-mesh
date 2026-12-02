@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 /**
- * Reusable Mesh v2 directive / API term link: hover shows a short description,
+ * Reusable GraphQL Mesh directive / API term link: hover shows a short description,
  * click jumps to `/v2/directives#...` (or another docs page).
  */
 
@@ -192,7 +192,7 @@ const CONCEPTS = {
   gateway: {
     label: 'Gateway',
     href: '/v2/concepts/gateway',
-    description: 'Runtime that executes the graph (federation gateway peers in Mesh v2).',
+    description: 'Runtime that executes the graph (federation gateway peers in GraphQL Mesh).',
   },
   composition: {
     label: 'Composition',
@@ -323,7 +323,7 @@ export function DirectiveRef({
   );
 }
 
-/** Link a Mesh v2 API / product term to its docs page. */
+/** Link a GraphQL Mesh API / product term to its docs page. */
 export function ApiRef({ name, children, label, className }: RefProps & { name: ApiTermName }) {
   const entry = API_TERMS[name];
   return (
@@ -333,7 +333,7 @@ export function ApiRef({ name, children, label, className }: RefProps & { name: 
   );
 }
 
-/** Link a Mesh v2 concept term to `/v2/concepts/...`. */
+/** Link a GraphQL Mesh concept term to `/v2/concepts/...`. */
 export function ConceptRef({ name, children, label, className }: RefProps & { name: ConceptName }) {
   const entry = CONCEPTS[name];
   return (
@@ -343,7 +343,7 @@ export function ConceptRef({ name, children, label, className }: RefProps & { na
   );
 }
 
-/** Link a Mesh v2 protocol family to `/v2/protocols/{slug}`. */
+/** Link a GraphQL Mesh protocol family to `/v2/protocols/{slug}`. */
 export function ProtocolRef({
   name,
   children,

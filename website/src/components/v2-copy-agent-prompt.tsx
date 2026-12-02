@@ -39,7 +39,7 @@ export function buildPrompt(
 }
 
 /**
- * Per-page "Copy prompt for agent" control for Mesh v2 docs.
+ * Per-page "Copy prompt for agent" control for GraphQL Mesh docs.
  * Prompt text is scoped to the current route (path, title, specs, skills, task).
  */
 export function V2CopyAgentPrompt({ route, title, taskHint }: Props) {
