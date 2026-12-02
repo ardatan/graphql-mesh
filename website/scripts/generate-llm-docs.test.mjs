@@ -362,3 +362,16 @@ test('generated llms.txt links all point at the same origin as the generated twi
     assert.equal(u.origin, origin, `${u.href} should use ${origin}`);
   }
 });
+
+test('default OG and Twitter metadata use the production OG image and a large summary card', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const metadata = fs.readFileSync(path.resolve(__dirname, '../src/app/metadata.tsx'), 'utf8');
+  assert.match(metadata, /ogImageUrl = 'https:\/\/graphql-mesh\.dev\/graphql-mesh-og\.png'/);
+  assert.match(metadata, /openGraph:[\s\S]*url: ogImageUrl/);
+  assert.match(metadata, /twitter:[\s\S]*card: 'summary_large_image'[\s\S]*images: \[ogImageUrl\]/);
+
+  const png = fs.readFileSync(path.resolve(__dirname, '../public/graphql-mesh-og.png'));
+  assert.equal(png.subarray(1, 4).toString('ascii'), 'PNG');
+  assert.equal(png.readUInt32BE(16), 1200);
+  assert.equal(png.readUInt32BE(20), 630);
+});
