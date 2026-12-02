@@ -8992,7 +8992,6 @@ __metadata:
     "@types/lodash.get": "npm:4.4.9"
     "@types/mkdirp": "npm:2.0.0"
     "@types/rimraf": "npm:4.0.5"
-    "@types/ws": "npm:8.18.2"
     "@types/yargs": "npm:17.0.35"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     "@whatwg-node/server": "npm:^0.13.3"
@@ -10197,11 +10196,9 @@ __metadata:
     "@graphql-mesh/utils": "npm:^0.107.3"
     "@graphql-tools/executor-graphql-ws": "workspace:*"
     "@graphql-tools/utils": "npm:^13.2.3"
-    "@types/ws": "npm:^8.18.2"
     graphql: "npm:17.1.0"
     graphql-ws: "npm:^6.4.3"
     tslib: "npm:^2.9.1"
-    ws: "npm:^8.23.0"
   peerDependencies:
     graphql: ^16.9.0 || ^17.0.0
   languageName: unknown
@@ -10414,13 +10411,10 @@ __metadata:
   dependencies:
     "@graphql-tools/executor-common": "workspace:*"
     "@graphql-tools/utils": "npm:^13.2.3"
-    "@types/ws": "npm:^8.18.2"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     graphql: "npm:17.1.0"
     graphql-ws: "npm:^6.4.3"
-    isows: "npm:^1.0.8"
     tslib: "npm:^2.9.1"
-    ws: "npm:^8.23.0"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
   languageName: unknown
@@ -31178,15 +31172,6 @@ __metadata:
   peerDependencies:
     ws: "*"
   checksum: 10c0/a058ac8b5e6efe9e46252cb0bc67fd325005d7216451d1a51238bc62d7da8486f828ef017df54ddf742e0fffcbe4b1bcc2a66cc115b027ed0180334cd18df252
-  languageName: node
-  linkType: hard
-
-"isows@npm:^1.0.8":
-  version: 1.0.8
-  resolution: "isows@npm:1.0.8"
-  peerDependencies:
-    ws: "*"
-  checksum: 10c0/99c1066b00612df3988692739c5317c3caa4e79975b6e22f1dd4e75b9edab30657d3300ff78e077bf60680f529aadfedbfe3e33d177a0557900ed37283322e9f
   languageName: node
   linkType: hard
 
