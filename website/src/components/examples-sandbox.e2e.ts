@@ -53,11 +53,10 @@ test('switches and loads StackExchange example', async ({ page }) => {
     await page.waitForTimeout(500);
   }
 
-  // Local Next.js ExamplesSandbox updates iframe.title to the selected example dir.
-  // Prod Astro/website-router keeps title="GraphQL Mesh Example" and only postMessages set-dir.
-  const sandboxIframe = againstProd
-    ? page.locator('[data-examples-sandbox] iframe')
-    : page.locator(`iframe[title="${SELECTED_EXAMPLE}"]`);
+  // The Next.js ExamplesSandbox (served both locally and in prod, since this site is
+  // graphql-mesh.dev) updates iframe.title to the selected example dir before it postMessages
+  // set-dir, so the same selector works for both URLs.
+  const sandboxIframe = page.locator(`iframe[title="${SELECTED_EXAMPLE}"]`);
 
   // Retry the selection, since it can be dispatched before the page is hydrated
   // (or before the iframe is mounted), in which case it's silently ignored.
