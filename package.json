@@ -64,7 +64,6 @@
     "test:gql16": "cross-env \"JEST=1\" \"GRAPHQL_VERSION=16\" jest --forceExit --no-watchman",
     "test:gql17": "cross-env \"JEST=1\" \"GRAPHQL_VERSION=17\" jest --forceExit --no-watchman",
     "test:integration": "cross-env \"JEST=1\" \"INTEGRATION_TEST=true\" jest --forceExit --no-watchman",
-    "test:integration:leak": "cross-env \"JEST=1\" \"LEAK_TEST=1\" \"INTEGRATION_TEST=true\" jest --detectOpenHandles --detectLeaks --no-watchman",
     "test:leak": "cross-env \"JEST=1\" \"LEAK_TEST=1\" jest --detectOpenHandles --detectLeaks --no-watchman",
     "test:website": "playwright test --config ./website/playwright.config.ts --retries 3",
     "typecheck": "yarn generate-config-schema && tsc -p tsconfig.json --noEmit"

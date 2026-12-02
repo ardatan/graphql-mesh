@@ -26,12 +26,6 @@ const BASE_TEST_MATCH = [
 ];
 
 const LEAK_EXCLUSIONS = [
-  '!**/examples/grpc-reflection-example/**',
-  '!**/examples/sqlite-*/**',
-  '!**/examples/mongoose-*/**',
-  '!**/examples/mysql-*/**',
-  '!**/examples/v1-next/mysql-*/**',
-  '!**/examples/federation-example/tests/polling.test.ts',
   // Imports grafast / @dataplan/pg (process-lifetime handles).
   '!**/packages/transports/sql/test/pg-registry.test.ts',
   '!**/packages/transports/sql/test/pg-plans.test.ts',
@@ -66,11 +60,6 @@ const INTEGRATION_SCOPE = [
   '**/packages/plugins/newrelic/tests/**',
   `!${E2E_TEST_PATTERN}`,
 ];
-
-// The newrelic suites are not run under leak detection.
-const INTEGRATION_LEAK_SCOPE = INTEGRATION_SCOPE.map(glob =>
-  glob === '**/packages/plugins/newrelic/tests/**' ? `!${glob}` : glob,
-);
 
 const E2E_TEST_MATCH = [E2E_TEST_PATTERN];
 
@@ -162,10 +151,6 @@ const projects = {
     ...sharedProjectConfig,
     testMatch: [...BASE_TEST_MATCH, ...INTEGRATION_SCOPE],
   },
-  'integration-leak': {
-    ...sharedProjectConfig,
-    testMatch: [...BASE_TEST_MATCH, ...LEAK_EXCLUSIONS, ...INTEGRATION_LEAK_SCOPE],
-  },
   e2e: {
     ...sharedProjectConfig,
     testMatch: E2E_TEST_MATCH,
@@ -177,7 +162,7 @@ const projects = {
 // pick one through moduleNameMapper without `yarn match-graphql` + reinstall.
 // Variants share the snapshot files with the plain projects: the SDL snapshot serializer
 // canonicalizes the version specific output.
-const GRAPHQL_VARIANT_PROJECTS = ['unit', 'unit-leak', 'integration', 'integration-leak'];
+const GRAPHQL_VARIANT_PROJECTS = ['unit', 'unit-leak', 'integration'];
 const GRAPHQL_VERSIONS = ['16', '17'];
 
 for (const baseName of GRAPHQL_VARIANT_PROJECTS) {
@@ -207,8 +192,14 @@ function selectDefaultProject() {
   if (process.env.E2E_TEST) {
     return 'e2e';
   }
-  const kind = process.env.INTEGRATION_TEST ? 'integration' : 'unit';
-  const name = process.env.LEAK_TEST ? `${kind}-leak` : kind;
+  if (process.env.INTEGRATION_TEST && process.env.LEAK_TEST) {
+    throw new Error('integration-leak is no longer supported; run integration or leak separately');
+  }
+  const name = process.env.INTEGRATION_TEST
+    ? 'integration'
+    : process.env.LEAK_TEST
+      ? 'unit-leak'
+      : 'unit';
   const graphqlVersion = process.env.GRAPHQL_VERSION;
   if (!graphqlVersion) {
     return name;
