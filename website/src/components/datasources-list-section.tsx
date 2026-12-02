@@ -64,10 +64,11 @@ export function DatasourcesListSection(props: React.HTMLAttributes<HTMLDivElemen
     >
       <DecorationIsolation className="absolute">
         <MeshLogoIcon
+          variant="light"
           decorative
           width={871}
           height={865}
-          className="text-beige-300/60 right-0 bottom-0 absolute translate-x-1/2 translate-y-1/2"
+          className="pointer-events-none absolute bottom-0 right-0 translate-x-1/2 translate-y-1/2 select-none opacity-[0.07]"
         />
       </DecorationIsolation>
       <Heading as="h3" size="md" className="text-center relative">

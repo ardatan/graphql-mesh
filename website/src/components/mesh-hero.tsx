@@ -55,12 +55,14 @@ function MeshDecorations() {
   return (
     <DecorationIsolation className="-z-10">
       <MeshLogoIcon
+        variant="dark"
         decorative
-        className="absolute left-[-200px] top-[calc(50%-200px)] size-[400px] text-white/15"
+        className="pointer-events-none absolute left-[-200px] top-[calc(50%-200px)] size-[400px] select-none opacity-15"
       />
       <MeshLogoIcon
+        variant="dark"
         decorative
-        className="absolute size-[640px] bottom-[-327px] right-[-316px] text-white/15 max-md:hidden"
+        className="pointer-events-none absolute bottom-[-327px] right-[-316px] size-[640px] select-none opacity-15 max-md:hidden"
       />
     </DecorationIsolation>
   );
@@ -68,8 +70,8 @@ function MeshDecorations() {
 
 function MeshLogoStylized() {
   return (
-    <div className="flex size-24 items-center justify-center rounded-3xl border border-white/50 bg-gradient-to-br from-[#064A45] to-[#042B29] shadow-lg backdrop-blur-sm">
-      <MeshLogoIcon className="size-16" />
+    <div className="flex size-24 items-center justify-center rounded-3xl border border-white/80 bg-white/90 shadow-lg backdrop-blur-sm dark:border-white/20 dark:bg-[#042B29]">
+      <MeshLogoIcon decorative className="size-16" />
     </div>
   );
 }
