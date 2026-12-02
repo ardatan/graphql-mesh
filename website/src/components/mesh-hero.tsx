@@ -6,7 +6,7 @@ import {
   GitHubIcon,
   Heading,
 } from '@theguild/components';
-import { HeroContainer, HeroContainerProps, HeroFeatures, HeroLinks } from './hero';
+import { HeroContainer, HeroFeatures, HeroLinks, type HeroContainerProps } from './hero';
 import { MeshLogoIcon } from './mesh-logo';
 
 export function MeshHero(props: HeroContainerProps) {
