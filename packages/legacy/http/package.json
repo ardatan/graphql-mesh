@@ -50,7 +50,6 @@
     "@types/lodash.get": "4.4.9",
     "@types/mkdirp": "2.0.0",
     "@types/rimraf": "4.0.5",
-    "@types/ws": "8.18.2",
     "@types/yargs": "17.0.35",
     "graphql": "17.1.0"
   },

@@ -9,7 +9,6 @@ import {
   type Client as WSClient,
   type ClientOptions as WSClientOptions,
 } from 'graphql-ws';
-import webSocketImpl from 'ws';
 import { createTenv, getAvailablePort } from '@e2e/tenv';
 import { fetch } from '@whatwg-node/fetch';
 import { TOKEN } from './services/products/server';
@@ -42,7 +41,6 @@ describe.each(subscriptionsClientFactories)('with %s', (_protocol, createClient)
       headers,
       connectionParams: headers,
       fetchFn: fetch,
-      webSocketImpl,
     });
 
     const sub = client.iterate({
@@ -110,7 +108,6 @@ describe.each(subscriptionsClientFactories)('with %s', (_protocol, createClient)
       headers,
       connectionParams: headers,
       fetchFn: fetch,
-      webSocketImpl,
     });
 
     const query = /* GraphQL */ `
@@ -149,7 +146,6 @@ describe.each(subscriptionsClientFactories)('with %s', (_protocol, createClient)
       url: `${publicUrl}/graphql`,
       retryAttempts: 0,
       fetchFn: fetch,
-      webSocketImpl,
     });
 
     const sub = client.iterate({
