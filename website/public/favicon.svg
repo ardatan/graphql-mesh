@@ -1,8 +1,38 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <style>.bg{fill:#ffffff}.fg{fill:#042b29}.stroke{stroke:#042b29}@media(prefers-color-scheme:dark){.bg{fill:#042b29}.fg{fill:#eaf9f9}.stroke{stroke:#eaf9f9}}</style>
+  <style>
+    .bg {
+      fill: #ffffff;
+    }
+    .fg {
+      fill: #042b29;
+    }
+    .stroke {
+      stroke: #042b29;
+    }
+    @media (prefers-color-scheme: dark) {
+      .bg {
+        fill: #042b29;
+      }
+      .fg {
+        fill: #eaf9f9;
+      }
+      .stroke {
+        stroke: #eaf9f9;
+      }
+    }
+  </style>
   <polygon class="bg" points="16,2.2 27.95,9.1 27.95,22.9 16,29.8 4.05,22.9 4.05,9.1" />
   <polygon fill="#44ecd2" points="19.88,4.44 27.95,9.1 22.87,12.03 14.8,7.38" />
   <polygon fill="#02d7b7" points="22.87,12.03 27.95,9.1 27.95,15.31 22.87,18.24" />
-  <polygon class="stroke" fill="none" stroke-width="2.5" stroke-linejoin="round" points="16,2.2 27.95,9.1 27.95,22.9 16,29.8 4.05,22.9 4.05,9.1" />
-  <path class="fg" d="M10.9 22 L10.9 11.8 L12.85 11.8 L16 17.35 L19.15 11.8 L21.1 11.8 L21.1 22 L19.15 22 L19.15 15.5 L16.85 20.05 L15.15 20.05 L12.85 15.5 L12.85 22 Z" />
+  <polygon
+    class="stroke"
+    fill="none"
+    stroke-width="2.5"
+    stroke-linejoin="round"
+    points="16,2.2 27.95,9.1 27.95,22.9 16,29.8 4.05,22.9 4.05,9.1"
+  />
+  <path
+    class="fg"
+    d="M10.9 22 L10.9 11.8 L12.85 11.8 L16 17.35 L19.15 11.8 L21.1 11.8 L21.1 22 L19.15 22 L19.15 15.5 L16.85 20.05 L15.15 20.05 L12.85 15.5 L12.85 22 Z"
+  />
 </svg>
