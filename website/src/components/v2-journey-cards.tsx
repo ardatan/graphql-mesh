@@ -1,8 +1,9 @@
 import { InfoCard } from '@theguild/components';
 
 /**
- * Equal-weight Mesh v2 journey cards (Generate / Hand-write / Generate-then-edit).
- * Uses landing-page InfoCard styling -- no primary funnel.
+ * Mesh v2 journey cards (Generate / Hand-write / Generate-then-edit).
+ * Start with Generate for a fast first subgraph, move to Generate-then-edit to trim and own
+ * the SDL, or use Hand-write as the advanced, selective, directive-first and agent-friendly path.
  */
 export function V2JourneyCards() {
   return (
