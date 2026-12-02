@@ -149,11 +149,106 @@ function ensureDir(filePath) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
 }
 
-function writeMarkdownTwin(file, route) {
+export function rewriteInternalUrl(url, baseUrl = siteUrl, knownRoutes = null) {
+  if (!url || !url.startsWith('/') || url.startsWith('//')) return url;
+  const base = baseUrl.replace(/\/$/, '');
+  let basePath = '';
+  try {
+    basePath = new URL(base).pathname.replace(/\/$/, '');
+  } catch {
+    basePath = '';
+  }
+
+  const m = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(url);
+  if (!m) return url;
+  const [, rawPath, query = '', hash = ''] = m;
+
+  let relPath = rawPath;
+  if (basePath && (relPath === basePath || relPath.startsWith(`${basePath}/`))) {
+    relPath = relPath.slice(basePath.length) || '/';
+  }
+
+  const normalized = relPath.length > 1 ? relPath.replace(/\/+$/, '') : relPath;
+  const hasExtension = /\/[^/]+\.[a-z0-9]+$/i.test(normalized);
+  const isV2Twin =
+    !hasExtension &&
+    (knownRoutes
+      ? knownRoutes.has(normalized)
+      : normalized === '/v2' || normalized.startsWith('/v2/'));
+
+  if (isV2Twin) {
+    return `${base}${normalized}.md${query}${hash}`;
+  }
+
+  return `${base}${relPath}${query}${hash}`;
+}
+
+function rewriteProseChunk(chunk, baseUrl, knownRoutes) {
+  // Priority order:
+  // 1. Inline code spans (preserved verbatim so examples like `[a](/v2/foo)` stay untouched)
+  // 2. Markdown links/images (allows inline code inside label and single-newline wrapped labels)
+  // 3. JSX href="/..." or href='/...' attributes (e.g. <Cards.Card href="/v2/..." />)
+  const tokenRe =
+    /(`+)(?:(?!\1)[\s\S])+?\1|(\[(?:`[^`\n]*`|[^[\]`\n]|\n(?!\n))*\]\()(\/(?!\/)[^)\s]+)((?:\s+(?:"[^"]*"|'[^']*'))?\))|(\bhref=)(["'])(\/(?!\/)[^"']+)\6/g;
+
+  return chunk.replace(
+    tokenRe,
+    (match, _codeTicks, mdPrefix, mdUrl, mdSuffix, hrefPrefix, hrefQuote, hrefUrl) => {
+      if (mdPrefix && mdUrl) {
+        return `${mdPrefix}${rewriteInternalUrl(mdUrl, baseUrl, knownRoutes)}${mdSuffix}`;
+      }
+      if (hrefPrefix && hrefUrl) {
+        return `${hrefPrefix}${hrefQuote}${rewriteInternalUrl(hrefUrl, baseUrl, knownRoutes)}${hrefQuote}`;
+      }
+      return match;
+    },
+  );
+}
+
+export function rewriteInternalLinks(body, baseUrl = siteUrl, knownRoutes = null) {
+  const lines = body.split('\n');
+  const out = [];
+  let proseBuf = [];
+  let fenceChar = null;
+  let fenceLen = 0;
+
+  const flushProse = () => {
+    if (proseBuf.length === 0) return;
+    out.push(rewriteProseChunk(proseBuf.join('\n'), baseUrl, knownRoutes));
+    proseBuf = [];
+  };
+
+  for (const line of lines) {
+    if (!fenceChar) {
+      const open = /^\s*(`{3,}|~{3,})/.exec(line);
+      if (open) {
+        flushProse();
+        fenceChar = open[1][0];
+        fenceLen = open[1].length;
+        out.push(line);
+      } else {
+        proseBuf.push(line);
+      }
+    } else {
+      out.push(line);
+      const close = new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`);
+      if (close.test(line)) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+    }
+  }
+  flushProse();
+
+  return out.join('\n');
+}
+
+function writeMarkdownTwin(file, route, knownRoutes) {
   const raw = fs.readFileSync(file, 'utf8');
   const { data, body } = parseFrontmatter(raw);
   const title = data.title || firstHeading(body) || route;
   const description = data.description || '';
+  const rewrittenBody = rewriteInternalLinks(body.trim(), siteUrl, knownRoutes);
   const front = [
     '---',
     `title: ${JSON.stringify(title)}`,
@@ -169,7 +264,7 @@ function writeMarkdownTwin(file, route) {
       ? path.join(publicRoot, 'v2.md')
       : path.join(publicRoot, `${route.slice(1)}.md`);
   ensureDir(outPath);
-  fs.writeFileSync(outPath, `${front}\n\n${body.trim()}\n`);
+  fs.writeFileSync(outPath, `${front}\n\n${rewrittenBody}\n`);
   return { route, title, description };
 }
 
@@ -204,9 +299,10 @@ function main() {
     if (!byRoute.has(entry.route)) byRoute.set(entry.route, entry);
   }
 
+  const knownRoutes = new Set(byRoute.keys());
   const pages = [];
   for (const entry of byRoute.values()) {
-    pages.push(writeMarkdownTwin(entry.file, entry.route));
+    pages.push(writeMarkdownTwin(entry.file, entry.route, knownRoutes));
   }
 
   // Also expose /v2/index.md twin for agents that append index
@@ -251,4 +347,9 @@ function main() {
   );
 }
 
-main();
+const isDirectRun =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectRun) {
+  main();
+}
