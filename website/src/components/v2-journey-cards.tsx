@@ -1,37 +1,39 @@
 import { InfoCard } from '@theguild/components';
 
 /**
- * Mesh v2 journey cards -- equal-weight peers. Selective expose (Hand-write) is a
- * good starting path; Generate + filter is also valid, especially for large specs.
+ * Mesh v2 journey cards -- human-facing order:
+ * 1. Generate (fastest starting path)
+ * 2. Generate-then-edit (trim and own emitted SDL)
+ * 3. Hand-write (advanced, selective, directive-first, and agent-friendly path)
  */
 export function V2JourneyCards() {
   return (
     <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:gap-4 md:mt-8 md:gap-6">
-      <InfoCard
-        href="/v2/paths/hand-write"
-        heading="Hand-write"
-        icon={<HandWriteIcon />}
-        className="flex-1 basis-full rounded-2xl sm:basis-[calc(50%-0.5rem)] md:basis-0 md:rounded-3xl"
-      >
-        Selective connect/expose in <code>.graphql</code> (<code>@connect</code> / protocol
-        directives). A good starting path for owned SDL.
-      </InfoCard>
       <InfoCard
         href="/v2/paths/generate"
         heading="Generate"
         icon={<GenerateIcon />}
         className="flex-1 basis-full rounded-2xl sm:basis-[calc(50%-0.5rem)] md:basis-0 md:rounded-3xl"
       >
-        Emit from OpenAPI, SQL, protobuf, and more via <code>mesh.config.ts</code>. Strong for large
-        specs -- then filter or edit.
+        Emit Federation-ready SDL from OpenAPI, SQL, protobuf, and more via{' '}
+        <code>mesh.config.ts</code>. Fastest starting path for most teams.
       </InfoCard>
       <InfoCard
         href="/v2/paths/generate-then-edit"
         heading="Generate-then-edit"
         icon={<EditIcon />}
+        className="flex-1 basis-full rounded-2xl sm:basis-[calc(50%-0.5rem)] md:basis-0 md:rounded-3xl"
+      >
+        Generate once, trim to the fields you need, own the <code>.graphql</code>, and re-compose.
+      </InfoCard>
+      <InfoCard
+        href="/v2/paths/hand-write"
+        heading="Hand-write"
+        icon={<HandWriteIcon />}
         className="flex-1 basis-full rounded-2xl sm:basis-full md:basis-0 md:rounded-3xl"
       >
-        Generate once, trim to the fields you need, own the SDL, re-compose.
+        Advanced, selective, and agent-friendly path: author committed <code>.graphql</code>{' '}
+        directly with <code>@connect</code> or Mesh protocol directives.
       </InfoCard>
     </div>
   );

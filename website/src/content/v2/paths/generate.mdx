@@ -9,9 +9,10 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Generate
 
-**Strong path for large specs:** emit from loaders, then filter (Compose transforms or
-[Generate-then-edit](/v2/paths/generate-then-edit)). Peer to selective
-[Hand-write](/v2/paths/hand-write) -- not a demoted fallback.
+**Fastest starting path:** emit Federation-ready subgraph SDL from your existing sources with Mesh
+loaders, then filter with Compose transforms or take ownership via
+[Generate-then-edit](/v2/paths/generate-then-edit). When you already know the exact slice to expose
+(or are authoring with an AI agent), see the advanced [Hand-write](/v2/paths/hand-write) path.
 
 Turn the APIs and databases you already have into **Federation-ready subgraphs**. Point a Mesh
 loader at a source in `composeConfig`, run **`mesh-compose`**, and read the emitted GraphQL SDL
@@ -229,8 +230,9 @@ Point a Mesh loader at a source; the product story is the emitted subgraph SDL.
 FHIR how-we-built (JSON Schema generate + join SDL): [FHIR](/v2/examples/fhir).
 
 <Cards>
-  <Cards.Card arrow title="Composition" href="/v2/compose" />
   <Cards.Card arrow title="Generate-then-edit" href="/v2/paths/generate-then-edit" />
+  <Cards.Card arrow title="Hand-write" href="/v2/paths/hand-write" />
+  <Cards.Card arrow title="Composition" href="/v2/compose" />
   <Cards.Card arrow title="Reading generated SDL" href="/v2/guides/reading-generated-sdl" />
   <Cards.Card arrow title="buildSubgraphSchema" href="/v2/guides/build-subgraph-schema" />
   <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />

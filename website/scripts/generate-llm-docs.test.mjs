@@ -266,3 +266,15 @@ test('buildPrompt gives /v2/registry Hive and GraphOS links plus example specs o
     /agent-flow|agent-skills|mesh-v2-directive-first|protocols have equal weight/i,
   );
 });
+
+test('generated llms.txt orders Build your Subgraph paths as Generate -> Generate-then-edit -> Hand-write', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const llmsPath = path.resolve(__dirname, '../public/llms.txt');
+  if (!fs.existsSync(llmsPath)) return;
+
+  const content = fs.readFileSync(llmsPath, 'utf8');
+  const genIdx = content.indexOf('/v2/paths/generate.md');
+  const editIdx = content.indexOf('/v2/paths/generate-then-edit.md');
+  const handIdx = content.indexOf('/v2/paths/hand-write.md');
+  assert.ok(genIdx > 0 && editIdx > genIdx && handIdx > editIdx);
+});
