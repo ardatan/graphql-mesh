@@ -11,11 +11,11 @@ description: >-
 
 ## Product journey
 
-| Era | Shape                                                                                  | Docs    |
-| --- | -------------------------------------------------------------------------------------- | ------- |
-| v0  | YAML `.meshrc`, built-in serve                                                         | `/docs` |
-| v1  | Generate-first `mesh.config.ts` + Mesh Compose + Hive Gateway                          | `/v1`   |
-| v2  | Selective Hand-write **or** Generate + filter; protocols equal weight; Agent & AI docs | `/v2`   |
+| Era | Shape                                                                                                                                      | Docs    |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| v0  | YAML `.meshrc`, built-in serve                                                                                                             | `/docs` |
+| v1  | Generate-first `mesh.config.ts` + Mesh Compose + Hive Gateway                                                                              | `/v1`   |
+| v2  | Generate / Hand-write / Generate-then-edit SDL (agents: selective Hand-write first, or Generate + filter for large specs); Agent & AI docs | `/v2`   |
 
 ## Goal state (v2)
 

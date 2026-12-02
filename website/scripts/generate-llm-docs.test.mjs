@@ -142,14 +142,20 @@ test('buildPrompt keeps general overview and general links on /v2 intro only', (
   const sql = buildPrompt('/v2/protocols/sql', 'SQL', undefined, resolveProd);
 
   assert.notEqual(intro, sql);
-  assert.match(intro, /protocols have equal weight/i);
+  assert.doesNotMatch(intro, /equal weight|good starting path/i);
+  assert.match(intro, /Generate, Hand-write, Generate-then-edit/);
+  assert.match(intro, /prefer Hand-write selective \.graphql subgraph SDL first/i);
   assert.match(intro, /https:\/\/specs\.graphql-mesh\.dev\//);
   assert.match(intro, /1\. This page \(Mesh v2\): https:\/\/the-guild\.dev\/graphql\/mesh\/v2\.md/);
   assert.match(intro, /Site index for LLMs: https:\/\/the-guild\.dev\/graphql\/mesh\/llms\.txt$/m);
   assert.match(intro, /mesh-v2-directive-first\/SKILL\.md/);
+  const genPos = intro.indexOf('/v2/paths/generate.md');
+  const handPos = intro.indexOf('/v2/paths/hand-write.md');
+  const editPos = intro.indexOf('/v2/paths/generate-then-edit.md');
+  assert.ok(genPos > 0 && handPos > genPos && editPos > handPos);
 
   // Protocol page must not carry the general overview paragraph, unrelated skills, or agent-flow links
-  assert.doesNotMatch(sql, /protocols have equal weight/i);
+  assert.doesNotMatch(sql, /equal weight|good starting path|three authoring paths/i);
   assert.doesNotMatch(sql, /agent-flow/);
   assert.doesNotMatch(sql, /agent-skills/);
   assert.doesNotMatch(sql, /mesh-v2-directive-first/);
@@ -160,6 +166,9 @@ test('buildPrompt keeps general overview and general links on /v2 intro only', (
   );
   assert.match(sql, /https:\/\/specs\.graphql-mesh\.dev\/sql\/v0\.1/);
   assert.match(sql, /https:\/\/specs\.graphql-mesh\.dev\/core\/v0\.1/);
+  assert.match(sql, /federation\/v2\.6/);
+  assert.match(sql, /mesh-compose/);
+  assert.match(sql, /@graphql-mesh\/transport-sql/);
   assert.match(sql, /https:\/\/the-guild\.dev\/graphql\/mesh\/v2\/protocols\.md/);
   assert.match(sql, /https:\/\/the-guild\.dev\/graphql\/mesh\/v2\/directives\.md/);
   assert.match(sql, /Site index for LLMs: https:\/\/the-guild\.dev\/graphql\/mesh\/llms\.txt$/m);
@@ -267,14 +276,14 @@ test('buildPrompt gives /v2/registry Hive and GraphOS links plus example specs o
   );
 });
 
-test('generated llms.txt orders Build your Subgraph paths as Generate -> Generate-then-edit -> Hand-write', () => {
+test('generated llms.txt orders Build your Subgraph paths as Generate -> Hand-write -> Generate-then-edit', () => {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const llmsPath = path.resolve(__dirname, '../public/llms.txt');
   if (!fs.existsSync(llmsPath)) return;
 
   const content = fs.readFileSync(llmsPath, 'utf8');
   const genIdx = content.indexOf('/v2/paths/generate.md');
-  const editIdx = content.indexOf('/v2/paths/generate-then-edit.md');
   const handIdx = content.indexOf('/v2/paths/hand-write.md');
-  assert.ok(genIdx > 0 && editIdx > genIdx && handIdx > editIdx);
+  const editIdx = content.indexOf('/v2/paths/generate-then-edit.md');
+  assert.ok(genIdx > 0 && handIdx > genIdx && editIdx > handIdx);
 });

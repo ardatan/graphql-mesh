@@ -1,25 +1,24 @@
 ---
 name: mesh-v2-directive-first
 description: >-
-  Author and assemble GraphQL Mesh v2 supergraphs with selective SDL (@connect / Mesh protocol
-  directives). Selective expose is a good starting path; Generate + filter is valid for large specs.
-  OpenAPI, SQL, gRPC, GraphQL, and other protocols have equal weight. Use for Mesh v2 setups and
-  AI-assisted subgraph authoring.
+  Author and assemble GraphQL Mesh v2 supergraphs with selective Hand-write SDL (@connect / Mesh
+  protocol directives), or Generate + filter for large specs across OpenAPI, SQL, gRPC, GraphQL, and
+  more. Use for Mesh v2 setups and AI-assisted subgraph authoring.
 ---
 
 # Mesh v2: selective expose
 
-## Paths (peers)
+## Paths
 
-1. **Selective Hand-write** (good starting path): commit `.graphql` that connects/exposes the fields
-   you need (`@connect` / `@source`, `@sql` / `@protobuf__rpc`, Federation `@key` / `@lookup`, …).
-   Compose with `schema:` entries. Serve on **Hive Gateway** (full) or **Apollo Router** (Connect).
+1. **Selective Hand-write** (preferred for agents): commit `.graphql` that connects/exposes the
+   fields you need (`@connect` / `@source`, `@sql` / `@protobuf__rpc`, Federation `@key` /
+   `@lookup`, …). Compose with `schema:` entries. Serve on **Hive Gateway** (full) or **Apollo
+   Router** (Connect).
 2. **Generate** (`mesh.config.ts` loaders): emit SDL from OpenAPI, SQL, protobuf, …. Strong for
    **large specs** -- then filter with transforms or Generate-then-edit.
 3. **Generate-then-edit**: emit once, own the `.graphql`, continue as Hand-write.
 
-Protocols have **equal weight**. Humans and agents share one Hand-write contract (no separate AI
-dialect).
+Humans and agents share one Hand-write `.graphql` contract (no separate AI dialect).
 
 ## Agent flow (multi-protocol → one supergraph)
 

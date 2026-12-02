@@ -10,18 +10,20 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Hand-write
 
-**Hand-write** is the **advanced, selective, and agent-friendly path** in Mesh v2: author a
-committed `.graphql` subgraph file that **you own** in git, using
+Author a committed `.graphql` as the source of truth --
 
-<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@connect` / `@source`) or Mesh
-protocol directives (`@sql`, `@protobuf__rpc`, ...), plus
+<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@connect` / `@source`) and/or Mesh
+**protocol** directives (`@sql`, `@protobuf__rpc`, ...), plus
 <ConceptRef name="federation">Federation</ConceptRef> <DirectiveRef name="key" /> where types join
-across subgraphs. Compose, schema registries, and gateways consume that `.graphql` file the exact
-same way they consume loader-emitted SDL.
+across subgraphs -- then drop that file into **Compose** and a
+<ConceptRef name="schema-registry">schema registry</ConceptRef> the same way generated subgraphs do.
+Humans and AI assistants share **one** authoring contract; there is no separate "AI write" path.
 
-New to Mesh v2? Start with [Generate](/v2/paths/generate) for a fast first subgraph, then trim and
-own it with [Generate-then-edit](/v2/paths/generate-then-edit). Directive-first SDL is the
-destination; Hand-write lets experienced authors and coding agents start there directly.
+<Callout type="info">
+  **Using an AI assistant:** same Hand-write contract -- no separate AI journey. See [Agent &
+  AI](/v2/ai): [Agent skills](/v2/ai/agent-skills), [Agent flow](/v2/ai/agent-flow), and
+  [AI-assisted authoring](/v2/ai/ai-assisted-authoring).
+</Callout>
 
 ## What you are writing and when to choose it
 

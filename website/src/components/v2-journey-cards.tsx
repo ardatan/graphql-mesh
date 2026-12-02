@@ -1,10 +1,8 @@
 import { InfoCard } from '@theguild/components';
 
 /**
- * Mesh v2 journey cards -- human-facing order:
- * 1. Generate (fastest starting path)
- * 2. Generate-then-edit (trim and own emitted SDL)
- * 3. Hand-write (advanced, selective, directive-first, and agent-friendly path)
+ * Equal-weight Mesh v2 journey cards (Generate / Hand-write / Generate-then-edit).
+ * Uses landing-page InfoCard styling -- no primary funnel.
  */
 export function V2JourneyCards() {
   return (
@@ -15,25 +13,23 @@ export function V2JourneyCards() {
         icon={<GenerateIcon />}
         className="flex-1 basis-full rounded-2xl sm:basis-[calc(50%-0.5rem)] md:basis-0 md:rounded-3xl"
       >
-        Emit Federation-ready SDL from OpenAPI, SQL, protobuf, and more via{' '}
-        <code>mesh.config.ts</code>. Fastest starting path for most teams.
-      </InfoCard>
-      <InfoCard
-        href="/v2/paths/generate-then-edit"
-        heading="Generate-then-edit"
-        icon={<EditIcon />}
-        className="flex-1 basis-full rounded-2xl sm:basis-[calc(50%-0.5rem)] md:basis-0 md:rounded-3xl"
-      >
-        Generate once, trim to the fields you need, own the <code>.graphql</code>, and re-compose.
+        Bootstrap from OpenAPI, SQL, Mongo, protobuf, and more. Read the emitted SDL.
       </InfoCard>
       <InfoCard
         href="/v2/paths/hand-write"
         heading="Hand-write"
         icon={<HandWriteIcon />}
+        className="flex-1 basis-full rounded-2xl sm:basis-[calc(50%-0.5rem)] md:basis-0 md:rounded-3xl"
+      >
+        Author <code>.graphql</code> (human or AI) into Compose and schema registries.
+      </InfoCard>
+      <InfoCard
+        href="/v2/paths/generate-then-edit"
+        heading="Generate-then-edit"
+        icon={<EditIcon />}
         className="flex-1 basis-full rounded-2xl sm:basis-full md:basis-0 md:rounded-3xl"
       >
-        Advanced, selective, and agent-friendly path: author committed <code>.graphql</code>{' '}
-        directly with <code>@connect</code> or Mesh protocol directives.
+        Generate, dislike the shape, edit the SDL, re-compose.
       </InfoCard>
     </div>
   );

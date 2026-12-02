@@ -12,12 +12,11 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 How an AI agent (or a human following the same checklist) turns upstream specs and a request like
 **"connect fields X, Y, Z into one supergraph"** into Mesh v2 output -- using **public specs** and
-**agent skills**. Inputs are multi-protocol: OpenAPI/Swagger, SQL, gRPC/Protobuf, GraphQL, and peers
-have **equal weight**. Use **Copy prompt for agent** on this page for a page-scoped absolute-URL
-prompt.
+**agent skills**. Inputs can mix OpenAPI/Swagger, SQL, gRPC/Protobuf, GraphQL, and other Mesh
+protocols. Use **Copy prompt for agent** on this page for a page-scoped absolute-URL prompt.
 
-Selective connect/expose in `.graphql` is a good starting path. Generate + filter is also valid,
-especially for large specs.
+For agent workflows, prefer selective Hand-write `.graphql` first; use Generate + filter when the
+upstream spec is large.
 
 <V2FlowDiagram
   ariaLabel="Agent flow from specs to supergraph"
@@ -65,8 +64,8 @@ Absolute docs URLs below use the production base `https://the-guild.dev/graphql/
 preview origin -- do not keep `/graphql/mesh` after swapping only the host.
 
 ```text
-Prefer Mesh v2 selective expose (Generate + filter OK for large specs).
-Inputs may include OpenAPI, SQL, gRPC/proto, and/or .graphql -- equal weight.
+Prefer Mesh v2 selective Hand-write SDL (Generate + filter for large specs).
+Inputs may include OpenAPI, SQL, gRPC/proto, and/or .graphql.
 Field list: <X, Y, Z>.
 MESH_DOCS_BASE_URL=https://the-guild.dev/graphql/mesh
 Read:

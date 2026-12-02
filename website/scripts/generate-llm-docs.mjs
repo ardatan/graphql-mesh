@@ -319,7 +319,7 @@ function main() {
   const lines = [
     '# GraphQL Mesh',
     '',
-    '> Federation Framework for any API -- Generate, Generate-then-edit, or selective Hand-write Mesh subgraph SDL (agents: selective Hand-write first, or Generate + filter for large specs); compose and serve on Hive Gateway or any Federation-compatible gateway.',
+    '> Federation Framework for any API -- Generate, Hand-write, or Generate-then-edit Mesh subgraph SDL (agents: selective Hand-write first, or Generate + filter for large specs); compose and serve on Hive Gateway or any Federation-compatible gateway.',
     '',
     '## Agent skills (preferred agent lever)',
     '',
