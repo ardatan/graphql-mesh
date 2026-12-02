@@ -11,6 +11,6 @@
     "@graphql-mesh/openapi": "0.112.7",
     "graphql": "17.1.0",
     "moment": "2.31.0",
-    "typescript": "^6.0.3"
+    "typescript": "^7.0.2"
   }
 }

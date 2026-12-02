@@ -10,7 +10,7 @@
   "dependencies": {
     "fets": "^0.8.14",
     "ts-node": "^10.9.2",
-    "typescript": "^6.0.3"
+    "typescript": "^7.0.2"
   },
   "devDependencies": {
     "@graphql-hive/cli": "0.69.0",
