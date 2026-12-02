@@ -310,6 +310,25 @@ export type StitchPlanNode =
       condition: string;
       ifClause?: StitchPlanNode;
       elseClause?: StitchPlanNode;
+    }
+  | {
+      /**
+       * Subscription root `@resolveTo(pubsubTopic:)`: subscribe once, then per
+       * event hydrate the payload. Stitched gateway schemas (always the case for
+       * planner-produced hops) hydrate by missing-field merge so event leaves
+       * win; {@link continue} (Fetch/BatchFetch tree) only runs when the schema
+       * has no stitching info.
+       */
+      kind: 'Subscription';
+      parentTypeName: string;
+      fieldNode: FieldNode;
+      responseKey: string;
+      /** Topic template (Mesh string interpolator). */
+      pubsubTopic: string;
+      filterBy?: string;
+      /** Optional valuesFromResults path on the payload. */
+      result?: string;
+      continue?: StitchPlanNode;
     };
 
 /** Shared empty fragments map (incomplete plans / stub ResolveInfo). */
@@ -366,6 +385,11 @@ export interface BackboneExecutionContext {
    * raw hops fall back to `variableValues`.
    */
   wireVariableValues?: Record<string, any>;
+  /**
+   * GraphQL 17 variable `sources` from the request's own coercion (direct
+   * executor path). Absent on GraphQL 16 and when the caller already coerced.
+   */
+  variableSources?: Record<string, unknown>;
   /**
    * Names the client actually supplied (GQL17 `sources` with own `value`,
    * including null). Raw hop binders forward these; plan defaults without a

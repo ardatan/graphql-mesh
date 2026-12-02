@@ -65,6 +65,7 @@ import {
   stableStringifyContext,
 } from './contextArguments.js';
 import { executeResolveToBatchFetch } from './execute/resolveTo/batch.js';
+import { executeSubscription, findRootSubscription } from './execute/resolveTo/subscription.js';
 import {
   coerceProjectedResolveToLeaf,
   extractResolveToResult,
@@ -1431,7 +1432,7 @@ function errorFromIslandThrow(
 }
 
 /** After plan execute: fill missing nullable roots with null; bubble non-null. */
-function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
+export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
   const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
   const data: Record<string, any> = { ...ctx.data };
   let nullWhole = false;
@@ -5554,7 +5555,12 @@ export function buildDualVariableBags(
   operation: { variableDefinitions?: readonly VariableDefinitionNode[] | null },
   request: ExecutionRequest,
 ):
-  | { ok: true; wire: Record<string, any>; coerced: Record<string, any> }
+  | {
+      ok: true;
+      wire: Record<string, any>;
+      coerced: Record<string, any>;
+      sources?: Record<string, unknown>;
+    }
   | { ok: false; errors: GraphQLError[] } {
   const requestVariables: Record<string, any> = { ...(request.variables ?? {}) };
   const wireAttached = (request as any)[WIRE_VARIABLE_VALUES] as Record<string, any> | undefined;
@@ -5586,21 +5592,21 @@ export function buildDualVariableBags(
   // graphql 16: `{ coerced }`; graphql 17: `{ variableValues: { coerced, sources } }`
   const coercedAny = coercedResult as {
     coerced?: Record<string, unknown>;
-    variableValues?: { coerced: Record<string, unknown> };
+    variableValues?: { coerced: Record<string, unknown>; sources?: Record<string, unknown> };
   };
   const coerced = {
     ...((coercedAny.variableValues != null
       ? coercedAny.variableValues.coerced
       : coercedAny.coerced) as Record<string, any>),
   };
-  return { ok: true, wire, coerced };
+  return { ok: true, wire, coerced, sources: coercedAny.variableValues?.sources };
 }
 
 export function executeStitchPlan(
   schema: GraphQLSchema,
   plan: StitchPlan,
   request: ExecutionRequest,
-): MaybePromise<ExecutionResult> {
+): MaybePromise<ExecutionResult | AsyncIterable<ExecutionResult>> {
   // Live coerced map for Island / local getArgumentValues; wire bag for raw hops.
   // Defaults / Yoga `undefined` ghosts are still handled on first read via
   // `ensureVariableValue` (Condition / runIf / hop binds / Island args).
@@ -5633,10 +5639,6 @@ export function executeStitchPlan(
     request.context != null && typeof request.context === 'object'
       ? request.context
       : Object.create(null);
-  // Let root proxying / defaultMergedResolver know Island resolvers must use
-  // originals while the plan runs (WeakMap — no Symbol on caller context).
-  setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
-
   const ctx: BackboneExecutionContext = {
     schema,
     document: request.document,
@@ -5644,6 +5646,7 @@ export function executeStitchPlan(
     fragments: plan.fragments,
     variableValues,
     wireVariableValues,
+    variableSources: bags.sources,
     suppliedVariableNames,
     variableDefaults: plan.variableDefaults,
     contextValue,
@@ -5655,6 +5658,17 @@ export function executeStitchPlan(
     planRoot: plan.root,
   };
 
+  const subscriptionRoot = findRootSubscription(plan.root);
+  if (subscriptionRoot != null && plan.operation.operation === 'subscription') {
+    // Subscription hop yields an AsyncIterable; status flips EXECUTING ->
+    // HYDRATED per event inside executeSubscription (never left EXECUTING on
+    // the caller's context when the stream ends before the first event).
+    return executeSubscription(schema, subscriptionRoot, ctx);
+  }
+
+  // Let root proxying / defaultMergedResolver know Island resolvers must use
+  // originals while the plan runs (WeakMap — no Symbol on caller context).
+  setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
   return handleMaybePromise(
     () => executeDataflowPlan(plan.root, ctx, plan.schedule),
     () => finalizeRootResult(ctx),

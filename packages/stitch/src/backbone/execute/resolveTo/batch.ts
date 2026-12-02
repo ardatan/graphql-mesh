@@ -630,12 +630,7 @@ export function executeResolveToBatchFetch(
             );
           }
         }
-        let written = prepareResolveToWriteValue(
-          harvested,
-          gatewayFieldType,
-          node.subschema,
-          ctx.schema,
-        );
+        let written = prepareResolveToWriteValue(harvested, gatewayFieldType, node.subschema);
         // resultPath extraction yields wire leaves (delegation parsed the
         // wrapper only) — coerce before LOCAL_ROOT_LEAF / projection.
         if (

@@ -4,7 +4,6 @@ import {
   isListType,
   isNonNullType,
   type GraphQLOutputType,
-  type GraphQLSchema,
   type OperationTypeNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
@@ -44,23 +43,80 @@ export function resolveToHopReturnType(
 
 /**
  * Parse `@resolveTo(result:)` into path segments (`items[0]` / `items.0` →
- * `['items','0']`), matching plan-time wrapSelectionUnderResultPath.
+ * `['items','0']`), matching plan-time wrapSelectionUnderResultPath. Quoted
+ * bracket keys follow lodash `get` / classic resolvers: `envelope['item']` and
+ * `envelope["a.b"]` → `['envelope','item']` / `['envelope','a.b']`, and a
+ * backslash escapes the next character inside quotes (`envelope["a\\"b"]` →
+ * `['envelope','a"b']`). `preserveEmpty` keeps empty components like lodash
+ * `toPath` (subscription `result` paths only).
  */
-export function parseResolveToResultSegments(resultPath: string | undefined): string[] {
+export function parseResolveToResultSegments(
+  resultPath: string | undefined,
+  options: { preserveEmpty?: boolean } = {},
+): string[] {
   if (resultPath == null || resultPath === '') {
     return [];
   }
   const out: string[] = [];
-  for (const chunk of resultPath.split('.')) {
-    if (!chunk.length) {
-      continue;
+  // lodash `toPath`: a leading dot, `..` and a trailing dot each yield an empty
+  // component (`meta..item` -> `['meta', '', 'item']`).
+  if (options.preserveEmpty && resultPath[0] === '.') {
+    out.push('');
+  }
+  let ident = '';
+  const flush = () => {
+    if (ident.length) {
+      out.push(ident);
+      ident = '';
     }
-    const re = /([^[\]]+)|\[(\d+)\]/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(chunk))) {
-      out.push(m[1] ?? m[2]!);
+  };
+  for (let i = 0; i < resultPath.length; i++) {
+    const ch = resultPath[i]!;
+    if (ch === '.') {
+      flush();
+      if (options.preserveEmpty && (i + 1 === resultPath.length || resultPath[i + 1] === '.')) {
+        out.push('');
+      }
+    } else if (ch === '[') {
+      flush();
+      const quote = resultPath[i + 1];
+      if (quote === "'" || quote === '"') {
+        // lodash `toPath`: a backslash escapes the next character (`\"` -> `"`).
+        let key = '';
+        let j = i + 2;
+        let closed = false;
+        for (; j < resultPath.length; j++) {
+          const c = resultPath[j]!;
+          if (c === '\\' && j + 1 < resultPath.length) {
+            key += resultPath[++j]!;
+          } else if (c === quote && resultPath[j + 1] === ']') {
+            closed = true;
+            break;
+          } else {
+            key += c;
+          }
+        }
+        if (closed) {
+          out.push(key);
+          i = j + 1;
+          continue;
+        }
+      }
+      const end = resultPath.indexOf(']', i + 1);
+      if (end === -1) {
+        ident += resultPath.slice(i + 1);
+        break;
+      }
+      const inner = resultPath.slice(i + 1, end).trim();
+      if (inner.length) {
+        out.push(inner);
+      }
+      i = end;
+    } else if (ch !== ']') {
+      ident += ch;
     }
   }
+  flush();
   return out;
 }
 
@@ -143,7 +199,6 @@ export function prepareResolveToWriteValue(
   value: any,
   returnType: GraphQLOutputType | undefined,
   subschema: Subschema,
-  _schema?: GraphQLSchema,
 ): any {
   if (value == null || returnType == null) {
     if (value != null && typeof value === 'object') {
@@ -152,15 +207,13 @@ export function prepareResolveToWriteValue(
     return value;
   }
   if (isNonNullType(returnType)) {
-    return prepareResolveToWriteValue(value, returnType.ofType, subschema, _schema);
+    return prepareResolveToWriteValue(value, returnType.ofType, subschema);
   }
   if (isListType(returnType)) {
     if (!Array.isArray(value)) {
-      return prepareResolveToWriteValue(value, returnType.ofType, subschema, _schema);
+      return prepareResolveToWriteValue(value, returnType.ofType, subschema);
     }
-    return value.map(item =>
-      prepareResolveToWriteValue(item, returnType.ofType, subschema, _schema),
-    );
+    return value.map(item => prepareResolveToWriteValue(item, returnType.ofType, subschema));
   }
   if (isLeafType(getNamedType(returnType))) {
     return value;

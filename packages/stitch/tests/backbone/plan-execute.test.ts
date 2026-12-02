@@ -5550,11 +5550,11 @@ describe('stitching backbone', () => {
       root,
       schedule: buildPlanSchedule(hops),
     };
-    const result = await executeStitchPlan(schema, plan, {
+    const result = (await executeStitchPlan(schema, plan, {
       document,
       variables: { useBookSource: false },
       context: {},
-    });
+    })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect((result.data as any)?.items?.[0]?.author?.name).toBe('nodeAuthor-1');
     expect(bookAuthorIds).toEqual([]);
@@ -5570,11 +5570,11 @@ describe('stitching backbone', () => {
       root,
       schedule: buildPlanSchedule(hopsIf),
     };
-    const resultIf = await executeStitchPlan(schema, planIf, {
+    const resultIf = (await executeStitchPlan(schema, planIf, {
       document,
       variables: { useBookSource: true },
       context: {},
-    });
+    })) as ExecutionResult;
     expect(resultIf.errors).toBeUndefined();
     expect((resultIf.data as any)?.items?.[0]?.author?.name).toBe('bookAuthor-1');
     expect(bookAuthorIds).toEqual(['1']);

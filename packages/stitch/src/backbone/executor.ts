@@ -15,8 +15,9 @@ import {
   type ExecutionResult,
   type Executor,
 } from '@graphql-tools/utils';
-import { handleMaybePromise } from '@whatwg-node/promise-helpers';
+import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
 import { buildStitchPlan } from './buildStitchPlan.js';
+import { planHasSubscription } from './execute/resolveTo/subscription.js';
 import { COERCED_VARIABLE_VALUES, executeStitchPlan } from './executeStitchPlan.js';
 import { projectDataToOperation } from './projectResult.js';
 import { ensureVariableValue } from './runIf.js';
@@ -151,11 +152,7 @@ export function executor(
 
   const operation = getOperationASTFromRequest(request);
 
-  if (
-    isSchemaIntrospectionOperation(operation) ||
-    (operation && operation.operation === 'subscription') ||
-    documentHasDeferOrStream(request)
-  ) {
+  if (isSchemaIntrospectionOperation(operation) || documentHasDeferOrStream(request)) {
     return executorFromSchema(schema)(request);
   }
 
@@ -171,6 +168,15 @@ export function executor(
   }
 
   const plan = getCachedPlan(schema, request, operation);
+
+  // Classic subscription path (user-supplied additionalResolvers subscriptions)
+  // when the plan has no first-class Subscription hop.
+  if (
+    operation.operation === 'subscription' &&
+    (!planHasSubscription(plan.root) || plan.incomplete)
+  ) {
+    return executorFromSchema(schema)(request);
+  }
 
   if (plan.incomplete) {
     // Dedupe: the same @resolveTo / ownership miss can be recorded from multiple
@@ -191,9 +197,33 @@ export function executor(
     // executeStitchPlan shallow-copies variables into its own live map — pass
     // the request through; no executor-level wrapper/copy.
     () => executeStitchPlan(schema, plan, request),
-    (result: ExecutionResult) => {
+    (result: ExecutionResult | AsyncIterable<ExecutionResult>) => {
       if (isAsyncIterable(result)) {
-        return result;
+        // Subscription: project each event before yielding (1:1; filterBy skip
+        // stays in execute/resolveTo/subscription — mapAsyncIterator cannot drop).
+        return mapAsyncIterator(result, (event: ExecutionResult) => {
+          const handoff = (event as any)[COERCED_VARIABLE_VALUES] as
+            Record<string, any> | undefined;
+          if (handoff != null) {
+            delete (event as any)[COERCED_VARIABLE_VALUES];
+          }
+          const projectionVars: Record<string, any> = {
+            ...(handoff != null ? handoff : (request.variables ?? {})),
+          };
+          for (const def of operation.variableDefinitions ?? []) {
+            ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
+          }
+          projectDataToOperation(
+            schema,
+            operation,
+            plan.fragments,
+            projectionVars,
+            event,
+            request.context,
+            request.info != null,
+          );
+          return event;
+        });
       }
       // Always project: lifts ExternalObject / unpathed errors into
       // ExecutionResult.errors (unavailable-subgraph). Root-proxy requests
