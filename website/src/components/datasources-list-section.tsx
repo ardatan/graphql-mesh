@@ -1,12 +1,6 @@
 import { Fragment } from 'react';
-import {
-  Anchor,
-  ArrowIcon,
-  cn,
-  DecorationIsolation,
-  Heading,
-  MeshIcon,
-} from '@theguild/components';
+import { Anchor, ArrowIcon, cn, DecorationIsolation, Heading } from '@theguild/components';
+import { MeshLogoIcon } from './mesh-logo';
 
 const datasources = [
   {
@@ -69,10 +63,11 @@ export function DatasourcesListSection(props: React.HTMLAttributes<HTMLDivElemen
       )}
     >
       <DecorationIsolation className="absolute">
-        <MeshIcon
+        <MeshLogoIcon
+          decorative
           width={871}
           height={865}
-          className="[&>g]:fill-none stroke-beige-300 [&>g]:stroke-[0.1px] [&>g]:[clip-path:none] right-0 bottom-0 absolute translate-x-1/2 translate-y-1/2"
+          className="text-beige-300/60 right-0 bottom-0 absolute translate-x-1/2 translate-y-1/2"
         />
       </DecorationIsolation>
       <Heading as="h3" size="md" className="text-center relative">

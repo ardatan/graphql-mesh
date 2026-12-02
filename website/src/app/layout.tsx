@@ -5,13 +5,13 @@ import {
   GitHubIcon,
   HiveFooter,
   HiveNavigation,
-  MeshIcon,
   PaperIcon,
   PencilIcon,
   PRODUCTS,
 } from '@theguild/components';
 import { HiveLayout } from '@theguild/components/server';
 import '@theguild/components/style.css';
+import { MeshLogoIcon } from '../components/mesh-logo';
 import { rootMetadata, websiteDescription } from './metadata';
 import { VersionDropdown } from './version-dropdown.client';
 import './global.css';
@@ -40,9 +40,11 @@ const RootLayout: FC<{
         <HiveNavigation
           productName={PRODUCTS.MESH.name}
           logo={
-            <Anchor href="/" className="hive-focus -m-2 flex items-center gap-3 rounded-md p-2">
-              <MeshIcon className="size-8" />
-              <span className="text-2xl font-medium tracking-[-0.16px]">{PRODUCTS.MESH.name}</span>
+            <Anchor href="/" className="hive-focus -m-2 flex items-center gap-2.5 rounded-md p-2">
+              <MeshLogoIcon className="size-8 shrink-0" />
+              <span className="text-2xl tracking-[-0.16px] text-[#042B29] dark:text-[#EAF9F9]">
+                <span className="font-normal">GraphQL</span> <span className="font-bold">Mesh</span>
+              </span>
             </Anchor>
           }
           navLinks={[]}
@@ -70,9 +72,11 @@ const RootLayout: FC<{
       footer={
         <HiveFooter
           logo={
-            <div className="flex items-center gap-3">
-              <MeshIcon className="size-8" />
-              <span className="text-2xl font-medium tracking-[-0.16px]">{PRODUCTS.MESH.name}</span>
+            <div className="flex items-center gap-2.5">
+              <MeshLogoIcon className="size-8 shrink-0" />
+              <span className="text-2xl tracking-[-0.16px] text-[#042B29] dark:text-[#EAF9F9]">
+                <span className="font-normal">GraphQL</span> <span className="font-bold">Mesh</span>
+              </span>
             </div>
           }
           description={websiteDescription}

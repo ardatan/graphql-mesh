@@ -1,4 +1,12 @@
-[![Mesh GIF](./website/public/static/img/twitter_1200X345.gif)](https://graphql-mesh.com)
+<p align="center">
+  <a href="https://graphql-mesh.dev">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./website/public/logo-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="./website/public/logo.svg" />
+      <img alt="GraphQL Mesh" src="./website/public/logo.svg" height="72" />
+    </picture>
+  </a>
+</p>
 
 <!-- Graphql logo readme banner START -->
 <p style="float: right; margin: 0 0 10px 10px;">
