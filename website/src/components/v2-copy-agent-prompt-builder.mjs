@@ -246,7 +246,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
       taskHint?.trim() ||
       'Write composeConfig for the described subgraphs (schema: and/or loaders) and emit the subgraph or supergraph SDL.';
   } else if (root === 'registry') {
-    section = 'Publish (Hive & GraphOS)';
+    section = 'Publish to a registry';
     specs = [CONNECT_SPEC, FEDERATION_SPEC];
     related = [
       docLink('/v2/serve/hive-gateway', 'Hive Gateway'),

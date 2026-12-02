@@ -4,7 +4,7 @@ export default {
   transforms: 'Transform Subgraph',
   'serve-subgraph': 'Serve Subgraph',
   compose: 'Composition',
-  registry: 'Publish (Hive & GraphOS)',
+  registry: 'Publish to a registry',
   serve: 'Serve Supergraph',
   examples: 'Examples',
   protocols: 'Protocols',
