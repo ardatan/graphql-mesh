@@ -178,8 +178,25 @@ shapes. [Directives](/v2/directives#lookup).
 
 Yes. Mesh Compose emits Federation-compatible subgraph / supergraph SDL. You can also publish
 subgraphs to a [schema registry](/v2/concepts/schema-registry) and let Hive composition, Rover, or
-another Federation composer build the supergraph ([Publish (Hive & GraphOS)](/v2/registry)). Most
-Mesh examples use Mesh Compose; the SDL contract is what matters. [Composition](/v2/compose).
+another Federation composer build the supergraph ([Publish to a registry](/v2/registry)). Most Mesh
+examples use Mesh Compose; the SDL contract is what matters. [Composition](/v2/compose).
+
+## Why do I need a registry?
+
+Local `mesh-compose -o supergraph.graphql` files work for local development and small setups. A
+schema registry becomes valuable once multiple services or teams publish subgraphs: it stores one
+versioned source of truth for the composed supergraph, serves the latest valid supergraph to
+gateways over a CDN or uplink (no gateway redeploy per schema change), and tracks who changed which
+subgraph and when. See [Publish to a registry](/v2/registry) and
+[Schema registry](/v2/concepts/schema-registry).
+
+## What is schema governance?
+
+Schema governance is the set of controls around how subgraph schemas change over time: immutable
+schema version history per publish, automated composition and breaking-change checks in CI
+(`hive schema:check` or `rover subgraph check`), role-based publish permissions, and approval or
+policy workflows before breaking changes reach production. See
+[Publish to a registry: Version control, breaking changes, and governance](/v2/registry#version-control-breaking-changes-and-governance).
 
 ## Can Mesh drop into an existing Federation setup?
 

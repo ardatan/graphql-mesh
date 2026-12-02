@@ -1,22 +1,36 @@
 ---
 description:
-  Publish one hand-written Mesh v2 subgraph SDL to Hive Console or Apollo GraphOS, then serve it on
-  Hive Gateway or Apollo Router
+  Publish a hand-written Mesh v2 subgraph SDL to a schema registry (Hive Console or Apollo GraphOS),
+  run breaking-change checks, and serve from the registry
 ---
 
 import { Callout, Cards } from '@theguild/components'
 
-# Publish and serve (Hive Console & GraphOS)
+# Publish to a registry
 
-Publish the **same hand-written subgraph SDL** to **Hive Console** (and serve from Hive CDN on
-[Hive Gateway](/v2/serve/hive-gateway)) or to **Apollo GraphOS** (and serve by graph ref on
+Publish the **same hand-written subgraph SDL** to a schema registry and let your gateway pull the
+composed supergraph automatically. Choose either equal path below: **Hive Console** (with
+[Hive Gateway](/v2/serve/hive-gateway)) or **Apollo GraphOS** (with
 [Apollo Router](/v2/serve/apollo-router)).
 
-## 1. Shared hand-written subgraph SDL
+## Why a registry
 
-Start with one committed subgraph file (`catalog.graphql`). This stock HTTP/REST Connect example
-uses `@source` + `@connect` (`connect/v0.4`) and a Federation `@key`, so the exact same subgraph
-contract works on both Hive Console and Apollo GraphOS:
+Local `mesh-compose -o supergraph.graphql` files work well for development and small CI setups. As
+more teams own subgraphs, a schema registry becomes the operational hub:
+
+- **Single source of truth for the supergraph:** Subgraph teams publish their own `.graphql` files
+  independently; the registry composes and versions one authoritative supergraph.
+- **What gateways pull:** Gateways fetch the latest valid supergraph artifact from the registry CDN
+  or uplink (Hive CDN for Hive Gateway, GraphOS Uplink for Apollo Router) instead of rebuilding and
+  redeploying gateway containers on every schema change.
+- **Change visibility across teams:** Every publish records who changed which subgraph and when, so
+  teams can track evolution across services before changes reach production.
+
+## Shared hand-written subgraph SDL
+
+Both paths start from the exact same committed subgraph file (`catalog.graphql`). This stock
+HTTP/REST Connect example uses `@source` + `@connect` (`connect/v0.4`) and a Federation `@key`, so
+one subgraph contract works on both Hive Console and Apollo GraphOS:
 
 {/* prettier-ignore */}
 ```graphql filename="catalog.graphql"
@@ -51,7 +65,7 @@ type Track @key(fields: "id") {
   (major.minor only; Federation composition **2.14.1+**).
 </Callout>
 
-## 2. Publish to Hive Console and serve on Hive Gateway
+## Hive Console
 
 Install the Hive CLI and Hive Gateway (add `@graphql-mesh/transport-*` packages for any non-Connect
 Mesh protocols you publish):
@@ -72,14 +86,12 @@ export HIVE_TARGET="my-org/my-project/production"
 ### Check and publish the subgraph
 
 ```bash
-# Validate composition and breaking changes against the target
 pnpm exec hive schema:check \
   --registry.accessToken "$HIVE_TOKEN" \
   --target "$HIVE_TARGET" \
   --service catalog \
   catalog.graphql
 
-# Publish the subgraph SDL to Hive Console
 pnpm exec hive schema:publish \
   --registry.accessToken "$HIVE_TOKEN" \
   --target "$HIVE_TARGET" \
@@ -117,7 +129,7 @@ export const gatewayConfig = defineConfig({
 })
 ```
 
-## 3. Publish to Apollo GraphOS and serve on Apollo Router
+## Apollo GraphOS
 
 Set your GraphOS API key and graph ref (`<graph-id>@<variant>`):
 
@@ -129,12 +141,10 @@ export APOLLO_GRAPH_REF="my-graph@current"
 ### Check and publish with Rover
 
 ```bash
-# Check composition and schema changes against the variant
 rover subgraph check "$APOLLO_GRAPH_REF" \
   --name catalog \
   --schema ./catalog.graphql
 
-# Publish the subgraph SDL to GraphOS
 rover subgraph publish "$APOLLO_GRAPH_REF" \
   --name catalog \
   --schema ./catalog.graphql \
@@ -171,6 +181,29 @@ APOLLO_KEY="$APOLLO_KEY" \
   APOLLO_GRAPH_REF="$APOLLO_GRAPH_REF" \
   ./router --config ./router.yaml
 ```
+
+## Version control, breaking changes, and governance
+
+Registries add safety controls around every schema change that plain files do not give you on their
+own:
+
+- **Schema version history:** Every `hive schema:publish` or `rover subgraph publish` records a new
+  schema version (with commit/author metadata in Hive Console, or launch history in GraphOS), so you
+  can audit diffs across releases and recover previous supergraph builds.
+- **Breaking change detection:** Run `hive schema:check` or `rover subgraph check` on pull requests
+  to validate composition and catch breaking changes against the live target/variant before merging.
+- **Required CI checks:** Wire that check command into your CI pipeline as a required branch
+  protection check so incompatible subgraph edits cannot merge silently.
+- **Who can publish (roles and permissions):** Restrict publish credentials to CI or designated
+  maintainers using target-scoped tokens and role-based access control in Hive Console (see
+  [Hive Access Control](https://the-guild.dev/graphql/hive/docs/management/access-control)) or graph
+  API keys and member roles in GraphOS (see
+  [GraphOS RBAC](https://www.apollographql.com/docs/graphos/platform/security/rbac)).
+- **Approval and governance workflows:** Both platforms support usage-aware breaking-change rules,
+  schema linting/policies, and approval flows before breaking changes ship. For platform-specific
+  policy and approval configuration, see the
+  [Hive Schema Registry docs](https://the-guild.dev/graphql/hive/docs/schema-registry) and
+  [Apollo GraphOS Schema Checks docs](https://www.apollographql.com/docs/graphos/platform/schema-management/checks).
 
 ## Gateway protocol compatibility
 

@@ -265,15 +265,10 @@ test('buildPrompt scopes validation line to paths/compose/serve and migration sk
 });
 
 test('buildPrompt gives /v2/registry Hive and GraphOS links plus example specs only', () => {
-  const prompt = buildPrompt(
-    '/v2/registry',
-    'Publish and serve (Hive Console & GraphOS)',
-    undefined,
-    resolveProd,
-  );
+  const prompt = buildPrompt('/v2/registry', 'Publish to a registry', undefined, resolveProd);
   const ctx = buildPagePromptContext(
     '/v2/registry',
-    'Publish and serve (Hive Console & GraphOS)',
+    'Publish to a registry',
     undefined,
     resolveProd,
   );
