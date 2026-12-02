@@ -244,6 +244,18 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
     task =
       taskHint?.trim() ||
       'Write composeConfig for the described subgraphs (schema: and/or loaders) and emit the subgraph or supergraph SDL.';
+  } else if (root === 'registry') {
+    section = 'Publish (Hive & GraphOS)';
+    specs = [CONNECT_SPEC, FEDERATION_SPEC];
+    related = [
+      docLink('/v2/serve/hive-gateway', 'Hive Gateway'),
+      docLink('/v2/serve/apollo-router', 'Apollo Router'),
+    ];
+    focus =
+      'Publish one hand-written Mesh v2 subgraph SDL to Hive Console (serve from Hive CDN on Hive Gateway) or Apollo GraphOS (rover subgraph check/publish, serve on Apollo Router with graph ref).';
+    task =
+      taskHint?.trim() ||
+      'Set up schema check, publish, and gateway serving for the described subgraph SDL on Hive Console / Hive Gateway and/or Apollo GraphOS / Apollo Router, noting Apollo Router limits for non-Connect Mesh protocols.';
   } else if (root === 'serve' || root === 'serve-subgraph') {
     section = 'Serve';
     validationLine = VALIDATION_LINE;

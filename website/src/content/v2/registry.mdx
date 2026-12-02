@@ -1,0 +1,202 @@
+---
+description:
+  Publish one hand-written Mesh v2 subgraph SDL to Hive Console or Apollo GraphOS, then serve it on
+  Hive Gateway or Apollo Router
+---
+
+import { Callout, Cards } from '@theguild/components'
+
+# Publish and serve (Hive Console & GraphOS)
+
+Publish the **same hand-written subgraph SDL** to **Hive Console** (and serve from Hive CDN on
+[Hive Gateway](/v2/serve/hive-gateway)) or to **Apollo GraphOS** (and serve by graph ref on
+[Apollo Router](/v2/serve/apollo-router)).
+
+## 1. Shared hand-written subgraph SDL
+
+Start with one committed subgraph file (`catalog.graphql`). This stock HTTP/REST Connect example
+uses `@source` + `@connect` (`connect/v0.4`) and a Federation `@key`, so the exact same subgraph
+contract works on both Hive Console and Apollo GraphOS:
+
+{/* prettier-ignore */}
+```graphql filename="catalog.graphql"
+extend schema
+  @link(url: "https://specs.apollo.dev/link/v1.0")
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key"])
+  @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+  @source(name: "catalog", http: { baseURL: "https://api.example.com" })
+
+type Query {
+  track(id: ID!): Track
+    @connect(
+      source: "catalog"
+      http: { GET: "/tracks/{$args.id}" }
+      selection: """
+        id
+        title
+      """
+      entity: true
+    )
+}
+
+type Track @key(fields: "id") {
+  id: ID!
+  title: String!
+}
+```
+
+<Callout type="info">
+  Use `@link` Federation **v2.6** when composing locally with `mesh-compose`. When publishing
+  Connect v0.4 to **Apollo GraphOS** or composing with **Rover**, `@link` Federation **v2.14**
+  (major.minor only; Federation composition **2.14.1+**).
+</Callout>
+
+## 2. Publish to Hive Console and serve on Hive Gateway
+
+Install the Hive CLI and Hive Gateway (add `@graphql-mesh/transport-*` packages for any non-Connect
+Mesh protocols you publish):
+
+```sh npm2yarn
+npm i -D @graphql-hive/cli
+npm i @graphql-hive/gateway @graphql-mesh/transport-connect
+```
+
+Set your registry token and target (`<org>/<project>/<target>` for org-scoped tokens; omit
+`--target` when using a target-scoped token):
+
+```bash
+export HIVE_TOKEN="your-hive-registry-token"
+export HIVE_TARGET="my-org/my-project/production"
+```
+
+### Check and publish the subgraph
+
+```bash
+# Validate composition and breaking changes against the target
+pnpm exec hive schema:check \
+  --registry.accessToken "$HIVE_TOKEN" \
+  --target "$HIVE_TARGET" \
+  --service catalog \
+  catalog.graphql
+
+# Publish the subgraph SDL to Hive Console
+pnpm exec hive schema:publish \
+  --registry.accessToken "$HIVE_TOKEN" \
+  --target "$HIVE_TARGET" \
+  --service catalog \
+  --url "https://catalog.example.com/graphql" \
+  --author "$(git log -1 --format=%an)" \
+  --commit "$(git rev-parse HEAD)" \
+  catalog.graphql
+```
+
+### Serve from Hive CDN with Hive Gateway
+
+Create a CDN access token in Hive Console, then point Hive Gateway at the CDN supergraph:
+
+```bash
+export HIVE_CDN_ENDPOINT="https://cdn.graphql-hive.com/artifacts/v1/<target-id>"
+export HIVE_CDN_KEY="your-hive-cdn-key"
+
+pnpm exec hive-gateway supergraph \
+  --hive-cdn-endpoint "$HIVE_CDN_ENDPOINT" \
+  --hive-cdn-key "$HIVE_CDN_KEY"
+```
+
+Or configure the same CDN pull in `gateway.config.ts`:
+
+```ts filename="gateway.config.ts"
+import { defineConfig } from '@graphql-hive/gateway'
+
+export const gatewayConfig = defineConfig({
+  supergraph: {
+    type: 'hive',
+    endpoint: process.env.HIVE_CDN_ENDPOINT!,
+    key: process.env.HIVE_CDN_KEY!
+  }
+})
+```
+
+## 3. Publish to Apollo GraphOS and serve on Apollo Router
+
+Set your GraphOS API key and graph ref (`<graph-id>@<variant>`):
+
+```bash
+export APOLLO_KEY="service:my-graph:..."
+export APOLLO_GRAPH_REF="my-graph@current"
+```
+
+### Check and publish with Rover
+
+```bash
+# Check composition and schema changes against the variant
+rover subgraph check "$APOLLO_GRAPH_REF" \
+  --name catalog \
+  --schema ./catalog.graphql
+
+# Publish the subgraph SDL to GraphOS
+rover subgraph publish "$APOLLO_GRAPH_REF" \
+  --name catalog \
+  --schema ./catalog.graphql \
+  --routing-url https://catalog.example.com/graphql
+```
+
+Optional local Rover composition check before publishing:
+
+```yaml filename="supergraph.yaml"
+federation_version: =2.14.1
+subgraphs:
+  catalog:
+    routing_url: https://catalog.example.com/graphql
+    schema:
+      file: ./catalog.graphql
+```
+
+```bash
+rover supergraph compose --config ./supergraph.yaml > supergraph.graphql
+```
+
+### Serve with Apollo Router
+
+Start Apollo Router with your GraphOS key and graph ref so it pulls the composed supergraph from
+GraphOS Uplink:
+
+```yaml filename="router.yaml"
+supergraph:
+  listen: 0.0.0.0:4000
+```
+
+```bash
+APOLLO_KEY="$APOLLO_KEY" \
+  APOLLO_GRAPH_REF="$APOLLO_GRAPH_REF" \
+  ./router --config ./router.yaml
+```
+
+## Gateway protocol compatibility
+
+Publishing to either registry does not change what each gateway runtime executes:
+
+| Protocol / directives                                                                | Hive Gateway | Apollo Router                                                                                   |
+| ------------------------------------------------------------------------------------ | ------------ | ----------------------------------------------------------------------------------------------- |
+| Stock HTTP/REST Connect (`@connect` / `@source` for OpenAPI, JSON Schema, OData)     | Native       | Native (Connect-compatible)                                                                     |
+| Existing GraphQL / Federation subgraphs                                              | Native       | Native                                                                                          |
+| Mesh protocols (`@sql`, `@protobuf__rpc`, `@mongo__*`, binary `@thrift__rpc`, Neo4j) | Native       | **Not native** -- serve as a Federation peer via [Serve Subgraph](/v2/serve-subgraph)           |
+| SOAP-as-Connect (XML envelope codec)                                                 | Native       | **Not native** -- run on Hive Gateway or via [Serve Subgraph](/v2/serve-subgraph) behind Router |
+
+<Callout type="warning">
+  If your subgraph uses non-Connect Mesh directives (`@sql`, `@protobuf__rpc`, `@mongo__*`, binary
+  `@thrift__rpc`, or Neo4j `@node`), Apollo Router cannot execute those directives directly. Run the
+  supergraph on [Hive Gateway](/v2/serve/hive-gateway), or host that subgraph via [Serve
+  Subgraph](/v2/serve-subgraph) (`hive-gateway subgraph` or `buildSubgraphSchema`) and publish its
+  Federation subgraph URL to GraphOS.
+</Callout>
+
+## Related
+
+<Cards>
+  <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
+  <Cards.Card arrow title="Apollo Router" href="/v2/serve/apollo-router" />
+  <Cards.Card arrow title="Composition" href="/v2/compose" />
+  <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />
+  <Cards.Card arrow title="Schema registry (concept)" href="/v2/concepts/schema-registry" />
+</Cards>

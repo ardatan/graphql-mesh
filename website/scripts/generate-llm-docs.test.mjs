@@ -235,3 +235,34 @@ test('buildPrompt scopes validation line to paths/compose/serve and migration sk
   assert.ok(!example.related.some(r => r.href.includes('agent-flow')));
   assert.ok(example.specs.some(s => s.href === 'https://specs.apollo.dev/connect'));
 });
+
+test('buildPrompt gives /v2/registry Hive and GraphOS links plus example specs only', () => {
+  const prompt = buildPrompt(
+    '/v2/registry',
+    'Publish and serve (Hive Console & GraphOS)',
+    undefined,
+    resolveProd,
+  );
+  const ctx = buildPagePromptContext(
+    '/v2/registry',
+    'Publish and serve (Hive Console & GraphOS)',
+    undefined,
+    resolveProd,
+  );
+
+  assert.equal(ctx.skills.length, 0);
+  assert.deepEqual(
+    ctx.specs.map(s => s.href),
+    ['https://specs.apollo.dev/connect', 'https://graphql.github.io/graphql-federation-spec/'],
+  );
+  assert.deepEqual(
+    ctx.related.map(r => r.href),
+    [`${PROD_BASE}/v2/serve/hive-gateway.md`, `${PROD_BASE}/v2/serve/apollo-router.md`],
+  );
+  assert.match(prompt, /1\. This page .*\/v2\/registry\.md/);
+  assert.match(prompt, /Site index for LLMs: https:\/\/the-guild\.dev\/graphql\/mesh\/llms\.txt$/m);
+  assert.doesNotMatch(
+    prompt,
+    /agent-flow|agent-skills|mesh-v2-directive-first|protocols have equal weight/i,
+  );
+});
