@@ -129,7 +129,7 @@ jobs:
           command: yarn test:gql${{matrix.graphql-version}}
 
   leak-shard:
-    name: leak / node 22 / graphql v${{matrix.graphql-version}} / shard ${{matrix.shard}}/2
+    name: leak / node 22 / graphql v${{matrix.graphql-version}}
     timeout-minutes: 60
     runs-on: ubuntu-latest
     permissions:
@@ -140,9 +140,6 @@ jobs:
         graphql-version:
           - 16
           - 17
-        shard:
-          - 1
-          - 2
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -157,10 +154,9 @@ jobs:
         with:
           path: .cache/jest
           key:
-            jest-leak-${{ runner.os }}-22-gql${{matrix.graphql-version}}-shard${{matrix.shard}}-${{
-            hashFiles('yarn.lock') }}
+            jest-leak-${{ runner.os }}-22-gql${{matrix.graphql-version}}-${{ hashFiles('yarn.lock')
+            }}
           restore-keys: |
-            jest-leak-${{runner.os}}-22-gql${{matrix.graphql-version}}-shard${{matrix.shard}}-
             jest-leak-${{runner.os}}-22-gql${{matrix.graphql-version}}-
             jest-leak-${{runner.os}}-22-
             jest-leak-${{runner.os}}-
@@ -173,14 +169,24 @@ jobs:
       - name: Prepare for build
         run: yarn prebuild
 
-      - name: Run Leak Tests
-        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
-        env:
-          GRAPHQL_VERSION: ${{matrix.graphql-version}}
-        with:
-          timeout_minutes: 10
-          max_attempts: 3
-          command: yarn test:leak --shard=${{matrix.shard}}/2
+      - parallel:
+          - name: Run Leak Tests (shard 1/2)
+            uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+            env:
+              GRAPHQL_VERSION: ${{matrix.graphql-version}}
+            with:
+              timeout_minutes: 10
+              max_attempts: 3
+              command: yarn test:leak --shard=1/2 --cacheDirectory=.cache/jest/shard-1
+
+          - name: Run Leak Tests (shard 2/2)
+            uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+            env:
+              GRAPHQL_VERSION: ${{matrix.graphql-version}}
+            with:
+              timeout_minutes: 10
+              max_attempts: 3
+              command: yarn test:leak --shard=2/2 --cacheDirectory=.cache/jest/shard-2
 
   leak:
     name: leak
