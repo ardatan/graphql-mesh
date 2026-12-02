@@ -3729,7 +3729,6 @@ function executeFetchNode(
           )
         : {};
       const info = {
-        ...(ctx.infoStub as any),
         schema: ctx.schema,
         parentType: rootType,
         returnType: fieldDef?.type,
@@ -3740,7 +3739,7 @@ function executeFetchNode(
         variableValues: ctx.variableValues,
         path: { typename: rootType.name, key: responseKey, prev: undefined },
         rootValue: ctx.rootValue,
-      };
+      } as any;
       return handleMaybePromise(
         () =>
           delegateToSchema({
@@ -3888,7 +3887,6 @@ function executeFetchNode(
       const sourceSubschema =
         ((parent as any)[OBJECT_SUBSCHEMA_SYMBOL] as Subschema | undefined) ?? node.subschema;
       const info = {
-        ...(ctx.infoStub as any),
         schema: ctx.schema,
         parentType: type,
         returnType: type,
@@ -3902,7 +3900,7 @@ function executeFetchNode(
           key: flattenPaths[0]!.at(-1),
           prev: undefined,
         },
-      };
+      } as any;
       jobs.push(
         mergeFields(mergedTypeInfo, parent, sourceSubschema, ctx.contextValue, info, [
           planningParentField,
@@ -3921,7 +3919,6 @@ function executeFetchNode(
   }
 
   const info = {
-    ...(ctx.infoStub as any),
     schema: ctx.schema,
     parentType: type,
     returnType: type,
@@ -3941,7 +3938,7 @@ function executeFetchNode(
       key: flattenPaths[0]!.at(-1),
       prev: undefined,
     },
-  };
+  } as any;
 
   const hopSubschema = node.subschema;
 
@@ -4420,7 +4417,6 @@ function executeIslandNode(
       // `propertyById.bookings.*` rather than a bare `bookings.*`.
       const pathSegments: Array<string | number> = [...(flattenPaths[0] ?? []), responseKey];
       const info = {
-        ...(ctx.infoStub as any),
         schema: ctx.schema,
         parentType,
         returnType: field.type,
@@ -4430,7 +4426,7 @@ function executeIslandNode(
         operation: ctx.operation,
         variableValues: ctx.variableValues,
         path: responsePathFromSegments(pathSegments, node.parentTypeName),
-      };
+      } as any;
       // Call via `{ [fieldName]: resolve }[fieldName](...)` so V8 stacks keep
       // `at Object.throwMe` (classic graphql-js / getMesh stack-trace parity).
       const callResolve = { [fieldName]: resolve! }[fieldName]!;
@@ -4468,7 +4464,6 @@ function executeIslandNode(
   // Root Island: write into ctx.data[responseKey].
   const rootPathSegments: Array<string | number> = [responseKey];
   const info = {
-    ...(ctx.infoStub as any),
     schema: ctx.schema,
     parentType: rootType,
     returnType: field.type,
@@ -4478,7 +4473,7 @@ function executeIslandNode(
     operation: ctx.operation,
     variableValues: ctx.variableValues,
     path: responsePathFromSegments(rootPathSegments, rootType.name),
-  };
+  } as any;
 
   const callRootResolve = { [fieldName]: resolve! }[fieldName]!;
   return handleMaybePromise(
@@ -5656,7 +5651,6 @@ export function executeStitchPlan(
     signal: request.signal,
     data: {},
     errors: [],
-    infoStub: {},
     entityByRepHash: new Map(),
     planRoot: plan.root,
   };

@@ -102,10 +102,10 @@ import {
  */
 const AGGRESSIVE_WAVE_FOLD_MIN_ENTITY_HOPS = 16;
 
-const TYPENAME_FIELD: FieldNode = {
+const TYPENAME_FIELD = Object.freeze<FieldNode>({
   kind: Kind.FIELD,
-  name: { kind: Kind.NAME, value: '__typename' },
-};
+  name: Object.freeze({ kind: Kind.NAME, value: '__typename' }),
+});
 
 function selectionSetOf(selections: readonly SelectionNode[]): SelectionSetNode {
   // Nest repeated @skip/@include into inline-fragment scopes so stamped

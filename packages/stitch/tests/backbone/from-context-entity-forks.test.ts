@@ -164,7 +164,6 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
           ],
         },
         errors: [],
-        infoStub: {},
         entityByRepHash: new Map(),
       };
       expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
@@ -334,7 +333,6 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         ],
       },
       errors: [],
-      infoStub: {},
       entityByRepHash: new Map(),
     };
     expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
@@ -631,7 +629,6 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       rootValue: undefined,
       data: { bags: [bag1, bag2] },
       errors: [],
-      infoStub: {},
       entityByRepHash: new Map(),
     };
     expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
@@ -876,7 +873,6 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       rootValue: undefined,
       data: { bags: [bag0] },
       errors: [],
-      infoStub: {},
       entityByRepHash: new Map(),
     };
 
@@ -1148,7 +1144,6 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       rootValue: undefined,
       data: { bags: [bag] },
       errors: [],
-      infoStub: {},
       entityByRepHash: new Map(),
     };
 
@@ -1310,7 +1305,6 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       rootValue: undefined,
       data: { shelves: [shelf] },
       errors: [],
-      infoStub: {},
       entityByRepHash: new Map(),
     };
 

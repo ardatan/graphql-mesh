@@ -379,7 +379,6 @@ export interface BackboneExecutionContext {
   signal?: AbortSignal;
   data: Record<string, any>;
   errors: Error[];
-  infoStub: Partial<GraphQLResolveInfo>;
   /**
    * Representation-hash → entity object for reuse across hops (always on for
    * queries; skipped for mutations / after errors).

@@ -538,7 +538,6 @@ describe('resolveTo BatchFetch', () => {
       rootValue: {},
       data,
       errors: [],
-      infoStub: {},
     };
     await executeResolveToBatchFetch(batchNode, ctx);
     const paths = ctx.errors.map(e => (e as GraphQLError).path);
