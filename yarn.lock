@@ -8517,10 +8517,10 @@ __metadata:
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
   bin:
-    gql-mesh: dist/cjs/bin.js
-    graphql-mesh: dist/cjs/bin.js
+    gql-mesh: dist/esm/bin.js
+    graphql-mesh: dist/esm/bin.js
     graphql-mesh-esm: dist/esm/bin.js
-    mesh: dist/cjs/bin.js
+    mesh: dist/esm/bin.js
   languageName: unknown
   linkType: soft
 

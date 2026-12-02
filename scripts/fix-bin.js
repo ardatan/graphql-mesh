@@ -10,7 +10,7 @@ const {
 const { resolve, join } = require('path');
 
 const absoluteExamplesDirPath = resolve(__dirname, '../examples');
-const absoluteGraphqlMeshBinPath = resolve(__dirname, '../packages/legacy/cli/dist/cjs/bin.js');
+const absoluteGraphqlMeshBinPath = resolve(__dirname, '../packages/legacy/cli/dist/esm/bin.js');
 const dir = readdirSync(absoluteExamplesDirPath);
 dir.push('../website');
 for (const path of dir) {
