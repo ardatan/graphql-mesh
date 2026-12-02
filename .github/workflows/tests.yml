@@ -80,18 +80,17 @@ jobs:
         run: yarn workspace @graphql-mesh/transport-sql test:bun
 
   unit:
-    name: unit / node ${{matrix.node-version}} / graphql v${{matrix.graphql-version}}
+    name: unit / node ${{matrix.node-version}}
     timeout-minutes: 60
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         node-version:
           - 22
           - 26
-        graphql-version:
-          - 16
-          - 17
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -105,11 +104,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/jest
-          key:
-            jest-unit-${{ runner.os }}-${{matrix.node-version}}-gql${{matrix.graphql-version}}-${{
-            hashFiles('yarn.lock') }}
+          key: jest-unit-${{ runner.os }}-${{matrix.node-version}}-${{ hashFiles('yarn.lock') }}
           restore-keys: |
-            jest-unit-${{runner.os}}-${{matrix.node-version}}-gql${{matrix.graphql-version}}-
             jest-unit-${{runner.os}}-${{matrix.node-version}}-
             jest-unit-${{runner.os}}-
             jest-unit-
@@ -121,12 +117,14 @@ jobs:
       - name: Prepare for build
         run: yarn prebuild
 
-      - name: Run Tests
+      - name: Run Tests (GraphQL v16 + v17)
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        env:
+          JEST_ALL_PROJECTS: '1'
         with:
-          timeout_minutes: 10
+          timeout_minutes: 15
           max_attempts: 3
-          command: yarn test:gql${{matrix.graphql-version}}
+          command: yarn test --selectProjects unit-gql16 unit-gql17
 
   leak-shard:
     name: leak / node 22 / graphql v${{matrix.graphql-version}}
@@ -201,18 +199,17 @@ jobs:
         run: exit 1
 
   integration:
-    name: integration / node ${{matrix.node-version}} / graphql v${{matrix.graphql-version}}
+    name: integration / node ${{matrix.node-version}}
     timeout-minutes: 60
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         node-version:
           - 22
           - 26
-        graphql-version:
-          - 16
-          - 17
     # Service containers to run with `runner-job`
     services:
       # Label used to access the service container
@@ -262,10 +259,8 @@ jobs:
         with:
           path: .cache/jest
           key:
-            jest-integration-${{ runner.os
-            }}-${{matrix.node-version}}-gql${{matrix.graphql-version}}-${{ hashFiles('yarn.lock') }}
+            jest-integration-${{ runner.os }}-${{matrix.node-version}}-${{ hashFiles('yarn.lock') }}
           restore-keys: |
-            jest-integration-${{runner.os}}-${{matrix.node-version}}-gql${{matrix.graphql-version}}-
             jest-integration-${{runner.os}}-${{matrix.node-version}}-
             jest-integration-${{runner.os}}-
             jest-integration-
@@ -285,10 +280,18 @@ jobs:
         run: yarn build
       - name: Build Test Artifacts
         run: yarn build-test-artifacts
-      - name: Run Integration Tests
+      - name: Run Integration Tests (GraphQL v16)
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         env:
-          GRAPHQL_VERSION: ${{matrix.graphql-version}}
+          GRAPHQL_VERSION: 16
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          command: yarn test:integration
+      - name: Run Integration Tests (GraphQL v17)
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        env:
+          GRAPHQL_VERSION: 17
         with:
           timeout_minutes: 10
           max_attempts: 3
