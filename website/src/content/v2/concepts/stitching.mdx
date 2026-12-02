@@ -16,7 +16,7 @@ time, plans and delegates fields across them. That is the whole meaning of Schem
 never meant directives.
 
 It can **run Federation** the same way a federation gateway does: Federation entity / `@key` SDL
-maps into type-merging `merge` config, then `stitchSchemas` executes. Hive Gateway is Mesh v2's
+maps into type-merging `merge` config, then `stitchSchemas` executes. Hive Gateway is GraphQL Mesh's
 preferred JS/TS federation gateway; Schema Stitching is another type-merging runtime in that job
 family.
 
@@ -103,13 +103,13 @@ Docs:
 | Typical config            | Programmatic `SubschemaConfig.merge`                                               | Federation directives (`@key`, ...) on subgraphs                  |
 | Optional directive config | **Schema Stitching Directives** (Fed-directives alternative; not Schema Stitching) | Core of the Federation subgraph contract                          |
 | Artifact                  | One executable stitched `GraphQLSchema`                                            | Composed **supergraph** (Hive Gateway / Apollo Router, ...)       |
-| Mesh v2 default           | Use when migrating off `stitchSchemas`; still a type-merging engine                | Default path: Federation-ready SDL + Hive Gateway / Apollo Router |
+| GraphQL Mesh default      | Use when migrating off `stitchSchemas`; still a type-merging engine                | Default path: Federation-ready SDL + Hive Gateway / Apollo Router |
 
 <Callout type="info">
-  Mesh v2 docs default to [Federation](/v2/concepts/federation) + [Composition](/v2/compose) + [Hive
-  Gateway](/v2/serve/hive-gateway) / [Apollo Router](/v2/serve/apollo-router). Use Schema Stitching
-  when you need the programmatic type-merging runtime. Migrating off `stitchSchemas`? [From Schema
-  Stitching](/v2/guides/migration/from-stitching). Broader Stitching docs: [Schema
+  GraphQL Mesh docs default to [Federation](/v2/concepts/federation) + [Composition](/v2/compose) +
+  [Hive Gateway](/v2/serve/hive-gateway) / [Apollo Router](/v2/serve/apollo-router). Use Schema
+  Stitching when you need the programmatic type-merging runtime. Migrating off `stitchSchemas`?
+  [From Schema Stitching](/v2/guides/migration/from-stitching). Broader Stitching docs: [Schema
   Stitching](https://the-guild.dev/graphql/stitching).
 </Callout>
 

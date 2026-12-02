@@ -1,7 +1,7 @@
 ---
 description:
-  Agent flow for Mesh v2 -- OpenAPI, SQL, gRPC, and GraphQL inputs into one supergraph using public
-  specs and agent skills
+  Agent flow for GraphQL Mesh -- OpenAPI, SQL, gRPC, and GraphQL inputs into one supergraph using
+  public specs and agent skills
 ---
 
 import { Callout, Cards } from '@theguild/components'
@@ -11,8 +11,8 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 # Agent flow
 
 How an AI agent (or a human following the same checklist) turns upstream specs and a request like
-**"connect fields X, Y, Z into one supergraph"** into Mesh v2 output -- using **public specs** and
-**agent skills**. Inputs can mix OpenAPI/Swagger, SQL, gRPC/Protobuf, GraphQL, and other Mesh
+**"connect fields X, Y, Z into one supergraph"** into GraphQL Mesh output -- using **public specs**
+and **agent skills**. Inputs can mix OpenAPI/Swagger, SQL, gRPC/Protobuf, GraphQL, and other Mesh
 protocols. Use **Copy prompt for agent** on this page for a page-scoped absolute-URL prompt.
 
 For agent workflows, prefer selective Hand-write `.graphql` first; use Generate + filter when the
@@ -66,7 +66,7 @@ Absolute docs URLs below use the production origin `https://graphql-mesh.dev`. F
 `MESH_DOCS_BASE_URL` to the preview origin.
 
 ```text
-Prefer Mesh v2 selective Hand-write SDL (Generate + filter for large specs).
+Prefer GraphQL Mesh selective Hand-write SDL (Generate + filter for large specs).
 Inputs may include OpenAPI, SQL, gRPC/proto, and/or .graphql.
 Field list: <X, Y, Z>.
 MESH_DOCS_BASE_URL=https://graphql-mesh.dev
