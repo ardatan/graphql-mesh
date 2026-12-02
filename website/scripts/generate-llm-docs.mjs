@@ -11,7 +11,7 @@ const websiteRoot = path.resolve(__dirname, '..');
 const contentRoot = path.join(websiteRoot, 'src/content/v2');
 const skillsRoot = path.join(websiteRoot, 'skills');
 const publicRoot = path.join(websiteRoot, 'public');
-const siteUrl = (process.env.SITE_URL || 'https://the-guild.dev/graphql/mesh').replace(/\/$/, '');
+const siteUrl = (process.env.SITE_URL || 'https://graphql-mesh.dev').replace(/\/$/, '');
 const specsLlms = 'https://specs.graphql-mesh.dev/llms.txt';
 
 function readMeta(dir) {

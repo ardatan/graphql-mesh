@@ -11,51 +11,51 @@ import {
 const datasources = [
   {
     name: 'GraphQL',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/graphql',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/graphql',
   },
   {
     name: 'OpenAPI',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/openapi',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/openapi',
   },
   {
     name: 'gRPC',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/grpc',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/grpc',
   },
   {
     name: 'JSON Schema',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/json-schema',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/json-schema',
   },
   {
     name: 'SOAP',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/soap',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/soap',
   },
   {
     name: 'OData',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/odata',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/odata',
   },
   {
     name: 'Thrift',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/thrift',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/thrift',
   },
   {
     name: 'SQLite',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/sqlite',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/sqlite',
   },
   {
     name: 'MySQL',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/mysql',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/mysql',
   },
   {
     name: 'Neo4j',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/neo4j',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/neo4j',
   },
   {
     name: 'PostgreSQL',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/postgres',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/postgres',
   },
   {
     name: 'MongoDB',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/mongodb',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/mongodb',
   },
 ];
 

@@ -46,9 +46,8 @@ jobs:
       - uses: the-guild-org/shared-config/website-cf@v1
         name: build and deploy website
         env:
-          NEXT_BASE_PATH: ${{ github.ref == 'refs/heads/master' && '/graphql/mesh' || '' }}
-          SITE_URL:
-            ${{ github.ref == 'refs/heads/master' && 'https://the-guild.dev/graphql/mesh' || '' }}
+          NEXT_BASE_PATH: ''
+          SITE_URL: ${{ github.ref == 'refs/heads/master' && 'https://graphql-mesh.dev' || '' }}
         with:
           cloudflareAccountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           cloudflareApiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -53,14 +53,13 @@ Do this:
 
 ## Docs to fetch (Markdown twins)
 
-Use the docs **base URL including path**, then append the paths below.
+Use the docs base URL, then append the paths below.
 
-- Production: `https://the-guild.dev/graphql/mesh`
-- Root-mounted PR previews: replace that **entire** base URL with the preview origin (do not keep
-  `/graphql/mesh` on root-mounted hosts)
+- Production: `https://graphql-mesh.dev`
+- PR previews: replace the origin with the preview host (for example
+  `https://pr-9905.graphql-mesh-ai3.pages.dev`)
 
-Examples: `https://the-guild.dev/graphql/mesh/v2/ai.md`,
-`https://the-guild.dev/graphql/mesh/llms.txt`.
+Examples: `https://graphql-mesh.dev/v2/ai.md`, `https://graphql-mesh.dev/llms.txt`.
 
 Paths to append:
 

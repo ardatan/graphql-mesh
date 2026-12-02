@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 const SELECTED_EXAMPLE = 'openapi-stackexchange';
-const PROD_EXAMPLES_URL = 'https://the-guild.dev/graphql/mesh/examples';
+const PROD_EXAMPLES_URL = 'https://graphql-mesh.dev/examples';
 const LOCAL_EXAMPLES_URL = '/examples';
 const EMBED_SRC_RE = new RegExp(
   `codesandbox\\.io/embed/github/ardatan/graphql-mesh/tree/master/examples/${SELECTED_EXAMPLE}(?:/|\\?|$)`,
@@ -34,9 +34,7 @@ test('switches and loads StackExchange example', async ({ page }) => {
   }
 
   await page.goto(url);
-  expect(new URL(page.url()).pathname).toMatch(
-    againstProd ? /^\/graphql\/mesh\/examples\/?$/ : /^\/examples\/?$/,
-  );
+  expect(new URL(page.url()).pathname).toMatch(/^\/examples\/?$/);
 
   // Prod (Astro/website-router) uses "Choose live example:"; local Next.js uses
   // "Choose Live Example". Match both.

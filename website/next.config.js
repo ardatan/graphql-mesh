@@ -2,8 +2,9 @@
 import { withGuildDocs } from '@theguild/components/next.config';
 
 export default withGuildDocs({
+  basePath: '',
   env: {
-    SITE_URL: process.env.SITE_URL || 'https://the-guild.dev/graphql/mesh',
+    SITE_URL: process.env.SITE_URL || 'https://graphql-mesh.dev',
   },
   output: 'export',
   redirects: () =>

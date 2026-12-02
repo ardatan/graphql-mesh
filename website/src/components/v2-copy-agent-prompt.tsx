@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { addBasePath } from 'next/dist/client/add-base-path';
 import {
   buildPagePromptContext as buildContext,
   buildPrompt as formatPrompt,
@@ -9,7 +8,7 @@ import {
 } from './v2-copy-agent-prompt-builder.mjs';
 
 type Props = {
-  /** Docs route without basePath, e.g. `/v2/paths/hand-write`. */
+  /** Docs route from root, e.g. `/v2/paths/hand-write`. */
   route: string;
   /** Optional short page title for the prompt. */
   title?: string;
@@ -17,10 +16,9 @@ type Props = {
   taskHint?: string;
 };
 
-function resolveDocsUrl(pathWithoutBase: string): string {
-  const pathWithBase = addBasePath(pathWithoutBase);
-  if (typeof window === 'undefined') return pathWithBase;
-  return `${window.location.origin}${pathWithBase}`;
+function resolveDocsUrl(pathFromRoot: string): string {
+  if (typeof window === 'undefined') return pathFromRoot;
+  return `${window.location.origin}${pathFromRoot}`;
 }
 
 export function buildPagePromptContext(
@@ -115,21 +113,21 @@ export function V2CopyAgentPrompt({ route, title, taskHint }: Props) {
           </span>
         ) : null}
         <a
-          href={addBasePath('/v2/ai/copy-prompt')}
+          href="/v2/ai/copy-prompt"
           className="hive-focus text-primary underline-offset-2 hover:underline"
         >
           Per-page prompts
         </a>
         <span className="text-neutral-400">·</span>
         <a
-          href={addBasePath('/skills/mesh-v2-directive-first/SKILL.md')}
+          href="/skills/mesh-v2-directive-first/SKILL.md"
           className="hive-focus text-neutral-600 underline-offset-2 hover:underline dark:text-neutral-400"
         >
           Skills
         </a>
         <span className="text-neutral-400">·</span>
         <a
-          href={addBasePath('/llms.txt')}
+          href="/llms.txt"
           className="hive-focus text-neutral-600 underline-offset-2 hover:underline dark:text-neutral-400"
         >
           llms.txt
