@@ -92,6 +92,21 @@ const ESM_PACKAGES = [
   'meros',
   // stitch reproductions suite
   'array-shuffle',
+  // ESM-only url-join@6
+  'url-join',
+  // ESM-only open@11 and its ESM transitive dependencies
+  'open',
+  'default-browser',
+  'bundle-name',
+  'run-applescript',
+  'default-browser-id',
+  'define-lazy-prop',
+  'is-in-ssh',
+  'is-inside-container',
+  'is-docker',
+  'powershell-utils',
+  'wsl-utils',
+  'is-wsl',
 ];
 
 const sharedProjectConfig = {

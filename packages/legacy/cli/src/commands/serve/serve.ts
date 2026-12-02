@@ -198,7 +198,7 @@ export async function serveMesh(
     if (browser) {
       open(
         serverUrl.replace('0.0.0.0', 'localhost'),
-        typeof browser === 'string' ? { app: browser } : undefined,
+        typeof browser === 'string' ? { app: { name: browser } } : undefined,
       ).catch(() => {
         log.warn(`Failed to open browser for ${serverUrl}`);
       });

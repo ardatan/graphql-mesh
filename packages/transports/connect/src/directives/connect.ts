@@ -2555,7 +2555,7 @@ export function addConnectFieldResolver(
     const path = resolveTemplate(picked.path, vars, { encodeValues: true });
     let fullPath = /^https?:\/\//i.test(path)
       ? collapseExtraSlashes(path)
-      : urlJoin(baseURL || '', path) || path;
+      : (baseURL ? urlJoin(baseURL, path) : urlJoin(path.replace(/^\/+/, ''))) || path;
 
     const resolveArg = (argName: string, value: any) => {
       const argDef = activeField.args?.find(arg => arg.name === argName);
