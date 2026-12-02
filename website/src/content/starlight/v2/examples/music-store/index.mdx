@@ -1,0 +1,394 @@
+---
+title: Music Store Example
+description:
+  Music Store Example - Chinook SQL, Reviews REST/OpenAPI Connect, and gRPC in three stages.
+---
+
+import { Callout } from '../../../../../components/mdx/Callout'
+import { Cards } from '../../../../../components/mdx/Cards'
+import { ConceptRef, DirectiveRef, ProtocolRef } from '../../../../../components/v2-directive-ref'
+import { V2FlowDiagram } from '../../../../../components/v2-flow-diagram'
+
+Build one music-store supergraph in **three stages**: Generate -> Generate-then-edit -> Hand-write.
+Protocols: **Chinook SQL** catalog (<DirectiveRef name="sql" />), **Reviews** REST / OpenAPI ->
+
+<DirectiveRef name="connect" />, and **gRPC / Protobuf** recommendations (
+<DirectiveRef name="protobuf__rpc" />
+).
+
+This walkthrough takes you from zero to a working composed supergraph and your first GraphQL query.
+
+<V2FlowDiagram
+  ariaLabel="Music Store Example stages: Generate, edit, hand-write, Composition, Serve Supergraph"
+  caption="Walkthrough order across Chinook SQL, Reviews Connect, and gRPC."
+  steps={[
+    { title: 'Generate', lines: ['Chinook SQL'], accent: true },
+    { title: 'Edit', lines: ['Reviews Connect'], accent: true },
+    { title: 'Hand-write', lines: ['gRPC / Protobuf'], accent: true },
+    { title: 'Composition' },
+    { title: 'Serve Supergraph', lines: ['Hive / Apollo Router'] }
+  ]}
+/>
+
+<Callout type="info">
+  Stage 1 = Chinook **SQL** Generate (catalog hub + `Track` `@key` first); Stage 2 = **Reviews**
+  REST/OpenAPI Generate-then-edit; Stage 3 = **gRPC / Protobuf** Hand-write. Nested tutorials:
+  [Reviews with feTS](/v2/examples/music-store/reviews-fets) (OpenAPI server) and [Recommendations
+  gRPC](/v2/examples/music-store/recommendations-grpc) (proto + server + hand SDL). Snippets below
+  follow <ConceptRef name="composition" label="Mesh Compose" /> patterns for SQL, OpenAPI Connect,
+  and hand-written protobuf SDL.
+</Callout>
+
+<Cards>
+  <Cards.Card arrow title="Reviews with feTS" href="/v2/examples/music-store/reviews-fets" />
+  <Cards.Card
+    arrow
+    title="Recommendations gRPC"
+    href="/v2/examples/music-store/recommendations-grpc"
+  />
+</Cards>
+
+## What you build
+
+| Stage                     | Protocol                   | Authoring                                                 | Directives                                                                                            |
+| ------------------------- | -------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **1. Generate**           | Chinook **SQL** (SQLite)   | `loadSqlSubgraph` -> read emitted SDL                     | <DirectiveRef name="transport" />, <DirectiveRef name="sql" />, <DirectiveRef name="key" />           |
+| **2. Generate-then-edit** | **Reviews** REST / OpenAPI | Generate `@connect`, edit to selective fields, re-compose | <DirectiveRef name="source" />, <DirectiveRef name="connect" />, <DirectiveRef name="key" />          |
+| **3. Hand-write**         | **gRPC / Protobuf**        | Authored `@protobuf__rpc` + `@link` imports               | <DirectiveRef name="transport" />, <DirectiveRef name="protobuf__rpc" />, <DirectiveRef name="key" /> |
+
+**Why this order:** SQL generate puts the federation hub (`Track` <DirectiveRef name="key" />) first
+and shows Mesh introspection into readable SDL. Reviews OpenAPI is the natural Generate-then-edit
+surface (<DirectiveRef name="connect" /> shape to refine and own). gRPC Hand-write is a focused
+authored surface once you have seen real directive SDL. Stages 2 and 3 extend `Track`
+(<DirectiveRef name="connect" /> / <DirectiveRef name="protobuf__rpc" /> +
+
+<DirectiveRef name="key" />
+).
+
+## Gateway matrix
+
+| Slice                     | Hive Gateway (JS/TS) | Apollo Router                                                                         |
+| ------------------------- | -------------------- | ------------------------------------------------------------------------------------- |
+| Full multi-protocol graph | Yes                  | Serve SQL / protobuf peers separately via `buildSubgraphSchema` or Hive subgraph mode |
+| Connect Reviews slice     | Yes                  | Yes (Connectors native)                                                               |
+| gRPC slice                | Yes                  | Serve via Hive Gateway subgraph or `buildSubgraphSchema`                              |
+
+## Packages
+
+Compose, loaders, Hive Gateway, and transports used below:
+
+```sh npm2yarn
+npm i @graphql-mesh/compose-cli @omnigraph/sql @omnigraph/openapi \
+  @graphql-hive/gateway \
+  @graphql-mesh/transport-sql @graphql-mesh/transport-connect @graphql-mesh/transport-protobuf
+```
+
+Optional Yoga Federation subgraph peer (`@graphql-mesh/subgraph`):
+
+```sh npm2yarn
+npm i graphql graphql-yoga @graphql-mesh/subgraph
+```
+
+---
+
+## Stage 1 - Generate the Chinook catalog
+
+Protocol spec: <ProtocolRef name="sql" /> (<DirectiveRef name="sql" />,
+
+<DirectiveRef name="transport" />)
+
+1. Place a SQLite `chinook.db` file next to `mesh.config.ts` (or use any SQLite database with a
+   `tracks` table).
+2. Point Mesh Compose at Chinook with `loadSqlSubgraph`.
+3. Compose and start Hive Gateway.
+4. Open the emitted subgraph SDL and locate <DirectiveRef name="transport" />,
+   <DirectiveRef name="sql" />, and `Track` <DirectiveRef name="key" />.
+
+```ts filename="mesh.config.ts"
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+import { loadSqlSubgraph } from '@omnigraph/sql'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadSqlSubgraph('chinook', {
+        endpoint: 'file:chinook.db'
+      })
+    }
+  ]
+})
+```
+
+```bash
+# Emit the composed supergraph and run Hive Gateway
+pnpm exec mesh-compose -o supergraph.graphql
+pnpm exec hive-gateway supergraph
+
+# Or emit only the catalog subgraph SDL to inspect it
+pnpm exec mesh-compose --subgraph chinook -o chinook-subgraph.graphql
+```
+
+Emitted shape (GraphQL names are camelCase; SQL columns stay in `where` / `selection`):
+
+```graphql
+extend schema
+  @link(url: "https://specs.graphql-mesh.dev/sql/v0.1", import: ["@sql"])
+  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+
+schema @transport(subgraph: "chinook", kind: "sql", location: "file:chinook.db") {
+  query: Query
+}
+
+type Query {
+  track(id: ID!): Track
+    @sql(
+      table: "tracks"
+      kind: ROW
+      where: """
+      TrackId: $args.id
+      """
+      selection: """
+      id: TrackId
+      name: Name
+      albumId: AlbumId
+      """
+    )
+}
+
+type Track
+  @key(fields: "id")
+  @sql(
+    table: "tracks"
+    kind: ROW
+    where: """
+    TrackId: $this.id
+    """
+    selection: """
+    id: TrackId
+    name: Name
+    albumId: AlbumId
+    """
+  ) {
+  id: ID!
+  name: String!
+  albumId: Int
+}
+```
+
+Type-level <DirectiveRef name="sql" /> with `$this.id` acts as the entity resolver for `_entities`.
+
+### Run your first query
+
+Once `hive-gateway supergraph` is listening on `http://localhost:4000/graphql`, run your first
+GraphQL query:
+
+```graphql
+query FirstTrack {
+  track(id: "1") {
+    id
+    name
+    albumId
+  }
+}
+```
+
+```bash
+curl -s http://localhost:4000/graphql \
+  -H 'content-type: application/json' \
+  -d '{"query":"{ track(id: \"1\") { id name albumId } }"}'
+```
+
+---
+
+## Stage 2 - Generate Reviews, then edit
+
+Protocol spec: <ProtocolRef name="http-rest" /> (<DirectiveRef name="source" />,
+
+<DirectiveRef name="connect" />) | Nested tutorial: [Reviews with
+feTS](/v2/examples/music-store/reviews-fets)
+
+1. Stand up a REST Reviews API with an OpenAPI document by following
+   [Reviews with feTS](/v2/examples/music-store/reviews-fets) (or any OpenAPI server exposing
+   `/openapi.json`).
+2. Generate a Reviews subgraph with `loadOpenAPISubgraph`.
+3. Inspect the emitted `@source`, `@connect`, and `selection` directives.
+4. Edit the emitted `.graphql` to keep only the fields and join shape you want.
+5. Re-compose and serve the Connect slice on **Hive Gateway** and **Apollo Router**.
+
+```bash
+# Reviews API running on http://localhost:4001 (see Reviews with feTS)
+
+# Step 1: emit subgraph SDL from OpenAPI
+pnpm exec mesh-compose --subgraph reviews -o reviews-subgraph.graphql
+cp reviews-subgraph.graphql reviews.graphql
+# Edit reviews.graphql to own the selective schema
+
+# Step 2: point mesh.config.ts at schema: './reviews.graphql' and re-compose
+pnpm exec mesh-compose -o supergraph.graphql
+pnpm exec hive-gateway supergraph
+./router --supergraph supergraph.graphql # Apollo Router (Connect Reviews slice)
+```
+
+```ts
+import { loadOpenAPISubgraph } from '@omnigraph/openapi';
+
+{
+  sourceHandler: loadOpenAPISubgraph('reviews', {
+    source: 'http://localhost:4001/openapi.json',
+    endpoint: 'http://localhost:4001',
+  }),
+}
+```
+
+After edit, Reviews extend catalog `Track` (join stub + field-level Connect):
+
+```graphql {1,6}
+type Track @key(fields: "id", resolvable: false) {
+  id: ID!
+  reviews: [Review!]
+    @connect(
+      source: "reviews"
+      http: { GET: "/reviews?trackId={$this.id}" }
+      selection: """
+      id
+      rating
+      body
+      """
+    )
+}
+```
+
+Align `id` keys with Stage 1 when you merge. Full feTS server and emit walkthrough:
+[Reviews with feTS](/v2/examples/music-store/reviews-fets).
+
+---
+
+## Stage 3 - Hand-write gRPC / Protobuf
+
+Protocol spec: <ProtocolRef name="protobuf" /> (<DirectiveRef name="protobuf__rpc" />,
+
+<DirectiveRef name="transport" />) | Nested tutorial: [Recommendations
+gRPC](/v2/examples/music-store/recommendations-grpc)
+
+1. Write the `.proto`, implement a Node gRPC server, and author Mesh subgraph SDL by following
+   [Recommendations gRPC](/v2/examples/music-store/recommendations-grpc) end-to-end.
+2. Import Mesh and Federation directives with <DirectiveRef name="link" />. For non-Connect Mesh
+   directives (<DirectiveRef name="transport" />, <DirectiveRef name="protobuf__rpc" />), list each
+   in <DirectiveRef name="composeDirective" /> and include matching `directive` definitions.
+3. Author Query fields with <DirectiveRef name="protobuf__rpc" /> (`service`, `method`, `args`,
+   `selection`).
+4. Load the `.graphql` as a `schema` subgraph in Mesh Compose and serve on **Hive Gateway**.
+
+Sketch of the hand-written SDL (full proto, server, and directive definitions on the nested page):
+
+```graphql
+type Query {
+  recommendation(trackId: ID!): Recommendation!
+    @protobuf__rpc(
+      service: "Recommendations"
+      method: "GetRecommendation"
+      args: """
+      1(string): $args.trackId
+      """
+      selection: """
+      1(string): id
+      2(string): trackId
+      """
+    )
+}
+
+type Recommendation @key(fields: "id") {
+  id: ID!
+  trackId: ID!
+}
+```
+
+```ts
+{
+  name: 'recommendations',
+  schema: './recommendations.graphql',
+}
+```
+
+---
+
+## Composition: all three, then serve
+
+1. List all three subgraphs in one `mesh.config.ts` (catalog + reviews + recommendations).
+2. Compose to a supergraph file (`mesh-compose -o supergraph.graphql`).
+3. Run the full graph on Hive Gateway (SQL + Connect + protobuf transports).
+4. Run the Connect Reviews slice on Apollo Router when demonstrating Connect compatibility.
+
+```ts filename="mesh.config.ts"
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
+import { loadSqlSubgraph } from '@omnigraph/sql'
+import { loadOpenAPISubgraph } from '@omnigraph/openapi'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadSqlSubgraph('catalog', { endpoint: 'file:chinook.db' })
+    },
+    {
+      sourceHandler: loadOpenAPISubgraph('reviews', {
+        source: 'http://localhost:4001/openapi.json',
+        endpoint: 'http://localhost:4001'
+      })
+    },
+    { name: 'recommendations', schema: './recommendations.graphql' }
+  ]
+})
+
+export const gatewayConfig = defineGatewayConfig({
+  transports: {
+    sql: import('@graphql-mesh/transport-sql'),
+    protobuf: import('@graphql-mesh/transport-protobuf')
+  }
+})
+```
+
+```bash
+pnpm exec mesh-compose -o supergraph.graphql
+pnpm exec hive-gateway supergraph
+# Connect Reviews slice on Apollo Router:
+./router --supergraph supergraph.graphql
+```
+
+Query across SQL, REST/Connect, and gRPC in a single operation:
+
+```graphql
+query MusicStoreOverview {
+  track(id: "1") {
+    id
+    name
+    reviews {
+      rating
+      body
+    }
+  }
+  recommendation(trackId: "1") {
+    id
+    trackId
+  }
+}
+```
+
+## Continue reading
+
+<Cards>
+  <Cards.Card arrow title="Reviews with feTS" href="/v2/examples/music-store/reviews-fets" />
+  <Cards.Card
+    arrow
+    title="Recommendations gRPC"
+    href="/v2/examples/music-store/recommendations-grpc"
+  />
+  <Cards.Card arrow title="Mesh v2 Introduction" href="/v2" />
+  <Cards.Card arrow title="Migration Guide" href="/v2/guides/migration" />
+  <Cards.Card arrow title="SQL Directive Spec" href="https://specs.graphql-mesh.dev/sql/v0.1" />
+  <Cards.Card
+    arrow
+    title="Protobuf Directive Spec"
+    href="https://specs.graphql-mesh.dev/protobuf/v0.1"
+  />
+</Cards>

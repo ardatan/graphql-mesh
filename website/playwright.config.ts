@@ -1,21 +1,21 @@
 import { defineConfig, devices } from '@playwright/test';
 
-/**
- * @see https://playwright.dev/docs/test-configuration
- */
+const externalBaseUrl = process.env.PLAYWRIGHT_BASE_URL;
+const port = Number(process.env.PLAYWRIGHT_PORT || 4321);
+const localBaseUrl = `http://127.0.0.1:${port}`;
+
 export default defineConfig({
-  testDir: './src',
+  testDir: './src/tests',
   testMatch: '**/*.e2e.ts',
   outputDir: './playwright/out',
-
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,
-  reporter: [['html', { outputFolder: 'playwright/report' }]],
+  reporter: [['html', { outputFolder: 'playwright/report', open: 'never' }], ['list']],
 
   use: {
-    baseURL: 'http://localhost:3000',
+    baseURL: externalBaseUrl || localBaseUrl,
     trace: 'retain-on-first-failure',
   },
 
@@ -26,13 +26,15 @@ export default defineConfig({
     },
   ],
 
-  webServer: {
-    command: 'yarn dev',
-    cwd: import.meta.dirname,
-    url: 'http://localhost:3000',
-    reuseExistingServer: !process.env.CI,
-    timeout: 180_000,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  },
+  webServer: externalBaseUrl
+    ? undefined
+    : {
+        command: `SITE_URL=${localBaseUrl} yarn build && yarn preview --force --host 127.0.0.1 --port ${port}`,
+        cwd: import.meta.dirname,
+        url: localBaseUrl,
+        reuseExistingServer: !process.env.CI,
+        timeout: 180_000,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
 });

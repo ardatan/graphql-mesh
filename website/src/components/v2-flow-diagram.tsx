@@ -2,9 +2,7 @@ import type { ReactNode } from 'react';
 
 export type V2FlowStep = {
   title: string;
-  /** Short subtitle lines under the title (prefer 1-2). */
   lines?: string[];
-  /** Alias for a single subtitle line. */
   subtitle?: string;
   accent?: boolean;
 };
@@ -13,7 +11,6 @@ type Props = {
   steps: V2FlowStep[];
   ariaLabel: string;
   caption?: ReactNode;
-  /** Optional dashed chip under the flow (e.g. registry). */
   footnote?: { label: string; fromStep: number; toStep: number };
   className?: string;
 };
@@ -24,10 +21,6 @@ const GAP = 32;
 const PAD_X = 12;
 const PAD_Y = 24;
 
-/**
- * Compact horizontal flow diagram matching /v2/architecture SVG aesthetic.
- * Every step should carry a short subtitle so boxes look even.
- */
 export function V2FlowDiagram({ steps, ariaLabel, caption, footnote, className }: Props) {
   const width = PAD_X * 2 + steps.length * BOX_W + (steps.length - 1) * GAP;
   const height = footnote ? 172 : 140;
@@ -35,15 +28,15 @@ export function V2FlowDiagram({ steps, ariaLabel, caption, footnote, className }
   const markerId = `v2-flow-arrow-${hashId(ariaLabel)}`;
 
   return (
-    <figure className={['not-prose my-6 w-full', className].filter(Boolean).join(' ')}>
-      <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-neutral-50/80 px-3 py-4 dark:border-neutral-700 dark:bg-neutral-900/50 sm:px-4">
+    <figure className={['mesh-diagram not-content', className].filter(Boolean).join(' ')}>
+      <div className="mesh-diagram-frame">
         <svg
           xmlns="http://www.w3.org/2000/svg"
           viewBox={`0 0 ${width} ${height}`}
           role="img"
           aria-label={ariaLabel}
-          className="mx-auto h-auto w-full max-w-4xl text-neutral-800 dark:text-neutral-100"
-          style={{ minWidth: Math.min(width, 680) }}
+          className="mesh-diagram-svg"
+          style={{ minWidth: Math.min(width, 640) }}
         >
           <title>{ariaLabel}</title>
           <defs>
@@ -56,7 +49,7 @@ export function V2FlowDiagram({ steps, ariaLabel, caption, footnote, className }
               markerHeight="7"
               orient="auto-start-reverse"
             >
-              <path d="M 0 0 L 10 5 L 0 10 z" className="fill-neutral-400 dark:fill-neutral-500" />
+              <path d="M 0 0 L 10 5 L 0 10 z" className="mesh-diagram-arrow" />
             </marker>
           </defs>
 
@@ -65,19 +58,13 @@ export function V2FlowDiagram({ steps, ariaLabel, caption, footnote, className }
             const y = PAD_Y;
             const cx = x + BOX_W / 2;
             const subtitles = normalizeSubtitles(step);
-            // Reserve title + up to 2 subtitle lines so empty/full boxes align.
             const blockH = 16 + Math.max(subtitles.length, 1) * 14;
             const blockTop = y + (BOX_H - blockH) / 2 + 12;
 
             return (
               <g key={`${step.title}-${i}`}>
                 <LayerBox x={x} y={y} w={BOX_W} h={BOX_H} accent={step.accent} />
-                <text
-                  x={cx}
-                  y={blockTop}
-                  className="fill-current text-[12px] font-semibold"
-                  textAnchor="middle"
-                >
+                <text x={cx} y={blockTop} className="mesh-diagram-title" textAnchor="middle">
                   {step.title}
                 </text>
                 {subtitles.slice(0, 2).map((line, li) => (
@@ -85,7 +72,7 @@ export function V2FlowDiagram({ steps, ariaLabel, caption, footnote, className }
                     key={li}
                     x={cx}
                     y={blockTop + 16 + li * 14}
-                    className="fill-neutral-500 text-[10px] dark:fill-neutral-400"
+                    className="mesh-diagram-subtitle"
                     textAnchor="middle"
                   >
                     {line}
@@ -97,7 +84,7 @@ export function V2FlowDiagram({ steps, ariaLabel, caption, footnote, className }
                     y1={midY}
                     x2={x + BOX_W + GAP}
                     y2={midY}
-                    className="stroke-neutral-400 dark:stroke-neutral-500"
+                    className="mesh-diagram-line"
                     strokeWidth={1.5}
                     markerEnd={`url(#${markerId})`}
                   />
@@ -119,11 +106,7 @@ export function V2FlowDiagram({ steps, ariaLabel, caption, footnote, className }
           ) : null}
         </svg>
       </div>
-      {caption ? (
-        <figcaption className="mt-2 text-center text-sm text-neutral-500 dark:text-neutral-400">
-          {caption}
-        </figcaption>
-      ) : null}
+      {caption ? <figcaption className="mesh-diagram-caption">{caption}</figcaption> : null}
     </figure>
   );
 }
@@ -155,7 +138,7 @@ function Footnote({
   const to = Math.max(0, Math.min(steps.length - 1, footnote.toStep));
   const x1 = padX + from * (boxW + gap) + boxW / 2;
   const x2 = padX + to * (boxW + gap) + boxW / 2;
-  const chipW = 132;
+  const chipW = 148;
   const chipX = (x1 + x2) / 2 - chipW / 2;
   const y = midY + 46;
 
@@ -165,7 +148,7 @@ function Footnote({
         d={`M${x1} ${midY + BOX_H / 2 - 10} V${y + 14} H${x2} V${midY + 22}`}
         fill="none"
         strokeDasharray="4 3"
-        className="stroke-neutral-400 dark:stroke-neutral-500"
+        className="mesh-diagram-line"
         strokeWidth={1.25}
         markerEnd={`url(#${markerId})`}
       />
@@ -175,16 +158,11 @@ function Footnote({
         width={chipW}
         height={28}
         rx={6}
-        className="fill-white stroke-neutral-300 dark:fill-neutral-800 dark:stroke-neutral-600"
+        className="mesh-diagram-box"
         strokeWidth={1.25}
         strokeDasharray="4 3"
       />
-      <text
-        x={chipX + chipW / 2}
-        y={y + 18}
-        className="fill-neutral-500 text-[10px] dark:fill-neutral-400"
-        textAnchor="middle"
-      >
+      <text x={chipX + chipW / 2} y={y + 18} className="mesh-diagram-subtitle" textAnchor="middle">
         {footnote.label}
       </text>
     </g>
@@ -211,18 +189,14 @@ function LayerBox({
       width={w}
       height={h}
       rx={10}
-      className={
-        accent
-          ? 'fill-sky-50 stroke-sky-400/80 dark:fill-sky-950/40 dark:stroke-sky-500/70'
-          : 'fill-white stroke-neutral-300 dark:fill-neutral-800 dark:stroke-neutral-600'
-      }
+      className={accent ? 'mesh-diagram-box mesh-diagram-box--accent' : 'mesh-diagram-box'}
       strokeWidth={1.5}
     />
   );
 }
 
-function hashId(s: string): string {
+function hashId(value: string): string {
   let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  for (let i = 0; i < value.length; i++) h = (h * 31 + value.charCodeAt(i)) | 0;
   return Math.abs(h).toString(36);
 }

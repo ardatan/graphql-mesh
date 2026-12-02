@@ -1,45 +1,66 @@
-import { InfoCard } from '@theguild/components';
+import { withBasePath } from '../lib/site-url.mjs';
 
 /**
- * Mesh v2 journey cards -- equal-weight peers. Selective expose (Hand-write) is a
- * good starting path; Generate + filter is also valid, especially for large specs.
+ * Mesh v2 journey cards: three equal-weight authoring paths.
  */
 export function V2JourneyCards() {
+  const base = import.meta.env.BASE_URL;
+
   return (
-    <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:gap-4 md:mt-8 md:gap-6">
-      <InfoCard
-        href="/v2/paths/hand-write"
-        heading="Hand-write"
-        icon={<HandWriteIcon />}
-        className="flex-1 basis-full rounded-2xl sm:basis-[calc(50%-0.5rem)] md:basis-0 md:rounded-3xl"
+    <div className="mesh-journey-grid not-content">
+      <a
+        href={withBasePath('/v2/examples/music-store/recommendations-grpc', base)}
+        className="mesh-journey-card"
       >
-        Selective connect/expose in <code>.graphql</code> (<code>@connect</code> / protocol
-        directives). A good starting path for owned SDL.
-      </InfoCard>
-      <InfoCard
-        href="/v2/paths/generate"
-        heading="Generate"
-        icon={<GenerateIcon />}
-        className="flex-1 basis-full rounded-2xl sm:basis-[calc(50%-0.5rem)] md:basis-0 md:rounded-3xl"
+        <div className="mesh-journey-head">
+          <span className="mesh-journey-icon" aria-hidden="true">
+            <HandWriteIcon />
+          </span>
+          <h3 className="mesh-journey-title">Hand-write</h3>
+        </div>
+        <p className="mesh-journey-body">
+          Selective connect and expose in <code>.graphql</code> (<code>@connect</code> or protocol
+          directives). A good starting path for owned SDL.
+        </p>
+      </a>
+
+      <a
+        href={withBasePath('/v2/examples/music-store#stage-1-generate-the-chinook-catalog', base)}
+        className="mesh-journey-card"
       >
-        Emit from OpenAPI, SQL, protobuf, and more via <code>mesh.config.ts</code>. Strong for large
-        specs -- then filter or edit.
-      </InfoCard>
-      <InfoCard
-        href="/v2/paths/generate-then-edit"
-        heading="Generate-then-edit"
-        icon={<EditIcon />}
-        className="flex-1 basis-full rounded-2xl sm:basis-full md:basis-0 md:rounded-3xl"
+        <div className="mesh-journey-head">
+          <span className="mesh-journey-icon" aria-hidden="true">
+            <GenerateIcon />
+          </span>
+          <h3 className="mesh-journey-title">Generate</h3>
+        </div>
+        <p className="mesh-journey-body">
+          Emit SDL from OpenAPI, SQL, protobuf, and more via <code>mesh.config.ts</code>. Strong for
+          large specs, then filter or edit.
+        </p>
+      </a>
+
+      <a
+        href={withBasePath('/v2/examples/music-store/reviews-fets', base)}
+        className="mesh-journey-card"
       >
-        Generate once, trim to the fields you need, own the SDL, re-compose.
-      </InfoCard>
+        <div className="mesh-journey-head">
+          <span className="mesh-journey-icon" aria-hidden="true">
+            <EditIcon />
+          </span>
+          <h3 className="mesh-journey-title">Generate-then-edit</h3>
+        </div>
+        <p className="mesh-journey-body">
+          Generate once, trim to the fields you need, own the <code>.graphql</code>, and re-compose.
+        </p>
+      </a>
     </div>
   );
 }
 
 function GenerateIcon() {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+    <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none">
       <path
         d="M4.5 7.5h15M4.5 12h9M4.5 16.5h12"
         stroke="currentColor"
@@ -58,7 +79,7 @@ function GenerateIcon() {
 
 function HandWriteIcon() {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+    <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none">
       <path
         d="M5 19.5h4.2L18.75 9.95a2.12 2.12 0 0 0 0-3L17.05 5.25a2.12 2.12 0 0 0-3 0L5 14.3v5.2Z"
         stroke="currentColor"
@@ -72,7 +93,7 @@ function HandWriteIcon() {
 
 function EditIcon() {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+    <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none">
       <path
         d="M4.5 6.75h9M4.5 12h6M4.5 17.25h7.5"
         stroke="currentColor"

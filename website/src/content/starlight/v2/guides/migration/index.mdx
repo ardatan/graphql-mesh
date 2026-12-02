@@ -1,0 +1,93 @@
+---
+title: Migration
+description:
+  Migration hub - Mesh journey from v0 to v2, and cutover paths from Mesh v0/v1 or Schema Stitching
+  into /v2.
+---
+
+import { Callout } from '../../../../../components/mdx/Callout'
+import { Cards } from '../../../../../components/mdx/Cards'
+import { ConceptRef, DirectiveRef, ProtocolRef } from '../../../../../components/v2-directive-ref'
+import { V2FlowDiagram } from '../../../../../components/v2-flow-diagram'
+
+One place for where Mesh came from and how to land on `/v2`. Pick the path that matches your
+starting point.
+
+<V2FlowDiagram
+  ariaLabel="Mesh product journey from v0 to v2"
+  steps={[
+    { title: 'v0', lines: ['YAML gateway'] },
+    { title: 'v1', lines: ['Generate-first', 'Compose + Hive'], accent: true },
+    { title: 'v2', lines: ['Mesh SDL', 'HTTP/REST Connectors'], accent: true }
+  ]}
+/>
+
+| Era    | Docs                                                    | Product shape                                                                                                                                                                                                                                                                          |
+| ------ | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **v0** | [Mesh v0 docs](https://the-guild.dev/graphql/mesh/docs) | YAML `.meshrc`, built-in serve, handlers, plugins, cache (config-first gateway).                                                                                                                                                                                                       |
+| **v1** | [Mesh v1 docs](https://the-guild.dev/graphql/mesh/v1)   | Generate-first <ConceptRef name="composition" label="Composition" /> (Mesh Compose) + <ConceptRef name="gateway" label="Hive Gateway" />: loaders emit subgraph/supergraph SDL and serve is a separate runtime.                                                                        |
+| **v2** | [`/v2`](/v2)                                            | **Mesh specification** (hand-writable `.graphql`) and <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef>: selective Hand-write peer to Generate + filter and Generate-then-edit; protocols at equal weight; Hive Gateway and Apollo Router peers; published agent skills. |
+
+## What changed
+
+### v0 -> v1: Mesh meets Federation
+
+v0 ran as one process: configure sources in YAML, and Mesh merged and served GraphQL itself.
+
+v1 split that into the Federation shape the ecosystem already used:
+
+- **Mesh Compose:** loaders and Mesh directives turn sources into Federation-ready subgraph SDL (and
+  optionally a supergraph).
+- **Hive Gateway:** a separate federation gateway runtime that executes the composed graph.
+
+The default story stayed generate-first. Hand-authored SDL existed but was not an equal path.
+
+### v1 -> v2: Mesh specification and selective SDL
+
+v2 keeps Composition and Hive Gateway, and keeps Generate (especially useful for large specs). What
+shifts is the **authoring contract**:
+
+- **Selective expose (good starting path):** connect and expose chosen fields in committed
+  `.graphql` files. **Generate + filter** remains a first-class peer.
+- **Hand-writable Mesh SDL:** generated, edited, and scratch-authored `.graphql` share one path
+  through <ConceptRef name="composition" label="Composition" />, optional
+  <ConceptRef name="schema-registry">schema registry</ConceptRef>, and gateway serving. Normative
+  directive definitions live at [specs.graphql-mesh.dev](https://specs.graphql-mesh.dev/).
+- **HTTP/REST Connectors-adapted:** HTTP mapping follows <DirectiveRef name="connect" /> /
+  <DirectiveRef name="source" />. Connectors are native in both Hive Gateway and Apollo Router; Mesh
+  protocols (<ProtocolRef name="sql" />, <ProtocolRef name="protobuf" />, ...) stay first-class on
+  Hive Gateway (or behind Apollo Router as a served subgraph peer) with equal weight.
+- **Agent skills:** [`mesh-v2-migration`](/skills/mesh-v2-migration/SKILL.md) and
+  [`mesh-v2-directive-first`](/skills/mesh-v2-directive-first/SKILL.md) give coding agents the same
+  cutover rules as the docs.
+
+<Callout type="info">
+  Use this `/v2` tree for Mesh specification / Federation-ready SDL. Legacy Mesh v0 stays at
+  [the-guild.dev/graphql/mesh/docs](https://the-guild.dev/graphql/mesh/docs); Mesh v1 Compose + Hive
+  Gateway runbooks remain at [the-guild.dev/graphql/mesh/v1](https://the-guild.dev/graphql/mesh/v1)
+  while you cut over.
+</Callout>
+
+## Already on Federation?
+
+You may not be migrating Mesh versions at all: you might only want to extend an existing Federation
+graph with REST, SQL, or gRPC via Mesh subgraphs. See
+[Enhance an existing Federation](/v2#enhance-an-existing-federation).
+
+## Choose a migration path
+
+<Cards>
+  <Cards.Card arrow title="From Mesh v0 / v1" href="/v2/guides/migration/from-v0-v1" />
+  <Cards.Card
+    arrow
+    title="Migration Agent Skill (SKILL.md)"
+    href="/skills/mesh-v2-migration/SKILL.md"
+  />
+  <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
+  <Cards.Card arrow title="Mesh v2 Introduction" href="/v2" />
+  <Cards.Card
+    arrow
+    title="Mesh Core Directive Spec"
+    href="https://specs.graphql-mesh.dev/core/v0.1"
+  />
+</Cards>

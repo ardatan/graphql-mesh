@@ -1,0 +1,112 @@
+---
+title: GraphQL Mesh
+description:
+  Federate any API into a GraphQL Supergraph. Build Federated GraphQL subgraphs, compose, and run
+  with any Federation Gateway and Router.
+template: splash
+hero:
+  title: GraphQL Mesh
+  tagline:
+    Federate any API into a GraphQL Supergraph. Build Federated GraphQL subgraphs from REST, SOAP,
+    OData, gRPC, SQL, and more, then run on any Federation gateway.
+  actions:
+    - text: Mesh v2 Docs
+      link: /v2
+      icon: right-arrow
+      variant: primary
+    - text: Music Store Example
+      link: /v2/examples/music-store
+      variant: secondary
+    - text: GitHub
+      link: https://github.com/ardatan/graphql-mesh
+      icon: external
+      variant: minimal
+---
+
+import { Cards } from '../../components/mdx/Cards'
+import { V2FlowDiagram } from '../../components/v2-flow-diagram'
+import { V2JourneyCards } from '../../components/v2-journey-cards'
+
+## From any API to a Federated Supergraph
+
+GraphQL Mesh turns GraphQL and non-GraphQL upstreams into portable Federation subgraph SDL. You can
+hand-write selective SDL, generate SDL from upstream schemas, or generate once and edit the
+`.graphql` files you own.
+
+<V2FlowDiagram
+  ariaLabel="Mesh v2 stack from sources through Composition to gateway transports"
+  caption="Generated or hand-written SDL enters the same composition and gateway execution path."
+  footnote={{ label: 'Registry / publish / pull', fromStep: 2, toStep: 3 }}
+  steps={[
+    { title: 'Sources', lines: ['REST / SQL / gRPC'] },
+    { title: 'Subgraph SDL', lines: ['Hand-write or Generate'], accent: true },
+    { title: 'Composition', lines: ['Mesh Compose / Registry'], accent: true },
+    { title: 'Gateway', lines: ['Hive / Apollo Router'], accent: true },
+    { title: 'Transports', lines: ['Execute directives'] }
+  ]}
+/>
+
+## Three peer authoring journeys
+
+<V2JourneyCards />
+
+## What Mesh adds
+
+The key contrast is where the contract lives, whether config is portable per subgraph, and whether
+the gateway is locked in.
+
+| Area         | GraphQL Mesh                                                                                                                             | Apollo Federation                                                                                                   | Schema Stitching                                                                             |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Contract     | Federation subgraph SDL: Mesh directives for REST, SOAP, OData, gRPC, SQL, and more, plus HTTP/REST Connectors (`@connect` / `@source`). | Federation subgraph GraphQL SDL. Connectors execute on Router; non-Connect sources need a subgraph process you own. | Programmatic executor map and type-merge config at the stitch layer.                         |
+| Config level | Subgraph-level. Generate, Hand-write, or Generate-then-edit SDL; the gateway serves the composed supergraph.                             | Mixed. Entity shape lives in each subgraph; Connector execution is Router-side.                                     | Gateway-level. `stitchSchemas` and type merge run in-process.                                |
+| Transforms   | Optional reshape via Compose transforms or editing `.graphql` before composition.                                                        | Schema shape owned per subgraph codebase.                                                                           | Merge and filter config at the gateway layer.                                                |
+| Gateway      | Gateway-independent: Hive Gateway, Apollo Router (Connect-compatible), or any Federation gateway.                                        | Strong GraphOS and Router story. Mesh drops in as Federation subgraph peers beside it.                              | One in-process schema; Mesh migrates you to subgraph SDL + Compose + any Federation gateway. |
+
+## Frequently asked questions
+
+### What is GraphQL Mesh?
+
+GraphQL Mesh helps you federate any API into a GraphQL Supergraph (REST, SOAP, OData, gRPC, SQL, and
+more). Generate or hand-write Federation-ready subgraph SDL, compose it, and run on Hive Gateway,
+Apollo Router, or any Federation-compatible gateway. Start with the [Mesh v2 introduction](/v2).
+
+### Already have Federation: why Mesh?
+
+Use Mesh when you need non-GraphQL sources as Federation subgraphs without replacing Apollo Router,
+GraphOS, Hive Gateway, or your registry. Generate or author subgraph SDL, compose it with existing
+GraphQL subgraphs, and keep the gateway you already run. See
+[Enhance an existing Federation](/v2#enhance-an-existing-federation).
+
+### How do I reach my first query?
+
+Follow the [Music Store Example](/v2/examples/music-store): point `loadSqlSubgraph` at a SQLite
+database (or attach an OpenAPI REST service with
+[Reviews with feTS](/v2/examples/music-store/reviews-fets)), run
+`mesh-compose -o supergraph.graphql`, start `hive-gateway supergraph`, and query
+`http://localhost:4000/graphql`.
+
+### Looking for older Mesh versions?
+
+- [Mesh v1 documentation](https://the-guild.dev/graphql/mesh/v1) (Compose + Hive Gateway v1
+  runbooks)
+- [Mesh v0 documentation](https://the-guild.dev/graphql/mesh/docs) (legacy `.meshrc` YAML gateway)
+- [Migration guide](/v2/guides/migration) (cutover from v0, v1, or Schema Stitching into v2)
+
+## Start exploring
+
+<Cards>
+  <Cards.Card arrow title="Mesh v2 Introduction" href="/v2" />
+  <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
+  <Cards.Card arrow title="Migration Guide" href="/v2/guides/migration" />
+  <Cards.Card
+    arrow
+    title="Directive Specs (specs.graphql-mesh.dev)"
+    href="https://specs.graphql-mesh.dev/"
+  />
+  <Cards.Card
+    arrow
+    title="Agent Skills (directive-first)"
+    href="/skills/mesh-v2-directive-first/SKILL.md"
+  />
+  <Cards.Card arrow title="llms.txt" href="/llms.txt" />
+</Cards>

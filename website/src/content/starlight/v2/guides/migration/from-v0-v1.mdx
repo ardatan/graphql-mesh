@@ -1,0 +1,117 @@
+---
+title: From Mesh v0 / v1
+description: Practical steps to migrate from Mesh v0 YAML or Mesh v1 Compose into Mesh v2.
+---
+
+import { Cards } from '../../../../../components/mdx/Cards'
+import { DirectiveRef, ProtocolRef } from '../../../../../components/v2-directive-ref'
+
+Actionable cutover into **`/v2`**. For the product story (Mesh specification and hand-writable SDL),
+start at [Migration overview](/v2/guides/migration).
+
+| Docs                                                    | Era                      | What to keep in mind                                          |
+| ------------------------------------------------------- | ------------------------ | ------------------------------------------------------------- |
+| [Mesh v0 docs](https://the-guild.dev/graphql/mesh/docs) | Mesh v0                  | YAML `.meshrc`, built-in serve, handlers and plugins.         |
+| [Mesh v1 docs](https://the-guild.dev/graphql/mesh/v1)   | Mesh v1                  | Compose CLI + Hive Gateway, mostly generate-first.            |
+| [`/v2`](/v2)                                            | Mesh v2 (this docs tree) | SDL + directives; Generate / Hand-write / Generate-then-edit. |
+
+## From Mesh v0 (YAML)
+
+1. Treat `.meshrc` sources as **inputs to loaders**, not the long-term contract. The long-term
+   contract is emitted or authored subgraph SDL.
+2. Move compose into `mesh.config.ts` with `@graphql-mesh/compose-cli`.
+3. Serve on [Hive Gateway](https://the-guild.dev/graphql/hive/docs/gateway) (JS/TS). Use
+   [Apollo Router](https://www.apollographql.com/docs/graphos/routing) for Connect-compatible
+   slices. On Node / CLI, `hive-gateway supergraph` needs no empty `gatewayConfig`: add config only
+   for plugins or an explicit `transports` map.
+4. Prefer selective Hand-write, Generate + filter, or Generate-then-edit over a single YAML black
+   box. See all three stages worked end-to-end in the
+   [Music Store Example](/v2/examples/music-store).
+
+### Worked cutover: OpenAPI source
+
+Before (v0 sketch):
+
+```yaml
+# .meshrc.yaml
+sources:
+  - name: reviews
+    handler:
+      openapi:
+        source: http://localhost:4001/openapi.json
+```
+
+After (Compose + Hive Gateway):
+
+```ts filename="mesh.config.ts"
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+import { loadOpenAPISubgraph } from '@omnigraph/openapi'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadOpenAPISubgraph('reviews', {
+        source: 'http://localhost:4001/openapi.json',
+        endpoint: 'http://localhost:4001'
+      })
+    }
+  ]
+})
+
+// No gatewayConfig required on Node / Hive Gateway CLI for compose + serve.
+// Add gatewayConfig / gateway.config.ts for plugins, additionalResolvers, or an
+// explicit transports map (bundled / serverless).
+```
+
+```bash
+npx mesh-compose -o supergraph.graphql
+npx hive-gateway supergraph
+```
+
+## From Mesh v1 docs
+
+1. Keep Mesh Compose and Hive Gateway: v2 still uses them.
+2. Adopt the three peer paths explicitly: Generate, Generate-then-edit, and Hand-write.
+3. Inspect generated subgraph SDL (`mesh-compose --subgraph <name> -o subgraph.graphql`) before
+   renaming fields so you can see emitted <DirectiveRef name="connect" />,
+   <DirectiveRef name="sql" />, <DirectiveRef name="protobuf__rpc" />, and
+   <DirectiveRef name="transport" /> stamps.
+4. Use the [Music Store Example](/v2/examples/music-store) to see SQL, REST/OpenAPI Connect, and
+   gRPC composed together.
+
+## Protocol cutovers
+
+When a v0 or v1 handler name differs from today's loader, pair the `load*Subgraph` loader with its
+matching directive specification:
+
+| v0 / older handler              | Today (Compose loader)                           | Directive specification                                                                            |
+| ------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| OpenAPI / JSON Schema           | `loadOpenAPISubgraph` / `loadJSONSchemaSubgraph` | <ProtocolRef name="http-rest" /> (<DirectiveRef name="connect" />, <DirectiveRef name="source" />) |
+| SOAP / WSDL                     | `loadSOAPSubgraph` (Connect + XML)               | <ProtocolRef name="http-rest" /> (<DirectiveRef name="connect" />)                                 |
+| GraphQL HTTP                    | `loadGraphQLHTTPSubgraph`                        | <ProtocolRef name="graphql" /> (<DirectiveRef name="transport" />)                                 |
+| SQL / Postgres / MySQL / SQLite | `loadSqlSubgraph` (`@omnigraph/sql`)             | <ProtocolRef name="sql" /> (<DirectiveRef name="sql" />)                                           |
+| Mongo / Mongoose                | `loadMongoSubgraph`                              | <ProtocolRef name="mongo" /> (<DirectiveRef name="mongo" />)                                       |
+| gRPC / Protobuf                 | `loadProtobufSubgraph` / hand `@protobuf__rpc`   | <ProtocolRef name="protobuf" /> (<DirectiveRef name="protobuf__rpc" />)                            |
+| Thrift                          | `loadThriftSubgraph`                             | <ProtocolRef name="thrift" /> (<DirectiveRef name="thrift__rpc" />)                                |
+| Neo4j                           | `loadNeo4JSubgraph`                              | <ProtocolRef name="neo4j" /> (<DirectiveRef name="node" />, <DirectiveRef name="relationship" />)  |
+
+Gateway-owned directives such as <DirectiveRef name="skipAuth" /> and
+
+<DirectiveRef name="rateLimit" /> live under dedicated Mesh spec families (`auth`, `rate-limit`) and
+are enforced by Hive Gateway. For entity joins, prefer Federation <DirectiveRef name="lookup" /> for
+single-object entry fields, <DirectiveRef name="merge" /> for list/batch entry points, and
+<DirectiveRef name="resolveTo" /> when explicit field delegation is required.
+
+## Related
+
+<Cards>
+  <Cards.Card arrow title="Migration Overview" href="/v2/guides/migration" />
+  <Cards.Card arrow title="Migration Skill (SKILL.md)" href="/skills/mesh-v2-migration/SKILL.md" />
+  <Cards.Card arrow title="Mesh v2 Introduction" href="/v2" />
+  <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
+  <Cards.Card
+    arrow
+    title="Directive Specs (specs.graphql-mesh.dev)"
+    href="https://specs.graphql-mesh.dev/"
+  />
+</Cards>

@@ -1,0 +1,124 @@
+---
+title: Mesh v2
+description: Mesh v2 documentation - GraphQL SDL, Composition, Hive Gateway, and Apollo Router.
+---
+
+import { Callout } from '../../../components/mdx/Callout'
+import { Cards } from '../../../components/mdx/Cards'
+import { ConceptRef, DirectiveRef, ProtocolRef } from '../../../components/v2-directive-ref'
+import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
+import { V2JourneyCards } from '../../../components/v2-journey-cards'
+
+<Callout type="info">
+  This is the independent Mesh v2 documentation preview for `graphql-mesh.dev`. Prefer [Mesh
+  v1](https://the-guild.dev/graphql/mesh/v1) for production runbooks still on v1, or [Mesh
+  v0](https://the-guild.dev/graphql/mesh/docs) for legacy YAML gateways. Coming from an older Mesh?
+  Start at the [Migration](/v2/guides/migration) hub.
+</Callout>
+
+<ConceptRef name="mesh">Mesh</ConceptRef> turns GraphQL and non-GraphQL sources into
+<ConceptRef name="federation">Federation</ConceptRef>-ready subgraphs (and optionally a composed
+supergraph). Authors work in GraphQL SDL with
+<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (<DirectiveRef name="connect" />,
+<DirectiveRef name="source" />) and Mesh protocol directives (<DirectiveRef name="sql" />,
+<DirectiveRef name="protobuf__rpc" />, <DirectiveRef name="transport" />, and more on
+[specs.graphql-mesh.dev](https://specs.graphql-mesh.dev/)).
+
+**Selective connect and expose** in committed `.graphql` is a good starting path. **Generate +
+filter** (Compose transforms or Generate-then-edit) is also valid, especially for large specs.
+REST/OpenAPI, SQL, gRPC/Protobuf, GraphQL, and other protocols have **equal weight**.
+
+- **Already on Federation?** Extend your graph with REST, SQL, or gRPC subgraphs without replacing
+  Router, Hive, or your registry
+  ([enhance an existing Federation](#enhance-an-existing-federation)).
+- **New to Federation?** Hand-write selective SDL, or Generate from OpenAPI, SQL, or Protobuf and
+  filter to the fields you serve. Follow the [Music Store Example](/v2/examples/music-store) to go
+  from zero to your first query.
+- **Platform, registry, and gateway independent:** Compose with Mesh Compose, Hive, Rover, or
+  another composer; publish to any <ConceptRef name="schema-registry">schema registry</ConceptRef>
+  (or none); run on any Federation-compatible <ConceptRef name="gateway">gateway</ConceptRef>.
+- **Gateway peers:** **Hive Gateway** (JavaScript / TypeScript) is the preferred runtime for the
+  full Mesh transport surface; **Apollo Router** is a first-class peer for Connect-compatible
+  supergraphs.
+
+## Enhance an existing Federation
+
+Already on Apollo GraphOS + Router, Hive Gateway + Registry, or another Federation stack? Mesh
+**extends** that graph; it does not replace it.
+
+Typical pattern:
+
+1. Keep your current subgraphs, composer, registry, and gateway.
+2. Build a Federation subgraph for the new surface (<ProtocolRef name="http-rest" />,
+   <ProtocolRef name="sql" />, <ProtocolRef name="protobuf" />, ...) via Hand-write, Generate, or
+   Generate-then-edit.
+3. Publish that SDL to the same registry, or serve it as a Federation subgraph endpoint
+   (`buildSubgraphSchema` from `@graphql-mesh/subgraph` or Hive Gateway subgraph mode).
+4. Recompose (Rover, Hive composition, or Mesh Compose) and keep serving on the gateway you already
+   run.
+
+HTTP/REST Connectors (<DirectiveRef name="connect" /> / <DirectiveRef name="source" />) are native
+in both **Hive Gateway** and **Apollo Router**. Non-Connect protocols (<ProtocolRef name="sql" />,
+
+<ProtocolRef name="protobuf" />, <ProtocolRef name="mongo" />, <ProtocolRef name="thrift" />,
+<ProtocolRef name="neo4j" />) run directly on Hive Gateway, and still work with Apollo Router when
+you serve that Mesh subgraph separately.
+
+<V2FlowDiagram
+  ariaLabel="Mesh v2 stack from sources through Composition to gateway transports"
+  caption="Same path for generated or hand-written SDL."
+  footnote={{ label: 'Registry / publish / pull', fromStep: 2, toStep: 3 }}
+  steps={[
+    { title: 'Sources', lines: ['REST / SQL / gRPC'] },
+    { title: 'SDL', lines: ['Selective or generated'], accent: true },
+    { title: 'Composition', lines: ['Subgraph / supergraph'], accent: true },
+    { title: 'Gateway', lines: ['Hive / Apollo Router'], accent: true },
+    { title: 'Transports', lines: ['Execute directives'] }
+  ]}
+/>
+
+## Build your Subgraph
+
+Three peer journeys. Selective Hand-write is a good starting path; Generate shines on large
+catalogs.
+
+<V2JourneyCards />
+
+## Serve Subgraph
+
+Run subgraph SDL as its own Federation endpoint with Hive Gateway in subgraph mode or
+`buildSubgraphSchema` from `@graphql-mesh/subgraph` on GraphQL Yoga (or any GraphQL server). That
+lets any Mesh protocol subgraph work behind any Federation-compatible gateway (Apollo Router, Hive
+Gateway, and others).
+
+## For coding agents
+
+Every `/v2` page carries a page-scoped **Copy prompt for agent** toolbar at the top, a sibling `.md`
+twin, and links to published agent skills:
+
+- [`mesh-v2-directive-first`](/skills/mesh-v2-directive-first/SKILL.md): selective expose and
+  multi-protocol setups
+- [`mesh-v2-migration`](/skills/mesh-v2-migration/SKILL.md): cutover from Mesh v0/v1 or Schema
+  Stitching
+- [`llms.txt`](/llms.txt): Markdown index for this docs site
+- [`specs.graphql-mesh.dev/llms.txt`](https://specs.graphql-mesh.dev/llms.txt): normative directive
+  specifications
+
+## Where to go next
+
+<Cards>
+  <Cards.Card arrow title="Music Store Example (start here)" href="/v2/examples/music-store" />
+  <Cards.Card
+    arrow
+    title="Stage 2: Reviews API with feTS"
+    href="/v2/examples/music-store/reviews-fets"
+  />
+  <Cards.Card
+    arrow
+    title="Stage 3: Recommendations gRPC"
+    href="/v2/examples/music-store/recommendations-grpc"
+  />
+  <Cards.Card arrow title="Migration Overview" href="/v2/guides/migration" />
+  <Cards.Card arrow title="Migrate from Mesh v0 / v1" href="/v2/guides/migration/from-v0-v1" />
+  <Cards.Card arrow title="Directive Specs" href="https://specs.graphql-mesh.dev/" />
+</Cards>

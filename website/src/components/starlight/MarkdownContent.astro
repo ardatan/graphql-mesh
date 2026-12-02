@@ -1,0 +1,25 @@
+---
+import DefaultMarkdownContent from '@astrojs/starlight/components/MarkdownContent.astro';
+import { V2CopyAgentPrompt } from '../v2-copy-agent-prompt';
+import { AGENT_TASK_HINTS } from '../../lib/agent-prompt.mjs';
+
+const { id, entry } = Astro.locals.starlightRoute;
+const normalizedId = id.replace(/^\/+|\/+$/g, '');
+const isV2 = normalizedId === 'v2' || normalizedId.startsWith('v2/');
+const v2Route = isV2 ? `/${normalizedId}` : null;
+const pageTitle = entry?.data?.title;
+---
+
+{
+  v2Route ? (
+    <V2CopyAgentPrompt
+      client:load
+      route={v2Route}
+      title={pageTitle}
+      taskHint={AGENT_TASK_HINTS[v2Route]}
+    />
+  ) : null
+}
+<DefaultMarkdownContent>
+  <slot />
+</DefaultMarkdownContent>

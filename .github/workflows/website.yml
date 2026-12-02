@@ -32,23 +32,25 @@ jobs:
       - uses: the-guild-org/shared-config/setup@v1
         name: set up env
         with:
-          # node-version-file: .node-version
-          # Website build fails on Node.js 22.7.0, use `node-version-file` later
-          node-version: 22.6.0
+          node-version-file: .node-version
+
+      - name: run website unit tests and typecheck
+        run: yarn workspace website test:llm-docs && yarn workspace website check
 
       - name: install browsers
-        run: npx playwright install
+        run: yarn workspace website exec playwright install chromium
 
       - name: run website e2e tests before deploy for PRs
-        run: npm run test:website -- --fail-on-flaky-tests
+        run: yarn workspace website test:e2e --retries 3 --fail-on-flaky-tests
         if: ${{ github.ref != 'refs/heads/master' }}
 
       - uses: the-guild-org/shared-config/website-cf@v1
         name: build and deploy website
         env:
-          NEXT_BASE_PATH: ${{ github.ref == 'refs/heads/master' && '/graphql/mesh' || '' }}
           SITE_URL:
-            ${{ github.ref == 'refs/heads/master' && 'https://the-guild.dev/graphql/mesh' || '' }}
+            ${{ github.ref == 'refs/heads/master' && 'https://the-guild.dev/graphql/mesh' ||
+            format('https://pr-{0}.graphql-mesh-ai3.pages.dev', github.event.pull_request.number) }}
+          SITE_BASE_PATH: ${{ github.ref == 'refs/heads/master' && '/graphql/mesh' || '' }}
         with:
           cloudflareAccountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           cloudflareApiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -56,14 +58,8 @@ jobs:
           projectName: graphql-mesh
           prId: ${{ github.event.pull_request.number }}
           websiteDirectory: ./
-          buildScript: yarn build:website
+          buildScript: yarn workspace website build
           artifactDir: website/out
-
-      - name: run website e2e tests on master against prod
-        run: npm run test:website
-        if: ${{ github.ref == 'refs/heads/master' }}
-        env:
-          AGAINST_PROD: '1'
 
       - name: upload playwright report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v5

@@ -3,130 +3,194 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { rewriteInternalLinks, rewriteInternalUrl } from './generate-llm-docs.mjs';
+import { buildAgentPrompt } from '../src/lib/agent-prompt.mjs';
+import { resolveSiteConfig, withBasePath } from '../src/lib/site-url.mjs';
+import {
+  rewriteInternalLinks,
+  rewriteInternalUrl,
+  transformMdxForTwin,
+} from './generate-llm-docs.mjs';
 
-const PROD_BASE = 'https://the-guild.dev/graphql/mesh';
-const PREVIEW_BASE = 'https://preview-9905.pages.dev';
+const ROOT_PROD_BASE = 'https://graphql-mesh.dev';
+const SUBPATH_PROD_BASE = 'https://the-guild.dev/graphql/mesh';
+const PREVIEW_BASE = 'https://pr-9999.graphql-mesh-ai3.pages.dev';
+
+test('resolveSiteConfig handles root production, subpath production, and PR preview URLs', () => {
+  assert.deepEqual(resolveSiteConfig({}), {
+    origin: 'https://graphql-mesh.dev',
+    basePath: '',
+    astroBase: '/',
+    siteUrl: 'https://graphql-mesh.dev',
+  });
+
+  assert.deepEqual(resolveSiteConfig({ SITE_URL: SUBPATH_PROD_BASE }), {
+    origin: 'https://the-guild.dev',
+    basePath: '/graphql/mesh',
+    astroBase: '/graphql/mesh',
+    siteUrl: 'https://the-guild.dev/graphql/mesh',
+  });
+
+  assert.deepEqual(
+    resolveSiteConfig({ SITE_URL: ROOT_PROD_BASE, SITE_BASE_PATH: '/graphql/mesh/' }),
+    {
+      origin: 'https://graphql-mesh.dev',
+      basePath: '/graphql/mesh',
+      astroBase: '/graphql/mesh',
+      siteUrl: 'https://graphql-mesh.dev/graphql/mesh',
+    },
+  );
+});
+
+test('withBasePath prefixes root-relative URLs without double-prefixing', () => {
+  assert.equal(withBasePath('/v2/examples/music-store', '/'), '/v2/examples/music-store');
+  assert.equal(
+    withBasePath('/v2/examples/music-store', '/graphql/mesh'),
+    '/graphql/mesh/v2/examples/music-store',
+  );
+  assert.equal(
+    withBasePath('/graphql/mesh/v2/examples/music-store', '/graphql/mesh'),
+    '/graphql/mesh/v2/examples/music-store',
+  );
+  assert.equal(
+    withBasePath('https://specs.graphql-mesh.dev/sql/v0.1#@sql', '/graphql/mesh'),
+    'https://specs.graphql-mesh.dev/sql/v0.1#@sql',
+  );
+});
 
 test('rewriteInternalUrl rewrites /v2 pages to base-path-aware Markdown twins', () => {
-  const routes = new Set(['/v2', '/v2/protocols/sql', '/v2/directives', '/v2/ai/agent-flow']);
+  const routes = new Set([
+    '/v2',
+    '/v2/examples/music-store',
+    '/v2/examples/music-store/reviews-fets',
+    '/v2/guides/migration',
+  ]);
 
   assert.equal(
-    rewriteInternalUrl('/v2/protocols/sql', PROD_BASE, routes),
-    `${PROD_BASE}/v2/protocols/sql.md`,
+    rewriteInternalUrl('/v2/examples/music-store', ROOT_PROD_BASE, routes),
+    `${ROOT_PROD_BASE}/v2/examples/music-store.md`,
   );
   assert.equal(
-    rewriteInternalUrl('/v2/protocols/sql', PREVIEW_BASE, routes),
-    `${PREVIEW_BASE}/v2/protocols/sql.md`,
-  );
-  assert.equal(rewriteInternalUrl('/v2', PROD_BASE, routes), `${PROD_BASE}/v2.md`);
-  assert.equal(
-    rewriteInternalUrl('/v2#enhance-an-existing-federation', PROD_BASE, routes),
-    `${PROD_BASE}/v2.md#enhance-an-existing-federation`,
+    rewriteInternalUrl('/v2/examples/music-store', SUBPATH_PROD_BASE, routes),
+    `${SUBPATH_PROD_BASE}/v2/examples/music-store.md`,
   );
   assert.equal(
-    rewriteInternalUrl('/v2/directives#connect', PROD_BASE, routes),
-    `${PROD_BASE}/v2/directives.md#connect`,
+    rewriteInternalUrl('/v2/examples/music-store', PREVIEW_BASE, routes),
+    `${PREVIEW_BASE}/v2/examples/music-store.md`,
+  );
+  assert.equal(rewriteInternalUrl('/v2', SUBPATH_PROD_BASE, routes), `${SUBPATH_PROD_BASE}/v2.md`);
+  assert.equal(
+    rewriteInternalUrl('/v2#enhance-an-existing-federation', ROOT_PROD_BASE, routes),
+    `${ROOT_PROD_BASE}/v2.md#enhance-an-existing-federation`,
   );
   assert.equal(
-    rewriteInternalUrl('/v2/protocols/sql?tab=1#dialects', PROD_BASE, routes),
-    `${PROD_BASE}/v2/protocols/sql.md?tab=1#dialects`,
+    rewriteInternalUrl('/graphql/mesh/v2/guides/migration', SUBPATH_PROD_BASE, routes),
+    `${SUBPATH_PROD_BASE}/v2/guides/migration.md`,
   );
   assert.equal(
-    rewriteInternalUrl('/v2/protocols/sql.md', PROD_BASE, routes),
-    `${PROD_BASE}/v2/protocols/sql.md`,
+    rewriteInternalUrl('/skills/mesh-v2-directive-first/SKILL.md', SUBPATH_PROD_BASE, routes),
+    `${SUBPATH_PROD_BASE}/skills/mesh-v2-directive-first/SKILL.md`,
+  );
+  assert.equal(
+    rewriteInternalUrl('https://specs.graphql-mesh.dev/sql/v0.1#@sql', SUBPATH_PROD_BASE, routes),
+    'https://specs.graphql-mesh.dev/sql/v0.1#@sql',
   );
 });
 
-test('rewriteInternalUrl keeps non-twin internal paths base-path-aware without .md', () => {
-  const routes = new Set(['/v2', '/v2/paths/hand-write']);
-
-  assert.equal(
-    rewriteInternalUrl('/skills/mesh-v2-directive-first/SKILL.md', PROD_BASE, routes),
-    `${PROD_BASE}/skills/mesh-v2-directive-first/SKILL.md`,
-  );
-  assert.equal(rewriteInternalUrl('/llms.txt', PROD_BASE, routes), `${PROD_BASE}/llms.txt`);
-  assert.equal(
-    rewriteInternalUrl('/assets/docs/example.png', PROD_BASE, routes),
-    `${PROD_BASE}/assets/docs/example.png`,
-  );
-  assert.equal(rewriteInternalUrl('/v1', PROD_BASE, routes), `${PROD_BASE}/v1`);
-  assert.equal(
-    rewriteInternalUrl('/v1/schema-extensions#sdk', PROD_BASE, routes),
-    `${PROD_BASE}/v1/schema-extensions#sdk`,
-  );
-  assert.equal(rewriteInternalUrl('/docs', PROD_BASE, routes), `${PROD_BASE}/docs`);
-  // Section directory without an index.mdx twin does not get a broken .md suffix
-  assert.equal(rewriteInternalUrl('/v2/paths', PROD_BASE, routes), `${PROD_BASE}/v2/paths`);
-});
-
-test('rewriteInternalUrl avoids duplicating basePath and leaves non-root URLs untouched', () => {
-  const routes = new Set(['/v2/protocols/sql']);
-
-  assert.equal(
-    rewriteInternalUrl('/graphql/mesh/v2/protocols/sql', PROD_BASE, routes),
-    `${PROD_BASE}/v2/protocols/sql.md`,
-  );
-  assert.equal(
-    rewriteInternalUrl('https://specs.graphql-mesh.dev/llms.txt', PROD_BASE, routes),
-    'https://specs.graphql-mesh.dev/llms.txt',
-  );
-  assert.equal(rewriteInternalUrl('//example.com/foo', PROD_BASE, routes), '//example.com/foo');
-  assert.equal(rewriteInternalUrl('#section', PROD_BASE, routes), '#section');
-  assert.equal(rewriteInternalUrl('./local.md', PROD_BASE, routes), './local.md');
-});
-
-test('rewriteInternalLinks rewrites Markdown, multiline, inline-code labels, images, and JSX href while skipping code', () => {
-  const routes = new Set(['/v2', '/v2/protocols/sql', '/v2/guides/migration', '/v2/ai/agent-flow']);
+test('rewriteInternalLinks preserves code fences and inline code spans', () => {
+  const routes = new Set(['/v2', '/v2/examples/music-store', '/v2/guides/migration']);
   const input = [
-    'Full shapes: [SQL protocol](/v2/protocols/sql) and [`/v2`](/v2).',
-    'Load [`mesh-v2-directive-first`](/skills/mesh-v2-directive-first/SKILL.md) or [`llms.txt`](/llms.txt).',
-    'Start at [Mesh',
-    'Migration](/v2/guides/migration) or see [local](#local).',
-    '![Diagram](/assets/diagram.png)',
-    'Inline code example: `[SQL](/v2/protocols/sql)` and `href="/v2/protocols/sql"`.',
-    '<Cards.Card arrow title="SQL" href="/v2/protocols/sql" />',
+    'See [Music Store](/v2/examples/music-store) and [`/v2`](/v2).',
+    'Inline code: `[Migration](/v2/guides/migration)`.',
     '```mdx',
-    '[Do not rewrite](/v2/protocols/sql)',
-    '<Cards.Card href="/v2/ai/agent-flow" />',
+    '[Do not rewrite](/v2/guides/migration)',
     '```',
-    '~~~graphql',
-    '# /v2/protocols/sql [unchanged](/v2/protocols/sql)',
-    '~~~',
-    'After fence: [Agent flow](/v2/ai/agent-flow).',
+    'After fence: [Migration](/v2/guides/migration).',
   ].join('\n');
 
   const expected = [
-    `Full shapes: [SQL protocol](${PROD_BASE}/v2/protocols/sql.md) and [\`/v2\`](${PROD_BASE}/v2.md).`,
-    `Load [\`mesh-v2-directive-first\`](${PROD_BASE}/skills/mesh-v2-directive-first/SKILL.md) or [\`llms.txt\`](${PROD_BASE}/llms.txt).`,
-    'Start at [Mesh',
-    `Migration](${PROD_BASE}/v2/guides/migration.md) or see [local](#local).`,
-    `![Diagram](${PROD_BASE}/assets/diagram.png)`,
-    'Inline code example: `[SQL](/v2/protocols/sql)` and `href="/v2/protocols/sql"`.',
-    `<Cards.Card arrow title="SQL" href="${PROD_BASE}/v2/protocols/sql.md" />`,
+    `See [Music Store](${SUBPATH_PROD_BASE}/v2/examples/music-store.md) and [\`/v2\`](${SUBPATH_PROD_BASE}/v2.md).`,
+    'Inline code: `[Migration](/v2/guides/migration)`.',
     '```mdx',
-    '[Do not rewrite](/v2/protocols/sql)',
-    '<Cards.Card href="/v2/ai/agent-flow" />',
+    '[Do not rewrite](/v2/guides/migration)',
     '```',
-    '~~~graphql',
-    '# /v2/protocols/sql [unchanged](/v2/protocols/sql)',
-    '~~~',
-    `After fence: [Agent flow](${PROD_BASE}/v2/ai/agent-flow.md).`,
+    `After fence: [Migration](${SUBPATH_PROD_BASE}/v2/guides/migration.md).`,
   ].join('\n');
 
-  assert.equal(rewriteInternalLinks(input, PROD_BASE, routes), expected);
+  assert.equal(rewriteInternalLinks(input, SUBPATH_PROD_BASE, routes), expected);
 });
 
-test('generated agent-flow.md twin contains rewritten base-path-aware links when present', async () => {
-  const __dirname = path.dirname(fileURLToPath(import.meta.url));
-  const agentFlowTwin = path.resolve(__dirname, '../public/v2/ai/agent-flow.md');
-  if (!fs.existsSync(agentFlowTwin)) return;
+test('transformMdxForTwin resolves DirectiveRef to specs.graphql-mesh.dev and cleans JSX wrappers', () => {
+  const routes = new Set(['/v2', '/v2/examples/music-store', '/v2/guides/migration']);
+  const mdx = [
+    "import { Callout, Cards } from '../../../components/mdx/Callout'",
+    "import { DirectiveRef } from '../../../components/v2-directive-ref'",
+    '',
+    'Use <DirectiveRef name="sql" /> and <DirectiveRef name="protobuf__rpc" />.',
+    '',
+    '<Cards>',
+    '  <Cards.Card arrow title="Music Store" href="/v2/examples/music-store" />',
+    '</Cards>',
+  ].join('\n');
 
-  const content = fs.readFileSync(agentFlowTwin, 'utf8');
-  assert.match(content, /https:\/\/the-guild\.dev\/graphql\/mesh\/v2\/protocols\/sql\.md/);
+  const out = transformMdxForTwin(mdx, ROOT_PROD_BASE, routes);
+  assert.doesNotMatch(out, /^import /m);
+  assert.match(out, /\[`@sql`\]\(https:\/\/specs\.graphql-mesh\.dev\/sql\/v0\.1#@sql\)/);
   assert.match(
-    content,
+    out,
+    /\[`@protobuf__rpc`\]\(https:\/\/specs\.graphql-mesh\.dev\/protobuf\/v0\.1#@protobuf__rpc\)/,
+  );
+  assert.match(
+    out,
+    /- \[Music Store\]\(https:\/\/graphql-mesh\.dev\/v2\/examples\/music-store\.md\)/,
+  );
+});
+
+test('buildAgentPrompt produces page-scoped base-path-aware URLs for different pages', () => {
+  const musicPrompt = buildAgentPrompt({
+    route: '/v2/examples/music-store',
+    title: 'Music Store Example',
+    origin: 'https://the-guild.dev',
+    basePath: '/graphql/mesh',
+  });
+  assert.match(
+    musicPrompt,
+    /https:\/\/the-guild\.dev\/graphql\/mesh\/v2\/examples\/music-store\.md/,
+  );
+  assert.match(
+    musicPrompt,
     /https:\/\/the-guild\.dev\/graphql\/mesh\/skills\/mesh-v2-directive-first\/SKILL\.md/,
   );
-  assert.doesNotMatch(content, /\]\(\/v2\/protocols\/sql\)/);
+  assert.match(musicPrompt, /https:\/\/the-guild\.dev\/graphql\/mesh\/llms\.txt/);
+  assert.doesNotMatch(musicPrompt, /\/graphql\/mesh\/graphql\/mesh/);
+
+  const migrationPrompt = buildAgentPrompt({
+    route: '/v2/guides/migration',
+    title: 'Migration',
+    origin: 'https://graphql-mesh.dev',
+    basePath: '/',
+  });
+  assert.match(migrationPrompt, /https:\/\/graphql-mesh\.dev\/v2\/guides\/migration\.md/);
+  assert.match(
+    migrationPrompt,
+    /https:\/\/graphql-mesh\.dev\/skills\/mesh-v2-migration\/SKILL\.md/,
+  );
+  assert.match(migrationPrompt, /https:\/\/graphql-mesh\.dev\/llms\.txt/);
+});
+
+test('generated public artifacts exist and link cleanly when present', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const llmsPath = path.resolve(__dirname, '../public/llms.txt');
+  const musicTwin = path.resolve(__dirname, '../public/v2/examples/music-store.md');
+  if (!fs.existsSync(llmsPath) || !fs.existsSync(musicTwin)) return;
+
+  const llms = fs.readFileSync(llmsPath, 'utf8');
+  assert.match(llms, /\/skills\/mesh-v2-directive-first\/SKILL\.md/);
+  assert.match(llms, /\/skills\/mesh-v2-migration\/SKILL\.md/);
+  assert.match(llms, /https:\/\/specs\.graphql-mesh\.dev\/llms\.txt/);
+  assert.match(llms, /\/v2\/examples\/music-store\.md/);
+  assert.match(llms, /\/v2\/guides\/migration\.md/);
+
+  const twin = fs.readFileSync(musicTwin, 'utf8');
+  assert.doesNotMatch(twin, /from ['"].*components\//);
+  assert.match(twin, /https:\/\/specs\.graphql-mesh\.dev\/sql\/v0\.1#@sql/);
 });

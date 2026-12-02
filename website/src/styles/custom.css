@@ -1,0 +1,368 @@
+/* GraphQL Mesh brand accents for Starlight */
+:root {
+  --sl-color-accent-low: #0b2e2a;
+  --sl-color-accent: #147a6c;
+  --sl-color-accent-high: #9ce6d8;
+  --mesh-surface: #f8fafc;
+  --mesh-surface-elevated: #ffffff;
+  --mesh-border: #d8e1e8;
+  --mesh-muted: #4b5563;
+  --mesh-accent-fill: #e6f6f3;
+  --mesh-accent-stroke: #147a6c;
+  --mesh-node-fill: #ffffff;
+  --mesh-node-stroke: #cbd5e1;
+  --mesh-arrow: #64748b;
+  --mesh-link: #0f6e62;
+}
+
+:root[data-theme='dark'] {
+  --sl-color-accent-low: #0c312c;
+  --sl-color-accent: #2cb5a0;
+  --sl-color-accent-high: #b8f2e6;
+  --mesh-surface: #12171d;
+  --mesh-surface-elevated: #182028;
+  --mesh-border: #2a3542;
+  --mesh-muted: #9aa7b5;
+  --mesh-accent-fill: #10322e;
+  --mesh-accent-stroke: #2cb5a0;
+  --mesh-node-fill: #1b242d;
+  --mesh-node-stroke: #394858;
+  --mesh-arrow: #94a3b8;
+  --mesh-link: #6ce0cc;
+}
+
+/* Agent prompt toolbar */
+.mesh-agent-bar {
+  margin: 0 0 1.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--mesh-border);
+  border-radius: 0.65rem;
+  background: var(--mesh-surface);
+  font-size: 0.9rem;
+}
+
+.mesh-agent-bar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.mesh-agent-label {
+  color: var(--mesh-muted);
+  font-weight: 500;
+}
+
+.mesh-agent-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--mesh-accent-stroke);
+  border-radius: 0.45rem;
+  background: var(--mesh-surface-elevated);
+  color: var(--sl-color-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.mesh-agent-button:hover {
+  background: var(--mesh-accent-fill);
+}
+
+.mesh-agent-button:focus-visible {
+  outline: 2px solid var(--sl-color-accent);
+  outline-offset: 2px;
+}
+
+.mesh-agent-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--mesh-muted);
+}
+
+.mesh-agent-links a {
+  color: var(--mesh-link);
+  text-decoration: none;
+}
+
+.mesh-agent-links a:hover {
+  text-decoration: underline;
+}
+
+.mesh-agent-error {
+  color: #b91c1c;
+  font-size: 0.85rem;
+}
+
+:root[data-theme='dark'] .mesh-agent-error {
+  color: #fca5a5;
+}
+
+.mesh-agent-fallback {
+  margin-top: 0.75rem;
+}
+
+.mesh-agent-textarea {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--mesh-border);
+  border-radius: 0.45rem;
+  background: var(--mesh-surface-elevated);
+  color: var(--sl-color-text);
+  font-family: var(--sl-font-mono);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+/* Callouts */
+.mesh-callout {
+  margin: 1.25rem 0;
+  padding: 0.9rem 1.1rem;
+  border: 1px solid var(--mesh-border);
+  border-left: 4px solid var(--mesh-accent-stroke);
+  border-radius: 0.5rem;
+  background: var(--mesh-surface);
+}
+
+.mesh-callout--warning {
+  border-left-color: #d97706;
+}
+
+.mesh-callout--error {
+  border-left-color: #dc2626;
+}
+
+.mesh-callout > :first-child {
+  margin-top: 0;
+}
+
+.mesh-callout > :last-child {
+  margin-bottom: 0;
+}
+
+/* Cards grid */
+.mesh-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.85rem;
+  margin: 1.25rem 0;
+}
+
+.mesh-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.9rem 1.05rem;
+  border: 1px solid var(--mesh-border);
+  border-radius: 0.65rem;
+  background: var(--mesh-surface-elevated);
+  color: var(--sl-color-text);
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    transform 120ms ease;
+}
+
+.mesh-card:hover {
+  border-color: var(--mesh-accent-stroke);
+  background: var(--mesh-accent-fill);
+  transform: translateY(-1px);
+}
+
+.mesh-card-arrow {
+  color: var(--mesh-link);
+  flex-shrink: 0;
+}
+
+/* Three-peer journey cards */
+.mesh-journey-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+
+.mesh-journey-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 1.15rem 1.25rem;
+  border: 1px solid var(--mesh-border);
+  border-radius: 0.85rem;
+  background: var(--mesh-surface-elevated);
+  color: var(--sl-color-text);
+  text-decoration: none;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    transform 120ms ease;
+}
+
+.mesh-journey-card:hover {
+  border-color: var(--mesh-accent-stroke);
+  background: var(--mesh-accent-fill);
+  transform: translateY(-2px);
+}
+
+.mesh-journey-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.mesh-journey-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 0.5rem;
+  background: var(--mesh-accent-fill);
+  color: var(--mesh-link);
+  flex-shrink: 0;
+}
+
+.mesh-journey-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--sl-color-text);
+}
+
+.mesh-journey-body {
+  margin: 0;
+  color: var(--mesh-muted);
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+/* Inline directive / concept / protocol refs with accessible hover/focus tooltip */
+.mesh-ref {
+  position: relative;
+  display: inline;
+  font-weight: 600;
+  color: var(--mesh-link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--mesh-link) 35%, transparent);
+  text-underline-offset: 2px;
+}
+
+.mesh-ref:hover,
+.mesh-ref:focus-visible {
+  text-decoration-color: var(--mesh-link);
+}
+
+.mesh-ref code {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 0.94em;
+}
+
+.mesh-ref-tooltip {
+  pointer-events: none;
+  position: absolute;
+  bottom: calc(100% + 0.4rem);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: none;
+  width: max-content;
+  max-width: 18rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--mesh-border);
+  border-radius: 0.45rem;
+  background: var(--mesh-surface-elevated);
+  color: var(--sl-color-text);
+  font-family: var(--sl-font);
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+}
+
+.mesh-ref:hover .mesh-ref-tooltip,
+.mesh-ref:focus-visible .mesh-ref-tooltip {
+  display: block;
+}
+
+/* SVG flow & architecture diagrams */
+.mesh-diagram {
+  margin: 1.5rem 0;
+  width: 100%;
+}
+
+.mesh-diagram-frame {
+  overflow-x: auto;
+  padding: 1rem;
+  border: 1px solid var(--mesh-border);
+  border-radius: 0.85rem;
+  background: var(--mesh-surface);
+}
+
+.mesh-diagram-svg {
+  display: block;
+  margin: 0 auto;
+  width: 100%;
+  max-width: 56rem;
+  height: auto;
+  color: var(--sl-color-text);
+}
+
+.mesh-diagram-box {
+  fill: var(--mesh-node-fill);
+  stroke: var(--mesh-node-stroke);
+}
+
+.mesh-diagram-box--accent {
+  fill: var(--mesh-accent-fill);
+  stroke: var(--mesh-accent-stroke);
+}
+
+.mesh-diagram-title {
+  fill: currentColor;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mesh-diagram-subtitle {
+  fill: var(--mesh-muted);
+  font-size: 10px;
+}
+
+.mesh-diagram-line {
+  stroke: var(--mesh-arrow);
+}
+
+.mesh-diagram-arrow {
+  fill: var(--mesh-arrow);
+}
+
+.mesh-diagram-caption {
+  margin-top: 0.55rem;
+  text-align: center;
+  font-size: 0.88rem;
+  color: var(--mesh-muted);
+}
+
+/* Landing page helpers */
+.mesh-landing-section {
+  margin: 2.5rem 0;
+}
+
+.mesh-landing-table-wrap {
+  overflow-x: auto;
+  margin: 1.25rem 0;
+}
