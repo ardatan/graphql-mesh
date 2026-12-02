@@ -12,18 +12,18 @@ text is page-scoped** -- not one global string repeated everywhere.
 
 ## What changes page by page
 
-| Included           | Source                                      |
-| ------------------ | ------------------------------------------- |
-| Path + page title  | Current route / heading                     |
-| Markdown twin URL  | `/v2/….md` for this page                    |
-| Section focus      | paths / protocols / AI / serve / …          |
-| Relevant skills    | Selective-expose and/or migration as needed |
-| Related docs links | Nearby pages for this topic                 |
-| Task               | Derived from the section (overridable)      |
+| Included           | Source                                                        |
+| ------------------ | ------------------------------------------------------------- |
+| Path + page title  | Current route / heading                                       |
+| Markdown twin URL  | `/v2/….md` for this page (always listed first)                |
+| Directive spec URL | Family spec for protocol / feature pages (e.g. `sql/v0.1`)    |
+| Section focus      | Page-specific focus (paths, protocols, compose, serve, AI, …) |
+| Relevant skills    | Included only on pages that need them (never dumped globally) |
+| Related docs links | Only nearby docs relevant to this page (`llms.txt` last)      |
+| Task               | Derived from the page (overridable)                           |
 
-Shared baseline (still in every prompt): selective expose is a good starting path; Generate + filter
-is valid for large specs; protocols have equal weight; validate with `mesh-compose`; serve on Hive
-Gateway or Apollo Router (Connect-compatible).
+Only the `/v2` intro carries the general Mesh overview paragraph and general links. The
+`mesh-compose` / gateway validation line is included only on paths, compose, and serve pages.
 
 ## How to use it
 

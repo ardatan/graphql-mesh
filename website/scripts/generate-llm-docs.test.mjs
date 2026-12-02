@@ -3,6 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import {
+  buildPagePromptContext,
+  buildPrompt,
+} from '../src/components/v2-copy-agent-prompt-builder.mjs';
 import { rewriteInternalLinks, rewriteInternalUrl } from './generate-llm-docs.mjs';
 
 const PROD_BASE = 'https://the-guild.dev/graphql/mesh';
@@ -129,4 +133,105 @@ test('generated agent-flow.md twin contains rewritten base-path-aware links when
     /https:\/\/the-guild\.dev\/graphql\/mesh\/skills\/mesh-v2-directive-first\/SKILL\.md/,
   );
   assert.doesNotMatch(content, /\]\(\/v2\/protocols\/sql\)/);
+});
+
+const resolveProd = p => `${PROD_BASE}${p}`;
+
+test('buildPrompt keeps general overview and general links on /v2 intro only', () => {
+  const intro = buildPrompt('/v2', 'Mesh v2', undefined, resolveProd);
+  const sql = buildPrompt('/v2/protocols/sql', 'SQL', undefined, resolveProd);
+
+  assert.notEqual(intro, sql);
+  assert.match(intro, /protocols have equal weight/i);
+  assert.match(intro, /https:\/\/specs\.graphql-mesh\.dev\//);
+  assert.match(intro, /1\. This page \(Mesh v2\): https:\/\/the-guild\.dev\/graphql\/mesh\/v2\.md/);
+  assert.match(intro, /Site index for LLMs: https:\/\/the-guild\.dev\/graphql\/mesh\/llms\.txt$/m);
+  assert.match(intro, /mesh-v2-directive-first\/SKILL\.md/);
+
+  // Protocol page must not carry the general overview paragraph, unrelated skills, or agent-flow links
+  assert.doesNotMatch(sql, /protocols have equal weight/i);
+  assert.doesNotMatch(sql, /agent-flow/);
+  assert.doesNotMatch(sql, /agent-skills/);
+  assert.doesNotMatch(sql, /mesh-v2-directive-first/);
+  assert.doesNotMatch(sql, /Validate with mesh-compose/);
+  assert.match(
+    sql,
+    /1\. This page \(SQL\): https:\/\/the-guild\.dev\/graphql\/mesh\/v2\/protocols\/sql\.md/,
+  );
+  assert.match(sql, /https:\/\/specs\.graphql-mesh\.dev\/sql\/v0\.1/);
+  assert.match(sql, /https:\/\/specs\.graphql-mesh\.dev\/core\/v0\.1/);
+  assert.match(sql, /https:\/\/the-guild\.dev\/graphql\/mesh\/v2\/protocols\.md/);
+  assert.match(sql, /https:\/\/the-guild\.dev\/graphql\/mesh\/v2\/directives\.md/);
+  assert.match(sql, /Site index for LLMs: https:\/\/the-guild\.dev\/graphql\/mesh\/llms\.txt$/m);
+});
+
+test('buildPrompt gives every protocol page its own family spec URL without unrelated links', () => {
+  const cases = [
+    [
+      '/v2/protocols/sql',
+      ['https://specs.graphql-mesh.dev/sql/v0.1', 'https://specs.graphql-mesh.dev/core/v0.1'],
+    ],
+    [
+      '/v2/protocols/protobuf',
+      ['https://specs.graphql-mesh.dev/protobuf/v0.1', 'https://specs.graphql-mesh.dev/core/v0.1'],
+    ],
+    [
+      '/v2/protocols/thrift',
+      ['https://specs.graphql-mesh.dev/thrift/v0.1', 'https://specs.graphql-mesh.dev/core/v0.1'],
+    ],
+    [
+      '/v2/protocols/mongo',
+      ['https://specs.graphql-mesh.dev/mongo/v0.1', 'https://specs.graphql-mesh.dev/core/v0.1'],
+    ],
+    [
+      '/v2/protocols/neo4j',
+      ['https://specs.graphql-mesh.dev/neo4j/v0.1', 'https://specs.graphql-mesh.dev/core/v0.1'],
+    ],
+    ['/v2/protocols/http-rest', ['https://specs.apollo.dev/connect']],
+    [
+      '/v2/protocols/graphql',
+      [
+        'https://graphql.github.io/graphql-federation-spec/',
+        'https://specs.graphql-mesh.dev/core/v0.1',
+      ],
+    ],
+  ];
+
+  for (const [route, expectedSpecs] of cases) {
+    const prompt = buildPrompt(route, undefined, undefined, resolveProd);
+    for (const spec of expectedSpecs) {
+      assert.ok(prompt.includes(spec), `${route} missing spec ${spec}`);
+    }
+    assert.doesNotMatch(prompt, /agent-flow|agent-skills|mesh-v2-directive-first/);
+    assert.ok(prompt.includes(`1. This page (${route}): ${PROD_BASE}${route}.md`));
+    assert.ok(prompt.trimEnd().includes(`Site index for LLMs: ${PROD_BASE}/llms.txt`));
+  }
+});
+
+test('buildPrompt scopes validation line to paths/compose/serve and migration skill to migration pages', () => {
+  for (const route of ['/v2/paths/hand-write', '/v2/compose', '/v2/serve/hive-gateway']) {
+    const prompt = buildPrompt(route, undefined, undefined, resolveProd);
+    assert.match(prompt, /Validate with mesh-compose/);
+    assert.doesNotMatch(prompt, /protocols have equal weight/i);
+  }
+
+  const migration = buildPrompt(
+    '/v2/guides/migration/from-v0-v1',
+    'From Mesh v0 / v1',
+    undefined,
+    resolveProd,
+  );
+  assert.match(migration, /mesh-v2-migration\/SKILL\.md/);
+  assert.doesNotMatch(migration, /mesh-v2-directive-first/);
+  assert.match(migration, /\/v2\/guides\/migration\.md/);
+  assert.doesNotMatch(migration, /Validate with mesh-compose/);
+
+  const directives = buildPagePromptContext('/v2/directives', 'Directives', undefined, resolveProd);
+  assert.equal(directives.skills.length, 0);
+  assert.ok(!directives.related.some(r => r.href.includes('agent-flow')));
+
+  const example = buildPagePromptContext('/v2/examples/fhir', 'FHIR', undefined, resolveProd);
+  assert.equal(example.skills.length, 0);
+  assert.ok(!example.related.some(r => r.href.includes('agent-flow')));
+  assert.ok(example.specs.some(s => s.href === 'https://specs.apollo.dev/connect'));
 });
