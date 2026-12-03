@@ -30,7 +30,6 @@ import {
   type TypeNode,
   type VariableDefinitionNode,
 } from 'graphql';
-import { getInterpolationKeys, stringInterpolator } from '@graphql-mesh/string-interpolation';
 import {
   createDefaultExecutor,
   delegateToSchema,
@@ -78,6 +77,11 @@ import {
   getBatchedMergeEntry,
   inferMergeArgName,
 } from './mergeEntry.js';
+import {
+  evaluateResolveToArgValue,
+  parseResolveToArgPath,
+  templatesNeedFieldArgs,
+} from './plan/resolveTo/args.js';
 import {
   copyPlanResolvedFields,
   isPlanResolvedField,
@@ -3318,21 +3322,11 @@ function executeFetchNode(
     if (!parentsWithPaths.length) {
       return;
     }
-    const templatesNeedFieldArgs =
-      !!sourceArgTemplates &&
-      Object.values(sourceArgTemplates).some(expr =>
-        getInterpolationKeys(expr).some(
-          key =>
-            key === 'args' ||
-            key.startsWith('args.') ||
-            key.startsWith('args[') ||
-            key.startsWith('args#'),
-        ),
-      );
+    const needsFieldArgs = templatesNeedFieldArgs(sourceArgTemplates);
     let fieldArgs: Record<string, any> = {};
     if (
       clientFieldNode &&
-      ((argsFromFieldArgs && Object.keys(argsFromFieldArgs).length) || templatesNeedFieldArgs)
+      ((argsFromFieldArgs && Object.keys(argsFromFieldArgs).length) || needsFieldArgs)
     ) {
       let gatewayField: { type: any; args?: any } | undefined;
       if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
@@ -3579,7 +3573,7 @@ function executeFetchNode(
           env: typeof process !== 'undefined' ? process.env : {},
         };
         for (const [argPath, template] of Object.entries(sourceArgTemplates)) {
-          deepSetPath(args, argPath, stringInterpolator.parse(template, resolverData));
+          deepSetPath(args, argPath, evaluateResolveToArgValue(template, resolverData));
         }
       } else {
         if (argsFromParent) {
@@ -5303,7 +5297,7 @@ function isIntegerPathSegment(seg: string): boolean {
 }
 
 export function deepSetPath(obj: Record<string, any>, path: string, value: any): void {
-  const parts = path.split('.');
+  const parts = parseResolveToArgPath(path) ?? path.split('.');
   // Inline dangerous-key checks at every write so CodeQL js/prototype-pollution-utility
   // sees the guard (helper-only early returns are often missed by the query).
   let cur: any = obj;
