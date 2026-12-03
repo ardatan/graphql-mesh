@@ -32,6 +32,7 @@ import {
 import { printSchemaWithDirectives } from '@graphql-tools/utils';
 import type { GraphQLMeshCLIParams } from '../index.js';
 import { generateOperations } from './generate-operations.js';
+import { SUPERGRAPH_MODULE_SPECIFIER } from './write-supergraph-artifacts.js';
 
 const BASEDIR_ASSIGNMENT_COMMENT = `/* BASEDIR_ASSIGNMENT */`;
 
@@ -491,18 +492,26 @@ const baseDir = (() => {
       return;
     }
     log.info(
-      `Compiling supergraph.graphql.ts as ${
-        moduleKind === 'CommonJS' ? 'CommonJS' : 'ES Module'
-      }`,
+      `Compiling supergraph.graphql.ts as ${moduleKind === 'CommonJS' ? 'CommonJS' : 'ES Module'}`,
     );
     await compileTS(supergraphTsPath, moduleKind, [supergraphJsPath]);
   };
 
+  const supergraphMjsPath = pathModule.join(artifactsDir, 'supergraph.graphql.mjs');
+
   const esmJob = (ext: 'mjs' | 'js') => async () => {
     log.info('Writing index.ts for ESM to the disk.');
+    // In the dual output the CJS job later rewrites `supergraph.graphql.js` as CommonJS,
+    // so `index.mjs` must import its own `.mjs` copy to get the SDL string as default.
+    const esmCodegenOutput =
+      ext === 'mjs'
+        ? codegenOutput
+            .split(`from '${SUPERGRAPH_MODULE_SPECIFIER}'`)
+            .join(`from '${SUPERGRAPH_MODULE_SPECIFIER.replace(/\.js$/, '.mjs')}'`)
+        : codegenOutput;
     await writeFile(
       tsFilePath,
-      codegenOutput.replace(BASEDIR_ASSIGNMENT_COMMENT, endpointAssignmentESM),
+      esmCodegenOutput.replace(BASEDIR_ASSIGNMENT_COMMENT, endpointAssignmentESM),
     );
 
     const esmJsFilePath = pathModule.join(artifactsDir, `index.${ext}`);
@@ -516,6 +525,9 @@ const baseDir = (() => {
       await compileSupergraphModule('ESNext');
 
       if (ext === 'mjs') {
+        if (await pathExists(supergraphJsPath)) {
+          await fs.promises.rename(supergraphJsPath, supergraphMjsPath);
+        }
         const mjsFilePath = pathModule.join(artifactsDir, 'index.mjs');
         await fs.promises.rename(jsFilePath, mjsFilePath);
       }

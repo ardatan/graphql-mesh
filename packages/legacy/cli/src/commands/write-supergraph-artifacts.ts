@@ -9,7 +9,8 @@ import { writeFile } from '@graphql-mesh/utils';
  * and fails under jiti/Node. Prefer `.js` so TS artifacts and compiled JS/CJS
  * emit paths all resolve the same loadable module.
  */
-export const SUPERGRAPH_MODULE_IMPORT = `import supergraph from './supergraph.graphql.js';`;
+export const SUPERGRAPH_MODULE_SPECIFIER = './supergraph.graphql.js';
+export const SUPERGRAPH_MODULE_IMPORT = `import supergraph from '${SUPERGRAPH_MODULE_SPECIFIER}';`;
 
 /**
  * When underthehood compose succeeded, `schema.extensions.supergraphSdl` holds the

@@ -1,3 +1,5 @@
+/* eslint-disable import/no-nodejs-modules */
+import { pathToFileURL } from 'node:url';
 import { fs, path as pathModule } from '@graphql-mesh/cross-helpers';
 import { DEFAULT_CLI_PARAMS, graphqlMesh } from '../src/index';
 
@@ -181,6 +183,80 @@ describe('runtime', () => {
         { cwd: pathModule.resolve(__dirname, '../../..') },
       );
       expect(stdout).toContain('LOADED_OK');
+    });
+
+    it('keeps an ESM-loadable supergraph module next to index.mjs in the dual esm+cjs output', async () => {
+      const configFolder = 'multi-source-config';
+      await graphqlMesh(DEFAULT_CLI_PARAMS, [
+        'build',
+        `--dir=${pathModule.resolve(__dirname, configFolder)}`,
+        '--fileType=json',
+      ]);
+
+      const artifactsDir = pathModule.resolve(__dirname, configFolder, generatedMeshConfiguration);
+      const readArtifact = (name: string) =>
+        fs.promises.readFile(pathModule.join(artifactsDir, name), 'utf8');
+
+      const indexMjs = await readArtifact('index.mjs');
+      const indexJs = await readArtifact('index.js');
+      // The CJS job rewrites supergraph.graphql.js as CommonJS, so the ESM output must not share it.
+      expect(indexMjs).toContain(`from './supergraph.graphql.mjs'`);
+      expect(indexMjs).not.toContain(`from './supergraph.graphql.js'`);
+      expect(indexJs).toContain('supergraph.graphql.js');
+      expect(await readArtifact('supergraph.graphql.mjs')).toMatch(
+        /export default \/\*\s*GraphQL\s*\*\/ `/,
+      );
+      expect(await readArtifact('supergraph.graphql.js')).toContain('exports.default');
+
+      // Rebuilt mesh without `supergraphSdl`: index.mjs must restore it from the imported
+      // module, which only works if that module's default export is the SDL string.
+      const probePath = pathModule.join(artifactsDir, 'index.probe.mjs');
+      const captureMarker = 'getBuiltMesh: async () => {';
+      const stripMarker = 'const mesh = await getBuiltMesh();';
+      expect(indexMjs).toContain(captureMarker);
+      expect(indexMjs).toContain(stripMarker);
+      await fs.promises.writeFile(
+        probePath,
+        indexMjs
+          .replace(captureMarker, 'getBuiltMesh: globalThis.__probeGetBuiltMesh = async () => {')
+          .replace(
+            stripMarker,
+            `${stripMarker} if (mesh.schema.extensions) { delete mesh.schema.extensions.supergraphSdl; }`,
+          ),
+      );
+
+      try {
+        const { execFile } = await import('node:child_process');
+        const { promisify } = await import('node:util');
+        const { stdout } = await promisify(execFile)(
+          process.execPath,
+          [
+            '--input-type=module',
+            '-e',
+            `
+              const sgModule = await import(${JSON.stringify(
+                pathToFileURL(pathModule.join(artifactsDir, 'supergraph.graphql.mjs')).href,
+              )});
+              if (typeof sgModule.default !== 'string' || !sgModule.default.includes('join__Graph')) {
+                throw new Error('supergraph.graphql.mjs default export is not the SDL string');
+              }
+              const mod = await import(${JSON.stringify(pathToFileURL(probePath).href)});
+              mod.createBuiltMeshHTTPHandler();
+              const mesh = await globalThis.__probeGetBuiltMesh();
+              const sdl = mesh.schema.extensions?.supergraphSdl;
+              if (typeof sdl !== 'string' || !sdl.includes('join__Graph')) {
+                throw new Error('index.mjs did not restore supergraphSdl from the supergraph module');
+              }
+              console.log('ESM_FALLBACK_OK');
+              process.exit(0);
+            `,
+          ],
+          { cwd: artifactsDir },
+        );
+        expect(stdout).toContain('ESM_FALLBACK_OK');
+      } finally {
+        await fs.promises.rm(probePath, { force: true });
+      }
     });
   });
 });
