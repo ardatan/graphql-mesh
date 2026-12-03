@@ -1,0 +1,71 @@
+{
+  "name": "@graphql-mesh/hive-external-composition",
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Hive Console external composition service powered by GraphQL Mesh",
+  "repository": {
+    "type": "git",
+    "url": "ardatan/graphql-mesh",
+    "directory": "packages/hive-external-composition"
+  },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "bin": {
+    "mesh-hive-external-composition": "dist/esm/bin.js"
+  },
+  "main": "dist/cjs/index.js",
+  "module": "dist/esm/index.js",
+  "exports": {
+    ".": {
+      "require": {
+        "types": "./dist/typings/index.d.cts",
+        "default": "./dist/cjs/index.js"
+      },
+      "import": {
+        "types": "./dist/typings/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "default": {
+        "types": "./dist/typings/index.d.ts",
+        "default": "./dist/esm/index.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "typings": "dist/typings/index.d.ts",
+  "scripts": {
+    "bundle": "node scripts/bundle.mjs"
+  },
+  "peerDependencies": {
+    "graphql": "^16.0.0 || ^17.0.0"
+  },
+  "dependencies": {
+    "@graphql-mesh/fusion-composition": "^0.11.4",
+    "@graphql-mesh/utils": "^0.107.3",
+    "@graphql-tools/utils": "^13.2.3",
+    "@theguild/federation-composition": "^0.27.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "graphql": "17.1.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "directory": "dist"
+  },
+  "sideEffects": false,
+  "buildOptions": {
+    "bin": {
+      "mesh-hive-external-composition": {
+        "input": "src/bin.ts"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "typescript": {
+    "definition": "dist/typings/index.d.ts"
+  }
+}

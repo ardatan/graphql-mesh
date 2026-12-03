@@ -1,0 +1,545 @@
+/* eslint-disable import/no-nodejs-modules */
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { buildSchema, parse, print } from 'graphql';
+import { validateSDL } from 'graphql/validation/validate.js';
+import { composeAnnotatedSubgraphs, getAnnotatedSubgraphs } from '@graphql-mesh/fusion-composition';
+import {
+  composeSubgraphsForHive,
+  createExternalCompositionServer,
+  DEFAULT_HOST,
+  DEFAULT_PORT,
+  resolveConfigFromEnv,
+  SIGNATURE_HEADER_NAME,
+  signHivePayload,
+  verifyHiveSignature,
+  type CompositionFailure,
+  type CompositionSuccess,
+} from '../src/index.js';
+
+const TEST_SECRET = 'test-hive-external-composition-secret';
+
+const RAW_CONNECTORS_USERS_SDL = /* GraphQL */ `
+  extend schema
+    @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
+    @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+    @source(name: "usersApi", http: { baseURL: "https://users.example.com" })
+
+  type Query {
+    user(id: ID!): User
+      @connect(
+        source: "usersApi"
+        http: { GET: "/users/{$args.id}" }
+        selection: "id name"
+        entity: true
+      )
+  }
+
+  type User @key(fields: "id") {
+    id: ID!
+    name: String
+  }
+`;
+
+const FEDERATION_REVIEWS_SDL = /* GraphQL */ `
+  extend schema
+    @link(url: "https://specs.apollo.dev/federation/v2.0", import: ["@key", "@external"])
+
+  extend type User @key(fields: "id") {
+    id: ID! @external
+    reviews: [Review!]!
+  }
+
+  type Review {
+    id: ID!
+    body: String!
+  }
+`;
+
+async function startServer(
+  options: Partial<Parameters<typeof createExternalCompositionServer>[0]> = {},
+): Promise<{ server: Server; baseUrl: string }> {
+  const server = createExternalCompositionServer({
+    secret: TEST_SECRET,
+    ...options,
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  const address = server.address() as AddressInfo;
+  return {
+    server,
+    baseUrl: `http://127.0.0.1:${address.port}`,
+  };
+}
+
+async function stopServer(server: Server | undefined): Promise<void> {
+  if (!server) {
+    return;
+  }
+  server.closeAllConnections?.();
+  await new Promise<void>(resolve => {
+    server.close(() => resolve());
+  });
+}
+
+describe('@graphql-mesh/hive-external-composition', () => {
+  describe('signature verification', () => {
+    it('accepts a valid HMAC-SHA256 signature over the raw body', () => {
+      const rawBody = '[{"name":"users","sdl":"type Query { ok: Boolean }"}]';
+      const signature = signHivePayload(rawBody, TEST_SECRET);
+      expect(
+        verifyHiveSignature({
+          body: rawBody,
+          signature,
+          secret: TEST_SECRET,
+        }),
+      ).toBeUndefined();
+    });
+
+    it('rejects a bad signature', () => {
+      const rawBody = '[{"name":"users","sdl":"type Query { ok: Boolean }"}]';
+      const wrongSecretSig = signHivePayload(rawBody, 'wrong-secret');
+      expect(
+        verifyHiveSignature({
+          body: rawBody,
+          signature: wrongSecretSig,
+          secret: TEST_SECRET,
+        }),
+      ).toBe('ERR_INVALID_SIGNATURE');
+      expect(
+        verifyHiveSignature({
+          body: rawBody,
+          signature: 'not-even-the-right-length',
+          secret: TEST_SECRET,
+        }),
+      ).toBe('ERR_INVALID_SIGNATURE');
+    });
+
+    it('rejects missing signature and empty body', () => {
+      expect(
+        verifyHiveSignature({
+          body: '[]',
+          signature: undefined,
+          secret: TEST_SECRET,
+        }),
+      ).toBe('ERR_INVALID_SIGNATURE');
+      expect(
+        verifyHiveSignature({
+          body: '',
+          signature: signHivePayload('', TEST_SECRET),
+          secret: TEST_SECRET,
+        }),
+      ).toBe('ERR_EMPTY_BODY');
+    });
+  });
+
+  describe('environment configuration', () => {
+    it('applies defaults and validates SECRET and PORT', () => {
+      expect(resolveConfigFromEnv({ SECRET: 'my-secret' })).toMatchObject({
+        secret: 'my-secret',
+        port: DEFAULT_PORT,
+        host: DEFAULT_HOST,
+      });
+      expect(
+        resolveConfigFromEnv({ SECRET: 'my-secret', PORT: '4001', HOST: '127.0.0.1' }),
+      ).toMatchObject({
+        secret: 'my-secret',
+        port: 4001,
+        host: '127.0.0.1',
+      });
+      expect(() => resolveConfigFromEnv({})).toThrow(/SECRET/);
+      expect(() => resolveConfigFromEnv({ SECRET: 'my-secret', PORT: 'not-a-port' })).toThrow(
+        /PORT/,
+      );
+    });
+  });
+
+  describe('HTTP server', () => {
+    let server: Server | undefined;
+    let baseUrl: string;
+
+    beforeAll(async () => {
+      const started = await startServer();
+      server = started.server;
+      baseUrl = started.baseUrl;
+    });
+
+    afterAll(async () => {
+      await stopServer(server);
+    });
+
+    it('responds to GET and HEAD /health', async () => {
+      const getRes = await fetch(`${baseUrl}/health`);
+      expect(getRes.status).toBe(200);
+      expect(await getRes.json()).toEqual({ status: 'ok' });
+
+      const headRes = await fetch(`${baseUrl}/health`, { method: 'HEAD' });
+      expect(headRes.status).toBe(200);
+      expect(await headRes.text()).toBe('');
+    });
+
+    it('returns 404 for unknown paths and 405 for unsupported methods', async () => {
+      const notFound = await fetch(`${baseUrl}/unknown`);
+      expect(notFound.status).toBe(404);
+
+      const wrongMethod = await fetch(`${baseUrl}/compose`, { method: 'GET' });
+      expect(wrongMethod.status).toBe(405);
+      expect(wrongMethod.headers.get('allow')).toBe('POST');
+    });
+
+    it('rejects missing, invalid, and mismatched-whitespace signatures on POST /compose', async () => {
+      const compactBody = JSON.stringify([
+        { name: 'users', sdl: RAW_CONNECTORS_USERS_SDL, url: 'https://users.example.com' },
+      ]);
+
+      const missingRes = await fetch(`${baseUrl}/compose`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: compactBody,
+      });
+      expect(missingRes.status).toBe(401);
+      expect(await missingRes.text()).toContain(SIGNATURE_HEADER_NAME);
+
+      const badSigRes = await fetch(`${baseUrl}/compose`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          [SIGNATURE_HEADER_NAME]: signHivePayload(compactBody, 'wrong-secret'),
+        },
+        body: compactBody,
+      });
+      expect(badSigRes.status).toBe(401);
+      expect(await badSigRes.text()).toBe('ERR_INVALID_SIGNATURE');
+
+      // Signature computed over compact JSON must fail when whitespace differs,
+      // proving verification runs over the exact raw request body before parsing.
+      const prettyBody = JSON.stringify(JSON.parse(compactBody), null, 2);
+      const whitespaceMismatchRes = await fetch(`${baseUrl}/compose`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          [SIGNATURE_HEADER_NAME]: signHivePayload(compactBody, TEST_SECRET),
+        },
+        body: prettyBody,
+      });
+      expect(whitespaceMismatchRes.status).toBe(401);
+      expect(await whitespaceMismatchRes.text()).toBe('ERR_INVALID_SIGNATURE');
+
+      const emptyBodyRes = await fetch(`${baseUrl}/compose`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          [SIGNATURE_HEADER_NAME]: signHivePayload('', TEST_SECRET),
+        },
+        body: '',
+      });
+      expect(emptyBodyRes.status).toBe(400);
+      expect(await emptyBodyRes.text()).toBe('ERR_EMPTY_BODY');
+    });
+
+    it('returns 400 with failure shape for invalid JSON or non-array payloads', async () => {
+      const malformedBody = '{not valid json';
+      const malformedRes = await fetch(`${baseUrl}/compose`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          [SIGNATURE_HEADER_NAME]: signHivePayload(malformedBody, TEST_SECRET),
+        },
+        body: malformedBody,
+      });
+      expect(malformedRes.status).toBe(400);
+      const malformedJson = (await malformedRes.json()) as CompositionFailure;
+      expect(malformedJson.type).toBe('failure');
+      expect(malformedJson.result.errors[0].source).toBe('composition');
+
+      const objectBody = JSON.stringify({ subgraphs: [] });
+      const objectRes = await fetch(`${baseUrl}/compose`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          [SIGNATURE_HEADER_NAME]: signHivePayload(objectBody, TEST_SECRET),
+        },
+        body: objectBody,
+      });
+      expect(objectRes.status).toBe(400);
+      const objectJson = (await objectRes.json()) as CompositionFailure;
+      expect(objectJson.type).toBe('failure');
+      expect(objectJson.result.errors[0].source).toBe('composition');
+    });
+
+    it('composes a Connectors v0.4 + Federation v2.14 subgraph with a Federation v2 subgraph over HTTP', async () => {
+      const payload = [
+        {
+          name: 'users',
+          url: 'https://users.example.com',
+          sdl: RAW_CONNECTORS_USERS_SDL,
+        },
+        {
+          name: 'reviews',
+          url: 'https://reviews.example.com/graphql',
+          sdl: FEDERATION_REVIEWS_SDL,
+        },
+      ];
+      const rawBody = JSON.stringify(payload, null, 2);
+
+      const response = await fetch(`${baseUrl}/compose`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          [SIGNATURE_HEADER_NAME]: signHivePayload(rawBody, TEST_SECRET),
+        },
+        body: rawBody,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain('application/json');
+
+      const body = (await response.json()) as CompositionSuccess;
+      expect(body.type).toBe('success');
+      expect(typeof body.result.supergraph).toBe('string');
+      expect(typeof body.result.sdl).toBe('string');
+
+      // Supergraph preserves Connectors execution metadata in finalized join__directive form.
+      expect(body.result.supergraph).toContain('https://specs.apollo.dev/join/v0.5');
+      expect(body.result.supergraph).toContain('https://specs.apollo.dev/connect/v0.4');
+      expect(body.result.supergraph).toContain('name: "source"');
+      expect(body.result.supergraph).toContain('https://users.example.com');
+      expect(body.result.supergraph).toContain('name: "connect"');
+      expect(body.result.supergraph).toContain('/users/{$args.id}');
+      expect(body.result.supergraph).not.toContain('directive @connect');
+      expect(body.result.supergraph).not.toContain('@extraSchemaDefinitionDirective');
+
+      // Public API SDL is valid GraphQL and strips all supergraph and Connectors directives.
+      const publicDoc = parse(body.result.sdl);
+      expect(validateSDL(publicDoc)).toEqual([]);
+      expect(body.result.sdl).toContain('user(id: ID!): User');
+      expect(body.result.sdl).toContain('reviews: [Review!]!');
+      expect(body.result.sdl).not.toContain('@join__');
+      expect(body.result.sdl).not.toContain('@connect');
+      expect(body.result.sdl).not.toContain('@source');
+      expect(body.result.sdl).not.toContain('@link');
+    });
+
+    it('matches Mesh compose output for mesh-compose --subgraph annotated Connectors SDL', async () => {
+      const connectorsSchema = buildSchema(/* GraphQL */ `
+        schema
+          @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
+          @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+          @source(name: "usersApi", http: { baseURL: "https://users.example.com" }) {
+          query: Query
+        }
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
+        directive @source(name: String!, http: SourceHTTP!) repeatable on SCHEMA
+        directive @connect(
+          source: String
+          http: ConnectHTTP
+          selection: String!
+          entity: Boolean
+        ) repeatable on FIELD_DEFINITION | OBJECT
+        input ConnectHTTP {
+          GET: String
+        }
+        input SourceHTTP {
+          baseURL: String!
+        }
+        type Query {
+          user(id: ID!): User
+            @connect(source: "usersApi", http: { GET: "/users/{$args.id}" }, selection: "id name")
+        }
+        type User {
+          id: ID!
+          name: String
+        }
+      `);
+
+      const [annotatedUsers] = getAnnotatedSubgraphs(
+        [{ name: 'users', schema: connectorsSchema }],
+        { alwaysAddTransportDirective: true },
+      );
+      const usersSubgraphSdl = print(annotatedUsers.typeDefs);
+
+      const directResult = composeAnnotatedSubgraphs([
+        {
+          name: 'users',
+          url: 'https://users.example.com',
+          typeDefs: parse(usersSubgraphSdl, { noLocation: true }),
+        },
+        {
+          name: 'reviews',
+          url: 'https://reviews.example.com/graphql',
+          typeDefs: parse(FEDERATION_REVIEWS_SDL, { noLocation: true }),
+        },
+      ]);
+
+      const rawBody = JSON.stringify([
+        { name: 'users', url: 'https://users.example.com', sdl: usersSubgraphSdl },
+        {
+          name: 'reviews',
+          url: 'https://reviews.example.com/graphql',
+          sdl: FEDERATION_REVIEWS_SDL,
+        },
+      ]);
+
+      const response = await fetch(`${baseUrl}/compose`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          [SIGNATURE_HEADER_NAME]: signHivePayload(rawBody, TEST_SECRET),
+        },
+        body: rawBody,
+      });
+
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as CompositionSuccess;
+      expect(body.type).toBe('success');
+      expect(body.result.supergraph).toBe(directResult.supergraphSdl);
+      expect(validateSDL(parse(body.result.sdl))).toEqual([]);
+    });
+
+    it('returns Hive failure response shape for composition errors and invalid SDL', async () => {
+      const conflictingPayload = JSON.stringify([
+        {
+          name: 'a',
+          url: 'https://a.example.com/graphql',
+          sdl: /* GraphQL */ `
+            extend schema @link(url: "https://specs.apollo.dev/federation/v2.0", import: ["@key"])
+            type Query {
+              product(id: ID!): Product
+            }
+            type Product @key(fields: "id") {
+              id: ID!
+              price: Int!
+            }
+          `,
+        },
+        {
+          name: 'b',
+          url: 'https://b.example.com/graphql',
+          sdl: /* GraphQL */ `
+            extend schema @link(url: "https://specs.apollo.dev/federation/v2.0", import: ["@key"])
+            type Product @key(fields: "id") {
+              id: ID!
+              price: String!
+            }
+          `,
+        },
+      ]);
+
+      const conflictRes = await fetch(`${baseUrl}/compose`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          [SIGNATURE_HEADER_NAME]: signHivePayload(conflictingPayload, TEST_SECRET),
+        },
+        body: conflictingPayload,
+      });
+
+      expect(conflictRes.status).toBe(200);
+      const conflictJson = (await conflictRes.json()) as CompositionFailure;
+      expect(conflictJson.type).toBe('failure');
+      expect(conflictJson.result.errors.length).toBeGreaterThan(0);
+      for (const err of conflictJson.result.errors) {
+        expect(typeof err.message).toBe('string');
+        expect(err.message.length).toBeGreaterThan(0);
+        expect(err.source).toBe('composition');
+      }
+
+      const syntaxPayload = JSON.stringify([
+        {
+          name: 'broken',
+          url: 'https://broken.example.com/graphql',
+          sdl: 'type Query { broken(',
+        },
+      ]);
+
+      const syntaxRes = await fetch(`${baseUrl}/compose`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          [SIGNATURE_HEADER_NAME]: signHivePayload(syntaxPayload, TEST_SECRET),
+        },
+        body: syntaxPayload,
+      });
+
+      expect(syntaxRes.status).toBe(200);
+      const syntaxJson = (await syntaxRes.json()) as CompositionFailure;
+      expect(syntaxJson.type).toBe('failure');
+      expect(syntaxJson.result.errors[0].source).toBe('composition');
+      expect(syntaxJson.result.errors[0].message).toContain('broken');
+    });
+
+    it('preserves Mesh @transport in supergraph while stripping it from public SDL', () => {
+      const sqlSchema = buildSchema(/* GraphQL */ `
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+          @transport(subgraph: "geo", kind: "sql", location: "postgres://localhost/db") {
+          query: Query
+        }
+        scalar TransportOptions
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
+        directive @transport(
+          subgraph: String!
+          kind: String!
+          location: String
+          headers: [[String]]
+          options: TransportOptions
+        ) repeatable on SCHEMA
+        type Query {
+          city(id: ID!): City
+        }
+        type City {
+          id: ID!
+          name: String!
+        }
+      `);
+
+      const [annotatedGeo] = getAnnotatedSubgraphs([{ name: 'geo', schema: sqlSchema }], {
+        alwaysAddTransportDirective: true,
+      });
+
+      const result = composeSubgraphsForHive([
+        {
+          name: 'geo',
+          url: 'postgres://localhost/db',
+          sdl: print(annotatedGeo.typeDefs),
+        },
+      ]);
+
+      expect(result.type).toBe('success');
+      if (result.type !== 'success') {
+        return;
+      }
+      expect(result.result.supergraph).toContain('name: "transport"');
+      expect(result.result.supergraph).toContain('kind: "sql"');
+      expect(result.result.sdl).not.toContain('@transport');
+      expect(result.result.sdl).not.toContain('TransportOptions');
+      expect(result.result.sdl).toContain('city(id: ID!): City');
+      expect(validateSDL(parse(result.result.sdl))).toEqual([]);
+    });
+
+    it('rejects requests exceeding maxBodyBytes with 413', async () => {
+      const smallServer = await startServer({ maxBodyBytes: 64 });
+      try {
+        const bigBody = JSON.stringify([
+          { name: 'users', sdl: 'type Query { hello: String }', padding: 'x'.repeat(200) },
+        ]);
+        const res = await fetch(`${smallServer.baseUrl}/compose`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            [SIGNATURE_HEADER_NAME]: signHivePayload(bigBody, TEST_SECRET),
+          },
+          body: bigBody,
+        });
+        expect(res.status).toBe(413);
+      } finally {
+        await stopServer(smallServer.server);
+      }
+    });
+  });
+});
