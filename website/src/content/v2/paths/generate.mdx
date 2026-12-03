@@ -5,21 +5,30 @@ description:
 ---
 
 import { Callout, Cards } from '@theguild/components'
+import { ApiRef, ConceptRef } from '../../../components/v2-directive-ref'
 import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Generate
 
-Turn the APIs and databases you already have into **Federation-ready subgraphs**. Point a Mesh
-loader at a source in `composeConfig`, run **`mesh-compose`**, and read the emitted GraphQL SDL
-(stamped with Mesh / Connect / Federation directives). Query it on **Hive Gateway** (and on **Apollo
-Router** when the SDL is Connect-compatible). You do not have to write directive args by hand to get
-a first working query.
+Turn the APIs and databases you already have into
 
-Emitted SDL is yours. You can always edit it and feed the file back into Compose, a schema registry,
-and the gateway -- that path is [Generate-then-edit](/v2/paths/generate-then-edit). The **same**
-subgraph SDL is valid input to `buildSubgraphSchema` from `@graphql-mesh/subgraph` when you want to
-serve the subgraph on Yoga (or any GraphQL server) yourself -- see
-[buildSubgraphSchema](/v2/guides/build-subgraph-schema).
+<ConceptRef name="federation">Federation</ConceptRef>-ready
+<ConceptRef name="subgraph">subgraphs</ConceptRef>. Point a Mesh
+<ConceptRef name="loaders">loader</ConceptRef> at a source in `composeConfig`, run
+<ApiRef name="compose">`mesh-compose`</ApiRef>, and read the emitted GraphQL SDL (stamped with Mesh
+/ <ConceptRef name="connectors">Connectors</ConceptRef> / Federation directives). Query the composed
+<ConceptRef name="supergraph">supergraph</ConceptRef> on <ApiRef name="hive-gateway" /> (and on
+<ApiRef name="apollo-router" /> when the SDL is Connect-compatible). You do not have to write
+directive args by hand to get a first working query.
+
+Emitted SDL is yours. You can always edit it and feed the file back into
+
+<ConceptRef name="composition">Composition</ConceptRef>, a
+<ConceptRef name="schema-registry">schema registry</ConceptRef>, and the
+<ConceptRef name="gateway">gateway</ConceptRef> -- that path is
+[Generate-then-edit](/v2/paths/generate-then-edit). The **same** subgraph SDL is valid input to
+`buildSubgraphSchema` from `@graphql-mesh/subgraph` when you want to serve the subgraph on Yoga (or
+any GraphQL server) yourself -- see [buildSubgraphSchema](/v2/guides/build-subgraph-schema).
 
 <V2FlowDiagram
   ariaLabel="Generate path from source to reading emitted SDL"

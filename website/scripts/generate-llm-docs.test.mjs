@@ -8,6 +8,12 @@ import {
   buildPrompt,
   getToolbarSkillHref,
 } from '../src/components/v2-copy-agent-prompt-builder.mjs';
+import {
+  API_TERMS,
+  CONCEPTS,
+  DIRECTIVES,
+  PROTOCOLS,
+} from '../src/components/v2-directive-ref-terms.mjs';
 import { rewriteInternalLinks, rewriteInternalUrl } from './generate-llm-docs.mjs';
 
 const PROD_BASE = 'https://graphql-mesh.dev';
@@ -424,4 +430,123 @@ test('default OG and Twitter metadata use the production OG image and a large su
   assert.equal(png.subarray(1, 4).toString('ascii'), 'PNG');
   assert.equal(png.readUInt32BE(16), 1200);
   assert.equal(png.readUInt32BE(20), 630);
+});
+
+test('hover reference dictionary terms all have plain-ASCII descriptions and valid target pages and anchors', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const contentRoot = path.resolve(__dirname, '../src/content/v2');
+
+  const routeToFile = new Map();
+  const walk = dir => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('_')) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.name.endsWith('.mdx')) {
+        let rel = path
+          .relative(contentRoot, full)
+          .replace(/\\/g, '/')
+          .replace(/\.mdx$/, '');
+        if (rel === 'index') routeToFile.set('/v2', full);
+        else if (rel.endsWith('/index'))
+          routeToFile.set(`/v2/${rel.slice(0, -'/index'.length)}`, full);
+        else routeToFile.set(`/v2/${rel}`, full);
+      }
+    }
+  };
+  walk(contentRoot);
+
+  const anchorsCache = new Map();
+  const getAnchors = filePath => {
+    if (anchorsCache.has(filePath)) return anchorsCache.get(filePath);
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const anchors = new Set();
+    let inFence = false;
+    for (const line of raw.split('\n')) {
+      if (/^\s*(`{3,}|~{3,})/.test(line)) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      for (const m of line.matchAll(/<a\s+id="([^"]+)"/g)) {
+        anchors.add(m[1]);
+      }
+      const h = /^#{1,6}\s+(.+)$/.exec(line);
+      if (h) {
+        const cleaned = h[1]
+          .replace(/`([^`]+)`/g, '$1')
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+          .replace(/[*_~]/g, '')
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9\s-]/g, '')
+          .replace(/\s+/g, '-')
+          .replace(/^-+|-+$/g, '');
+        if (cleaned) anchors.add(cleaned);
+      }
+    }
+    anchorsCache.set(filePath, anchors);
+    return anchors;
+  };
+
+  const entries = [
+    ...Object.entries(DIRECTIVES).map(([k, v]) => ({
+      group: 'DIRECTIVES',
+      key: k,
+      label: v.label,
+      description: v.description,
+      href: `/v2/directives#${v.anchor}`,
+    })),
+    ...Object.entries(API_TERMS).map(([k, v]) => ({
+      group: 'API_TERMS',
+      key: k,
+      label: v.label,
+      description: v.description,
+      href: v.href,
+    })),
+    ...Object.entries(CONCEPTS).map(([k, v]) => ({
+      group: 'CONCEPTS',
+      key: k,
+      label: v.label,
+      description: v.description,
+      href: v.href,
+    })),
+    ...Object.entries(PROTOCOLS).map(([k, v]) => ({
+      group: 'PROTOCOLS',
+      key: k,
+      label: v.label,
+      description: v.description,
+      href: `/v2/protocols/${v.slug}`,
+    })),
+  ];
+
+  assert.ok(entries.length > 0);
+  for (const item of entries) {
+    const id = `${item.group}.${item.key}`;
+    assert.equal(typeof item.label, 'string', `${id} missing label`);
+    assert.ok(item.label.trim().length > 0, `${id} empty label`);
+    assert.equal(typeof item.description, 'string', `${id} missing description`);
+    assert.ok(item.description.trim().length > 0, `${id} empty description`);
+    assert.doesNotMatch(item.description, /[^\x20-\x7e]/, `${id} description must be plain ASCII`);
+    assert.doesNotMatch(item.label, /[^\x20-\x7e]/, `${id} label must be plain ASCII`);
+    assert.doesNotMatch(item.description, /fusion/i, `${id} description must not mention Fusion`);
+
+    if (item.href.startsWith('https://')) {
+      assert.doesNotThrow(() => new URL(item.href), `${id} invalid external URL ${item.href}`);
+    } else {
+      assert.ok(item.href.startsWith('/v2'), `${id} unexpected internal href ${item.href}`);
+      const [routePart, anchor] = item.href.split('#');
+      const normalizedRoute = routePart.replace(/\/+$/, '');
+      const targetFile = routeToFile.get(normalizedRoute);
+      assert.ok(targetFile, `${id} links to missing route ${normalizedRoute}`);
+      if (anchor) {
+        const anchors = getAnchors(targetFile);
+        assert.ok(
+          anchors.has(anchor),
+          `${id} links to missing anchor #${anchor} in ${normalizedRoute}`,
+        );
+      }
+    }
+  }
 });

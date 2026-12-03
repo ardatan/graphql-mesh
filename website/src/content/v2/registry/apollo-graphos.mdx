@@ -5,28 +5,34 @@ description:
 ---
 
 import { Callout, Cards } from '@theguild/components'
+import { ApiRef, ConceptRef } from '../../../components/v2-directive-ref'
 
 # Publish to Apollo GraphOS
 
-Apollo GraphOS works with GraphQL Mesh using the standard Rover CLI (`rover subgraph check` and
-`rover subgraph publish`) or your existing GraphOS registry pipeline. Previous step:
-[Composition](/v2/compose) (or [Publish overview](/v2/registry)).
+<ApiRef name="apollo-graphos" /> works with <ConceptRef name="mesh">GraphQL Mesh</ConceptRef> using
+the standard <ApiRef name="rover" /> CLI (`rover subgraph check` for
+<ConceptRef name="validation">validation</ConceptRef> and `rover subgraph publish`) or your existing
+GraphOS <ConceptRef name="schema-registry">schema registry</ConceptRef> pipeline. Previous step:
+[Composition](/v2/compose) (or [Publish overview](/v2/registry)). Federation terms: [Federation
+definitions](/v2/concepts/federation-definitions).
 
 ## Mesh specifics
 
-- **Emit subgraph SDL from Mesh:** Generate one file with
-  `mesh-compose --subgraph <name> -o <name>-subgraph.graphql`, emit every subgraph at once with
-  `mesh-compose --subgraph-all -o subgraphs`, or publish a hand-written `.graphql` file directly
-  ([Composition](/v2/compose)).
-- **Connectors version requirement:** HTTP/REST Connectors (`@source` and `@connect` on
-  `connect/v0.4`) require Federation **v2.14** (`2.14.1+`) and Apollo Router **2.15.0+**.
+- **Emit subgraph SDL from Mesh:** Generate one <ConceptRef name="subgraph">subgraph</ConceptRef>
+  file with `mesh-compose --subgraph <name> -o <name>-subgraph.graphql`, emit every subgraph at once
+  with `mesh-compose --subgraph-all -o subgraphs`, or publish a hand-written `.graphql` file
+  directly ([Composition](/v2/compose)).
+- **Connectors version requirement:** <ConceptRef name="connectors">HTTP/REST
+  Connectors</ConceptRef> (`@source` and `@connect` on `connect/v0.4`) require
+  <ConceptRef name="federation">Federation</ConceptRef> **v2.14** (`2.14.1+`) and
+  <ApiRef name="apollo-router" /> **2.15.0+**.
 - **Non-Connect Mesh protocols:** Apollo Router executes Connectors and standard GraphQL subgraphs
   natively, but it does not execute `@sql`, `@protobuf__rpc`, `@mongo__*`, binary `@thrift__rpc`,
   Neo4j, or SOAP-as-Connect directives directly. Host each non-Connect Mesh subgraph with
   [Serve Subgraph](/v2/serve-subgraph) and publish its Federation subgraph SDL and URL to GraphOS.
-  If you serve the GraphOS supergraph on [Hive Gateway](/v2/serve/hive-gateway) instead, keep
-  `@composeDirective` and matching `directive` definitions in the subgraph SDL so GraphOS preserves
-  Mesh directives.
+  If you serve the GraphOS <ConceptRef name="supergraph">supergraph</ConceptRef> on
+  <ApiRef name="hive-gateway" /> instead, keep `@composeDirective` and matching `directive`
+  definitions in the subgraph SDL so GraphOS preserves Mesh directives.
 
 Example Connect subgraph (`catalog.graphql`):
 

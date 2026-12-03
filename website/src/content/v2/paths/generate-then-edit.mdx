@@ -4,15 +4,22 @@ description:
 ---
 
 import { Callout, Cards } from '@theguild/components'
+import { ApiRef, ConceptRef } from '../../../components/v2-directive-ref'
 import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Generate-then-edit
 
-Generate gets you a working subgraph fast. Generate-then-edit is when you **dislike** the shape --
-names, extras, selection maps -- and take ownership: edit the `.graphql`, re-compose, re-query.
-Compose, schema registry, and gateway treat that edited file the same as hand-written SDL. The
-edited file is also valid `typeDefs` for `buildSubgraphSchema` from `@graphql-mesh/subgraph` -- same
-call as [Generate](/v2/paths/generate) and [Hand-write](/v2/paths/hand-write)
+Generate gets you a working <ConceptRef name="subgraph">subgraph</ConceptRef> fast.
+Generate-then-edit is when you **dislike** the shape -- names, extras, selection maps -- and take
+ownership: edit the `.graphql`, re-compose into a
+
+<ConceptRef name="supergraph">supergraph</ConceptRef>, and re-query.
+<ApiRef name="compose">Compose</ApiRef>, your
+
+<ConceptRef name="schema-registry">schema registry</ConceptRef>, and your
+<ConceptRef name="gateway">gateway</ConceptRef> treat that edited file the same as hand-written SDL.
+The edited file is also valid `typeDefs` for `buildSubgraphSchema` from `@graphql-mesh/subgraph` --
+same call as [Generate](/v2/paths/generate) and [Hand-write](/v2/paths/hand-write)
 ([buildSubgraphSchema](/v2/guides/build-subgraph-schema)).
 
 <V2FlowDiagram

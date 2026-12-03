@@ -5,15 +5,19 @@ description:
 ---
 
 import { Callout, Cards } from '@theguild/components'
-import { ConceptRef, DirectiveRef, ProtocolRef } from '../../../components/v2-directive-ref'
+import { ApiRef, ConceptRef, DirectiveRef, ProtocolRef } from '../../../components/v2-directive-ref'
 
 # Apollo Router
 
-**Apollo Router** is a peer <ConceptRef name="gateway">gateway</ConceptRef> to
-[Hive Gateway](/v2/serve/hive-gateway) under [Serve Supergraph](/v2/serve). It executes standard
-GraphQL subgraphs and <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef>
-(<DirectiveRef name="connect" /> / <DirectiveRef name="source" /> on `connect/v0.4`, which requires
-Federation **v2.14** / `2.14.1+` and Apollo Router **2.15.0+**) natively.
+<ApiRef name="apollo-router" /> is a peer <ConceptRef name="gateway">gateway</ConceptRef> to
+<ApiRef name="hive-gateway" /> under [Serve Supergraph](/v2/serve). It serves a composed
+<ConceptRef name="supergraph">supergraph</ConceptRef> and executes standard GraphQL
+<ConceptRef name="subgraph">subgraphs</ConceptRef> and
+<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (<DirectiveRef name="connect" /> /
+<DirectiveRef name="source" /> on `connect/v0.4`, which requires
+<ConceptRef name="federation">Federation</ConceptRef> **v2.14** / `2.14.1+` and Apollo Router
+**2.15.0+**) natively. New to Federation terms? See [Federation
+definitions](/v2/concepts/federation-definitions).
 
 ## Limits
 

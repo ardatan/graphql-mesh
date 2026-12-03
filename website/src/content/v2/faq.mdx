@@ -5,35 +5,50 @@ description:
 ---
 
 import { Callout, Cards } from '@theguild/components'
+import { ApiRef, ConceptRef, ProtocolRef } from '../../components/v2-directive-ref'
 
 # FAQ
 
 Short answers for common GraphQL Mesh setup questions. Prefer the linked pages when you need the
-full story. Journey order: [Build your Subgraph](/v2/paths) → [Transform Subgraph](/v2/transforms) →
-[Serve Subgraph](/v2/serve-subgraph) → [Serve Supergraph](/v2/serve).
+full story. Journey order: [Build your Subgraph](/v2/paths/generate) ->
+[Transform Subgraph](/v2/transforms) -> [Serve Subgraph](/v2/serve-subgraph) ->
+[Serve Supergraph](/v2/serve). New to Federation terms? See
+[Federation definitions](/v2/concepts/federation-definitions).
 
 <a id="already-have-federation-why-mesh" />
 
 ## Already have Federation: why Mesh?
 
-Bring **non-GraphQL** sources (REST, SQL, gRPC, and more) in as real Federation subgraphs.
-[Generate](/v2/paths/generate) the SDL, or hand-write it with Mesh directives (`@connect`, `@sql`,
-and the other protocol directives) so those sources become GraphQL fields. Reshape with
-[Transform Subgraph](/v2/transforms), and drop into the Router / Hive / registry you already run
-without replacing the stack. [Enhance an existing Federation](/v2#enhance-an-existing-federation).
+Bring non-GraphQL sources (<ProtocolRef name="http-rest">REST</ProtocolRef>,
+
+<ProtocolRef name="sql">SQL</ProtocolRef>, <ProtocolRef name="protobuf">gRPC</ProtocolRef>, and
+more) in as real <ConceptRef name="federation">Federation</ConceptRef>
+<ConceptRef name="subgraph">subgraphs</ConceptRef>. [Generate](/v2/paths/generate) the SDL, or
+hand-write it with Mesh directives (`@connect`, `@sql`, and the other protocol directives) so those
+sources become GraphQL fields. Reshape with [Transform Subgraph](/v2/transforms), and drop into
+<ApiRef name="apollo-router">Apollo Router</ApiRef>,
+<ApiRef name="hive-gateway">Hive Gateway</ApiRef>, or the
+<ConceptRef name="schema-registry">registry</ConceptRef> you already run without replacing the
+stack. [Enhance an existing Federation](/v2#enhance-an-existing-federation).
 
 <a id="new-to-federation-why-mesh" />
 
 ## New to Federation: why Mesh?
 
-[Generate](/v2/paths/generate) Federation-ready subgraphs from OpenAPI, SQL, and more instead of
-hand-writing every subgraph. Compose and [Serve Supergraph](/v2/serve) on any Federation-compatible
-gateway. Lower barrier than starting from blank Federation SDL alone. Agents: [Agent & AI](/v2/ai).
+[Generate](/v2/paths/generate) Federation-ready <ConceptRef name="subgraph">subgraphs</ConceptRef>
+from OpenAPI, SQL, and more instead of hand-writing every subgraph. Run
+
+<ConceptRef name="composition">composition</ConceptRef> into a
+<ConceptRef name="supergraph">supergraph</ConceptRef> and [Serve Supergraph](/v2/serve) on any
+Federation-compatible <ConceptRef name="gateway">gateway</ConceptRef>. Lower barrier than starting
+from blank Federation SDL alone. Agents: [Agent & AI](/v2/ai).
 
 ## I have Apollo Router but a SQL subgraph -- what do I do?
 
-Apollo Router executes **HTTP/REST Connectors** (`@connect` / `@source`) from composed SDL. It does
-**not** execute Mesh protocol directives such as `@sql`, `@protobuf__rpc`, or `@mongo`.
+<ApiRef name="apollo-router" /> executes
+<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@connect` / `@source`) from
+composed SDL. It does **not** execute Mesh protocol directives such as `@sql`, `@protobuf__rpc`, or
+`@mongo`.
 
 Pick one:
 

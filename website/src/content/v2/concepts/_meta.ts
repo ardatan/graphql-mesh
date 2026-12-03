@@ -5,6 +5,7 @@ export default {
   transports: 'Transports',
   connectors: 'HTTP/REST Connectors',
   federation: 'Federation',
+  'federation-definitions': 'Federation definitions',
   stitching: 'Schema Stitching',
   gateway: 'Gateway',
   composition: 'Composition',

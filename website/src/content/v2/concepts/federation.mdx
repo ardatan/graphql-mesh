@@ -9,10 +9,19 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Federation
 
-**GraphQL Federation** is **standardized type merging**: subgraphs declare shared entities with
+**GraphQL Federation** is **standardized type merging**:
 
-<DirectiveRef name="key" /> (and related Federation directives), composition builds a
-**supergraph**, and a **federation gateway** runtime plans queries across subgraphs.
+<ConceptRef name="subgraph">subgraphs</ConceptRef> declare shared
+<ConceptRef name="entity">entities</ConceptRef> with <DirectiveRef name="key" /> (and related
+Federation directives such as <DirectiveRef name="shareable" />
+),
+<ConceptRef name="composition">composition</ConceptRef> runs schema
+<ConceptRef name="validation">validation</ConceptRef> and
+<ConceptRef name="satisfiability">satisfiability checks</ConceptRef> to build a
+<ConceptRef name="supergraph">supergraph</ConceptRef>, and a
+<ConceptRef name="gateway">federation gateway</ConceptRef> runtime plans queries across subgraphs.
+For a plain-language glossary of every term, see [Federation
+definitions](/v2/concepts/federation-definitions).
 
 Same underlying idea as [Schema Stitching](/v2/concepts/stitching) -- combine types across services
 -- but Federation is the **standardized entity/`@key` contract** plus composition into a

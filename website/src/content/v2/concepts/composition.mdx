@@ -8,9 +8,15 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Composition
 
-**Composition** combines one or more **subgraph** GraphQL schemas into a **supergraph** (or
-validates a single subgraph for registry publish). Tooling is flexible: <ApiRef name="compose" />,
-Hive composition, Rover, or another Federation-compatible composer.
+**Composition** combines one or more <ConceptRef name="subgraph">subgraph</ConceptRef> GraphQL
+schemas into a <ConceptRef name="supergraph">supergraph</ConceptRef> (and runs schema
+
+<ConceptRef name="validation">validation</ConceptRef> plus
+<ConceptRef name="satisfiability">satisfiability checks</ConceptRef>, or validates a single subgraph
+for registry publish). Tooling is flexible: <ApiRef name="compose" />,
+<ApiRef name="hive-console">Hive</ApiRef> composition, <ApiRef name="rover" />, or another
+Federation-compatible composer. Glossary: [Federation
+definitions](/v2/concepts/federation-definitions).
 
 ## Where it lives
 

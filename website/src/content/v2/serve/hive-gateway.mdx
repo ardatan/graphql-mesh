@@ -5,23 +5,27 @@ description:
 ---
 
 import { Callout, Cards } from '@theguild/components'
-import { ConceptRef, DirectiveRef } from '../../../components/v2-directive-ref'
+import { ApiRef, ConceptRef, DirectiveRef, ProtocolRef } from '../../../components/v2-directive-ref'
 
 # Hive Gateway
 
-**Hive Gateway** is the preferred gateway runtime for <ConceptRef name="mesh">Mesh</ConceptRef> --
-the **JavaScript / TypeScript** <ConceptRef name="gateway">gateway</ConceptRef>. It executes the
-full Mesh transport surface (HTTP/REST Connectors, SQL, Mongo, Protobuf, Thrift, Neo4j, and
-GraphQL).
+<ApiRef name="hive-gateway" /> is the preferred <ConceptRef name="gateway">gateway</ConceptRef>
+runtime for <ConceptRef name="mesh">Mesh</ConceptRef> -- the JavaScript / TypeScript federation
+gateway that executes the full Mesh <ConceptRef name="transports">transport</ConceptRef> surface (
+<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef>, <ProtocolRef name="sql" />,
+<ProtocolRef name="mongo" />, <ProtocolRef name="protobuf" />, <ProtocolRef name="thrift" />,
+<ProtocolRef name="neo4j" />, and <ProtocolRef name="graphql" />
+). New to Federation terms? See [Federation definitions](/v2/concepts/federation-definitions).
 
 ## When to use it
 
-- Any Mesh-composed supergraph that uses non-Connect protocol directives
-  (<DirectiveRef name="sql" />, <DirectiveRef name="protobuf__rpc" />,
+- Any Mesh-composed <ConceptRef name="supergraph">supergraph</ConceptRef> that uses non-Connect
+  protocol directives (<DirectiveRef name="sql" />, <DirectiveRef name="protobuf__rpc" />,
   <DirectiveRef name="mongo" />, ...).
-- Connect-compatible supergraphs (alongside or instead of [Apollo Router](/v2/serve/apollo-router)).
-- Serving a Mesh subgraph as a <ConceptRef name="federation">Federation</ConceptRef> subgraph behind
-  another router -- see [Serve Subgraph](/v2/serve-subgraph).
+- Connect-compatible supergraphs (alongside or instead of <ApiRef name="apollo-router" />).
+- Serving a Mesh <ConceptRef name="subgraph">subgraph</ConceptRef> as a
+  <ConceptRef name="federation">Federation</ConceptRef> subgraph behind another router -- see [Serve
+  Subgraph](/v2/serve-subgraph).
 
 ## Subgraphs and URLs
 

@@ -9,11 +9,14 @@ import { ConceptRef, DirectiveRef, ProtocolRef } from '../../../components/v2-di
 
 # Working with Entities Across Subgraphs
 
-Entities let Mesh combine fields for the **same object** from more than one subgraph into one
-supergraph. This guide is the GraphQL Mesh walkthrough for that pattern: Federation
-
+<ConceptRef name="entity">Entities</ConceptRef> let Mesh combine fields for the same object from
+more than one <ConceptRef name="subgraph">subgraph</ConceptRef> into one
+<ConceptRef name="supergraph">supergraph</ConceptRef> through
+<ConceptRef name="entity-resolution">entity resolution</ConceptRef>. This guide is the GraphQL Mesh
+walkthrough for that pattern: <ConceptRef name="federation">Federation</ConceptRef>
 <DirectiveRef name="key" />, entity entry fields, Connect / protocol fills, Type Merging
-<DirectiveRef name="merge" />, and when <DirectiveRef name="resolveTo" /> still fits.
+<DirectiveRef name="merge" />, and when <DirectiveRef name="resolveTo" /> still fits. Glossary:
+[Federation definitions](/v2/concepts/federation-definitions).
 
 Upstream Connectors framing (same problem space, Connect-first wording):
 [Working with Entities Across Subgraphs](https://www.apollographql.com/docs/graphos/connectors/entities/across-subgraphs)

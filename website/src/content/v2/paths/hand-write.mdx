@@ -5,19 +5,21 @@ description:
 ---
 
 import { Callout, Cards } from '@theguild/components'
-import { ConceptRef, DirectiveRef } from '../../../components/v2-directive-ref'
+import { ApiRef, ConceptRef, DirectiveRef } from '../../../components/v2-directive-ref'
 import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Hand-write
 
-Author a committed `.graphql` as the source of truth --
+Author a committed `.graphql` <ConceptRef name="subgraph">subgraph</ConceptRef> as the source of
+truth -- <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@connect` / `@source`)
+and/or Mesh protocol directives (`@sql`, `@protobuf__rpc`, ...), plus
 
-<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@connect` / `@source`) and/or Mesh
-**protocol** directives (`@sql`, `@protobuf__rpc`, ...), plus
-<ConceptRef name="federation">Federation</ConceptRef> <DirectiveRef name="key" /> where types join
-across subgraphs -- then drop that file into **Compose** and a
-<ConceptRef name="schema-registry">schema registry</ConceptRef> the same way generated subgraphs do.
-Humans and AI assistants share **one** authoring contract; there is no separate "AI write" path.
+<ConceptRef name="federation">Federation</ConceptRef> <DirectiveRef name="key" /> where
+<ConceptRef name="entity">entities</ConceptRef> join across subgraphs -- then drop that file into
+<ApiRef name="compose">Compose</ApiRef> and a
+<ConceptRef name="schema-registry">schema registry</ConceptRef> the same way generated subgraphs do
+to build a <ConceptRef name="supergraph">supergraph</ConceptRef>. Humans and AI assistants share
+**one** authoring contract; there is no separate "AI write" path.
 
 <Callout type="info">
   **Using an AI assistant:** same Hand-write contract -- no separate AI journey. See [Agent &

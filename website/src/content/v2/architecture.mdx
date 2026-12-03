@@ -5,14 +5,17 @@ description:
 
 import { Cards } from '@theguild/components'
 import { V2ArchitectureDiagram } from '../../components/v2-architecture-diagram'
-import { ConceptRef, DirectiveRef, ProtocolRef } from '../../components/v2-directive-ref'
+import { ApiRef, ConceptRef, DirectiveRef, ProtocolRef } from '../../components/v2-directive-ref'
 
 # Architecture
 
 The product surface is GraphQL SDL: <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef>
 and Mesh protocol directives under <ConceptRef name="mesh">Mesh</ConceptRef>, composed into a real
-supergraph. Authors may generate that SDL from a loader or write it by hand; Compose and the gateway
-treat both the same.
+
+<ConceptRef name="supergraph">supergraph</ConceptRef>. Authors may generate
+<ConceptRef name="subgraph">subgraph</ConceptRef> SDL from a loader or write it by hand;
+<ApiRef name="compose" /> and the gateway treat both the same. New to Federation terms? See
+[Federation definitions](/v2/concepts/federation-definitions).
 
 ## Stack
 
@@ -23,12 +26,13 @@ treat both the same.
 - **Sources** feed either a loader or authored `.graphql`.
 - **Subgraph SDL** may come from an **Omnigraph** <ConceptRef name="loaders">loader</ConceptRef>
   (`@omnigraph/*` packages that emit directive SDL) or a hand-written file -- loaders are optional.
-- **Composition** via **Mesh Compose** is the
+- **Composition** via <ApiRef name="compose" /> is the
   <ConceptRef name="composition">composition</ConceptRef> step for generated and authored subgraphs.
-- <ConceptRef name="schema-registry">Schema registry</ConceptRef> is optional publish/pull; gateways
-  can also take Compose output directly.
-- <ConceptRef name="gateway">Gateway</ConceptRef> peers: **Hive Gateway** (JS/TS) and **Apollo
-  Router** -- full Mesh transports vs Connect-compatible SDL.
+- <ConceptRef name="schema-registry">Schema registry</ConceptRef> (<ApiRef name="hive-console" /> or
+  <ApiRef name="apollo-graphos" />) is optional publish/pull; gateways can also take Compose output
+  directly.
+- <ConceptRef name="gateway">Gateway</ConceptRef> peers: <ApiRef name="hive-gateway" /> (JS/TS) and
+  <ApiRef name="apollo-router" /> -- full Mesh transports vs Connect-compatible SDL.
 - <ConceptRef name="transports">Transports</ConceptRef> execute directives (
   <DirectiveRef name="transport" />, <DirectiveRef name="connect" />, protocol directives) at
   request time.

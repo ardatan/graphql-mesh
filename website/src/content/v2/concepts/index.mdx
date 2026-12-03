@@ -26,17 +26,18 @@ is**, **where it sits in the stack**, and a **tiny example**. Cross-link
   ]}
 />
 
-| Concept                  | One line                                                                    | Page                                            |
-| ------------------------ | --------------------------------------------------------------------------- | ----------------------------------------------- |
-| **Mesh**                 | Turns sources + SDL into Federation-ready subgraphs and transports          | [Mesh](/v2/concepts/mesh)                       |
-| **Loaders**              | `@omnigraph/*` packages that emit subgraph SDL (optional; not runtime)      | [Loaders](/v2/concepts/loaders)                 |
-| **Transports**           | `@graphql-mesh/transport-*` packages that execute directives at the gateway | [Transports](/v2/concepts/transports)           |
-| **HTTP/REST Connectors** | HTTP/REST `@connect` / `@source` mapping (not Mesh-only protocols)          | [HTTP/REST Connectors](/v2/concepts/connectors) |
-| **Federation**           | Standardized type merging (entities / `@key`) + federation gateway runtime  | [Federation](/v2/concepts/federation)           |
-| **Schema Stitching**     | Programmatic type-merging runtime (`stitchSchemas`); can run Federation     | [Schema Stitching](/v2/concepts/stitching)      |
-| **Gateway**              | Runtime that executes the graph (federation gateway peers in GraphQL Mesh)  | [Gateway](/v2/concepts/gateway)                 |
-| **Composition**          | Combining subgraph SDL into a supergraph (Mesh Compose, Hive, Rover, ...)   | [Composition](/v2/concepts/composition)         |
-| **Schema registry**      | Stores and distributes subgraph / supergraph SDL                            | [Schema registry](/v2/concepts/schema-registry) |
+| Concept                    | One line                                                                                             | Page                                                          |
+| -------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| **Mesh**                   | Turns sources + SDL into Federation-ready subgraphs and transports                                   | [Mesh](/v2/concepts/mesh)                                     |
+| **Loaders**                | `@omnigraph/*` packages that emit subgraph SDL (optional; not runtime)                               | [Loaders](/v2/concepts/loaders)                               |
+| **Transports**             | `@graphql-mesh/transport-*` packages that execute directives at the gateway                          | [Transports](/v2/concepts/transports)                         |
+| **HTTP/REST Connectors**   | HTTP/REST `@connect` / `@source` mapping (not Mesh-only protocols)                                   | [HTTP/REST Connectors](/v2/concepts/connectors)               |
+| **Federation**             | Standardized type merging (entities / `@key`) + federation gateway runtime                           | [Federation](/v2/concepts/federation)                         |
+| **Federation definitions** | Plain-language glossary: supergraph, subgraph, composition, validation, satisfiability, and entities | [Federation definitions](/v2/concepts/federation-definitions) |
+| **Schema Stitching**       | Programmatic type-merging runtime (`stitchSchemas`); can run Federation                              | [Schema Stitching](/v2/concepts/stitching)                    |
+| **Gateway**                | Runtime that executes the graph (federation gateway peers in GraphQL Mesh)                           | [Gateway](/v2/concepts/gateway)                               |
+| **Composition**            | Combining subgraph SDL into a supergraph (Mesh Compose, Hive, Rover, ...)                            | [Composition](/v2/concepts/composition)                       |
+| **Schema registry**        | Stores and distributes subgraph / supergraph SDL                                                     | [Schema registry](/v2/concepts/schema-registry)               |
 
 Protocol families (hover / click): <ProtocolRef name="http-rest" />, <ProtocolRef name="sql" />,
 

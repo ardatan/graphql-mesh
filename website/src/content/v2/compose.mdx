@@ -5,13 +5,17 @@ description:
 ---
 
 import { Callout, Cards } from '@theguild/components'
-import { ConceptRef, DirectiveRef, ProtocolRef } from '../../components/v2-directive-ref'
+import { ApiRef, ConceptRef, DirectiveRef, ProtocolRef } from '../../components/v2-directive-ref'
 
 # Composition
 
-<ConceptRef name="composition">Composition</ConceptRef> via **Mesh Compose** turns subgraph
-definitions into subgraph or supergraph GraphQL SDL -- the same path for loader emit and
-hand-written files.
+<ConceptRef name="composition">Composition</ConceptRef> via <ApiRef name="compose" /> turns
+<ConceptRef name="subgraph">subgraph</ConceptRef> definitions into subgraph or
+<ConceptRef name="supergraph">supergraph</ConceptRef> GraphQL SDL -- running schema
+<ConceptRef name="validation">validation</ConceptRef> and
+<ConceptRef name="satisfiability">satisfiability checks</ConceptRef> along the same path for loader
+emit and hand-written files. New to these terms? See [Federation
+definitions](/v2/concepts/federation-definitions).
 
 ## Config shape
 
@@ -207,10 +211,13 @@ Or compose the full supergraph for local serve without a registry:
 mesh-compose -o supergraph.graphql
 ```
 
-Check and publish the subgraph SDL to [Hive Console](/v2/registry/hive-console)
-(`hive schema:publish`) or [Apollo GraphOS](/v2/registry/apollo-graphos) (`rover subgraph publish`).
-Scenario matrix and overview: [Publish to a registry](/v2/registry) (concept overview:
-[Schema registry](/v2/concepts/schema-registry)).
+Check and publish the <ConceptRef name="subgraph">subgraph</ConceptRef> SDL to
+[Hive Console](/v2/registry/hive-console) (`hive schema:publish`, <ApiRef name="hive-console" />) or
+[Apollo GraphOS](/v2/registry/apollo-graphos) (`rover subgraph publish`,
+
+<ApiRef name="apollo-graphos" /> / <ApiRef name="rover" />
+). Scenario matrix and overview: [Publish to a registry](/v2/registry) (concept overview: [Schema
+registry](/v2/concepts/schema-registry)).
 
 **Non-Connect** Mesh directives (and other non-core imports such as draft `@lookup`) must survive
 composition via `@composeDirective` **and** matching `directive` definitions, or they are stripped
@@ -231,6 +238,7 @@ one subgraph as a Federation endpoint: [Serve Subgraph](/v2/serve-subgraph).
 </Callout>
 
 <Cards>
+  <Cards.Card arrow title="Federation definitions" href="/v2/concepts/federation-definitions" />
   <Cards.Card arrow title="Composition (concept)" href="/v2/concepts/composition" />
   <Cards.Card arrow title="buildSubgraphSchema" href="/v2/guides/build-subgraph-schema" />
   <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />

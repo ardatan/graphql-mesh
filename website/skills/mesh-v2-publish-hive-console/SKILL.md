@@ -98,3 +98,4 @@ pnpm exec hive schema:publish \
 - `/v2/serve/hive-gateway.md`
 - `/v2/serve/apollo-router.md`
 - `/v2/compose.md`
+- `/v2/concepts/federation-definitions.md`

@@ -5,12 +5,20 @@ description:
 ---
 
 import { Callout, Cards } from '@theguild/components'
+import { ApiRef, ConceptRef } from '../../../components/v2-directive-ref'
 
 # Publish to a registry
 
-Emit subgraph SDL with [Composition](/v2/compose) (`mesh-compose --subgraph <name>` or
-`mesh-compose --subgraph-all -o <dir>`) or author it by hand, publish each subgraph to a schema
-registry, and let your gateway pull the composed supergraph automatically.
+Emit <ConceptRef name="subgraph">subgraph</ConceptRef> SDL with [Composition](/v2/compose)
+(<ApiRef name="compose" />: `mesh-compose --subgraph <name>` or
+`mesh-compose --subgraph-all -o <dir>`) or author it by hand, publish each subgraph to a
+
+<ConceptRef name="schema-registry">schema registry</ConceptRef> (<ApiRef name="apollo-graphos" /> or
+<ApiRef name="hive-console" />
+), and let your <ConceptRef name="gateway">gateway</ConceptRef>
+(<ApiRef name="hive-gateway" /> or <ApiRef name="apollo-router" />) pull the composed
+<ConceptRef name="supergraph">supergraph</ConceptRef> automatically. New to Federation terms? See
+[Federation definitions](/v2/concepts/federation-definitions).
 
 ## Choose your path
 
@@ -72,6 +80,7 @@ own:
     title="Hive Console external composition"
     href="/v2/registry/hive-console/external-composition"
   />
+  <Cards.Card arrow title="Federation definitions" href="/v2/concepts/federation-definitions" />
   <Cards.Card arrow title="Composition" href="/v2/compose" />
   <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />
   <Cards.Card arrow title="Serve Supergraph: Hive Gateway" href="/v2/serve/hive-gateway" />

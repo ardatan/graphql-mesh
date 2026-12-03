@@ -3,16 +3,21 @@ description: Serve Supergraph -- run Mesh-composed SDL on Hive Gateway or Apollo
 ---
 
 import { Callout, Cards } from '@theguild/components'
-import { ConceptRef, ProtocolRef } from '../../../components/v2-directive-ref'
+import { ApiRef, ConceptRef, ProtocolRef } from '../../../components/v2-directive-ref'
 
 # Serve Supergraph
 
-After [Composition](/v2/compose) you have subgraph or supergraph GraphQL SDL. **Serve Supergraph**
-means running the **composed** SDL on a <ConceptRef name="gateway">federation gateway</ConceptRef>
-runtime. Mesh is gateway-independent: use Hive Gateway, Apollo Router, or another
-Federation-compatible gateway -- including the one that already serves your base Federation graph
-when you [enhance it with Mesh subgraphs](/v2#enhance-an-existing-federation). To run one Mesh
-subgraph as its own Federation endpoint, see [Serve Subgraph](/v2/serve-subgraph).
+After [Composition](/v2/compose) you have <ConceptRef name="subgraph">subgraph</ConceptRef> or
+
+<ConceptRef name="supergraph">supergraph</ConceptRef> GraphQL SDL. **Serve Supergraph** means
+running the composed SDL on a <ConceptRef name="gateway">federation gateway</ConceptRef> runtime.
+<ConceptRef name="mesh">Mesh</ConceptRef> is gateway-independent: use
+<ApiRef name="hive-gateway" />, <ApiRef name="apollo-router" />, or another
+<ConceptRef name="federation">Federation</ConceptRef>-compatible gateway -- including the one that
+already serves your base Federation graph when you [enhance it with Mesh
+subgraphs](/v2#enhance-an-existing-federation). To run one Mesh subgraph as its own Federation
+endpoint, see [Serve Subgraph](/v2/serve-subgraph). New to Federation terms? See [Federation
+definitions](/v2/concepts/federation-definitions).
 
 | Runtime                                        | Role                            | What it executes                                                                                                                                                                                                |
 | ---------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

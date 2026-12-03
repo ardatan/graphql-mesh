@@ -5,15 +5,19 @@ description:
 ---
 
 import { Callout, Cards } from '@theguild/components'
-import { ConceptRef, DirectiveRef } from '../../components/v2-directive-ref'
+import { ApiRef, ConceptRef, DirectiveRef } from '../../components/v2-directive-ref'
 import { V2FlowDiagram } from '../../components/v2-flow-diagram'
 
 # Serve Subgraph
 
-[Build your Subgraph](/v2/paths) produces Mesh subgraph SDL. [Transform Subgraph](/v2/transforms)
-optionally reshapes it. **Serve Subgraph** is when that SDL runs as its **own Federation subgraph
-process** -- an HTTP GraphQL endpoint a gateway (or another router) can call -- instead of (or in
-addition to) folding everything into one [Serve Supergraph](/v2/serve) runtime.
+[Build your Subgraph](/v2/paths) produces Mesh <ConceptRef name="subgraph">subgraph</ConceptRef>
+SDL. [Transform Subgraph](/v2/transforms) optionally reshapes it. **Serve Subgraph** is when that
+SDL runs as its own <ConceptRef name="federation">Federation</ConceptRef> subgraph process -- an
+HTTP GraphQL endpoint a <ConceptRef name="gateway">gateway</ConceptRef> (such as
+
+<ApiRef name="hive-gateway" /> or <ApiRef name="apollo-router" />) can call -- instead of (or in
+addition to) folding everything into one [Serve Supergraph](/v2/serve) runtime for a
+<ConceptRef name="supergraph">supergraph</ConceptRef>.
 
 <V2FlowDiagram
   ariaLabel="Serve Subgraph between authored SDL and the federation gateway"
