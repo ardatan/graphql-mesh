@@ -1,7 +1,7 @@
 import DataLoader from 'dataloader';
 import { GraphQLError } from 'graphql';
 import { parseResponse } from 'http-string-parser';
-import urljoin from 'url-join';
+import { joinUrlPreservingPathAmpersands } from 'json-machete';
 import type { MeshFetch } from '@graphql-mesh/types';
 import { getHeadersObj } from '@graphql-mesh/utils';
 import { memoize1 } from '@graphql-tools/utils';
@@ -189,7 +189,7 @@ export function createODataBatchFetch(opts: {
       ...authHeadersFromRequest(requests[0]),
     };
     const batchResponse = await fetchFn(
-      urljoin(endpointNormalized, '$batch'),
+      joinUrlPreservingPathAmpersands(endpointNormalized, '$batch'),
       {
         method: 'POST',
         body: requestBody,
@@ -238,7 +238,7 @@ export function createODataBatchFetch(opts: {
       return results;
     }
     const batchResponse = await fetchFn(
-      urljoin(endpointNormalized, '$batch'),
+      joinUrlPreservingPathAmpersands(endpointNormalized, '$batch'),
       {
         method: 'POST',
         body: JSON.stringify({
