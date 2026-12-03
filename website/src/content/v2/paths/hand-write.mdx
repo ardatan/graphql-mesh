@@ -138,7 +138,8 @@ type Review @key(fields: "id") {
 ```
 
 <Callout type="info">
-  Connect v0.4 needs Federation **v2.14** (**2.14.1+**) and Apollo Router **2.15.0+**.
+  Mesh Compose accepts Federation `@link` versions up to v2.14. Connect v0.4 needs Federation
+  **v2.14** (**2.14.1+**) and Apollo Router **2.15.0+**.
 </Callout>
 
 ### 2. Wire `mesh.config.ts`
@@ -449,7 +450,7 @@ The same hand-write pattern applies to other Mesh protocols:
 | Error or symptom                                                                              | Cause                                                                                  | Fix                                                                                                              |
 | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `Could not find matching directive definition for argument to @composeDirective "@transport"` | `@composeDirective` names a directive with no local `directive @...` definition        | Copy the `directive @transport(...)`, `directive @sql(...)`, and helper scalars/enums from the spec into the SDL |
-| `Invalid version v2.14 for the federation feature in @link directive on schema`               | `mesh-compose` supports up to Federation `v2.9`                                        | Connect v0.4 needs Federation v2.14 (2.14.1+) and Apollo Router 2.15.0+                                          |
+| `Invalid version v2.15 for the federation feature in @link directive on schema`               | Mesh Compose accepts Federation `@link` versions up to v2.14. Anything above v2.14 is rejected. | Use Federation v2.14 (2.14.1+) for Connect v0.4, and Apollo Router 2.15.0+.                                       |
 | `cannot move to subgraph ..., because none of the @key ... are resolvable`                    | Used `@key(fields: "id", resolvable: false)` on a type where this subgraph adds fields | Remove `resolvable: false` and add a type-level entity resolver (`@connect` or `@sql` using `$this.id`)          |
 | SQL fields return `null` or unknown column errors                                             | Reversed alias in `selection` (wrote `SQLColumn: graphqlField`)                        | Always map `GraphQLField: SQLColumn` in `selection` (e.g. `id: ArtistId`), and `SQLColumn: $args...` in `where`  |
 | Gateway fails to load transport kind at runtime                                               | Missing `@graphql-mesh/transport-<kind>` package (or non-Connect SDL on Apollo Router) | Install the matching transport package for Hive Gateway, or use [Serve Subgraph](/v2/serve-subgraph) for Router  |
