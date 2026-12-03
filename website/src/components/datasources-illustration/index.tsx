@@ -1,5 +1,6 @@
-import { ReactNode } from 'react';
-import { cn, Heading, PRODUCTS, Stud } from '@theguild/components';
+import type { ReactNode } from 'react';
+import { cn, Heading, Stud } from '@theguild/components';
+import { MeshLogoIcon } from '../mesh-logo';
 
 export function DatasourcesIllustration({ className }: { className?: string }) {
   return (
@@ -49,47 +50,142 @@ export function DatasourcesIllustration({ className }: { className?: string }) {
 function Illustration({ className }: { className?: string }) {
   return (
     <article
-      className={cn('grid grid-cols-8 [grid-template-rows:repeat(5,auto)] h-[508px]', className)}
+      className={cn(
+        'grid grid-cols-8 [grid-template-rows:repeat(5,auto)] min-h-[508px]',
+        className,
+      )}
     >
-      <SmallNode className="self-end col-span-2">Mobile App</SmallNode>
-      <SmallNode className="self-end col-span-2 col-start-4">Web App</SmallNode>
-      <SmallNode className="self-end col-span-2 col-start-7">Node.js Client</SmallNode>
+      <SmallNode icon={<PhoneIcon />} className="self-end col-span-2">
+        Mobile App
+      </SmallNode>
+      <SmallNode icon={<BrowserIcon />} className="self-end col-span-2 col-start-4">
+        Web App
+      </SmallNode>
+      <SmallNode icon={<NodeIcon />} className="self-end col-span-2 col-start-7">
+        Node.js Client
+      </SmallNode>
       <Diagonal variant="left" className="col-start-2 row-start-2 col-span-2" />
       <Diagonal variant="middle" className="col-start-5 row-start-2" />
       <Diagonal variant="right" className="-col-end-2 row-start-2 col-span-2 justify-self-end" />
       <div className="col-start-3 col-span-4 row-start-3 flex justify-center">
         <div className="relative z-10 items-center justify-center gap-4 rounded-2xl p-4 xl:gap-4 xl:py-[22px] bg-gradient-to-br from-[#4F6C6A] to-[#004540] transition-colors duration-500 lg:px-12 xl:px-16 py-6 backdrop-blur-sm flex flex-col text-center">
-          <PRODUCTS.MESH.logo className="size-16 lg:size-20 [&>g]:fill-[url(#logo-gradient)] shrink-0" />
+          <MeshLogoIcon variant="dark" decorative className="size-16 lg:size-20 shrink-0" />
           <div className="font-medium text-white">GraphQL Mesh</div>
         </div>
-        <svg className="absolute">
-          <defs>
-            <linearGradient id="logo-gradient" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="6.87%" stopColor="#A2C1C4" />
-              <stop offset="86.25%" stopColor="#689093" />
-            </linearGradient>
-          </defs>
-        </svg>
       </div>
       <Diagonal variant="right" className="col-start-2 -row-end-2 col-span-2" />
       <Diagonal variant="middle" className="col-start-5 -row-end-2" />
       <Diagonal variant="left" className="col-start-6 -row-end-2 col-span-2 justify-self-end" />
-      <SmallNode className="col-span-2 col-start-0 -row-end-1 self-start">OpenAPI / REST</SmallNode>
-      <SmallNode className="col-span-2 col-start-4 -row-end-1 self-start">SQL / gRPC</SmallNode>
-      <SmallNode className="col-span-2 col-start-7 -row-end-1 self-start">
+      <SmallNode icon={<OpenApiIcon />} className="col-span-2 col-start-0 -row-end-1 self-start">
+        OpenAPI / REST
+      </SmallNode>
+      <SmallNode icon={<SqlGrpcIcon />} className="col-span-2 col-start-4 -row-end-1 self-start">
+        SQL / gRPC
+      </SmallNode>
+      <SmallNode icon={<GraphqlIcon />} className="col-span-2 col-start-7 -row-end-1 self-start">
         GraphQL subgraph
       </SmallNode>
     </article>
   );
 }
 
-function SmallNode({ children, className }: { children: ReactNode; className?: string }) {
+function SmallNode({
+  icon,
+  children,
+  className,
+}: {
+  icon: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
     <div className={cn('flex justify-center items-center', className)}>
-      <div className="px-3 py-2 xl:px-6 xl:py-3 bg-[#004540] text-[#A2C1C4] backdrop-blur-sm rounded-lg text-sm lg:text-nowrap justify-center flex items-center text-center">
+      <div className="px-2 py-2 xl:px-3 xl:py-3 bg-[#004540] text-[#A2C1C4] backdrop-blur-sm rounded-lg text-sm justify-center flex flex-col items-center gap-1.5 text-center">
+        <span className="flex items-center gap-1 text-white" aria-hidden="true">
+          {icon}
+        </span>
         {children}
       </div>
     </div>
+  );
+}
+
+function PhoneIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <rect x="5" y="1.5" width="8" height="15" rx="2" stroke="#A2C1C4" strokeWidth="1.4" />
+      <path d="M8 14.2h2" stroke="#A2C1C4" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function BrowserIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <rect x="1.5" y="2.5" width="15" height="13" rx="2" stroke="#A2C1C4" strokeWidth="1.4" />
+      <path d="M1.5 6.2h15" stroke="#A2C1C4" strokeWidth="1.4" />
+      <circle cx="4.2" cy="4.4" r="0.7" fill="#A2C1C4" />
+      <circle cx="6.4" cy="4.4" r="0.7" fill="#A2C1C4" />
+    </svg>
+  );
+}
+
+function NodeIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <path
+        d="M9 1.4 15.4 5v8L9 16.6 2.6 13V5L9 1.4Z"
+        fill="#3C873A"
+        stroke="#8FDB7A"
+        strokeWidth="1"
+      />
+      <path
+        d="M9 5.2v7.6M6.2 6.8 9 5.2l2.8 1.6v3.2L9 11.6 6.2 10V6.8Z"
+        stroke="white"
+        strokeWidth="1"
+      />
+    </svg>
+  );
+}
+
+function OpenApiIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <circle cx="9" cy="9" r="6.2" stroke="#8FDB7A" strokeWidth="1.6" />
+      <path
+        d="M12.2 6.2A4.2 4.2 0 0 0 9 4.8"
+        stroke="#8FDB7A"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+      <circle cx="12.6" cy="5.6" r="1.1" fill="#8FDB7A" />
+    </svg>
+  );
+}
+
+function SqlGrpcIcon() {
+  return (
+    <span className="inline-flex items-center gap-1">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <ellipse cx="8" cy="4" rx="5" ry="2" stroke="#A2C1C4" strokeWidth="1.3" />
+        <path d="M3 4v4c0 1.1 2.2 2 5 2s5-.9 5-2V4" stroke="#A2C1C4" strokeWidth="1.3" />
+        <path d="M3 8v4c0 1.1 2.2 2 5 2s5-.9 5-2V8" stroke="#A2C1C4" strokeWidth="1.3" />
+      </svg>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M8 1.6 13.6 4.8v6.4L8 14.4 2.4 11.2V4.8L8 1.6Z" fill="#4FC3C7" />
+        <path
+          d="M8 4.4v7.2M5.2 6l2.8-1.6L10.8 6v3.2L8 10.8 5.2 9.2V6Z"
+          stroke="#043335"
+          strokeWidth="1"
+        />
+      </svg>
+    </span>
+  );
+}
+
+function GraphqlIcon() {
+  return (
+    <img src="/static/img/GraphQL_Logo.svg" alt="" width="18" height="18" className="size-[18px]" />
   );
 }
 
