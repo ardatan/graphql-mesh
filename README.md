@@ -28,8 +28,8 @@
 
 GraphQL Mesh helps you **Federate any API into a GraphQL Supergraph**.
 
-Build Federation-ready Mesh subgraph SDL from GraphQL and non-GraphQL sources — **Generate**,
-**Hand-write**, or **Generate-then-edit** — then compose and serve on any Federation-compatible
+Build Federation-ready Mesh subgraph SDL from GraphQL and non-GraphQL sources (**Generate**,
+**Hand-write**, or **Generate-then-edit**), then compose and serve on any Federation-compatible
 gateway. Mesh is **platform / registry / gateway independent**: keep Hive, Apollo GraphOS, Rover, or
 any other Federation stack; Mesh extends the graph you already run.
 
