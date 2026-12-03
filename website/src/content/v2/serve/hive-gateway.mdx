@@ -1,24 +1,124 @@
 ---
-description: Serve Mesh supergraphs with Hive Gateway (JavaScript / TypeScript)
+description:
+  Serve Mesh supergraphs with Hive Gateway (JavaScript / TypeScript) from Hive Console, Apollo
+  GraphOS, or a local supergraph file
 ---
 
 import { Callout, Cards } from '@theguild/components'
-import { ConceptRef, DirectiveRef, ProtocolRef } from '../../../components/v2-directive-ref'
+import { ConceptRef, DirectiveRef } from '../../../components/v2-directive-ref'
 
 # Hive Gateway
 
 **Hive Gateway** is the preferred gateway runtime for <ConceptRef name="mesh">Mesh</ConceptRef> --
 the **JavaScript / TypeScript** <ConceptRef name="gateway">gateway</ConceptRef>. It executes the
-full Mesh transport surface (HTTP/REST Connectors, SQL, Mongo, Protobuf, Thrift, Neo4j, ...).
+full Mesh transport surface (HTTP/REST Connectors, SQL, Mongo, Protobuf, Thrift, Neo4j, and
+GraphQL).
 
 ## When to use it
 
 - Any Mesh-composed supergraph that uses non-Connect protocol directives
   (<DirectiveRef name="sql" />, <DirectiveRef name="protobuf__rpc" />,
   <DirectiveRef name="mongo" />, ...).
-- Connect-compatible supergraphs (alongside or instead of Apollo Router).
+- Connect-compatible supergraphs (alongside or instead of [Apollo Router](/v2/serve/apollo-router)).
 - Serving a Mesh subgraph as a <ConceptRef name="federation">Federation</ConceptRef> subgraph behind
   another router -- see [Serve Subgraph](/v2/serve-subgraph).
+
+## Subgraphs and URLs
+
+Hive Gateway executes Mesh transports and Connectors in-process and routes standard GraphQL
+subgraphs over HTTP. What runs -- and which URL you publish or configure -- depends on the subgraph
+kind:
+
+| Subgraph kind                                                                                       | What runs at runtime                                                                                                         | URL Hive Gateway calls                                                                                      | URL you publish / configure                                                                                            |
+| --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Existing GraphQL / Federation subgraph                                                              | Your GraphQL HTTP service                                                                                                    | That GraphQL endpoint from `@join__graph(url: ...)` (for example `https://users.example.com/graphql`)       | Exact GraphQL endpoint URL                                                                                             |
+| HTTP/REST Connectors (`@connect` / `@source`)                                                       | Runs in-process inside Hive Gateway                                                                                          | Upstream REST API from `@source(http: { baseURL: ... })`                                                    | Backing GraphQL URL if hybrid, or a placeholder such as `https://reviews.invalid/graphql` if pure Connect              |
+| Non-Connect Mesh source (`@sql`, `@protobuf__rpc`, `@mongo__*`, binary `@thrift__rpc`, Neo4j, SOAP) | Runs in-process inside Hive Gateway via `@graphql-mesh/transport-*` (or separately via [Serve Subgraph](/v2/serve-subgraph)) | Upstream location from `@transport(location: ...)` (or the Serve Subgraph GraphQL URL if hosted separately) | Service URL or placeholder for in-process execution; exact live URL if hosted via [Serve Subgraph](/v2/serve-subgraph) |
+
+When publishing non-Connect Mesh subgraphs to a registry (Hive Console or Apollo GraphOS), keep
+`@composeDirective` and matching `directive` definitions in the subgraph SDL (emitted automatically
+by `mesh-compose --subgraph`) so composition preserves Mesh directives for Hive Gateway.
+
+## With Hive Console
+
+Publish your subgraphs on [Publish to Hive Console](/v2/registry/hive-console). If any subgraph uses
+Connectors (`@source` / `@connect`), first configure
+[External composition for Hive Console](/v2/registry/hive-console/external-composition) (this
+external composition setup is a temporary workaround needed only until Hive Console supports
+Connectors natively, including newer Federation versions; once that lands, Hive Console will compose
+Mesh supergraphs directly).
+
+Create a CDN access token in Hive Console (`HIVE_CDN_ENDPOINT` and `HIVE_CDN_KEY`), then point Hive
+Gateway at Hive CDN:
+
+```bash
+pnpm exec hive-gateway supergraph \
+  --hive-cdn-endpoint "$HIVE_CDN_ENDPOINT" \
+  --hive-cdn-key "$HIVE_CDN_KEY"
+```
+
+Or configure the same Hive CDN pull in `gateway.config.ts`:
+
+```ts filename="gateway.config.ts"
+import { defineConfig } from '@graphql-hive/gateway'
+
+export const gatewayConfig = defineConfig({
+  supergraph: {
+    type: 'hive',
+    endpoint: process.env.HIVE_CDN_ENDPOINT!,
+    key: process.env.HIVE_CDN_KEY!
+  }
+})
+```
+
+For CDN mirror endpoints, polling options, and usage reporting, see
+[Hive Gateway supergraph sources](https://the-guild.dev/graphql/hive/docs/gateway/supergraph-proxy-source).
+
+## With Apollo GraphOS
+
+Publish your subgraphs on [Publish to Apollo GraphOS](/v2/registry/apollo-graphos), then point Hive
+Gateway at GraphOS Uplink using `APOLLO_GRAPH_REF` (`<graph-id>@<variant>`) and `APOLLO_KEY`:
+
+```bash
+pnpm exec hive-gateway supergraph "$APOLLO_GRAPH_REF" \
+  --apollo-key "$APOLLO_KEY"
+```
+
+Or configure GraphOS in `gateway.config.ts`:
+
+```ts filename="gateway.config.ts"
+import { defineConfig } from '@graphql-hive/gateway'
+
+export const gatewayConfig = defineConfig({
+  supergraph: {
+    type: 'graphos',
+    graphRef: process.env.APOLLO_GRAPH_REF!,
+    apiKey: process.env.APOLLO_KEY!
+  }
+})
+```
+
+Keep `@composeDirective` and matching `directive` definitions on non-Connect Mesh subgraphs so
+GraphOS preserves Mesh directives in the composed supergraph, or host them via
+[Serve Subgraph](/v2/serve-subgraph) and publish their live GraphQL URLs with `--routing-url`. See
+[Hive Gateway supergraph sources](https://the-guild.dev/graphql/hive/docs/gateway/supergraph-proxy-source)
+for Uplink options.
+
+## Local supergraph file
+
+For local development or file-based deploys without a registry, compose once with
+[Composition](/v2/compose) (set `routingUrl` in `mesh.config.ts` for any running GraphQL or
+[Serve Subgraph](/v2/serve-subgraph) endpoints) and serve the generated file directly:
+
+```bash
+pnpm exec mesh-compose -o supergraph.graphql
+pnpm exec hive-gateway supergraph ./supergraph.graphql
+```
+
+`gatewayConfig` is **optional** on Node / CLI -- `hive-gateway supergraph` picks up
+`./supergraph.graphql` with no gateway config file. Export `gatewayConfig` from `gateway.config.ts`
+(or in `mesh.config.ts` -- Hive loads both) only when you need plugins, `additionalResolvers`, auth
+/ rate-limit / OTEL, registry settings in code, or an explicit `transports` map.
 
 ## Compose, then serve
 
@@ -31,11 +131,6 @@ npm i @graphql-mesh/compose-cli @graphql-hive/gateway @omnigraph/sql @graphql-me
 Add more loaders/transports as needed (for example `@omnigraph/openapi`,
 `@graphql-mesh/transport-connect`, `@graphql-mesh/transport-protobuf`,
 `@graphql-mesh/transport-mongo`).
-
-`gatewayConfig` is **optional**. Compose prints a supergraph; on Node / Hive Gateway CLI,
-`hive-gateway supergraph` serves that file with no gateway config file. Export `gatewayConfig` from
-`gateway.config.ts` (or the same export in `mesh.config.ts` -- Hive loads both) only when you need
-plugins, `additionalResolvers`, auth / rate-limit / OTEL, or an explicit `transports` map.
 
 ### Transports
 
@@ -130,9 +225,9 @@ Full Hive Gateway product docs live on the Hive site; this page covers how Mesh 
 transports plug in. To publish subgraph SDL to a registry first, see
 [Publish to Hive Console](/v2/registry/hive-console),
 [Publish to Apollo GraphOS](/v2/registry/apollo-graphos), or the [Publish overview](/v2/registry).
-For all Hive Gateway supergraph sources (local file, Hive CDN, and Apollo GraphOS), see
-[Hive Gateway supergraph sources](https://the-guild.dev/graphql/hive/docs/gateway/supergraph-proxy-source).
-Concept overview: [Gateway](/v2/concepts/gateway). Serve section: [Serve Supergraph](/v2/serve).
+For coding agents, open **For Agents -> Skills** in the header (or see
+[`mesh-v2-serve-hive-gateway`](/skills/mesh-v2-serve-hive-gateway/SKILL.md)). Concept overview:
+[Gateway](/v2/concepts/gateway). Serve section: [Serve Supergraph](/v2/serve).
 
 Gateway-owned cross-cuts (configure on Hive Gateway; annotate SDL in Mesh when directives apply):
 [Authentication](/v2/guides/auth), [Rate limiting](/v2/guides/rate-limit),
@@ -143,17 +238,23 @@ Gateway-owned cross-cuts (configure on Hive Gateway; annotate SDL in Mesh when d
   <Cards.Card arrow title="Publish to Apollo GraphOS" href="/v2/registry/apollo-graphos" />
   <Cards.Card arrow title="Publish overview" href="/v2/registry" />
   <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />
-  <Cards.Card arrow title="Authentication" href="/v2/guides/auth" />
-  <Cards.Card arrow title="Rate limiting" href="/v2/guides/rate-limit" />
-  <Cards.Card arrow title="Monitoring" href="/v2/guides/monitoring" />
+  <Cards.Card arrow title="Composition" href="/v2/compose" />
+  <Cards.Card arrow title="Apollo Router (peer)" href="/v2/serve/apollo-router" />
+  <Cards.Card
+    arrow
+    title="Hive Gateway supergraph sources"
+    href="https://the-guild.dev/graphql/hive/docs/gateway/supergraph-proxy-source"
+  />
   <Cards.Card
     arrow
     title="Hive Gateway docs"
     href="https://the-guild.dev/graphql/hive/docs/gateway"
   />
-  <Cards.Card arrow title="Gateway (concept)" href="/v2/concepts/gateway" />
+  <Cards.Card arrow title="Authentication" href="/v2/guides/auth" />
+  <Cards.Card arrow title="Rate limiting" href="/v2/guides/rate-limit" />
+  <Cards.Card arrow title="Monitoring" href="/v2/guides/monitoring" />
   <Cards.Card arrow title="Subscriptions and pubsub" href="/v2/guides/subscriptions-pubsub" />
-  <Cards.Card arrow title="Apollo Router (peer)" href="/v2/serve/apollo-router" />
+  <Cards.Card arrow title="Gateway (concept)" href="/v2/concepts/gateway" />
   <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
   <Cards.Card arrow title="Protocols" href="/v2/protocols" />
 </Cards>
