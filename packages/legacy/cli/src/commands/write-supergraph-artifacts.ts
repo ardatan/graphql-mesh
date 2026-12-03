@@ -59,3 +59,22 @@ export async function writeSupergraphArtifacts(opts: {
 function escapeForGraphQLTemplateLiteral(sdl: string): string {
   return sdl.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
 }
+
+/**
+ * Dev mode writes the Supergraph companions and then generates `index.ts`. The generated
+ * index imports `./supergraph.graphql.js`, so generation must wait for the write and only
+ * add that import when the write succeeded (same ordering as `mesh build`).
+ */
+export async function writeSupergraphThenGenerate<T>(opts: {
+  write: () => Promise<string | undefined>;
+  generate: (wroteSupergraph: boolean) => Promise<T>;
+  onWriteError: (error: unknown) => void;
+}): Promise<T> {
+  let wroteSupergraph = false;
+  try {
+    wroteSupergraph = Boolean(await opts.write());
+  } catch (e) {
+    opts.onWriteError(e);
+  }
+  return opts.generate(wroteSupergraph);
+}

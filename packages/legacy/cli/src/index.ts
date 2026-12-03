@@ -16,6 +16,7 @@ import { generateTsArtifacts } from './commands/ts-artifacts.js';
 import {
   SUPERGRAPH_MODULE_IMPORT,
   writeSupergraphArtifacts,
+  writeSupergraphThenGenerate,
 } from './commands/write-supergraph-artifacts.js';
 import { findAndParseConfig } from './config.js';
 import { handleFatalError } from './handleFatalError.js';
@@ -138,42 +139,40 @@ export async function graphqlMesh(
                 printSchemaWithDirectives(meshInstance.schema),
               ).catch(e => log.error(`An error occured while writing the schema file: `, e));
 
-              const hasSupergraphSdl = Boolean(
-                (meshInstance.schema.extensions as { supergraphSdl?: string } | undefined)
-                  ?.supergraphSdl,
-              );
-              writeSupergraphArtifacts({
-                outputDir,
-                schema: meshInstance.schema,
-                log,
-              }).catch(e =>
-                log.error(`An error occured while writing the under-the-hood supergraph: `, e),
-              );
-
               const playgroundOffline = resolvePlaygroundConfig(
                 meshConfig.config.serve?.playground,
                 false,
               ).offline;
-              generateTsArtifacts(
-                {
-                  unifiedSchema: meshInstance.schema,
-                  rawSources: meshInstance.rawSources,
-                  mergerType: meshConfig.merger.name,
-                  documents: meshConfig.documents,
-                  flattenTypes: false,
-                  importedModulesSet: new Set(),
-                  baseDir,
-                  pollingInterval: meshConfig.config.pollingInterval,
-                  meshConfigImportCodes: new Set([
-                    `import { findAndParseConfig } from '@graphql-mesh/cli';`,
-                    `import { createMeshHTTPHandler, MeshHTTPHandler } from '@graphql-mesh/http';`,
-                    ...(hasSupergraphSdl ? [SUPERGRAPH_MODULE_IMPORT] : []),
-                    ...(playgroundOffline
-                      ? [`import { renderGraphiQL } from '@graphql-yoga/render-graphiql';`]
-                      : []),
-                  ]),
-                  meshConfigCodes: new Set([
-                    `
+              writeSupergraphThenGenerate({
+                write: () =>
+                  writeSupergraphArtifacts({
+                    outputDir,
+                    schema: meshInstance.schema,
+                    log,
+                  }),
+                onWriteError: e =>
+                  log.error(`An error occured while writing the under-the-hood supergraph: `, e),
+                generate: wroteSupergraph =>
+                  generateTsArtifacts(
+                    {
+                      unifiedSchema: meshInstance.schema,
+                      rawSources: meshInstance.rawSources,
+                      mergerType: meshConfig.merger.name,
+                      documents: meshConfig.documents,
+                      flattenTypes: false,
+                      importedModulesSet: new Set(),
+                      baseDir,
+                      pollingInterval: meshConfig.config.pollingInterval,
+                      meshConfigImportCodes: new Set([
+                        `import { findAndParseConfig } from '@graphql-mesh/cli';`,
+                        `import { createMeshHTTPHandler, MeshHTTPHandler } from '@graphql-mesh/http';`,
+                        ...(wroteSupergraph ? [SUPERGRAPH_MODULE_IMPORT] : []),
+                        ...(playgroundOffline
+                          ? [`import { renderGraphiQL } from '@graphql-yoga/render-graphiql';`]
+                          : []),
+                      ]),
+                      meshConfigCodes: new Set([
+                        `
 export function getMeshOptions() {
   console.warn('WARNING: These artifacts are built for development mode. Please run "${
     cliParams.commandName
@@ -191,7 +190,7 @@ export function createBuiltMeshHTTPHandler<TServerContext = {}>(): MeshHTTPHandl
   return createMeshHTTPHandler<TServerContext>({
     baseDir,
     getBuiltMesh: ${
-      hasSupergraphSdl
+      wroteSupergraph
         ? `async () => {
       const mesh = await ${cliParams.builtMeshFactoryName}();
       if (
@@ -214,14 +213,15 @@ export function createBuiltMeshHTTPHandler<TServerContext = {}>(): MeshHTTPHandl
   })
 }
               `.trim(),
-                  ]),
-                  log,
-                  sdkConfig: meshConfig.config.sdk,
-                  fileType: 'ts',
-                  codegenConfig: meshConfig.config.codegen,
-                },
-                cliParams,
-              ).catch(e => {
+                      ]),
+                      log,
+                      sdkConfig: meshConfig.config.sdk,
+                      fileType: 'ts',
+                      codegenConfig: meshConfig.config.codegen,
+                    },
+                    cliParams,
+                  ),
+              }).catch(e => {
                 log.error(
                   `An error occurred while building the artifacts: ${e.stack || e.message}`,
                 );

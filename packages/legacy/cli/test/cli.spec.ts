@@ -1,7 +1,57 @@
 /* eslint-disable import/no-nodejs-modules */
 import { pathToFileURL } from 'node:url';
 import { fs, path as pathModule } from '@graphql-mesh/cross-helpers';
+import { writeSupergraphThenGenerate } from '../src/commands/write-supergraph-artifacts';
 import { DEFAULT_CLI_PARAMS, graphqlMesh } from '../src/index';
+
+describe('writeSupergraphThenGenerate (dev artifacts ordering)', () => {
+  it('generates only after the supergraph write finished and adds the import when it succeeded', async () => {
+    const events: string[] = [];
+    let release!: () => void;
+    const writeGate = new Promise<void>(resolve => (release = resolve));
+    const result = writeSupergraphThenGenerate({
+      write: async () => {
+        await writeGate;
+        events.push('write-done');
+        return '/tmp/supergraph.graphql';
+      },
+      generate: async wroteSupergraph => {
+        events.push(`generate:${wroteSupergraph}`);
+        return 'generated';
+      },
+      onWriteError: () => events.push('write-error'),
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(events).toEqual([]);
+    release();
+    await expect(result).resolves.toBe('generated');
+    expect(events).toEqual(['write-done', 'generate:true']);
+  });
+
+  it('still generates without the supergraph import when the write fails', async () => {
+    const errors: unknown[] = [];
+    const generate = jest.fn(async (wroteSupergraph: boolean) => wroteSupergraph);
+    await writeSupergraphThenGenerate({
+      write: async () => {
+        throw new Error('disk full');
+      },
+      generate,
+      onWriteError: e => errors.push(e),
+    });
+    expect(errors).toHaveLength(1);
+    expect(generate).toHaveBeenCalledWith(false);
+  });
+
+  it('does not add the supergraph import when there is no supergraph to write', async () => {
+    const generate = jest.fn(async (wroteSupergraph: boolean) => wroteSupergraph);
+    await writeSupergraphThenGenerate({
+      write: async () => undefined,
+      generate,
+      onWriteError: () => {},
+    });
+    expect(generate).toHaveBeenCalledWith(false);
+  });
+});
 
 describe('runtime', () => {
   describe('build', () => {

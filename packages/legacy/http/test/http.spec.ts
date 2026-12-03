@@ -130,6 +130,95 @@ describe('http', () => {
       );
     });
   });
+  describe('extra parameters and multipart', () => {
+    it('accepts allow-listed extra parameters in every element of a batched request', async () => {
+      await using mesh = await getTestMesh();
+      const httpHandler = createMeshHTTPHandler({
+        baseDir: __dirname,
+        getBuiltMesh: async () => mesh,
+        rawServeConfig: {
+          batchingLimit: 5,
+          extraParamNames: ['tenant'],
+        },
+      });
+      const response = await httpHandler.fetch('http://localhost:4000/graphql', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify([
+          { query: `query { __typename }`, tenant: 'a' },
+          { query: `query { __typename }`, tenant: 'b' },
+        ]),
+      });
+      expect(response.status).toBe(200);
+      const result: ExecutionResult[] = await response.json();
+      expect(result.map(r => r.data.__typename)).toEqual(['Query', 'Query']);
+    });
+    it('still rejects unlisted extra parameters inside a batched request', async () => {
+      await using mesh = await getTestMesh();
+      const httpHandler = createMeshHTTPHandler({
+        baseDir: __dirname,
+        getBuiltMesh: async () => mesh,
+        rawServeConfig: {
+          batchingLimit: 5,
+          extraParamNames: ['tenant'],
+        },
+      });
+      const response = await httpHandler.fetch('http://localhost:4000/graphql', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify([{ query: `query { __typename }`, other: 'x' }]),
+      });
+      const result: ExecutionResult[] = await response.json();
+      expect(JSON.stringify(result)).toContain('Unexpected parameter \\"other\\"');
+    });
+    it('keeps allow-listed extra parameters readable by Mesh onParams plugins', async () => {
+      const seen: unknown[] = [];
+      const onParamsPlugin = {
+        onParams({ params }: { params: Record<string, unknown> }) {
+          seen.push(params.tenant);
+        },
+      } as MeshPlugin<any>;
+      await using mesh = await getTestMesh({ additionalEnvelopPlugins: [onParamsPlugin] });
+      const httpHandler = createMeshHTTPHandler({
+        baseDir: __dirname,
+        getBuiltMesh: async () => mesh,
+        rawServeConfig: {
+          extraParamNames: ['tenant'],
+        },
+      });
+      const response = await httpHandler.fetch('http://localhost:4000/graphql', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ query: `query { __typename }`, tenant: 'west' }),
+      });
+      expect(response.status).toBe(200);
+      expect(seen).toEqual(['west']);
+    });
+    it('parses multipart requests like the previous Yoga default', async () => {
+      await using mesh = await getTestMesh();
+      const httpHandler = createMeshHTTPHandler({
+        baseDir: __dirname,
+        getBuiltMesh: async () => mesh,
+      });
+      const form = new FormData();
+      form.append('operations', JSON.stringify({ query: `query { __typename }` }));
+      form.append('map', JSON.stringify({}));
+      const response = await httpHandler.fetch('http://localhost:4000/graphql', {
+        method: 'POST',
+        body: form,
+      });
+      expect(response.status).toBe(200);
+      const result: ExecutionResult = await response.json();
+      expect(result.data.__typename).toBe('Query');
+    });
+  });
+
   it('handles compressed data', async () => {
     await using mesh = await getTestMesh({
       additionalEnvelopPlugins: [useContentEncoding() as MeshPlugin<{}>],

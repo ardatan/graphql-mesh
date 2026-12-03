@@ -9,6 +9,7 @@ import { InMemoryStoreStorageAdapter, MeshStore } from '@graphql-mesh/store';
 import { defaultImportFn } from '@graphql-mesh/utils';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { printSchemaWithDirectives } from '@graphql-tools/utils';
+import { RenameRootFields } from '@graphql-tools/wrap';
 import { dummyLogger as log } from '../../../testing/dummyLogger';
 import { getMesh } from '../src/get-mesh.js';
 import type { MeshResolvedSource } from '../src/types.js';
@@ -728,6 +729,251 @@ type Subscription {waveLarge:String wave0:String wave1:String}
     await mesh.destroy();
   });
 
+  it('builds a local-only mesh from additionalTypeDefs and additionalResolvers when there are no sources', async () => {
+    const mesh = await getMesh({
+      cache,
+      pubsub,
+      log,
+      merger,
+      sources: [],
+      additionalTypeDefs: [
+        parse(/* GraphQL */ `
+          type Query {
+            hello(name: String): String
+          }
+        `),
+      ],
+      additionalResolvers: {
+        Query: {
+          hello: (_: unknown, { name }: { name?: string }) => `Hello ${name ?? 'world'}`,
+        },
+      },
+    });
+    const result = await mesh.execute(
+      /* GraphQL */ `
+        {
+          hello(name: "Mesh")
+        }
+      `,
+      {},
+    );
+    expect(result).toEqual({ data: { hello: 'Hello Mesh' } });
+    expect(validateSchema(mesh.schema)).toHaveLength(0);
+    await mesh.destroy();
+  });
+
+  it('keeps duplicated Subscription root fields across sources loadable and lets the last source win', async () => {
+    const createSource = (name: string, extraFields: string[]) =>
+      makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            ${name}Query: String
+          }
+          type Subscription {
+            updated: String
+            ${extraFields.map(field => `${field}: String`).join('\n')}
+          }
+        `,
+        resolvers: {
+          Query: { [`${name}Query`]: () => name },
+          Subscription: {
+            updated: {
+              subscribe: async function* () {
+                yield name;
+              },
+              resolve: (value: string) => value,
+            },
+            ...Object.fromEntries(
+              extraFields.map(field => [
+                field,
+                {
+                  subscribe: async function* () {
+                    yield `${name}:${field}`;
+                  },
+                  resolve: (value: string) => value,
+                },
+              ]),
+            ),
+          },
+        },
+      });
+    const mesh = await getMesh({
+      cache,
+      pubsub,
+      log,
+      merger,
+      sources: [
+        {
+          name: 'first',
+          handler: {
+            getMeshSource: async () => ({ schema: createSource('first', ['onlyFirst']) }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+        {
+          name: 'second',
+          handler: {
+            getMeshSource: async () => ({ schema: createSource('second', []) }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+      ],
+    });
+
+    expect(Object.keys(mesh.schema.getSubscriptionType()!.getFields()).sort()).toEqual([
+      'onlyFirst',
+      'updated',
+    ]);
+    expect(validateSchema(mesh.schema)).toHaveLength(0);
+
+    const firstValue = async (query: string) => {
+      const iterator = (await mesh.subscribe(query, {})) as AsyncIterableIterator<any>;
+      const { value } = await iterator.next();
+      await iterator.return?.();
+      return value;
+    };
+    expect(
+      await firstValue(/* GraphQL */ `
+        subscription {
+          updated
+        }
+      `),
+    ).toEqual({
+      data: { updated: 'second' },
+    });
+    expect(
+      await firstValue(/* GraphQL */ `
+        subscription {
+          onlyFirst
+        }
+      `),
+    ).toEqual({
+      data: { onlyFirst: 'first:onlyFirst' },
+    });
+    await mesh.destroy();
+  });
+
+  it('keeps handler-provided merge config (argsFromKeys) for entity lookups across sources', async () => {
+    const catalogSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          products: [Product!]!
+        }
+        type Product {
+          sku: String!
+          name: String!
+        }
+      `,
+      resolvers: {
+        Query: {
+          products: () => [
+            { sku: 's1', name: 'Hammer' },
+            { sku: 's2', name: 'Saw' },
+          ],
+        },
+      },
+    });
+    const lookups: Array<{ skus: string[]; tenant: string }> = [];
+    const pricingSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          pricesBySkus(skus: [String!]!, tenant: String!): [Product]
+        }
+        type Product {
+          sku: String!
+          price: Int
+        }
+      `,
+      resolvers: {
+        Query: {
+          pricesBySkus: (_: unknown, args: { skus: string[]; tenant: string }) => {
+            lookups.push(args);
+            return args.skus.map(sku => ({ sku, price: args.tenant === 'west' ? 100 : -1 }));
+          },
+        },
+      },
+    });
+
+    const mesh = await getMesh({
+      cache,
+      pubsub,
+      log,
+      merger,
+      sources: [
+        {
+          name: 'catalog',
+          handler: {
+            getMeshSource: async () => ({ schema: catalogSchema }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+        {
+          name: 'pricing',
+          handler: {
+            getMeshSource: async () => ({
+              schema: pricingSchema,
+              merge: {
+                Product: {
+                  selectionSet: '{ sku }',
+                  fieldName: 'pricesBySkus',
+                  key: ({ sku }: { sku: string }) => sku,
+                  argsFromKeys: (skus: string[]) => ({ skus, tenant: 'west' }),
+                },
+              } as any,
+            }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+      ],
+    });
+
+    const result = await mesh.execute(
+      /* GraphQL */ `
+        {
+          products {
+            sku
+            name
+            price
+          }
+        }
+      `,
+      {},
+    );
+    expect(result).toEqual({
+      data: {
+        products: [
+          { sku: 's1', name: 'Hammer', price: 100 },
+          { sku: 's2', name: 'Saw', price: 100 },
+        ],
+      },
+    });
+    expect(lookups).toEqual([{ skus: ['s1', 's2'], tenant: 'west' }]);
+    await mesh.destroy();
+  });
+
+  it('accepts a merger context without typeDefs for a single source', async () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          hello: String
+        }
+      `,
+    });
+    const unified = await merger.getUnifiedSchema({
+      rawSources: [
+        {
+          name: 'solo',
+          schema,
+          transforms: [],
+          contextVariables: [],
+          handler: {} as MeshResolvedSource['handler'],
+          batch: true,
+        } as any,
+      ],
+    });
+    expect('schema' in unified && unified.schema.getQueryType()?.getFields().hello).toBeTruthy();
+  });
+
   it('keeps source directive definitions and schema directives when a single source composes for @resolveTo', async () => {
     const thingsSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
@@ -794,6 +1040,78 @@ type Subscription {waveLarge:String wave0:String wave1:String}
     expect(sdl).toContain('directive @resolveTo');
     expect(validateSchema(mesh.schema)).toHaveLength(0);
 
+    await mesh.destroy();
+  });
+
+  it('keeps @resolveTo(pubsubTopic) subscriptions on the backbone when root transforms wrap the schema', async () => {
+    const productsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          product(id: ID!): Product
+        }
+        type Subscription {
+          ping: String
+        }
+        type Product {
+          id: ID!
+          name: String!
+        }
+      `,
+      resolvers: {
+        Query: {
+          product: (_, { id }: { id: string }) => ({ id, name: `Product ${id}` }),
+        },
+      },
+    });
+
+    const mesh = await getMesh({
+      cache,
+      pubsub,
+      log,
+      merger,
+      sources: [
+        {
+          name: 'products',
+          handler: {
+            getMeshSource: async () => ({ schema: productsSchema }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+      ],
+      transforms: [
+        new RenameRootFields((operation, fieldName) =>
+          operation === 'Subscription' && fieldName === 'resolveToProduct'
+            ? 'renamedResolveToProduct'
+            : fieldName,
+        ) as any,
+      ],
+      additionalTypeDefs: [
+        parse(/* GraphQL */ `
+          extend type Subscription {
+            resolveToProduct: Product @resolveTo(pubsubTopic: "wrapped_resolve_to_topic")
+          }
+        `),
+      ],
+    });
+
+    expect(mesh.schema.getSubscriptionType()!.getFields().renamedResolveToProduct).toBeDefined();
+    const iterator = (await mesh.subscribe(
+      /* GraphQL */ `
+        subscription {
+          renamedResolveToProduct {
+            id
+            name
+          }
+        }
+      `,
+      {},
+    )) as AsyncIterableIterator<any>;
+    const next = iterator.next();
+    pubsub.publish('wrapped_resolve_to_topic', { id: 'p1', name: 'Widget' });
+    expect((await next).value).toEqual({
+      data: { renamedResolveToProduct: { id: 'p1', name: 'Widget' } },
+    });
+    await iterator.return?.();
     await mesh.destroy();
   });
 

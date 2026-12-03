@@ -175,6 +175,15 @@ export interface HandleFederationSupergraphResult extends UnifiedGraphHandlerRes
   subschemas: SubschemaConfig[];
 }
 
+export interface HandleFederationSupergraphOpts extends UnifiedGraphHandlerOpts {
+  /**
+   * Called for every subschema config after the Supergraph derived its type merging
+   * configuration, so callers can replace parts of `subschemaConfig.merge` that SDL cannot
+   * carry (for example function-valued `argsFromKeys`).
+   */
+  onSubschemaConfig?(subschemaConfig: SubschemaConfig): void;
+}
+
 export const handleFederationSupergraph = function ({
   unifiedGraph,
   onSubgraphExecute,
@@ -186,7 +195,8 @@ export const handleFederationSupergraph = function ({
   additionalResolvers: additionalResolversFromConfig = [],
   // no logger was provided, use a muted logger for consistency across plugin hooks
   log: rootLog = new Logger({ level: false }),
-}: UnifiedGraphHandlerOpts): HandleFederationSupergraphResult {
+  onSubschemaConfig: onCallerSubschemaConfig,
+}: HandleFederationSupergraphOpts): HandleFederationSupergraphResult {
   const additionalTypeDefs = [...asArray(additionalTypeDefsFromConfig)];
   const additionalResolvers = [...asArray(additionalResolversFromConfig)];
   let subschemas: SubschemaConfig[] = [];
@@ -217,6 +227,7 @@ export const handleFederationSupergraph = function ({
       if (isSubgraphDeferEnabled(subgraphDefer, subschemaConfig.name)) {
         subschemaConfig.defer = true;
       }
+      onCallerSubschemaConfig?.(subschemaConfig as SubschemaConfig);
     },
     onStitchingOptions(opts) {
       subschemas = opts.subschemas;

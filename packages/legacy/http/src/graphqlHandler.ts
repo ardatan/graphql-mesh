@@ -55,6 +55,8 @@ export const graphqlHandler = ({
       supergraph: useSupergraph ? supergraphSdl : mesh.schema,
       logging: mesh.log,
       maskedErrors: false,
+      // Yoga parsed multipart (file upload) requests by default; Hive Gateway does not.
+      multipart: true,
       graphiql: playgroundEnabled && {
         title: playgroundTitle,
       },
@@ -67,10 +69,12 @@ export const graphqlHandler = ({
         crypto: globalThis.crypto,
       } as any,
       // Preserve Mesh plugins (context hooks, user plugins).
+      // Allow-listed extra params must be exempted after Mesh plugins' `onParams` ran
+      // (so they can read the values) and before Yoga's own parameter check.
       plugins: () =>
         [
-          ...(extraParamNames?.length ? [useAllowExtraParamNames(extraParamNames)] : []),
           ...mesh.plugins,
+          ...(extraParamNames?.length ? [useAllowExtraParamNames(extraParamNames)] : []),
         ] as any,
       ...(playgroundEnabled && playgroundOffline
         ? {
@@ -112,35 +116,28 @@ export const graphqlHandler = ({
 };
 
 /**
- * Hive Gateway's Yoga does not expose `extraParamNames`. Strip allow-listed
- * extras during parse so the built-in param check does not reject them
- * (same UX as createYoga({ extraParamNames })).
+ * Hive Gateway's Yoga does not expose `extraParamNames`, and its parameter check
+ * (a later `onParams` hook) skips non-enumerable keys. Mark the allow-listed
+ * params non-enumerable so the check accepts them while they stay readable on
+ * `params` (including every element of a batched request).
  */
 function useAllowExtraParamNames(extraParamNames: string[]): Plugin {
   return {
-    onRequestParse() {
-      return {
-        onRequestParseDone({ requestParserResult, setRequestParserResult }) {
-          if (
-            requestParserResult == null ||
-            typeof requestParserResult !== 'object' ||
-            Array.isArray(requestParserResult)
-          ) {
-            return;
-          }
-          const next = { ...requestParserResult };
-          let changed = false;
-          for (const name of extraParamNames) {
-            if (Object.prototype.hasOwnProperty.call(next, name)) {
-              delete next[name];
-              changed = true;
-            }
-          }
-          if (changed) {
-            setRequestParserResult(next);
-          }
-        },
-      };
+    onParams({ params }) {
+      if (params == null || typeof params !== 'object') {
+        return;
+      }
+      const target = params as Record<string, unknown>;
+      for (const name of extraParamNames) {
+        if (Object.prototype.hasOwnProperty.call(target, name)) {
+          Object.defineProperty(target, name, {
+            value: target[name],
+            enumerable: false,
+            writable: true,
+            configurable: true,
+          });
+        }
+      }
     },
   };
 }

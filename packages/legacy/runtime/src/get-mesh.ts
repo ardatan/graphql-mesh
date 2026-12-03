@@ -38,6 +38,7 @@ import {
   parseWithCache,
   wrapFetchWithHooks,
 } from '@graphql-mesh/utils';
+import { createDefaultExecutor } from '@graphql-tools/delegate';
 import type { CreateProxyingResolverFn, SubschemaConfig } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import type { ExecutionResult, Executor } from '@graphql-tools/utils';
@@ -288,6 +289,30 @@ export async function getMesh(options: GetMeshOptions): Promise<MeshInstance> {
   let inContextSDK: Record<string, any>;
 
   let schema: GraphQLSchema = unifiedSubschema.schema;
+
+  // `wrapSchema` proxies every root field, including `@resolveTo(pubsubTopic)` subscriptions, so
+  // the backbone route cannot be picked from the wrapped fields. Route inside the wrapped
+  // subschema instead: the wrapper applies its transforms around this executor, which keeps
+  // working in the unified schema's own field names (e.g. after a root rename).
+  const unifiedBackboneExecutor = (
+    unifiedSubschema.schema.extensions as { backboneExecutor?: Executor } | undefined
+  )?.backboneExecutor;
+  if (
+    unifiedBackboneExecutor &&
+    unifiedSubschema.executor == null &&
+    unifiedSubschema.transforms?.length
+  ) {
+    const unifiedSchemaForExecution = unifiedSubschema.schema;
+    const defaultUnifiedExecutor = createDefaultExecutor(unifiedSchemaForExecution);
+    unifiedSubschema.executor = request =>
+      isBackboneResolveToSubscription(
+        unifiedSchemaForExecution,
+        request.document,
+        request.operationName,
+      )
+        ? unifiedBackboneExecutor(request)
+        : defaultUnifiedExecutor(request);
+  }
 
   if (unifiedSubschema.executor != null || unifiedSubschema.transforms?.length) {
     schema = wrapSchema(unifiedSubschema);

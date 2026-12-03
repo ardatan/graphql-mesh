@@ -1,6 +1,8 @@
 import {
   buildSchema,
+  GraphQLObjectType,
   GraphQLSchema,
+  isObjectType,
   isTypeDefinitionNode,
   Kind,
   visit,
@@ -23,11 +25,12 @@ import {
   hasResolveToDirective,
   omitIntrospectionTypes,
 } from '@graphql-mesh/utils';
-import { addResolversToSchema } from '@graphql-tools/schema';
+import { addResolversToSchema, mergeSchemas } from '@graphql-tools/schema';
 import {
   asArray,
   getDirectiveExtensions,
   getDocumentNodeFromSchema,
+  MapperKind,
   mapSchema,
   printSchemaWithDirectives,
   type Executor,
@@ -58,13 +61,14 @@ export default class FederationMerger implements MeshMerger {
   }
 
   getUnifiedSchema(context: MeshMergerContext) {
-    const { rawSources, typeDefs, resolvers } = context;
+    const { rawSources, resolvers } = context;
+    const typeDefs = context.typeDefs ?? [];
     if (rawSources.length === 0) {
-      throw new Error('Federation merger requires at least one source');
+      return this.handleLocalOnly({ typeDefs, resolvers });
     }
 
     if (rawSources.length === 1 && !shouldComposeSingleSource(rawSources[0], typeDefs, resolvers)) {
-      return this.handleSingleSourcePassthrough(context);
+      return this.handleSingleSourcePassthrough({ ...context, typeDefs });
     }
 
     this.log.debug(
@@ -75,18 +79,22 @@ export default class FederationMerger implements MeshMerger {
     const executorByName = new Map<string, Executor>();
     const subgraphs: SubgraphConfig[] = [];
 
-    for (const rawSource of rawSources) {
-      const schemaForCompose = getSchemaForCompose(rawSource);
+    const schemasForCompose = stampRawMergeKeys(rawSources, rawSources.map(getSchemaForCompose));
+    // Federation composition rejects one Subscription root field in two subgraphs, while the
+    // former stitching merger let the last source defining it win. Keep that winner.
+    const composeSchemas = omitShadowedSubscriptionFields(schemasForCompose);
+    rawSources.forEach((rawSource, index) => {
+      const schemaForCompose = schemasForCompose[index];
       sourceMap.set(rawSource, schemaForCompose);
       executorByName.set(rawSource.name, getSourceExecutor(rawSource, schemaForCompose));
       subgraphs.push({
         name: rawSource.name,
-        schema: schemaForCompose,
+        schema: composeSchemas[index],
         // Prefer loader-stamped `@transport(location)` (compose also reads it).
         // Never invent mesh:// placeholders — Hive Gateway uses real transports.
         url: getTransportLocation(rawSource.schema) ?? getTransportLocation(schemaForCompose),
       });
-    }
+    });
 
     const composed = composeSubgraphs(subgraphs);
     if (composed.errors?.length) {
@@ -120,7 +128,31 @@ export default class FederationMerger implements MeshMerger {
       onSubgraphExecute,
       subgraphCount: rawSources.length,
       restoreDirectivesFrom: rawSources.length === 1 ? rawSources[0].schema : undefined,
+      rawMergeBySourceName: getRawMergeBySourceName(rawSources),
     });
+  }
+
+  /**
+   * No sources: build the schema from local `additionalTypeDefs` / `additionalResolvers`
+   * only, exactly like the former bare merger did.
+   */
+  private handleLocalOnly({
+    typeDefs,
+    resolvers,
+  }: Pick<MeshMergerContext, 'typeDefs' | 'resolvers'>) {
+    this.log.debug(`No sources, building the schema from local typeDefs and resolvers`);
+    const schema = mergeSchemas({
+      schemas: [],
+      typeDefs,
+      resolvers,
+      assumeValid: true,
+      assumeValidSDL: true,
+    });
+    schema.extensions = schema.extensions || {};
+    Object.defineProperty(schema.extensions, 'sourceMap', {
+      get: () => new Map<RawSourceOutput, GraphQLSchema>(),
+    });
+    return { schema };
   }
 
   private handleSingleSourcePassthrough({
@@ -182,6 +214,7 @@ export default class FederationMerger implements MeshMerger {
     onSubgraphExecute: UnderthehoodOnSubgraphExecute;
     subgraphCount: number;
     restoreDirectivesFrom?: GraphQLSchema;
+    rawMergeBySourceName?: Map<string, NonNullable<RawSourceOutput['merge']>>;
   }) {
     const unifiedGraph = buildSchema(opts.supergraphSdl, {
       assumeValid: true,
@@ -196,6 +229,16 @@ export default class FederationMerger implements MeshMerger {
         additionalResolvers: opts.resolvers,
         onSubgraphExecute: opts.onSubgraphExecute,
         log: this.log,
+        onSubschemaConfig: subschemaConfig => {
+          const rawMerge = subschemaConfig.name
+            ? opts.rawMergeBySourceName?.get(subschemaConfig.name.toLowerCase())
+            : undefined;
+          if (rawMerge) {
+            // Function-valued settings (`argsFromKeys`, `key`, ...) cannot travel through the
+            // Supergraph SDL; the handler's own lookup configuration wins for the types it names.
+            subschemaConfig.merge = { ...subschemaConfig.merge, ...rawMerge };
+          }
+        },
       });
 
     const stitchedConfig = executableUnifiedGraph.toConfig();
@@ -362,6 +405,132 @@ function preserveSchemaDirectiveExtensions(from: GraphQLSchema, to: GraphQLSchem
   }
   extensions.directives = existing;
   return to;
+}
+
+type MergedTypeConfig = NonNullable<RawSourceOutput['merge']>[string];
+
+function getRawMergeBySourceName(rawSources: RawSourceOutput[]) {
+  const rawMergeBySourceName = new Map<string, NonNullable<RawSourceOutput['merge']>>();
+  for (const rawSource of rawSources) {
+    if (rawSource.merge && Object.keys(rawSource.merge).length > 0) {
+      rawMergeBySourceName.set(rawSource.name.toLowerCase(), rawSource.merge);
+    }
+  }
+  return rawMergeBySourceName;
+}
+
+/** `{ id }` / `id name` -> `id` (selection set to Federation `@key(fields:)`). */
+function selectionSetToKeyFields(selectionSet: string): string | undefined {
+  const trimmed = selectionSet.trim().replace(/^\{/, '').replace(/\}$/, '').trim();
+  return trimmed || undefined;
+}
+
+function getRawMergeKeyFields(typeMergeConfig: MergedTypeConfig): string[] {
+  const selectionSets = [
+    typeMergeConfig.selectionSet,
+    ...(typeMergeConfig.entryPoints?.map(entryPoint => entryPoint.selectionSet) ?? []),
+  ];
+  const keyFields: string[] = [];
+  for (const selectionSet of selectionSets) {
+    const fields = selectionSet ? selectionSetToKeyFields(selectionSet) : undefined;
+    if (fields && !keyFields.includes(fields)) {
+      keyFields.push(fields);
+    }
+  }
+  return keyFields;
+}
+
+/**
+ * Handler-provided `rawSource.merge` (stitch `MergedTypeConfig`) carries no Federation keys.
+ * Stamp `@key` from its selection sets on every source that defines the type and has the key
+ * fields, so composition can connect the sources. Execution keeps the raw config (see
+ * `applyRawMergeConfig`).
+ */
+function stampRawMergeKeys(
+  rawSources: RawSourceOutput[],
+  schemas: GraphQLSchema[],
+): GraphQLSchema[] {
+  const keysByType = new Map<string, string[]>();
+  for (const rawSource of rawSources) {
+    for (const [typeName, typeMergeConfig] of Object.entries(rawSource.merge ?? {})) {
+      const keys = keysByType.get(typeName) ?? [];
+      for (const keyFields of getRawMergeKeyFields(typeMergeConfig)) {
+        if (!keys.includes(keyFields)) {
+          keys.push(keyFields);
+        }
+      }
+      keysByType.set(typeName, keys);
+    }
+  }
+  if (keysByType.size === 0) {
+    return schemas;
+  }
+  return schemas.map(schema => {
+    const stamps: Array<[string, string[]]> = [];
+    for (const [typeName, keys] of keysByType) {
+      const type = schema.getType(typeName);
+      if (!type || !isObjectType(type)) {
+        continue;
+      }
+      const fieldNames = Object.keys(type.getFields());
+      const applicable = keys.filter(keyFields =>
+        keyFields.split(/\s+/).every(fieldName => fieldNames.includes(fieldName)),
+      );
+      if (applicable.length > 0) {
+        stamps.push([typeName, applicable]);
+      }
+    }
+    if (stamps.length === 0) {
+      return schema;
+    }
+    const stampMap = new Map(stamps);
+    return mapSchema(schema, {
+      [MapperKind.OBJECT_TYPE]: type => {
+        const keys = stampMap.get(type.name);
+        if (!keys) {
+          return type;
+        }
+        const config = type.toConfig();
+        const directives = { ...(getDirectiveExtensions(type) as Record<string, any>) };
+        const existing: Array<{ fields: string }> = [].concat(directives.key ?? []);
+        for (const fields of keys) {
+          if (!existing.some(key => key?.fields === fields)) {
+            existing.push({ fields });
+          }
+        }
+        directives.key = existing;
+        return new GraphQLObjectType({
+          ...config,
+          extensions: { ...config.extensions, directives },
+        });
+      },
+    });
+  });
+}
+
+function omitShadowedSubscriptionFields(schemas: GraphQLSchema[]): GraphQLSchema[] {
+  const owners = new Map<string, number>();
+  const getFieldNames = (schema: GraphQLSchema): string[] =>
+    Object.keys((schema.getSubscriptionType()?.getFields() ?? {}) as Record<string, unknown>);
+  schemas.forEach((schema, index) => {
+    for (const fieldName of getFieldNames(schema)) {
+      owners.set(fieldName, index);
+    }
+  });
+  return schemas.map((schema, index) => {
+    const fieldNames = getFieldNames(schema);
+    const shadowed = new Set(fieldNames.filter(fieldName => owners.get(fieldName) !== index));
+    if (shadowed.size === 0) {
+      return schema;
+    }
+    if (shadowed.size === fieldNames.length) {
+      return mapSchema(schema, { [MapperKind.SUBSCRIPTION]: () => null });
+    }
+    return mapSchema(schema, {
+      [MapperKind.SUBSCRIPTION_ROOT_FIELD]: (fieldConfig, fieldName) =>
+        shadowed.has(fieldName) ? null : fieldConfig,
+    });
+  });
 }
 
 function getSchemaForCompose(rawSource: RawSourceOutput): GraphQLSchema {
