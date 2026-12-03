@@ -27,7 +27,11 @@ export const SiteFooter: FC = () => {
         </div>
 
         <div className="col-span-full grid gap-10 md:grid-cols-2 md:gap-0 lg:col-span-3">
-          <section id={SPONSOR_SECTION_ID} aria-labelledby="sponsor-heading" className="md:pr-12">
+          <section
+            id={SPONSOR_SECTION_ID}
+            aria-labelledby="sponsor-heading"
+            className="flex flex-col md:pr-12"
+          >
             <h2
               id="sponsor-heading"
               className="text-2xl font-medium leading-8 text-green-1000 dark:text-white"
@@ -38,14 +42,16 @@ export const SiteFooter: FC = () => {
               GraphQL Mesh is open source. Sponsorship keeps maintenance, new protocol support, and
               the docs moving.
             </p>
-            <CallToAction variant="primary" href={SPONSOR_HREF} className="mt-6" newWindow>
-              Sponsor
-            </CallToAction>
+            <div className="mt-auto pt-6">
+              <CallToAction variant="primary" href={SPONSOR_HREF} newWindow>
+                Sponsor
+              </CallToAction>
+            </div>
           </section>
 
           <section
             aria-labelledby="help-heading"
-            className="border-t border-beige-400/60 pt-10 md:border-t-0 md:border-l md:pt-0 md:pl-12 dark:border-neutral-700/60"
+            className="flex flex-col border-t border-beige-400/60 pt-10 md:border-t-0 md:border-l md:pt-0 md:pl-12 dark:border-neutral-700/60"
           >
             <h2
               id="help-heading"
@@ -53,10 +59,15 @@ export const SiteFooter: FC = () => {
             >
               Need Help?
             </h2>
-            <p className="mt-3 max-w-md">Contact us for consulting and support.</p>
-            <CallToAction variant="tertiary" href={CONTACT_HREF} className="mt-6">
-              Contact us
-            </CallToAction>
+            <p className="mt-3 max-w-md">
+              If you use GraphQL Mesh, get in touch for feedback, ideas, collaboration, consulting,
+              or support.
+            </p>
+            <div className="mt-auto pt-6">
+              <CallToAction variant="tertiary" href={CONTACT_HREF}>
+                Contact
+              </CallToAction>
+            </div>
           </section>
         </div>
 
