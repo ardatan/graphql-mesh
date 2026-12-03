@@ -63,8 +63,8 @@ export const SiteFooter: FC = () => {
               Need Help?
             </h2>
             <p className="mt-3 max-w-md">
-              If you use GraphQL Mesh, get in touch for feedback, ideas, collaboration, consulting,
-              or support.
+              Using GraphQL Mesh, or thinking about it? Have a question? Get in touch for
+              collaboration, feedback, consulting, and support.
             </p>
             <div className="mt-auto pt-6">
               <CallToAction variant="tertiary" href={CONTACT_HREF}>
