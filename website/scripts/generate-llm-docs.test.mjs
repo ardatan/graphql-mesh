@@ -293,6 +293,34 @@ test('buildPrompt gives /v2/registry Hive and GraphOS links plus example specs o
   );
 });
 
+test('buildPrompt handles split registry subpages (apollo-graphos, hive-console, external-composition)', () => {
+  const graphos = buildPagePromptContext(
+    '/v2/registry/apollo-graphos',
+    'Publish to Apollo GraphOS',
+    undefined,
+    resolveProd,
+  );
+  assert.ok(graphos.related.some(r => r.href.endsWith('/v2/serve/apollo-router.md')));
+
+  const hive = buildPagePromptContext(
+    '/v2/registry/hive-console',
+    'Publish to Hive Console',
+    undefined,
+    resolveProd,
+  );
+  assert.ok(
+    hive.related.some(r => r.href.endsWith('/v2/registry/hive-console/external-composition.md')),
+  );
+
+  const ext = buildPagePromptContext(
+    '/v2/registry/hive-console/external-composition',
+    'External composition for Hive Console',
+    undefined,
+    resolveProd,
+  );
+  assert.ok(ext.related.some(r => r.href.endsWith('/v2/registry/hive-console.md')));
+});
+
 test('generated llms.txt orders Build your Subgraph paths as Generate -> Hand-write -> Generate-then-edit', () => {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const llmsPath = path.resolve(__dirname, '../public/llms.txt');

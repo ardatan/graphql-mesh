@@ -1,0 +1,283 @@
+---
+description:
+  Deploy and register @graphql-mesh/hive-external-composition so Hive Console can compose GraphQL
+  Mesh subgraphs that use Connectors
+---
+
+import { Callout, Cards } from '@theguild/components'
+
+# External composition for Hive Console
+
+<Callout type="warning">
+  **Temporary workaround:** This external composition setup is a temporary workaround needed only
+  until Hive Console supports Connectors natively (including newer Federation versions such as
+  Federation v2.14). Once that native support lands, this service is no longer needed and Hive
+  Console will compose Mesh supergraphs directly.
+</Callout>
+
+<Callout type="info">
+  **Release status:** The `@graphql-mesh/hive-external-composition` package and the
+  `ghcr.io/ardatan/mesh-hive-external-composition` Docker image are introduced in [PR
+  #9972](https://github.com/ardatan/graphql-mesh/pull/9972) and are **not released yet** on npm or
+  GHCR.
+</Callout>
+
+Hive Console's built-in composition does not support Connectors (`connect/v0.4`) or Federation v2.14
+yet. Deploy `@graphql-mesh/hive-external-composition` (CLI: `mesh-hive-external-composition`, Docker
+image: `ghcr.io/ardatan/mesh-hive-external-composition`) and point Hive Console at its `/compose`
+endpoint so Hive composes subgraphs through GraphQL Mesh. Return to
+[Publish to Hive Console](/v2/registry/hive-console) once registration is done.
+
+The HTTP server is built on `fets` and `@whatwg-node/server` with WebCrypto (`crypto.subtle`), so
+the same Fetch handler runs on Node.js, Cloudflare Workers, Bun, Deno, Azure Functions, and Google
+Cloud Functions / Cloud Run.
+
+## Endpoints and configuration
+
+- `POST /compose`: receives Hive's JSON array of `{ sdl, name, url }` subgraphs, verifies
+  `x-hive-signature-256` (HMAC-SHA256 hex digest over the raw request body bytes), composes with
+  Mesh, and returns Hive's external composition JSON response.
+- `GET /health` (`HEAD /health`): returns HTTP `200` with `{"status":"ok"}`.
+
+| Variable         | Required | Default    | Description                                                            |
+| ---------------- | -------- | ---------- | ---------------------------------------------------------------------- |
+| `SECRET`         | Yes      | -          | Shared secret used to verify `x-hive-signature-256` from Hive Console. |
+| `PORT`           | No       | `3069`     | Port the HTTP server listens on.                                       |
+| `HOST`           | No       | `0.0.0.0`  | Network interface to bind.                                             |
+| `MAX_BODY_BYTES` | No       | `52428800` | Maximum allowed request body size in bytes (50 MiB).                   |
+
+## Deploy with Docker
+
+Multi-arch image (`linux/amd64` and `linux/arm64`): `ghcr.io/ardatan/mesh-hive-external-composition`
+(not released yet).
+
+```bash
+export SECRET="$(openssl rand -hex 32)"
+
+docker run -d \
+  --name mesh-hive-external-composition \
+  -p 3069:3069 \
+  -e SECRET="$SECRET" \
+  ghcr.io/ardatan/mesh-hive-external-composition:latest
+```
+
+Verify readiness:
+
+```bash
+curl http://localhost:3069/health
+# {"status":"ok"}
+```
+
+## Deploy with npm (Node.js)
+
+Install the package alongside `graphql` (not released yet):
+
+```sh npm2yarn
+npm install @graphql-mesh/hive-external-composition graphql
+```
+
+Run the CLI binary:
+
+```bash
+SECRET="replace-with-a-strong-secret" PORT=3069 npx mesh-hive-external-composition
+```
+
+Or embed the handler in Node.js (a `createExternalCompositionServer` helper with a 60-second
+`requestTimeout` is also exported from `@graphql-mesh/hive-external-composition/node`):
+
+```ts filename="server.ts"
+import { createServer } from 'node:http'
+import { createExternalCompositionHandler } from '@graphql-mesh/hive-external-composition'
+
+const handler = createExternalCompositionHandler({
+  secret: process.env.SECRET!
+})
+
+const server = createServer(handler)
+server.requestTimeout = 60_000
+server.listen(Number(process.env.PORT ?? 3069), process.env.HOST ?? '0.0.0.0')
+```
+
+## Other runtimes
+
+`createExternalCompositionHandler` returns a Fetch API server adapter with no Node.js built-ins.
+
+### Cloudflare Workers
+
+```ts filename="src/index.ts"
+import { createExternalCompositionHandler } from '@graphql-mesh/hive-external-composition'
+
+interface Env {
+  SECRET: string
+}
+
+let cachedSecret: string | undefined
+let cachedHandler: ReturnType<typeof createExternalCompositionHandler> | undefined
+
+export default {
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    if (!cachedHandler || cachedSecret !== env.SECRET) {
+      cachedSecret = env.SECRET
+      cachedHandler = createExternalCompositionHandler({ secret: env.SECRET })
+    }
+    return cachedHandler.fetch(request, env, ctx)
+  }
+}
+```
+
+```jsonc filename="wrangler.jsonc"
+{
+  "name": "mesh-hive-external-composition",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-04",
+  "limits": {
+    "cpu_ms": 60000
+  }
+}
+```
+
+Set the secret with `wrangler secret put SECRET`.
+
+Cloudflare Workers limits to keep in mind:
+
+- **CPU time:** Composition is CPU-bound. Workers Free allows 10 ms CPU time per request, which is
+  usually too low for multi-subgraph composition. Use Workers Paid (30 s default, configurable up to
+  5 min via `limits.cpu_ms`) and set `cpu_ms` to at least `60000` to match Hive Console's 60-second
+  timeout.
+- **Memory:** Each Workers isolate has a 128 MB memory limit. Very large supergraphs (many subgraphs
+  or multi-megabyte SDLs) can exceed 128 MB while parsing and composing ASTs; run the Docker image
+  or a Node.js / Bun host for those workloads.
+
+### Bun
+
+```ts filename="server.ts"
+import { createExternalCompositionHandler } from '@graphql-mesh/hive-external-composition'
+
+const handler = createExternalCompositionHandler({
+  secret: process.env.SECRET!
+})
+
+Bun.serve({
+  port: Number(process.env.PORT ?? 3069),
+  fetch: handler
+})
+```
+
+### Azure Functions (v4 HTTP Trigger)
+
+```ts filename="src/functions/hiveExternalComposition.ts"
+import { app } from '@azure/functions'
+import { createExternalCompositionHandler } from '@graphql-mesh/hive-external-composition'
+
+const handler = createExternalCompositionHandler({
+  secret: process.env.SECRET!
+})
+
+app.http('hiveExternalComposition', {
+  route: '{*path}',
+  methods: ['GET', 'HEAD', 'POST'],
+  authLevel: 'anonymous',
+  handler: (request, context) => handler.fetch(request as unknown as Request, { context })
+})
+```
+
+### Google Cloud Functions and Cloud Run
+
+With `@google-cloud/functions-framework`:
+
+```ts filename="index.ts"
+import { http } from '@google-cloud/functions-framework'
+import { createExternalCompositionHandler } from '@graphql-mesh/hive-external-composition'
+
+const handler = createExternalCompositionHandler({
+  secret: process.env.SECRET!
+})
+
+http('hiveExternalComposition', handler)
+```
+
+For Cloud Run, deploy `ghcr.io/ardatan/mesh-hive-external-composition:latest` with `SECRET` set and
+container port `3069`.
+
+## Register in Hive Console
+
+1. **Public hostname and standard port:** Deploy the service behind HTTPS on a public hostname and a
+   standard port (`443` for HTTPS or `80` for HTTP). Hive Cloud calls external composition endpoints
+   from a Cloudflare Worker, which requires a public hostname on a standard port and enforces a
+   60-second request timeout. (Self-hosted Hive can reach an internal URL on your private network.)
+2. Open your Federation project in Hive Console and go to **Settings -> External Composition**.
+3. Enter the endpoint URL ending in `/compose`, for example:
+
+```text
+https://composition.example.com/compose
+```
+
+4. Enter the exact same value you set for the `SECRET` environment variable (used to sign
+   `x-hive-signature-256`).
+5. Save the settings and click **Test** in Hive Console to confirm Hive can reach `/compose` and
+   verify signatures.
+
+Reference:
+[Hive External Schema Composition docs](https://the-guild.dev/graphql/hive/docs/schema-registry/external-schema-composition).
+
+## Agent prompt
+
+Paste this prompt into an AI coding agent to deploy `@graphql-mesh/hive-external-composition` and
+prepare Hive Console registration:
+
+```text filename="Agent prompt"
+Goal: Deploy @graphql-mesh/hive-external-composition and prepare registration in Hive Console so Hive can compose GraphQL Mesh subgraphs that use Connectors.
+Note: This external composition service is a temporary workaround needed only until Hive Console supports Connectors natively (including newer Federation versions); once that lands, Hive Console will compose Mesh supergraphs directly and this service can be removed. Also note that @graphql-mesh/hive-external-composition and ghcr.io/ardatan/mesh-hive-external-composition are not released yet (PR #9972); check registry availability before installing or pulling.
+
+Inputs to fill in before running (ask me for any missing values instead of guessing):
+- Target runtime: docker | node-npm | cloudflare-workers | bun | azure-functions | gcp-functions | gcp-cloud-run
+- Public HTTPS base URL (must use a public hostname on standard port 443 or 80 for Hive Cloud; internal URL allowed only for self-hosted Hive): <https://composition.example.com>
+- SECRET: provided via secret manager or environment variable (generate with openssl rand -hex 32 if needed; do not paste into code)
+- Optional overrides: PORT (default 3069), HOST (default 0.0.0.0), MAX_BODY_BYTES (default 52428800)
+
+Steps:
+1. Check whether @graphql-mesh/hive-external-composition (npm) or ghcr.io/ardatan/mesh-hive-external-composition (GHCR) is published yet. If still unpublished, tell me clearly and stop instead of faking an install.
+2. Set up the chosen runtime using the matching files and commands:
+   - docker: run ghcr.io/ardatan/mesh-hive-external-composition:latest on port 3069 with SECRET (and optional PORT, HOST, MAX_BODY_BYTES) behind HTTPS on port 443.
+   - node-npm: install @graphql-mesh/hive-external-composition and graphql, then run mesh-hive-external-composition with SECRET (or create server.ts with createExternalCompositionHandler and server.requestTimeout = 60_000).
+   - cloudflare-workers: create src/index.ts using createExternalCompositionHandler and wrangler.jsonc with "limits": { "cpu_ms": 60000 }. Remind me that Workers Paid is needed (Free 10 ms CPU is too low) and isolates have a 128 MB memory limit (use Docker or Node.js/Bun for very large supergraphs). Store SECRET with: wrangler secret put SECRET.
+   - bun: create server.ts calling Bun.serve with createExternalCompositionHandler on PORT (default 3069).
+   - azure-functions: create src/functions/hiveExternalComposition.ts using app.http with route '{*path}', methods ['GET', 'HEAD', 'POST'], authLevel 'anonymous', and handler.fetch.
+   - gcp-functions: create index.ts registering http('hiveExternalComposition', handler) with @google-cloud/functions-framework.
+   - gcp-cloud-run: configure deployment of ghcr.io/ardatan/mesh-hive-external-composition:latest with container port 3069 and SECRET from Secret Manager.
+3. Verify the deployed service responds HTTP 200 with {"status":"ok"} on GET <base-url>/health.
+4. Provide me the exact Hive Console registration steps to perform in the UI:
+   - Open the Federation project -> Settings -> External Composition.
+   - Set Endpoint URL to <base-url>/compose (must end in /compose, public hostname, standard port 443/80 for Hive Cloud).
+   - Paste the exact SECRET value (verified via x-hive-signature-256).
+   - Save and click Test in Hive Console to verify connectivity and signature verification.
+5. Once Hive Console Test passes, point me back to /v2/registry/hive-console to run hive schema:check and hive schema:publish.
+
+Do not:
+- Never print, echo, log, or commit SECRET or any Hive token.
+- Never hardcode SECRET into wrangler.jsonc, Dockerfiles, source files, or git commits.
+- Never guess my hosting runtime or public hostname; ask for any missing input.
+```
+
+## Next steps
+
+Once Hive Console's **Test** button passes, return to
+[Publish to Hive Console](/v2/registry/hive-console) to check and publish your subgraphs, then serve
+the supergraph on [Hive Gateway](/v2/serve/hive-gateway) or
+[Apollo Router (with Hive Console)](/v2/serve/apollo-router#with-hive-console).
+
+<Cards>
+  <Cards.Card arrow title="Publish to Hive Console" href="/v2/registry/hive-console" />
+  <Cards.Card arrow title="Publish overview" href="/v2/registry" />
+  <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
+  <Cards.Card
+    arrow
+    title="Apollo Router (with Hive Console)"
+    href="/v2/serve/apollo-router#with-hive-console"
+  />
+  <Cards.Card
+    arrow
+    title="Hive External Composition docs"
+    href="https://the-guild.dev/graphql/hive/docs/schema-registry/external-schema-composition"
+  />
+</Cards>

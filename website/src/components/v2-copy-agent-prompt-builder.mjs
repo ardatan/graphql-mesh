@@ -248,15 +248,53 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
   } else if (root === 'registry') {
     section = 'Publish to a registry';
     specs = [CONNECT_SPEC, FEDERATION_SPEC];
-    related = [
-      docLink('/v2/serve/hive-gateway', 'Hive Gateway'),
-      docLink('/v2/serve/apollo-router', 'Apollo Router'),
-    ];
-    focus =
-      'Publish one hand-written GraphQL Mesh subgraph SDL to Hive Console (serve from Hive CDN on Hive Gateway) or Apollo GraphOS (rover subgraph check/publish, serve on Apollo Router with graph ref).';
-    task =
-      taskHint?.trim() ||
-      'Set up schema check, publish, and gateway serving for the described subgraph SDL on Hive Console / Hive Gateway and/or Apollo GraphOS / Apollo Router. Connect v0.4 needs Federation v2.14 (2.14.1+) and Apollo Router 2.15.0+. Note Apollo Router limits for non-Connect Mesh protocols.';
+    if (leaf === 'apollo-graphos') {
+      related = [
+        docLink('/v2/serve/apollo-router', 'Apollo Router'),
+        docLink('/v2/serve/hive-gateway', 'Hive Gateway'),
+        docLink('/v2/serve-subgraph', 'Serve Subgraph'),
+      ];
+      focus =
+        'Publish GraphQL Mesh subgraph SDL to Apollo GraphOS with Rover (matching routing URLs for Apollo Router) and serve the composed supergraph.';
+      task =
+        taskHint?.trim() ||
+        'Set up Rover subgraph check and publish to Apollo GraphOS with matching subgraph routing URLs, then serve on Apollo Router (or Hive Gateway). Connect v0.4 needs Federation v2.14 (2.14.1+) and Apollo Router 2.15.0+.';
+    } else if (leaf === 'external-composition') {
+      related = [
+        docLink('/v2/registry/hive-console', 'Publish to Hive Console'),
+        docLink('/v2/serve/hive-gateway', 'Hive Gateway'),
+        docLink('/v2/serve/apollo-router', 'Apollo Router'),
+      ];
+      focus =
+        'Deploy and register @graphql-mesh/hive-external-composition (temporary workaround until Hive Console supports Connectors natively) for Hive Console external composition.';
+      task =
+        taskHint?.trim() ||
+        'Deploy @graphql-mesh/hive-external-composition (Docker, npm, Cloudflare Workers, Bun, Azure, or GCP) with SECRET and register its public /compose endpoint in Hive Console Settings -> External Composition.';
+    } else if (leaf === 'hive-console') {
+      related = [
+        docLink(
+          '/v2/registry/hive-console/external-composition',
+          'Hive Console external composition',
+        ),
+        docLink('/v2/serve/hive-gateway', 'Hive Gateway'),
+        docLink('/v2/serve/apollo-router', 'Apollo Router'),
+      ];
+      focus =
+        'Publish GraphQL Mesh subgraph SDL to Hive Console with @graphql-hive/cli (using external composition when Connectors are present) and serve on Hive Gateway or Apollo Router.';
+      task =
+        taskHint?.trim() ||
+        'Set up hive schema:check and hive schema:publish for the described Mesh subgraphs with matching subgraph URLs, then serve from Hive CDN on Hive Gateway or Apollo Router.';
+    } else {
+      related = [
+        docLink('/v2/serve/hive-gateway', 'Hive Gateway'),
+        docLink('/v2/serve/apollo-router', 'Apollo Router'),
+      ];
+      focus =
+        'Publish GraphQL Mesh subgraph SDL to Apollo GraphOS or Hive Console (with external composition when Hive subgraphs use Connectors) and serve on Hive Gateway or Apollo Router.';
+      task =
+        taskHint?.trim() ||
+        'Set up schema check, publish, and gateway serving for the described subgraph SDL on Apollo GraphOS or Hive Console with Hive Gateway or Apollo Router. Connect v0.4 needs Federation v2.14 (2.14.1+) and Apollo Router 2.15.0+.';
+    }
   } else if (root === 'serve' || root === 'serve-subgraph') {
     section = 'Serve';
     validationLine = VALIDATION_LINE;

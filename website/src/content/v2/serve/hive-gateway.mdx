@@ -124,19 +124,60 @@ After all three stages, serve the **full** SQL + Connect + protobuf supergraph o
 the Connect Reviews slice on [Apollo Router](/v2/serve/apollo-router) as well (Connectors are native
 in both). See [Music Store Example](/v2/examples/music-store).
 
+## Agent prompt
+
+Paste this prompt into an AI coding agent to configure and start Hive Gateway for a Mesh supergraph
+(from a local file, Hive Console CDN, or Apollo GraphOS):
+
+```text filename="Agent prompt"
+Goal: Serve a GraphQL Mesh supergraph with Hive Gateway from a local supergraph.graphql file, Hive Console CDN, or Apollo GraphOS.
+
+Inputs to fill in before running (ask me for any missing values instead of guessing):
+- Supergraph source: local-file | hive-cdn | apollo-graphos
+- Runtime target: node-cli | serverless-bundled
+- Non-Connect Mesh transports used by the supergraph (for example sql, protobuf, mongo, thrift, neo4j; none if Connect/GraphQL only): <list-or-none>
+- If local-file: path to supergraph.graphql (or mesh.config.ts to run mesh-compose -o supergraph.graphql first)
+- If hive-cdn: HIVE_CDN_ENDPOINT and HIVE_CDN_KEY via environment variables
+- If apollo-graphos: APOLLO_GRAPH_REF (<graph-id>@<variant>) and APOLLO_KEY via environment variables
+
+Steps:
+1. Install @graphql-hive/gateway plus every @graphql-mesh/transport-* package stamped by the supergraph SDL (for example @graphql-mesh/transport-sql, @graphql-mesh/transport-protobuf, @graphql-mesh/transport-connect if needed).
+2. If supergraph source is local-file and supergraph.graphql is not yet generated, run:
+   pnpm exec mesh-compose -o supergraph.graphql
+3. Configure gateway.config.ts only when needed (serverless-bundled explicit transports map, registry config, plugins, or webhooks: true):
+   - For serverless-bundled, export gatewayConfig via defineConfig from @graphql-hive/gateway with explicit transports imports for each stamped kind.
+   - For hive-cdn in gateway.config.ts, set supergraph: { type: 'hive', endpoint: process.env.HIVE_CDN_ENDPOINT!, key: process.env.HIVE_CDN_KEY! }.
+   - For apollo-graphos in gateway.config.ts, set supergraph: { type: 'graphos', graphRef: process.env.APOLLO_GRAPH_REF!, apiKey: process.env.APOLLO_KEY! }.
+4. Verify required env vars are set (without printing them), then start Hive Gateway:
+   - local-file: pnpm exec hive-gateway supergraph
+   - hive-cdn: pnpm exec hive-gateway supergraph --hive-cdn-endpoint "$HIVE_CDN_ENDPOINT" --hive-cdn-key "$HIVE_CDN_KEY"
+   - apollo-graphos: pnpm exec hive-gateway supergraph "$APOLLO_GRAPH_REF" --apollo-key "$APOLLO_KEY"
+5. Verify the gateway responds HTTP 200 on a sample GraphQL query against http://localhost:4000/graphql covering the configured subgraphs.
+
+Do not:
+- Never print, echo, log, or commit HIVE_CDN_KEY, APOLLO_KEY, or any secret/token.
+- Never hardcode credentials into gateway.config.ts, scripts, or commits.
+- Never guess CDN endpoints, graph refs, or required transport packages; ask for any missing input.
+```
+
 ## Related
 
 Full Hive Gateway product docs live on the Hive site; this page covers how Mesh Compose output and
-transports plug in. To publish subgraph SDL to Hive Console and pull the supergraph from Hive CDN,
-see [Publish to a registry](/v2/registry). Concept overview: [Gateway](/v2/concepts/gateway). Serve
-section: [Serve Supergraph](/v2/serve).
+transports plug in. To publish subgraph SDL to a registry first, see
+[Publish to Hive Console](/v2/registry/hive-console),
+[Publish to Apollo GraphOS](/v2/registry/apollo-graphos), or the [Publish overview](/v2/registry).
+For all Hive Gateway supergraph sources (local file, Hive CDN, and Apollo GraphOS), see
+[Hive Gateway supergraph sources](https://the-guild.dev/graphql/hive/docs/gateway/supergraph-proxy-source).
+Concept overview: [Gateway](/v2/concepts/gateway). Serve section: [Serve Supergraph](/v2/serve).
 
 Gateway-owned cross-cuts (configure on Hive Gateway; annotate SDL in Mesh when directives apply):
 [Authentication](/v2/guides/auth), [Rate limiting](/v2/guides/rate-limit),
 [Monitoring](/v2/guides/monitoring), [Subscriptions and pubsub](/v2/guides/subscriptions-pubsub).
 
 <Cards>
-  <Cards.Card arrow title="Publish to a registry" href="/v2/registry" />
+  <Cards.Card arrow title="Publish to Hive Console" href="/v2/registry/hive-console" />
+  <Cards.Card arrow title="Publish to Apollo GraphOS" href="/v2/registry/apollo-graphos" />
+  <Cards.Card arrow title="Publish overview" href="/v2/registry" />
   <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />
   <Cards.Card arrow title="Authentication" href="/v2/guides/auth" />
   <Cards.Card arrow title="Rate limiting" href="/v2/guides/rate-limit" />

@@ -189,10 +189,19 @@ entity hops). Full package comparison: [buildSubgraphSchema](/v2/guides/build-su
 | Mix Mesh directives with code `@lookup` (or other) resolvers        | **`buildSubgraphSchema` + `resolvers`**                                                                                                            |
 | You only need published SDL for composition / registry              | Compose + registry -- no subgraph process                                                                                                          |
 
-Upstream IA: [Build your Subgraph](/v2/paths) → optional [Transform Subgraph](/v2/transforms) →
-**Serve Subgraph** (this page) and/or [Serve Supergraph](/v2/serve).
+Upstream IA: [Build your Subgraph](/v2/paths) -> optional [Transform Subgraph](/v2/transforms) ->
+**Serve Subgraph** (this page) -> [Publish to a registry](/v2/registry)
+([Apollo GraphOS](/v2/registry/apollo-graphos) or [Hive Console](/v2/registry/hive-console)) ->
+[Serve Supergraph](/v2/serve) (including
+[Apollo Router subgraph URL mapping](/v2/serve/apollo-router#serving-subgraphs-and-matching-urls)).
 
 <Cards>
+  <Cards.Card arrow title="Publish to a registry" href="/v2/registry" />
+  <Cards.Card
+    arrow
+    title="Apollo Router"
+    href="/v2/serve/apollo-router#serving-subgraphs-and-matching-urls"
+  />
   <Cards.Card arrow title="FAQ" href="/v2/faq" />
   <Cards.Card arrow title="buildSubgraphSchema" href="/v2/guides/build-subgraph-schema" />
   <Cards.Card arrow title="Community Connectors" href="/v2/examples/community-connectors" />
