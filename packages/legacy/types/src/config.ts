@@ -27,6 +27,8 @@ export interface Config {
   additionalTypeDefs?: any;
   /**
    * Additional resolvers, or resolvers overrides you wish to add to the schema mesh (Any of: String, AdditionalStitchingResolverObject, AdditionalStitchingBatchResolverObject, AdditionalSubscriptionObject)
+   *
+   * Items: Any of: String, AdditionalStitchingResolverObject, AdditionalStitchingBatchResolverObject, AdditionalSubscriptionObject
    */
   additionalResolvers?: (
     | string
@@ -539,6 +541,8 @@ export interface JsonSchemaHandler {
   };
   /**
    * Any of: JsonSchemaHTTPOperation, JsonSchemaPubSubOperation
+   *
+   * Items: Any of: JsonSchemaHTTPOperation, JsonSchemaPubSubOperation
    */
   operations?: (JsonSchemaHTTPOperation | JsonSchemaPubSubOperation)[];
   ignoreErrorResponses?: boolean;
@@ -1342,6 +1346,8 @@ export interface HoistFieldTransformConfig {
   typeName: string;
   /**
    * Array of fieldsNames to reach the field to be hoisted (Any of: String, HoistFieldTransformFieldPathConfigObject)
+   *
+   * Items: Any of: String, HoistFieldTransformFieldPathConfigObject
    */
   pathConfig: (string | HoistFieldTransformFieldPathConfigObject)[];
   /**
@@ -1790,6 +1796,8 @@ export interface FileCacheConfig {
 export interface LocalforageConfig {
   /**
    * Allowed values: WEBSQL, INDEXEDDB, LOCALSTORAGE
+   *
+   * Items: Allowed values: WEBSQL, INDEXEDDB, LOCALSTORAGE
    */
   driver?: ('WEBSQL' | 'INDEXEDDB' | 'LOCALSTORAGE')[];
   name?: string;
@@ -2161,10 +2169,14 @@ export interface HivePersistedDocumentsConfigurationCDN {
 export interface HTTPCachePlugin {
   /**
    * If the following patterns match the request URL, the response will be cached. (Any of: String, URLPatternObj)
+   *
+   * Items: Any of: String, URLPatternObj
    */
   matches?: (string | URLPatternObj)[];
   /**
    * If the following patterns match the request URL, the response will not be cached. (Any of: String, URLPatternObj)
+   *
+   * Items: Any of: String, URLPatternObj
    */
   ignores?: (string | URLPatternObj)[];
 }
