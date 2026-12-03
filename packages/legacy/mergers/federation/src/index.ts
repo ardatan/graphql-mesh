@@ -1,4 +1,12 @@
-import { buildSchema, GraphQLSchema } from 'graphql';
+import {
+  buildSchema,
+  GraphQLSchema,
+  isTypeDefinitionNode,
+  Kind,
+  visit,
+  type DirectiveDefinitionNode,
+  type TypeDefinitionNode,
+} from 'graphql';
 import { type Logger } from '@graphql-hive/logger';
 import { composeSubgraphs, type SubgraphConfig } from '@graphql-mesh/fusion-composition';
 import { handleFederationSupergraph } from '@graphql-mesh/fusion-runtime';
@@ -19,6 +27,7 @@ import { addResolversToSchema } from '@graphql-tools/schema';
 import {
   asArray,
   getDirectiveExtensions,
+  getDocumentNodeFromSchema,
   mapSchema,
   printSchemaWithDirectives,
   type Executor,
@@ -110,6 +119,7 @@ export default class FederationMerger implements MeshMerger {
       sourceMap,
       onSubgraphExecute,
       subgraphCount: rawSources.length,
+      restoreDirectivesFrom: rawSources.length === 1 ? rawSources[0].schema : undefined,
     });
   }
 
@@ -171,6 +181,7 @@ export default class FederationMerger implements MeshMerger {
     sourceMap: Map<RawSourceOutput, GraphQLSchema>;
     onSubgraphExecute: UnderthehoodOnSubgraphExecute;
     subgraphCount: number;
+    restoreDirectivesFrom?: GraphQLSchema;
   }) {
     const unifiedGraph = buildSchema(opts.supergraphSdl, {
       assumeValid: true,
@@ -188,11 +199,14 @@ export default class FederationMerger implements MeshMerger {
       });
 
     const stitchedConfig = executableUnifiedGraph.toConfig();
-    const unifiedSchema = new GraphQLSchema({
+    let unifiedSchema = new GraphQLSchema({
       ...stitchedConfig,
       types: omitIntrospectionTypes(stitchedConfig.types),
       assumeValid: true,
     });
+    if (opts.restoreDirectivesFrom) {
+      unifiedSchema = restoreSourceDirectives(unifiedSchema, opts.restoreDirectivesFrom);
+    }
 
     unifiedSchema.extensions = {
       ...executableUnifiedGraph.extensions,
@@ -211,6 +225,69 @@ export default class FederationMerger implements MeshMerger {
       schema: unifiedSchema,
     };
   }
+}
+
+/**
+ * A single source composed through the Supergraph keeps what a passthrough would have:
+ * its non-Federation directive definitions (e.g. Connectors `@connect` / `@source` /
+ * `@link`), the input and scalar types they reference, and the schema-level directive
+ * usages carried in `extensions.directives`.
+ */
+function restoreSourceDirectives(unified: GraphQLSchema, source: GraphQLSchema): GraphQLSchema {
+  const knownDirectives = new Set(unified.getDirectives().map(directive => directive.name));
+  const sourceDocument = getDocumentNodeFromSchema(source);
+  const directiveDefinitions = sourceDocument.definitions.filter(
+    (definition): definition is DirectiveDefinitionNode =>
+      definition.kind === Kind.DIRECTIVE_DEFINITION && !knownDirectives.has(definition.name.value),
+  );
+
+  let result = unified;
+  if (directiveDefinitions.length > 0) {
+    const sourceTypeDefinitions = new Map<string, TypeDefinitionNode>();
+    for (const definition of sourceDocument.definitions) {
+      if (isTypeDefinitionNode(definition)) {
+        sourceTypeDefinitions.set(definition.name.value, definition);
+      }
+    }
+    const missingTypeDefinitions = new Map<string, TypeDefinitionNode>();
+    const collectNamedTypes = (node: DirectiveDefinitionNode | TypeDefinitionNode) => {
+      visit(node, {
+        NamedType(namedType) {
+          const typeName = namedType.name.value;
+          const typeDefinition = sourceTypeDefinitions.get(typeName);
+          if (
+            typeDefinition &&
+            !unified.getType(typeName) &&
+            !missingTypeDefinitions.has(typeName)
+          ) {
+            missingTypeDefinitions.set(typeName, typeDefinition);
+            collectNamedTypes(typeDefinition);
+          }
+        },
+      });
+    };
+    for (const directiveDefinition of directiveDefinitions) {
+      collectNamedTypes(directiveDefinition);
+    }
+    result = extendSchemaPreservingExtensions(
+      unified,
+      {
+        kind: Kind.DOCUMENT,
+        definitions: [...missingTypeDefinitions.values(), ...directiveDefinitions],
+      },
+      { assumeValidSDL: true },
+    );
+  }
+
+  const sourceDirectiveExtensions = (source.extensions as { directives?: unknown } | undefined)
+    ?.directives;
+  if (sourceDirectiveExtensions != null) {
+    result.extensions = {
+      ...result.extensions,
+      directives: sourceDirectiveExtensions,
+    };
+  }
+  return result;
 }
 
 function shouldComposeSingleSource(

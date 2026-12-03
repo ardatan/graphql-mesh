@@ -728,6 +728,75 @@ type Subscription {waveLarge:String wave0:String wave1:String}
     await mesh.destroy();
   });
 
+  it('keeps source directive definitions and schema directives when a single source composes for @resolveTo', async () => {
+    const thingsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        directive @sourceTag(options: SourceTagOptions) on FIELD_DEFINITION
+        input SourceTagOptions {
+          label: SourceTagLabel
+        }
+        scalar SourceTagLabel
+        type Query {
+          thingById(id: ID!): Thing
+          things: [Thing!]!
+        }
+        type Thing {
+          id: ID!
+          parentId: ID
+        }
+      `,
+      resolvers: {
+        Query: {
+          thingById: (_, { id }: { id: string }) => ({ id, parentId: null }),
+          things: () => [{ id: 't1', parentId: 't0' }],
+        },
+      },
+    });
+    thingsSchema.extensions = {
+      ...thingsSchema.extensions,
+      directives: { sourceStamp: { name: 'things' } },
+    };
+
+    const mesh = await getMesh({
+      cache,
+      pubsub,
+      log,
+      merger,
+      sources: [
+        {
+          name: 'things',
+          handler: {
+            getMeshSource: async () => ({ schema: thingsSchema }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+      ],
+      additionalTypeDefs: [
+        parse(/* GraphQL */ `
+          extend type Thing {
+            parent: Thing
+              @resolveTo(
+                sourceName: "things"
+                sourceTypeName: "Query"
+                sourceFieldName: "thingById"
+                sourceArgs: { id: "{root.parentId}" }
+              )
+          }
+        `),
+      ],
+    });
+
+    const sdl = printSchemaWithDirectives(mesh.schema);
+    expect(sdl).toContain('directive @sourceTag');
+    expect(sdl).toContain('input SourceTagOptions');
+    expect(sdl).toContain('scalar SourceTagLabel');
+    expect(sdl).toMatch(/schema @sourceStamp\(name: "things"\)/);
+    expect(sdl).toContain('directive @resolveTo');
+    expect(validateSchema(mesh.schema)).toHaveLength(0);
+
+    await mesh.destroy();
+  });
+
   it('runs @resolveTo(pubsubTopic) via backbone while keeping user subscriptions and @pubsubOperation classic', async () => {
     const productsSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
