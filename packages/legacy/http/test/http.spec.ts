@@ -2,10 +2,12 @@ import type { IncomingMessage } from 'http';
 import { request } from 'http';
 import { gunzipSync, gzipSync } from 'zlib';
 import type { ExecutionResult } from 'graphql';
+import { parse } from 'graphql';
 import { createMeshHTTPHandler } from '@graphql-mesh/http';
 import type { MeshResolvedSource } from '@graphql-mesh/runtime';
 import type { MeshPlugin } from '@graphql-mesh/types';
 import { makeExecutableSchema } from '@graphql-tools/schema';
+import { RenameRootFields } from '@graphql-tools/wrap';
 import { useContentEncoding } from '@whatwg-node/server';
 import { createDisposableServer } from '../../../testing/createDisposableServer.js';
 import { getTestMesh } from '../../testing/getTestMesh.js';
@@ -290,6 +292,7 @@ describe('http', () => {
       ] as any,
     });
     expect(typeof (mesh.schema.extensions as any).supergraphSdl).toBe('string');
+    expect(mesh.supergraphSdl).toBe((mesh.schema.extensions as any).supergraphSdl);
     const httpHandler = createMeshHTTPHandler({
       baseDir: __dirname,
       getBuiltMesh: async () => mesh,
@@ -311,6 +314,154 @@ describe('http', () => {
       },
     });
     expect(lookups).toEqual([{ skus: ['s1', 's2'], tenant: 'west' }]);
+  });
+
+  it('serves multi-source meshes augmented by root transforms or additionalTypeDefs/Resolvers via Yoga while keeping supergraphSdl for artifacts', async () => {
+    const alphaSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          alpha: String
+        }
+      `,
+      resolvers: { Query: { alpha: () => 'from-alpha' } },
+    });
+    const betaSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          beta: String
+        }
+      `,
+      resolvers: { Query: { beta: () => 'from-beta' } },
+    });
+    await using mesh = await getTestMesh({
+      sources: [
+        {
+          name: 'alpha',
+          handler: {
+            getMeshSource: async () => ({ schema: alphaSchema }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+        {
+          name: 'beta',
+          handler: {
+            getMeshSource: async () => ({ schema: betaSchema }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+      ] as any,
+      transforms: [
+        new RenameRootFields((operation, fieldName) =>
+          operation === 'Query' && fieldName === 'alpha' ? 'renamedAlpha' : fieldName,
+        ) as any,
+      ],
+      additionalTypeDefs: [
+        parse(/* GraphQL */ `
+          extend type Query {
+            extra: String
+          }
+        `),
+      ],
+      additionalResolvers: {
+        Query: { extra: () => 'from-extra' },
+      },
+    });
+    expect(typeof (mesh.schema.extensions as any).supergraphSdl).toBe('string');
+    expect(mesh.supergraphSdl).toBeUndefined();
+    const httpHandler = createMeshHTTPHandler({
+      baseDir: __dirname,
+      getBuiltMesh: async () => mesh,
+    });
+    const response = await httpHandler.fetch('http://localhost:4000/graphql', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ query: `query { renamedAlpha beta extra }` }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      data: {
+        renamedAlpha: 'from-alpha',
+        beta: 'from-beta',
+        extra: 'from-extra',
+      },
+    });
+  });
+
+  it('preserves multipart, batching, and extraParamNames on the Hive Gateway Supergraph path', async () => {
+    const seenTenants: unknown[] = [];
+    const onParamsPlugin = {
+      onParams({ params }: { params: Record<string, unknown> }) {
+        seenTenants.push(params.tenant);
+      },
+    } as MeshPlugin<any>;
+    const alphaSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          alpha: String
+        }
+      `,
+      resolvers: { Query: { alpha: () => 'a' } },
+    });
+    const betaSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          beta: String
+        }
+      `,
+      resolvers: { Query: { beta: () => 'b' } },
+    });
+    await using mesh = await getTestMesh({
+      sources: [
+        {
+          name: 'alpha',
+          handler: {
+            getMeshSource: async () => ({ schema: alphaSchema }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+        {
+          name: 'beta',
+          handler: {
+            getMeshSource: async () => ({ schema: betaSchema }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+      ] as any,
+      additionalEnvelopPlugins: [onParamsPlugin],
+    });
+    expect(typeof mesh.supergraphSdl).toBe('string');
+    const httpHandler = createMeshHTTPHandler({
+      baseDir: __dirname,
+      getBuiltMesh: async () => mesh,
+      rawServeConfig: {
+        batchingLimit: 5,
+        extraParamNames: ['tenant'],
+      },
+    });
+
+    const batchRes = await httpHandler.fetch('http://localhost:4000/graphql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify([
+        { query: `query { alpha }`, tenant: 't1' },
+        { query: `query { beta }`, tenant: 't2' },
+      ]),
+    });
+    expect(batchRes.status).toBe(200);
+    expect(await batchRes.json()).toEqual([{ data: { alpha: 'a' } }, { data: { beta: 'b' } }]);
+    expect(seenTenants).toEqual(['t1', 't2']);
+
+    const form = new FormData();
+    form.append('operations', JSON.stringify({ query: `query { alpha beta }` }));
+    form.append('map', JSON.stringify({}));
+    const mpRes = await httpHandler.fetch('http://localhost:4000/graphql', {
+      method: 'POST',
+      body: form,
+    });
+    expect(mpRes.status).toBe(200);
+    expect(await mpRes.json()).toEqual({ data: { alpha: 'a', beta: 'b' } });
   });
 
   it('handles compressed data', async () => {

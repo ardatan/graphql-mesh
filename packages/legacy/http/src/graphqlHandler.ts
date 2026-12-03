@@ -1,4 +1,4 @@
-import type { CORSOptions, Plugin } from 'graphql-yoga';
+import { createYoga, type CORSOptions, type Plugin } from 'graphql-yoga';
 import { createGatewayRuntime, type GatewayRuntime } from '@graphql-hive/gateway-runtime';
 import { handleFederationSupergraph } from '@graphql-mesh/fusion-runtime';
 import type { MeshInstance } from '@graphql-mesh/runtime';
@@ -38,34 +38,80 @@ export const graphqlHandler = ({
   renderGraphiQL?: (options?: any) => string | Promise<string>;
 }) => {
   const getRuntimeForMesh = memoize1(function getRuntimeForMesh(mesh: MeshInstance) {
-    const supergraphSdl = (mesh.schema.extensions as { supergraphSdl?: string } | undefined)
-      ?.supergraphSdl;
-    const onSubgraphExecute = (
-      mesh.schema.extensions as { onSubgraphExecute?: UnderthehoodOnSubgraphExecute } | undefined
-    )?.onSubgraphExecute;
-    // Handler-provided `merge` overrides (function-valued settings) that the SDL cannot carry.
-    const onSubschemaConfig = (
-      mesh.schema.extensions as
-        { onSubschemaConfig?: (subschemaConfig: SubschemaConfig) => void } | undefined
-    )?.onSubschemaConfig;
+    // `getMesh` populates `mesh.supergraphSdl` only when the composed (or artifact)
+    // supergraph matches the served field set. When root transforms, additionalTypeDefs,
+    // or additionalResolvers augmented `mesh.schema` after compose, `mesh.supergraphSdl`
+    // is undefined (while `schema.extensions.supergraphSdl` stays for artifacts) and
+    // HTTP serves the live executable schema via Yoga.
+    const supergraphSdl =
+      'supergraphSdl' in mesh
+        ? mesh.supergraphSdl
+        : (mesh.schema.extensions as { supergraphSdl?: string } | undefined)?.supergraphSdl;
 
-    // Skip Supergraph planning when root transforms / additionalTypeDefs|Resolvers
-    // changed the executable field set after compose — serve mesh.schema instead.
-    const skipUnderthehoodGateway = Boolean(
-      (mesh.schema.extensions as { skipUnderthehoodGateway?: boolean } | undefined)
-        ?.skipUnderthehoodGateway,
-    );
-    const useSupergraph =
-      typeof supergraphSdl === 'string' && supergraphSdl.length > 0 && !skipUnderthehoodGateway;
+    if (typeof supergraphSdl === 'string' && supergraphSdl.length > 0) {
+      const onSubgraphExecute = (
+        mesh.schema.extensions as { onSubgraphExecute?: UnderthehoodOnSubgraphExecute } | undefined
+      )?.onSubgraphExecute;
+      // Handler-provided `merge` overrides (function-valued settings) that the SDL cannot carry.
+      const onSubschemaConfig = (
+        mesh.schema.extensions as
+          { onSubschemaConfig?: (subschemaConfig: SubschemaConfig) => void } | undefined
+      )?.onSubschemaConfig;
 
-    const gateway = createGatewayRuntime({
-      // Supergraph SDL when underthehood compose matches the served field set;
-      // otherwise pass the executable Mesh schema and short-circuit planning.
-      supergraph: useSupergraph ? supergraphSdl : mesh.schema,
+      const gateway = createGatewayRuntime({
+        supergraph: supergraphSdl,
+        logging: mesh.log,
+        maskedErrors: false,
+        // Yoga parsed multipart (file upload) requests by default; Hive Gateway does not.
+        multipart: true,
+        graphiql: playgroundEnabled && {
+          title: playgroundTitle,
+        },
+        cors: corsConfig,
+        graphqlEndpoint,
+        landingPage: false,
+        batching: batchingLimit ? { limit: batchingLimit } : false,
+        healthCheckEndpoint,
+        // Preserve Mesh plugins (context hooks, user plugins).
+        // Allow-listed extra params must be exempted after Mesh plugins' `onParams` ran
+        // (so they can read the values) and before Yoga's own parameter check.
+        plugins: () =>
+          [
+            ...mesh.plugins,
+            ...(extraParamNames?.length ? [useAllowExtraParamNames(extraParamNames)] : []),
+          ] as any,
+        ...(playgroundEnabled && playgroundOffline
+          ? {
+              renderGraphiQL: requireOfflineRenderGraphiQL(renderGraphiQLFn),
+            }
+          : {}),
+        ...(typeof onSubgraphExecute === 'function'
+          ? {
+              unifiedGraphHandler(opts) {
+                return handleFederationSupergraph({
+                  ...opts,
+                  onSubgraphExecute,
+                  onSubschemaConfig,
+                  log: mesh.log,
+                });
+              },
+            }
+          : {}),
+      });
+      mesh.deferDispose(() =>
+        handleMaybePromise(
+          () => (gateway as AsyncDisposable)[Symbol.asyncDispose](),
+          () => undefined,
+        ),
+      );
+      return gateway as GatewayRuntime;
+    }
+
+    const yogaOptions: Parameters<typeof createYoga>[0] = {
+      plugins: [...mesh.plugins],
+      extraParamNames,
       logging: mesh.log,
       maskedErrors: false,
-      // Yoga parsed multipart (file upload) requests by default; Hive Gateway does not.
-      multipart: true,
       graphiql: playgroundEnabled && {
         title: playgroundTitle,
       },
@@ -74,52 +120,21 @@ export const graphqlHandler = ({
       landingPage: false,
       batching: batchingLimit ? { limit: batchingLimit } : false,
       healthCheckEndpoint,
-      fetchAPI: {
-        crypto: globalThis.crypto,
-      } as any,
-      // Preserve Mesh plugins (context hooks, user plugins).
-      // Allow-listed extra params must be exempted after Mesh plugins' `onParams` ran
-      // (so they can read the values) and before Yoga's own parameter check.
-      plugins: () =>
-        [
-          ...mesh.plugins,
-          ...(extraParamNames?.length ? [useAllowExtraParamNames(extraParamNames)] : []),
-        ] as any,
-      ...(playgroundEnabled && playgroundOffline
-        ? {
-            renderGraphiQL: requireOfflineRenderGraphiQL(renderGraphiQLFn),
-          }
-        : {}),
-      ...(useSupergraph && typeof onSubgraphExecute === 'function'
-        ? {
-            unifiedGraphHandler(opts) {
-              return handleFederationSupergraph({
-                ...opts,
-                onSubgraphExecute,
-                onSubschemaConfig,
-                log: mesh.log,
-              });
-            },
-          }
-        : !useSupergraph
-          ? {
-              // Executable Mesh schema path (former createYoga fallback).
-              unifiedGraphHandler() {
-                return {
-                  unifiedGraph: mesh.schema,
-                  getSubgraphSchema: () => mesh.schema,
-                };
-              },
-            }
-          : {}),
-    });
+      disposeOnProcessTerminate: true,
+    };
+
+    if (playgroundEnabled && playgroundOffline) {
+      yogaOptions.renderGraphiQL = requireOfflineRenderGraphiQL(renderGraphiQLFn);
+    }
+
+    const yoga = createYoga(yogaOptions);
     mesh.deferDispose(() =>
       handleMaybePromise(
-        () => (gateway as AsyncDisposable)[Symbol.asyncDispose](),
+        () => yoga.dispose(),
         () => undefined,
       ),
     );
-    return gateway as GatewayRuntime;
+    return yoga;
   });
   return (request: Request, ctx: any) =>
     getBuiltMesh().then(mesh => getRuntimeForMesh(mesh).handleRequest(request, ctx));

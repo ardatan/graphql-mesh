@@ -1858,4 +1858,188 @@ type Subscription {waveLarge:String wave0:String wave1:String}
       },
     );
   });
+
+  describe('pre-built supergraph artifact and post-compose augmentations', () => {
+    const createPair = () => {
+      const alphaSchema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            alpha: String
+          }
+        `,
+        resolvers: { Query: { alpha: () => 'from-alpha' } },
+      });
+      const betaSchema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            beta: String
+          }
+        `,
+        resolvers: { Query: { beta: () => 'from-beta' } },
+      });
+      return [
+        {
+          name: 'alpha',
+          handler: {
+            getMeshSource: async () => ({ schema: alphaSchema }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+        {
+          name: 'beta',
+          handler: {
+            getMeshSource: async () => ({ schema: betaSchema }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+      ];
+    };
+
+    it('reads a pre-built supergraph artifact in FederationMerger without composing again at runtime', async () => {
+      // First build composes at compile time and captures the supergraph artifact SDL.
+      const compiled = await getMesh({
+        cache,
+        pubsub,
+        log,
+        merger,
+        sources: createPair(),
+      });
+      const artifactSdl = compiled.supergraphSdl;
+      expect(typeof artifactSdl).toBe('string');
+      expect(artifactSdl).toContain('join__Graph');
+      await compiled.destroy();
+
+      // Build sources whose schemas would fail `composeSubgraphs` if runtime composition ran,
+      // while still serving `Query.alpha` and `Query.beta` for the pre-built artifact.
+      const uncomposableSources = [
+        {
+          name: 'alpha',
+          handler: {
+            getMeshSource: async () => ({
+              schema: makeExecutableSchema({
+                typeDefs: /* GraphQL */ `
+                  type Query {
+                    alpha: String
+                    broken: Colliding
+                  }
+                  type Colliding {
+                    onlyA: String
+                  }
+                `,
+                resolvers: { Query: { alpha: () => 'from-alpha' } },
+              }),
+            }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+        {
+          name: 'beta',
+          handler: {
+            getMeshSource: async () => ({
+              schema: makeExecutableSchema({
+                typeDefs: /* GraphQL */ `
+                  type Query {
+                    beta: String
+                    brokenB: Colliding
+                  }
+                  type Colliding {
+                    onlyB: Int
+                  }
+                `,
+                resolvers: { Query: { beta: () => 'from-beta' } },
+              }),
+            }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+      ];
+
+      // Without the artifact, runtime composition runs and rejects the colliding type.
+      await expect(
+        getMesh({
+          cache,
+          pubsub,
+          log,
+          merger,
+          sources: uncomposableSources,
+        }),
+      ).rejects.toThrow(/Failed to compose legacy Mesh sources into a supergraph/);
+
+      // With the pre-built artifact, FederationMerger skips composeSubgraphs and serves queries.
+      const artifactMerger = new FederationMerger({
+        cache,
+        pubsub,
+        log,
+        store: store.child('ArtifactFederation'),
+        supergraphSdl: artifactSdl,
+      });
+      const runtimeMesh = await getMesh({
+        cache,
+        pubsub,
+        log,
+        merger: artifactMerger,
+        sources: uncomposableSources,
+      });
+      expect(runtimeMesh.supergraphSdl).toBe(artifactSdl);
+      expect(runtimeMesh.schema.extensions?.supergraphSdl).toBe(artifactSdl);
+      expect(
+        await runtimeMesh.execute(
+          /* GraphQL */ `
+            {
+              alpha
+              beta
+            }
+          `,
+          {},
+        ),
+      ).toEqual({
+        data: { alpha: 'from-alpha', beta: 'from-beta' },
+      });
+      await runtimeMesh.destroy();
+    });
+
+    it('keeps schema.extensions.supergraphSdl for artifacts but clears mesh.supergraphSdl when augmented after compose', async () => {
+      const augmented = await getMesh({
+        cache,
+        pubsub,
+        log,
+        merger,
+        sources: createPair(),
+        transforms: [
+          new RenameRootFields((operation, fieldName) =>
+            operation === 'Query' && fieldName === 'alpha' ? 'renamedAlpha' : fieldName,
+          ) as any,
+        ],
+        additionalTypeDefs: [
+          parse(/* GraphQL */ `
+            extend type Query {
+              extra: String
+            }
+          `),
+        ],
+        additionalResolvers: {
+          Query: { extra: () => 'from-extra' },
+        },
+      });
+      expect(typeof augmented.schema.extensions?.supergraphSdl).toBe('string');
+      expect(augmented.supergraphSdl).toBeUndefined();
+      expect((augmented.schema.extensions as any).skipUnderthehoodGateway).toBeUndefined();
+      expect((augmented.schema.extensions as any).skipSupergraphPlanning).toBeUndefined();
+      expect(
+        await augmented.execute(
+          /* GraphQL */ `
+            {
+              renamedAlpha
+              beta
+              extra
+            }
+          `,
+          {},
+        ),
+      ).toEqual({
+        data: { renamedAlpha: 'from-alpha', beta: 'from-beta', extra: 'from-extra' },
+      });
+      await augmented.destroy();
+    });
+  });
 });

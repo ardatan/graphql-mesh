@@ -14,6 +14,7 @@ import { fakePromise } from '@whatwg-node/promise-helpers';
 import { serveMesh } from './commands/serve/serve.js';
 import { generateTsArtifacts } from './commands/ts-artifacts.js';
 import {
+  injectSupergraphArtifactIntoMergerCode,
   SUPERGRAPH_MODULE_IMPORT,
   writeSupergraphArtifacts,
   writeSupergraphThenGenerate,
@@ -173,40 +174,31 @@ export async function graphqlMesh(
                       ]),
                       meshConfigCodes: new Set([
                         `
-export function getMeshOptions() {
+export async function getMeshOptions() {
   console.warn('WARNING: These artifacts are built for development mode. Please run "${
     cliParams.commandName
   } build" to build production artifacts');
-  return findAndParseConfig({
+  const options = await findAndParseConfig({
     dir: baseDir,
     artifactsDir: ${JSON.stringify(cliParams.artifactsDir)},
     configName: ${JSON.stringify(cliParams.configName)},
     additionalPackagePrefixes: ${JSON.stringify(cliParams.additionalPackagePrefixes)},
     initialLoggerPrefix: ${JSON.stringify(cliParams.initialLoggerPrefix)},
-  });
+  });${
+    wroteSupergraph
+      ? `
+  if (typeof supergraph === 'string' && supergraph.length > 0 && 'supergraphSdl' in options.merger) {
+    (options.merger as { supergraphSdl?: string }).supergraphSdl = supergraph;
+  }`
+      : ''
+  }
+  return options;
 }
 
 export function createBuiltMeshHTTPHandler<TServerContext = {}>(): MeshHTTPHandler<TServerContext> {
   return createMeshHTTPHandler<TServerContext>({
     baseDir,
-    getBuiltMesh: ${
-      wroteSupergraph
-        ? `async () => {
-      const mesh = await ${cliParams.builtMeshFactoryName}();
-      if (
-        typeof supergraph === 'string' &&
-        supergraph.length > 0 &&
-        !(mesh.schema.extensions as { supergraphSdl?: string } | undefined)?.supergraphSdl
-      ) {
-        mesh.schema.extensions = {
-          ...(mesh.schema.extensions || {}),
-          supergraphSdl: supergraph,
-        };
-      }
-      return mesh;
-    }`
-        : cliParams.builtMeshFactoryName
-    },
+    getBuiltMesh: ${cliParams.builtMeshFactoryName},
     rawServeConfig: ${JSON.stringify(meshConfig.config.serve)},${
       playgroundOffline ? '\n    renderGraphiQL,' : ''
     }
@@ -448,9 +440,11 @@ export function createBuiltMeshHTTPHandler<TServerContext = {}>(): MeshHTTPHandl
             `import { createMeshHTTPHandler, MeshHTTPHandler } from '@graphql-mesh/http';`,
           );
           if (wroteSupergraph) {
-            // Loadable default-export SDL module (not plain .graphql — that fails under jiti/Node).
-            // HTTP stays createMeshHTTPHandler (Gateway under the hood).
+            // Loadable default-export SDL module (not plain .graphql - that fails under jiti/Node).
+            // Pass the artifact SDL directly into the federation merger so runtime startups skip
+            // re-composing sources from scratch.
             meshConfig.importCodes.add(SUPERGRAPH_MODULE_IMPORT);
+            injectSupergraphArtifactIntoMergerCode(meshConfig.codes);
           }
           if (resolvePlaygroundConfig(meshConfig.config.serve?.playground, false).offline) {
             meshConfig.importCodes.add(
@@ -458,34 +452,7 @@ export function createBuiltMeshHTTPHandler<TServerContext = {}>(): MeshHTTPHandl
             );
           }
           meshConfig.codes.add(
-            wroteSupergraph
-              ? `
-export function createBuiltMeshHTTPHandler<TServerContext = {}>(): MeshHTTPHandler<TServerContext> {
-  return createMeshHTTPHandler<TServerContext>({
-    baseDir,
-    getBuiltMesh: async () => {
-      const mesh = await ${cliParams.builtMeshFactoryName}();
-      if (
-        typeof supergraph === 'string' &&
-        supergraph.length > 0 &&
-        !(mesh.schema.extensions as { supergraphSdl?: string } | undefined)?.supergraphSdl
-      ) {
-        mesh.schema.extensions = {
-          ...(mesh.schema.extensions || {}),
-          supergraphSdl: supergraph,
-        };
-      }
-      return mesh;
-    },
-    rawServeConfig: ${JSON.stringify(meshConfig.config.serve)},${
-      resolvePlaygroundConfig(meshConfig.config.serve?.playground, false).offline
-        ? '\n    renderGraphiQL,'
-        : ''
-    }
-  })
-}
-`
-              : `
+            `
 export function createBuiltMeshHTTPHandler<TServerContext = {}>(): MeshHTTPHandler<TServerContext> {
   return createMeshHTTPHandler<TServerContext>({
     baseDir,

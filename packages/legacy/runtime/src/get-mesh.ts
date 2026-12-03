@@ -67,6 +67,13 @@ export interface MeshInstance extends AsyncDisposable {
   execute: ExecuteMeshFn;
   subscribe: SubscribeMeshFn;
   schema: GraphQLSchema;
+  /**
+   * Servable Supergraph SDL when the composed (or artifact) supergraph matches
+   * the live executable schema. Undefined when there is no supergraph or when
+   * root transforms, additionalTypeDefs, or additionalResolvers augmented the
+   * schema after composition (in which case HTTP serves `schema` via Yoga).
+   */
+  supergraphSdl?: string;
   createExecutor(globalContext: any): MeshExecutor;
   rawSources: RawSourceOutput[];
   destroy(): MaybePromise<void>;
@@ -335,20 +342,22 @@ export async function getMesh(options: GetMeshOptions): Promise<MeshInstance> {
     schema = wrapSchema(unifiedSubschema);
   }
 
-  // Root transforms / additionalTypeDefs / additionalResolvers run after
-  // underthehood compose (or only land on the executable schema). Keep
-  // `supergraphSdl` for artifacts, but mark the live schema so HTTP falls back
-  // to Yoga — Gateway would otherwise serve the pre-augmentation Supergraph SDL.
-  if (
+  // Root transforms, additionalTypeDefs, and additionalResolvers change the live
+  // executable schema after composition. Keep `schema.extensions.supergraphSdl`
+  // for compile-time artifacts, but do not expose it as servable `mesh.supergraphSdl`
+  // so HTTP serves the live executable schema through Yoga instead of stale SDL.
+  const hasPostComposeAugmentations =
     transforms.length > 0 ||
     asArray(additionalTypeDefs).length > 0 ||
-    asArray(additionalResolvers).length > 0
-  ) {
-    schema.extensions = {
-      ...(schema.extensions || {}),
-      skipUnderthehoodGateway: true,
-    };
-  }
+    asArray(additionalResolvers).length > 0;
+  const rawSupergraphSdl = (schema.extensions as { supergraphSdl?: string } | undefined)
+    ?.supergraphSdl;
+  const supergraphSdl =
+    !hasPostComposeAugmentations &&
+    typeof rawSupergraphSdl === 'string' &&
+    rawSupergraphSdl.length > 0
+      ? rawSupergraphSdl
+      : undefined;
 
   // `additionalTypeDefs` may add fields with `@connect` after source handlers already
   // ran `processDirectives` and wrapSchema installed rename proxies. Re-process so
@@ -524,6 +533,7 @@ export async function getMesh(options: GetMeshOptions): Promise<MeshInstance> {
 
   return {
     schema,
+    supergraphSdl,
     rawSources,
     cache,
     pubsub,

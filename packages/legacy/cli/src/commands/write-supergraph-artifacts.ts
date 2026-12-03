@@ -78,3 +78,32 @@ export async function writeSupergraphThenGenerate<T>(opts: {
   }
   return opts.generate(wroteSupergraph);
 }
+
+/**
+ * Wires the imported compile-time supergraph module into the generated `new Merger({...})`
+ * block so runtime startups read the artifact directly instead of composing again.
+ */
+export function injectSupergraphArtifactIntoMergerCode(codes: Set<string>): boolean {
+  const entries = [...codes];
+  let injected = false;
+  const updated = entries.map(entry => {
+    if (!entry.startsWith('const merger = new Merger({')) {
+      return entry;
+    }
+    const closingIdx = entry.lastIndexOf('})');
+    if (closingIdx === -1) {
+      return entry;
+    }
+    injected = true;
+    const beforeClose = entry.slice(0, closingIdx).trimEnd();
+    const separator = beforeClose.endsWith(',') ? '' : ',';
+    return `${beforeClose}${separator}\n        supergraphSdl: typeof supergraph === 'string' ? supergraph : undefined\n      })`;
+  });
+  if (injected) {
+    codes.clear();
+    for (const entry of updated) {
+      codes.add(entry);
+    }
+  }
+  return injected;
+}

@@ -66,9 +66,14 @@ export type UnderthehoodOnSubgraphExecute = (
  */
 export default class FederationMerger implements MeshMerger {
   name = 'federation';
+  supergraphSdl?: string;
   private log: Logger;
   constructor(options: MeshMergerOptions) {
     this.log = options.log;
+    this.supergraphSdl =
+      typeof options.supergraphSdl === 'string' && options.supergraphSdl.length > 0
+        ? options.supergraphSdl
+        : undefined;
   }
 
   getUnifiedSchema(context: MeshMergerContext) {
@@ -82,43 +87,55 @@ export default class FederationMerger implements MeshMerger {
       return this.handleSingleSourcePassthrough({ ...context, typeDefs });
     }
 
-    this.log.debug(
-      `Composing a supergraph under the hood from ${rawSources.length} legacy source(s)`,
-    );
-
     const sourceMap = new Map<RawSourceOutput, GraphQLSchema>();
     const executorByName = new Map<string, Executor>();
-    const subgraphs: SubgraphConfig[] = [];
+    let supergraphSdl = this.supergraphSdl;
 
-    const schemasForCompose = stampRawMergeKeys(rawSources, rawSources.map(getSchemaForCompose));
-    // Federation composition rejects one Subscription root field in two subgraphs, while the
-    // former stitching merger let the last source defining it win. Keep that winner.
-    const composeSchemas = omitShadowedSubscriptionFields(schemasForCompose);
-    rawSources.forEach((rawSource, index) => {
-      const schemaForCompose = schemasForCompose[index];
-      sourceMap.set(rawSource, schemaForCompose);
-      executorByName.set(rawSource.name, getSourceExecutor(rawSource, schemaForCompose));
-      subgraphs.push({
-        name: rawSource.name,
-        schema: composeSchemas[index],
-        // Prefer loader-stamped `@transport(location)` (compose also reads it).
-        // Never invent mesh:// placeholders — Hive Gateway uses real transports.
-        url: getTransportLocation(rawSource.schema) ?? getTransportLocation(schemaForCompose),
-      });
-    });
-
-    const composed = composeSubgraphs(subgraphs);
-    if (composed.errors?.length) {
-      throw new AggregateError(
-        composed.errors,
-        `Failed to compose legacy Mesh sources into a supergraph; \n${composed.errors
-          .map(e => `- ${e.message}`)
-          .join('\n')}`,
+    if (supergraphSdl) {
+      this.log.debug(
+        `Using pre-built under-the-hood supergraph artifact for ${rawSources.length} legacy source(s)`,
       );
-    }
-    const supergraphSdl = composed.supergraphSdl;
-    if (!supergraphSdl) {
-      throw new Error('Failed to compose legacy Mesh sources into a supergraph: empty SDL');
+      for (const rawSource of rawSources) {
+        const schemaForSource = getSchemaForCompose(rawSource);
+        sourceMap.set(rawSource, schemaForSource);
+        executorByName.set(rawSource.name, getSourceExecutor(rawSource, schemaForSource));
+      }
+    } else {
+      this.log.debug(
+        `Composing a supergraph under the hood from ${rawSources.length} legacy source(s)`,
+      );
+
+      const subgraphs: SubgraphConfig[] = [];
+      const schemasForCompose = stampRawMergeKeys(rawSources, rawSources.map(getSchemaForCompose));
+      // Federation composition rejects one Subscription root field in two subgraphs, while the
+      // former stitching merger let the last source defining it win. Keep that winner.
+      const composeSchemas = omitShadowedSubscriptionFields(schemasForCompose);
+      rawSources.forEach((rawSource, index) => {
+        const schemaForCompose = schemasForCompose[index];
+        sourceMap.set(rawSource, schemaForCompose);
+        executorByName.set(rawSource.name, getSourceExecutor(rawSource, schemaForCompose));
+        subgraphs.push({
+          name: rawSource.name,
+          schema: composeSchemas[index],
+          // Prefer loader-stamped `@transport(location)` (compose also reads it).
+          // Never invent mesh:// placeholders - Hive Gateway uses real transports.
+          url: getTransportLocation(rawSource.schema) ?? getTransportLocation(schemaForCompose),
+        });
+      });
+
+      const composed = composeSubgraphs(subgraphs);
+      if (composed.errors?.length) {
+        throw new AggregateError(
+          composed.errors,
+          `Failed to compose legacy Mesh sources into a supergraph; \n${composed.errors
+            .map(e => `- ${e.message}`)
+            .join('\n')}`,
+        );
+      }
+      if (!composed.supergraphSdl) {
+        throw new Error('Failed to compose legacy Mesh sources into a supergraph: empty SDL');
+      }
+      supergraphSdl = composed.supergraphSdl;
     }
 
     const onSubgraphExecute: UnderthehoodOnSubgraphExecute = (subgraphName, executionRequest) => {
