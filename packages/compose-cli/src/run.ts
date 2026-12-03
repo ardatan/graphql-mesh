@@ -13,9 +13,13 @@ import { pathToFileURL } from 'node:url';
 import { parse } from 'graphql';
 import { Command, Option } from '@commander-js/extra-typings';
 import { ConsoleLogWriter, Logger } from '@graphql-hive/logger';
-import { getComposedResultFromConfig } from './getComposedSchemaFromConfig.js';
+import {
+  getComposedResultFromConfig,
+  getSubgraphSdlsFromConfig,
+} from './getComposedSchemaFromConfig.js';
 import type { MeshComposeCLIConfig } from './types.js';
 import { validateSupergraphSdl } from './validate.js';
+import { writeSubgraphSdls } from './writeSubgraphSdls.js';
 
 /** Default config paths sorted by priority. */
 const defaultConfigPaths = [
@@ -35,7 +39,14 @@ let program = new Command()
     ).env('CONFIG_PATH'),
   )
   .option('--subgraph <name>', 'name of the subgraph to compose')
-  .option('-o, --output <path>', 'path to the output file');
+  .option(
+    '--subgraph-all',
+    'emit every subgraph in one run as <name>.graphql files in the directory given by --output',
+  )
+  .option(
+    '-o, --output <path>',
+    'path to the output file, or the output directory when --subgraph-all is used',
+  );
 
 export interface RunOptions extends ReturnType<typeof program.opts> {
   /** @default new Logger() */
@@ -125,6 +136,26 @@ export async function run({
     ...importedConfig,
     ...opts,
   };
+
+  if (config.subgraphAll) {
+    if (config.subgraph) {
+      throw new Error('--subgraph and --subgraph-all cannot be used together');
+    }
+    if (!config.output) {
+      throw new Error('--subgraph-all requires --output <directory> to write the subgraphs to');
+    }
+    log.info('Composing all subgraphs');
+    const sdls = await getSubgraphSdlsFromConfig(config, log);
+    const outputDir = isAbsolute(config.output)
+      ? config.output
+      : join(globalThis.process?.cwd?.() ?? '.', config.output);
+    log.info(`Writing ${sdls.size} subgraphs to ${outputDir}`);
+    for (const file of await writeSubgraphSdls(outputDir, sdls)) {
+      log.debug(`Wrote ${file}`);
+    }
+    log.info('Done!');
+    return;
+  }
 
   log.info('Composing');
 

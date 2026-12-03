@@ -707,6 +707,7 @@ function buildRootFetchDocument(
   operation: OperationDefinitionNode,
   fieldNode: FieldNode,
   subgraphSchema: GraphQLSchema,
+  operationType: OperationDefinitionNode['operation'] = operation.operation,
 ): { document: DocumentNode; variableNames: readonly string[] } {
   // Keep nested @skip/@include for subgraph evaluation (provides-scope /
   // Condition). Root Condition nodes strip only the root field's own
@@ -734,7 +735,7 @@ function buildRootFetchDocument(
       definitions: [
         {
           kind: Kind.OPERATION_DEFINITION,
-          operation: operation.operation,
+          operation: operationType,
           name: operation.name,
           variableDefinitions: filteredDefs,
           selectionSet: {
@@ -798,6 +799,7 @@ export function preparePlanDocuments(
         operation,
         root.rootField,
         targetSchema(root.subschema),
+        root.resolveToWrite?.operation ?? operation.operation,
       );
       return {
         ...root,
