@@ -8813,7 +8813,7 @@ __metadata:
     "@json-schema-tools/meta-schema": "npm:^1.8.3"
     "@omnigraph/json-schema": "npm:^0.112.6"
     graphql: "npm:17.1.0"
-    graphql-compose: "npm:^9.3.0"
+    graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
     json-machete: "npm:^0.97.8"
     tslib: "npm:^2.4.0"
@@ -9852,7 +9852,7 @@ __metadata:
     "@omnigraph/mongo": "workspace:*"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     graphql: "npm:17.1.0"
-    graphql-compose: "npm:^9.3.0"
+    graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
     mongodb: "npm:^7.9.1"
     mongoose: "npm:^9.0.0"
@@ -13698,7 +13698,7 @@ __metadata:
     ajv-formats: "npm:^3.0.1"
     dset: "npm:^3.1.4"
     graphql: "npm:17.1.0"
-    graphql-compose: "npm:^9.3.0"
+    graphql-compose: "npm:^9.3.1"
     graphql-fields: "npm:^2.0.3"
     graphql-scalars: "npm:^2.0.1"
     json-machete: "npm:^0.97.8"
@@ -13721,7 +13721,7 @@ __metadata:
     "@graphql-mesh/utils": "npm:^0.107.3"
     "@graphql-tools/utils": "npm:^13.2.3"
     graphql: "npm:17.1.0"
-    graphql-compose: "npm:^9.3.0"
+    graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
     mongodb: "npm:^7.9.1"
     mongoose: "npm:^9.0.0"
@@ -13769,7 +13769,7 @@ __metadata:
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     fast-xml-parser: "npm:^5.12.1"
     graphql: "npm:17.1.0"
-    graphql-compose: "npm:^9.3.0"
+    graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
     json-machete: "npm:^0.97.8"
     pascal-case: "npm:^3.1.2"
@@ -13820,7 +13820,7 @@ __metadata:
     "@grpc/grpc-js": "npm:^1.14.7"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     graphql: "npm:17.1.0"
-    graphql-compose: "npm:^9.3.0"
+    graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
     lodash.has: "npm:^4.5.2"
     micromatch: "npm:^4.0.8"
@@ -13870,7 +13870,7 @@ __metadata:
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     fast-xml-parser: "npm:^5.12.1"
     graphql: "npm:17.1.0"
-    graphql-compose: "npm:^9.3.0"
+    graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
     soap: "npm:1.10.0"
   peerDependencies:
@@ -13891,7 +13891,7 @@ __metadata:
     "@types/pluralize": "npm:^0.0.33"
     change-case: "npm:^4.1.2"
     graphql: "npm:17.1.0"
-    graphql-compose: "npm:^9.3.0"
+    graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
     mysql2: "npm:^3.14.0"
     pg: "npm:^8.23.1"
@@ -28664,14 +28664,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"graphql-compose@npm:^9.3.0":
-  version: 9.3.0
-  resolution: "graphql-compose@npm:9.3.0"
+"graphql-compose@npm:^9.3.1":
+  version: 9.3.1
+  resolution: "graphql-compose@npm:9.3.1"
   dependencies:
     graphql-type-json: "npm:0.3.2"
   peerDependencies:
     graphql: ^14.2.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
-  checksum: 10c0/35cb688be9926f866dc4d70397399f1160ed694402594d01757e0c71c0173988bd093ad3aac0c77e3cfdeac29f68e6df6812e0a4621d7533694fe6dab14a083f
+  checksum: 10c0/f4e7a7ab64707419cee9613e7dc7764dec69e46c6af1b32c2b78c14e52730c673f638ce8868aa6afec64373fc05d400e6aaf86be8c1e7456513a50b0272de8d2
   languageName: node
   linkType: hard
 
