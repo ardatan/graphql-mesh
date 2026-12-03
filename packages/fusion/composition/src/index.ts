@@ -1,3 +1,4 @@
+export * from './clamp-federation-link-version.js';
 export * from './compose.js';
 export * from './federation-utils.js';
 export * from './lift-extra-schema-directives.js';
