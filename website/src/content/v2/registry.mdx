@@ -37,7 +37,7 @@ Composition enabled:
 ```graphql filename="catalog.graphql"
 extend schema
   @link(url: "https://specs.apollo.dev/link/v1.0")
-  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key"])
+  @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
   @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
   @source(name: "catalog", http: { baseURL: "https://api.example.com" })
 
@@ -61,9 +61,8 @@ type Track @key(fields: "id") {
 ```
 
 <Callout type="info">
-  Use `@link` Federation **v2.6** when composing locally with `mesh-compose`. When publishing
-  Connect v0.4 to **Apollo GraphOS** or composing with **Rover**, `@link` Federation **v2.14**
-  (major.minor only; Federation composition **2.14.1+**).
+  Connect v0.4 needs Federation **v2.14** (**2.14.1+**) and Apollo Router **2.15.0+**. Mesh's
+  Connect link version will follow in a separate PR.
 </Callout>
 
 ## Hive Console

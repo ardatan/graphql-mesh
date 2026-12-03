@@ -82,16 +82,15 @@ Output committed .graphql subgraph(s) + mesh.config.ts + compose/serve commands.
 
 Reviews from OpenAPI (only `Track.reviews`), catalog already GraphQL with `Track`.
 
-Use `@link` Federation **v2.6** with `mesh-compose` (if composing Connect v0.4 with Apollo Rover /
-GraphOS, `@link` Federation **v2.14**, major.minor only; composition **2.14.1+**). The reviews
-subgraph must **resolve** `Track`: resolvable `@key` plus a type-level entity `@connect` (not
-`resolvable: false` alone).
+Connect v0.4 needs Federation **v2.14** (**2.14.1+**) and Apollo Router **2.15.0+**. Mesh's Connect
+link version will follow in a separate PR. The reviews subgraph must **resolve** `Track`: resolvable
+`@key` plus a type-level entity `@connect` (not `resolvable: false` alone).
 
 {/* prettier-ignore */}
 ```graphql
 extend schema
   @link(url: "https://specs.apollo.dev/link/v1.0")
-  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key"])
+  @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
   @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
   @source(name: "reviews", http: { baseURL: "https://api.example.com" })
 
