@@ -427,51 +427,88 @@ function parseResolveToArgPath(path: string): string[] | null {
 }
 
 function isValidPrefixedBracketKey(key: string, prefix: 'root' | 'args'): boolean {
-  if (!key.startsWith(`${prefix}[`)) {
+  if (key === prefix || !key.startsWith(prefix)) {
     return true;
   }
-  let rest = key.slice(prefix.length);
-  while (rest.startsWith('[')) {
-    if (rest.length < 3) {
-      return false;
+  const rest = key.slice(prefix.length);
+  if (rest.startsWith('#') || rest.startsWith('|')) {
+    return true;
+  }
+  if (!rest.startsWith('[') && !rest.startsWith('.')) {
+    return false;
+  }
+  let i = 0;
+  while (i < rest.length) {
+    const ch = rest[i]!;
+    if (ch === '#' || ch === '|') {
+      break;
     }
-    const quote = rest[1]!;
-    if (quote === '`') {
-      return false;
-    }
-    if (quote === "'" || quote === '"') {
-      let len = 0;
-      let j = 2;
-      let closed = false;
-      for (; j < rest.length; j++) {
-        const c = rest[j]!;
-        if (c === '\\' && j + 1 < rest.length) {
-          j++;
-          len++;
-        } else if (c === quote && rest[j + 1] === ']') {
-          closed = true;
-          break;
-        } else {
-          len++;
-        }
+    if (ch === '.') {
+      i++;
+      const start = i;
+      while (
+        i < rest.length &&
+        rest[i] !== '.' &&
+        rest[i] !== '[' &&
+        rest[i] !== ']' &&
+        rest[i] !== '#' &&
+        rest[i] !== '|'
+      ) {
+        i++;
       }
-      if (!closed || !len) {
+      if (i === start) {
         return false;
       }
-      rest = rest.slice(j + 2);
+      if (/['"`]/.test(rest.slice(start, i))) {
+        return false;
+      }
       continue;
     }
-    const end = rest.indexOf(']');
-    if (end < 0) {
-      return false;
+    if (ch === '[') {
+      i++;
+      if (i >= rest.length) {
+        return false;
+      }
+      const quote = rest[i]!;
+      if (quote === '`') {
+        return false;
+      }
+      if (quote === "'" || quote === '"') {
+        let len = 0;
+        let j = i + 1;
+        let closed = false;
+        for (; j < rest.length; j++) {
+          const c = rest[j]!;
+          if (c === '\\' && j + 1 < rest.length) {
+            j++;
+            len++;
+          } else if (c === quote && rest[j + 1] === ']') {
+            closed = true;
+            break;
+          } else {
+            len++;
+          }
+        }
+        if (!closed || !len) {
+          return false;
+        }
+        i = j + 2;
+        continue;
+      }
+      const end = rest.indexOf(']', i);
+      if (end < 0) {
+        return false;
+      }
+      const seg = rest.slice(i, end);
+      if (!seg.length || /['"`[.#|]/.test(seg)) {
+        return false;
+      }
+      i = end + 1;
+      continue;
     }
-    const seg = rest.slice(1, end);
-    if (!seg.length || /['"`[]/.test(seg)) {
-      return false;
-    }
-    rest = rest.slice(end + 1);
+    return false;
   }
-  return !rest.length || rest.startsWith('.') || rest.startsWith('#') || rest.startsWith('|');
+  return true;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -502,14 +539,14 @@ function validateResolveToArgValue(
         );
         continue;
       }
-      if (key.startsWith('root[') && !isValidPrefixedBracketKey(key, 'root')) {
+      if (root === 'root' && !isValidPrefixedBracketKey(key, 'root')) {
         errors.push(
           new GraphQLError(
             `@resolveTo on ${locationLabel} has malformed root bracket expression "{${key}}" in ${argField}.${fullPath}`,
             { nodes: astNode || undefined },
           ),
         );
-      } else if (key.startsWith('args[') && !isValidPrefixedBracketKey(key, 'args')) {
+      } else if (root === 'args' && !isValidPrefixedBracketKey(key, 'args')) {
         errors.push(
           new GraphQLError(
             `@resolveTo on ${locationLabel} has malformed args bracket expression "{${key}}" in ${argField}.${fullPath}`,

@@ -105,65 +105,105 @@ export function parseResolveToArgPath(path: string): string[] | null {
 }
 
 /**
- * Normalize leading bracket accesses on a resolver-data root (`root[id]`,
- * `root['id']`, `args['x']`, `args["x"]`, `args['filter']['id']`) into dotted
- * form (`root.id`, `args.x`, `args.filter.id`).
- * Returns `null` when bracket syntax is malformed or uses backticks (unsupported by lodash.get).
+ * Normalize bracket and dotted accesses on a resolver-data root (`root[id]`,
+ * `root['id']`, `args['x']`, `args["x"]`, `args['filter'].ids[0]`) into dotted
+ * form (`root.id`, `args.x`, `args.filter.ids.0`).
+ * Validates the complete property path before any `#` pointer or `|` modifier
+ * suffix. Returns `null` when bracket or dot syntax is malformed or uses
+ * backticks (unsupported by lodash.get).
  */
 export function normalizePrefixedBrackets(key: string, prefix: 'root' | 'args'): string | null {
-  if (!key.startsWith(`${prefix}[`)) {
+  if (key === prefix || !key.startsWith(prefix)) {
     return key;
   }
-  let rest = key.slice(prefix.length);
+  const rest = key.slice(prefix.length);
+  if (rest.startsWith('#') || rest.startsWith('|')) {
+    return key;
+  }
+  if (!rest.startsWith('[') && !rest.startsWith('.')) {
+    return null;
+  }
   const parts: string[] = [];
-  while (rest.startsWith('[')) {
-    if (rest.length < 3) {
-      return null;
+  let i = 0;
+  let suffix = '';
+  while (i < rest.length) {
+    const ch = rest[i]!;
+    if (ch === '#' || ch === '|') {
+      suffix = rest.slice(i);
+      break;
     }
-    const quote = rest[1]!;
-    if (quote === '`') {
-      return null;
-    }
-    if (quote === "'" || quote === '"') {
-      let seg = '';
-      let j = 2;
-      let closed = false;
-      for (; j < rest.length; j++) {
-        const c = rest[j]!;
-        if (c === '\\' && j + 1 < rest.length) {
-          seg += rest[++j]!;
-        } else if (c === quote && rest[j + 1] === ']') {
-          closed = true;
-          break;
-        } else {
-          seg += c;
-        }
+    if (ch === '.') {
+      i++;
+      const start = i;
+      while (
+        i < rest.length &&
+        rest[i] !== '.' &&
+        rest[i] !== '[' &&
+        rest[i] !== ']' &&
+        rest[i] !== '#' &&
+        rest[i] !== '|'
+      ) {
+        i++;
       }
-      if (!closed || !seg.length) {
+      if (i === start) {
+        return null;
+      }
+      const seg = rest.slice(start, i);
+      if (/['"`]/.test(seg)) {
         return null;
       }
       parts.push(seg);
-      rest = rest.slice(j + 2);
       continue;
     }
-    const end = rest.indexOf(']');
-    if (end < 0) {
-      return null;
+    if (ch === '[') {
+      i++;
+      if (i >= rest.length) {
+        return null;
+      }
+      const quote = rest[i]!;
+      if (quote === '`') {
+        return null;
+      }
+      if (quote === "'" || quote === '"') {
+        let seg = '';
+        let j = i + 1;
+        let closed = false;
+        for (; j < rest.length; j++) {
+          const c = rest[j]!;
+          if (c === '\\' && j + 1 < rest.length) {
+            seg += rest[++j]!;
+          } else if (c === quote && rest[j + 1] === ']') {
+            closed = true;
+            break;
+          } else {
+            seg += c;
+          }
+        }
+        if (!closed || !seg.length) {
+          return null;
+        }
+        parts.push(seg);
+        i = j + 2;
+        continue;
+      }
+      const end = rest.indexOf(']', i);
+      if (end < 0) {
+        return null;
+      }
+      const seg = rest.slice(i, end);
+      if (!seg.length || /['"`[.#|]/.test(seg)) {
+        return null;
+      }
+      parts.push(seg);
+      i = end + 1;
+      continue;
     }
-    const seg = rest.slice(1, end);
-    if (!seg.length || /['"`[]/.test(seg)) {
-      return null;
-    }
-    parts.push(seg);
-    rest = rest.slice(end + 1);
-  }
-  if (rest.length && !rest.startsWith('.') && !rest.startsWith('#') && !rest.startsWith('|')) {
     return null;
   }
   if (!parts.length) {
-    return `${prefix}${rest}`;
+    return `${prefix}${suffix}`;
   }
-  return `${prefix}.${parts.join('.')}${rest}`;
+  return `${prefix}.${parts.join('.')}${suffix}`;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -317,11 +357,11 @@ function validateInterpolationInString(
       );
       continue;
     }
-    if (key.startsWith('root[') && normalizePrefixedBrackets(key, 'root') == null) {
+    if (root === 'root' && normalizePrefixedBrackets(key, 'root') == null) {
       errors.push(
         `@resolveTo on ${locationLabel} has malformed root bracket expression "{${key}}" in ${argField}.${fullPath}`,
       );
-    } else if (key.startsWith('args[') && normalizePrefixedBrackets(key, 'args') == null) {
+    } else if (root === 'args' && normalizePrefixedBrackets(key, 'args') == null) {
       errors.push(
         `@resolveTo on ${locationLabel} has malformed args bracket expression "{${key}}" in ${argField}.${fullPath}`,
       );

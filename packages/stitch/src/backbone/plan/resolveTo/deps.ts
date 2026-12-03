@@ -143,6 +143,9 @@ function remapRootPathsInArgValue(
     for (const [from, to] of entries) {
       next = next.split(`{root.${from}}`).join(`{root.${to}}`);
       next = next.split(`{root.${from}.`).join(`{root.${to}.`);
+      next = next.split(`{root.${from}[`).join(`{root.${to}[`);
+      next = next.split(`{root.${from}#`).join(`{root.${to}#`);
+      next = next.split(`{root.${from}|`).join(`{root.${to}|`);
       next = next.split(`{root[${JSON.stringify(from)}]`).join(`{root[${JSON.stringify(to)}]`);
       next = next.split(`{root['${from}']`).join(`{root['${to}']`);
       next = next.split(`{root["${from}"]`).join(`{root["${to}"]`);

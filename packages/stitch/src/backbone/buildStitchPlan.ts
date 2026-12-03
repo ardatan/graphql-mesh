@@ -25,7 +25,6 @@ import {
   type SelectionSetNode,
   type ValueNode,
 } from 'graphql';
-import { getInterpolationKeys } from '@graphql-mesh/string-interpolation';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { handleOverrideByDelegation, leftOverByDelegationPlan } from '@graphql-tools/delegate';
 import {
@@ -49,10 +48,8 @@ import { getBatchedMergeEntry, inferMergeArgName } from './mergeEntry.js';
 import {
   argsFromFieldArgTemplates,
   argsFromParentTemplates,
-  collectResolveToArgStrings,
   flattenSourceArgTemplates,
   mergeFlattenedResolveToArgTemplates,
-  normalizeRootBrackets,
   parseResolveToArgPath,
   readResolveToConfig,
   remoteFieldNameForResolveTo,
@@ -60,6 +57,7 @@ import {
   resolveToHopSourceSchema,
   resolveToSourceSelection,
   resolveToWriteNeededParentPaths,
+  rootInputSuffixesFromResolveToTemplates,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
   validateResolveToConfig,
   type ResolveToArgValue,
@@ -12616,18 +12614,9 @@ function assignDepsOnly(
         if (batch.keyField && SIMPLE_RESOLVE_TO_PARENT_PATH.test(batch.keyField)) {
           inputSuffixes.push(batch.keyField.split('.'));
         }
-        for (const expr of collectResolveToArgStrings(batch.additionalArgTemplates)) {
-          for (const key of getInterpolationKeys(expr)) {
-            const normalized = normalizeRootBrackets(key) ?? key;
-            if (!normalized.startsWith('root.')) {
-              continue;
-            }
-            const rest = normalized.slice('root.'.length);
-            if (rest && SIMPLE_RESOLVE_TO_PARENT_PATH.test(rest)) {
-              inputSuffixes.push(rest.split('.'));
-            }
-          }
-        }
+        inputSuffixes.push(
+          ...rootInputSuffixesFromResolveToTemplates(batch.additionalArgTemplates),
+        );
         for (const base of node.aliases.flatMap(a => a.flattenPaths)) {
           for (const id of pathProducersFor([base])) {
             dependsOn.add(id);
@@ -12790,22 +12779,7 @@ function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode {
 
   const rootInputSuffixesFromTemplates = (
     templates: Record<string, ResolveToArgValue> | undefined,
-  ): PathSegment[][] => {
-    const inputSuffixes: PathSegment[][] = [];
-    for (const expr of collectResolveToArgStrings(templates)) {
-      for (const key of getInterpolationKeys(expr)) {
-        const normalized = normalizeRootBrackets(key) ?? key;
-        if (!normalized.startsWith('root.')) {
-          continue;
-        }
-        const rest = normalized.slice('root.'.length);
-        if (rest && SIMPLE_RESOLVE_TO_PARENT_PATH.test(rest)) {
-          inputSuffixes.push(rest.split('.'));
-        }
-      }
-    }
-    return inputSuffixes;
-  };
+  ): PathSegment[][] => rootInputSuffixesFromResolveToTemplates(templates);
 
   const addProducerWaits = (
     dependsOn: Set<string>,

@@ -652,5 +652,52 @@ describe('validateSupergraphSdl', () => {
         'has malformed args bracket expression "{args[\'x}" in additionalArgs.filter',
       );
     });
+
+    it('rejects unclosed brackets after dotted segments and accepts mixed bracket forms', () => {
+      const subgraph = makeSubgraph(
+        'Products',
+        /* GraphQL */ `
+          type Query {
+            product(id: ID!, good: String, pointer: String): Product
+          }
+          type Product {
+            id: ID!
+          }
+        `,
+      );
+      const supergraphSdl = /* GraphQL */ `
+        scalar ResolveToSourceArgs
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          sourceArgs: ResolveToSourceArgs
+        ) on FIELD_DEFINITION
+        type Order {
+          product(filter: String): Product
+            @resolveTo(
+              sourceName: "Products"
+              sourceTypeName: "Query"
+              sourceFieldName: "product"
+              sourceArgs: {
+                id: "{args['filter'].ids[}"
+                good: "{args['filter'].ids[0]}"
+                pointer: "{args['filter'].ids[0]#/name}"
+              }
+            )
+        }
+        type Product {
+          id: ID!
+        }
+        type Query {
+          orders: [Order]
+        }
+      `;
+      const errors = validateSupergraphSdl(supergraphSdl, [subgraph]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0].message).toContain(
+        'has malformed args bracket expression "{args[\'filter\'].ids[}" in sourceArgs.id',
+      );
+    });
   });
 });

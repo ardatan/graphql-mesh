@@ -289,7 +289,10 @@ export function argsFromFieldArgTemplates(
     let found = false;
     for (const expr of collectResolveToArgStrings(value)) {
       for (const key of getInterpolationKeys(expr)) {
-        const normalized = key.startsWith('args[') ? normalizePrefixedBrackets(key, 'args') : key;
+        const normalized =
+          key === 'args' || key.startsWith('args.') || key.startsWith('args[')
+            ? normalizePrefixedBrackets(key, 'args')
+            : key;
         if (!normalized || normalized === 'args' || !normalized.startsWith('args.')) {
           continue;
         }
@@ -337,6 +340,26 @@ export function resolveToKeyFieldSelectsList(
     current = next;
   }
   return false;
+}
+
+/**
+ * Derive parent field-path suffixes from `@resolveTo` template maps for
+ * producer-wait dependency edges (handles dotted, bracket, and JSON-pointer
+ * forms such as `{root.account#/num}` inside both string and array leaves).
+ */
+export function rootInputSuffixesFromResolveToTemplates(
+  templates: Record<string, ResolveToArgValue> | undefined,
+): string[][] {
+  const inputSuffixes: string[][] = [];
+  for (const expr of collectResolveToArgStrings(templates)) {
+    for (const key of getInterpolationKeys(expr)) {
+      const parts = parentFieldPathFromRootInterpolationKey(key);
+      if (parts?.length) {
+        inputSuffixes.push(parts);
+      }
+    }
+  }
+  return inputSuffixes;
 }
 
 /** Parent property paths needed by resolveToWrite for selection deps. */

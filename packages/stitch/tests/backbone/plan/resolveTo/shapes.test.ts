@@ -7,7 +7,11 @@ import {
   getBackboneExecutorBySchema,
   type StitchPlanNode,
 } from '../../../../src/backbone/index';
-import { parseResolveToArgPath } from '../../../../src/backbone/plan/resolveTo/args';
+import {
+  normalizePrefixedBrackets,
+  parseResolveToArgPath,
+} from '../../../../src/backbone/plan/resolveTo/args';
+import { remapRootPathsInResolveToTemplates } from '../../../../src/backbone/plan/resolveTo/deps';
 import { stitchSchemas } from '../../../../src/stitchSchemas';
 
 async function exec(
@@ -132,6 +136,7 @@ function makeTargetSchema(resolveToDirective: Record<string, unknown>, extraFiel
     typeDefs: /* GraphQL */ `
       input GatewayFilter {
         id: String
+        ids: [String!]
       }
       extend type Target {
         complexDataItem${extraFieldArgs}: Item
@@ -499,6 +504,239 @@ describe('resolveTo arg shapes and validation', () => {
         '@resolveTo on field Target.complexDataItem uses unsupported interpolation root "parent" in sourceArgs.id (allowed roots: root, args, context, env, info)',
         '@resolveTo on field Target.complexDataItem uses unsupported interpolation root "headers" in sourceArgs.tags[0] (allowed roots: root, args, context, env, info)',
       ]);
+    });
+
+    it('rejects unclosed brackets after dotted segments while keeping mixed forms valid', async () => {
+      expect(normalizePrefixedBrackets("args['filter'].ids[", 'args')).toBeNull();
+      expect(normalizePrefixedBrackets('args.filter.ids[', 'args')).toBeNull();
+      expect(normalizePrefixedBrackets("root['account'].ids[", 'root')).toBeNull();
+      expect(normalizePrefixedBrackets("args['filter'].ids[0]", 'args')).toBe('args.filter.ids.0');
+      expect(normalizePrefixedBrackets("args['filter'].ids[0]#/name", 'args')).toBe(
+        'args.filter.ids.0#/name',
+      );
+      expect(normalizePrefixedBrackets("args['filter'].ids[0]|uppercase", 'args')).toBe(
+        'args.filter.ids.0|uppercase',
+      );
+
+      const badSchema = makeTargetSchema(
+        {
+          sourceName: 'Subgraph1',
+          sourceTypeName: 'Query',
+          sourceFieldName: 'complexData',
+          sourceArgs: {
+            id: "{args['filter'].ids[}",
+          },
+        },
+        '(filter: GatewayFilter)',
+      );
+      const badDoc = parse('{ targets { id complexDataItem(filter: { ids: ["k1"] }) { key } } }');
+      const badPlan = buildStitchPlan(badSchema, badDoc.definitions[0] as any, {}, undefined);
+      expect(badPlan.incompleteReasons).toEqual([
+        '@resolveTo on field Target.complexDataItem has malformed args bracket expression "{args[\'filter\'].ids[}" in sourceArgs.id',
+      ]);
+
+      const goodSchema = makeTargetSchema(
+        {
+          sourceName: 'Subgraph1',
+          sourceTypeName: 'Query',
+          sourceFieldName: 'complexData',
+          sourceArgs: {
+            id: "{args['filter'].ids[0]}",
+          },
+        },
+        '(filter: GatewayFilter)',
+      );
+      const goodDoc = parse('{ targets { id complexDataItem(filter: { ids: ["k1"] }) { key } } }');
+      const goodPlan = buildStitchPlan(goodSchema, goodDoc.definitions[0] as any, {}, undefined);
+      expect(goodPlan.incompleteReasons).toEqual([]);
+      const result = await exec(getBackboneExecutorBySchema(goodSchema), {
+        document: goodDoc,
+        context: {},
+      });
+      expect(result.errors).toBeUndefined();
+      expect(JSON.parse((result.data as any).targets[0].complexDataItem.key)).toEqual({
+        id: 'k1',
+      });
+    });
+  });
+
+  describe('producer waits and isolation remaps', () => {
+    it('adds BatchFetch producer wait for pointer-suffixed parent paths in array additionalArgs', async () => {
+      const targetsSubgraph = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Target {
+            id: ID!
+            authorId: ID!
+          }
+          type Query {
+            targets: [Target!]!
+          }
+        `,
+        resolvers: {
+          Query: {
+            targets: () => [{ id: 't1', authorId: 'a1' }],
+          },
+        },
+      });
+      const accountsSubgraph = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Account {
+            num: String!
+          }
+          type Target {
+            id: ID!
+            account: Account
+          }
+          type Query {
+            targetById(id: ID!): Target
+          }
+        `,
+        resolvers: {
+          Query: {
+            targetById: (_: unknown, { id }: { id: string }) => ({
+              id,
+              account: { num: `acct-${id}` },
+            }),
+          },
+        },
+      });
+      const itemsSubgraph = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Item {
+            key: String
+          }
+          type Query {
+            batchItems(ids: [ID!]!, tags: [String!]): [Item]
+          }
+        `,
+        resolvers: {
+          Query: {
+            batchItems: (_: unknown, args: { ids: string[]; tags?: string[] }) =>
+              args.ids.map(id => ({ key: `${id}:${(args.tags ?? []).join(',')}` })),
+          },
+        },
+      });
+
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            name: 'Targets',
+            schema: targetsSubgraph,
+            executor: createDefaultExecutor(targetsSubgraph),
+          },
+          {
+            name: 'Accounts',
+            schema: accountsSubgraph,
+            executor: createDefaultExecutor(accountsSubgraph),
+            merge: {
+              Target: {
+                selectionSet: '{ id }',
+                fieldName: 'targetById',
+                args: ({ id }: { id: string }) => ({ id }),
+              },
+            },
+          },
+          {
+            name: 'Items',
+            schema: itemsSubgraph,
+            executor: createDefaultExecutor(itemsSubgraph),
+          },
+        ],
+        typeDefs: /* GraphQL */ `
+          extend type Target {
+            item: Item
+          }
+        `,
+        resolvers: {
+          Target: {
+            item: () => null,
+          },
+        },
+      });
+
+      const field = (schema.getType('Target') as any).getFields().item;
+      field.extensions = {
+        ...field.extensions,
+        directives: {
+          resolveTo: [
+            {
+              sourceName: 'Items',
+              sourceTypeName: 'Query',
+              sourceFieldName: 'batchItems',
+              keyField: 'authorId',
+              keysArg: 'ids',
+              additionalArgs: {
+                tags: ['{root.account#/num}'],
+              },
+            },
+          ],
+        },
+      };
+
+      const document = parse(/* GraphQL */ `
+        {
+          targets {
+            account {
+              num
+            }
+            item {
+              key
+            }
+          }
+        }
+      `);
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([]);
+      const hops: StitchPlanNode[] = [];
+      const walk = (n: StitchPlanNode | undefined) => {
+        if (!n) return;
+        hops.push(n);
+        if ('continue' in n && n.continue) walk(n.continue);
+        if ('nodes' in n) {
+          for (const child of n.nodes) walk(child);
+        }
+        if (n.kind === 'Condition') {
+          walk(n.ifClause);
+          walk(n.elseClause);
+        }
+      };
+      walk(plan.root);
+      const accountHop = hops.find(
+        (h): h is Extract<StitchPlanNode, { kind: 'Fetch' }> =>
+          h.kind === 'Fetch' && h.subschema?.name === 'Accounts',
+      );
+      const itemBatch = hops.find(
+        (h): h is Extract<StitchPlanNode, { kind: 'BatchFetch' }> =>
+          h.kind === 'BatchFetch' && h.resolveToBatch?.responseKey === 'item',
+      );
+      expect(accountHop?.id).toBeTruthy();
+      expect(itemBatch?.dependsOn).toContain(accountHop!.id);
+
+      const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        targets: [{ account: { num: 'acct-t1' }, item: { key: 'a1:acct-t1' } }],
+      });
+    });
+
+    it('remaps bracket-indexed {root.profile[0].id} in string and array templates', () => {
+      const remapped = remapRootPathsInResolveToTemplates(
+        {
+          id: '{root.profile[0].id}',
+          tags: ['{root.profile[0].id}', '{root.profile#/id}', '{root.other[0].id}'],
+          nested: { ref: '{root.profile[1].code}' },
+        },
+        { profile: '__mesh_rss_profile' },
+      );
+      expect(remapped).toEqual({
+        id: '{root.__mesh_rss_profile[0].id}',
+        tags: [
+          '{root.__mesh_rss_profile[0].id}',
+          '{root.__mesh_rss_profile#/id}',
+          '{root.other[0].id}',
+        ],
+        nested: { ref: '{root.__mesh_rss_profile[1].code}' },
+      });
     });
   });
 });
