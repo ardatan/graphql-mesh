@@ -14,16 +14,19 @@ const SOCIAL_ICONS = {
 
 export const SiteFooter: FC = () => {
   return (
-    <footer className="relative flex justify-center px-4 pb-6 pt-16 xl:px-[120px]">
-      <div className="flex w-full max-w-[90rem] flex-col gap-12 text-green-800 [body:has(#hive-l-widths)_&]:mx-4 [body:has(#hive-l-widths)_&]:max-w-[75rem] dark:text-neutral-400">
-        <Anchor
-          href="/"
-          className="hive-focus -m-1.5 flex w-fit rounded p-1.5 text-green-1000 dark:text-white"
-        >
-          <MeshLogo className="h-8 w-auto" />
-        </Anchor>
+    <footer className="relative flex justify-center px-4 pb-6 pt-[72px] xl:px-[120px]">
+      <div className="grid w-full grid-cols-1 gap-x-6 gap-y-12 text-green-800 max-lg:gap-y-16 sm:grid-cols-4 lg:gap-x-8 xl:gap-x-10 dark:text-neutral-400 max-w-[90rem] [body:has(#hive-l-widths)_&]:mx-4 [body:has(#hive-l-widths)_&]:max-w-[75rem]">
+        <div className="max-lg:col-span-full">
+          <Anchor
+            href="/"
+            className="hive-focus -m-1.5 flex w-fit rounded p-1.5 text-green-1000 dark:text-white"
+          >
+            <MeshLogo className="h-8 w-auto" />
+          </Anchor>
+          <p className="mt-6 lg:mt-8">A fully-featured GraphQL federation framework</p>
+        </div>
 
-        <div className="grid gap-10 md:grid-cols-2 md:gap-0">
+        <div className="col-span-full grid gap-10 md:grid-cols-2 md:gap-0 lg:col-span-3">
           <section id={SPONSOR_SECTION_ID} aria-labelledby="sponsor-heading" className="md:pr-12">
             <h2
               id="sponsor-heading"
@@ -57,8 +60,9 @@ export const SiteFooter: FC = () => {
           </section>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 border-t border-beige-400/60 pt-6 text-sm dark:border-neutral-700/60">
-          <ul className="flex gap-6">
+        <div className="col-span-full flex flex-wrap items-center justify-between gap-x-6 gap-y-4 border-t border-beige-400/60 pt-6 text-sm dark:border-neutral-700/60">
+          <p>&copy; {new Date().getFullYear()} Arda TANRIKULU</p>
+          <ul className="ml-auto flex gap-6">
             {SOCIAL_LINKS.map(({ id, label, href }) => {
               const Icon = SOCIAL_ICONS[id];
               return (
@@ -76,7 +80,6 @@ export const SiteFooter: FC = () => {
               );
             })}
           </ul>
-          <p>&copy; {new Date().getFullYear()} Arda TANRIKULU</p>
         </div>
       </div>
     </footer>
