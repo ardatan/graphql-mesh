@@ -1,5 +1,16 @@
 import type { Schema } from 'js-yaml';
-import { DEFAULT_SCHEMA, load as loadYamlFromJsYaml, Type } from 'js-yaml';
+import {
+  binaryTag,
+  CORE_SCHEMA,
+  defineScalarTag,
+  load as loadYamlFromJsYaml,
+  mergeTag,
+  NOT_RESOLVED,
+  omapTag,
+  pairsTag,
+  setTag,
+  timestampTag,
+} from 'js-yaml';
 import { type Logger } from '@graphql-hive/logger';
 import { fs, path as pathModule } from '@graphql-mesh/cross-helpers';
 import type { ImportFn, MeshFetch, MeshFetchRequestInit } from '@graphql-mesh/types';
@@ -44,32 +55,39 @@ export async function readFileOrUrl<T>(
   }
 }
 
+function includeScalar(filepath: string, source: string): string | typeof NOT_RESOLVED {
+  if (typeof source !== 'string') {
+    return NOT_RESOLVED;
+  }
+  const newCwd = pathModule.dirname(filepath);
+  return pathModule.isAbsolute(source) ? source : pathModule.resolve(newCwd, source);
+}
+
 function getSchema(filepath: string, log?: Logger): Schema {
-  return DEFAULT_SCHEMA.extend([
-    new Type('!include', {
-      kind: 'scalar',
-      resolve(path: string) {
-        return typeof path === 'string';
-      },
-      construct(path: string) {
-        const newCwd = pathModule.dirname(filepath);
-        const absoluteFilePath = pathModule.isAbsolute(path)
-          ? path
-          : pathModule.resolve(newCwd, path);
+  return CORE_SCHEMA.withTags(
+    timestampTag,
+    mergeTag,
+    binaryTag,
+    omapTag,
+    pairsTag,
+    setTag,
+    defineScalarTag('!include', {
+      resolve(source) {
+        const absoluteFilePath = includeScalar(filepath, source);
+        if (absoluteFilePath === NOT_RESOLVED) {
+          return NOT_RESOLVED;
+        }
         const content = fs.readFileSync(absoluteFilePath, 'utf8');
         return loadYaml(absoluteFilePath, content, log);
       },
+      identify: () => false,
     }),
-    new Type('!includes', {
-      kind: 'scalar',
-      resolve(path: string) {
-        return typeof path === 'string';
-      },
-      construct(path: string) {
-        const newCwd = pathModule.dirname(filepath);
-        const absoluteDirPath = pathModule.isAbsolute(path)
-          ? path
-          : pathModule.resolve(newCwd, path);
+    defineScalarTag('!includes', {
+      resolve(source) {
+        const absoluteDirPath = includeScalar(filepath, source);
+        if (absoluteDirPath === NOT_RESOLVED) {
+          return NOT_RESOLVED;
+        }
         const files = fs.readdirSync(absoluteDirPath);
         return files.map(filePath => {
           const absoluteFilePath = pathModule.resolve(absoluteDirPath, filePath);
@@ -77,17 +95,15 @@ function getSchema(filepath: string, log?: Logger): Schema {
           return loadYaml(absoluteFilePath, fileContent, log);
         });
       },
+      identify: () => false,
     }),
-  ]);
+  );
 }
 
 export function loadYaml(filepath: string, content: string, log?: Logger): any {
   return loadYamlFromJsYaml(content, {
     filename: filepath,
     schema: getSchema(filepath, log),
-    onWarning(warning) {
-      log?.warn(`${filepath}: ${warning.message}\n${warning.stack}`);
-    },
   });
 }
 
