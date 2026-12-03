@@ -61,7 +61,7 @@
     "tslib": "^2.4.0"
   },
   "devDependencies": {
-    "@graphql-tools/executor": "^4.1.9",
+    "@graphql-tools/executor": "^4.1.10",
     "@types/qs": "6.15.1",
     "@types/to-json-schema": "0.2.4",
     "graphql": "17.1.0"

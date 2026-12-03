@@ -20,6 +20,35 @@ import { getInterpolationKeys } from '@graphql-mesh/string-interpolation';
 import type { Subschema } from '@graphql-tools/delegate';
 import { getDirectiveExtensions, parseSelectionSet } from '@graphql-tools/utils';
 import type { StitchPlanNode } from '../../types.js';
+import {
+  collectResolveToArgStrings,
+  evaluateResolveToArgValue,
+  flattenSourceArgTemplates,
+  mergeFlattenedResolveToArgTemplates,
+  normalizePrefixedBrackets,
+  parseResolveToArgPath,
+  sourceArgsSupportedByResolveToWrite,
+  templatesNeedFieldArgs,
+  validateResolveToConfig,
+  type ResolveToArgMap,
+  type ResolveToArgPrimitive,
+  type ResolveToArgValue,
+} from './args.js';
+
+export {
+  collectResolveToArgStrings,
+  evaluateResolveToArgValue,
+  flattenSourceArgTemplates,
+  mergeFlattenedResolveToArgTemplates,
+  normalizePrefixedBrackets,
+  parseResolveToArgPath,
+  sourceArgsSupportedByResolveToWrite,
+  templatesNeedFieldArgs,
+  validateResolveToConfig,
+  type ResolveToArgMap,
+  type ResolveToArgPrimitive,
+  type ResolveToArgValue,
+};
 
 /**
  * Simple dotted identifier path (no brackets / JSON-pointer). Used when
@@ -29,9 +58,6 @@ export const SIMPLE_RESOLVE_TO_PARENT_PATH = /^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*
 
 /** Internal response-key prefix when requiredSelectionSet args collide with client fields. */
 export const RESOLVE_TO_RSS_ALIAS_PREFIX = '__mesh_rss_';
-
-/** Nested or flat `@resolveTo` arg maps (classic deeplySetArgs shape). */
-export type ResolveToArgMap = { [key: string]: string | ResolveToArgMap };
 
 /** `@resolveTo` directive args used by the backbone planner. */
 export interface ResolveToPlanConfig {
@@ -70,92 +96,18 @@ export function readResolveToConfig(
   }
   return undefined;
 }
-/**
- * Resolver-data namespaces the Mesh string interpolator can evaluate for
- * first-class resolveTo hops (`root` / `root.*` / `args` / `context` / `env` /
- * `info`, including brackets, JSON-pointer `#`, and modifiers).
- */
-const RESOLVE_TO_WRITE_INTERPOLATION_ROOTS = new Set(['root', 'args', 'context', 'env', 'info']);
-
-/**
- * Flatten nested `@resolveTo` arg maps to dotted destinations (classic
- * deeplySetArgs / `dset` parity): `{ input: { id: '{root.id}' } }` →
- * `{ 'input.id': '{root.id}' }`.
- */
-export function flattenSourceArgTemplates(
-  sourceArgs: ResolveToArgMap | undefined,
-  prefix = '',
-): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!sourceArgs) {
-    return out;
-  }
-  for (const [key, value] of Object.entries(sourceArgs)) {
-    const path = prefix ? `${prefix}.${key}` : key;
-    if (typeof value === 'string') {
-      out[path] = value;
-      continue;
-    }
-    if (value != null && typeof value === 'object' && !Array.isArray(value)) {
-      Object.assign(out, flattenSourceArgTemplates(value, path));
-    }
-  }
-  return out;
-}
-
-/**
- * True when an interpolator key uses quoted-bracket property access
- * (`root['id']`, `args["x"]`). Used for args forms we do not yet normalize.
- */
-export function interpolationKeyHasQuotedBrackets(key: string): boolean {
-  return /\[['"`]/.test(key);
-}
-
-/** RFC 6901 JSON-pointer token unescape (`~1` → `/`, `~0` → `~`). */
+/** RFC 6901 JSON-pointer token unescape (`~1` -> `/`, `~0` -> `~`). */
 export function decodeJsonPointerToken(seg: string): string {
   return seg.replace(/~1/g, '/').replace(/~0/g, '~');
 }
 
 /**
  * Normalize root brackets into dotted paths for dependency collectors:
- * `root[id][x]` / `root['id']` / `root["id"]` → `root.id.x`.
+ * `root[id][x]` / `root['id']` / `root["id"]` -> `root.id.x`.
  * Returns null when the bracket form is malformed.
  */
 export function normalizeRootBrackets(key: string): string | null {
-  if (!key.startsWith('root[')) {
-    return key;
-  }
-  let rest = key.slice('root'.length);
-  const parts: string[] = [];
-  while (rest.startsWith('[')) {
-    const end = rest.indexOf(']');
-    if (end < 0) {
-      return null;
-    }
-    let seg = rest.slice(1, end);
-    if (!seg.length) {
-      return null;
-    }
-    // Strip matching quotes around the property name.
-    const q = seg[0];
-    if ((q === "'" || q === '"' || q === '`') && seg.length >= 2 && seg[seg.length - 1] === q) {
-      seg = seg.slice(1, -1);
-      if (!seg.length || /['"`]/.test(seg)) {
-        return null;
-      }
-    } else if (/['"`]/.test(seg)) {
-      return null;
-    }
-    parts.push(seg);
-    rest = rest.slice(end + 1);
-  }
-  if (rest.length && !rest.startsWith('.') && !rest.startsWith('#') && !rest.startsWith('|')) {
-    return null;
-  }
-  if (!parts.length) {
-    return `root${rest}`;
-  }
-  return `root.${parts.join('.')}${rest}`;
+  return normalizePrefixedBrackets(key, 'root');
 }
 
 /**
@@ -281,36 +233,43 @@ export function argsFromParentTemplates(
   parentTypeName?: string,
 ): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [argName, expr] of Object.entries(flattenSourceArgTemplates(sourceArgs))) {
-    for (const key of getInterpolationKeys(expr)) {
-      // Bare `{root}`: no field-path deps yet (whole-parent enrichment not modeled).
-      // Keep Fetch (Island would regress working hops); sibling hydration races
-      // stay a known limitation until enrichment deps land.
-      if (
-        key === 'root' ||
-        (!key.startsWith('root.') && !key.startsWith('root[') && !key.startsWith('root#'))
-      ) {
-        continue;
+  for (const [argName, value] of Object.entries(flattenSourceArgTemplates(sourceArgs))) {
+    let found = false;
+    for (const expr of collectResolveToArgStrings(value)) {
+      for (const key of getInterpolationKeys(expr)) {
+        // Bare `{root}`: no field-path deps yet (whole-parent enrichment not modeled).
+        // Keep Fetch (Island would regress working hops); sibling hydration races
+        // stay a known limitation until enrichment deps land.
+        if (
+          key === 'root' ||
+          (!key.startsWith('root.') && !key.startsWith('root[') && !key.startsWith('root#'))
+        ) {
+          continue;
+        }
+        // First `{root…}` path wins per arg (coalesce identity uses one path).
+        const fieldPath = parentFieldPathFromRootInterpolationKey(key, schema, parentTypeName);
+        if (fieldPath?.length) {
+          out[argName] = fieldPath.join('.');
+        }
+        found = true;
+        break;
       }
-      // First `{root…}` path wins per arg (coalesce identity uses one path).
-      const fieldPath = parentFieldPathFromRootInterpolationKey(key, schema, parentTypeName);
-      if (fieldPath?.length) {
-        out[argName] = fieldPath.join('.');
+      if (found) {
+        break;
       }
-      break;
     }
   }
   return out;
 }
 
-/** Every `{root.*}` path in string templates (multi-placeholder args included). */
+/** Every `{root.*}` path in string templates (multi-placeholder and array args included). */
 export function rootPathsFromSourceArgTemplates(
   sourceArgs: ResolveToArgMap | undefined,
   schema?: GraphQLSchema,
   parentTypeName?: string,
 ): string[] {
   const out: string[] = [];
-  for (const expr of Object.values(flattenSourceArgTemplates(sourceArgs))) {
+  for (const expr of collectResolveToArgStrings(flattenSourceArgTemplates(sourceArgs))) {
     for (const key of getInterpolationKeys(expr)) {
       const fieldPath = parentFieldPathFromRootInterpolationKey(key, schema, parentTypeName);
       if (fieldPath?.length) {
@@ -326,15 +285,27 @@ export function argsFromFieldArgTemplates(
   sourceArgs: ResolveToArgMap | undefined,
 ): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [argName, expr] of Object.entries(flattenSourceArgTemplates(sourceArgs))) {
-    for (const key of getInterpolationKeys(expr)) {
-      if (key === 'args' || !key.startsWith('args.')) {
-        continue;
+  for (const [argName, value] of Object.entries(flattenSourceArgTemplates(sourceArgs))) {
+    let found = false;
+    for (const expr of collectResolveToArgStrings(value)) {
+      for (const key of getInterpolationKeys(expr)) {
+        const normalized =
+          key === 'args' || key.startsWith('args.') || key.startsWith('args[')
+            ? normalizePrefixedBrackets(key, 'args')
+            : key;
+        if (!normalized || normalized === 'args' || !normalized.startsWith('args.')) {
+          continue;
+        }
+        const rest = normalized.slice('args.'.length).split(/[|#]/, 1)[0]!;
+        if (rest.length) {
+          out[argName] = rest;
+        }
+        found = true;
+        break;
       }
-      // Dotted property only — bracket / pointer forms stay Island or rely on
-      // interpolator + fieldArgs loading (see interpolationKeyNeedsFieldArgs).
-      out[argName] = key.slice('args.'.length);
-      break;
+      if (found) {
+        break;
+      }
     }
   }
   return out;
@@ -372,50 +343,23 @@ export function resolveToKeyFieldSelectsList(
 }
 
 /**
- * Nested / string `sourceArgs` whose leaves only reference interpolator roots
- * we bind at execute. Destination keys may be dotted (`input.id`, `input.ids.0`);
- * execute `deepSetPath` creates array intermediates for integer segments (dset).
- * Quoted-bracket `args[…]` forms stay unsupported (root brackets normalize).
+ * Derive parent field-path suffixes from `@resolveTo` template maps for
+ * producer-wait dependency edges (handles dotted, bracket, and JSON-pointer
+ * forms such as `{root.account#/num}` inside both string and array leaves).
  */
-export function sourceArgsSupportedByResolveToWrite(
-  sourceArgs: ResolveToArgMap | undefined,
-  schema?: GraphQLSchema,
-  parentTypeName?: string,
-): boolean {
-  if (!sourceArgs) {
-    return true;
-  }
-  for (const [argName, expr] of Object.entries(sourceArgs)) {
-    if (argName.includes('[')) {
-      return false;
-    }
-    if (typeof expr === 'string') {
-      for (const key of getInterpolationKeys(expr)) {
-        // Quoted-bracket args (`args['x']`) stay unsupported; root brackets
-        // normalize via splitRootInterpolationKey / normalizeRootBrackets.
-        if (key === 'args' || key.startsWith('args')) {
-          if (interpolationKeyHasQuotedBrackets(key)) {
-            return false;
-          }
-        } else if (key.startsWith('root') && normalizeRootBrackets(key) == null) {
-          return false;
-        }
-        const root = key.split(/[.#|[\]]/, 1)[0]!;
-        if (!RESOLVE_TO_WRITE_INTERPOLATION_ROOTS.has(root)) {
-          return false;
-        }
+export function rootInputSuffixesFromResolveToTemplates(
+  templates: Record<string, ResolveToArgValue> | undefined,
+): string[][] {
+  const inputSuffixes: string[][] = [];
+  for (const expr of collectResolveToArgStrings(templates)) {
+    for (const key of getInterpolationKeys(expr)) {
+      const parts = parentFieldPathFromRootInterpolationKey(key);
+      if (parts?.length) {
+        inputSuffixes.push(parts);
       }
-      continue;
     }
-    if (expr != null && typeof expr === 'object' && !Array.isArray(expr)) {
-      if (!sourceArgsSupportedByResolveToWrite(expr, schema, parentTypeName)) {
-        return false;
-      }
-      continue;
-    }
-    return false;
   }
-  return true;
+  return inputSuffixes;
 }
 
 /** Parent property paths needed by resolveToWrite for selection deps. */
@@ -435,7 +379,7 @@ export function resolveToWriteNeededParentPaths(
     }
   }
   if (write.sourceArgTemplates) {
-    for (const expr of Object.values(write.sourceArgTemplates)) {
+    for (const expr of collectResolveToArgStrings(write.sourceArgTemplates)) {
       for (const key of getInterpolationKeys(expr)) {
         const parts = parentFieldPathFromRootInterpolationKey(key);
         if (parts?.length) {
@@ -447,28 +391,12 @@ export function resolveToWriteNeededParentPaths(
   return out;
 }
 
-/** Flatten nested / string `sourceArgs` for execute-time interpolation. */
+/** Flatten nested `sourceArgs` for execute-time interpolation. */
 export function sourceArgTemplatesFromResolveTo(
   sourceArgs: ResolveToArgMap | undefined,
-): Record<string, string> | undefined {
+): Record<string, ResolveToArgValue> | undefined {
   const out = flattenSourceArgTemplates(sourceArgs);
   return Object.keys(out).length ? out : undefined;
-}
-
-/**
- * BatchFetch merges `sourceArgs` + `additionalArgs` into leaf templates.
- * Flatten each map first so nested leaves under the same top-level key compose
- * (`filter.country` from sourceArgs + `filter.language` from additionalArgs).
- * Exact leaf collisions: `additionalArgs` wins (spread order).
- */
-export function mergeFlattenedResolveToArgTemplates(
-  sourceArgs: ResolveToArgMap | undefined,
-  additionalArgs: ResolveToArgMap | undefined,
-): Record<string, string> {
-  return {
-    ...flattenSourceArgTemplates(sourceArgs),
-    ...flattenSourceArgTemplates(additionalArgs),
-  };
 }
 
 /**

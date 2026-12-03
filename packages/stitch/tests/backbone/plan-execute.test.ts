@@ -2039,34 +2039,6 @@ describe('stitching backbone', () => {
     );
   });
 
-  /** Collect every Island/Fetch hop for `complexDataItem` (DFS, both Condition arms). */
-  function collectComplexDataItemHops(n: any, out: any[] = []): any[] {
-    if (!n) return out;
-    if (
-      (n.kind === 'Island' || n.kind === 'Fetch') &&
-      (n.fieldNode?.name?.value === 'complexDataItem' ||
-        n.resolveToWrite?.responseKey === 'complexDataItem')
-    ) {
-      out.push(n);
-    }
-    if (n.continue) collectComplexDataItemHops(n.continue, out);
-    if (n.nodes) {
-      for (const c of n.nodes) collectComplexDataItemHops(c, out);
-    }
-    if (n.kind === 'Condition') {
-      if (n.ifClause) collectComplexDataItemHops(n.ifClause, out);
-      if (n.elseClause) collectComplexDataItemHops(n.elseClause, out);
-    }
-    return out;
-  }
-
-  /** Island fallbacks must not also emit a resolveToWrite Fetch for the field. */
-  function expectIslandFallbackOnly(planRoot: any) {
-    const hops = collectComplexDataItemHops(planRoot);
-    expect(hops.some(h => h.kind === 'Island')).toBe(true);
-    expect(hops.some(h => h.kind === 'Fetch' && h.resolveToWrite)).toBe(false);
-  }
-
   it('plans @resolveTo with dotted {root.a.b} sourceArgs as Fetch + resolveToWrite', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `

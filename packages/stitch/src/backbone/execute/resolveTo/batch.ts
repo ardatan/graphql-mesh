@@ -7,7 +7,6 @@ import {
   type FieldNode,
   type GraphQLOutputType,
 } from 'graphql';
-import { getInterpolationKeys, stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { delegateToSchema } from '@graphql-tools/delegate';
 import { getDefinedRootType, isDangerousObjectKey, relocatedError } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
@@ -26,6 +25,7 @@ import {
   parentMatchesIslandType,
   responsePathFromSegments,
 } from '../../executeStitchPlan.js';
+import { evaluateResolveToArgValue, templatesNeedFieldArgs } from '../../plan/resolveTo/args.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../../planResolvedFields.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../../types.js';
 import {
@@ -285,22 +285,14 @@ export function executeResolveToBatchFetch(
   const clientFieldNode = batch.clientFieldNode;
   const templates = additionalArgTemplates ?? {};
   const templateEntries = Object.entries(templates);
-  const templatesNeedFieldArgs = templateEntries.some(([, expr]) =>
-    getInterpolationKeys(expr).some(
-      key =>
-        key === 'args' ||
-        key.startsWith('args.') ||
-        key.startsWith('args[') ||
-        key.startsWith('args#'),
-    ),
-  );
+  const needsFieldArgs = templatesNeedFieldArgs(templates);
   let fieldArgs: Record<string, any> = {};
   let gatewayFieldType: GraphQLOutputType | undefined;
   if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
     const gf = declaringType.getFields()[clientFieldNode?.name.value ?? responseKey];
     gatewayFieldType = gf?.type;
   }
-  if (clientFieldNode && templatesNeedFieldArgs) {
+  if (clientFieldNode && needsFieldArgs) {
     let gatewayField: { type: any; args?: any } | undefined;
     if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
       gatewayField = declaringType.getFields()[clientFieldNode.name.value];
@@ -381,7 +373,7 @@ export function executeResolveToBatchFetch(
         env: typeof process !== 'undefined' ? process.env : {},
       };
       for (const [argPath, template] of templateEntries) {
-        deepSetPath(extraArgs, argPath, stringInterpolator.parse(template, resolverData));
+        deepSetPath(extraArgs, argPath, evaluateResolveToArgValue(template, resolverData));
       }
     }
     const groupIdentity = stableBatchArgsIdentity(extraArgs);

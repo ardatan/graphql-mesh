@@ -372,5 +372,332 @@ describe('validateSupergraphSdl', () => {
       const errors = validateSupergraphSdl(supergraphSdl, [subgraph]);
       expect(errors).toHaveLength(0);
     });
+
+    it('rejects @resolveTo with keyField without keysArg', () => {
+      const subgraph = makeSubgraph(
+        'Authors',
+        /* GraphQL */ `
+          type Query {
+            authors(ids: [ID!]!): [Author]
+          }
+          type Author {
+            id: ID!
+          }
+        `,
+      );
+      const supergraphSdl = /* GraphQL */ `
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          keyField: String
+          keysArg: String
+        ) on FIELD_DEFINITION
+        type Book {
+          authorId: ID!
+          author: Author
+            @resolveTo(
+              sourceName: "Authors"
+              sourceTypeName: "Query"
+              sourceFieldName: "authors"
+              keyField: "authorId"
+            )
+        }
+        type Author {
+          id: ID!
+        }
+        type Query {
+          books: [Book]
+        }
+      `;
+      const errors = validateSupergraphSdl(supergraphSdl, [subgraph]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0].message).toContain(
+        '@resolveTo on field Book.author specifies keyField without keysArg; batch @resolveTo requires both keyField and keysArg',
+      );
+    });
+
+    it('rejects @resolveTo with keysArg without keyField', () => {
+      const subgraph = makeSubgraph(
+        'Authors',
+        /* GraphQL */ `
+          type Query {
+            authors(ids: [ID!]!): [Author]
+          }
+          type Author {
+            id: ID!
+          }
+        `,
+      );
+      const supergraphSdl = /* GraphQL */ `
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          keyField: String
+          keysArg: String
+        ) on FIELD_DEFINITION
+        type Book {
+          authorId: ID!
+          author: Author
+            @resolveTo(
+              sourceName: "Authors"
+              sourceTypeName: "Query"
+              sourceFieldName: "authors"
+              keysArg: "ids"
+            )
+        }
+        type Author {
+          id: ID!
+        }
+        type Query {
+          books: [Book]
+        }
+      `;
+      const errors = validateSupergraphSdl(supergraphSdl, [subgraph]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0].message).toContain(
+        '@resolveTo on field Book.author specifies keysArg without keyField; batch @resolveTo requires both keyField and keysArg',
+      );
+    });
+
+    it('rejects @resolveTo with valueKeyField without keyField and keysArg', () => {
+      const subgraph = makeSubgraph(
+        'Authors',
+        /* GraphQL */ `
+          type Query {
+            author(id: ID!): Author
+          }
+          type Author {
+            id: ID!
+          }
+        `,
+      );
+      const supergraphSdl = /* GraphQL */ `
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          valueKeyField: String
+        ) on FIELD_DEFINITION
+        type Book {
+          authorId: ID!
+          author: Author
+            @resolveTo(
+              sourceName: "Authors"
+              sourceTypeName: "Query"
+              sourceFieldName: "author"
+              valueKeyField: "id"
+            )
+        }
+        type Author {
+          id: ID!
+        }
+        type Query {
+          books: [Book]
+        }
+      `;
+      const errors = validateSupergraphSdl(supergraphSdl, [subgraph]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0].message).toContain(
+        '@resolveTo on field Book.author specifies valueKeyField without keyField and keysArg; valueKeyField requires a batch @resolveTo',
+      );
+    });
+
+    it('rejects @resolveTo interpolation roots outside root, args, context, env, info', () => {
+      const subgraph = makeSubgraph(
+        'Products',
+        /* GraphQL */ `
+          type Query {
+            product(id: ID!, tags: [String!]): Product
+          }
+          type Product {
+            id: ID!
+          }
+        `,
+      );
+      const supergraphSdl = /* GraphQL */ `
+        scalar ResolveToSourceArgs
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          sourceArgs: ResolveToSourceArgs
+        ) on FIELD_DEFINITION
+        type Order {
+          productId: ID!
+          product: Product
+            @resolveTo(
+              sourceName: "Products"
+              sourceTypeName: "Query"
+              sourceFieldName: "product"
+              sourceArgs: { id: "{parent.productId}", tags: ["{headers.region}"] }
+            )
+        }
+        type Product {
+          id: ID!
+        }
+        type Query {
+          orders: [Order]
+        }
+      `;
+      const errors = validateSupergraphSdl(supergraphSdl, [subgraph]);
+      expect(errors).toHaveLength(2);
+      expect(errors[0].message).toContain(
+        'uses unsupported interpolation root "parent" in sourceArgs.id (allowed roots: root, args, context, env, info)',
+      );
+      expect(errors[1].message).toContain(
+        'uses unsupported interpolation root "headers" in sourceArgs.tags[0] (allowed roots: root, args, context, env, info)',
+      );
+    });
+
+    it('accepts quoted-bracket args, arrays, numbers, booleans, and null in @resolveTo sourceArgs', () => {
+      const subgraph = makeSubgraph(
+        'Weather',
+        /* GraphQL */ `
+          type Query {
+            forecast(
+              lat: String
+              days: Int
+              active: Boolean
+              cursor: String
+              tags: [String!]
+            ): Forecast
+          }
+          type Forecast {
+            summary: String
+          }
+        `,
+      );
+      const supergraphSdl = /* GraphQL */ `
+        scalar ResolveToSourceArgs
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          sourceArgs: ResolveToSourceArgs
+        ) on FIELD_DEFINITION
+        type City {
+          latitude: String
+          forecast(unit: String): Forecast
+            @resolveTo(
+              sourceName: "Weather"
+              sourceTypeName: "Query"
+              sourceFieldName: "forecast"
+              sourceArgs: {
+                lat: "{root.latitude}"
+                days: 1
+                active: true
+                cursor: null
+                tags: ["{args['unit']}", "daily"]
+              }
+            )
+        }
+        type Forecast {
+          summary: String
+        }
+        type Query {
+          cities: [City]
+        }
+      `;
+      const errors = validateSupergraphSdl(supergraphSdl, [subgraph]);
+      expect(errors).toHaveLength(0);
+    });
+
+    it('rejects malformed keysArg and bracket expressions in @resolveTo', () => {
+      const subgraph = makeSubgraph(
+        'Authors',
+        /* GraphQL */ `
+          type Query {
+            authors(ids: [ID!]!, filter: String): [Author]
+          }
+          type Author {
+            id: ID!
+          }
+        `,
+      );
+      const supergraphSdl = /* GraphQL */ `
+        scalar ResolveToSourceArgs
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          keyField: String
+          keysArg: String
+          additionalArgs: ResolveToSourceArgs
+        ) on FIELD_DEFINITION
+        type Book {
+          authorId: ID!
+          author(x: String): Author
+            @resolveTo(
+              sourceName: "Authors"
+              sourceTypeName: "Query"
+              sourceFieldName: "authors"
+              keyField: "authorId"
+              keysArg: "ids[0"
+              additionalArgs: { filter: "{args['x}" }
+            )
+        }
+        type Author {
+          id: ID!
+        }
+        type Query {
+          books: [Book]
+        }
+      `;
+      const errors = validateSupergraphSdl(supergraphSdl, [subgraph]);
+      expect(errors).toHaveLength(2);
+      expect(errors[0].message).toContain('has invalid keysArg path "ids[0"');
+      expect(errors[1].message).toContain(
+        'has malformed args bracket expression "{args[\'x}" in additionalArgs.filter',
+      );
+    });
+
+    it('rejects unclosed brackets after dotted segments and accepts mixed bracket forms', () => {
+      const subgraph = makeSubgraph(
+        'Products',
+        /* GraphQL */ `
+          type Query {
+            product(id: ID!, good: String, pointer: String): Product
+          }
+          type Product {
+            id: ID!
+          }
+        `,
+      );
+      const supergraphSdl = /* GraphQL */ `
+        scalar ResolveToSourceArgs
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          sourceArgs: ResolveToSourceArgs
+        ) on FIELD_DEFINITION
+        type Order {
+          product(filter: String): Product
+            @resolveTo(
+              sourceName: "Products"
+              sourceTypeName: "Query"
+              sourceFieldName: "product"
+              sourceArgs: {
+                id: "{args['filter'].ids[}"
+                good: "{args['filter'].ids[0]}"
+                pointer: "{args['filter'].ids[0]#/name}"
+              }
+            )
+        }
+        type Product {
+          id: ID!
+        }
+        type Query {
+          orders: [Order]
+        }
+      `;
+      const errors = validateSupergraphSdl(supergraphSdl, [subgraph]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0].message).toContain(
+        'has malformed args bracket expression "{args[\'filter\'].ids[}" in sourceArgs.id',
+      );
+    });
   });
 });
