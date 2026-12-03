@@ -41,7 +41,7 @@
     "@graphql-mesh/utils": "^0.107.3",
     "@graphql-tools/utils": "^13.2.3",
     "change-case": "^4.1.2",
-    "graphql-compose": "^9.3.0",
+    "graphql-compose": "^9.3.1",
     "graphql-scalars": "^2.0.1",
     "mysql2": "^3.14.0",
     "pg": "^8.23.1",
