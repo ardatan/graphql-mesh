@@ -137,4 +137,4 @@ export const LinkDirective = new GraphQLDirective({
 });
 
 export const CONNECT_LINK_URL = 'https://specs.apollo.dev/connect/v0.4';
-export const FEDERATION_LINK_URL = 'https://specs.apollo.dev/federation/v2.6';
+export const FEDERATION_LINK_URL = 'https://specs.apollo.dev/federation/v2.14';
