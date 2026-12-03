@@ -16,7 +16,7 @@
     "sharp": "0.35.5"
   },
   "devDependencies": {
-    "@types/node": "^26.2.0",
+    "@types/node": "^26.6.11",
     "jest": "30.4.2",
     "ts-jest": "29.4.12",
     "ts-node": "^10.9.2",

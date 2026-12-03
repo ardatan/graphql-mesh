@@ -15,7 +15,7 @@
     "@graphql-hive/gateway": "^3.0.0",
     "@graphql-mesh/compose-cli": "workspace:^",
     "@omnigraph/json-schema": "workspace:^",
-    "@types/node": "^26.2.0",
+    "@types/node": "^26.6.11",
     "graphql": "^16.14.0",
     "typescript": "^7.0.2"
   }
