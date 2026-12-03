@@ -28545,7 +28545,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"globby@npm:11.1.0, globby@npm:^11.0.0, globby@npm:^11.0.4, globby@npm:^11.1.0":
+"globby@npm:^11.0.0, globby@npm:^11.0.4, globby@npm:^11.1.0":
   version: 11.1.0
   resolution: "globby@npm:11.1.0"
   dependencies:
@@ -28883,7 +28883,6 @@ __metadata:
     eslint-plugin-n: "npm:18.5.0"
     eslint-plugin-promise: "npm:7.3.0"
     eslint-plugin-standard: "npm:5.0.0"
-    globby: "npm:11.1.0"
     graphql: "npm:17.1.0"
     graphql-v16: "npm:graphql@16.15.0"
     graphql-v17: "npm:graphql@17.1.0"
