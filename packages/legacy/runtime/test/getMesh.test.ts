@@ -11,6 +11,7 @@ import { makeExecutableSchema } from '@graphql-tools/schema';
 import { MapperKind, mapSchema, printSchemaWithDirectives } from '@graphql-tools/utils';
 import { RenameRootFields } from '@graphql-tools/wrap';
 import { dummyLogger as log } from '../../../testing/dummyLogger';
+import { processConfig } from '../../config/src/process.js';
 import { getMesh } from '../src/get-mesh.js';
 import type { MeshResolvedSource } from '../src/types.js';
 
@@ -1566,5 +1567,295 @@ type Subscription {waveLarge:String wave0:String wave1:String}
     await pubsubOpIter.return?.();
 
     await mesh.destroy();
+  });
+
+  describe('aliased bare and stitching merger configs end to end', () => {
+    it.each(['bare', '@graphql-mesh/merger-bare'])(
+      'runs a multi-source and local-only mesh when config sets merger: %s',
+      async mergerSetting => {
+        const processedLocal = await processConfig(
+          {
+            merger: mergerSetting,
+            sources: [],
+            additionalTypeDefs: /* GraphQL */ `
+              type Query {
+                greeting: String
+              }
+            `,
+          },
+          { dir: baseDir, log },
+        );
+        expect(processedLocal.merger.name).toBe('federation');
+        const localMesh = await getMesh({
+          ...processedLocal,
+          additionalResolvers: {
+            Query: { greeting: () => `hello:${mergerSetting}` },
+          },
+        });
+        expect(
+          await localMesh.execute(
+            /* GraphQL */ `
+              {
+                greeting
+              }
+            `,
+            {},
+          ),
+        ).toEqual({
+          data: { greeting: `hello:${mergerSetting}` },
+        });
+        await localMesh.destroy();
+
+        const sourceA = makeExecutableSchema({
+          typeDefs: /* GraphQL */ `
+            type Query {
+              fromA: SharedTag
+              ping: String
+            }
+            type SharedTag {
+              id: ID!
+              label: String!
+            }
+          `,
+          resolvers: {
+            Query: {
+              fromA: () => ({ id: '1', label: 'alpha' }),
+              ping: () => 'fromA',
+            },
+          },
+        });
+        const sourceB = makeExecutableSchema({
+          typeDefs: /* GraphQL */ `
+            type Query {
+              fromB: SharedTag
+              ping: String
+            }
+            type SharedTag {
+              id: ID!
+              label: String!
+            }
+          `,
+          resolvers: {
+            Query: {
+              fromB: () => ({ id: '2', label: 'beta' }),
+              ping: () => 'fromB',
+            },
+          },
+        });
+        const processedMulti = await processConfig(
+          { merger: mergerSetting, sources: [] },
+          { dir: baseDir, log },
+        );
+        const multiMesh = await getMesh({
+          ...processedMulti,
+          sources: [
+            {
+              name: 'A',
+              handler: {
+                getMeshSource: async () => ({ schema: sourceA }),
+              } as MeshResolvedSource['handler'],
+              transforms: [],
+            },
+            {
+              name: 'B',
+              handler: {
+                getMeshSource: async () => ({ schema: sourceB }),
+              } as MeshResolvedSource['handler'],
+              transforms: [],
+            },
+          ],
+        });
+        expect(
+          await multiMesh.execute(
+            /* GraphQL */ `
+              {
+                fromA {
+                  id
+                  label
+                }
+                fromB {
+                  id
+                  label
+                }
+                ping
+              }
+            `,
+            {},
+          ),
+        ).toEqual({
+          data: {
+            fromA: { id: '1', label: 'alpha' },
+            fromB: { id: '2', label: 'beta' },
+            ping: 'fromB',
+          },
+        });
+        await multiMesh.destroy();
+      },
+    );
+
+    it.each(['stitching', '@graphql-mesh/merger-stitching'])(
+      'keeps argsFromKeys merge config, duplicate Subscription last-wins, and wrapped @resolveTo subscriptions when config sets merger: %s',
+      async mergerSetting => {
+        const processed = await processConfig(
+          { merger: mergerSetting, sources: [] },
+          { dir: baseDir, log },
+        );
+        expect(processed.merger.name).toBe('federation');
+
+        const lookups: Array<{ skus: string[]; tenant: string }> = [];
+        const catalogSchema = makeExecutableSchema({
+          typeDefs: /* GraphQL */ `
+            type Query {
+              products: [Product!]!
+            }
+            type Subscription {
+              updated: String
+            }
+            type Product {
+              sku: String!
+              name: String!
+            }
+          `,
+          resolvers: {
+            Query: { products: () => [{ sku: 's1', name: 'Hammer' }] },
+            Subscription: {
+              updated: {
+                subscribe: async function* () {
+                  yield 'fromCatalog';
+                },
+                resolve: (value: string) => value,
+              },
+            },
+          },
+        });
+        const pricingSchema = makeExecutableSchema({
+          typeDefs: /* GraphQL */ `
+            type Query {
+              pricesBySkus(skus: [String!]!, tenant: String!): [Product]
+            }
+            type Subscription {
+              updated: String
+            }
+            type Product {
+              sku: String!
+              price: Int
+            }
+          `,
+          resolvers: {
+            Query: {
+              pricesBySkus: (_: unknown, args: { skus: string[]; tenant: string }) => {
+                lookups.push(args);
+                return args.skus.map(sku => ({ sku, price: args.tenant === 'west' ? 99 : -1 }));
+              },
+            },
+            Subscription: {
+              updated: {
+                subscribe: async function* () {
+                  yield 'fromPricing';
+                },
+                resolve: (value: string) => value,
+              },
+            },
+          },
+        });
+
+        const mesh = await getMesh({
+          ...processed,
+          pubsub,
+          sources: [
+            {
+              name: 'catalog',
+              handler: {
+                getMeshSource: async () => ({ schema: catalogSchema }),
+              } as MeshResolvedSource['handler'],
+              transforms: [],
+            },
+            {
+              name: 'pricing',
+              handler: {
+                getMeshSource: async () => ({
+                  schema: pricingSchema,
+                  merge: {
+                    Product: {
+                      selectionSet: '{ sku }',
+                      fieldName: 'pricesBySkus',
+                      key: ({ sku }: { sku: string }) => sku,
+                      argsFromKeys: (skus: string[]) => ({ skus, tenant: 'west' }),
+                    },
+                  } as any,
+                }),
+              } as MeshResolvedSource['handler'],
+              transforms: [],
+            },
+          ],
+          transforms: [
+            new RenameRootFields((operation, fieldName) =>
+              operation === 'Subscription' && fieldName === 'productEvents'
+                ? 'renamedProductEvents'
+                : fieldName,
+            ) as any,
+          ],
+          additionalTypeDefs: [
+            parse(/* GraphQL */ `
+              extend type Subscription {
+                productEvents: Product @resolveTo(pubsubTopic: "stitching_alias_topic")
+              }
+            `),
+          ],
+        });
+
+        // 1. Handler merge config with argsFromKeys works.
+        expect(
+          await mesh.execute(
+            /* GraphQL */ `
+              {
+                products {
+                  sku
+                  name
+                  price
+                }
+              }
+            `,
+            {},
+          ),
+        ).toEqual({
+          data: { products: [{ sku: 's1', name: 'Hammer', price: 99 }] },
+        });
+        expect(lookups).toEqual([{ skus: ['s1'], tenant: 'west' }]);
+
+        // 2. Duplicate Subscription field loads and last source wins.
+        const dupIter = (await mesh.subscribe(
+          /* GraphQL */ `
+            subscription {
+              updated
+            }
+          `,
+          {},
+        )) as AsyncIterableIterator<any>;
+        expect((await dupIter.next()).value).toEqual({ data: { updated: 'fromPricing' } });
+        await dupIter.return?.();
+
+        // 3. Wrapped @resolveTo subscription still routes through backbone.
+        const evIter = (await mesh.subscribe(
+          /* GraphQL */ `
+            subscription {
+              renamedProductEvents {
+                sku
+                name
+              }
+            }
+          `,
+          {},
+        )) as AsyncIterableIterator<any>;
+        const nextEv = evIter.next();
+        pubsub.publish('stitching_alias_topic', { sku: 's1', name: 'Hammer' });
+        expect((await nextEv).value).toEqual({
+          data: { renamedProductEvents: { sku: 's1', name: 'Hammer' } },
+        });
+        await evIter.return?.();
+
+        await mesh.destroy();
+      },
+    );
   });
 });

@@ -38,7 +38,7 @@ export interface Config {
   )[];
   cache?: Cache;
   /**
-   * Merge method
+   * Merge method (defaults to "federation"; "bare", "stitching", and their package-name forms are accepted as aliases of "federation")
    */
   merger?: string;
   /**

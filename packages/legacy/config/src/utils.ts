@@ -26,6 +26,33 @@ interface GetPackageOptions {
   additionalPrefixes?: string[];
 }
 
+const LEGACY_MERGER_ALIAS_PARAM_CASES = new Set([
+  'bare',
+  'merger-bare',
+  'stitching',
+  'merger-stitching',
+]);
+
+const LEGACY_MERGER_ALIAS_PACKAGE_NAMES = new Set([
+  '@graphql-mesh/merger-bare',
+  '@graphql-mesh/merger-stitching',
+]);
+
+/**
+ * Maps legacy `bare` and `stitching` merger names (short names, prefixed names,
+ * and `@graphql-mesh/merger-*` package names) to `federation`.
+ */
+export function resolveLegacyMergerName(name: string): string {
+  const trimmed = name.trim();
+  if (
+    LEGACY_MERGER_ALIAS_PACKAGE_NAMES.has(trimmed.toLowerCase()) ||
+    LEGACY_MERGER_ALIAS_PARAM_CASES.has(paramCase(trimmed))
+  ) {
+    return 'federation';
+  }
+  return name;
+}
+
 export async function getPackage<T>({
   name,
   type,
@@ -33,8 +60,9 @@ export async function getPackage<T>({
   cwd,
   additionalPrefixes = [],
 }: GetPackageOptions): Promise<ResolvedPackage<T>> {
-  const casedName = paramCase(name);
   const casedType = paramCase(type);
+  const effectiveName = casedType === 'merger' ? resolveLegacyMergerName(name) : name;
+  const casedName = paramCase(effectiveName);
   const prefixes = ['@graphql-mesh/', ...additionalPrefixes];
   const initialPossibleNames = [
     casedName,
@@ -51,10 +79,10 @@ export async function getPackage<T>({
   for (const possibleName of initialPossibleNames) {
     possibleNames.push(possibleName);
   }
-  if (name.includes('-')) {
-    possibleNames.push(name);
+  if (effectiveName.includes('-')) {
+    possibleNames.push(effectiveName);
   }
-  const possibleModules = possibleNames.concat(path.resolve(cwd, name));
+  const possibleModules = possibleNames.concat(path.resolve(cwd, effectiveName));
 
   for (const moduleName of possibleModules) {
     try {

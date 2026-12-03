@@ -35,6 +35,7 @@ import {
   resolveCache,
   resolveCustomFetch,
   resolveDocuments,
+  resolveLegacyMergerName,
   resolveLogger,
   resolvePubSub,
 } from './utils.js';
@@ -482,14 +483,14 @@ export async function processConfig(
     }
   }
 
-  let mergerName = config.merger || 'federation';
+  const configuredMergerName = config.merger || 'federation';
+  const mergerName = resolveLegacyMergerName(configuredMergerName);
 
-  // Breaking: `merger-bare` / `merger-stitching` removed — federation is the only merger.
-  if (mergerName === 'bare' || mergerName === 'stitching') {
+  // `merger-bare` and `merger-stitching` packages were removed; keep their names as aliases of `federation`.
+  if (mergerName !== configuredMergerName) {
     log.warn(
-      `merger: ${mergerName} was removed; using federation (under-the-hood Supergraph) instead`,
+      `merger: "${configuredMergerName}" is aliased to "federation" (under-the-hood Supergraph).`,
     );
-    mergerName = 'federation';
   }
 
   const { resolved: Merger, moduleName: mergerModuleName } = await getPackage<MeshMergerLibrary>({

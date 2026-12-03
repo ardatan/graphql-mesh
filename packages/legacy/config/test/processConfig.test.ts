@@ -1,6 +1,8 @@
+import { Logger } from '@graphql-hive/logger';
 import { path as pathModule } from '@graphql-mesh/cross-helpers';
-import { writeFile } from '@graphql-mesh/utils';
+import { defaultImportFn, writeFile } from '@graphql-mesh/utils';
 import { processConfig } from '../src/process.js';
+import { getPackage, resolveLegacyMergerName } from '../src/utils.js';
 
 describe('processConfig', () => {
   const generatedMeshConfiguration = '.mesh';
@@ -84,5 +86,90 @@ describe('processConfig', () => {
     const allCodes = [...processed.codes].join('\n');
     expect(allCodes).toContain('directive @resolveTo');
     expect(allCodes).not.toContain('additionalResolversFromTypeDefs');
+  });
+
+  describe('legacy merger aliases', () => {
+    const aliasSpellings = [
+      'bare',
+      'Bare',
+      'merger-bare',
+      'mergerBare',
+      '@graphql-mesh/merger-bare',
+      'stitching',
+      'Stitching',
+      'merger-stitching',
+      'mergerStitching',
+      '@graphql-mesh/merger-stitching',
+    ];
+
+    it.each(aliasSpellings)(
+      'aliases merger "%s" to federation in processConfig and generated code',
+      async merger => {
+        const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+        try {
+          const processed = await processConfig(
+            {
+              merger,
+              sources: [],
+            },
+            {
+              dir: __dirname,
+              generateCode: true,
+            },
+          );
+          expect(processed.merger.name).toBe('federation');
+          const allCodes = [...processed.codes].join('\n');
+          expect(allCodes).toContain('@graphql-mesh/merger-federation');
+          expect(allCodes).not.toContain('@graphql-mesh/merger-bare');
+          expect(allCodes).not.toContain('@graphql-mesh/merger-stitching');
+          expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('aliased to "federation"'));
+        } finally {
+          warnSpy.mockRestore();
+        }
+      },
+    );
+
+    it.each([
+      'bare',
+      'merger-bare',
+      '@graphql-mesh/merger-bare',
+      'stitching',
+      'merger-stitching',
+      '@graphql-mesh/merger-stitching',
+    ])('resolves getPackage(%s, merger) to @graphql-mesh/merger-federation', async name => {
+      const resolved = await getPackage({
+        name,
+        type: 'merger',
+        importFn: defaultImportFn,
+        cwd: __dirname,
+      });
+      expect(resolved.moduleName).toBe('@graphql-mesh/merger-federation');
+      expect(typeof resolved.resolved).toBe('function');
+    });
+
+    it('keeps federation and custom merger names untouched without warning', async () => {
+      expect(resolveLegacyMergerName('federation')).toBe('federation');
+      expect(resolveLegacyMergerName('@graphql-mesh/merger-federation')).toBe(
+        '@graphql-mesh/merger-federation',
+      );
+      expect(resolveLegacyMergerName('./custom-merger.js')).toBe('./custom-merger.js');
+
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      try {
+        const processed = await processConfig(
+          {
+            merger: '@graphql-mesh/merger-federation',
+            sources: [],
+          },
+          {
+            dir: __dirname,
+          },
+        );
+        expect(processed.merger.name).toBe('federation');
+        expect(warnSpy).not.toHaveBeenCalled();
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
   });
 });

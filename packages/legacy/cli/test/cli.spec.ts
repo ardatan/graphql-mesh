@@ -2,7 +2,22 @@
 import { pathToFileURL } from 'node:url';
 import { fs, path as pathModule } from '@graphql-mesh/cross-helpers';
 import { writeSupergraphThenGenerate } from '../src/commands/write-supergraph-artifacts';
+import { validateConfig } from '../src/config';
 import { DEFAULT_CLI_PARAMS, graphqlMesh } from '../src/index';
+
+describe('validateConfig (merger aliases)', () => {
+  it.each([
+    'bare',
+    'stitching',
+    '@graphql-mesh/merger-bare',
+    '@graphql-mesh/merger-stitching',
+    'federation',
+  ])('accepts merger "%s" under the JSON config schema', merger => {
+    expect(() =>
+      validateConfig({ merger, sources: [] }, '.meshrc.yml', 'test', true),
+    ).not.toThrow();
+  });
+});
 
 describe('writeSupergraphThenGenerate (dev artifacts ordering)', () => {
   it('generates only after the supergraph write finished and adds the import when it succeeded', async () => {

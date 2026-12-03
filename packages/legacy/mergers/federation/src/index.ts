@@ -53,9 +53,10 @@ export type UnderthehoodOnSubgraphExecute = (
 ) => ReturnType<Executor>;
 
 /**
- * Sole merger for legacy Mesh (breaking: `merger-stitching` / `merger-bare` removed).
+ * Sole merger for legacy Mesh (`merger-stitching` and `merger-bare` packages were removed;
+ * their config names and package names are accepted as aliases of `federation`).
  *
- * Sources → subgraphs like Mesh v2 (`composeSubgraphs`), then:
+ * Sources -> subgraphs like Mesh v2 (`composeSubgraphs`), then:
  * - `getMesh` / `createMeshHTTPHandler`: `handleFederationSupergraph` with in-process
  *   source executors; HTTP serve runs Hive Gateway under the hood on the Supergraph SDL.
  * - Artifacts: emit Supergraph SDL for Hive Gateway (standard `@transport` resolution).
