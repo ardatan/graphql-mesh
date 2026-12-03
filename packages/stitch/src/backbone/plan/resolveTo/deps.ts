@@ -123,6 +123,13 @@ export function rememberResolveToRssRemap(
 ): void {
   const mapKey = `${typeName}.${fieldName}`;
   const remaps = planCtx.resolveToRssRemaps.get(mapKey) ?? {};
+  // Collapse remap chains so repeated isolation of the same dependency maps
+  // every earlier source key straight to the final alias.
+  for (const [from, to] of Object.entries(remaps)) {
+    if (to === naturalKey) {
+      remaps[from] = alias;
+    }
+  }
   remaps[naturalKey] = alias;
   planCtx.resolveToRssRemaps.set(mapKey, remaps);
 }

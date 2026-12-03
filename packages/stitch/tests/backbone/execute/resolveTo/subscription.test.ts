@@ -1,4 +1,5 @@
 import {
+  GraphQLError,
   GraphQLScalarType,
   Kind,
   parse,
@@ -283,15 +284,16 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       }
     `);
 
-    // The plan still carries a continue hop for merged Product fields (the
-    // executor hydrates missing fields instead of running it on stitched schemas).
+    // Merged entity fields are hydrated per event by hydrateEventPayload (so
+    // event leaves win), leaving hop.continue empty when there are no nested
+    // gateway-local hops.
     const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
     const plan = buildStitchPlan(schema, operation, {});
     const hop = findRootSubscription(plan.root) as Extract<
       StitchPlanNode,
       { kind: 'Subscription' }
     >;
-    expect(hop.continue).toBeTruthy();
+    expect(hop.continue).toBeUndefined();
 
     const result = await executor({ document, context: { pubsub } });
     assertAsyncIterable<ExecutionResult>(result);
@@ -2140,6 +2142,1648 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       expect(result).toMatchObject({
         data: null,
         errors: [{ message: expect.stringContaining('id') }],
+      });
+    });
+  });
+
+  describe('nested gateway-local @resolveTo hops on event payloads', () => {
+    function makeNestedLocalSchema(
+      opts: {
+        mergeProduct?: boolean;
+        mergeReview?: boolean;
+        onProductLookup?: (id: string) => void;
+        onAuthorLookup?: (id: string, lang?: string | null) => void;
+        onAuthorsBatch?: (ids: string[]) => void;
+      } = {},
+    ) {
+      const products = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          interface Event {
+            id: ID!
+          }
+          type ProductEvent implements Event {
+            id: ID!
+            authorId: ID
+          }
+          type OtherEvent implements Event {
+            id: ID!
+            note: String
+          }
+          union EventUnion = ProductEvent | OtherEvent
+          type Details {
+            authorId: ID
+          }
+          type Profile {
+            id: ID!
+            bio: String
+          }
+          type Review {
+            id: ID!
+          }
+          type OrderItem {
+            sku: ID!
+          }
+          type Order {
+            id: ID!
+            items: [OrderItem!]!
+          }
+          type Product {
+            id: ID!
+            name: String!
+            authorId: ID
+            details: Details
+            review: Review
+            profile(lang: String!): Profile
+            subProduct: Product
+          }
+          type Query {
+            productById(id: ID!): Product
+          }
+        `,
+        resolvers: {
+          Query: {
+            productById: (_: unknown, { id }: { id: string }) => {
+              opts.onProductLookup?.(id);
+              return {
+                id,
+                name: `stored-${id}`,
+                authorId: `a-${id}`,
+                review: { id: `r-${id}` },
+              };
+            },
+          },
+          Product: {
+            profile: (parent: { id: string }, { lang }: { lang: string }) => ({
+              id: `${lang}-${parent.id}`,
+              bio: `Bio-${lang}-${parent.id}`,
+            }),
+          },
+        },
+      });
+      const reviews = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Review {
+            id: ID!
+            content: String
+            authorId: ID
+          }
+          type Query {
+            reviewById(id: ID!): Review
+          }
+        `,
+        resolvers: {
+          Query: {
+            reviewById: (_: unknown, { id }: { id: string }) => ({
+              id,
+              content: `content-${id}`,
+              authorId: `a-${id}`,
+            }),
+          },
+        },
+      });
+      const authors = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Author {
+            id: ID!
+            name: String!
+          }
+          type Query {
+            authorById(id: ID!, lang: String): Author
+            authorsByIds(ids: [ID!]!): [Author!]!
+            summary(name: String!): String
+          }
+        `,
+        resolvers: {
+          Query: {
+            authorById: (_: unknown, { id, lang }: { id: string; lang?: string | null }) => {
+              opts.onAuthorLookup?.(id, lang);
+              if (id === 'boom') {
+                throw new Error('author lookup failed');
+              }
+              return {
+                id,
+                name: lang ? `Author-${id}-${lang}` : `Author-${id}`,
+              };
+            },
+            authorsByIds: (_: unknown, { ids }: { ids: string[] }) => {
+              opts.onAuthorsBatch?.(ids);
+              return ids.map(id => ({ id, name: `BatchAuthor-${id}` }));
+            },
+            summary: (_: unknown, { name }: { name: string }) => `Summary(${name})`,
+          },
+        },
+      });
+      const bios = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Author {
+            id: ID!
+            bio: String!
+          }
+          type Query {
+            authorBio(id: ID!): Author
+          }
+        `,
+        resolvers: {
+          Query: {
+            authorBio: (_: unknown, { id }: { id: string }) => ({
+              id,
+              bio: `Bio-${id}`,
+            }),
+          },
+        },
+      });
+      return stitchSchemas({
+        subschemas: [
+          {
+            schema: products,
+            name: 'products',
+            ...(opts.mergeProduct
+              ? {
+                  merge: {
+                    Product: {
+                      selectionSet: '{ id }',
+                      fieldName: 'productById',
+                      args: ({ id }: { id: string }) => ({ id }),
+                    },
+                  },
+                }
+              : {}),
+          },
+          {
+            schema: reviews,
+            name: 'reviews',
+            ...(opts.mergeReview
+              ? {
+                  merge: {
+                    Review: {
+                      selectionSet: '{ id }',
+                      fieldName: 'reviewById',
+                      args: ({ id }: { id: string }) => ({ id }),
+                    },
+                  },
+                }
+              : {}),
+          },
+          {
+            schema: authors,
+            name: 'authors',
+          },
+          {
+            schema: bios,
+            name: 'bios',
+            merge: {
+              Author: {
+                selectionSet: '{ id }',
+                fieldName: 'authorBio',
+                args: ({ id }: { id: string }) => ({ id }),
+              },
+            },
+          },
+        ],
+        resolvers: {
+          Product: {
+            computedTag: (parent: { id: string }) => {
+              if (parent.id === 'throw-tag') {
+                throw new Error('computedTag failed');
+              }
+              if (parent.id === 'throw-located') {
+                throw new GraphQLError('located tag failed', { path: ['lookup'] });
+              }
+              if (parent.id === 'throw-nested-located') {
+                throw new GraphQLError('nested located tag failed', {
+                  path: ['computedTag', 'inner'],
+                });
+              }
+              return `tag-${parent.id}`;
+            },
+            asyncTag: async (parent: { id: string }) => {
+              await new Promise(resolve => setTimeout(resolve, 15));
+              return `async-${parent.id}`;
+            },
+            fixedSlotDetails: (parent: { authorId?: string }) => {
+              const obj: Record<string, unknown> = { authorId: parent.authorId ?? 'a-fixed' };
+              Object.defineProperty(obj, 'author', {
+                value: null,
+                writable: true,
+                enumerable: true,
+                configurable: false,
+              });
+              return obj;
+            },
+          },
+        },
+        typeDefs: [
+          RESOLVE_TO_TYPEDEFS,
+          /* GraphQL */ `
+            directive @pubsubOperation(
+              pubsubTopic: String!
+              filterBy: String
+              result: String
+            ) on FIELD_DEFINITION
+            extend schema {
+              subscription: Subscription
+            }
+            extend type Product {
+              author(lang: String): Author
+                @resolveTo(
+                  sourceName: "authors"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "authorById"
+                  sourceArgs: { id: "{root.authorId}", lang: "{args.lang}" }
+                )
+              authorSummary: String
+                @resolveTo(
+                  sourceName: "authors"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "summary"
+                  sourceArgs: { name: "{root.author.name}" }
+                )
+              reviewAuthor: Author
+                @resolveTo(
+                  sourceName: "authors"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "authorById"
+                  sourceArgs: { id: "{root.review.authorId}" }
+                )
+              trSummary: String
+                @resolveTo(
+                  requiredSelectionSet: "{ profile(lang: \\"tr\\") { id } }"
+                  sourceName: "authors"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "summary"
+                  sourceArgs: { name: "{root.profile.id}" }
+                )
+              tagSummary: String
+                @resolveTo(
+                  sourceName: "authors"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "summary"
+                  sourceArgs: { name: "{root.asyncTag}" }
+                )
+              asyncTag: String
+              fixedSlotDetails: Details
+              computedTag: String
+            }
+            extend type Details {
+              author(lang: String): Author
+                @resolveTo(
+                  sourceName: "authors"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "authorById"
+                  sourceArgs: { id: "{root.authorId}", lang: "{args.lang}" }
+                )
+            }
+            extend type Review {
+              author: Author
+                @resolveTo(
+                  sourceName: "authors"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "authorById"
+                  sourceArgs: { id: "{root.authorId}" }
+                )
+            }
+            extend type ProductEvent {
+              author: Author
+                @resolveTo(
+                  sourceName: "authors"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "authorById"
+                  sourceArgs: { id: "{root.authorId}" }
+                )
+            }
+            extend type OrderItem {
+              author: Author
+                @resolveTo(
+                  sourceName: "authors"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "authorsByIds"
+                  keysArg: "ids"
+                  keyField: "sku"
+                  valueKeyField: "id"
+                )
+            }
+            type Subscription {
+              newProduct: Product! @resolveTo(pubsubTopic: "new_product")
+              newProducts: [Product!]! @resolveTo(pubsubTopic: "new_products")
+              newGroups: [[Product!]!]! @resolveTo(pubsubTopic: "new_groups")
+              newEvent: Event! @resolveTo(pubsubTopic: "new_event")
+              newUnionEvent: EventUnion! @resolveTo(pubsubTopic: "new_union_event")
+              orderCreated: Order! @resolveTo(pubsubTopic: "order_created")
+              pubsubProduct: Product! @pubsubOperation(pubsubTopic: "pubsub_product")
+            }
+          `,
+        ],
+      });
+    }
+
+    async function firstEvent(
+      schema: GraphQLSchema,
+      document: string,
+      topic: string,
+      payload: unknown,
+      variables?: Record<string, any>,
+    ) {
+      await using pubsub = new MemPubSub();
+      const executor = getBackboneExecutorBySchema(schema);
+      const result = await executor({
+        document: parse(document),
+        variables,
+        context: { pubsub },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      setTimeout(() => pubsub.publish(topic, payload), 0);
+      const next = await iter.next();
+      await iter.return?.();
+      return next.value as ExecutionResult;
+    }
+
+    it('resolves nested @resolveTo on a non-merged subscription payload', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              name
+              author {
+                id
+                name
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '1', name: 'Desk', authorId: 'a1' },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '1',
+          name: 'Desk',
+          author: { id: 'a1', name: 'Author-a1' },
+        },
+      });
+    });
+
+    it('resolves nested @resolveTo on a merged payload while keeping event leaves', async () => {
+      const productLookups: string[] = [];
+      const event = await firstEvent(
+        makeNestedLocalSchema({
+          mergeProduct: true,
+          onProductLookup: id => productLookups.push(id),
+        }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              name
+              author {
+                id
+                name
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '1', name: 'EventDesk', authorId: 'a1' },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(productLookups).toEqual([]);
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '1',
+          name: 'EventDesk',
+          author: { id: 'a1', name: 'Author-a1' },
+        },
+      });
+    });
+
+    it('hydrates missing @resolveTo key deps from merged subschema before running the local hop', async () => {
+      const productLookups: string[] = [];
+      const event = await firstEvent(
+        makeNestedLocalSchema({
+          mergeProduct: true,
+          onProductLookup: id => productLookups.push(id),
+        }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              name
+              author {
+                id
+                name
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '7', name: 'EventDesk' },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(productLookups).toEqual(['7']);
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '7',
+          name: 'EventDesk',
+          author: { id: 'a-7', name: 'Author-a-7' },
+        },
+      });
+    });
+
+    it('resolves @resolveTo inside non-merged intermediate objects and merged nested objects', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema({ mergeProduct: true, mergeReview: true }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              name
+              details {
+                author {
+                  id
+                  name
+                }
+              }
+              review {
+                id
+                content
+                author {
+                  id
+                  name
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '10', name: 'EventDesk', details: { authorId: 'd10' } },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '10',
+          name: 'EventDesk',
+          details: { author: { id: 'd10', name: 'Author-d10' } },
+          review: {
+            id: 'r-10',
+            content: 'content-r-10',
+            author: { id: 'a-r-10', name: 'Author-a-r-10' },
+          },
+        },
+      });
+    });
+
+    it('runs batched @resolveTo (keysArg/keyField) across list items in a single subgraph call', async () => {
+      const batches: string[][] = [];
+      const event = await firstEvent(
+        makeNestedLocalSchema({
+          onAuthorsBatch: ids => batches.push(ids),
+        }),
+        /* GraphQL */ `
+          subscription {
+            orderCreated {
+              id
+              items {
+                sku
+                author {
+                  id
+                  name
+                }
+              }
+            }
+          }
+        `,
+        'order_created',
+        { id: 'o1', items: [{ sku: 's1' }, { sku: 's2' }] },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(batches).toEqual([['s1', 's2']]);
+      expect(event.data).toEqual({
+        orderCreated: {
+          id: 'o1',
+          items: [
+            { sku: 's1', author: { id: 's1', name: 'BatchAuthor-s1' } },
+            { sku: 's2', author: { id: 's2', name: 'BatchAuthor-s2' } },
+          ],
+        },
+      });
+    });
+
+    it('resolves nested @resolveTo on a list-valued subscription root', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newProducts {
+              id
+              author {
+                id
+                name
+              }
+            }
+          }
+        `,
+        'new_products',
+        Object.freeze([
+          Object.freeze({ id: '1', name: 'A', authorId: 'a1' }),
+          Object.freeze({ id: '2', name: 'B', authorId: 'a2' }),
+        ]),
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProducts: [
+          { id: '1', author: { id: 'a1', name: 'Author-a1' } },
+          { id: '2', author: { id: 'a2', name: 'Author-a2' } },
+        ],
+      });
+    });
+
+    it('resolves @resolveTo under interface and union inline fragments', async () => {
+      const schema = makeNestedLocalSchema();
+      const interfaceEvent = await firstEvent(
+        schema,
+        /* GraphQL */ `
+          subscription {
+            newEvent {
+              id
+              ... on ProductEvent {
+                author {
+                  id
+                  name
+                }
+              }
+              ... on OtherEvent {
+                note
+              }
+            }
+          }
+        `,
+        'new_event',
+        { __typename: 'ProductEvent', id: '1', authorId: 'a1' },
+      );
+      expect(interfaceEvent.errors).toBeUndefined();
+      expect(interfaceEvent.data).toEqual({
+        newEvent: { id: '1', author: { id: 'a1', name: 'Author-a1' } },
+      });
+
+      const unionEvent = await firstEvent(
+        schema,
+        /* GraphQL */ `
+          subscription {
+            newUnionEvent {
+              __typename
+              ... on ProductEvent {
+                id
+                author {
+                  id
+                  name
+                }
+              }
+              ... on OtherEvent {
+                id
+                note
+              }
+            }
+          }
+        `,
+        'new_union_event',
+        { __typename: 'ProductEvent', id: '2', authorId: 'a2' },
+      );
+      expect(unionEvent.errors).toBeUndefined();
+      expect(unionEvent.data).toEqual({
+        newUnionEvent: {
+          __typename: 'ProductEvent',
+          id: '2',
+          author: { id: 'a2', name: 'Author-a2' },
+        },
+      });
+
+      const otherUnionEvent = await firstEvent(
+        schema,
+        /* GraphQL */ `
+          subscription {
+            newUnionEvent {
+              __typename
+              ... on ProductEvent {
+                id
+                author {
+                  id
+                  name
+                }
+              }
+              ... on OtherEvent {
+                id
+                note
+              }
+            }
+          }
+        `,
+        'new_union_event',
+        { __typename: 'OtherEvent', id: '3', note: 'hello' },
+      );
+      expect(otherUnionEvent.errors).toBeUndefined();
+      expect(otherUnionEvent.data).toEqual({
+        newUnionEvent: { __typename: 'OtherEvent', id: '3', note: 'hello' },
+      });
+    });
+
+    it('resolves @resolveTo under aliased nested parents and keeps sibling aliases isolated', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            p: newProduct {
+              id
+              d1: details {
+                writer: author(lang: "en") {
+                  name
+                }
+              }
+              d2: details {
+                writer: author(lang: "tr") {
+                  name
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '1', name: 'Desk', details: { authorId: 'a1' } },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        p: {
+          id: '1',
+          d1: { writer: { name: 'Author-a1-en' } },
+          d2: { writer: { name: 'Author-a1-tr' } },
+        },
+      });
+    });
+
+    it('does not leak an aliased parent into another selection sharing the alias name', async () => {
+      const doc = /* GraphQL */ `
+        subscription {
+          newProduct {
+            details: review {
+              author {
+                name
+              }
+            }
+            d: details {
+              author {
+                name
+              }
+            }
+          }
+        }
+      `;
+      const absentDetails = await firstEvent(makeNestedLocalSchema(), doc, 'new_product', {
+        id: '3',
+        name: 'Desk',
+        review: { id: '3', authorId: 'a3' },
+      });
+      expect(absentDetails.errors).toBeUndefined();
+      expect(absentDetails.data).toEqual({
+        newProduct: {
+          details: { author: { name: 'Author-a3' } },
+          d: null,
+        },
+      });
+
+      const bothPresent = await firstEvent(makeNestedLocalSchema(), doc, 'new_product', {
+        id: '3',
+        name: 'Desk',
+        review: { id: '3', authorId: 'a-review' },
+        details: { authorId: 'a-details' },
+      });
+      expect(bothPresent.errors).toBeUndefined();
+      expect(bothPresent.data).toEqual({
+        newProduct: {
+          details: { author: { name: 'Author-a-review' } },
+          d: { author: { name: 'Author-a-details' } },
+        },
+      });
+    });
+
+    it('runs merged follow-ups after @resolveTo and chained sibling @resolveTo hops', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              author {
+                id
+                name
+                bio
+              }
+              authorSummary
+              computedTag
+            }
+          }
+        `,
+        'new_product',
+        { id: '5', name: 'Desk', authorId: 'a5' },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '5',
+          author: { id: 'a5', name: 'Author-a5', bio: 'Bio-a5' },
+          authorSummary: 'Summary(Author-a5)',
+          computedTag: 'tag-5',
+        },
+      });
+    });
+
+    it('does not mutate frozen or shared nested payloads when running local hops', async () => {
+      await using pubsub = new MemPubSub();
+      const executor = getBackboneExecutorBySchema(makeNestedLocalSchema());
+      const document = parse(/* GraphQL */ `
+        subscription {
+          newProduct {
+            id
+            details {
+              author {
+                id
+                name
+              }
+            }
+          }
+        }
+      `);
+      const open = async () => {
+        const result = await executor({ document, context: { pubsub } });
+        assertAsyncIterable<ExecutionResult>(result);
+        return result[Symbol.asyncIterator]();
+      };
+      const [a, b] = [await open(), await open()];
+      const payload = Object.freeze({
+        id: '9',
+        name: 'Desk',
+        details: Object.freeze({ authorId: 'a9' }),
+      });
+      setTimeout(() => pubsub.publish('new_product', payload), 0);
+      const [first, second] = await Promise.all([a.next(), b.next()]);
+      for (const step of [first, second]) {
+        expect(step.value).toEqual({
+          data: {
+            newProduct: { id: '9', details: { author: { id: 'a9', name: 'Author-a9' } } },
+          },
+        });
+      }
+      expect(payload.details).toEqual({ authorId: 'a9' });
+      await a.return?.();
+      await b.return?.();
+    });
+
+    it('skips nested @resolveTo when gated off by @include', async () => {
+      const authorLookups: string[] = [];
+      const event = await firstEvent(
+        makeNestedLocalSchema({
+          onAuthorLookup: id => authorLookups.push(id),
+        }),
+        /* GraphQL */ `
+          subscription ($withAuthor: Boolean!) {
+            newProduct {
+              id
+              author @include(if: $withAuthor) {
+                id
+                name
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '1', name: 'Desk', authorId: 'a1' },
+        { withAuthor: false },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(authorLookups).toEqual([]);
+      expect(event.data).toEqual({ newProduct: { id: '1' } });
+    });
+
+    it('surfaces errors from a failing nested @resolveTo without killing the stream', async () => {
+      await using pubsub = new MemPubSub();
+      const executor = getBackboneExecutorBySchema(makeNestedLocalSchema());
+      const result = await executor({
+        document: parse(/* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              author {
+                id
+                name
+              }
+            }
+          }
+        `),
+        context: { pubsub },
+      });
+      assertAsyncIterable<ExecutionResult>(result);
+      const iter = result[Symbol.asyncIterator]();
+      setTimeout(() => {
+        pubsub.publish('new_product', { id: '1', name: 'Bad', authorId: 'boom' });
+        pubsub.publish('new_product', { id: '2', name: 'Good', authorId: 'a2' });
+      }, 0);
+      const first = await iter.next();
+      expect(first.done).toBe(false);
+      expect(first.value?.data).toEqual({ newProduct: { id: '1', author: null } });
+      expect(first.value?.errors?.[0]?.message).toContain('author lookup failed');
+      expect(first.value?.errors?.[0]?.path).toEqual(['newProduct', 'author']);
+
+      const second = await iter.next();
+      expect(second).toMatchObject({
+        done: false,
+        value: {
+          data: { newProduct: { id: '2', author: { id: 'a2', name: 'Author-a2' } } },
+        },
+      });
+      expect(second.value?.errors).toBeUndefined();
+      await iter.return?.();
+    });
+
+    it('resolves nested @resolveTo on @pubsubOperation subscriptions too', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            pubsubProduct {
+              id
+              author {
+                id
+                name
+              }
+            }
+          }
+        `,
+        'pubsub_product',
+        { id: '4', name: 'Chair', authorId: 'a4' },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        pubsubProduct: { id: '4', author: { id: 'a4', name: 'Author-a4' } },
+      });
+    });
+
+    it('carries non-local parent field @skip/@include gates into continuation hops', async () => {
+      const authorLookups: string[] = [];
+      const schema = makeNestedLocalSchema({
+        onAuthorLookup: id => authorLookups.push(id),
+      });
+
+      const literalSkipped = await firstEvent(
+        schema,
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              details @skip(if: true) {
+                author {
+                  name
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '1', name: 'Desk', details: { authorId: 'a1' } },
+      );
+      expect(literalSkipped.errors).toBeUndefined();
+      expect(authorLookups).toEqual([]);
+      expect(literalSkipped.data).toEqual({ newProduct: { id: '1' } });
+
+      const varDoc = /* GraphQL */ `
+        subscription ($withDetails: Boolean!) {
+          newProduct {
+            id
+            details @include(if: $withDetails) {
+              author {
+                name
+              }
+            }
+          }
+        }
+      `;
+      const varFalse = await firstEvent(
+        schema,
+        varDoc,
+        'new_product',
+        { id: '1', name: 'Desk', details: { authorId: 'a1' } },
+        { withDetails: false },
+      );
+      expect(varFalse.errors).toBeUndefined();
+      expect(authorLookups).toEqual([]);
+      expect(varFalse.data).toEqual({ newProduct: { id: '1' } });
+
+      const varTrue = await firstEvent(
+        schema,
+        varDoc,
+        'new_product',
+        { id: '1', name: 'Desk', details: { authorId: 'a1' } },
+        { withDetails: true },
+      );
+      expect(varTrue.errors).toBeUndefined();
+      expect(authorLookups).toEqual(['a1']);
+      expect(varTrue.data).toEqual({
+        newProduct: { id: '1', details: { author: { name: 'Author-a1' } } },
+      });
+
+      authorLookups.length = 0;
+      const ungatedSibling = await firstEvent(
+        schema,
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              details @skip(if: true) {
+                author {
+                  name
+                }
+              }
+              details {
+                author {
+                  name
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '1', name: 'Desk', details: { authorId: 'a2' } },
+      );
+      expect(ungatedSibling.errors).toBeUndefined();
+      expect(authorLookups).toEqual(['a2']);
+      expect(ungatedSibling.data).toEqual({
+        newProduct: { id: '1', details: { author: { name: 'Author-a2' } } },
+      });
+    });
+
+    it('preserves enclosing fragment type conditions on nested inline and named spreads', async () => {
+      const authorLookups: string[] = [];
+      const eventsSub = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          interface Event {
+            id: ID!
+            authorId: ID
+          }
+          type ProductEvent implements Event {
+            id: ID!
+            authorId: ID
+          }
+          type OtherEvent implements Event {
+            id: ID!
+            authorId: ID
+            note: String
+          }
+          type Query {
+            _empty: String
+          }
+        `,
+      });
+      const authorsSub = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Author {
+            id: ID!
+            name: String!
+          }
+          type Query {
+            authorById(id: ID!): Author
+          }
+        `,
+        resolvers: {
+          Query: {
+            authorById: (_: unknown, { id }: { id: string }) => {
+              authorLookups.push(id);
+              return { id, name: `Author-${id}` };
+            },
+          },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          { schema: eventsSub, name: 'events' },
+          { schema: authorsSub, name: 'authors' },
+        ],
+        typeDefs: [
+          RESOLVE_TO_TYPEDEFS,
+          /* GraphQL */ `
+            extend schema {
+              subscription: Subscription
+            }
+            extend interface Event {
+              author: Author
+                @resolveTo(
+                  sourceName: "authors"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "authorById"
+                  sourceArgs: { id: "{root.authorId}" }
+                )
+            }
+            extend type ProductEvent {
+              author: Author
+                @resolveTo(
+                  sourceName: "authors"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "authorById"
+                  sourceArgs: { id: "{root.authorId}" }
+                )
+            }
+            extend type OtherEvent {
+              author: Author
+                @resolveTo(
+                  sourceName: "authors"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "authorById"
+                  sourceArgs: { id: "{root.authorId}" }
+                )
+            }
+            type Subscription {
+              newEvent: Event! @resolveTo(pubsubTopic: "new_event")
+            }
+          `,
+        ],
+      });
+
+      const inlineDoc = /* GraphQL */ `
+        subscription {
+          newEvent {
+            id
+            ... on ProductEvent {
+              ... on Event {
+                author {
+                  id
+                  name
+                }
+              }
+            }
+            ... on OtherEvent {
+              note
+            }
+          }
+        }
+      `;
+      const namedDoc = /* GraphQL */ `
+        fragment EventAuthor on Event {
+          author {
+            id
+            name
+          }
+        }
+        subscription {
+          newEvent {
+            id
+            ... on ProductEvent {
+              ...EventAuthor
+            }
+            ... on OtherEvent {
+              note
+            }
+          }
+        }
+      `;
+
+      for (const doc of [inlineDoc, namedDoc]) {
+        authorLookups.length = 0;
+        const other = await firstEvent(schema, doc, 'new_event', {
+          __typename: 'OtherEvent',
+          id: '2',
+          authorId: 'should-not-fetch',
+          note: 'hi',
+        });
+        expect(other.errors).toBeUndefined();
+        expect(authorLookups).toEqual([]);
+        expect(other.data).toEqual({ newEvent: { id: '2', note: 'hi' } });
+
+        const prod = await firstEvent(schema, doc, 'new_event', {
+          __typename: 'ProductEvent',
+          id: '1',
+          authorId: 'a1',
+        });
+        expect(prod.errors).toBeUndefined();
+        expect(authorLookups).toEqual(['a1']);
+        expect(prod.data).toEqual({
+          newEvent: { id: '1', author: { id: 'a1', name: 'Author-a1' } },
+        });
+      }
+    });
+
+    it('hydrates composite dependencies beneath non-merged event parents', async () => {
+      const productLookups: string[] = [];
+      const event = await firstEvent(
+        makeNestedLocalSchema({
+          mergeProduct: false,
+          mergeReview: true,
+          onProductLookup: id => productLookups.push(id),
+        }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              reviewAuthor {
+                id
+                name
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '1', name: 'Desk', review: { id: 'r1' } },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(productLookups).toEqual([]);
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '1',
+          reviewAuthor: { id: 'a-r1', name: 'Author-a-r1' },
+        },
+      });
+    });
+
+    it('clears a shadowing alias slot when the selected source is missing', async () => {
+      const authorLookups: string[] = [];
+      const schema = makeNestedLocalSchema({
+        onAuthorLookup: id => authorLookups.push(id),
+      });
+
+      const aliasOnly = await firstEvent(
+        schema,
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              details: review {
+                author {
+                  name
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '3', name: 'Desk', details: { authorId: 'from-details' } },
+      );
+      expect(aliasOnly.errors).toBeUndefined();
+      expect(authorLookups).toEqual([]);
+      expect(aliasOnly.data).toEqual({ newProduct: { details: null } });
+
+      const withSibling = await firstEvent(
+        schema,
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              details: review {
+                author {
+                  name
+                }
+              }
+              d: details {
+                author {
+                  name
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '3', name: 'Desk', details: { authorId: 'from-details' } },
+      );
+      expect(withSibling.errors).toBeUndefined();
+      expect(authorLookups).toEqual(['from-details']);
+      expect(withSibling.data).toEqual({
+        newProduct: {
+          details: null,
+          d: { author: { name: 'Author-from-details' } },
+        },
+      });
+    });
+
+    it('materializes prepared fields without assigning through getter-only publisher accessors', async () => {
+      const detailsValue = Object.freeze({ authorId: 'a-getter' });
+      const payload: Record<string, unknown> = { id: '11', name: 'Desk' };
+      Object.defineProperty(payload, 'details', {
+        get: () => detailsValue,
+        enumerable: true,
+        configurable: false,
+      });
+      Object.freeze(payload);
+
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              details {
+                author {
+                  id
+                  name
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        payload,
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '11',
+          details: { author: { id: 'a-getter', name: 'Author-a-getter' } },
+        },
+      });
+      const desc = Object.getOwnPropertyDescriptor(payload, 'details');
+      expect(typeof desc?.get).toBe('function');
+      expect(desc?.set).toBeUndefined();
+    });
+
+    it('respects fragment @include gates before extracting hydration dependencies', async () => {
+      const productLookups: string[] = [];
+      const schema = makeNestedLocalSchema({
+        mergeProduct: true,
+        onProductLookup: id => productLookups.push(id),
+      });
+      const doc = /* GraphQL */ `
+        subscription ($enabled: Boolean!) {
+          newProduct {
+            id
+            ... on Product @include(if: $enabled) {
+              author {
+                id
+                name
+              }
+            }
+          }
+        }
+      `;
+
+      const disabled = await firstEvent(
+        schema,
+        doc,
+        'new_product',
+        { id: '7', name: 'Desk' },
+        { enabled: false },
+      );
+      expect(disabled.errors).toBeUndefined();
+      expect(productLookups).toEqual([]);
+      expect(disabled.data).toEqual({ newProduct: { id: '7' } });
+
+      const enabled = await firstEvent(
+        schema,
+        doc,
+        'new_product',
+        { id: '7', name: 'Desk' },
+        { enabled: true },
+      );
+      expect(enabled.errors).toBeUndefined();
+      expect(productLookups).toEqual(['7']);
+      expect(enabled.data).toEqual({
+        newProduct: {
+          id: '7',
+          author: { id: 'a-7', name: 'Author-a-7' },
+        },
+      });
+    });
+
+    it('hydrates argued @resolveTo dependencies separately from client fields with other arguments', async () => {
+      const productLookups: string[] = [];
+      const event = await firstEvent(
+        makeNestedLocalSchema({
+          mergeProduct: true,
+          onProductLookup: id => productLookups.push(id),
+        }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              profile(lang: "en") {
+                bio
+              }
+              trSummary
+            }
+          }
+        `,
+        'new_product',
+        { id: '1', name: 'Desk', profile: { id: 'en-1', bio: 'Hello EN' } },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(productLookups).toEqual(['1']);
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '1',
+          profile: { bio: 'Hello EN' },
+          trSummary: 'Summary(tr-1)',
+        },
+      });
+    });
+
+    it('isolates argued @resolveTo dependencies across repeated selections of the same nested parent', async () => {
+      const productLookups: string[] = [];
+      const event = await firstEvent(
+        makeNestedLocalSchema({
+          mergeProduct: true,
+          onProductLookup: id => productLookups.push(id),
+        }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              subProduct {
+                id
+                profile(lang: "en") {
+                  bio
+                }
+              }
+              subProduct {
+                trSummary
+              }
+            }
+          }
+        `,
+        'new_product',
+        {
+          id: '1',
+          name: 'Outer',
+          subProduct: { id: '2', name: 'Inner', profile: { id: 'en-2', bio: 'Hello EN 2' } },
+        },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(productLookups).toContain('2');
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '1',
+          subProduct: {
+            id: '2',
+            profile: { bio: 'Hello EN 2' },
+            trSummary: 'Summary(tr-2)',
+          },
+        },
+      });
+    });
+
+    it('expands nested list layers before running local hops on event payloads', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newGroups {
+              id
+              author {
+                id
+                name
+              }
+            }
+          }
+        `,
+        'new_groups',
+        [[{ id: '1', name: 'A', authorId: 'a1' }], [{ id: '2', name: 'B', authorId: 'a2' }]],
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newGroups: [
+          [{ id: '1', author: { id: 'a1', name: 'Author-a1' } }],
+          [{ id: '2', author: { id: 'a2', name: 'Author-a2' } }],
+        ],
+      });
+    });
+
+    it('reports nested Island errors at the concrete event path including list indices', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newProducts {
+              id
+              computedTag
+            }
+          }
+        `,
+        'new_products',
+        [
+          { id: '1', name: 'Ok' },
+          { id: 'throw-tag', name: 'Bad' },
+        ],
+      );
+      expect(event.data).toEqual({
+        newProducts: [
+          { id: '1', computedTag: 'tag-1' },
+          { id: 'throw-tag', computedTag: null },
+        ],
+      });
+      expect(event.errors).toHaveLength(1);
+      expect(event.errors?.[0]?.message).toBe('computedTag failed');
+      expect(event.errors?.[0]?.path).toEqual(['newProducts', 1, 'computedTag']);
+    });
+
+    it('writes resolved local-hop values as own data properties over getter-only accessors', async () => {
+      const details: Record<string, unknown> = { authorId: 'a12' };
+      Object.defineProperty(details, 'author', {
+        get: () => null,
+        enumerable: true,
+        configurable: false,
+      });
+      Object.freeze(details);
+      const payload = Object.freeze({ id: '12', name: 'Desk', details });
+
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              details {
+                author {
+                  id
+                  name
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        payload,
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '12',
+          details: { author: { id: 'a12', name: 'Author-a12' } },
+        },
+      });
+      const desc = Object.getOwnPropertyDescriptor(details, 'author');
+      expect(typeof desc?.get).toBe('function');
+      expect(desc?.set).toBeUndefined();
+    });
+
+    it('rebases located GraphQLErrors thrown by nested Islands onto each concrete event path', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newProducts {
+              id
+              computedTag
+            }
+          }
+        `,
+        'new_products',
+        [
+          { id: '1', name: 'Ok' },
+          { id: 'throw-located', name: 'Located' },
+          { id: 'throw-nested-located', name: 'NestedLocated' },
+        ],
+      );
+      expect(event.data).toEqual({
+        newProducts: [
+          { id: '1', computedTag: 'tag-1' },
+          { id: 'throw-located', computedTag: null },
+          { id: 'throw-nested-located', computedTag: null },
+        ],
+      });
+      expect(event.errors).toHaveLength(2);
+      expect(event.errors?.[0]?.message).toBe('located tag failed');
+      expect(event.errors?.[0]?.path).toEqual(['newProducts', 1, 'computedTag']);
+      expect(event.errors?.[1]?.message).toBe('nested located tag failed');
+      expect(event.errors?.[1]?.path).toEqual(['newProducts', 2, 'computedTag', 'inner']);
+    });
+
+    it('updates non-configurable writable data properties returned by an Island without throwing', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              fixedSlotDetails {
+                author {
+                  id
+                  name
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '13', name: 'Desk', authorId: 'a13' },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '13',
+          fixedSlotDetails: {
+            author: { id: 'a13', name: 'Author-a13' },
+          },
+        },
+      });
+    });
+
+    it('waits for an asynchronous sibling Island write before running a @resolveTo hop that reads it', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              tagSummary
+              asyncTag
+            }
+          }
+        `,
+        'new_product',
+        { id: '14', name: 'Desk' },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '14',
+          tagSummary: 'Summary(async-14)',
+          asyncTag: 'async-14',
+        },
+      });
+    });
+
+    it('resolves repeated isolation chains to one final alias when a nested selection uses a reserved __mesh_rss_ alias', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema({ mergeProduct: true }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              profile(lang: "en") {
+                bio
+              }
+              trSummary
+              subProduct {
+                id
+                __mesh_rss_profile: profile(lang: "en") {
+                  bio
+                }
+                trSummary
+              }
+            }
+          }
+        `,
+        'new_product',
+        {
+          id: '1',
+          name: 'Outer',
+          profile: { id: 'en-1', bio: 'Hello EN 1' },
+          subProduct: { id: '2', name: 'Inner', profile: { id: 'en-2', bio: 'Hello EN 2' } },
+        },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '1',
+          profile: { bio: 'Hello EN 1' },
+          trSummary: 'Summary(tr-1)',
+          subProduct: {
+            id: '2',
+            __mesh_rss_profile: { bio: 'Hello EN 2' },
+            trSummary: 'Summary(tr-2)',
+          },
+        },
+      });
+    });
+
+    it('hydrates a single aliased field from its schema field when the alias shadows another schema field', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema({ mergeReview: true }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              details: review {
+                id
+                content
+                author {
+                  id
+                  name
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        {
+          id: '10',
+          name: 'Desk',
+          details: { authorId: 'from-details' },
+          review: { id: 'r10' },
+        },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '10',
+          details: {
+            id: 'r10',
+            content: 'content-r10',
+            author: { id: 'a-r10', name: 'Author-a-r10' },
+          },
+        },
       });
     });
   });

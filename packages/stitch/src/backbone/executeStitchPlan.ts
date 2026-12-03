@@ -4,6 +4,7 @@ import {
   getNamedType,
   getNullableType,
   GraphQLError,
+  isAbstractType,
   isInterfaceType,
   isLeafType,
   isListType,
@@ -63,6 +64,7 @@ import {
   resolveContextAncestor,
   stableStringifyContext,
 } from './contextArguments.js';
+import { defineDataProperty } from './execute/hydrateEventPayload.js';
 import { executeResolveToBatchFetch } from './execute/resolveTo/batch.js';
 import { executeSubscription, findRootSubscription } from './execute/resolveTo/subscription.js';
 import {
@@ -1411,27 +1413,34 @@ function emitSatisfiabilityIfUnresolvable(
   return true;
 }
 
-/** Local Island resolver throw → GraphQLError on the field path (no serviceName). */
+/** Local Island resolver throw -> GraphQLError on the field path (no serviceName). */
 function errorFromIslandThrow(
   err: unknown,
-  responseKey: string,
+  path: string | ReadonlyArray<string | number>,
   fieldNode?: FieldNode,
 ): GraphQLError {
+  const isRootString = typeof path === 'string';
+  const errorPath = isRootString ? [path] : [...path];
   if (err instanceof GraphQLError || isGraphQLErrorLike(err)) {
     const gqlErr = err as GraphQLError;
+    const resolvedPath = isRootString
+      ? gqlErr.path?.length
+        ? gqlErr.path
+        : errorPath
+      : [...errorPath, ...errorPathSuffixUnder(gqlErr.path, errorPath)];
     return new GraphQLError(gqlErr.message, {
       originalError: gqlErr instanceof Error ? gqlErr : undefined,
       nodes: gqlErr.nodes?.length ? gqlErr.nodes : fieldNode ? [fieldNode] : undefined,
       source: gqlErr.source,
       positions: gqlErr.positions,
-      path: gqlErr.path?.length ? gqlErr.path : [responseKey],
+      path: resolvedPath,
       extensions: gqlErr.extensions,
     });
   }
   return new GraphQLError(err instanceof Error ? err.message : String(err), {
     originalError: err instanceof Error ? err : undefined,
     nodes: fieldNode ? [fieldNode] : undefined,
-    path: [responseKey],
+    path: errorPath,
   });
 }
 
@@ -1967,16 +1976,22 @@ function collectEntitiesWithAncestorsAtPath(
       }
       const value = item[segment];
       if (Array.isArray(value)) {
-        for (let index = 0; index < value.length; index++) {
-          const el = value[index];
-          if (el != null && typeof el === 'object') {
-            next.push({
-              value: el,
-              ancestors: typeof item === 'object' ? [...frame.ancestors, item] : frame.ancestors,
-              gatewayPath: [...frame.gatewayPath, segment, index],
-            });
+        const ancestors = typeof item === 'object' ? [...frame.ancestors, item] : frame.ancestors;
+        const pushList = (arr: readonly unknown[], basePath: PathSegment[]) => {
+          for (let index = 0; index < arr.length; index++) {
+            const el = arr[index];
+            if (Array.isArray(el)) {
+              pushList(el, [...basePath, index]);
+            } else if (el != null && typeof el === 'object') {
+              next.push({
+                value: el,
+                ancestors,
+                gatewayPath: [...basePath, index],
+              });
+            }
           }
-        }
+        };
+        pushList(value, [...frame.gatewayPath, segment]);
       } else if (value != null && typeof value === 'object') {
         next.push({
           value,
@@ -3284,9 +3299,10 @@ function executeFetchNode(
           continue;
         }
         if (
-          declaringType &&
-          (isObjectType(declaringType) || isInterfaceType(declaringType)) &&
-          !parentMatchesIslandType(p, declaringType, ctx.schema)
+          (declaringType &&
+            (isObjectType(declaringType) || isInterfaceType(declaringType)) &&
+            !parentMatchesIslandType(p, declaringType, ctx.schema)) ||
+          !parentMatchesTypeGuard(p, node.parentTypeGuard, ctx.schema)
         ) {
           continue;
         }
@@ -3363,9 +3379,9 @@ function executeFetchNode(
           Object.prototype.hasOwnProperty.call(obj, responseKey) &&
           obj[responseKey] != null
         ) {
-          obj[responseKey] = mergeRootValues(obj[responseKey], fieldValue);
+          defineDataProperty(obj, responseKey, mergeRootValues(obj[responseKey], fieldValue));
         } else {
-          obj[responseKey] = fieldValue;
+          defineDataProperty(obj, responseKey, fieldValue);
         }
         markPlanResolvedField(obj, responseKey);
       };
@@ -4273,10 +4289,11 @@ function executeIslandNode(
             p != null &&
             typeof p === 'object' &&
             !seen.has(p) &&
-            parentMatchesIslandType(p, parentType, ctx.schema)
+            parentMatchesIslandType(p, parentType, ctx.schema) &&
+            parentMatchesTypeGuard(p, node.parentTypeGuard, ctx.schema)
           ) {
             seen.add(p);
-            p[responseKey] = typename;
+            defineDataProperty(p, responseKey, typename);
             markPlanResolvedField(p, responseKey);
           }
         }
@@ -4388,29 +4405,35 @@ function executeIslandNode(
 
   // Nested Island: resolve on every parent object at the flatten path(s).
   if (flattenPaths?.length) {
-    const parents: Array<Record<string, any>> = [];
-    const seen = new Set<Record<string, any>>();
+    const parentsWithPaths: Array<{
+      parent: Record<string, any>;
+      gatewayPaths: Array<Array<string | number>>;
+    }> = [];
+    const byParent = new Map<Record<string, any>, number>();
     for (const path of flattenPaths) {
-      for (const p of collectEntitiesAtPath(ctx.data, path)) {
+      for (const { entity: p, gatewayPath } of collectEntitiesAtPathWithPaths(ctx.data, path)) {
         if (
-          p != null &&
-          typeof p === 'object' &&
-          !seen.has(p) &&
-          parentMatchesIslandType(p, parentType, ctx.schema)
+          p == null ||
+          typeof p !== 'object' ||
+          !parentMatchesIslandType(p, parentType, ctx.schema) ||
+          !parentMatchesTypeGuard(p, node.parentTypeGuard, ctx.schema)
         ) {
-          seen.add(p);
-          parents.push(p);
+          continue;
         }
+        const existingIdx = byParent.get(p);
+        if (existingIdx != null) {
+          parentsWithPaths[existingIdx]!.gatewayPaths.push(gatewayPath);
+          continue;
+        }
+        byParent.set(p, parentsWithPaths.length);
+        parentsWithPaths.push({ parent: p, gatewayPaths: [gatewayPath] });
       }
     }
-    if (!parents.length) {
+    if (!parentsWithPaths.length) {
       return;
     }
-    const jobs = parents.map(parent => {
-      // Prefer the first flatten path as the gateway path prefix so
-      // checkResultAndHandleErrors relocates nested subgraph errors onto
-      // `propertyById.bookings.*` rather than a bare `bookings.*`.
-      const pathSegments: Array<string | number> = [...(flattenPaths[0] ?? []), responseKey];
+    const jobs = parentsWithPaths.map(({ parent, gatewayPaths }) => {
+      const pathSegments: Array<string | number> = [...(gatewayPaths[0] ?? []), responseKey];
       const info = {
         schema: ctx.schema,
         parentType,
@@ -4431,22 +4454,30 @@ function executeIslandNode(
           const harvested = harvestEmbeddedErrors(result, pathSegments, ctx.errors);
           // Same Shared-parent dual-write merge as resolveToWrite: keep both
           // composite selections when overlapping interface Islands match.
-          // Seeded parent properties are not prior plan writes — replace those.
+          // Seeded parent properties are not prior plan writes - replace those.
           if (
             harvested != null &&
             isPlanResolvedField(parent, responseKey) &&
             Object.prototype.hasOwnProperty.call(parent, responseKey) &&
             parent[responseKey] != null
           ) {
-            parent[responseKey] = mergeRootValues(parent[responseKey], harvested);
+            defineDataProperty(
+              parent,
+              responseKey,
+              mergeRootValues(parent[responseKey], harvested),
+            );
           } else {
-            parent[responseKey] = harvested;
+            defineDataProperty(parent, responseKey, harvested === undefined ? null : harvested);
           }
           markPlanResolvedField(parent, responseKey);
         },
         err => {
-          ctx.errors.push(errorFromIslandThrow(err, responseKey, node.fieldNode));
-          parent[responseKey] = null;
+          for (const gatewayPath of gatewayPaths) {
+            ctx.errors.push(
+              errorFromIslandThrow(err, [...gatewayPath, responseKey], node.fieldNode),
+            );
+          }
+          defineDataProperty(parent, responseKey, null);
           markPlanResolvedField(parent, responseKey);
         },
       );
@@ -4962,6 +4993,40 @@ export function parentMatchesIslandType(
   return isObjectType(runtime) && isTypeSubTypeOf(schema, runtime, parentType);
 }
 
+/**
+ * Additional guard from enclosing fragment type conditions
+ * (`... on ProductEvent { ... on Event { author } }`). Every listed type must
+ * be satisfied by the runtime parent's concrete `__typename`.
+ */
+export function parentMatchesTypeGuard(
+  parent: Record<string, any>,
+  parentTypeGuard: readonly string[] | undefined,
+  schema: GraphQLSchema,
+): boolean {
+  if (!parentTypeGuard?.length) {
+    return true;
+  }
+  const tn = parent.__typename;
+  if (typeof tn !== 'string') {
+    return false;
+  }
+  const runtime = schema.getType(tn);
+  if (!isObjectType(runtime)) {
+    return false;
+  }
+  for (const condName of parentTypeGuard) {
+    const condType = schema.getType(condName);
+    if (
+      condType == null ||
+      !(isObjectType(condType) || isAbstractType(condType)) ||
+      !isTypeSubTypeOf(schema, runtime, condType)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Plan flattenPaths share the same parent location as `abstractPath`. */
 function resolveToWriteFlattenPathsOverlap(
   concretePaths: PathSegment[][] | undefined,
@@ -5001,6 +5066,7 @@ function planHasActiveConcreteResolveToWrite(
       n.kind === 'Fetch' &&
       n.resolveToWrite?.responseKey === responseKey &&
       n.parentTypeName === concreteTypeName &&
+      parentMatchesTypeGuard({ __typename: concreteTypeName }, n.parentTypeGuard, ctx.schema) &&
       evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
       resolveToWriteFlattenPathsOverlap(n.flattenPaths, abstractFlattenPath)
     ) {
@@ -5011,6 +5077,7 @@ function planHasActiveConcreteResolveToWrite(
       n.kind === 'BatchFetch' &&
       n.resolveToBatch?.responseKey === responseKey &&
       n.resolveToBatch.parentTypeName === concreteTypeName &&
+      parentMatchesTypeGuard({ __typename: concreteTypeName }, n.parentTypeGuard, ctx.schema) &&
       evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
       resolveToWriteFlattenPathsOverlap(
         n.aliases.flatMap(a => a.flattenPaths),
@@ -5657,7 +5724,12 @@ export function executeStitchPlan(
     // Subscription hop yields an AsyncIterable; status flips EXECUTING ->
     // HYDRATED per event inside executeSubscription (never left EXECUTING on
     // the caller's context when the stream ends before the first event).
-    return executeSubscription(schema, subscriptionRoot, ctx);
+    return executeSubscription(
+      schema,
+      subscriptionRoot,
+      ctx,
+      plan.root === subscriptionRoot ? plan.schedule : undefined,
+    );
   }
 
   // Let root proxying / defaultMergedResolver know Island resolvers must use
