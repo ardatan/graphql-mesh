@@ -14,7 +14,8 @@ import {
   type GraphQLSchema,
   type SelectionNode,
 } from 'graphql';
-import type { StitchingInfo } from '@graphql-tools/delegate';
+import { getVariableValues, type StitchingInfo } from '@graphql-tools/delegate';
+import { shouldIncludeNode } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { resolveLocalFieldResult } from '../../resolveLocalFieldResult.js';
 import { readResolveToConfig } from '../plan/resolveTo/config.js';
@@ -41,6 +42,23 @@ export function cloneRecord(value: Record<string, unknown>): Record<string, unkn
 
 function hasOwn(value: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+/**
+ * Define an own writable data property on a cloned event record without
+ * invoking any getter-only accessor copied from the publisher's object.
+ */
+export function defineDataProperty(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
 }
 
 /**
@@ -109,11 +127,34 @@ function hydrateNestedSelections(
     return value;
   }
   const objectValue = value as Record<string, unknown>;
-  const fieldNodes = collectCompositeFieldNodes(
-    info.fieldNodes.flatMap(fieldNode => fieldNode.selectionSet?.selections ?? []),
-    concreteType,
-    info,
+  const rootSelections = info.fieldNodes.flatMap(
+    fieldNode => fieldNode.selectionSet?.selections ?? [],
   );
+  const compositeMap = new Map<string, FieldNode>();
+  collectCompositeFieldNodes(rootSelections, concreteType, info, compositeMap);
+  // Also walk composite dependencies of selected gateway-local fields (e.g.
+  // non-merged Product with `review: { id }` where `Product.authorSummary`
+  // reads `{root.review.authorId}`), keeping ordinary non-merged fields on the
+  // no-merge path.
+  const localFieldNames = stitchingInfo.localFields?.get(concreteType.name);
+  if (localFieldNames?.size) {
+    const fieldDeps =
+      fieldNodesByField?.[concreteType.name] ??
+      stitchingInfo.fieldNodesByField?.[concreteType.name];
+    if (fieldDeps != null) {
+      const selectedFields = collectAllFieldNodes(rootSelections, concreteType, info);
+      for (const sel of selectedFields) {
+        if (!localFieldNames.has(sel.name.value)) {
+          continue;
+        }
+        const deps = fieldDeps[sel.name.value];
+        if (deps?.length) {
+          collectCompositeFieldNodes(deps, concreteType, info, compositeMap);
+        }
+      }
+    }
+  }
+  const fieldNodes = [...compositeMap.values()];
   const fields = concreteType.getFields();
   const payloadKeyOf = (fieldNode: FieldNode): string | undefined => {
     const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
@@ -185,7 +226,7 @@ function hydrateNestedSelections(
       }
       const owned = cloneRecord(objectValue);
       for (const [key, hydrated] of writes) {
-        owned[key] = hydrated;
+        defineDataProperty(owned, key, hydrated);
       }
       return owned;
     },
@@ -252,7 +293,11 @@ function collectCompositeFieldNodes(
   info: GraphQLResolveInfo,
   into = new Map<string, FieldNode>(),
 ): FieldNode[] {
+  const varsForDirectives = getVariableValues(info.variableValues);
   for (const selection of selections) {
+    if (!shouldIncludeNode(varsForDirectives, selection)) {
+      continue;
+    }
     if (selection.kind === Kind.FIELD) {
       if (selection.selectionSet == null) {
         continue;
@@ -279,7 +324,7 @@ function collectCompositeFieldNodes(
         collectCompositeFieldNodes(selection.selectionSet.selections, concreteType, info, into);
       }
     } else {
-      const fragment = info.fragments[selection.name.value];
+      const fragment = info.fragments?.[selection.name.value];
       if (
         fragment != null &&
         fragmentApplies(info.schema, fragment.typeCondition.name.value, concreteType)
@@ -350,7 +395,11 @@ function collectAllFieldNodes(
   info: GraphQLResolveInfo,
   into = new Map<string, FieldNode>(),
 ): FieldNode[] {
+  const varsForDirectives = getVariableValues(info.variableValues);
   for (const selection of selections) {
+    if (!shouldIncludeNode(varsForDirectives, selection)) {
+      continue;
+    }
     if (selection.kind === Kind.FIELD) {
       const responseKey = selection.alias?.value ?? selection.name.value;
       if (!into.has(responseKey)) {
@@ -361,7 +410,7 @@ function collectAllFieldNodes(
         collectAllFieldNodes(selection.selectionSet.selections, concreteType, info, into);
       }
     } else {
-      const fragment = info.fragments[selection.name.value];
+      const fragment = info.fragments?.[selection.name.value];
       if (
         fragment != null &&
         fragmentApplies(info.schema, fragment.typeCondition.name.value, concreteType)
@@ -390,7 +439,7 @@ function cloneWritableValue(value: unknown, declaredType: GraphQLNamedType | und
     isObjectType(declaredType) &&
     !isAbstractType(declaredType)
   ) {
-    owned.__typename = declaredType.name;
+    defineDataProperty(owned, '__typename', declaredType.name);
   }
   return owned;
 }
@@ -456,7 +505,7 @@ export function prepareEventParentsForContinue(
       return owned;
     }
     if (typeof owned.__typename !== 'string' && isObjectType(concreteType)) {
-      owned.__typename = concreteType.name;
+      defineDataProperty(owned, '__typename', concreteType.name);
     }
     const compositeFields = collectCompositeFieldNodes(selections, concreteType, info);
     const byResponseKey = new Map<string, FieldNode>();
@@ -467,19 +516,19 @@ export function prepareEventParentsForContinue(
     const fields = concreteType.getFields();
 
     // Snapshot sibling selections whose schema field name matches an alias
-    // response key we are about to write, so schema-field fallback in
-    // projection never reads the aliased value.
+    // response key we are about to write (or clear when the aliased source is
+    // missing), so schema-field fallback in projection never reads the aliased
+    // or cleared slot.
     for (const childResponseKey of needed.keys()) {
       const childNode = byResponseKey.get(childResponseKey);
-      if (
-        childNode?.alias == null ||
-        childResponseKey === childNode.name.value ||
-        !hasOwn(obj, childNode.name.value)
-      ) {
+      if (childNode?.alias == null || childResponseKey === childNode.name.value) {
         continue;
       }
       const shadowsSchemaField = fields[childResponseKey] != null;
-      if (!shadowsSchemaField && hasOwn(obj, childResponseKey)) {
+      if (
+        !shadowsSchemaField &&
+        (hasOwn(obj, childResponseKey) || !hasOwn(obj, childNode.name.value))
+      ) {
         continue;
       }
       for (const other of allFields) {
@@ -489,7 +538,11 @@ export function prepareEventParentsForContinue(
           otherResponseKey !== childResponseKey &&
           !hasOwn(owned, otherResponseKey)
         ) {
-          owned[otherResponseKey] = hasOwn(obj, childResponseKey) ? obj[childResponseKey] : null;
+          defineDataProperty(
+            owned,
+            otherResponseKey,
+            hasOwn(obj, childResponseKey) ? obj[childResponseKey] : null,
+          );
         }
       }
     }
@@ -514,12 +567,19 @@ export function prepareEventParentsForContinue(
             ? obj[childNode.name.value]
             : undefined;
       if (sourceVal == null) {
+        if (shadowsSchemaField) {
+          defineDataProperty(owned, childResponseKey, null);
+        }
         continue;
       }
       const childNamedType = getNamedType(schemaField.type);
-      owned[childResponseKey] = grandChildren.size
-        ? walk(sourceVal, childNamedType, childNode.selectionSet?.selections ?? [], grandChildren)
-        : cloneWritableValue(sourceVal, childNamedType);
+      defineDataProperty(
+        owned,
+        childResponseKey,
+        grandChildren.size
+          ? walk(sourceVal, childNamedType, childNode.selectionSet?.selections ?? [], grandChildren)
+          : cloneWritableValue(sourceVal, childNamedType),
+      );
     }
     return owned;
   };

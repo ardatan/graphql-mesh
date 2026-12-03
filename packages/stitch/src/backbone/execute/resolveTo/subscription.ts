@@ -35,6 +35,7 @@ import { executeDataflowPlan, finalizeRootResult } from '../../executeStitchPlan
 import type { BackboneExecutionContext, StitchPlanNode, StitchPlanSchedule } from '../../types.js';
 import {
   cloneRecord,
+  defineDataProperty,
   hydrateEventPayload,
   prepareEventParentsForContinue,
 } from '../hydrateEventPayload.js';
@@ -109,7 +110,7 @@ function stampEventTypename(payload: unknown, fieldType: GraphQLOutputType | und
     return owned;
   }
   if (isObjectType(named) && !isAbstractType(named)) {
-    owned.__typename = named.name;
+    defineDataProperty(owned, '__typename', named.name);
   }
   return owned;
 }

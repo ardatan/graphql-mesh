@@ -128,6 +128,12 @@ export type StitchPlanNode =
        * interface). Used to filter parents and resolve `{args.*}` defaults.
        */
       parentTypeName?: string;
+      /**
+       * Additional enclosing fragment type conditions that a runtime parent
+       * must satisfy on top of {@link parentTypeName} (e.g.
+       * `... on ProductEvent { ... on Event { author } }`).
+       */
+      parentTypeGuard?: readonly string[];
       /** Entity hops: type used for merge field / merge resolver. */
       entityTypeName?: string;
       /** Selections to request from the target subschema. */
@@ -234,6 +240,8 @@ export type StitchPlanNode =
       reuseFrom?: string[];
       /** Per-batch hop context args (applied when aliases share grouping). */
       contextArguments?: StitchContextArgument[];
+      /** Enclosing fragment type conditions that runtime parents must satisfy. */
+      parentTypeGuard?: readonly string[];
       /**
        * `@resolveTo` batch join (`keysArg` / `keyField`): one subgraph root
        * field call for all parents at alias flattenPaths, write `responseKey`.
@@ -285,6 +293,8 @@ export type StitchPlanNode =
       completesIds?: string[];
       dependsOn?: string[];
       parentTypeName: string;
+      /** Enclosing fragment type conditions that runtime parents must satisfy. */
+      parentTypeGuard?: readonly string[];
       fieldNode: FieldNode;
       /**
        * Nested Island: resolve the local field on every object at these paths

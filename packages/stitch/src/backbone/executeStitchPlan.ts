@@ -4,6 +4,7 @@ import {
   getNamedType,
   getNullableType,
   GraphQLError,
+  isAbstractType,
   isInterfaceType,
   isLeafType,
   isListType,
@@ -3284,9 +3285,10 @@ function executeFetchNode(
           continue;
         }
         if (
-          declaringType &&
-          (isObjectType(declaringType) || isInterfaceType(declaringType)) &&
-          !parentMatchesIslandType(p, declaringType, ctx.schema)
+          (declaringType &&
+            (isObjectType(declaringType) || isInterfaceType(declaringType)) &&
+            !parentMatchesIslandType(p, declaringType, ctx.schema)) ||
+          !parentMatchesTypeGuard(p, node.parentTypeGuard, ctx.schema)
         ) {
           continue;
         }
@@ -4273,7 +4275,8 @@ function executeIslandNode(
             p != null &&
             typeof p === 'object' &&
             !seen.has(p) &&
-            parentMatchesIslandType(p, parentType, ctx.schema)
+            parentMatchesIslandType(p, parentType, ctx.schema) &&
+            parentMatchesTypeGuard(p, node.parentTypeGuard, ctx.schema)
           ) {
             seen.add(p);
             p[responseKey] = typename;
@@ -4396,7 +4399,8 @@ function executeIslandNode(
           p != null &&
           typeof p === 'object' &&
           !seen.has(p) &&
-          parentMatchesIslandType(p, parentType, ctx.schema)
+          parentMatchesIslandType(p, parentType, ctx.schema) &&
+          parentMatchesTypeGuard(p, node.parentTypeGuard, ctx.schema)
         ) {
           seen.add(p);
           parents.push(p);
@@ -4962,6 +4966,40 @@ export function parentMatchesIslandType(
   return isObjectType(runtime) && isTypeSubTypeOf(schema, runtime, parentType);
 }
 
+/**
+ * Additional guard from enclosing fragment type conditions
+ * (`... on ProductEvent { ... on Event { author } }`). Every listed type must
+ * be satisfied by the runtime parent's concrete `__typename`.
+ */
+export function parentMatchesTypeGuard(
+  parent: Record<string, any>,
+  parentTypeGuard: readonly string[] | undefined,
+  schema: GraphQLSchema,
+): boolean {
+  if (!parentTypeGuard?.length) {
+    return true;
+  }
+  const tn = parent.__typename;
+  if (typeof tn !== 'string') {
+    return false;
+  }
+  const runtime = schema.getType(tn);
+  if (!isObjectType(runtime)) {
+    return false;
+  }
+  for (const condName of parentTypeGuard) {
+    const condType = schema.getType(condName);
+    if (
+      condType == null ||
+      !(isObjectType(condType) || isAbstractType(condType)) ||
+      !isTypeSubTypeOf(schema, runtime, condType)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Plan flattenPaths share the same parent location as `abstractPath`. */
 function resolveToWriteFlattenPathsOverlap(
   concretePaths: PathSegment[][] | undefined,
@@ -5001,6 +5039,7 @@ function planHasActiveConcreteResolveToWrite(
       n.kind === 'Fetch' &&
       n.resolveToWrite?.responseKey === responseKey &&
       n.parentTypeName === concreteTypeName &&
+      parentMatchesTypeGuard({ __typename: concreteTypeName }, n.parentTypeGuard, ctx.schema) &&
       evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
       resolveToWriteFlattenPathsOverlap(n.flattenPaths, abstractFlattenPath)
     ) {
@@ -5011,6 +5050,7 @@ function planHasActiveConcreteResolveToWrite(
       n.kind === 'BatchFetch' &&
       n.resolveToBatch?.responseKey === responseKey &&
       n.resolveToBatch.parentTypeName === concreteTypeName &&
+      parentMatchesTypeGuard({ __typename: concreteTypeName }, n.parentTypeGuard, ctx.schema) &&
       evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
       resolveToWriteFlattenPathsOverlap(
         n.aliases.flatMap(a => a.flattenPaths),

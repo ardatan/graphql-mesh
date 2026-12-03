@@ -23,6 +23,7 @@ import {
   maybeAbortMutationAfterNullifiedRoot,
   mergeRootValues,
   parentMatchesIslandType,
+  parentMatchesTypeGuard,
   responsePathFromSegments,
 } from '../../executeStitchPlan.js';
 import { evaluateResolveToArgValue, templatesNeedFieldArgs } from '../../plan/resolveTo/args.js';
@@ -225,9 +226,10 @@ export function executeResolveToBatchFetch(
         // entityTypeName is the declaring parent type for resolveToBatch.
         const aliasParentType = ctx.schema.getType(alias.entityTypeName);
         if (
-          aliasParentType &&
-          (isObjectType(aliasParentType) || isInterfaceType(aliasParentType)) &&
-          !parentMatchesIslandType(p, aliasParentType, ctx.schema)
+          (aliasParentType &&
+            (isObjectType(aliasParentType) || isInterfaceType(aliasParentType)) &&
+            !parentMatchesIslandType(p, aliasParentType, ctx.schema)) ||
+          !parentMatchesTypeGuard(p, node.parentTypeGuard, ctx.schema)
         ) {
           continue;
         }

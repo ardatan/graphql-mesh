@@ -2,14 +2,20 @@ import {
   getNamedType,
   isAbstractType,
   Kind,
+  print,
   type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLResolveInfo,
   type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
-import { isExternalObject, type StitchingInfo, type Subschema } from '@graphql-tools/delegate';
-import { mergeDeep } from '@graphql-tools/utils';
+import {
+  getVariableValues,
+  isExternalObject,
+  type StitchingInfo,
+  type Subschema,
+} from '@graphql-tools/delegate';
+import { mergeDeep, shouldIncludeNode, type VariableValues } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from './getStitchingInfo.js';
 
@@ -106,6 +112,16 @@ function fragmentTypeApplies(
   return condType === targetType;
 }
 
+function fieldArgsSignature(field: FieldNode): string {
+  if (!field.arguments?.length) {
+    return '';
+  }
+  return [...field.arguments]
+    .sort((a, b) => a.name.value.localeCompare(b.name.value))
+    .map(a => `${a.name.value}:${print(a.value)}`)
+    .join(',');
+}
+
 // selections the value does not cover, so only those get delegated;
 // the payload is a raw resolver result keyed by field name (aliases are a
 // client-side concern); null composites are missing, null leaves are not
@@ -115,6 +131,8 @@ function getMissingSelections(
   fragments: Record<string, FragmentDefinitionNode> = {},
   info?: GraphQLResolveInfo,
   typeName?: string,
+  varsForDirectives?: VariableValues<Record<string, unknown>>,
+  useResponseKey = false,
 ): SelectionNode[] {
   if (value == null || typeof value !== 'object') {
     return [...selections];
@@ -122,6 +140,9 @@ function getMissingSelections(
   const objectValue = value as Record<string, unknown>;
   const missing: SelectionNode[] = [];
   for (const selection of selections) {
+    if (varsForDirectives != null && !shouldIncludeNode(varsForDirectives, selection)) {
+      continue;
+    }
     if (selection.kind === Kind.INLINE_FRAGMENT) {
       if (
         info != null &&
@@ -136,6 +157,8 @@ function getMissingSelections(
         fragments,
         info,
         typeName,
+        varsForDirectives,
+        useResponseKey,
       );
       if (sub.length) {
         missing.push({
@@ -164,6 +187,8 @@ function getMissingSelections(
         fragments,
         info,
         typeName,
+        varsForDirectives,
+        useResponseKey,
       );
       if (sub.length) {
         missing.push({
@@ -175,7 +200,10 @@ function getMissingSelections(
       }
       continue;
     }
-    const fieldValue = objectValue[selection.name.value];
+    const lookupKey = useResponseKey
+      ? (selection.alias?.value ?? selection.name.value)
+      : selection.name.value;
+    const fieldValue = objectValue[lookupKey];
     if (fieldValue === undefined || (fieldValue === null && selection.selectionSet != null)) {
       missing.push(selection);
       continue;
@@ -186,13 +214,29 @@ function getMissingSelections(
         // diffs are not worth it for list payloads
         const anyMissing = fieldValue.some(
           item =>
-            getMissingSelections(item, selection.selectionSet!.selections, fragments).length > 0,
+            getMissingSelections(
+              item,
+              selection.selectionSet!.selections,
+              fragments,
+              undefined,
+              undefined,
+              varsForDirectives,
+              useResponseKey,
+            ).length > 0,
         );
         if (anyMissing) {
           missing.push(selection);
         }
       } else {
-        const sub = getMissingSelections(fieldValue, selection.selectionSet.selections, fragments);
+        const sub = getMissingSelections(
+          fieldValue,
+          selection.selectionSet.selections,
+          fragments,
+          undefined,
+          undefined,
+          varsForDirectives,
+          useResponseKey,
+        );
         if (sub.length) {
           missing.push({
             ...selection,
@@ -279,7 +323,9 @@ function resolveOne<TContext extends Record<string, any>>(
     return value;
   }
   let selections = info.fieldNodes.flatMap(fieldNode => fieldNode.selectionSet?.selections ?? []);
+  const varsForDirectives = getVariableValues(info.variableValues);
   let skippedTypenameDep = false;
+  const dependencyMissing: SelectionNode[] = [];
   const effectiveProvided =
     providedFields instanceof Map ? providedFields.get(typeName) : providedFields;
   if (effectiveProvided?.size) {
@@ -289,14 +335,19 @@ function resolveOne<TContext extends Record<string, any>>(
     // stamps it on the payload, and injecting it as a "missing" dep spuriously
     // delegates when the payload + local resolvers already cover the request.
     // Also skip deps already present on the value (e.g. merge-key `id`).
-    const dependencySelections: SelectionNode[] = [];
+    const rawDependencies: FieldNode[] = [];
+    const clientFields: FieldNode[] = [];
     const fieldDeps = fieldNodesByField?.[typeName] ?? stitchingInfo.fieldNodesByField?.[typeName];
     const filterSelections = (nodes: readonly SelectionNode[]): SelectionNode[] => {
       const kept: SelectionNode[] = [];
       for (const selection of nodes) {
+        if (!shouldIncludeNode(varsForDirectives, selection)) {
+          continue;
+        }
         if (selection.kind === Kind.FIELD) {
           if (!effectiveProvided.has(selection.name.value)) {
             kept.push(selection);
+            clientFields.push(selection);
             continue;
           }
           const deps = fieldDeps?.[selection.name.value];
@@ -306,20 +357,7 @@ function resolveOne<TContext extends Record<string, any>>(
                 skippedTypenameDep = true;
                 continue;
               }
-              // Skip only when the dependency selection is fully present. Own
-              // properties set to undefined and partial nested objects (e.g.
-              // `seller: { id }` while deps need `seller { name }`) still hydrate.
-              const depMissing = getMissingSelections(
-                objectValue,
-                [dep],
-                info.fragments,
-                info,
-                typeName,
-              );
-              if (!depMissing.length) {
-                continue;
-              }
-              dependencySelections.push(dep);
+              rawDependencies.push(dep);
             }
           }
           continue;
@@ -337,7 +375,7 @@ function resolveOne<TContext extends Record<string, any>>(
           }
           continue;
         }
-        const fragment = info.fragments[selection.name.value];
+        const fragment = info.fragments?.[selection.name.value];
         if (fragment == null) {
           kept.push(selection);
           continue;
@@ -358,11 +396,57 @@ function resolveOne<TContext extends Record<string, any>>(
       return kept;
     };
     selections = filterSelections(selections);
-    if (dependencySelections.length) {
-      selections = [...selections, ...dependencySelections];
+    for (const dep of rawDependencies) {
+      if (!shouldIncludeNode(varsForDirectives, dep)) {
+        continue;
+      }
+      const depKey = dep.alias?.value ?? dep.name.value;
+      const depArgsSig = fieldArgsSignature(dep);
+      // An argued dependency (e.g. `profile(lang: "tr") { id }`) cannot be
+      // satisfied by a payload property populated for a client field with
+      // different arguments (e.g. `profile(lang: "en")`), and isolated
+      // `__mesh_rss_*` aliases must be checked by response key rather than
+      // schema field name.
+      if (depArgsSig) {
+        const conflictingClientField = clientFields.some(
+          cf =>
+            (cf.alias?.value ?? cf.name.value) === depKey &&
+            (cf.name.value !== dep.name.value || fieldArgsSignature(cf) !== depArgsSig),
+        );
+        if (conflictingClientField) {
+          dependencyMissing.push(dep);
+          continue;
+        }
+      }
+      // Skip only when the dependency selection is fully present at its
+      // response key. Own properties set to undefined and partial nested
+      // objects (e.g. `seller: { id }` while deps need `seller { name }`) still
+      // hydrate.
+      const depMissing = getMissingSelections(
+        objectValue,
+        [dep],
+        info.fragments,
+        info,
+        typeName,
+        varsForDirectives,
+        true,
+      );
+      if (depMissing.length) {
+        dependencyMissing.push(...depMissing);
+      }
     }
   }
-  const missingSelections = getMissingSelections(value, selections, info.fragments, info, typeName);
+  const clientMissing = getMissingSelections(
+    value,
+    selections,
+    info.fragments,
+    info,
+    typeName,
+    varsForDirectives,
+  );
+  const missingSelections = dependencyMissing.length
+    ? [...clientMissing, ...dependencyMissing]
+    : clientMissing;
   if (!missingSelections.length) {
     // No-fetch path: when we skipped a `__typename` dependency, stamp it on a
     // copy (do not invent one for abstract return types).
