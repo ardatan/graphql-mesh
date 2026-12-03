@@ -491,7 +491,7 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
   resolvers: IResolvers,
   stitchingInfo: StitchingInfo<TContext>,
   typeCandidates: Record<string, Array<MergeTypeCandidate<TContext>>>,
-  extensions: Array<DocumentNode>,
+  extensions: readonly DocumentNode[],
   gatewayDefaultFieldResolver: GraphQLFieldResolver<any, any>,
 ): void {
   const subschemaFields = new Set<string>();
@@ -528,16 +528,16 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
         const typeName = def.name.value;
         for (const fieldDef of def.fields) {
           const fieldName = fieldDef.name.value;
-          const hasResolveTo =
-            fieldDef.directives?.some(d => d.name.value === 'resolveTo') === true;
-          if (!subschemaFields.has(`${typeName}.${fieldName}`) || hasResolveTo) {
-            let fields = localFields.get(typeName);
-            if (fields == null) {
-              fields = new Set();
-              localFields.set(typeName, fields);
-            }
-            fields.add(fieldName);
+          const isResolveTo = fieldDef.directives?.some(d => d.name.value === 'resolveTo') === true;
+          if (!isResolveTo && subschemaFields.has(`${typeName}.${fieldName}`)) {
+            continue;
           }
+          let fields = localFields.get(typeName);
+          if (fields == null) {
+            fields = new Set();
+            localFields.set(typeName, fields);
+          }
+          fields.add(fieldName);
         }
       }
     }

@@ -350,6 +350,12 @@ export function stampRunIf(node: StitchPlanNode, extra: StitchRunIfClause[]): St
       continue: node.continue ? stampRunIf(node.continue, extra) : undefined,
     };
   }
+  if (node.kind === 'Subscription') {
+    return {
+      ...node,
+      continue: node.continue ? stampRunIf(node.continue, extra) : undefined,
+    };
+  }
   if (node.kind === 'Condition') {
     return {
       ...node,
@@ -395,7 +401,11 @@ export function flattenConditionsToRunIf(node: StitchPlanNode): StitchPlanNode {
     }
     return { kind: 'Parallel', nodes: parts };
   }
-  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
+  if (
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
+  ) {
     return {
       ...node,
       continue: node.continue ? flattenConditionsToRunIf(node.continue) : undefined,

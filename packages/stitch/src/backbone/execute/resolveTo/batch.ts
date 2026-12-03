@@ -23,11 +23,13 @@ import {
   maybeAbortMutationAfterNullifiedRoot,
   mergeRootValues,
   parentMatchesIslandType,
+  parentMatchesTypeGuard,
   responsePathFromSegments,
 } from '../../executeStitchPlan.js';
 import { evaluateResolveToArgValue, templatesNeedFieldArgs } from '../../plan/resolveTo/args.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../../planResolvedFields.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../../types.js';
+import { defineDataProperty } from '../hydrateEventPayload.js';
 import {
   coerceProjectedResolveToLeaf,
   extractResolveToResult,
@@ -225,9 +227,10 @@ export function executeResolveToBatchFetch(
         // entityTypeName is the declaring parent type for resolveToBatch.
         const aliasParentType = ctx.schema.getType(alias.entityTypeName);
         if (
-          aliasParentType &&
-          (isObjectType(aliasParentType) || isInterfaceType(aliasParentType)) &&
-          !parentMatchesIslandType(p, aliasParentType, ctx.schema)
+          (aliasParentType &&
+            (isObjectType(aliasParentType) || isInterfaceType(aliasParentType)) &&
+            !parentMatchesIslandType(p, aliasParentType, ctx.schema)) ||
+          !parentMatchesTypeGuard(p, node.parentTypeGuard, ctx.schema)
         ) {
           continue;
         }
@@ -255,9 +258,9 @@ export function executeResolveToBatchFetch(
         Object.prototype.hasOwnProperty.call(obj, responseKey) &&
         obj[responseKey] != null
       ) {
-        obj[responseKey] = mergeRootValues(obj[responseKey], fieldValue);
+        defineDataProperty(obj, responseKey, mergeRootValues(obj[responseKey], fieldValue));
       } else {
-        obj[responseKey] = fieldValue;
+        defineDataProperty(obj, responseKey, fieldValue);
       }
       markPlanResolvedField(obj, responseKey);
     };

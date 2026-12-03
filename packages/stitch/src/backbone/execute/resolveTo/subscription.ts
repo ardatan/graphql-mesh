@@ -32,8 +32,13 @@ import { getStitchingInfo } from '../../../getStitchingInfo.js';
 import { variableValuesForSubscription } from '../../../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from '../../backboneStatus.js';
 import { executeDataflowPlan, finalizeRootResult } from '../../executeStitchPlan.js';
-import type { BackboneExecutionContext, StitchPlanNode } from '../../types.js';
-import { cloneRecord, hydrateEventPayload } from '../hydrateEventPayload.js';
+import type { BackboneExecutionContext, StitchPlanNode, StitchPlanSchedule } from '../../types.js';
+import {
+  cloneRecord,
+  defineDataProperty,
+  hydrateEventPayload,
+  prepareEventParentsForContinue,
+} from '../hydrateEventPayload.js';
 import { parseResolveToResultSegments } from './write.js';
 
 type SubscriptionNode = Extract<StitchPlanNode, { kind: 'Subscription' }>;
@@ -86,7 +91,7 @@ function compileFilterBy(
  * named return type when the event payload is a plain object without one.
  */
 function stampEventTypename(payload: unknown, fieldType: GraphQLOutputType | undefined): unknown {
-  if (payload == null || typeof payload !== 'object' || Array.isArray(payload)) {
+  if (payload == null || typeof payload !== 'object') {
     return payload;
   }
   const named = fieldType == null ? undefined : getNamedType(fieldType);
@@ -95,14 +100,17 @@ function stampEventTypename(payload: unknown, fieldType: GraphQLOutputType | und
   if (named != null && isLeafType(named)) {
     return payload;
   }
+  if (Array.isArray(payload)) {
+    return payload.map(item => stampEventTypename(item, fieldType));
+  }
   // Event-owned copy: in-memory pubsubs hand the same (possibly frozen) object
-  // to every subscriber, and hydration writes into the record.
+  // to every subscriber, and hydration / local hops write into the record.
   const owned = cloneRecord(payload as Record<string, unknown>);
   if (typeof owned.__typename === 'string' || named == null) {
     return owned;
   }
   if (isObjectType(named) && !isAbstractType(named)) {
-    owned.__typename = named.name;
+    defineDataProperty(owned, '__typename', named.name);
   }
   return owned;
 }
@@ -223,6 +231,7 @@ function applyEventAndContinue(
   info: GraphQLResolveInfo,
   rawPayload: unknown,
   fieldType: GraphQLOutputType | undefined,
+  schedule?: StitchPlanSchedule,
 ): MaybePromise<ExecutionResult> {
   const payload = stampEventTypename(extractPubSubResult(rawPayload, node.result), fieldType);
   const ctx: BackboneExecutionContext = {
@@ -240,9 +249,9 @@ function applyEventAndContinue(
       // Missing-field hydration keeps event payload leaves (e.g. edfs publishes
       // name/price; only review needs entity resolution) and recurses into
       // nested merged stubs (Review.content) like classic pubsub did through
-      // graphql-js + defaultMergedResolver. The planned `continue` Fetch tree
-      // re-fetches owned leaves and would overwrite the event, so it only runs
-      // for schemas without stitching info.
+      // graphql-js + defaultMergedResolver. Nested gateway-local hops
+      // (@resolveTo / Island) and their follow-ups run afterwards via
+      // node.continue.
       const stitchingInfo = getStitchingInfo(ctx.schema);
       if (stitchingInfo != null) {
         return handleMaybePromise(
@@ -252,13 +261,19 @@ function applyEventAndContinue(
               ctx.contextValue as Record<string, any>,
               info,
               stitchingInfo,
+              node.fieldNodesByField,
             ),
           hydrated => {
             ctx.data[node.responseKey] = hydrated;
+            if (!node.continue) {
+              return undefined;
+            }
+            prepareEventParentsForContinue(ctx.data, node.responseKey, node.continue, info);
+            return executeDataflowPlan(node.continue, ctx, schedule);
           },
         );
       }
-      return node.continue ? executeDataflowPlan(node.continue, ctx) : undefined;
+      return node.continue ? executeDataflowPlan(node.continue, ctx, schedule) : undefined;
     },
     () => finalizeRootResult(ctx),
     undefined,
@@ -293,6 +308,7 @@ export function executeSubscription(
   schema: GraphQLSchema,
   node: SubscriptionNode,
   ctx: BackboneExecutionContext,
+  schedule?: StitchPlanSchedule,
 ): AsyncIterable<ExecutionResult> | ExecutionResult {
   const pubsub = getContextPubSub(ctx.contextValue);
   if (pubsub == null) {
@@ -352,7 +368,7 @@ export function executeSubscription(
   };
 
   const onEvent = (rawPayload: unknown): MaybePromise<ExecutionResult> =>
-    applyEventAndContinue(node, ctx, info, rawPayload, field?.type);
+    applyEventAndContinue(node, ctx, info, rawPayload, field?.type, schedule);
 
   // One pull loop for filtered and unfiltered streams: events can resolve
   // after return(), filterBy may be async, and a failed hydration ends the
