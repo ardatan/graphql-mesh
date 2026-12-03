@@ -3154,6 +3154,13 @@ function isolateSubscriptionResolveToDeps(
       }
     }
     const schemaFields = targetType.getFields();
+    // Group repeated selections at the same response key (e.g. `details {
+    // profile(lang: "en") { bio } }` and `details { trSummary }`) so nested
+    // conflict isolation sees every client selection on that child together.
+    const nestedByResponseKey = new Map<
+      string,
+      { typeName: string; selections: SelectionNode[] }
+    >();
     for (const clientField of ownFields) {
       if (!clientField.selectionSet) {
         continue;
@@ -3162,12 +3169,24 @@ function isolateSubscriptionResolveToDeps(
       if (!schemaField) {
         continue;
       }
+      const rk = clientField.alias?.value ?? clientField.name.value;
+      const existing = nestedByResponseKey.get(rk);
+      if (existing) {
+        existing.selections.push(...clientField.selectionSet.selections);
+      } else {
+        nestedByResponseKey.set(rk, {
+          typeName: getNamedType(schemaField.type).name,
+          selections: [...clientField.selectionSet.selections],
+        });
+      }
+    }
+    for (const entry of nestedByResponseKey.values()) {
       isolateSubscriptionResolveToDeps(
         schema,
         stitchingInfo,
         planCtx,
-        getNamedType(schemaField.type).name,
-        clientField.selectionSet.selections,
+        entry.typeName,
+        entry.selections,
         fragments,
       );
     }

@@ -2193,6 +2193,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
             details: Details
             review: Review
             profile(lang: String!): Profile
+            subProduct: Product
           }
           type Query {
             productById(id: ID!): Product
@@ -2340,7 +2341,12 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         ],
         resolvers: {
           Product: {
-            computedTag: (parent: { id: string }) => `tag-${parent.id}`,
+            computedTag: (parent: { id: string }) => {
+              if (parent.id === 'throw-tag') {
+                throw new Error('computedTag failed');
+              }
+              return `tag-${parent.id}`;
+            },
           },
         },
         typeDefs: [
@@ -2427,6 +2433,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
             type Subscription {
               newProduct: Product! @resolveTo(pubsubTopic: "new_product")
               newProducts: [Product!]! @resolveTo(pubsubTopic: "new_products")
+              newGroups: [[Product!]!]! @resolveTo(pubsubTopic: "new_groups")
               newEvent: Event! @resolveTo(pubsubTopic: "new_event")
               newUnionEvent: EventUnion! @resolveTo(pubsubTopic: "new_union_event")
               orderCreated: Order! @resolveTo(pubsubTopic: "order_created")
@@ -3438,6 +3445,144 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
           trSummary: 'Summary(tr-1)',
         },
       });
+    });
+
+    it('isolates argued @resolveTo dependencies across repeated selections of the same nested parent', async () => {
+      const productLookups: string[] = [];
+      const event = await firstEvent(
+        makeNestedLocalSchema({
+          mergeProduct: true,
+          onProductLookup: id => productLookups.push(id),
+        }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              subProduct {
+                id
+                profile(lang: "en") {
+                  bio
+                }
+              }
+              subProduct {
+                trSummary
+              }
+            }
+          }
+        `,
+        'new_product',
+        {
+          id: '1',
+          name: 'Outer',
+          subProduct: { id: '2', name: 'Inner', profile: { id: 'en-2', bio: 'Hello EN 2' } },
+        },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(productLookups).toContain('2');
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '1',
+          subProduct: {
+            id: '2',
+            profile: { bio: 'Hello EN 2' },
+            trSummary: 'Summary(tr-2)',
+          },
+        },
+      });
+    });
+
+    it('expands nested list layers before running local hops on event payloads', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newGroups {
+              id
+              author {
+                id
+                name
+              }
+            }
+          }
+        `,
+        'new_groups',
+        [[{ id: '1', name: 'A', authorId: 'a1' }], [{ id: '2', name: 'B', authorId: 'a2' }]],
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newGroups: [
+          [{ id: '1', author: { id: 'a1', name: 'Author-a1' } }],
+          [{ id: '2', author: { id: 'a2', name: 'Author-a2' } }],
+        ],
+      });
+    });
+
+    it('reports nested Island errors at the concrete event path including list indices', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newProducts {
+              id
+              computedTag
+            }
+          }
+        `,
+        'new_products',
+        [
+          { id: '1', name: 'Ok' },
+          { id: 'throw-tag', name: 'Bad' },
+        ],
+      );
+      expect(event.data).toEqual({
+        newProducts: [
+          { id: '1', computedTag: 'tag-1' },
+          { id: 'throw-tag', computedTag: null },
+        ],
+      });
+      expect(event.errors).toHaveLength(1);
+      expect(event.errors?.[0]?.message).toBe('computedTag failed');
+      expect(event.errors?.[0]?.path).toEqual(['newProducts', 1, 'computedTag']);
+    });
+
+    it('writes resolved local-hop values as own data properties over getter-only accessors', async () => {
+      const details: Record<string, unknown> = { authorId: 'a12' };
+      Object.defineProperty(details, 'author', {
+        get: () => null,
+        enumerable: true,
+        configurable: false,
+      });
+      Object.freeze(details);
+      const payload = Object.freeze({ id: '12', name: 'Desk', details });
+
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              details {
+                author {
+                  id
+                  name
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        payload,
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '12',
+          details: { author: { id: 'a12', name: 'Author-a12' } },
+        },
+      });
+      const desc = Object.getOwnPropertyDescriptor(details, 'author');
+      expect(typeof desc?.get).toBe('function');
+      expect(desc?.set).toBeUndefined();
     });
   });
 });
