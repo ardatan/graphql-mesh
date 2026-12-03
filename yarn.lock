@@ -9262,7 +9262,7 @@ __metadata:
     "@graphql-mesh/utils": "npm:^0.107.3"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     graphql: "npm:17.1.0"
-    hot-shots: "npm:^17.1.1"
+    hot-shots: "npm:^18.0.2"
     tslib: "npm:^2.4.0"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -29410,15 +29410,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"hot-shots@npm:^17.1.1":
-  version: 17.1.1
-  resolution: "hot-shots@npm:17.1.1"
+"hot-shots@npm:^18.0.2":
+  version: 18.0.2
+  resolution: "hot-shots@npm:18.0.2"
   dependencies:
     unix-dgram: "npm:2.x"
   dependenciesMeta:
     unix-dgram:
       optional: true
-  checksum: 10c0/2873511a01e3f751d03eb3d526b661293db20c112d86154521fb1d251f521b2be83a86232c70d00f6f9844bbdce519f1d541be67bbd66e6ca80f798a7d3e7e68
+  checksum: 10c0/8b6d8056d4f525dea8e0c08106dd05f2afe1c044e9ecb5cd28cc662c9a4bb9c1eb4141f3cec553b68bdcc995bd9fde9c97dbc9b5d09efbaf1d85306ebe1bc81d
   languageName: node
   linkType: hard
 
