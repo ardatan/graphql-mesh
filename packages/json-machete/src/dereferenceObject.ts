@@ -38,6 +38,31 @@ function normalizeUrl(url: string) {
   return new URL(url).toString();
 }
 
+// Picks a private-use character that does not occur in any input part, so restoring
+// the marker afterwards only touches the `&` characters that were masked.
+function pickAmpersandMarker(parts: string[]): string {
+  for (let codePoint = 0xe000; codePoint <= 0xf8ff; codePoint++) {
+    const marker = String.fromCharCode(codePoint);
+    if (!parts.some(part => part.includes(marker))) {
+      return marker;
+    }
+  }
+  throw new Error('Unable to find an unused marker character to join the URL');
+}
+
+// url-join@6 splits before '#' on /[?&]+/, rewriting literal '&' in path segments into '?'.
+function joinUrlPreservingPathAmpersands(...parts: string[]): string {
+  const marker = pickAmpersandMarker(parts);
+  const escaped = parts.map(part => {
+    const queryOrHashIdx = part.search(/[?#]/);
+    if (queryOrHashIdx === -1) {
+      return part.replaceAll('&', marker);
+    }
+    return part.slice(0, queryOrHashIdx).replaceAll('&', marker) + part.slice(queryOrHashIdx);
+  });
+  return urlJoin(...escaped).replaceAll(marker, '&');
+}
+
 /**
  * Collapse `.` / `..` segments so the same file reached via different relative
  * `$ref`s (`utils.json` vs `../../utils.json`) shares one cache key.
@@ -75,7 +100,7 @@ export function getAbsolutePath(path: string, cwd: string) {
     return path;
   }
   if (isUrl(cwd)) {
-    return normalizeUrl(urlJoin(cwd, path));
+    return normalizeUrl(joinUrlPreservingPathAmpersands(cwd, path));
   }
   if (path.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(path)) {
     return normalizeFsPath(path);

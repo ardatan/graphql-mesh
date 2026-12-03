@@ -50,6 +50,37 @@ import {
   xmlToJsObject,
 } from './xmlCodec.js';
 
+// Picks a private-use character that does not occur in any input part, so restoring
+// the marker afterwards only touches the `&` characters that were masked.
+function pickAmpersandMarker(parts: string[]): string {
+  for (let codePoint = 0xe000; codePoint <= 0xf8ff; codePoint++) {
+    const marker = String.fromCharCode(codePoint);
+    if (!parts.some(part => part.includes(marker))) {
+      return marker;
+    }
+  }
+  throw new Error('Unable to find an unused marker character to join the URL');
+}
+
+// url-join@6 splits before '#' on /[?&]+/, rewriting literal '&' in path segments into '?'.
+export function joinConnectorUrl(...parts: string[]): string {
+  const marker = pickAmpersandMarker(parts);
+  const escaped = parts.map(part => {
+    const queryOrHashIdx = part.search(/[?#]/);
+    if (queryOrHashIdx === -1) {
+      return part.replaceAll('&', marker);
+    }
+    return part.slice(0, queryOrHashIdx).replaceAll('&', marker) + part.slice(queryOrHashIdx);
+  });
+  return urlJoin(...escaped).replaceAll(marker, '&');
+}
+
+// With no base URL the path stays relative. A leading slash keeps url-join@6 from reading
+// a first segment such as `users:lookup` as a URL scheme; it is stripped again afterwards.
+function joinRelativeConnectorPath(path: string): string {
+  return joinConnectorUrl('/' + path.replace(/^\/+/, '')).replace(/^\/+/, '');
+}
+
 type ResolveReferenceFn = (reference: any, context: any, info: GraphQLResolveInfo) => any;
 
 /**
@@ -2555,7 +2586,7 @@ export function addConnectFieldResolver(
     const path = resolveTemplate(picked.path, vars, { encodeValues: true });
     let fullPath = /^https?:\/\//i.test(path)
       ? collapseExtraSlashes(path)
-      : urlJoin(baseURL || '', path) || path;
+      : (baseURL ? joinConnectorUrl(baseURL, path) : joinRelativeConnectorPath(path)) || path;
 
     const resolveArg = (argName: string, value: any) => {
       const argDef = activeField.args?.find(arg => arg.name === argName);
