@@ -94,7 +94,7 @@ const PROTOCOL_CONFIG = {
     specs: [CONNECT_SPEC],
     focus:
       'HTTP/REST Connectors (@connect / @source) for OpenAPI, JSON Schema, OData, and SOAP-as-Connect (@graphql-mesh/transport-connect on Hive Gateway; native on Apollo Router for stock Connect).',
-    task: 'Author selective GraphQL Mesh HTTP/REST subgraph SDL using @link connect/v0.4 (@source and @connect, no @composeDirective needed). Connect v0.4 needs Federation v2.14 (2.14.1+) and Apollo Router 2.15.0+; Mesh Connect link version will follow in a separate PR. Validate with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-connect (or Apollo Router for stock Connect).',
+    task: 'Author selective GraphQL Mesh HTTP/REST subgraph SDL using @link connect/v0.4 (@source and @connect, no @composeDirective needed). Connect v0.4 needs Federation v2.14 (2.14.1+) and Apollo Router 2.15.0+. Validate with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-connect (or Apollo Router for stock Connect).',
   },
   odata: {
     specs: [CONNECT_SPEC],
@@ -256,7 +256,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
       'Publish one hand-written GraphQL Mesh subgraph SDL to Hive Console (serve from Hive CDN on Hive Gateway) or Apollo GraphOS (rover subgraph check/publish, serve on Apollo Router with graph ref).';
     task =
       taskHint?.trim() ||
-      'Set up schema check, publish, and gateway serving for the described subgraph SDL on Hive Console / Hive Gateway and/or Apollo GraphOS / Apollo Router. Connect v0.4 needs Federation v2.14 (2.14.1+) and Apollo Router 2.15.0+; Mesh Connect link version will follow in a separate PR. Note Apollo Router limits for non-Connect Mesh protocols.';
+      'Set up schema check, publish, and gateway serving for the described subgraph SDL on Hive Console / Hive Gateway and/or Apollo GraphOS / Apollo Router. Connect v0.4 needs Federation v2.14 (2.14.1+) and Apollo Router 2.15.0+. Note Apollo Router limits for non-Connect Mesh protocols.';
   } else if (root === 'serve' || root === 'serve-subgraph') {
     section = 'Serve';
     validationLine = VALIDATION_LINE;
