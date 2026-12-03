@@ -8799,7 +8799,7 @@ __metadata:
     "@graphql-mesh/string-interpolation": "npm:^0.5.18"
     "@graphql-mesh/types": "npm:^0.107.3"
     "@graphql-mesh/utils": "npm:^0.107.3"
-    "@json-schema-tools/meta-schema": "npm:^1.7.5"
+    "@json-schema-tools/meta-schema": "npm:^1.8.3"
     "@omnigraph/json-schema": "npm:^0.112.6"
     graphql: "npm:17.1.0"
     graphql-compose: "npm:^9.3.0"
@@ -12794,10 +12794,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@json-schema-tools/meta-schema@npm:^1.7.5":
-  version: 1.8.0
-  resolution: "@json-schema-tools/meta-schema@npm:1.8.0"
-  checksum: 10c0/d7d347ee7eba9e4d8fc6f47ff03c11f83a19dbcb0129c05e3eecf8d00abfb79325533ea42731f1d074527e4dcd1cfaed92ace76bddd83b89b9a30114379f20f9
+"@json-schema-tools/meta-schema@npm:^1.8.3":
+  version: 1.8.3
+  resolution: "@json-schema-tools/meta-schema@npm:1.8.3"
+  checksum: 10c0/ff085c7f82451bd95e90a4a8046d82e68224aca38128ece836d62129ac92ed22bff60e49c5e0e1527adeb695370fd2fec63879ce838db841be538d1c3f90fc9a
   languageName: node
   linkType: hard
 
@@ -13674,7 +13674,7 @@ __metadata:
     "@graphql-tools/delegate": "npm:^13.0.0"
     "@graphql-tools/executor": "npm:^4.1.9"
     "@graphql-tools/utils": "npm:^13.2.3"
-    "@json-schema-tools/meta-schema": "npm:^1.7.5"
+    "@json-schema-tools/meta-schema": "npm:^1.8.3"
     "@types/qs": "npm:6.15.1"
     "@types/to-json-schema": "npm:0.2.4"
     "@types/url-join": "npm:4.0.3"
@@ -32271,7 +32271,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "json-machete@workspace:packages/json-machete"
   dependencies:
-    "@json-schema-tools/meta-schema": "npm:^1.7.5"
+    "@json-schema-tools/meta-schema": "npm:^1.8.3"
     "@types/json-pointer": "npm:1.0.34"
     cross-inspect: "npm:^1.0.1"
     json-pointer: "npm:^0.6.2"

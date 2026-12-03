@@ -46,7 +46,7 @@
     "@graphql-mesh/utils": "^0.107.3",
     "@graphql-tools/delegate": "^13.0.0",
     "@graphql-tools/utils": "^13.2.3",
-    "@json-schema-tools/meta-schema": "^1.7.5",
+    "@json-schema-tools/meta-schema": "^1.8.3",
     "@whatwg-node/fetch": "^0.12.1",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",

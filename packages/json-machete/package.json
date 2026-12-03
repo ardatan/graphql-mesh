@@ -32,7 +32,7 @@
   },
   "typings": "dist/typings/index.d.ts",
   "dependencies": {
-    "@json-schema-tools/meta-schema": "^1.7.5",
+    "@json-schema-tools/meta-schema": "^1.8.3",
     "cross-inspect": "^1.0.1",
     "json-pointer": "^0.6.2",
     "to-json-schema": "^0.2.5",
