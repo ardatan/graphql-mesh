@@ -1,18 +1,10 @@
 import type { FC, ReactNode } from 'react';
 import localFont from 'next/font/local';
-import {
-  Anchor,
-  GitHubIcon,
-  HiveFooter,
-  HiveNavigation,
-  PaperIcon,
-  PencilIcon,
-  PRODUCTS,
-} from '@theguild/components';
-import { HiveLayout } from '@theguild/components/server';
 import '@theguild/components/style.css';
-import { MeshLogo } from '../components/mesh-logo';
-import { rootMetadata, websiteDescription } from './metadata';
+import { HiveLayout } from '@theguild/components/server';
+import { SiteFooter } from '../components/site-footer';
+import { SiteHeader } from '../components/site-header';
+import { rootMetadata } from './metadata';
 import { VersionDropdown } from './version-dropdown.client';
 import './global.css';
 import type { Metadata } from 'next';
@@ -37,64 +29,11 @@ const RootLayout: FC<{
       head={null}
       lightOnlyPages={['/', '/examples']}
       navbar={
-        <HiveNavigation
-          productName={PRODUCTS.MESH.name}
-          logo={
-            <Anchor href="/" className="hive-focus -m-2 flex items-center rounded-md p-2">
-              <MeshLogo className="h-8 w-auto" />
-            </Anchor>
-          }
-          navLinks={[]}
-          developerMenu={[
-            {
-              href: '/v1',
-              icon: <PaperIcon />,
-              children: 'Documentation',
-            },
-            {
-              href: 'https://the-guild.dev/graphql/hive/blog',
-              icon: <PencilIcon />,
-              children: 'Blog',
-            },
-            {
-              href: 'https://github.com/ardatan/graphql-mesh',
-              icon: <GitHubIcon />,
-              children: 'GitHub',
-            },
-          ]}
-        >
+        <SiteHeader>
           <VersionDropdown />
-        </HiveNavigation>
+        </SiteHeader>
       }
-      footer={
-        <HiveFooter
-          logo={
-            <div className="flex items-center">
-              <MeshLogo className="h-8 w-auto" />
-            </div>
-          }
-          description={websiteDescription}
-          items={{
-            resources: [
-              {
-                children: 'Privacy Policy',
-                href: 'https://the-guild.dev/graphql/hive/privacy-policy.pdf',
-                title: 'Privacy Policy',
-              },
-              {
-                children: 'Terms of Use',
-                href: 'https://the-guild.dev/graphql/hive/terms-of-use.pdf',
-                title: 'Terms of Use',
-              },
-              {
-                children: 'Partners',
-                href: '/partners',
-                title: 'Partners',
-              },
-            ],
-          }}
-        />
-      }
+      footer={<SiteFooter />}
     >
       {children}
     </HiveLayout>
