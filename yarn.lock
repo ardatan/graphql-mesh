@@ -8506,7 +8506,7 @@ __metadata:
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     ajv: "npm:^8.20.0"
     change-case: "npm:^4.1.2"
-    cosmiconfig: "npm:^9.0.2"
+    cosmiconfig: "npm:^10.0.1"
     dotenv: "npm:^17.4.2"
     get-tsconfig: "npm:^4.14.3"
     graphql: "npm:17.1.0"
@@ -24262,6 +24262,16 @@ __metadata:
   languageName: node
   linkType: hard
 
+"cosmiconfig@npm:^10.0.1":
+  version: 10.0.1
+  resolution: "cosmiconfig@npm:10.0.1"
+  dependencies:
+    env-paths: "npm:^2.2.1"
+    js-yaml: "npm:^5.4.1"
+  checksum: 10c0/8a5fe8574f7b4515f13187b43e7e28082af8406584af7d9149d3b64dbe3e267bf1dbed05c0ebd11b57003f38b9462c121ea8cb8c94b08a1945b9b545280b8f83
+  languageName: node
+  linkType: hard
+
 "cosmiconfig@npm:^6.0.0":
   version: 6.0.0
   resolution: "cosmiconfig@npm:6.0.0"
@@ -24305,7 +24315,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"cosmiconfig@npm:^9.0.0, cosmiconfig@npm:^9.0.2":
+"cosmiconfig@npm:^9.0.0":
   version: 9.0.2
   resolution: "cosmiconfig@npm:9.0.2"
   dependencies:
