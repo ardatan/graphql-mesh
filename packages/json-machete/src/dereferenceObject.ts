@@ -1,6 +1,6 @@
 import JsonPointer from 'json-pointer';
-import urlJoin from 'url-join';
 import { handleUntitledDefinitions } from './healUntitledDefinitions.js';
+import { joinUrlPreservingPathAmpersands } from './joinUrlPreservingPathAmpersands.js';
 
 export const resolvePath = (path: string, root: any): any => {
   try {
@@ -75,7 +75,7 @@ export function getAbsolutePath(path: string, cwd: string) {
     return path;
   }
   if (isUrl(cwd)) {
-    return normalizeUrl(urlJoin(cwd, path));
+    return normalizeUrl(joinUrlPreservingPathAmpersands(cwd, path));
   }
   if (path.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(path)) {
     return normalizeFsPath(path);

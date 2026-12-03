@@ -38,7 +38,7 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@apollo/subgraph": "^2.16.0",
+    "@apollo/subgraph": "^2.17.0",
     "@dataplan/pg": "^1.2.1",
     "@graphql-mesh/transport-common": "^2.0.0",
     "@graphql-mesh/utils": "^0.107.3",

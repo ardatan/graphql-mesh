@@ -5,3 +5,4 @@ export * from './referenceJSONSchema.js';
 export * from './visitJSONSchema.js';
 export type * from './types.js';
 export * from './healUntitledDefinitions.js';
+export * from './joinUrlPreservingPathAmpersands.js';

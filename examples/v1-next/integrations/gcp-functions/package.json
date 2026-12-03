@@ -12,11 +12,11 @@
   },
   "dependencies": {
     "@google-cloud/functions-framework": "^5.0.5",
-    "@graphql-hive/gateway": "^2.15.12",
+    "@graphql-hive/gateway": "^3.0.0",
     "@graphql-mesh/compose-cli": "workspace:^",
     "@omnigraph/json-schema": "workspace:^",
     "@types/node": "^26.2.0",
     "graphql": "^16.14.0",
-    "typescript": "^6.0.3"
+    "typescript": "^7.0.2"
   }
 }

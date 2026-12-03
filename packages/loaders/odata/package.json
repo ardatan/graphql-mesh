@@ -35,7 +35,7 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-hive/logger": "^1.2.0",
+    "@graphql-hive/logger": "^2.0.0",
     "@graphql-mesh/cross-helpers": "^0.4.18",
     "@graphql-mesh/store": "^0.107.3",
     "@graphql-mesh/string-interpolation": "^0.5.18",
@@ -47,15 +47,14 @@
     "@graphql-tools/utils": "^13.2.3",
     "@whatwg-node/fetch": "^0.12.1",
     "@whatwg-node/promise-helpers": "^2.0.2",
-    "fast-xml-parser": "^5.10.1",
+    "fast-xml-parser": "^5.12.1",
     "graphql-compose": "^9.3.0",
     "graphql-scalars": "^2.0.1",
+    "json-machete": "^0.97.8",
     "pascal-case": "^3.1.2",
-    "tslib": "^2.4.0",
-    "url-join": "^4.0.1"
+    "tslib": "^2.4.0"
   },
   "devDependencies": {
-    "@types/url-join": "4.0.3",
     "graphql": "17.1.0"
   },
   "publishConfig": {

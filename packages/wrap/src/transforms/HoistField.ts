@@ -34,6 +34,10 @@ import MapFields from './MapFields.js';
 
 interface HoistFieldTransformationContext extends Record<string, any> {
   wrapperAliases?: Set<string>;
+  /** Client response keys requested under this hoist (for empty-list results). */
+  hoistedResponseKeys?: Set<string>;
+  /** Per outermost wrapper alias → response keys (aliases with distinct args). */
+  hoistedKeysByWrapper?: Map<string, Set<string>>;
 }
 
 export default class HoistField<
@@ -85,14 +89,32 @@ export default class HoistField<
     this.transformer = new MapFields(
       {
         [typeName]: {
-          [newFieldName]: (fieldNode, _fragments, transformationContext) =>
-            wrapFieldNode(
+          [newFieldName]: (fieldNode, _fragments, transformationContext) => {
+            const ctx = transformationContext as HoistFieldTransformationContext;
+            // Client response key before rename (alias or hoisted field name).
+            const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
+            ctx.hoistedResponseKeys?.add(responseKey);
+            const wrapped = wrapFieldNode(
               renameFieldNode(fieldNode, oldFieldName),
               pathToField,
               alias,
               argLevels,
-              transformationContext as HoistFieldTransformationContext,
-            ),
+              ctx,
+            );
+            // Distinct arg wrappers must not share response keys in the
+            // sample-free nested-list path (a/b aliases with different which:).
+            const wrapperAlias = wrapped.alias?.value;
+            if (wrapperAlias != null) {
+              const byWrapper = (ctx.hoistedKeysByWrapper ??= new Map());
+              let keys = byWrapper.get(wrapperAlias);
+              if (!keys) {
+                keys = new Set();
+                byWrapper.set(wrapperAlias, keys);
+              }
+              keys.add(responseKey);
+            }
+            return wrapped;
+          },
         },
       },
       {
@@ -199,13 +221,9 @@ export default class HoistField<
         wrappedType = new GraphQLList(wrappedType);
       }
       newTargetField.type = wrappedType;
-
-      // Root hoists already delegate once via the proxying resolver; only
-      // non-root parents need per-list-item extraction from the parent value.
-      if (!hoistingToRootField) {
-        const resolver = newTargetField.resolve;
-        newTargetField.resolve = createListItemResolver(resolver, listDepth);
-      }
+      // Nested list paths are flattened onto the hoisted response key by
+      // unwrapValue (transformResult). Keep defaultMergedResolver / proxying
+      // resolve — createListItemResolver assumed the parent *was* the list.
     }
 
     newSchema = appendObjectFields(newSchema, this.typeName, {
@@ -221,6 +239,8 @@ export default class HoistField<
     transformationContext: HoistFieldTransformationContext,
   ): ExecutionRequest {
     transformationContext.wrapperAliases = new Set();
+    transformationContext.hoistedResponseKeys = new Set();
+    transformationContext.hoistedKeysByWrapper = new Map();
     return this.transformer.transformRequest(
       originalRequest,
       delegationContext,
@@ -239,22 +259,6 @@ export default class HoistField<
       transformationContext,
     );
   }
-}
-
-function createListItemResolver(
-  resolver: GraphQLFieldResolver<any, any>,
-  depth: number,
-): GraphQLFieldResolver<any, any> {
-  if (depth <= 0) {
-    return resolver;
-  }
-  const inner = createListItemResolver(resolver, depth - 1);
-  return (parent, args, context, info) =>
-    Promise.all(
-      (Object.keys(parent) as string[])
-        .filter(key => !isNaN(parseInt(key, 10)))
-        .map(key => inner(parent[key], args, context, info)),
-    );
 }
 
 function argsSuffix(
@@ -342,6 +346,17 @@ function isWrapperAlias(key: string, alias: string, wrapperAliases?: Set<string>
   return key === alias || key.startsWith(alias);
 }
 
+/** Recursively pluck a hoisted response key, preserving nested arrays and nulls. */
+function pluckHoistedListValues(value: any, key: string): any {
+  if (Array.isArray(value)) {
+    return value.map(item => pluckHoistedListValues(item, key));
+  }
+  if (value != null && typeof value === 'object') {
+    return Object.prototype.hasOwnProperty.call(value, key) ? value[key] : null;
+  }
+  return null;
+}
+
 function unwrapObject(value: any, alias: string, wrapperAliases?: Set<string>): any {
   if (value == null || typeof value !== 'object') {
     return value;
@@ -397,7 +412,40 @@ export function unwrapValue(
   for (const wrapperKey of wrapperKeys) {
     const unwrapped = unwrapObject(originalValue[wrapperKey], alias, wrapperAliases);
     delete originalValue[wrapperKey];
-    if (unwrapped != null && typeof unwrapped === 'object' && !Array.isArray(unwrapped)) {
+    if (unwrapped == null) {
+      continue;
+    }
+    if (Array.isArray(unwrapped)) {
+      // List hoist: unwrapObject returns `[{ clientKey: leaf }, ...]` (renameFieldNode
+      // aliases the leaf to the hoisted response key). Collect each key into an array
+      // on the parent — Object.assign would skip arrays and leave the field empty.
+      const sample = unwrapped.find(
+        (item: any) => item != null && typeof item === 'object' && !Array.isArray(item),
+      ) as Record<string, any> | undefined;
+      if (sample != null) {
+        for (const key of Object.keys(sample)) {
+          originalValue[key] = unwrapped.map((item: any) =>
+            item != null && typeof item === 'object' ? item[key] : null,
+          );
+        }
+      } else {
+        // Missing object sample does not mean the list is empty — nested lists
+        // (e.g. [[{ name }]]) and [null,null] must keep structure/null slots.
+        // Assign [] only when the source list is actually empty.
+        const keys =
+          transformationContext?.hoistedKeysByWrapper?.get(wrapperKey) ??
+          transformationContext?.hoistedResponseKeys;
+        if (keys?.size) {
+          for (const key of keys) {
+            if (!(key in originalValue)) {
+              originalValue[key] = pluckHoistedListValues(unwrapped, key);
+            }
+          }
+        }
+      }
+      continue;
+    }
+    if (typeof unwrapped === 'object') {
       Object.assign(originalValue, unwrapped);
     }
   }

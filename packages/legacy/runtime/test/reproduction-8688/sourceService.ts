@@ -3,9 +3,8 @@ import path from 'path';
 import express from 'express';
 import { createDisposableServer } from '../../../../testing/createDisposableServer';
 
-export function startService() {
+export async function startService() {
   const app = express();
-  const port = 3000;
 
   // Middleware
   app.use(express.json());
@@ -72,5 +71,6 @@ export function startService() {
     });
   });
 
-  return createDisposableServer(app, { port });
+  // Ephemeral port — hardcoding 3000 races LEAK_TEST / parallel workers (EADDRINUSE).
+  return createDisposableServer(app);
 }

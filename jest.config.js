@@ -12,79 +12,76 @@ const tsconfig = JSON5.parse(tsconfigStr);
 
 process.env.LC_ALL = 'en_US';
 
-let displayName = 'Unit Tests';
-
-if (process.env.E2E_TEST) {
-  displayName = 'E2E Tests';
-}
-if (process.env.INTEGRATION_TEST) {
-  displayName = 'Integration Tests';
-}
-if (process.env.LEAK_TEST) {
-  displayName += ' (Leak Detection)';
-}
-
-let testMatch = ['**/__tests__/**/*.[jt]s?(x)', '**/?(*.)+(spec|test).[jt]s?(x)'];
-// Bun-native suites (`*.bun.test.ts`) run with `bun test`, not Jest/Node.
-testMatch.push('!**/*.bun.test.ts');
-testMatch.push('!**/bench/**');
-testMatch.push('!**/*.bench.ts');
-
-if (process.env.LEAK_TEST) {
-  testMatch.push('!**/examples/grpc-reflection-example/**');
-  testMatch.push('!**/examples/sqlite-*/**');
-  testMatch.push('!**/examples/mongoose-*/**');
-  testMatch.push('!**/examples/mysql-*/**');
-  testMatch.push('!**/examples/v1-next/mysql-*/**');
-  testMatch.push('!**/examples/federation-example/tests/polling.test.ts');
-  // Imports grafast / @dataplan/pg (process-lifetime handles).
-  testMatch.push('!**/packages/transports/sql/test/pg-registry.test.ts');
-  testMatch.push('!**/packages/transports/sql/test/pg-plans.test.ts');
-  // Large compose suites retain Apollo/federation process-lifetime handles.
-  testMatch.push('!**/packages/fusion/composition/tests/mesh-join-supergraph.test.ts');
-  testMatch.push('!**/packages/fusion/composition/tests/connectors.spec.ts');
-}
-
-testMatch.push(process.env.INTEGRATION_TEST ? '!**/packages/**' : '!**/examples/**');
-
-testMatch.push(
-  process.env.INTEGRATION_TEST
-    ? '**/packages/**/__integration_tests__/**'
-    : '!**/packages/**/__integration_tests__/**',
-);
-
-testMatch.push(
-  process.env.INTEGRATION_TEST && !process.env.LEAK_TEST
-    ? '**/packages/plugins/newrelic/tests/**'
-    : '!**/packages/plugins/newrelic/tests/**',
-);
-
-if (process.env.E2E_TEST) {
-  testMatch = ['**/e2e/**/?(*.)+(spec|test).[jt]s?(x)'];
-} else {
-  testMatch.push('!**/e2e/**/?(*.)+(spec|test).[jt]s?(x)');
-}
-
 const platformName = platform();
 const isLinux = platformName === 'linux';
 const isWindows = platformName === 'win32';
 
-if (process.env.E2E_TEST && process.env.CI && !isLinux) {
+const BASE_TEST_MATCH = [
+  '**/__tests__/**/*.[jt]s?(x)',
+  '**/?(*.)+(spec|test).[jt]s?(x)',
+  // Bun-native suites (`*.bun.test.ts`) run with `bun test`, not Jest/Node.
+  '!**/*.bun.test.ts',
+  '!**/bench/**',
+  '!**/*.bench.ts',
+];
+
+const LEAK_EXCLUSIONS = [
+  // Imports grafast / @dataplan/pg (process-lifetime handles).
+  '!**/packages/transports/sql/test/pg-registry.test.ts',
+  '!**/packages/transports/sql/test/pg-plans.test.ts',
+  // Large compose suites retain Apollo/federation process-lifetime handles.
+  '!**/packages/fusion/composition/tests/mesh-join-supergraph.test.ts',
+  '!**/packages/fusion/composition/tests/connectors.spec.ts',
+  // Native @graphql-hive/router-query-planner leaves a CustomGC open handle.
+  '!**/packages/federation/tests/backbone/fold-gates.test.ts',
+  // Backbone fold-reuse retains process-lifetime handles under detectLeaks.
+  '!**/packages/stitch/tests/backbone/fold-reuse.test.ts',
+  // Federation optimizations suite retains process-lifetime handles under detectLeaks (gql16 CI).
+  '!**/packages/federation/tests/optimizations.test.ts',
+  // createRequest stubs retain process-lifetime handles under detectLeaks (gql17 CI).
+  '!**/packages/delegate/tests/createRequest.test.ts',
+];
+
+const E2E_TEST_PATTERN = '**/e2e/**/?(*.)+(spec|test).[jt]s?(x)';
+
+// Jest keeps a path unless a negated glob matches it, but a later positive glob
+// re-includes it, so the order of the entries below is significant: base globs,
+// then leak exclusions, then the scope globs.
+const UNIT_SCOPE = [
+  '!**/examples/**',
+  '!**/packages/**/__integration_tests__/**',
+  '!**/packages/plugins/newrelic/tests/**',
+  `!${E2E_TEST_PATTERN}`,
+];
+
+const INTEGRATION_SCOPE = [
+  '!**/packages/**',
+  '**/packages/**/__integration_tests__/**',
+  '**/packages/plugins/newrelic/tests/**',
+  `!${E2E_TEST_PATTERN}`,
+];
+
+const E2E_TEST_MATCH = [E2E_TEST_PATTERN];
+
+if (process.env.CI && !isLinux) {
   // TODO: containers are not starting on non-linux environments
-  testMatch.push('!**/e2e/auto-type-merging/**');
-  testMatch.push('!**/e2e/neo4j-example/**');
-  testMatch.push('!**/e2e/soap-demo/**');
-  testMatch.push('!**/e2e/mysql-employees/**');
-  testMatch.push('!**/e2e/opentelemetry/**');
+  E2E_TEST_MATCH.push(
+    '!**/e2e/auto-type-merging/**',
+    '!**/e2e/neo4j-example/**',
+    '!**/e2e/soap-demo/**',
+    '!**/e2e/mysql-employees/**',
+    '!**/e2e/opentelemetry/**',
+  );
   if (isWindows) {
-    testMatch.push('!**/e2e/tsconfig-paths/**');
-    testMatch.push('!**/e2e/cjs-project/**');
+    E2E_TEST_MATCH.push('!**/e2e/tsconfig-paths/**', '!**/e2e/cjs-project/**');
   }
 }
 
 const ESM_PACKAGES = [
   '@neo4j/cypher-builder',
   '@graphql-codegen/typescript/node_modules/auto-bind',
+  '@graphql-codegen/typescript-generic-sdk/node_modules/@graphql-codegen/visitor-plugin-common/node_modules/auto-bind',
+  '@graphql-codegen/visitor-plugin-common/node_modules/auto-bind',
   'auto-bind',
   'commander',
   '@commander-js/extra-typings',
@@ -93,17 +90,30 @@ const ESM_PACKAGES = [
   'is-plain-obj',
   // multipart e2es (defer/stream ports from Gateway)
   'meros',
+  // stitch reproductions suite
+  'array-shuffle',
+  // ESM-only url-join@6
+  'url-join',
+  // ESM-only open@11 and its ESM transitive dependencies
+  'open',
+  'default-browser',
+  'bundle-name',
+  'run-applescript',
+  'default-browser-id',
+  'define-lazy-prop',
+  'is-in-ssh',
+  'is-inside-container',
+  'is-docker',
+  'powershell-utils',
+  'wsl-utils',
+  'is-wsl',
 ];
 
-/** @type {import('jest').Config} */
-module.exports = {
-  displayName,
+const sharedProjectConfig = {
   prettierPath: null, // not supported before Jest v30 https://github.com/jestjs/jest/issues/14305
   testEnvironment: 'node',
   rootDir: ROOT_DIR,
   restoreMocks: true,
-  reporters: ['default'],
-  verbose: !!process.env.DEBUG,
   modulePathIgnorePatterns: ['dist', 'fixtures', '.bob'],
   moduleNameMapper: {
     '@graphql-mesh/cross-helpers': '<rootDir>/packages/cross-helpers/node.js',
@@ -116,6 +126,9 @@ module.exports = {
       '<rootDir>/node_modules/@graphql-mesh/prometheus/dist/index.cjs',
     '@graphql-mesh/plugin-jwt-auth':
       '<rootDir>/node_modules/@graphql-mesh/plugin-jwt-auth/dist/index.cjs',
+    // Hive audit package is dual-published; Jest needs the CJS entry (ESM pulls fets).
+    '@graphql-hive/federation-gateway-audit':
+      '<rootDir>/node_modules/@graphql-hive/federation-gateway-audit/dist/index.cjs',
 
     '^graphql$': '<rootDir>/node_modules/graphql/index.js',
     '^lru-cache$': '<rootDir>/node_modules/lru-cache/dist/commonjs/index.js',
@@ -128,7 +141,6 @@ module.exports = {
     '^@dataplan/pg$': '<rootDir>/node_modules/@dataplan/pg/dist/index.js',
     '^@dataplan/pg/adaptors/pg$': '<rootDir>/node_modules/@dataplan/pg/dist/adaptors/pg.js',
   },
-  collectCoverage: false,
   cacheDirectory: resolve(ROOT_DIR, `${CI ? '' : 'node_modules/'}.cache/jest`),
   extensionsToTreatAsEsm: ['.ts'],
   transform: {
@@ -138,6 +150,92 @@ module.exports = {
   resolver: 'bob-the-bundler/jest-resolver',
   // One snap file for GraphQL 16+17: canonicalize printSchema* cosmetics.
   snapshotSerializers: ['<rootDir>/jest.sdl-snapshot-serializer.cjs'],
-  testMatch,
   setupFilesAfterEnv: ['<rootDir>/setup-jest.js'],
+};
+
+const projects = {
+  unit: {
+    ...sharedProjectConfig,
+    testMatch: [...BASE_TEST_MATCH, ...UNIT_SCOPE],
+  },
+  'unit-leak': {
+    ...sharedProjectConfig,
+    testMatch: [...BASE_TEST_MATCH, ...LEAK_EXCLUSIONS, ...UNIT_SCOPE],
+  },
+  integration: {
+    ...sharedProjectConfig,
+    testMatch: [...BASE_TEST_MATCH, ...INTEGRATION_SCOPE],
+  },
+  e2e: {
+    ...sharedProjectConfig,
+    testMatch: E2E_TEST_MATCH,
+  },
+};
+
+// GraphQL version variants. `graphql-v16` / `graphql-v17` are root devDependency aliases
+// (`npm:graphql@...`), so both versions are installed side by side and a project can
+// pick one through moduleNameMapper without `yarn match-graphql` + reinstall.
+// Variants share the snapshot files with the plain projects: the SDL snapshot serializer
+// canonicalizes the version specific output.
+const GRAPHQL_VARIANT_PROJECTS = ['unit', 'unit-leak', 'integration'];
+const GRAPHQL_VERSIONS = ['16', '17'];
+
+for (const baseName of GRAPHQL_VARIANT_PROJECTS) {
+  for (const version of GRAPHQL_VERSIONS) {
+    const base = projects[baseName];
+    const graphqlDir = `<rootDir>/node_modules/graphql-v${version}`;
+    projects[`${baseName}-gql${version}`] = {
+      ...base,
+      moduleNameMapper: {
+        ...base.moduleNameMapper,
+        '^graphql$': `${graphqlDir}/index.js`,
+        '^graphql/(.*)$': `${graphqlDir}/$1`,
+      },
+    };
+  }
+}
+
+// The project name doubles as its displayName so `--selectProjects unit-gql16` works.
+for (const [name, project] of Object.entries(projects)) {
+  project.displayName = name;
+}
+
+// The legacy env vars used by the `test*` scripts and CI pick which project runs.
+// GRAPHQL_VERSION=16|17 runs that project against the matching graphql alias instead of
+// the root `graphql`; JEST_ALL_PROJECTS=1 exposes every project for `--selectProjects`.
+function selectDefaultProject() {
+  if (process.env.E2E_TEST) {
+    return 'e2e';
+  }
+  if (process.env.INTEGRATION_TEST && process.env.LEAK_TEST) {
+    throw new Error('integration-leak is no longer supported; run integration or leak separately');
+  }
+  const name = process.env.INTEGRATION_TEST
+    ? 'integration'
+    : process.env.LEAK_TEST
+      ? 'unit-leak'
+      : 'unit';
+  const graphqlVersion = process.env.GRAPHQL_VERSION;
+  if (!graphqlVersion) {
+    return name;
+  }
+  if (!GRAPHQL_VERSIONS.includes(graphqlVersion)) {
+    throw new Error(
+      `GRAPHQL_VERSION must be one of ${GRAPHQL_VERSIONS.join(', ')}, got "${graphqlVersion}"`,
+    );
+  }
+  return `${name}-gql${graphqlVersion}`;
+}
+
+const selectedProjects = process.env.JEST_ALL_PROJECTS
+  ? Object.keys(projects)
+  : [selectDefaultProject()];
+
+/** @type {import('jest').Config} */
+module.exports = {
+  rootDir: ROOT_DIR,
+  reporters: ['default'],
+  verbose: !!process.env.DEBUG,
+  collectCoverage: false,
+  projects: selectedProjects.map(name => projects[name]),
 };

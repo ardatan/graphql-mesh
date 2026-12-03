@@ -715,6 +715,169 @@
         }
       }
     },
+    "Query": {
+      "additionalProperties": false,
+      "type": "object",
+      "title": "Query",
+      "properties": {
+        "serve": {
+          "$ref": "#/definitions/ServeConfig",
+          "description": "Configuration for `mesh start` or `mesh dev` command.\nThose commands won't be available in programmatic usage."
+        },
+        "sdk": {
+          "$ref": "#/definitions/SDKConfig",
+          "description": "SDK Configuration"
+        },
+        "codegen": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": true
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "additionalItems": true
+            }
+          ],
+          "description": "Codegen Configuration"
+        },
+        "require": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "additionalItems": false
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Source"
+          },
+          "additionalItems": false,
+          "description": "Defines the list of your external data sources for your API mesh"
+        },
+        "transforms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Transform"
+          },
+          "additionalItems": false,
+          "description": "Transform to apply to the unified mesh schema"
+        },
+        "additionalTypeDefs": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": true
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "additionalItems": true
+            }
+          ],
+          "description": "Additional type definitions, or type definitions overrides you wish to add to the schema mesh"
+        },
+        "additionalResolvers": {
+          "type": "array",
+          "items": {
+            "description": "Any of: String, AdditionalStitchingResolverObject, AdditionalStitchingBatchResolverObject, AdditionalSubscriptionObject",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/definitions/AdditionalStitchingResolverObject"
+              },
+              {
+                "$ref": "#/definitions/AdditionalStitchingBatchResolverObject"
+              },
+              {
+                "$ref": "#/definitions/AdditionalSubscriptionObject"
+              }
+            ]
+          },
+          "additionalItems": false,
+          "description": "Additional resolvers, or resolvers overrides you wish to add to the schema mesh (Any of: String, AdditionalStitchingResolverObject, AdditionalStitchingBatchResolverObject, AdditionalSubscriptionObject)"
+        },
+        "cache": {
+          "$ref": "#/definitions/Cache",
+          "description": "Backend cache"
+        },
+        "merger": {
+          "type": "string",
+          "description": "Merge method"
+        },
+        "pubsub": {
+          "description": "PubSub Implementation (Any of: String, PubSubConfig)",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/definitions/PubSubConfig"
+            }
+          ]
+        },
+        "documents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "additionalItems": false,
+          "description": "Provide a query or queries for GraphQL Playground, validation and SDK Generation\nThe value can be the file path, glob expression for the file paths or the SDL.\n(.js, .jsx, .graphql, .gql, .ts and .tsx files are supported."
+        },
+        "persistedOperations": {
+          "$ref": "#/definitions/PersistedOperationsConfig",
+          "description": "Configure persisted operations options"
+        },
+        "logger": {
+          "type": "string",
+          "description": "Path to a file exporting a logger instance compatible with the `Logger` type from `@graphql-hive/logger`"
+        },
+        "customFetch": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": true
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "additionalItems": true
+            }
+          ],
+          "description": "Path to a custom W3 Compatible Fetch Implementation"
+        },
+        "skipSSLValidation": {
+          "type": "boolean",
+          "description": "Allow connections to an SSL endpoint without certificates"
+        },
+        "additionalEnvelopPlugins": {
+          "type": "string",
+          "description": "Path to a JavaScript file with a default export of Envelop plugins"
+        },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Plugin"
+          },
+          "additionalItems": false
+        },
+        "pollingInterval": {
+          "type": "integer",
+          "description": "If you are using a CDN for a source (e.g. Federation Supergraph), this will be the polling interval in milliseconds for the CDN without a downtime"
+        }
+      },
+      "required": ["sources"]
+    },
     "ServeConfig": {
       "additionalProperties": false,
       "type": "object",

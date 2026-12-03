@@ -35,7 +35,7 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-hive/pubsub": "^2.2.1",
+    "@graphql-hive/pubsub": "^3.0.0",
     "@graphql-mesh/types": "^0.107.3",
     "@graphql-mesh/utils": "^0.107.3",
     "@graphql-tools/delegate": "^13.0.0",
@@ -49,7 +49,7 @@
   },
   "devDependencies": {
     "@graphql-mesh/cache-localforage": "^0.108.3",
-    "@graphql-tools/schema": "11.0.9",
+    "@graphql-tools/schema": "11.0.10",
     "graphql": "17.1.0"
   },
   "publishConfig": {

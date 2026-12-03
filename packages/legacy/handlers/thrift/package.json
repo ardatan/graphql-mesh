@@ -35,7 +35,7 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-hive/logger": "^1.2.0",
+    "@graphql-hive/logger": "^2.0.0",
     "@graphql-mesh/cross-helpers": "^0.4.18",
     "@graphql-mesh/store": "^0.107.3",
     "@graphql-mesh/types": "^0.107.3",
@@ -46,7 +46,6 @@
   },
   "devDependencies": {
     "@types/thrift": "0.10.17",
-    "@types/url-join": "4.0.3",
     "graphql": "17.1.0"
   },
   "publishConfig": {

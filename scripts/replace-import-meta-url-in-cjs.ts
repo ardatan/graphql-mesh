@@ -1,7 +1,6 @@
-import fs from 'node:fs/promises';
+import { glob, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'url';
-import globby from 'globby';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const __packages = path.join(__dirname, '..', 'packages');
@@ -11,21 +10,26 @@ const esm = 'import.meta.url';
 
 (async () => {
   console.log(`Replacing "${esm}" in built CJS scripts`);
-  const scriptPaths = await globby(['!node_modules', '**/dist/cjs/**/*.js'], {
-    cwd: __packages,
-  });
+  const scriptPaths = await Array.fromAsync(
+    glob('**/dist/cjs/**/*.js', {
+      cwd: __packages,
+    }),
+  );
 
   for (const scriptPath of scriptPaths) {
-    if (scriptPath.includes('ts-artifacts')) {
+    if (
+      scriptPath.includes('ts-artifacts') ||
+      scriptPath.split(path.sep).includes('node_modules')
+    ) {
       continue;
     }
     const script = path.join(__packages, scriptPath);
-    const content = await fs.readFile(script, 'utf8');
+    const content = await readFile(script, 'utf8');
     if (!content.includes(esm)) {
       continue;
     }
 
-    await fs.writeFile(
+    await writeFile(
       script,
       content
         // @ts-expect-error we're using modern node

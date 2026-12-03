@@ -90,6 +90,12 @@ describe('dereferenceObject', () => {
     expect(getAbsolutePath('utils.json', '/api/rest')).toBe('/api/rest/utils.json');
     expect(getAbsolutePath('C:/api/utils.json', 'C:/other')).toBe('C:/api/utils.json');
     expect(getAbsolutePath('C:\\api\\utils.json', 'C:\\other')).toBe('C:/api/utils.json');
+    expect(getAbsolutePath('a&b.json', 'https://example.com/schemas')).toBe(
+      'https://example.com/schemas/a&b.json',
+    );
+    expect(getAbsolutePath('a&b.json?v=1&raw=1', 'https://example.com/schemas')).toBe(
+      'https://example.com/schemas/a&b.json?v=1&raw=1',
+    );
   });
   it('reuses the same object for one definition reached via different relative $refs', async () => {
     const files: Record<string, any> = {

@@ -27,6 +27,8 @@ export interface Config {
   additionalTypeDefs?: any;
   /**
    * Additional resolvers, or resolvers overrides you wish to add to the schema mesh (Any of: String, AdditionalStitchingResolverObject, AdditionalStitchingBatchResolverObject, AdditionalSubscriptionObject)
+   *
+   * Items: Any of: String, AdditionalStitchingResolverObject, AdditionalStitchingBatchResolverObject, AdditionalSubscriptionObject
    */
   additionalResolvers?: (
     | string
@@ -227,7 +229,7 @@ export interface ComposeWithMongooseOpts {
   description?: string;
   fields?: ComposeWithMongooseFieldsOpts;
   inputType?: ComposeMongooseInputType;
-  resolvers?: TypeConverterResolversOpts1;
+  resolvers?: TypeConverterResolversOpts;
 }
 export interface ComposeWithMongooseFieldsOpts {
   only?: string[];
@@ -237,13 +239,8 @@ export interface ComposeWithMongooseFieldsOpts {
 export interface ComposeMongooseInputType {
   name?: string;
   description?: string;
-  fields?: ComposeWithMongooseFieldsOpts1;
+  fields?: ComposeWithMongooseFieldsOpts;
   resolvers?: TypeConverterResolversOpts;
-}
-export interface ComposeWithMongooseFieldsOpts1 {
-  only?: string[];
-  remove?: string[];
-  required?: string[];
 }
 export interface TypeConverterResolversOpts {
   /**
@@ -347,72 +344,6 @@ export interface RecordHelperArgsOpts {
 }
 export interface PaginationResolverOpts {
   perPage?: number;
-}
-export interface TypeConverterResolversOpts1 {
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  findById?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  findByIds?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  findOne?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  findMany?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  updateById?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  updateOne?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  updateMany?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  removeById?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  removeOne?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  removeMany?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  createOne?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  createMany?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  count?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, JSON
-   */
-  connection?:
-    | boolean
-    | {
-        [k: string]: any;
-      };
-  /**
-   * Any of: Boolean, PaginationResolverOpts
-   */
-  pagination?: boolean | PaginationResolverOpts;
 }
 export interface GraphQLHandlerHTTPConfiguration {
   /**
@@ -610,6 +541,8 @@ export interface JsonSchemaHandler {
   };
   /**
    * Any of: JsonSchemaHTTPOperation, JsonSchemaPubSubOperation
+   *
+   * Items: Any of: JsonSchemaHTTPOperation, JsonSchemaPubSubOperation
    */
   operations?: (JsonSchemaHTTPOperation | JsonSchemaPubSubOperation)[];
   ignoreErrorResponses?: boolean;
@@ -1413,6 +1346,8 @@ export interface HoistFieldTransformConfig {
   typeName: string;
   /**
    * Array of fieldsNames to reach the field to be hoisted (Any of: String, HoistFieldTransformFieldPathConfigObject)
+   *
+   * Items: Any of: String, HoistFieldTransformFieldPathConfigObject
    */
   pathConfig: (string | HoistFieldTransformFieldPathConfigObject)[];
   /**
@@ -1601,7 +1536,7 @@ export interface RenameTransform {
 }
 export interface RenameTransformObject {
   from: RenameConfig;
-  to: RenameConfig1;
+  to: RenameConfig;
   /**
    * Use Regular Expression for type names
    */
@@ -1630,11 +1565,6 @@ export interface RenameConfig {
   field?: string;
   argument?: string;
 }
-export interface RenameConfig1 {
-  type?: string;
-  field?: string;
-  argument?: string;
-}
 /**
  * Transformer to replace GraphQL field with partial of full config from a different field
  */
@@ -1650,7 +1580,7 @@ export interface ReplaceFieldTransformConfig {
 }
 export interface ReplaceFieldTransformObject {
   from: ReplaceFieldConfig;
-  to: ReplaceFieldConfig1;
+  to: ReplaceFieldConfig;
   /**
    * Allowed values: config, hoistValue
    */
@@ -1659,10 +1589,6 @@ export interface ReplaceFieldTransformObject {
   name?: string;
 }
 export interface ReplaceFieldConfig {
-  type: string;
-  field: string;
-}
-export interface ReplaceFieldConfig1 {
   type: string;
   field: string;
 }
@@ -1870,6 +1796,8 @@ export interface FileCacheConfig {
 export interface LocalforageConfig {
   /**
    * Allowed values: WEBSQL, INDEXEDDB, LOCALSTORAGE
+   *
+   * Items: Allowed values: WEBSQL, INDEXEDDB, LOCALSTORAGE
    */
   driver?: ('WEBSQL' | 'INDEXEDDB' | 'LOCALSTORAGE')[];
   name?: string;
@@ -2241,10 +2169,14 @@ export interface HivePersistedDocumentsConfigurationCDN {
 export interface HTTPCachePlugin {
   /**
    * If the following patterns match the request URL, the response will be cached. (Any of: String, URLPatternObj)
+   *
+   * Items: Any of: String, URLPatternObj
    */
   matches?: (string | URLPatternObj)[];
   /**
    * If the following patterns match the request URL, the response will not be cached. (Any of: String, URLPatternObj)
+   *
+   * Items: Any of: String, URLPatternObj
    */
   ignores?: (string | URLPatternObj)[];
 }

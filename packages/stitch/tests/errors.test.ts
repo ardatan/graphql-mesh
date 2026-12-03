@@ -1,0 +1,458 @@
+import { buildSchema, graphql, GraphQLError } from 'graphql';
+import { makeExecutableSchema } from '@graphql-tools/schema';
+import { stitchSchemas } from '@graphql-tools/stitch';
+import { assertSome, type ExecutionResult, type Executor } from '@graphql-tools/utils';
+import { fakeRejectPromise } from '@whatwg-node/promise-helpers';
+
+describe('passes along errors for missing fields on list', () => {
+  test('if non-null', async () => {
+    const typeDefs = /* GraphQL */ `
+      type Query {
+        getOuter: Outer
+      }
+      type Outer {
+        innerList: [Inner!]!
+      }
+      type Inner {
+        mandatoryField: String!
+      }
+    `;
+
+    const schema = makeExecutableSchema({
+      typeDefs,
+      resolvers: {
+        Query: {
+          getOuter: () => ({
+            innerList: [{ mandatoryField: 'test' }, {}],
+          }),
+        },
+      },
+    });
+
+    const stitchedSchema = stitchSchemas({
+      subschemas: [schema],
+    });
+
+    const query = '{ getOuter { innerList { mandatoryField } } }';
+    const originalResult = await graphql({ schema, source: query });
+    const stitchedResult = await graphql({
+      schema: stitchedSchema,
+      source: query,
+    });
+    expect(stitchedResult).toEqual(originalResult);
+    assertSome(stitchedResult.errors);
+    assertSome(originalResult.errors);
+    expect(stitchedResult.errors[0]?.path).toEqual(originalResult.errors[0]?.path);
+  });
+
+  test('even if nullable', async () => {
+    const typeDefs = /* GraphQL */ `
+      type Query {
+        getOuter: Outer
+      }
+      type Outer {
+        innerList: [Inner]!
+      }
+      type Inner {
+        mandatoryField: String!
+      }
+    `;
+
+    const schema = makeExecutableSchema({
+      typeDefs,
+      resolvers: {
+        Query: {
+          getOuter: () => ({
+            innerList: [{ mandatoryField: 'test' }, {}],
+          }),
+        },
+      },
+    });
+
+    const stitchedSchema = stitchSchemas({
+      subschemas: [schema],
+    });
+
+    const query = '{ getOuter { innerList { mandatoryField } } }';
+    const originalResult = await graphql({ schema, source: query });
+    const stitchedResult = await graphql({
+      schema: stitchedSchema,
+      source: query,
+    });
+    expect(stitchedResult).toEqual(originalResult);
+    assertSome(originalResult.errors);
+    assertSome(stitchedResult.errors);
+    expect(stitchedResult.errors[0]?.path).toEqual(originalResult.errors[0]?.path);
+  });
+});
+
+describe('passes along errors when list field errors', () => {
+  test('if non-null', async () => {
+    const typeDefs = /* GraphQL */ `
+      type Query {
+        getOuter: Outer
+      }
+      type Outer {
+        innerList: [Inner!]!
+      }
+      type Inner {
+        mandatoryField: String!
+      }
+    `;
+
+    const schema = makeExecutableSchema({
+      typeDefs,
+      resolvers: {
+        Query: {
+          getOuter: () => ({
+            innerList: [{ mandatoryField: 'test' }, new Error('test')],
+          }),
+        },
+      },
+    });
+
+    const stitchedSchema = stitchSchemas({
+      subschemas: [schema],
+    });
+
+    const query = '{ getOuter { innerList { mandatoryField } } }';
+    const originalResult = await graphql({ schema, source: query });
+    const stitchedResult = await graphql({
+      schema: stitchedSchema,
+      source: query,
+    });
+    expect(stitchedResult).toEqual(originalResult);
+    assertSome(stitchedResult.errors);
+    assertSome(originalResult.errors);
+    expect(stitchedResult.errors[0]?.path).toEqual(originalResult.errors[0]?.path);
+  });
+
+  test('even if nullable', async () => {
+    const typeDefs = /* GraphQL */ `
+      type Query {
+        getOuter: Outer
+      }
+      type Outer {
+        innerList: [Inner]!
+      }
+      type Inner {
+        mandatoryField: String!
+      }
+    `;
+
+    const schema = makeExecutableSchema({
+      typeDefs,
+      resolvers: {
+        Query: {
+          getOuter: () => ({
+            innerList: [{ mandatoryField: 'test' }, new Error('test')],
+          }),
+        },
+      },
+    });
+
+    const stitchedSchema = stitchSchemas({
+      subschemas: [schema],
+    });
+
+    const query = '{ getOuter { innerList { mandatoryField } } }';
+    const originalResult = await graphql({ schema, source: query });
+    const stitchedResult = await graphql({
+      schema: stitchedSchema,
+      source: query,
+    });
+    expect(stitchedResult).toEqual(originalResult);
+    assertSome(stitchedResult.errors);
+    assertSome(originalResult.errors);
+    expect(stitchedResult.errors[0]?.path).toEqual(originalResult.errors[0]?.path);
+  });
+
+  describe('passes along correct error when there are two non-null fields', () => {
+    test('should work', async () => {
+      const schema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            getBoth: Both
+          }
+          type Both {
+            mandatoryField1: String!
+            mandatoryField2: String!
+          }
+        `,
+        resolvers: {
+          Query: {
+            getBoth: () => ({ mandatoryField1: 'test' }),
+          },
+        },
+      });
+
+      const stitchedSchema = stitchSchemas({
+        subschemas: [schema],
+      });
+
+      const query = '{ getBoth { mandatoryField1 mandatoryField2 } }';
+      const originalResult = await graphql({ schema, source: query });
+      const stitchedResult = await graphql({
+        schema: stitchedSchema,
+        source: query,
+      });
+      expect(stitchedResult).toEqual(originalResult);
+      assertSome(stitchedResult.errors);
+      assertSome(originalResult.errors);
+      expect(stitchedResult.errors[0]?.path).toEqual(originalResult.errors[0]?.path);
+    });
+  });
+});
+
+describe('passes along errors for remote schemas', () => {
+  it('it works', async () => {
+    const typeDefs = /* GraphQL */ `
+      type Test {
+        field: String!
+      }
+
+      type Query {
+        test: Test!
+      }
+    `;
+
+    const schema = buildSchema(typeDefs);
+
+    const executor: Executor = () =>
+      ({
+        data: {
+          test: null,
+        },
+        errors: [
+          {
+            message: 'INVALID_CREDENTIALS',
+            path: ['test'],
+          } as unknown as GraphQLError,
+        ],
+      }) as ExecutionResult<any>;
+
+    const stitchedSchema = stitchSchemas({
+      subschemas: [
+        {
+          schema,
+          executor,
+        },
+      ],
+    });
+
+    const expectedResult: ExecutionResult<any> = {
+      data: null,
+      errors: [
+        new GraphQLError('INVALID_CREDENTIALS', {
+          path: ['test'],
+        }),
+      ],
+    };
+
+    const query = /* GraphQL */ `
+      {
+        test {
+          field
+        }
+      }
+    `;
+
+    const result = await graphql({ schema: stitchedSchema, source: query });
+    expect(result).toEqual(expectedResult);
+  });
+});
+
+describe('executor errors are propagated', () => {
+  test('when a microservice is down', async () => {
+    const containerSchemaA = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Container {
+          id: ID!
+          name: String
+        }
+
+        type Query {
+          containerById(id: ID!): Container
+        }
+      `,
+      resolvers: {
+        Query: {
+          containerById: () => ({ id: 'ContainerID', name: 'ContainerName' }),
+        },
+      },
+    });
+
+    const containerSchemaB = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Container {
+          id: ID!
+        }
+
+        type Query {
+          rootContainer: Container
+        }
+      `,
+      resolvers: {
+        Query: {
+          rootContainer: () => ({ id: 'ContainerID' }),
+        },
+      },
+    });
+
+    const rejectingExecutor: Executor = () => fakeRejectPromise(new Error('Service is down'));
+
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: containerSchemaA,
+          executor: rejectingExecutor,
+          merge: {
+            Container: {
+              fieldName: 'containerById',
+              args: ({ id }) => ({ id }),
+              selectionSet: '{ id }',
+            },
+          },
+        },
+        {
+          schema: containerSchemaB,
+        },
+      ],
+    });
+
+    const result = await graphql({
+      schema,
+      source: /* GraphQL */ `
+        query {
+          rootContainer {
+            id
+            name
+          }
+        }
+      `,
+    });
+    expect(result.data).toEqual({
+      rootContainer: {
+        id: 'ContainerID',
+        name: null,
+      },
+    });
+
+    expect(result.errors).toMatchObject([
+      {
+        message: 'Service is down',
+      },
+    ]);
+  });
+
+  // Remote `User.email` throws while `name` succeeds. Stitching must not replace the
+  // whole `user` with null — only `email` is null, and the original error is kept.
+  it('keeps sibling fields when a remote field throws', async () => {
+    const remote = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          name: String
+          email: String
+        }
+        type Query {
+          user(id: ID!): User
+        }
+      `,
+      resolvers: {
+        Query: {
+          user: () => ({ id: '1', name: 'Ada' }),
+        },
+        User: {
+          email: () => {
+            throw new Error('email unavailable');
+          },
+        },
+      },
+    });
+
+    const stitchedSchema = stitchSchemas({
+      subschemas: [remote],
+    });
+
+    const result = await graphql({
+      schema: stitchedSchema,
+      source: /* GraphQL */ `
+        {
+          user(id: "1") {
+            name
+            email
+          }
+        }
+      `,
+    });
+
+    expect(result.data).toEqual({
+      user: {
+        name: 'Ada',
+        email: null,
+      },
+    });
+    expect(result.errors?.[0]?.message).toContain('email unavailable');
+  });
+
+  // A remote can return both `organization` data and account errors. Stitching
+  // used to wipe `organization` to null. The object must stay as the executor
+  // returned it.
+  it('keeps remote data when the remote also returns errors', async () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Organization {
+          name: String
+          accounts: [String]
+        }
+        type Query {
+          organization: Organization
+        }
+      `,
+    });
+
+    const stitchedSchema = stitchSchemas({
+      subschemas: [
+        {
+          schema,
+          executor: (async () => ({
+            data: {
+              organization: {
+                name: 'Acme',
+                accounts: ['a'],
+              },
+            },
+            errors: [
+              new GraphQLError('Account not found', {
+                path: ['organization', 'accounts', 0],
+              }),
+              new GraphQLError('Account not found', {
+                path: ['organization', 'accounts', 1],
+              }),
+            ],
+          })) as Executor,
+        },
+      ],
+    });
+
+    const result = await graphql({
+      schema: stitchedSchema,
+      source: /* GraphQL */ `
+        {
+          organization {
+            name
+            accounts
+          }
+        }
+      `,
+    });
+
+    expect(result.data).toEqual({
+      organization: {
+        name: 'Acme',
+        accounts: ['a'],
+      },
+    });
+  });
+});
