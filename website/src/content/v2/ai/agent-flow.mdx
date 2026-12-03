@@ -82,9 +82,9 @@ Output committed .graphql subgraph(s) + mesh.config.ts + compose/serve commands.
 
 Reviews from OpenAPI (only `Track.reviews`), catalog already GraphQL with `Track`.
 
-Connect v0.4 needs Federation **v2.14** (**2.14.1+**) and Apollo Router **2.15.0+**. Mesh's Connect
-link version will follow in a separate PR. The reviews subgraph must **resolve** `Track`: resolvable
-`@key` plus a type-level entity `@connect` (not `resolvable: false` alone).
+Connect v0.4 needs Federation **v2.14** (**2.14.1+**) and Apollo Router **2.15.0+**. The reviews
+subgraph must **resolve** `Track`: resolvable `@key` plus a type-level entity `@connect` (not
+`resolvable: false` alone).
 
 {/* prettier-ignore */}
 ```graphql
