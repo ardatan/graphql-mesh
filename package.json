@@ -108,7 +108,6 @@
     "eslint-plugin-n": "18.5.0",
     "eslint-plugin-promise": "7.3.0",
     "eslint-plugin-standard": "5.0.0",
-    "globby": "16.2.4",
     "graphql": "17.1.0",
     "graphql-v16": "npm:graphql@16.15.0",
     "graphql-v17": "npm:graphql@17.1.0",
