@@ -49,9 +49,11 @@ import { getBatchedMergeEntry, inferMergeArgName } from './mergeEntry.js';
 import {
   argsFromFieldArgTemplates,
   argsFromParentTemplates,
+  collectResolveToArgStrings,
   flattenSourceArgTemplates,
   mergeFlattenedResolveToArgTemplates,
   normalizeRootBrackets,
+  parseResolveToArgPath,
   readResolveToConfig,
   remoteFieldNameForResolveTo,
   resolveToBatchSourceSelection,
@@ -59,7 +61,8 @@ import {
   resolveToSourceSelection,
   resolveToWriteNeededParentPaths,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
-  sourceArgsSupportedByResolveToWrite,
+  validateResolveToConfig,
+  type ResolveToArgValue,
 } from './plan/resolveTo/config.js';
 import {
   ensureResolveToKeyFieldDeps,
@@ -3290,13 +3293,17 @@ function planLocalFieldIsland(
         ? OperationTypeNode.MUTATION
         : OperationTypeNode.QUERY;
 
+    const configErrors =
+      subschema && remoteHasField
+        ? validateResolveToConfig(resolveTo, `field ${parentTypeName}.${fieldNode.name.value}`)
+        : [];
+
     if (
       subschema &&
       remoteHasField &&
+      !configErrors.length &&
       resolveTo.keysArg &&
-      resolveTo.keyField &&
-      sourceArgsSupportedByResolveToWrite(resolveTo.additionalArgs, schema, parentTypeName) &&
-      sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs, schema, parentTypeName)
+      resolveTo.keyField
     ) {
       // Inject valueKeyField into the client subtree first, then wrap under
       // `result` (`{ items { name id } }`, not `{ items { name } id }`), unless
@@ -3318,7 +3325,7 @@ function planLocalFieldIsland(
               resultType: resolveTo.resultType,
             },
           );
-      const keysArgTop = resolveTo.keysArg.split('.', 1)[0]!;
+      const keysArgTop = parseResolveToArgPath(resolveTo.keysArg)![0]!;
       // Flatten then merge so nested leaves under a shared top-level key compose
       // (shallow `{...sourceArgs,...additionalArgs}` would drop sourceArgs leaves).
       const rssRemaps = resolveToRssRemapsForField(planCtx, parentTypeName, fieldNode.name.value);
@@ -3339,7 +3346,7 @@ function planLocalFieldIsland(
       }
       const argNames = new Set<string>([keysArgTop]);
       for (const name of Object.keys(mergedArgTemplates)) {
-        argNames.add(name.split('.', 1)[0]!);
+        argNames.add(parseResolveToArgPath(name)?.[0] ?? name.split('.', 1)[0]!);
       }
       const argNodes: ArgumentNode[] = [...argNames].map(argName => ({
         kind: Kind.ARGUMENT,
@@ -3405,10 +3412,10 @@ function planLocalFieldIsland(
     if (
       subschema &&
       remoteHasField &&
+      !configErrors.length &&
       !resolveTo.keysArg &&
       !resolveTo.keyField &&
-      !resolveTo.valueKeyField &&
-      sourceArgsSupportedByResolveToWrite(resolveTo.sourceArgs, schema, parentTypeName)
+      !resolveTo.valueKeyField
     ) {
       const rssRemaps = resolveToRssRemapsForField(planCtx, parentTypeName, fieldNode.name.value);
       const flatTemplates = remapRootPathsInResolveToTemplates(
@@ -3418,7 +3425,7 @@ function planLocalFieldIsland(
       const argNodes: ArgumentNode[] = [];
       const seenArgNames = new Set<string>();
       for (const argPath of Object.keys(flatTemplates)) {
-        const argName = argPath.split('.', 1)[0]!;
+        const argName = parseResolveToArgPath(argPath)?.[0] ?? argPath.split('.', 1)[0]!;
         if (seenArgNames.has(argName)) {
           continue;
         }
@@ -3455,8 +3462,9 @@ function planLocalFieldIsland(
         : undefined;
       // Remapped flat templates drive execute interpolation; argsFromParent
       // still derives join paths from the remapped `{root.*}` strings.
-      const remappedSourceArgs: Record<string, string> | undefined = Object.keys(flatTemplates)
-        .length
+      const remappedSourceArgs: Record<string, ResolveToArgValue> | undefined = Object.keys(
+        flatTemplates,
+      ).length
         ? flatTemplates
         : undefined;
       const fetch: StitchPlanNode = {
@@ -3482,13 +3490,18 @@ function planLocalFieldIsland(
       };
       return gate.clauses.length ? stampRunIf(fetch, gate.clauses) : fetch;
     }
-    // resolveTo was present with a resolvable remote field but neither
-    // BatchFetch nor Fetch qualified (unsupported sourceArgs roots, partial
-    // batch args, …). Do not silently Island with no resolver.
+    // resolveTo was present with a resolvable remote field but failed shape
+    // validation (partial batch args, unsupported interpolation root, invalid
+    // arg path). Surface the specific diagnostics instead of falling back to a
+    // resolverless Island.
     if (subschema && remoteHasField) {
-      incompleteReasons.push(
-        `@resolveTo for ${parentTypeName}.${fieldNode.name.value} could not be planned as a Fetch/BatchFetch hop`,
-      );
+      if (configErrors.length) {
+        incompleteReasons.push(...configErrors);
+      } else {
+        incompleteReasons.push(
+          `@resolveTo for ${parentTypeName}.${fieldNode.name.value} could not be planned as a Fetch/BatchFetch hop`,
+        );
+      }
     }
   }
 
@@ -12603,10 +12616,7 @@ function assignDepsOnly(
         if (batch.keyField && SIMPLE_RESOLVE_TO_PARENT_PATH.test(batch.keyField)) {
           inputSuffixes.push(batch.keyField.split('.'));
         }
-        for (const expr of Object.values(batch.additionalArgTemplates ?? {})) {
-          if (typeof expr !== 'string') {
-            continue;
-          }
+        for (const expr of collectResolveToArgStrings(batch.additionalArgTemplates)) {
           for (const key of getInterpolationKeys(expr)) {
             const normalized = normalizeRootBrackets(key) ?? key;
             if (!normalized.startsWith('root.')) {
@@ -12779,13 +12789,10 @@ function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode {
   };
 
   const rootInputSuffixesFromTemplates = (
-    templates: Record<string, string> | undefined,
+    templates: Record<string, ResolveToArgValue> | undefined,
   ): PathSegment[][] => {
     const inputSuffixes: PathSegment[][] = [];
-    for (const expr of Object.values(templates ?? {})) {
-      if (typeof expr !== 'string') {
-        continue;
-      }
+    for (const expr of collectResolveToArgStrings(templates)) {
       for (const key of getInterpolationKeys(expr)) {
         const normalized = normalizeRootBrackets(key) ?? key;
         if (!normalized.startsWith('root.')) {

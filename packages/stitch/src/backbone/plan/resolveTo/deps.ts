@@ -24,6 +24,7 @@ import {
   RESOLVE_TO_RSS_ALIAS_PREFIX,
   rootPathsFromSourceArgTemplates,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
+  type ResolveToArgValue,
 } from './config.js';
 
 /**
@@ -133,18 +134,12 @@ export function resolveToRssRemapsForField(
   return planCtx.resolveToRssRemaps.get(`${typeName}.${fieldName}`) ?? {};
 }
 
-/** Rewrite `{root.X}` / `{root.X.…}` placeholders onto aliased response keys. */
-export function remapRootPathsInResolveToTemplates(
-  templates: Record<string, string>,
-  remaps: Record<string, string>,
-): Record<string, string> {
-  const entries = Object.entries(remaps);
-  if (!entries.length) {
-    return templates;
-  }
-  const out: Record<string, string> = {};
-  for (const [arg, template] of Object.entries(templates)) {
-    let next = template;
+function remapRootPathsInArgValue(
+  value: ResolveToArgValue,
+  entries: ReadonlyArray<[string, string]>,
+): ResolveToArgValue {
+  if (typeof value === 'string') {
+    let next = value;
     for (const [from, to] of entries) {
       next = next.split(`{root.${from}}`).join(`{root.${to}}`);
       next = next.split(`{root.${from}.`).join(`{root.${to}.`);
@@ -152,7 +147,33 @@ export function remapRootPathsInResolveToTemplates(
       next = next.split(`{root['${from}']`).join(`{root['${to}']`);
       next = next.split(`{root["${from}"]`).join(`{root["${to}"]`);
     }
-    out[arg] = next;
+    return next;
+  }
+  if (Array.isArray(value)) {
+    return value.map(item => remapRootPathsInArgValue(item, entries));
+  }
+  if (value != null && typeof value === 'object') {
+    const out: Record<string, ResolveToArgValue> = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = remapRootPathsInArgValue(v, entries);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** Rewrite `{root.X}` / `{root.X.…}` placeholders onto aliased response keys. */
+export function remapRootPathsInResolveToTemplates(
+  templates: Record<string, ResolveToArgValue>,
+  remaps: Record<string, string>,
+): Record<string, ResolveToArgValue> {
+  const entries = Object.entries(remaps);
+  if (!entries.length) {
+    return templates;
+  }
+  const out: Record<string, ResolveToArgValue> = {};
+  for (const [arg, template] of Object.entries(templates)) {
+    out[arg] = remapRootPathsInArgValue(template, entries);
   }
   return out;
 }
