@@ -11,7 +11,8 @@
 - Already have Federation: why Mesh?
 
   Use Mesh when you need **non-GraphQL sources as Federation subgraphs** without replacing Router,
-  GraphOS, Hive Gateway, or your registry. Generate subgraph SDL, optionally transform it, compose
+  GraphOS, Hive Gateway, or your registry. Generate subgraph SDL, or hand-write it with Mesh
+  directives to connect REST, SQL, and other non-GraphQL sources. Optionally transform it, compose
   with your existing GraphQL subgraphs, and drop the Mesh peers into the gateway you already run.
   Mesh uses **Connectors** natively in Apollo Router and Hive Gateway; non-Connect protocols (SQL,
   etc.) still work on Apollo Router by serving the subgraph separately

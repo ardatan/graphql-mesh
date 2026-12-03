@@ -16,9 +16,11 @@ full story. Journey order: [Build your Subgraph](/v2/paths) → [Transform Subgr
 
 ## Already have Federation: why Mesh?
 
-Bring **non-GraphQL** sources (OpenAPI, SQL, gRPC, …) in as real Federation subgraphs, reshape them
-with [Transform Subgraph](/v2/transforms), and drop into the Router / Hive / registry you already
-run -- without replacing the stack.
+Bring **non-GraphQL** sources (REST, SQL, gRPC, and more) in as real Federation subgraphs.
+[Generate](/v2/paths/generate) the SDL, or hand-write it with Mesh directives (`@connect`, `@sql`,
+and the other protocol directives) so those sources become GraphQL fields. Reshape with
+[Transform Subgraph](/v2/transforms), and drop into the Router / Hive / registry you already run
+without replacing the stack.
 [Enhance an existing Federation](/v2#enhance-an-existing-federation).
 
 <a id="new-to-federation-why-mesh" />
