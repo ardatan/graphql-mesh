@@ -198,9 +198,8 @@ Or compose the full supergraph for local serve without a registry:
 mesh-compose -o supergraph.graphql
 ```
 
-For full check, publish, and gateway serve commands on **Hive Console** (Hive CLI + CDN + Hive
-Gateway) and **Apollo GraphOS** (`rover subgraph check` / `publish` + Apollo Router), see
-[Publish to a registry](/v2/registry) (concept overview:
+Check and publish the subgraph SDL to Hive Console (`hive schema:publish`) or Apollo GraphOS
+(`rover subgraph publish`). Full steps: [Publish to a registry](/v2/registry) (concept overview:
 [Schema registry](/v2/concepts/schema-registry)).
 
 **Non-Connect** Mesh directives (and other non-core imports such as draft `@lookup`) must survive
