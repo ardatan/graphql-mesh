@@ -192,6 +192,15 @@ mesh-compose --subgraph reviews -o reviews-subgraph.graphql
 mesh-compose --subgraph recommendations -o recommendations-subgraph.graphql
 ```
 
+To emit every subgraph in one run, use `--subgraph-all` with `-o` set to a directory. mesh-compose
+loads the config once and writes one `<name>.graphql` file per subgraph into that directory. `-o` is
+required for `--subgraph-all`, and it cannot be combined with `--subgraph`. The `--subgraph <name>`
+usage above is unchanged.
+
+```bash
+mesh-compose --subgraph-all -o subgraphs
+```
+
 Or compose the full supergraph for local serve without a registry:
 
 ```bash
