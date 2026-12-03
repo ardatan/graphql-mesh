@@ -36,6 +36,7 @@ import {
 } from '@graphql-tools/utils';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 import { composeServices } from '@theguild/federation-composition';
+import { clampFederationLinkVersions } from './clamp-federation-link-version.js';
 import {
   ensureNonResolvableKeysForEntityStubs,
   hasEquivalentTypeConnect,
@@ -1080,7 +1081,9 @@ export function composeSubgraphs(
 export function composeAnnotatedSubgraphs(annotatedSubgraphs: ServiceDefinition[]) {
   // Guild needs `@composeDirective(name: "@connect")` (+ connect def if missing).
   // Loaders already print connect defs; composeDirective is Guild-only.
-  const guildSubgraphs = prepareConnectorsBeforeGuild(annotatedSubgraphs);
+  const guildSubgraphs = clampFederationLinkVersions(
+    prepareConnectorsBeforeGuild(annotatedSubgraphs),
+  );
   const composedSupergraphSdl = composeServices(guildSubgraphs);
   const rawSupergraphSdl = composedSupergraphSdl.supergraphSdl?.trim();
   // Lift SCHEMA extras → Connectors `@join__directive` → GM-41 transport join.
