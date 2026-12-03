@@ -45,6 +45,26 @@ function hasOwn(value: object, key: string): boolean {
 }
 
 /**
+ * Resolve which payload property supplies `fieldNode` on `objectValue`.
+ * Publishers key payloads by schema field name, not subscriber aliases; an
+ * alias that names a different schema field on the concrete type must read its
+ * own schema field rather than the unrelated shadowed property.
+ */
+function selectEventPayloadKey(
+  objectValue: Record<string, unknown>,
+  fieldNode: FieldNode,
+  fields: Record<string, unknown>,
+): string | undefined {
+  const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
+  const shadowsSchemaField =
+    fieldNode.alias != null && responseKey !== fieldNode.name.value && fields[responseKey] != null;
+  if (!shadowsSchemaField && hasOwn(objectValue, responseKey)) {
+    return responseKey;
+  }
+  return hasOwn(objectValue, fieldNode.name.value) ? fieldNode.name.value : undefined;
+}
+
+/**
  * Define an own writable data property on a cloned event record without
  * invoking any getter-only accessor copied from the publisher's object.
  */
@@ -161,16 +181,8 @@ function hydrateNestedSelections(
   }
   const fieldNodes = [...compositeMap.values()];
   const fields = concreteType.getFields();
-  const payloadKeyOf = (fieldNode: FieldNode): string | undefined => {
-    const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
-    // Publishers cannot know subscriber aliases: payload is keyed by schema
-    // field name, the alias only names the response position.
-    return hasOwn(objectValue, responseKey)
-      ? responseKey
-      : hasOwn(objectValue, fieldNode.name.value)
-        ? fieldNode.name.value
-        : undefined;
-  };
+  const payloadKeyOf = (fieldNode: FieldNode): string | undefined =>
+    selectEventPayloadKey(objectValue, fieldNode, fields);
   const selectionsPerPayloadKey = new Map<string, number>();
   for (const fieldNode of fieldNodes) {
     const payloadKey = payloadKeyOf(fieldNode);
@@ -565,12 +577,8 @@ export function prepareEventParentsForContinue(
         childNode.alias != null &&
         childResponseKey !== childNode.name.value &&
         fields[childResponseKey] != null;
-      const sourceVal =
-        !shadowsSchemaField && hasOwn(obj, childResponseKey)
-          ? obj[childResponseKey]
-          : hasOwn(obj, childNode.name.value)
-            ? obj[childNode.name.value]
-            : undefined;
+      const sourceKey = selectEventPayloadKey(obj, childNode, fields);
+      const sourceVal = sourceKey != null ? obj[sourceKey] : undefined;
       if (sourceVal == null) {
         if (shadowsSchemaField) {
           defineDataProperty(owned, childResponseKey, null);

@@ -3747,5 +3747,44 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         },
       });
     });
+
+    it('hydrates a single aliased field from its schema field when the alias shadows another schema field', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema({ mergeReview: true }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              details: review {
+                id
+                content
+                author {
+                  id
+                  name
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        {
+          id: '10',
+          name: 'Desk',
+          details: { authorId: 'from-details' },
+          review: { id: 'r10' },
+        },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '10',
+          details: {
+            id: 'r10',
+            content: 'content-r10',
+            author: { id: 'a-r10', name: 'Author-a-r10' },
+          },
+        },
+      });
+    });
   });
 });
