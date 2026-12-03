@@ -752,5 +752,42 @@ describe('resolveTo arg shapes and validation', () => {
         tags: ['{root[__mesh_rss_profile][0].id}', '{root[other][0].id}'],
       });
     });
+
+    it.each([
+      ['{root.profile}', '{root.__mesh_rss_profile}'],
+      ['{root.profile.id}', '{root.__mesh_rss_profile.id}'],
+      ['{root.profile[0].id}', '{root.__mesh_rss_profile[0].id}'],
+      ['{root.profile#/id}', '{root.__mesh_rss_profile#/id}'],
+      ['{root.profile.id|uppercase}', '{root.__mesh_rss_profile.id|uppercase}'],
+      ['{root.profile.id:none}', '{root.__mesh_rss_profile.id:none}'],
+      ['{root[profile][0].id}', '{root[__mesh_rss_profile][0].id}'],
+      ["{root['profile'].id}", "{root['__mesh_rss_profile'].id}"],
+      ['{root["profile"].id}', '{root["__mesh_rss_profile"].id}'],
+      ["{root['profile']|uppercase}", "{root['__mesh_rss_profile']|uppercase}"],
+      ['{root#/profile/0/id}', '{root#/__mesh_rss_profile/0/id}'],
+      ['{root#/profile/id|uppercase}', '{root#/__mesh_rss_profile/id|uppercase}'],
+      [
+        '{root.profile.id}-{root.other.id}-{root#/profile/id}',
+        '{root.__mesh_rss_profile.id}-{root.other.id}-{root#/__mesh_rss_profile/id}',
+      ],
+      ['{root.other.id}', '{root.other.id}'],
+      ['{root.profileExtra.id}', '{root.profileExtra.id}'],
+      ['{root[other][0]}', '{root[other][0]}'],
+      ['{root#/other/0/id}', '{root#/other/0/id}'],
+      ['{root}', '{root}'],
+      ['{args.profile}', '{args.profile}'],
+      ['profile', 'profile'],
+    ])('remaps root reference %s', (template, expected) => {
+      const remaps = { profile: '__mesh_rss_profile' };
+      const remapped = remapRootPathsInResolveToTemplates(
+        { str: template, list: [template, 7, true], nested: { deep: [{ leaf: template }] } },
+        remaps,
+      );
+      expect(remapped).toEqual({
+        str: expected,
+        list: [expected, 7, true],
+        nested: { deep: [{ leaf: expected }] },
+      });
+    });
   });
 });

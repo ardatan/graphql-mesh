@@ -19,6 +19,7 @@ import { fieldNodeKey, stampSkipIncludeOntoFields } from '../../buildStitchPlan.
 import { isLocalField } from '../../localFields.js';
 import { EMPTY_FRAGMENTS } from '../../types.js';
 import {
+  decodeJsonPointerToken,
   ensureSelectionContainsPath,
   readResolveToConfig,
   RESOLVE_TO_RSS_ALIAS_PREFIX,
@@ -134,50 +135,110 @@ export function resolveToRssRemapsForField(
   return planCtx.resolveToRssRemaps.get(`${typeName}.${fieldName}`) ?? {};
 }
 
+const ROOT_PLACEHOLDER = /\{([^}]+)\}/g;
+
+/**
+ * Rewrite the leading field of one `root…` interpolation key onto its isolated
+ * response key. Covers every form `splitRootInterpolationKey` accepts:
+ * `root.x[...]` / `root.x.y` / `root.x#/p` (dotted, with index / pointer tails),
+ * `root[x]` / `root['x']` / `root["x"]` (bracketed), and whole-root pointers
+ * `root#/x/0/y` (first non-numeric segment is the field). Bare `root` and
+ * unrelated fields are returned unchanged.
+ */
+function remapRootKey(key: string, remaps: Record<string, string>): string {
+  const lookup = (name: string): string | undefined =>
+    Object.hasOwn(remaps, name) ? remaps[name] : undefined;
+  if (key.startsWith('root.')) {
+    const head = /^root\.([^.[#]+)/.exec(key);
+    const to = head && lookup(head[1]!);
+    return to ? `root.${to}${key.slice(head![0].length)}` : key;
+  }
+  if (key.startsWith('root[')) {
+    const head = /^root\[(?:'([^']*)'|"([^"]*)"|([^\]'"`]*))\]/.exec(key);
+    if (!head) {
+      return key;
+    }
+    const [whole, single, double, bare] = head;
+    const rest = key.slice(whole.length);
+    const to = lookup(single ?? double ?? bare ?? '');
+    if (!to) {
+      return key;
+    }
+    if (single != null) {
+      return `root['${to}']${rest}`;
+    }
+    if (double != null) {
+      return `root["${to}"]${rest}`;
+    }
+    return `root[${to}]${rest}`;
+  }
+  if (key.startsWith('root#/')) {
+    const segments = key.slice('root#'.length).split('/');
+    for (let i = 1; i < segments.length; i++) {
+      const seg = segments[i]!;
+      if (!seg.length || /^\d+$/.test(seg)) {
+        continue;
+      }
+      const to = lookup(decodeJsonPointerToken(seg));
+      if (!to) {
+        return key;
+      }
+      segments[i] = to;
+      return `root#${segments.join('/')}`;
+    }
+  }
+  return key;
+}
+
+function remapRootPathsInString(value: string, remaps: Record<string, string>): string {
+  return value.replace(ROOT_PLACEHOLDER, (placeholder, inner: string) => {
+    if (!inner.startsWith('root')) {
+      return placeholder;
+    }
+    // Interpolator key ends at the first `:` (default text) or `|` (modifiers).
+    const colon = inner.indexOf(':');
+    const pipe = inner.indexOf('|');
+    const cut = Math.min(colon < 0 ? inner.length : colon, pipe < 0 ? inner.length : pipe);
+    const key = inner.slice(0, cut);
+    const remapped = remapRootKey(key, remaps);
+    return remapped === key ? placeholder : `{${remapped}${inner.slice(cut)}}`;
+  });
+}
+
 function remapRootPathsInArgValue(
   value: ResolveToArgValue,
-  entries: ReadonlyArray<[string, string]>,
+  remaps: Record<string, string>,
 ): ResolveToArgValue {
   if (typeof value === 'string') {
-    let next = value;
-    for (const [from, to] of entries) {
-      next = next.split(`{root.${from}}`).join(`{root.${to}}`);
-      next = next.split(`{root.${from}.`).join(`{root.${to}.`);
-      next = next.split(`{root.${from}[`).join(`{root.${to}[`);
-      next = next.split(`{root.${from}#`).join(`{root.${to}#`);
-      next = next.split(`{root.${from}|`).join(`{root.${to}|`);
-      next = next.split(`{root[${from}]`).join(`{root[${to}]`);
-      next = next.split(`{root[${JSON.stringify(from)}]`).join(`{root[${JSON.stringify(to)}]`);
-      next = next.split(`{root['${from}']`).join(`{root['${to}']`);
-      next = next.split(`{root["${from}"]`).join(`{root["${to}"]`);
-    }
-    return next;
+    return remapRootPathsInString(value, remaps);
   }
   if (Array.isArray(value)) {
-    return value.map(item => remapRootPathsInArgValue(item, entries));
+    return value.map(item => remapRootPathsInArgValue(item, remaps));
   }
   if (value != null && typeof value === 'object') {
     const out: Record<string, ResolveToArgValue> = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = remapRootPathsInArgValue(v, entries);
+      out[k] = remapRootPathsInArgValue(v, remaps);
     }
     return out;
   }
   return value;
 }
 
-/** Rewrite `{root.X}` / `{root.X.…}` placeholders onto aliased response keys. */
+/**
+ * Rewrite `{root…}` placeholders (dotted, bracketed, JSON-pointer, with
+ * `#` / `|` / `:` tails) onto aliased response keys after isolation.
+ */
 export function remapRootPathsInResolveToTemplates(
   templates: Record<string, ResolveToArgValue>,
   remaps: Record<string, string>,
 ): Record<string, ResolveToArgValue> {
-  const entries = Object.entries(remaps);
-  if (!entries.length) {
+  if (!Object.keys(remaps).length) {
     return templates;
   }
   const out: Record<string, ResolveToArgValue> = {};
   for (const [arg, template] of Object.entries(templates)) {
-    out[arg] = remapRootPathsInArgValue(template, entries);
+    out[arg] = remapRootPathsInArgValue(template, remaps);
   }
   return out;
 }
