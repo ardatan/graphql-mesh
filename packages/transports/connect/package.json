@@ -54,7 +54,7 @@
     "http-string-parser": "^0.0.6",
     "json-machete": "^0.97.8",
     "pascal-case": "^3.1.2",
-    "qs": "^6.16.1",
+    "qs": "^6.17.1",
     "tslib": "^2.4.0"
   },
   "devDependencies": {
