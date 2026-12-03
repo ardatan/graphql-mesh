@@ -7,7 +7,7 @@ import { VersionDropdown as VD } from '@theguild/components';
 
 export const VersionDropdown: FC = () => {
   const segment = usePathname().split('/', 2)[1];
-  const currentVersion = segment === 'docs' ? 'v0' : segment === 'v2' ? 'v2' : 'v1';
+  const currentVersion = segment === 'docs' ? 'v0' : segment === 'v1' ? 'v1' : 'v2';
 
   return (
     <VD
