@@ -154,23 +154,41 @@ function remapRootKey(key: string, remaps: Record<string, string>): string {
     return to ? `root.${to}${key.slice(head![0].length)}` : key;
   }
   if (key.startsWith('root[')) {
-    const head = /^root\[(?:'([^']*)'|"([^"]*)"|([^\]'"`]*))\]/.exec(key);
-    if (!head) {
-      return key;
+    const quote = key[5];
+    let name: string;
+    let end: number;
+    if (quote === "'" || quote === '"') {
+      // Same backslash-escape decoding as normalizePrefixedBrackets.
+      name = '';
+      end = -1;
+      for (let j = 6; j < key.length; j++) {
+        const c = key[j]!;
+        if (c === '\\' && j + 1 < key.length) {
+          name += key[++j]!;
+        } else if (c === quote && key[j + 1] === ']') {
+          end = j + 2;
+          break;
+        } else {
+          name += c;
+        }
+      }
+      if (end < 0) {
+        return key;
+      }
+    } else {
+      const close = key.indexOf(']', 5);
+      if (close < 0) {
+        return key;
+      }
+      name = key.slice(5, close);
+      end = close + 1;
     }
-    const [whole, single, double, bare] = head;
-    const rest = key.slice(whole.length);
-    const to = lookup(single ?? double ?? bare ?? '');
+    const to = lookup(name);
     if (!to) {
       return key;
     }
-    if (single != null) {
-      return `root['${to}']${rest}`;
-    }
-    if (double != null) {
-      return `root["${to}"]${rest}`;
-    }
-    return `root[${to}]${rest}`;
+    const open = quote === "'" || quote === '"' ? quote : '';
+    return `root[${open}${to}${open}]${key.slice(end)}`;
   }
   if (key.startsWith('root#/')) {
     const segments = key.slice('root#'.length).split('/');

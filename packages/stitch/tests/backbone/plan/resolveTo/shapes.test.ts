@@ -764,6 +764,9 @@ describe('resolveTo arg shapes and validation', () => {
       ["{root['profile'].id}", "{root['__mesh_rss_profile'].id}"],
       ['{root["profile"].id}', '{root["__mesh_rss_profile"].id}'],
       ["{root['profile']|uppercase}", "{root['__mesh_rss_profile']|uppercase}"],
+      ["{root['pro\\file'].id}", "{root['__mesh_rss_profile'].id}"],
+      ['{root["pro\\file"].id}', '{root["__mesh_rss_profile"].id}'],
+      ["{root['pro\\file']['x']}", "{root['__mesh_rss_profile']['x']}"],
       ['{root#/profile/0/id}', '{root#/__mesh_rss_profile/0/id}'],
       ['{root#/profile/id|uppercase}', '{root#/__mesh_rss_profile/id|uppercase}'],
       [
