@@ -133,6 +133,26 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
     label: 'mesh-v2-migration (v0/v1 / stitching cutover)',
     href: skillUrl('mesh-v2-migration'),
   };
+  const publishGraphosSkill = {
+    label: 'mesh-v2-publish-apollo-graphos (publish subgraphs to Apollo GraphOS)',
+    href: skillUrl('mesh-v2-publish-apollo-graphos'),
+  };
+  const publishHiveSkill = {
+    label: 'mesh-v2-publish-hive-console (publish subgraphs to Hive Console)',
+    href: skillUrl('mesh-v2-publish-hive-console'),
+  };
+  const hiveExtCompSkill = {
+    label: 'mesh-v2-hive-external-composition (deploy Hive external composition)',
+    href: skillUrl('mesh-v2-hive-external-composition'),
+  };
+  const serveRouterSkill = {
+    label: 'mesh-v2-serve-apollo-router (serve supergraph on Apollo Router)',
+    href: skillUrl('mesh-v2-serve-apollo-router'),
+  };
+  const serveHiveGatewaySkill = {
+    label: 'mesh-v2-serve-hive-gateway (serve supergraph on Hive Gateway)',
+    href: skillUrl('mesh-v2-serve-hive-gateway'),
+  };
 
   const parts = route
     .replace(/^\/v2\/?/, '')
@@ -249,6 +269,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
     section = 'Publish to a registry';
     specs = [CONNECT_SPEC, FEDERATION_SPEC];
     if (leaf === 'apollo-graphos') {
+      skills = [publishGraphosSkill];
       related = [
         docLink('/v2/serve/apollo-router', 'Apollo Router'),
         docLink('/v2/serve/hive-gateway', 'Hive Gateway'),
@@ -258,19 +279,21 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         'Publish GraphQL Mesh subgraph SDL to Apollo GraphOS with Rover (matching routing URLs for Apollo Router) and serve the composed supergraph.';
       task =
         taskHint?.trim() ||
-        'Set up Rover subgraph check and publish to Apollo GraphOS with matching subgraph routing URLs, then serve on Apollo Router (or Hive Gateway). Connect v0.4 needs Federation v2.14 (2.14.1+) and Apollo Router 2.15.0+.';
+        'Use the skill mesh-v2-publish-apollo-graphos and publish my Mesh subgraphs to Apollo GraphOS with these inputs: APOLLO_GRAPH_REF, APOLLO_KEY (from env), subgraph names/schema paths, and matching --routing-url values.';
     } else if (leaf === 'external-composition') {
+      skills = [hiveExtCompSkill];
       related = [
         docLink('/v2/registry/hive-console', 'Publish to Hive Console'),
         docLink('/v2/serve/hive-gateway', 'Hive Gateway'),
         docLink('/v2/serve/apollo-router', 'Apollo Router'),
       ];
       focus =
-        'Deploy and register @graphql-mesh/hive-external-composition (temporary workaround until Hive Console supports Connectors natively) for Hive Console external composition.';
+        'Deploy and register @graphql-mesh/hive-external-composition (temporary workaround until Hive Console supports Connectors natively; package and Docker image not released yet) for Hive Console external composition.';
       task =
         taskHint?.trim() ||
-        'Deploy @graphql-mesh/hive-external-composition (Docker, npm, Cloudflare Workers, Bun, Azure, or GCP) with SECRET and register its public /compose endpoint in Hive Console Settings -> External Composition.';
+        'Use the skill mesh-v2-hive-external-composition to deploy @graphql-mesh/hive-external-composition (temporary workaround; package/image not released yet) and register its /compose endpoint in Hive Console with these inputs: target runtime, public HTTPS base URL, and SECRET (from env).';
     } else if (leaf === 'hive-console') {
+      skills = [publishHiveSkill];
       related = [
         docLink(
           '/v2/registry/hive-console/external-composition',
@@ -283,7 +306,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         'Publish GraphQL Mesh subgraph SDL to Hive Console with @graphql-hive/cli (using external composition when Connectors are present) and serve on Hive Gateway or Apollo Router.';
       task =
         taskHint?.trim() ||
-        'Set up hive schema:check and hive schema:publish for the described Mesh subgraphs with matching subgraph URLs, then serve from Hive CDN on Hive Gateway or Apollo Router.';
+        'Use the skill mesh-v2-publish-hive-console to check and publish my non-Connector Mesh subgraphs to Hive Console with these inputs: HIVE_TARGET, HIVE_TOKEN (from env), target gateway, subgraph names/schema paths, and matching --url values (use mesh-v2-hive-external-composition first if Connectors are present).';
     } else {
       related = [
         docLink('/v2/serve/hive-gateway', 'Hive Gateway'),
@@ -293,7 +316,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         'Publish GraphQL Mesh subgraph SDL to Apollo GraphOS or Hive Console (with external composition when Hive subgraphs use Connectors) and serve on Hive Gateway or Apollo Router.';
       task =
         taskHint?.trim() ||
-        'Set up schema check, publish, and gateway serving for the described subgraph SDL on Apollo GraphOS or Hive Console with Hive Gateway or Apollo Router. Connect v0.4 needs Federation v2.14 (2.14.1+) and Apollo Router 2.15.0+.';
+        'Pick the matching Publish skill (mesh-v2-publish-apollo-graphos, mesh-v2-publish-hive-console, or mesh-v2-hive-external-composition) and Serve skill (mesh-v2-serve-hive-gateway or mesh-v2-serve-apollo-router) for my registry, gateway, and subgraph kinds.';
     }
   } else if (root === 'serve' || root === 'serve-subgraph') {
     section = 'Serve';
@@ -309,6 +332,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         taskHint?.trim() ||
         'Configure standalone Federation subgraph serving for the described Mesh subgraph SDL.';
     } else if (leaf === 'hive-gateway') {
+      skills = [serveHiveGatewaySkill];
       related = [
         docLink('/v2/serve', 'Serve Supergraph'),
         docLink('/v2/serve-subgraph', 'Serve Subgraph'),
@@ -317,9 +341,10 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         'Serve Mesh-composed supergraphs on Hive Gateway (full Mesh transport surface: Connect, SQL, Protobuf, Thrift, Mongo, Neo4j).';
       task =
         taskHint?.trim() ||
-        'Configure Hive Gateway (CLI or gateway.config.ts transports) to serve the described supergraph.';
+        'Use the skill mesh-v2-serve-hive-gateway to set up Hive Gateway with these inputs: supergraph source (local file, Hive CDN, or Apollo GraphOS), runtime target (node-cli or serverless-bundled), required Mesh transports, and registry env vars.';
     } else if (leaf === 'apollo-router') {
       specs = [CONNECT_SPEC];
+      skills = [serveRouterSkill];
       related = [
         docLink('/v2/serve', 'Serve Supergraph'),
         docLink('/v2/serve-subgraph', 'Serve Subgraph'),
@@ -328,7 +353,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         'Serve Connect-compatible Mesh supergraphs on Apollo Router; run non-Connect Mesh protocols as Serve Subgraph peers behind Router.';
       task =
         taskHint?.trim() ||
-        'Configure Apollo Router for the Connect-compatible supergraph and identify any non-Connect subgraphs that need Serve Subgraph.';
+        'Use the skill mesh-v2-serve-apollo-router to set up Apollo Router with these inputs: supergraph source (GraphOS, Hive Console, or local file), listen address, subgraph kinds and live URLs, and registry env vars.';
     } else {
       related = [
         docLink('/v2/serve/hive-gateway', 'Hive Gateway'),
@@ -338,7 +363,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         'Serving Mesh Compose output on Hive Gateway (full Mesh transport surface) or Apollo Router (Connect-compatible supergraphs).';
       task =
         taskHint?.trim() ||
-        'Wire supergraph serving on Hive Gateway or Apollo Router matching the directives in the composed SDL.';
+        'Use mesh-v2-serve-hive-gateway or mesh-v2-serve-apollo-router depending on the directives in my composed SDL.';
     }
   } else if (root === 'guides' && (parts[1] === 'migration' || leaf === 'migration')) {
     section = 'Migration';

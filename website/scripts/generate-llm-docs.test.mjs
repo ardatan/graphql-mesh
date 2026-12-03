@@ -293,32 +293,54 @@ test('buildPrompt gives /v2/registry Hive and GraphOS links plus example specs o
   );
 });
 
-test('buildPrompt handles split registry subpages (apollo-graphos, hive-console, external-composition)', () => {
-  const graphos = buildPagePromptContext(
-    '/v2/registry/apollo-graphos',
-    'Publish to Apollo GraphOS',
-    undefined,
-    resolveProd,
-  );
-  assert.ok(graphos.related.some(r => r.href.endsWith('/v2/serve/apollo-router.md')));
+test('buildPrompt handles split registry and serve pages with matching single skills', () => {
+  const cases = [
+    [
+      '/v2/registry/apollo-graphos',
+      'Publish to Apollo GraphOS',
+      'mesh-v2-publish-apollo-graphos',
+      '/v2/serve/apollo-router.md',
+    ],
+    [
+      '/v2/registry/hive-console',
+      'Publish to Hive Console',
+      'mesh-v2-publish-hive-console',
+      '/v2/registry/hive-console/external-composition.md',
+    ],
+    [
+      '/v2/registry/hive-console/external-composition',
+      'External composition for Hive Console',
+      'mesh-v2-hive-external-composition',
+      '/v2/registry/hive-console.md',
+    ],
+    [
+      '/v2/serve/apollo-router',
+      'Apollo Router',
+      'mesh-v2-serve-apollo-router',
+      '/v2/serve-subgraph.md',
+    ],
+    [
+      '/v2/serve/hive-gateway',
+      'Hive Gateway',
+      'mesh-v2-serve-hive-gateway',
+      '/v2/serve-subgraph.md',
+    ],
+  ];
 
-  const hive = buildPagePromptContext(
-    '/v2/registry/hive-console',
-    'Publish to Hive Console',
-    undefined,
-    resolveProd,
-  );
-  assert.ok(
-    hive.related.some(r => r.href.endsWith('/v2/registry/hive-console/external-composition.md')),
-  );
+  for (const [route, title, skillName, expectedRelated] of cases) {
+    const ctx = buildPagePromptContext(route, title, undefined, resolveProd);
+    assert.equal(ctx.skills.length, 1, `${route} should point to 1 skill`);
+    assert.equal(ctx.skills[0].href, `${PROD_BASE}/skills/${skillName}/SKILL.md`);
+    assert.ok(ctx.related.some(r => r.href.endsWith(expectedRelated)));
+    assert.equal(getToolbarSkillHref(route), `/skills/${skillName}/SKILL.md`);
 
-  const ext = buildPagePromptContext(
-    '/v2/registry/hive-console/external-composition',
-    'External composition for Hive Console',
-    undefined,
-    resolveProd,
-  );
-  assert.ok(ext.related.some(r => r.href.endsWith('/v2/registry/hive-console.md')));
+    const prompt = buildPrompt(route, title, undefined, resolveProd);
+    assert.ok(prompt.includes(`Use the skill ${skillName}`), `${route} prompt names skill`);
+    assert.ok(
+      prompt.includes(`/skills/${skillName}/SKILL.md`),
+      `${route} prompt includes skill URL`,
+    );
+  }
 });
 
 test('generated llms.txt orders Build your Subgraph paths as Generate -> Hand-write -> Generate-then-edit', () => {

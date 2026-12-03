@@ -143,46 +143,6 @@ mesh-compose -o supergraph.graphql
 Upstream Connect reference:
 [HTTP/REST Connectors reference](https://www.apollographql.com/docs/graphos/connectors/reference/directives).
 
-## Agent prompt
-
-Paste this prompt into an AI coding agent to configure Apollo Router with Mesh subgraphs (using
-Apollo GraphOS, Hive Console, or a local supergraph file):
-
-```text filename="Agent prompt"
-Goal: Serve a GraphQL Mesh supergraph on Apollo Router (with Apollo GraphOS, Hive Console, or a local supergraph file), including serving any non-Connect Mesh subgraphs via Serve Subgraph and matching published subgraph URLs.
-
-Inputs to fill in before running (ask me for any missing values instead of guessing):
-- Supergraph source: graphos | hive-console | local-file
-- Router listen address (default 0.0.0.0:4000): <host:port>
-- Subgraphs list: for each subgraph, provide:
-  - name: <subgraph-name>
-  - kind: graphql | connect-only | non-connect-mesh
-  - schema file or mesh.config.ts subgraph name: <path-or-name>
-  - liveUrl: <https://subgraph-host.example.com/graphql> (required for graphql and non-connect-mesh; for connect-only, provide backing GraphQL URL or a placeholder such as https://<name>.invalid/graphql)
-- If graphos: APOLLO_GRAPH_REF (<graph-id>@<variant>) and APOLLO_KEY via env var
-- If hive-console: HIVE_CDN_ENDPOINT and HIVE_CDN_KEY via env var, plus HIVE_TOKEN / HIVE_TARGET if publishing now (and whether Connectors are used)
-
-Steps:
-1. Check every subgraph kind:
-   - Connect-only subgraphs (connect/v0.4) require Federation v2.14 (2.14.1+) and Apollo Router 2.15.0+.
-   - For every non-connect-mesh subgraph (@sql, @protobuf__rpc, @mongo__*, binary @thrift__rpc, Neo4j, SOAP), emit its SDL with mesh-compose --subgraph <name> -o <name>-subgraph.graphql and configure Serve Subgraph (hive-gateway subgraph <name>-subgraph.graphql or buildSubgraphSchema from @graphql-mesh/subgraph) listening at liveUrl.
-2. Ensure published or composed URLs match liveUrl for every subgraph Apollo Router calls:
-   - graphos: publish with rover subgraph publish "$APOLLO_GRAPH_REF" --name <name> --schema <file> --routing-url <liveUrl>.
-   - hive-console: if Connectors are present, confirm Hive Console external composition is registered first (/v2/registry/hive-console/external-composition -- temporary workaround until native Connector support lands); publish with hive schema:publish --service <name> --url "<liveUrl>" <file>.
-   - local-file: set routingUrl: '<liveUrl>' on each subgraph entry in mesh.config.ts and run mesh-compose -o supergraph.graphql.
-3. Create router.yaml with supergraph.listen set to the chosen listen address.
-4. Start Apollo Router using the matching source:
-   - graphos: APOLLO_KEY="$APOLLO_KEY" APOLLO_GRAPH_REF="$APOLLO_GRAPH_REF" ./router --config ./router.yaml
-   - hive-console: run ghcr.io/graphql-hive/apollo-router (or the Hive custom router binary) with HIVE_CDN_ENDPOINT and HIVE_CDN_KEY env vars.
-   - local-file: ./router --config ./router.yaml --supergraph supergraph.graphql
-5. Verify by sending a test GraphQL query to http://<listen-address>/ that exercises both Connect fields and any Serve Subgraph or GraphQL subgraph fields, confirming HTTP 200 and no routing errors.
-
-Do not:
-- Never print, echo, log, or commit APOLLO_KEY, HIVE_CDN_KEY, HIVE_TOKEN, or any secret.
-- Never point Apollo Router directly at unserved non-Connect Mesh directives; always host them via Serve Subgraph or switch the supergraph gateway to Hive Gateway.
-- Never guess subgraph URLs, graph refs, or CDN endpoints; ask for any missing input.
-```
-
 <Callout type="info">
   Prefer [Hive Gateway](/v2/serve/hive-gateway) when you want one gateway runtime to execute
   non-Connect Mesh protocol directives directly without running separate Serve Subgraph processes.

@@ -220,45 +220,6 @@ https://composition.example.com/compose
 Reference:
 [Hive External Schema Composition docs](https://the-guild.dev/graphql/hive/docs/schema-registry/external-schema-composition).
 
-## Agent prompt
-
-Paste this prompt into an AI coding agent to deploy `@graphql-mesh/hive-external-composition` and
-prepare Hive Console registration:
-
-```text filename="Agent prompt"
-Goal: Deploy @graphql-mesh/hive-external-composition and prepare registration in Hive Console so Hive can compose GraphQL Mesh subgraphs that use Connectors.
-Note: This external composition service is a temporary workaround needed only until Hive Console supports Connectors natively (including newer Federation versions); once that lands, Hive Console will compose Mesh supergraphs directly and this service can be removed. Also note that @graphql-mesh/hive-external-composition and ghcr.io/ardatan/mesh-hive-external-composition are not released yet (PR #9972); check registry availability before installing or pulling.
-
-Inputs to fill in before running (ask me for any missing values instead of guessing):
-- Target runtime: docker | node-npm | cloudflare-workers | bun | azure-functions | gcp-functions | gcp-cloud-run
-- Public HTTPS base URL (must use a public hostname on standard port 443 or 80 for Hive Cloud; internal URL allowed only for self-hosted Hive): <https://composition.example.com>
-- SECRET: provided via secret manager or environment variable (generate with openssl rand -hex 32 if needed; do not paste into code)
-- Optional overrides: PORT (default 3069), HOST (default 0.0.0.0), MAX_BODY_BYTES (default 52428800)
-
-Steps:
-1. Check whether @graphql-mesh/hive-external-composition (npm) or ghcr.io/ardatan/mesh-hive-external-composition (GHCR) is published yet. If still unpublished, tell me clearly and stop instead of faking an install.
-2. Set up the chosen runtime using the matching files and commands:
-   - docker: run ghcr.io/ardatan/mesh-hive-external-composition:latest on port 3069 with SECRET (and optional PORT, HOST, MAX_BODY_BYTES) behind HTTPS on port 443.
-   - node-npm: install @graphql-mesh/hive-external-composition and graphql, then run mesh-hive-external-composition with SECRET (or create server.ts with createExternalCompositionHandler and server.requestTimeout = 60_000).
-   - cloudflare-workers: create src/index.ts using createExternalCompositionHandler and wrangler.jsonc with "limits": { "cpu_ms": 60000 }. Remind me that Workers Paid is needed (Free 10 ms CPU is too low) and isolates have a 128 MB memory limit (use Docker or Node.js/Bun for very large supergraphs). Store SECRET with: wrangler secret put SECRET.
-   - bun: create server.ts calling Bun.serve with createExternalCompositionHandler on PORT (default 3069).
-   - azure-functions: create src/functions/hiveExternalComposition.ts using app.http with route '{*path}', methods ['GET', 'HEAD', 'POST'], authLevel 'anonymous', and handler.fetch.
-   - gcp-functions: create index.ts registering http('hiveExternalComposition', handler) with @google-cloud/functions-framework.
-   - gcp-cloud-run: configure deployment of ghcr.io/ardatan/mesh-hive-external-composition:latest with container port 3069 and SECRET from Secret Manager.
-3. Verify the deployed service responds HTTP 200 with {"status":"ok"} on GET <base-url>/health.
-4. Provide me the exact Hive Console registration steps to perform in the UI:
-   - Open the Federation project -> Settings -> External Composition.
-   - Set Endpoint URL to <base-url>/compose (must end in /compose, public hostname, standard port 443/80 for Hive Cloud).
-   - Paste the exact SECRET value (verified via x-hive-signature-256).
-   - Save and click Test in Hive Console to verify connectivity and signature verification.
-5. Once Hive Console Test passes, point me back to /v2/registry/hive-console to run hive schema:check and hive schema:publish.
-
-Do not:
-- Never print, echo, log, or commit SECRET or any Hive token.
-- Never hardcode SECRET into wrangler.jsonc, Dockerfiles, source files, or git commits.
-- Never guess my hosting runtime or public hostname; ask for any missing input.
-```
-
 ## Next steps
 
 Once Hive Console's **Test** button passes, return to
