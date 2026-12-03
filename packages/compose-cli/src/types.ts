@@ -21,7 +21,13 @@ export interface MeshComposeCLIConfig extends ComposeSubgraphsOptions {
   transforms?: MeshComposeCLITransformConfig[];
    */
   additionalTypeDefs?: string | DocumentNode | (string | DocumentNode)[];
+  /** Emit only the named subgraph instead of the composed supergraph. */
   subgraph?: string;
+  /**
+   * Emit every subgraph instead of the composed supergraph. `output` is the
+   * directory that receives one `<subgraph name>.graphql` file per subgraph.
+   */
+  subgraphAll?: boolean;
   fetch?: MeshFetch;
   cwd?: string;
 }

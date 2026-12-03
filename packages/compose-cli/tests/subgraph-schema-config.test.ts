@@ -1,11 +1,15 @@
 /* eslint-disable import/no-nodejs-modules */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getDirectiveExtensions, printSchemaWithDirectives } from '@graphql-tools/utils';
 import { dummyLogger as log } from '../../testing/dummyLogger';
-import { getComposedResultFromConfig } from '../src/getComposedSchemaFromConfig.js';
+import {
+  getComposedResultFromConfig,
+  getSubgraphSdlsFromConfig,
+} from '../src/getComposedSchemaFromConfig.js';
 import { resolveSubgraphName, resolveSubgraphSchema } from '../src/resolveSubgraphSchema.js';
+import { writeSubgraphSdls } from '../src/writeSubgraphSdls.js';
 
 describe('subgraphs[].schema config', () => {
   it('loads inline SDL that already carries Mesh @link / @composeDirective', async () => {
@@ -205,5 +209,65 @@ describe('subgraphs[].schema config', () => {
     expect(supergraphSdl).not.toMatch(
       /@join__graph\(name:\s*"users",\s*url:\s*"http:\/\/upstream:8080\/graphql"\)/,
     );
+  });
+
+  describe('--subgraph-all', () => {
+    const subgraphs = [
+      {
+        name: 'users',
+        schema: /* GraphQL */ `
+          type Query {
+            me: String
+          }
+        `,
+        transport: { kind: 'http', location: 'http://users:4001/graphql' },
+      },
+      {
+        name: 'posts',
+        schema: /* GraphQL */ `
+          type Query {
+            posts: [String]
+          }
+        `,
+        transport: { kind: 'http', location: 'http://posts:4002/graphql' },
+      },
+    ];
+
+    it('returns every subgraph SDL annotated with @transport', async () => {
+      const sdls = await getSubgraphSdlsFromConfig({ subgraphs }, log);
+      expect([...sdls.keys()].sort()).toEqual(['posts', 'users']);
+      expect(sdls.get('users')).toContain('me: String');
+      expect(sdls.get('users')).not.toContain('posts');
+      expect(sdls.get('users')).toMatch(/@transport\(/);
+      expect(sdls.get('users')).toContain('http://users:4001/graphql');
+      expect(sdls.get('posts')).toContain('http://posts:4002/graphql');
+    });
+
+    it('matches the SDL emitted by a single --subgraph run', async () => {
+      const sdls = await getSubgraphSdlsFromConfig({ subgraphs }, log);
+      const single = await getComposedResultFromConfig({ subgraphs, subgraph: 'posts' }, log);
+      expect(sdls.get('posts')).toBe(single.supergraphSdl);
+    });
+
+    it('writes one <name>.graphql file per subgraph in a single batch', async () => {
+      const outputDir = join(mkdtempSync(join(tmpdir(), 'mesh-subgraph-all-')), 'nested', 'out');
+      const sdls = await getSubgraphSdlsFromConfig({ subgraphs }, log);
+      const written = await writeSubgraphSdls(outputDir, sdls);
+      expect(readdirSync(outputDir).sort()).toEqual(['posts.graphql', 'users.graphql']);
+      expect(written.sort()).toEqual([
+        join(outputDir, 'posts.graphql'),
+        join(outputDir, 'users.graphql'),
+      ]);
+      expect(readFileSync(join(outputDir, 'users.graphql'), 'utf8')).toContain('me: String');
+      expect(readFileSync(join(outputDir, 'posts.graphql'), 'utf8')).toContain('posts: [String]');
+    });
+
+    it('rejects subgraph names that are not safe file names', async () => {
+      const outputDir = mkdtempSync(join(tmpdir(), 'mesh-subgraph-all-'));
+      await expect(
+        writeSubgraphSdls(outputDir, new Map([['../evil', 'type Query { a: Int }']])),
+      ).rejects.toThrow(/path separators/);
+      expect(readdirSync(outputDir)).toEqual([]);
+    });
   });
 });
