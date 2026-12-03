@@ -8467,7 +8467,7 @@ __metadata:
   dependencies:
     "@graphql-mesh/cross-helpers": "npm:^0.4.18"
     "@graphql-mesh/types": "npm:^0.107.3"
-    "@upstash/redis": "npm:^1.41.0"
+    "@upstash/redis": "npm:^1.41.1"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     graphql: "npm:17.1.0"
     tslib: "npm:^2.4.0"
@@ -21032,12 +21032,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@upstash/redis@npm:^1.41.0":
-  version: 1.41.0
-  resolution: "@upstash/redis@npm:1.41.0"
+"@upstash/redis@npm:^1.41.1":
+  version: 1.41.1
+  resolution: "@upstash/redis@npm:1.41.1"
   dependencies:
     uncrypto: "npm:^0.1.3"
-  checksum: 10c0/607c86cdb9285059cf278623491da27fb34d509bddb808b5202e0249d119d62e7a3fffedc5c50b9a3d0239d6385060602b1395ab8c9caa2a78829d04ce5d67f4
+  checksum: 10c0/52756f15da32ac153552303601d8eea7a6da6169ff8ddd78b954cf8ea5c66e2f996b67fc5025c3332e39959b622c768ee5399ac7012dc1a996e6a868d88e692f
   languageName: node
   linkType: hard
 
