@@ -738,5 +738,19 @@ describe('resolveTo arg shapes and validation', () => {
         nested: { ref: '{root.__mesh_rss_profile[1].code}' },
       });
     });
+
+    it('remaps unquoted bracket {root[profile]...} in string and array leaves', () => {
+      const remapped = remapRootPathsInResolveToTemplates(
+        {
+          id: '{root[profile][0].id}',
+          tags: ['{root[profile][0].id}', '{root[other][0].id}'],
+        },
+        { profile: '__mesh_rss_profile' },
+      );
+      expect(remapped).toEqual({
+        id: '{root[__mesh_rss_profile][0].id}',
+        tags: ['{root[__mesh_rss_profile][0].id}', '{root[other][0].id}'],
+      });
+    });
   });
 });
