@@ -270,15 +270,25 @@ export async function getMesh(options: GetMeshOptions): Promise<MeshInstance> {
 
   unifiedSubschema.transforms = unifiedSubschema.transforms || [];
 
+  // Bare (`noWrap`) transforms rewrite the schema only. The backbone executor was built from
+  // the schema before them, so remember how each root Subscription field was renamed.
+  let subscriptionFieldBackboneNames = new Map<string, string>();
+
   for (const rootLevelTransform of transforms) {
     if (isDisposable(rootLevelTransform)) {
       disposables.use(rootLevelTransform as Disposable | AsyncDisposable);
     }
     if (rootLevelTransform.noWrap) {
       if (rootLevelTransform.transformSchema) {
+        const schemaBeforeTransform = unifiedSubschema.schema;
         unifiedSubschema.schema = rootLevelTransform.transformSchema(
           unifiedSubschema.schema,
           unifiedSubschema,
+        );
+        subscriptionFieldBackboneNames = trackSubscriptionFieldRenames(
+          subscriptionFieldBackboneNames,
+          schemaBeforeTransform,
+          unifiedSubschema.schema,
         );
       }
     } else {
@@ -310,7 +320,14 @@ export async function getMesh(options: GetMeshOptions): Promise<MeshInstance> {
         request.document,
         request.operationName,
       )
-        ? unifiedBackboneExecutor(request)
+        ? unifiedBackboneExecutor({
+            ...request,
+            document: translateSubscriptionFieldNames(
+              request.document,
+              request.operationName,
+              subscriptionFieldBackboneNames,
+            ),
+          })
         : defaultUnifiedExecutor(request);
   }
 
@@ -368,7 +385,11 @@ export async function getMesh(options: GetMeshOptions): Promise<MeshInstance> {
       isBackboneResolveToSubscription(args.schema, args.document, args.operationName)
     ) {
       return backboneExecutor({
-        document: args.document,
+        document: translateSubscriptionFieldNames(
+          args.document,
+          args.operationName,
+          subscriptionFieldBackboneNames,
+        ),
         variables: args.variableValues as Record<string, any> | undefined,
         context: args.contextValue,
         rootValue: args.rootValue,
@@ -526,6 +547,113 @@ export async function getMesh(options: GetMeshOptions): Promise<MeshInstance> {
     async [DisposableSymbols.asyncDispose]() {
       await meshDestroy();
     },
+  };
+}
+
+/**
+ * Records, for each root Subscription field of `after`, the name it had in the schema the
+ * backbone executor was built from. Rename-only transforms keep the field count and order;
+ * transforms that only drop fields keep the names. Anything else is left untranslated.
+ */
+function trackSubscriptionFieldRenames(
+  previous: Map<string, string>,
+  before: GraphQLSchema,
+  after: GraphQLSchema,
+): Map<string, string> {
+  const beforeNames = Object.keys(
+    (before.getSubscriptionType()?.getFields() ?? {}) as Record<string, unknown>,
+  );
+  const afterNames = Object.keys(
+    (after.getSubscriptionType()?.getFields() ?? {}) as Record<string, unknown>,
+  );
+  const beforeNameSet = new Set(beforeNames);
+  const sameNames = afterNames.every(name => beforeNameSet.has(name));
+  const next = new Map<string, string>();
+  afterNames.forEach((name, index) => {
+    let nameBeforeTransform: string | undefined;
+    if (sameNames) {
+      nameBeforeTransform = name;
+    } else if (afterNames.length === beforeNames.length) {
+      nameBeforeTransform = beforeNames[index];
+    }
+    if (nameBeforeTransform == null) {
+      return;
+    }
+    const backboneName = previous.get(nameBeforeTransform) ?? nameBeforeTransform;
+    if (backboneName !== name) {
+      next.set(name, backboneName);
+    }
+  });
+  return next;
+}
+
+/**
+ * Rewrites root Subscription fields of the operation from the names of the (renamed) schema back
+ * to the names the backbone executor knows. The response key stays the same through an alias.
+ */
+function translateSubscriptionFieldNames(
+  document: DocumentNode,
+  operationName: string | null | undefined,
+  backboneNames: Map<string, string>,
+): DocumentNode {
+  if (backboneNames.size === 0) {
+    return document;
+  }
+  const operation = getOperationAST(document, operationName);
+  if (!operation || operation.operation !== 'subscription') {
+    return document;
+  }
+  const fragments = new Map<string, FragmentDefinitionNode>();
+  for (const definition of document.definitions) {
+    if (definition.kind === Kind.FRAGMENT_DEFINITION) {
+      fragments.set(definition.name.value, definition);
+    }
+  }
+  const rewrittenFragments = new Map<string, FragmentDefinitionNode>();
+  const rewriteSelectionSet = (selectionSet: SelectionSetNode): SelectionSetNode => ({
+    ...selectionSet,
+    selections: selectionSet.selections.map(selection => {
+      if (selection.kind === Kind.FIELD) {
+        const backboneName = backboneNames.get(selection.name.value);
+        if (backboneName == null) {
+          return selection;
+        }
+        return {
+          ...selection,
+          alias: selection.alias ?? { kind: Kind.NAME, value: selection.name.value },
+          name: { kind: Kind.NAME, value: backboneName },
+        };
+      }
+      if (selection.kind === Kind.INLINE_FRAGMENT) {
+        return { ...selection, selectionSet: rewriteSelectionSet(selection.selectionSet) };
+      }
+      const fragment = fragments.get(selection.name.value);
+      if (fragment && !rewrittenFragments.has(fragment.name.value)) {
+        // Placeholder first so a fragment cycle cannot recurse forever.
+        rewrittenFragments.set(fragment.name.value, fragment);
+        rewrittenFragments.set(fragment.name.value, {
+          ...fragment,
+          selectionSet: rewriteSelectionSet(fragment.selectionSet),
+        });
+      }
+      return selection;
+    }),
+  });
+  const rewrittenOperation = {
+    ...operation,
+    selectionSet: rewriteSelectionSet(operation.selectionSet),
+  };
+  return {
+    ...document,
+    definitions: document.definitions.map(definition => {
+      if (definition === operation) {
+        return rewrittenOperation;
+      }
+      if (definition.kind === Kind.FRAGMENT_DEFINITION) {
+        return rewrittenFragments.get(definition.name.value) ?? definition;
+      }
+      return definition;
+    }),
   };
 }
 

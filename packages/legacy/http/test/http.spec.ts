@@ -3,7 +3,9 @@ import { request } from 'http';
 import { gunzipSync, gzipSync } from 'zlib';
 import type { ExecutionResult } from 'graphql';
 import { createMeshHTTPHandler } from '@graphql-mesh/http';
+import type { MeshResolvedSource } from '@graphql-mesh/runtime';
 import type { MeshPlugin } from '@graphql-mesh/types';
+import { makeExecutableSchema } from '@graphql-tools/schema';
 import { useContentEncoding } from '@whatwg-node/server';
 import { createDisposableServer } from '../../../testing/createDisposableServer.js';
 import { getTestMesh } from '../../testing/getTestMesh.js';
@@ -217,6 +219,98 @@ describe('http', () => {
       const result: ExecutionResult = await response.json();
       expect(result.data.__typename).toBe('Query');
     });
+  });
+
+  it('applies handler-provided merge config (argsFromKeys) on the Supergraph Gateway path', async () => {
+    const lookups: Array<{ skus: string[]; tenant: string }> = [];
+    const catalogSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          products: [Product!]!
+        }
+        type Product {
+          sku: String!
+          name: String!
+        }
+      `,
+      resolvers: {
+        Query: {
+          products: () => [
+            { sku: 's1', name: 'Hammer' },
+            { sku: 's2', name: 'Saw' },
+          ],
+        },
+      },
+    });
+    const pricingSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          pricesBySkus(skus: [String!]!, tenant: String!): [Product]
+        }
+        type Product {
+          sku: String!
+          price: Int
+        }
+      `,
+      resolvers: {
+        Query: {
+          pricesBySkus: (_: unknown, args: { skus: string[]; tenant: string }) => {
+            lookups.push(args);
+            return args.skus.map(sku => ({ sku, price: args.tenant === 'west' ? 100 : -1 }));
+          },
+        },
+      },
+    });
+    await using mesh = await getTestMesh({
+      sources: [
+        {
+          name: 'catalog',
+          handler: {
+            getMeshSource: async () => ({ schema: catalogSchema }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+        {
+          name: 'pricing',
+          handler: {
+            getMeshSource: async () => ({
+              schema: pricingSchema,
+              merge: {
+                Product: {
+                  selectionSet: '{ sku }',
+                  fieldName: 'pricesBySkus',
+                  key: ({ sku }: { sku: string }) => sku,
+                  argsFromKeys: (skus: string[]) => ({ skus, tenant: 'west' }),
+                },
+              } as any,
+            }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+      ] as any,
+    });
+    expect(typeof (mesh.schema.extensions as any).supergraphSdl).toBe('string');
+    const httpHandler = createMeshHTTPHandler({
+      baseDir: __dirname,
+      getBuiltMesh: async () => mesh,
+    });
+    const response = await httpHandler.fetch('http://localhost:4000/graphql', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ query: `query { products { sku name price } }` }),
+    });
+    const result: ExecutionResult = await response.json();
+    expect(result).toEqual({
+      data: {
+        products: [
+          { sku: 's1', name: 'Hammer', price: 100 },
+          { sku: 's2', name: 'Saw', price: 100 },
+        ],
+      },
+    });
+    expect(lookups).toEqual([{ skus: ['s1', 's2'], tenant: 'west' }]);
   });
 
   it('handles compressed data', async () => {

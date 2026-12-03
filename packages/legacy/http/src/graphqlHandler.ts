@@ -5,6 +5,10 @@ import type { MeshInstance } from '@graphql-mesh/runtime';
 import { memoize1, type Executor } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 
+type SubschemaConfig = Parameters<
+  NonNullable<Parameters<typeof handleFederationSupergraph>[0]['onSubschemaConfig']>
+>[0];
+
 type UnderthehoodOnSubgraphExecute = (
   subgraphName: string,
   executionRequest: Parameters<Executor>[0],
@@ -39,6 +43,11 @@ export const graphqlHandler = ({
     const onSubgraphExecute = (
       mesh.schema.extensions as { onSubgraphExecute?: UnderthehoodOnSubgraphExecute } | undefined
     )?.onSubgraphExecute;
+    // Handler-provided `merge` overrides (function-valued settings) that the SDL cannot carry.
+    const onSubschemaConfig = (
+      mesh.schema.extensions as
+        { onSubschemaConfig?: (subschemaConfig: SubschemaConfig) => void } | undefined
+    )?.onSubschemaConfig;
 
     // Skip Supergraph planning when root transforms / additionalTypeDefs|Resolvers
     // changed the executable field set after compose — serve mesh.schema instead.
@@ -87,6 +96,7 @@ export const graphqlHandler = ({
               return handleFederationSupergraph({
                 ...opts,
                 onSubgraphExecute,
+                onSubschemaConfig,
                 log: mesh.log,
               });
             },

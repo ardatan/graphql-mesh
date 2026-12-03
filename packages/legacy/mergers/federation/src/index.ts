@@ -5,6 +5,7 @@ import {
   isObjectType,
   isTypeDefinitionNode,
   Kind,
+  parse,
   visit,
   type DirectiveDefinitionNode,
   type TypeDefinitionNode,
@@ -36,6 +37,10 @@ import {
   type Executor,
 } from '@graphql-tools/utils';
 import { wrapSchema } from '@graphql-tools/wrap';
+
+type SubschemaConfig = Parameters<
+  NonNullable<Parameters<typeof handleFederationSupergraph>[0]['onSubschemaConfig']>
+>[0];
 
 export type UnderthehoodOnSubgraphExecute = (
   subgraphName: string,
@@ -221,6 +226,19 @@ export default class FederationMerger implements MeshMerger {
       assumeValidSDL: true,
     });
 
+    // Function-valued settings (`argsFromKeys`, `key`, ...) cannot travel through the Supergraph
+    // SDL; the handler's own lookup configuration wins for the types it names. The HTTP Gateway
+    // rebuilds the graph from the SDL, so the same callback is handed off on the schema extensions.
+    const applyRawMergeToSubschemaConfig = opts.rawMergeBySourceName?.size
+      ? (subschemaConfig: SubschemaConfig) => {
+          const rawMerge = subschemaConfig.name
+            ? opts.rawMergeBySourceName?.get(subschemaConfig.name.toLowerCase())
+            : undefined;
+          if (rawMerge) {
+            subschemaConfig.merge = { ...subschemaConfig.merge, ...rawMerge };
+          }
+        }
+      : undefined;
     const { unifiedGraph: executableUnifiedGraph, executor: backboneExecutor } =
       handleFederationSupergraph({
         unifiedGraph,
@@ -229,16 +247,7 @@ export default class FederationMerger implements MeshMerger {
         additionalResolvers: opts.resolvers,
         onSubgraphExecute: opts.onSubgraphExecute,
         log: this.log,
-        onSubschemaConfig: subschemaConfig => {
-          const rawMerge = subschemaConfig.name
-            ? opts.rawMergeBySourceName?.get(subschemaConfig.name.toLowerCase())
-            : undefined;
-          if (rawMerge) {
-            // Function-valued settings (`argsFromKeys`, `key`, ...) cannot travel through the
-            // Supergraph SDL; the handler's own lookup configuration wins for the types it names.
-            subschemaConfig.merge = { ...subschemaConfig.merge, ...rawMerge };
-          }
-        },
+        onSubschemaConfig: applyRawMergeToSubschemaConfig,
       });
 
     const stitchedConfig = executableUnifiedGraph.toConfig();
@@ -257,6 +266,9 @@ export default class FederationMerger implements MeshMerger {
       supergraphSdl: opts.supergraphSdl,
       onSubgraphExecute: opts.onSubgraphExecute,
       backboneExecutor,
+      ...(applyRawMergeToSubschemaConfig
+        ? { onSubschemaConfig: applyRawMergeToSubschemaConfig }
+        : {}),
     };
     Object.defineProperty(unifiedSchema.extensions, 'sourceMap', {
       enumerable: true,
@@ -425,6 +437,21 @@ function selectionSetToKeyFields(selectionSet: string): string | undefined {
   return trimmed || undefined;
 }
 
+/** Top-level fields of a key selection (`id organization { id }` -> `id`, `organization`). */
+function getTopLevelKeyFieldNames(keyFields: string): string[] {
+  try {
+    const [operation] = parse(`{ ${keyFields} }`).definitions;
+    if (operation?.kind === Kind.OPERATION_DEFINITION) {
+      return operation.selectionSet.selections.flatMap(selection =>
+        selection.kind === Kind.FIELD ? [selection.name.value] : [],
+      );
+    }
+  } catch {
+    // Not a parsable selection: fall through to the whitespace split below.
+  }
+  return keyFields.split(/\s+/).filter(Boolean);
+}
+
 function getRawMergeKeyFields(typeMergeConfig: MergedTypeConfig): string[] {
   const selectionSets = [
     typeMergeConfig.selectionSet,
@@ -474,7 +501,7 @@ function stampRawMergeKeys(
       }
       const fieldNames = Object.keys(type.getFields());
       const applicable = keys.filter(keyFields =>
-        keyFields.split(/\s+/).every(fieldName => fieldNames.includes(fieldName)),
+        getTopLevelKeyFieldNames(keyFields).every(fieldName => fieldNames.includes(fieldName)),
       );
       if (applicable.length > 0) {
         stamps.push([typeName, applicable]);

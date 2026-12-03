@@ -8,7 +8,7 @@ import FederationMerger from '@graphql-mesh/merger-federation';
 import { InMemoryStoreStorageAdapter, MeshStore } from '@graphql-mesh/store';
 import { defaultImportFn } from '@graphql-mesh/utils';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { printSchemaWithDirectives } from '@graphql-tools/utils';
+import { MapperKind, mapSchema, printSchemaWithDirectives } from '@graphql-tools/utils';
 import { RenameRootFields } from '@graphql-tools/wrap';
 import { dummyLogger as log } from '../../../testing/dummyLogger';
 import { getMesh } from '../src/get-mesh.js';
@@ -951,6 +951,112 @@ type Subscription {waveLarge:String wave0:String wave1:String}
     await mesh.destroy();
   });
 
+  it('composes handler-provided merge config whose key is a nested selection set', async () => {
+    const catalogSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          products: [Product!]!
+        }
+        type Product {
+          sku: String!
+          organization: Organization!
+        }
+        type Organization {
+          id: ID!
+        }
+      `,
+      resolvers: {
+        Query: {
+          products: () => [
+            { sku: 's1', organization: { id: 'o1' } },
+            { sku: 's2', organization: { id: 'o2' } },
+          ],
+        },
+      },
+    });
+    const lookups: Array<{ orgs: string[]; tenant: string }> = [];
+    const pricingSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          pricesByOrgs(orgs: [ID!]!, tenant: String!): [Product]
+        }
+        type Product {
+          organization: Organization!
+          price: Int
+        }
+        type Organization {
+          id: ID!
+        }
+      `,
+      resolvers: {
+        Query: {
+          pricesByOrgs: (_: unknown, args: { orgs: string[]; tenant: string }) => {
+            lookups.push(args);
+            return args.orgs.map(id => ({ organization: { id }, price: id === 'o1' ? 10 : 20 }));
+          },
+        },
+      },
+    });
+
+    const mesh = await getMesh({
+      cache,
+      pubsub,
+      log,
+      merger,
+      sources: [
+        {
+          name: 'catalog',
+          handler: {
+            getMeshSource: async () => ({ schema: catalogSchema }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+        {
+          name: 'pricing',
+          handler: {
+            getMeshSource: async () => ({
+              schema: pricingSchema,
+              merge: {
+                Product: {
+                  selectionSet: '{ organization { id } }',
+                  fieldName: 'pricesByOrgs',
+                  key: ({ organization }: { organization: { id: string } }) => organization.id,
+                  argsFromKeys: (orgs: string[]) => ({ orgs, tenant: 'west' }),
+                },
+              } as any,
+            }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+      ],
+    });
+
+    expect(mesh.schema.extensions?.supergraphSdl).toContain(
+      '@join__type(graph: PRICING, key: "organization { id }")',
+    );
+    const result = await mesh.execute(
+      /* GraphQL */ `
+        {
+          products {
+            sku
+            price
+          }
+        }
+      `,
+      {},
+    );
+    expect(result).toEqual({
+      data: {
+        products: [
+          { sku: 's1', price: 10 },
+          { sku: 's2', price: 20 },
+        ],
+      },
+    });
+    expect(lookups).toEqual([{ orgs: ['o1', 'o2'], tenant: 'west' }]);
+    await mesh.destroy();
+  });
+
   it('accepts a merger context without typeDefs for a single source', async () => {
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
@@ -1113,6 +1219,127 @@ type Subscription {waveLarge:String wave0:String wave1:String}
     });
     await iterator.return?.();
     await mesh.destroy();
+  });
+
+  describe('bare root rename of a @resolveTo(pubsubTopic) subscription', () => {
+    const createProductsSchema = () =>
+      makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            product(id: ID!): Product
+          }
+          type Subscription {
+            ping: String
+          }
+          type Product {
+            id: ID!
+            name: String!
+          }
+        `,
+        resolvers: {
+          Query: {
+            product: (_, { id }: { id: string }) => ({ id, name: `Product ${id}` }),
+          },
+        },
+      });
+    // Schema-only rename: like the bare rename transform, it rewrites the schema and does not
+    // translate request documents.
+    const bareSubscriptionRename = (from: string, to: string) =>
+      ({
+        noWrap: true,
+        transformSchema: (schema: any) =>
+          mapSchema(schema, {
+            [MapperKind.SUBSCRIPTION_ROOT_FIELD]: (fieldConfig, fieldName) =>
+              fieldName === from ? [to, fieldConfig] : undefined,
+          }),
+      }) as any;
+    const identityWrappingTransform = { transformSchema: (schema: any) => schema } as any;
+
+    async function expectRenamedSubscriptionToWork(
+      transforms: any[],
+      topic: string,
+      query = /* GraphQL */ `
+        subscription {
+          renamedResolveToProduct {
+            id
+            name
+          }
+        }
+      `,
+      expectedData: Record<string, unknown> = {
+        renamedResolveToProduct: { id: 'p1', name: 'Widget' },
+      },
+    ) {
+      const mesh = await getMesh({
+        cache,
+        pubsub,
+        log,
+        merger,
+        sources: [
+          {
+            name: 'products',
+            handler: {
+              getMeshSource: async () => ({ schema: createProductsSchema() }),
+            } as MeshResolvedSource['handler'],
+            transforms: [],
+          },
+        ],
+        transforms,
+        additionalTypeDefs: [
+          parse(/* GraphQL */ `
+            extend type Subscription {
+              resolveToProduct: Product @resolveTo(pubsubTopic: "${topic}")
+            }
+          `),
+        ],
+      });
+      expect(mesh.schema.getSubscriptionType()!.getFields().renamedResolveToProduct).toBeDefined();
+      const iterator = (await mesh.subscribe(query, {})) as AsyncIterableIterator<any>;
+      const next = iterator.next();
+      pubsub.publish(topic, { id: 'p1', name: 'Widget' });
+      expect((await next).value).toEqual({ data: expectedData });
+      await iterator.return?.();
+      await mesh.destroy();
+    }
+
+    it('reaches the backbone with the original field name when a wrapping transform is also set', async () => {
+      await expectRenamedSubscriptionToWork(
+        [
+          bareSubscriptionRename('resolveToProduct', 'renamedResolveToProduct'),
+          identityWrappingTransform,
+        ],
+        'bare_and_wrapping_topic',
+      );
+    });
+
+    it('keeps aliases and root fragments working when translating the renamed field', async () => {
+      await expectRenamedSubscriptionToWork(
+        [
+          bareSubscriptionRename('resolveToProduct', 'renamedResolveToProduct'),
+          identityWrappingTransform,
+        ],
+        'bare_fragment_topic',
+        /* GraphQL */ `
+          subscription {
+            ...RootFields
+          }
+          fragment RootFields on Subscription {
+            product: renamedResolveToProduct {
+              id
+              name
+            }
+          }
+        `,
+        { product: { id: 'p1', name: 'Widget' } },
+      );
+    });
+
+    it('reaches the backbone with the original field name when only a bare rename is set', async () => {
+      await expectRenamedSubscriptionToWork(
+        [bareSubscriptionRename('resolveToProduct', 'renamedResolveToProduct')],
+        'bare_only_topic',
+      );
+    });
   });
 
   it('runs @resolveTo(pubsubTopic) via backbone while keeping user subscriptions and @pubsubOperation classic', async () => {
