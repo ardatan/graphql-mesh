@@ -2,6 +2,7 @@
 
 import type { FC, MouseEvent, ReactNode } from 'react';
 import { setMenu, useMenu } from 'nextra-theme-docs';
+import { FaHeart } from 'react-icons/fa6';
 import { Anchor, CallToAction, Search } from '@theguild/components';
 import { MeshLogo } from './mesh-logo';
 import { CONTACT_HREF, SPONSOR_SECTION_ID } from './site-links';
@@ -73,18 +74,13 @@ export const SiteHeader: FC<{ children?: ReactNode }> = ({ children }) => {
         id="h-navmenu-container"
         className="mx-auto flex max-w-[90rem] items-center gap-3 [body:has(#hive-l-widths)_&]:max-w-[1392px]"
       >
-        <Anchor href="/" className="hive-focus -m-2 flex items-center rounded-md p-2">
+        <Anchor href="/" className="hive-focus -m-2 flex shrink-0 items-center rounded-md p-2">
           <MeshLogo className="h-8 w-auto" />
         </Anchor>
-        <div className="flex-1" />
-        <div className="hidden items-center gap-3 md:flex">
-          {children}
-          <Search className="[&_input]:transition-none" />
-        </div>
         <CallToAction
           variant="tertiary"
           href={CONTACT_HREF}
-          className="max-sm:hidden"
+          className="max-sm:px-3 max-sm:py-2 max-sm:text-sm"
           title="Contact us by email"
         >
           Contact us
@@ -93,11 +89,17 @@ export const SiteHeader: FC<{ children?: ReactNode }> = ({ children }) => {
           variant="primary"
           href={`#${SPONSOR_SECTION_ID}`}
           onClick={scrollToSponsor}
-          className="max-sm:px-4 max-sm:py-2"
+          className="max-sm:px-3 max-sm:py-2 max-sm:text-sm"
           title="Jump to the sponsor section"
         >
+          <FaHeart className="size-4" aria-hidden="true" />
           Sponsor
         </CallToAction>
+        <div className="flex-1" />
+        <div className="hidden items-center gap-3 md:flex">
+          {children}
+          <Search className="[&_input]:transition-none" />
+        </div>
         <HamburgerButton />
       </div>
     </header>
