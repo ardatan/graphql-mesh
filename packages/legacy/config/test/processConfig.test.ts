@@ -54,4 +54,35 @@ describe('processConfig', () => {
     const { fetchFn } = await import(meshConfigPath);
     expect(fetchFn).toBeDefined();
   });
+
+  it('passes @resolveTo in additionalTypeDefs through without synthesizing classic resolvers', async () => {
+    const processed = await processConfig(
+      {
+        sources: [],
+        additionalTypeDefs: /* GraphQL */ `
+          extend type Book {
+            author: Author
+              @resolveTo(
+                sourceName: "Authors"
+                sourceTypeName: "Query"
+                sourceFieldName: "authorById"
+                sourceArgs: { id: "{root.authorId}" }
+              )
+          }
+        `,
+      },
+      {
+        dir: __dirname,
+        generateCode: true,
+      },
+    );
+
+    // No synthesized classic resolvers pushed into additionalResolvers.
+    expect(processed.additionalResolvers).toEqual([]);
+    // @resolveTo directive definition is prepended so SDL stays valid.
+    expect(processed.additionalTypeDefs).toHaveLength(2);
+    const allCodes = [...processed.codes].join('\n');
+    expect(allCodes).toContain('directive @resolveTo');
+    expect(allCodes).not.toContain('additionalResolversFromTypeDefs');
+  });
 });

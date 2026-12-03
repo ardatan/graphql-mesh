@@ -490,9 +490,8 @@ type Subscription {waveLarge:String wave0:String wave1:String}
     const supergraphSdl = (mesh.schema.extensions as { supergraphSdl?: string } | undefined)
       ?.supergraphSdl;
     expect(supergraphSdl).toEqual(expect.any(String));
-    // Semantic conventions stamp Mesh @merge (join-rewritten). Federation Spec
-    // @lookup/@is/@internal is preferred when the compose lookup work lands.
-    expect(supergraphSdl).toMatch(/name:\s*"merge"|@merge/);
+    // Semantic conventions stamp Federation Spec @lookup (or Mesh @merge).
+    expect(supergraphSdl).toMatch(/name:\s*"(merge|lookup)"|@(merge|lookup)/);
 
     const result = await mesh.execute(
       /* GraphQL */ `
@@ -597,5 +596,257 @@ type Subscription {waveLarge:String wave0:String wave1:String}
     });
     const validatedErrors = validateSchema(parsedSchema);
     expect(validatedErrors).toHaveLength(0);
+  });
+
+  it('plans @resolveTo in additionalTypeDefs on the backbone without synthesized classic resolvers', async () => {
+    const authorsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          authorById(id: ID!): Author
+          authorsByIds(ids: [ID!]!): [Author!]!
+        }
+        type Author {
+          id: ID!
+          name: String!
+        }
+      `,
+      resolvers: {
+        Query: {
+          authorById: (_, { id }: { id: string }) => ({ id, name: `Author ${id}` }),
+          authorsByIds: (_, { ids }: { ids: string[] }) =>
+            ids.map(id => ({ id, name: `Batched ${id}` })),
+        },
+      },
+    });
+    const booksSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          books: [Book!]!
+        }
+        type Book {
+          id: ID!
+          title: String!
+          authorId: ID!
+        }
+      `,
+      resolvers: {
+        Query: {
+          books: () => [
+            { id: 'b1', title: 'Dune', authorId: 'a1' },
+            { id: 'b2', title: 'Foundation', authorId: 'a2' },
+          ],
+        },
+      },
+    });
+
+    const mesh = await getMesh({
+      cache,
+      pubsub,
+      log,
+      merger,
+      sources: [
+        {
+          name: 'authors',
+          handler: {
+            getMeshSource: async () => ({ schema: authorsSchema }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+        {
+          name: 'books',
+          handler: {
+            getMeshSource: async () => ({ schema: booksSchema }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+      ],
+      additionalTypeDefs: [
+        parse(/* GraphQL */ `
+          extend type Book {
+            author: Author
+              @resolveTo(
+                sourceName: "authors"
+                sourceTypeName: "Query"
+                sourceFieldName: "authorById"
+                sourceArgs: { id: "{root.authorId}" }
+              )
+            batchedAuthor: Author
+              @resolveTo(
+                sourceName: "authors"
+                sourceTypeName: "Query"
+                sourceFieldName: "authorsByIds"
+                keyField: "authorId"
+                keysArg: "ids"
+              )
+            customLabel: String
+          }
+        `),
+      ],
+      additionalResolvers: {
+        Book: {
+          customLabel: (book: { title: string }) => `Classic:${book.title}`,
+        },
+      },
+    });
+
+    const result = await mesh.execute(
+      /* GraphQL */ `
+        {
+          books {
+            title
+            author {
+              name
+            }
+            batchedAuthor {
+              name
+            }
+            customLabel
+          }
+        }
+      `,
+      {},
+    );
+    expect(result).toEqual({
+      data: {
+        books: [
+          {
+            title: 'Dune',
+            author: { name: 'Author a1' },
+            batchedAuthor: { name: 'Batched a1' },
+            customLabel: 'Classic:Dune',
+          },
+          {
+            title: 'Foundation',
+            author: { name: 'Author a2' },
+            batchedAuthor: { name: 'Batched a2' },
+            customLabel: 'Classic:Foundation',
+          },
+        ],
+      },
+    });
+
+    await mesh.destroy();
+  });
+
+  it('runs @resolveTo(pubsubTopic) via backbone while keeping user subscriptions and @pubsubOperation classic', async () => {
+    const productsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+          @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@pubsubOperation"])
+          @composeDirective(name: "@pubsubOperation")
+        directive @pubsubOperation(pubsubTopic: String) on FIELD_DEFINITION
+        type Query {
+          product(id: ID!): Product
+        }
+        type Subscription {
+          classicPubSub: Product @pubsubOperation(pubsubTopic: "classic_topic")
+        }
+        type Product {
+          id: ID!
+          name: String!
+        }
+      `,
+      assumeValidSDL: true,
+      resolvers: {
+        Query: {
+          product: (_, { id }: { id: string }) => ({ id, name: `Product ${id}` }),
+        },
+      },
+    });
+
+    let userSubCalled = false;
+    const mesh = await getMesh({
+      cache,
+      pubsub,
+      log,
+      merger,
+      sources: [
+        {
+          name: 'products',
+          handler: {
+            getMeshSource: async () => ({ schema: productsSchema }),
+          } as MeshResolvedSource['handler'],
+          transforms: [],
+        },
+      ],
+      additionalTypeDefs: [
+        parse(/* GraphQL */ `
+          extend type Subscription {
+            resolveToProduct: Product @resolveTo(pubsubTopic: "resolve_to_topic")
+            userCustomSub: String
+          }
+        `),
+      ],
+      additionalResolvers: {
+        Subscription: {
+          userCustomSub: {
+            subscribe: async function* () {
+              userSubCalled = true;
+              yield { userCustomSub: 'from-user-resolver' };
+            },
+          },
+        },
+      },
+    });
+
+    // 1. @resolveTo(pubsubTopic) runs via the backbone Subscription hop (no classic field.subscribe).
+    const subType = mesh.schema.getSubscriptionType()!;
+    expect(subType.getFields().resolveToProduct.subscribe).toBeUndefined();
+    const resolveToIter = (await mesh.subscribe(
+      /* GraphQL */ `
+        subscription {
+          resolveToProduct {
+            id
+            name
+          }
+        }
+      `,
+      {},
+    )) as AsyncIterableIterator<any>;
+    const resolveToNext = resolveToIter.next();
+    pubsub.publish('resolve_to_topic', { id: 'p1', name: 'Widget' });
+    const resolveToEvent = await resolveToNext;
+    expect(resolveToEvent.value).toEqual({
+      data: { resolveToProduct: { id: 'p1', name: 'Widget' } },
+    });
+    await resolveToIter.return?.();
+
+    // 2. User-written Subscription additionalResolver stays classic.
+    const userIter = (await mesh.subscribe(
+      /* GraphQL */ `
+        subscription {
+          userCustomSub
+        }
+      `,
+      {},
+    )) as AsyncIterableIterator<any>;
+    const userEvent = await userIter.next();
+    expect(userSubCalled).toBe(true);
+    expect(userEvent.value).toEqual({ data: { userCustomSub: 'from-user-resolver' } });
+    await userIter.return?.();
+
+    // 3. @pubsubOperation stays classic (wired by connect processDirectives).
+    expect(typeof subType.getFields().classicPubSub.subscribe).toBe('function');
+    const pubsubOpIter = (await mesh.subscribe(
+      /* GraphQL */ `
+        subscription {
+          classicPubSub {
+            id
+            name
+          }
+        }
+      `,
+      {},
+    )) as AsyncIterableIterator<any>;
+    const pubsubOpNext = pubsubOpIter.next();
+    pubsub.publish('classic_topic', { id: 'p2', name: 'ClassicWidget' });
+    const pubsubOpEvent = await pubsubOpNext;
+    expect(pubsubOpEvent.value).toEqual({
+      data: { classicPubSub: { id: 'p2', name: 'ClassicWidget' } },
+    });
+    await pubsubOpIter.return?.();
+
+    await mesh.destroy();
   });
 });

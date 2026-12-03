@@ -12,6 +12,7 @@ import type {
 import {
   applySchemaTransforms,
   extendSchemaPreservingExtensions,
+  hasResolveToDirective,
   omitIntrospectionTypes,
 } from '@graphql-mesh/utils';
 import { addResolversToSchema } from '@graphql-tools/schema';
@@ -176,14 +177,15 @@ export default class FederationMerger implements MeshMerger {
       assumeValidSDL: true,
     });
 
-    const { unifiedGraph: executableUnifiedGraph } = handleFederationSupergraph({
-      unifiedGraph,
-      getUnifiedGraphSDL: () => opts.supergraphSdl,
-      additionalTypeDefs: opts.typeDefs,
-      additionalResolvers: opts.resolvers,
-      onSubgraphExecute: opts.onSubgraphExecute,
-      log: this.log,
-    });
+    const { unifiedGraph: executableUnifiedGraph, executor: backboneExecutor } =
+      handleFederationSupergraph({
+        unifiedGraph,
+        getUnifiedGraphSDL: () => opts.supergraphSdl,
+        additionalTypeDefs: opts.typeDefs,
+        additionalResolvers: opts.resolvers,
+        onSubgraphExecute: opts.onSubgraphExecute,
+        log: this.log,
+      });
 
     const stitchedConfig = executableUnifiedGraph.toConfig();
     const unifiedSchema = new GraphQLSchema({
@@ -197,6 +199,7 @@ export default class FederationMerger implements MeshMerger {
       ...unifiedSchema.extensions,
       supergraphSdl: opts.supergraphSdl,
       onSubgraphExecute: opts.onSubgraphExecute,
+      backboneExecutor,
     };
     Object.defineProperty(unifiedSchema.extensions, 'sourceMap', {
       enumerable: true,
@@ -222,6 +225,10 @@ function shouldComposeSingleSource(
   const hasAdditional = typeDefs.length > 0 || asArray(resolvers).length > 0;
   if (!hasAdditional) {
     return false;
+  }
+  // `@resolveTo` in additionalTypeDefs is planned first-class by the stitch backbone.
+  if (hasResolveToDirective(typeDefs)) {
+    return true;
   }
   // Former bare: compose when the source is wrapped/remote and extended.
   if (rawSource.executor || rawSource.transforms?.length) {

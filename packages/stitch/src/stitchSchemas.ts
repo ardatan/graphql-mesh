@@ -8,7 +8,9 @@ import {
   isInterfaceType,
   isObjectType,
   isSpecifiedDirective,
+  Kind,
   specifiedDirectives,
+  type DocumentNode,
   type GraphQLDirective,
   type GraphQLFieldResolver,
   type GraphQLNamedType,
@@ -125,6 +127,7 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
     finalResolvers,
     stitchingInfo,
     typeCandidates,
+    extensions,
     gatewayDefaultFieldResolver,
   );
 
@@ -488,6 +491,7 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
   resolvers: IResolvers,
   stitchingInfo: StitchingInfo<TContext>,
   typeCandidates: Record<string, Array<MergeTypeCandidate<TContext>>>,
+  extensions: Array<DocumentNode>,
   gatewayDefaultFieldResolver: GraphQLFieldResolver<any, any>,
 ): void {
   const subschemaFields = new Set<string>();
@@ -511,6 +515,29 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
         }
         for (const fieldName of fieldNames) {
           fields.add(String(fieldName));
+        }
+      }
+    }
+  }
+  for (const extDoc of extensions) {
+    for (const def of extDoc.definitions) {
+      if (
+        (def.kind === Kind.OBJECT_TYPE_EXTENSION || def.kind === Kind.INTERFACE_TYPE_EXTENSION) &&
+        def.fields?.length
+      ) {
+        const typeName = def.name.value;
+        for (const fieldDef of def.fields) {
+          const fieldName = fieldDef.name.value;
+          const hasResolveTo =
+            fieldDef.directives?.some(d => d.name.value === 'resolveTo') === true;
+          if (!subschemaFields.has(`${typeName}.${fieldName}`) || hasResolveTo) {
+            let fields = localFields.get(typeName);
+            if (fields == null) {
+              fields = new Set();
+              localFields.set(typeName, fields);
+            }
+            fields.add(fieldName);
+          }
         }
       }
     }
