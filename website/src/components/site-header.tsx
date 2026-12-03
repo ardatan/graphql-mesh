@@ -1,11 +1,10 @@
 'use client';
 
-import type { FC, MouseEvent, ReactNode } from 'react';
+import type { FC, ReactNode } from 'react';
 import { setMenu, useMenu } from 'nextra-theme-docs';
-import { FaHeart } from 'react-icons/fa6';
 import { Anchor, CallToAction, Search } from '@theguild/components';
 import { MeshLogo } from './mesh-logo';
-import { CONTACT_HREF, SPONSOR_SECTION_ID } from './site-links';
+import { CONTACT_HREF } from './site-links';
 
 const HamburgerButton: FC = () => {
   const open = useMenu();
@@ -41,64 +40,31 @@ const HamburgerButton: FC = () => {
   );
 };
 
-// Doc pages lazy-load content below the article (comments), which grows the page right after a
-// jump to the footer. Keep the sponsor block aligned until the layout settles or the reader scrolls.
-function scrollToSponsor(event: MouseEvent<HTMLAnchorElement>) {
-  const target = document.getElementById(SPONSOR_SECTION_ID);
-  if (!target) return;
-  event.preventDefault();
-  window.history.pushState(null, '', `#${SPONSOR_SECTION_ID}`);
-
-  const align = () => target.scrollIntoView({ block: 'start' });
-  align();
-
-  const observer = new ResizeObserver(align);
-  observer.observe(document.body);
-  const stop = () => {
-    observer.disconnect();
-    clearTimeout(timer);
-    for (const type of ['wheel', 'touchstart', 'keydown'] as const) {
-      window.removeEventListener(type, stop);
-    }
-  };
-  const timer = setTimeout(stop, 3000);
-  for (const type of ['wheel', 'touchstart', 'keydown'] as const) {
-    window.addEventListener(type, stop, { passive: true });
-  }
-}
-
 export const SiteHeader: FC<{ children?: ReactNode }> = ({ children }) => {
   return (
     <header className="sticky top-0 z-20 border-b border-beige-400/60 bg-[rgb(var(--nextra-bg))] px-6 py-4 text-green-1000 md:mb-[7px] md:mt-2 dark:border-neutral-700/60 dark:text-neutral-200">
       <div
         id="h-navmenu-container"
-        className="mx-auto flex max-w-[90rem] items-center gap-3 [body:has(#hive-l-widths)_&]:max-w-[1392px]"
+        className="mx-auto flex max-w-[90rem] items-center [body:has(#hive-l-widths)_&]:max-w-[1392px]"
       >
         <Anchor href="/" className="hive-focus -m-2 flex shrink-0 items-center rounded-md p-2">
           <MeshLogo className="h-8 w-auto" />
         </Anchor>
-        <CallToAction
-          variant="tertiary"
-          href={CONTACT_HREF}
-          className="max-sm:px-3 max-sm:py-2 max-sm:text-sm"
-          title="Contact us by email"
-        >
-          Contact us
-        </CallToAction>
-        <CallToAction
-          variant="primary"
-          href={`#${SPONSOR_SECTION_ID}`}
-          onClick={scrollToSponsor}
-          className="max-sm:px-3 max-sm:py-2 max-sm:text-sm"
-          title="Jump to the sponsor section"
-        >
-          <FaHeart className="size-4" aria-hidden="true" />
-          Sponsor
-        </CallToAction>
         <div className="flex-1" />
-        <div className="hidden items-center gap-3 md:flex">
+        <div className="hidden items-center md:flex">
           {children}
-          <Search className="[&_input]:transition-none" />
+          <Search className="ml-4 self-center [&_input]:h-12 [&_input]:py-0 [&_input]:transition-none" />
+          <CallToAction
+            variant="tertiary"
+            href={CONTACT_HREF}
+            className="ml-4 max-lg:hidden"
+            title="Contact us by email"
+          >
+            Contact us
+          </CallToAction>
+          <CallToAction variant="primary" href="/docs" className="ml-4">
+            Docs
+          </CallToAction>
         </div>
         <HamburgerButton />
       </div>

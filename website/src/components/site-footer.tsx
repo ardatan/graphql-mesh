@@ -2,7 +2,7 @@ import type { FC } from 'react';
 import { FaDiscord, FaGithub, FaLinkedinIn, FaXTwitter, FaYoutube } from 'react-icons/fa6';
 import { Anchor, CallToAction } from '@theguild/components';
 import { MeshLogo } from './mesh-logo';
-import { CONTACT_HREF, SOCIAL_LINKS, SPONSOR_SECTION_ID } from './site-links';
+import { CONTACT_HREF, SOCIAL_LINKS, SPONSOR_HREF, SPONSOR_SECTION_ID } from './site-links';
 
 const SOCIAL_ICONS = {
   github: FaGithub,
@@ -16,33 +16,46 @@ export const SiteFooter: FC = () => {
   return (
     <footer className="relative flex justify-center px-4 pb-6 pt-16 xl:px-[120px]">
       <div className="flex w-full max-w-[90rem] flex-col gap-12 text-green-800 [body:has(#hive-l-widths)_&]:mx-4 [body:has(#hive-l-widths)_&]:max-w-[75rem] dark:text-neutral-400">
-        <section
-          id={SPONSOR_SECTION_ID}
-          aria-labelledby="sponsor-heading"
-          className="flex scroll-mt-24 flex-col gap-8 lg:flex-row lg:items-end lg:justify-between"
+        <Anchor
+          href="/"
+          className="hive-focus -m-1.5 flex w-fit rounded p-1.5 text-green-1000 dark:text-white"
         >
-          <div className="max-w-xl">
-            <Anchor
-              href="/"
-              className="hive-focus -m-1.5 flex w-fit rounded p-1.5 text-green-1000 dark:text-white"
-            >
-              <MeshLogo className="h-8 w-auto" />
-            </Anchor>
+          <MeshLogo className="h-8 w-auto" />
+        </Anchor>
+
+        <div className="grid gap-10 md:grid-cols-2 md:gap-0">
+          <section id={SPONSOR_SECTION_ID} aria-labelledby="sponsor-heading" className="md:pr-12">
             <h2
               id="sponsor-heading"
-              className="mt-8 text-2xl font-medium leading-8 text-green-1000 dark:text-white"
+              className="text-2xl font-medium leading-8 text-green-1000 dark:text-white"
             >
-              Sponsor GraphQL Mesh
+              Support GraphQL Mesh
             </h2>
-            <p className="mt-3">
+            <p className="mt-3 max-w-md">
               GraphQL Mesh is open source. Sponsorship keeps maintenance, new protocol support, and
-              the docs moving. Need hands-on help adopting it? Reach out for consulting and support.
+              the docs moving.
             </p>
-          </div>
-          <CallToAction variant="primary" href={CONTACT_HREF} className="shrink-0">
-            Contact for consulting and support
-          </CallToAction>
-        </section>
+            <CallToAction variant="primary" href={SPONSOR_HREF} className="mt-6" newWindow>
+              Sponsor
+            </CallToAction>
+          </section>
+
+          <section
+            aria-labelledby="help-heading"
+            className="border-t border-beige-400/60 pt-10 md:border-t-0 md:border-l md:pt-0 md:pl-12 dark:border-neutral-700/60"
+          >
+            <h2
+              id="help-heading"
+              className="text-2xl font-medium leading-8 text-green-1000 dark:text-white"
+            >
+              Need Help?
+            </h2>
+            <p className="mt-3 max-w-md">Contact us for consulting and support.</p>
+            <CallToAction variant="tertiary" href={CONTACT_HREF} className="mt-6">
+              Contact us
+            </CallToAction>
+          </section>
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 border-t border-beige-400/60 pt-6 text-sm dark:border-neutral-700/60">
           <ul className="flex gap-6">

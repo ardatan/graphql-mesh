@@ -1,6 +1,7 @@
 export const CONTACT_EMAIL = 'ardatanrikulu@gmail.com';
 export const CONTACT_HREF = `mailto:${CONTACT_EMAIL}`;
 export const SPONSOR_SECTION_ID = 'sponsor';
+export const SPONSOR_HREF = 'https://github.com/sponsors/ardatan';
 
 export const SOCIAL_LINKS = [
   { id: 'github', label: 'GitHub', href: 'https://github.com/ardatan' },
