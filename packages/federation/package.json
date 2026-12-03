@@ -53,7 +53,7 @@
   "dependencies": {
     "@apollo/server-gateway-interface": "^2.2.0",
     "@graphql-tools/delegate": "workspace:*",
-    "@graphql-tools/executor": "^4.1.9",
+    "@graphql-tools/executor": "^4.1.10",
     "@graphql-tools/executor-http": "workspace:*",
     "@graphql-tools/merge": "^10.0.10",
     "@graphql-tools/schema": "^11.0.10",

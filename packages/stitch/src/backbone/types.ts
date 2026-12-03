@@ -9,6 +9,7 @@ import type {
   SelectionSetNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
+import type { ResolveToArgValue } from './plan/resolveTo/args.js';
 
 export type PathSegment = string | number;
 
@@ -179,12 +180,12 @@ export type StitchPlanNode =
         /** Subgraph arg name -> gateway field arg path (`{args.id}`). */
         argsFromFieldArgs?: Record<string, string>;
         /**
-         * Full `@resolveTo(sourceArgs:)` templates for
-         * `stringInterpolator.parse` at execute (`{root}`, `{root.*}`, `{args.*}`,
-         * `{context.*}`, `{env.*}`, `{info.*}`, literals, modifiers). Keys may
-         * be dotted destinations (`input.id`).
+         * Full `@resolveTo(sourceArgs:)` templates / literal values for execute
+         * (`{root}`, `{root.*}`, `{args.*}`, `{context.*}`, `{env.*}`, `{info.*}`,
+         * string/number/boolean/null/array literals, modifiers). Keys may be
+         * dotted or bracketed destinations (`input.id`, `input.ids[0]`).
          */
-        sourceArgTemplates?: Record<string, string>;
+        sourceArgTemplates?: Record<string, ResolveToArgValue>;
         /** Gateway field node (for `{args.*}` via getArgumentValues). */
         clientFieldNode?: FieldNode;
         resultPath?: string;
@@ -253,10 +254,10 @@ export type StitchPlanNode =
         rootField: FieldNode;
         operation?: OperationTypeNode;
         /**
-         * `@resolveTo(additionalArgs:)` / leftover string templates evaluated
-         * once per batch (shared context / env; first parent as `root`).
+         * `@resolveTo(additionalArgs:)` / leftover templates and literal values
+         * evaluated per batch group.
          */
-        additionalArgTemplates?: Record<string, string>;
+        additionalArgTemplates?: Record<string, ResolveToArgValue>;
         clientFieldNode?: FieldNode;
         /**
          * Plan-time: variables referenced by {@link clientFieldNode}.

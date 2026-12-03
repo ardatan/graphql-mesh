@@ -39,7 +39,7 @@
     "@graphql-mesh/string-interpolation": "^0.5.18",
     "@graphql-mesh/types": "^0.107.3",
     "@graphql-mesh/utils": "^0.107.3",
-    "@graphql-tools/executor": "^4.1.9",
+    "@graphql-tools/executor": "^4.1.10",
     "@graphql-tools/mock": "^10.1.5",
     "@graphql-tools/schema": "^11.0.10",
     "@graphql-tools/utils": "^13.2.3",

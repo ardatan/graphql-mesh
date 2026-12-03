@@ -60,7 +60,7 @@
     "@graphql-mesh/utils": "^0.107.3",
     "@graphql-tools/batch-execute": "workspace:*",
     "@graphql-tools/delegate": "workspace:*",
-    "@graphql-tools/executor": "^4.1.9",
+    "@graphql-tools/executor": "^4.1.10",
     "@graphql-tools/federation": "workspace:*",
     "@graphql-tools/merge": "^10.0.10",
     "@graphql-tools/stitch": "workspace:*",

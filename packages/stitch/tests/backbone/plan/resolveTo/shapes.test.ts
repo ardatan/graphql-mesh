@@ -1,0 +1,796 @@
+import { parse } from 'graphql';
+import { createDefaultExecutor } from '@graphql-tools/delegate';
+import { makeExecutableSchema } from '@graphql-tools/schema';
+import type { ExecutionResult } from '@graphql-tools/utils';
+import {
+  buildStitchPlan,
+  getBackboneExecutorBySchema,
+  type StitchPlanNode,
+} from '../../../../src/backbone/index';
+import {
+  normalizePrefixedBrackets,
+  parseResolveToArgPath,
+} from '../../../../src/backbone/plan/resolveTo/args';
+import { remapRootPathsInResolveToTemplates } from '../../../../src/backbone/plan/resolveTo/deps';
+import { stitchSchemas } from '../../../../src/stitchSchemas';
+
+async function exec(
+  executor: ReturnType<typeof getBackboneExecutorBySchema>,
+  request: Parameters<typeof executor>[0],
+): Promise<ExecutionResult> {
+  return (await executor(request)) as ExecutionResult;
+}
+
+function findResolveToHop(
+  node: StitchPlanNode | undefined,
+  responseKey: string,
+): StitchPlanNode | null {
+  if (!node) return null;
+  if (node.kind === 'Fetch' && node.resolveToWrite?.responseKey === responseKey) {
+    return node;
+  }
+  if (node.kind === 'BatchFetch' && node.resolveToBatch?.responseKey === responseKey) {
+    return node;
+  }
+  if ('continue' in node && node.continue) {
+    const found = findResolveToHop(node.continue, responseKey);
+    if (found) return found;
+  }
+  if ('nodes' in node) {
+    for (const child of node.nodes) {
+      const found = findResolveToHop(child, responseKey);
+      if (found) return found;
+    }
+  }
+  if (node.kind === 'Condition') {
+    return (
+      findResolveToHop(node.ifClause, responseKey) ?? findResolveToHop(node.elseClause, responseKey)
+    );
+  }
+  return null;
+}
+
+function makeTargetSchema(resolveToDirective: Record<string, unknown>, extraFieldArgs = '') {
+  const source = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      scalar JSON
+      type Item {
+        key: String
+      }
+      input FilterInput {
+        id: String
+        ids: [String!]
+        days: Int
+        active: Boolean
+        cursor: String
+        tags: [String!]
+      }
+      type Query {
+        complexData(
+          id: String
+          ids: [String!]
+          days: Int
+          active: Boolean
+          cursor: String
+          tags: [String!]
+          counts: [Int!]
+          flags: [Boolean!]
+          input: FilterInput
+          filters: [FilterInput!]
+          payload: JSON
+        ): Item
+        batchData(ids: [String!], filters: [FilterInput!], active: Boolean, limit: Int): [Item]
+      }
+    `,
+    resolvers: {
+      Query: {
+        complexData: (_: unknown, args: Record<string, any>) => ({
+          key: JSON.stringify(args),
+        }),
+        batchData: (_: unknown, args: Record<string, any>) => {
+          const ids: string[] = args.ids ?? args.filters?.[0]?.ids ?? [];
+          return ids.map(id => ({
+            key: JSON.stringify({
+              id,
+              active: args.active,
+              limit: args.limit,
+              filters: args.filters,
+            }),
+          }));
+        },
+      },
+    },
+  });
+
+  const parentSubgraph = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type Target {
+        id: String!
+        tag: String
+        authorId: String
+      }
+      type Query {
+        targets: [Target]
+      }
+    `,
+    resolvers: {
+      Query: {
+        targets: () => [{ id: 't1', tag: 'news', authorId: 'a1' }],
+      },
+    },
+  });
+
+  const schema = stitchSchemas({
+    subschemas: [
+      {
+        name: 'Parent',
+        schema: parentSubgraph,
+        executor: createDefaultExecutor(parentSubgraph),
+      },
+      {
+        name: 'Subgraph1',
+        schema: source,
+        executor: createDefaultExecutor(source),
+      },
+    ],
+    typeDefs: /* GraphQL */ `
+      input GatewayFilter {
+        id: String
+        ids: [String!]
+      }
+      extend type Target {
+        complexDataItem${extraFieldArgs}: Item
+      }
+    `,
+    resolvers: {
+      Target: {
+        complexDataItem: () => null,
+      },
+    },
+  });
+
+  const field = (schema.getType('Target') as any).getFields().complexDataItem;
+  field.extensions = {
+    ...field.extensions,
+    directives: {
+      resolveTo: [resolveToDirective],
+    },
+  };
+  return schema;
+}
+
+describe('resolveTo arg shapes and validation', () => {
+  describe('parseResolveToArgPath', () => {
+    it('parses dotted and bracketed argument paths', () => {
+      expect(parseResolveToArgPath('id')).toEqual(['id']);
+      expect(parseResolveToArgPath('input.id')).toEqual(['input', 'id']);
+      expect(parseResolveToArgPath('input.ids.0')).toEqual(['input', 'ids', '0']);
+      expect(parseResolveToArgPath('input.ids[0]')).toEqual(['input', 'ids', '0']);
+      expect(parseResolveToArgPath('ids[0]')).toEqual(['ids', '0']);
+      expect(parseResolveToArgPath('filters[0].id')).toEqual(['filters', '0', 'id']);
+      expect(parseResolveToArgPath('filters[0][1].id')).toEqual(['filters', '0', '1', 'id']);
+      expect(parseResolveToArgPath("payload['a.b']")).toEqual(['payload', 'a.b']);
+      expect(parseResolveToArgPath('payload["a.b"]')).toEqual(['payload', 'a.b']);
+      expect(parseResolveToArgPath('input[id]')).toEqual(['input', 'id']);
+    });
+
+    it('rejects malformed argument paths', () => {
+      expect(parseResolveToArgPath('')).toBeNull();
+      expect(parseResolveToArgPath('[0]')).toBeNull();
+      expect(parseResolveToArgPath('input[0')).toBeNull();
+      expect(parseResolveToArgPath('input[]')).toBeNull();
+      expect(parseResolveToArgPath('input[0]foo')).toBeNull();
+      expect(parseResolveToArgPath('input[0]]')).toBeNull();
+      expect(parseResolveToArgPath('input..id')).toBeNull();
+      expect(parseResolveToArgPath('input.')).toBeNull();
+      expect(parseResolveToArgPath("input['']")).toBeNull();
+      expect(parseResolveToArgPath('input[`x`]')).toBeNull();
+      expect(parseResolveToArgPath('0.id')).toBeNull();
+    });
+  });
+
+  describe('bracketed source arg names', () => {
+    it('plans and executes sourceArgs containing bracket paths as Fetch', async () => {
+      const schema = makeTargetSchema({
+        sourceName: 'Subgraph1',
+        sourceTypeName: 'Query',
+        sourceFieldName: 'complexData',
+        sourceArgs: {
+          'ids[0]': '{root.id}',
+          'input.ids[0]': '{root.id}',
+          'filters[0].id': '{root.id}',
+          "payload['a.b']": '{root.tag}',
+        },
+      });
+      const document = parse(/* GraphQL */ `
+        {
+          targets {
+            complexDataItem {
+              key
+            }
+          }
+        }
+      `);
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([]);
+      const hop = findResolveToHop(plan.root, 'complexDataItem');
+      expect(hop?.kind).toBe('Fetch');
+
+      const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
+      expect(result.errors).toBeUndefined();
+      expect(JSON.parse((result.data as any).targets[0].complexDataItem.key)).toEqual({
+        ids: ['t1'],
+        input: { ids: ['t1'] },
+        filters: [{ id: 't1' }],
+        payload: { 'a.b': 'news' },
+      });
+    });
+
+    it('plans and executes BatchFetch with bracketed keysArg and additionalArgs', async () => {
+      const schema = makeTargetSchema({
+        sourceName: 'Subgraph1',
+        sourceTypeName: 'Query',
+        sourceFieldName: 'batchData',
+        keyField: 'authorId',
+        keysArg: 'filters[0].ids',
+        additionalArgs: {
+          'filters[0].active': true,
+          limit: 5,
+        },
+      });
+      const document = parse(/* GraphQL */ `
+        {
+          targets {
+            complexDataItem {
+              key
+            }
+          }
+        }
+      `);
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([]);
+      const hop = findResolveToHop(plan.root, 'complexDataItem');
+      expect(hop?.kind).toBe('BatchFetch');
+
+      const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
+      expect(result.errors).toBeUndefined();
+      expect(JSON.parse((result.data as any).targets[0].complexDataItem.key)).toEqual({
+        id: 'a1',
+        limit: 5,
+        filters: [{ ids: ['a1'], active: true }],
+      });
+    });
+
+    it('reports a clear incomplete reason for malformed bracket arg paths', () => {
+      const schema = makeTargetSchema({
+        sourceName: 'Subgraph1',
+        sourceTypeName: 'Query',
+        sourceFieldName: 'complexData',
+        sourceArgs: {
+          'ids[0': '{root.id}',
+        },
+      });
+      const document = parse('{ targets { complexDataItem { key } } }');
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([
+        expect.stringContaining('invalid argument path "ids[0" in sourceArgs'),
+      ]);
+    });
+  });
+
+  describe("quoted-bracket args['x'] keys", () => {
+    it('plans and executes args[\'x\'], args["x"], and nested quoted brackets as Fetch', async () => {
+      const schema = makeTargetSchema(
+        {
+          sourceName: 'Subgraph1',
+          sourceTypeName: 'Query',
+          sourceFieldName: 'complexData',
+          sourceArgs: {
+            id: "{args['x']}",
+            cursor: '{args["y"]}',
+            tags: ["{args['filter']['id']}", "{args.filter['id']}"],
+          },
+        },
+        '(x: String, y: String, filter: GatewayFilter)',
+      );
+      const document = parse(/* GraphQL */ `
+        {
+          targets {
+            id
+            complexDataItem(x: "v1", y: "v2", filter: { id: "f1" }) {
+              key
+            }
+          }
+        }
+      `);
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([]);
+      const hop = findResolveToHop(plan.root, 'complexDataItem');
+      expect(hop?.kind).toBe('Fetch');
+      if (hop?.kind === 'Fetch') {
+        expect(hop.resolveToWrite?.argsFromFieldArgs).toEqual({
+          id: 'x',
+          cursor: 'y',
+          tags: 'filter.id',
+        });
+      }
+
+      const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
+      expect(result.errors).toBeUndefined();
+      expect(JSON.parse((result.data as any).targets[0].complexDataItem.key)).toEqual({
+        id: 'v1',
+        cursor: 'v2',
+        tags: ['f1', 'f1'],
+      });
+    });
+
+    it("plans and executes quoted-bracket args['x'] in BatchFetch additionalArgs", async () => {
+      const schema = makeTargetSchema(
+        {
+          sourceName: 'Subgraph1',
+          sourceTypeName: 'Query',
+          sourceFieldName: 'batchData',
+          keyField: 'authorId',
+          keysArg: 'ids',
+          additionalArgs: {
+            limit: "{args['lim']}",
+          },
+        },
+        '(lim: Int)',
+      );
+      const document = parse(/* GraphQL */ `
+        {
+          targets {
+            complexDataItem(lim: 3) {
+              key
+            }
+          }
+        }
+      `);
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([]);
+      const hop = findResolveToHop(plan.root, 'complexDataItem');
+      expect(hop?.kind).toBe('BatchFetch');
+
+      const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
+      expect(result.errors).toBeUndefined();
+      expect(JSON.parse((result.data as any).targets[0].complexDataItem.key)).toEqual({
+        id: 'a1',
+        limit: 3,
+      });
+    });
+  });
+
+  describe('array, number, boolean, and null leaf values', () => {
+    it('plans and executes primitive and array leaves in Fetch sourceArgs with parent dep injection', async () => {
+      const schema = makeTargetSchema({
+        sourceName: 'Subgraph1',
+        sourceTypeName: 'Query',
+        sourceFieldName: 'complexData',
+        sourceArgs: {
+          days: 1,
+          active: false,
+          cursor: null,
+          tags: ['{root.tag}', 'static'],
+          counts: [0, 2, 4],
+          flags: [true, false],
+          filters: [{ id: '{root.id}', days: 0, active: true, tags: ['{root.tag}'] }],
+          input: { days: 7, active: true, tags: [] },
+        },
+      });
+      // Client does not select id or tag; planner must infer parent deps from array templates.
+      const document = parse(/* GraphQL */ `
+        {
+          targets {
+            complexDataItem {
+              key
+            }
+          }
+        }
+      `);
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([]);
+      const hop = findResolveToHop(plan.root, 'complexDataItem');
+      expect(hop?.kind).toBe('Fetch');
+
+      const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
+      expect(result.errors).toBeUndefined();
+      expect(JSON.parse((result.data as any).targets[0].complexDataItem.key)).toEqual({
+        days: 1,
+        active: false,
+        cursor: null,
+        tags: ['news', 'static'],
+        counts: [0, 2, 4],
+        flags: [true, false],
+        filters: [{ id: 't1', days: 0, active: true, tags: ['news'] }],
+        input: { days: 7, active: true, tags: [] },
+      });
+    });
+
+    it('plans and executes number, boolean, and array leaves in BatchFetch additionalArgs', async () => {
+      const schema = makeTargetSchema({
+        sourceName: 'Subgraph1',
+        sourceTypeName: 'Query',
+        sourceFieldName: 'batchData',
+        keyField: 'authorId',
+        keysArg: 'ids',
+        additionalArgs: {
+          active: true,
+          limit: 10,
+          filters: [{ id: '{root.id}', tags: ['{root.tag}', 'batch'] }],
+        },
+      });
+      const document = parse(/* GraphQL */ `
+        {
+          targets {
+            complexDataItem {
+              key
+            }
+          }
+        }
+      `);
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([]);
+      const hop = findResolveToHop(plan.root, 'complexDataItem');
+      expect(hop?.kind).toBe('BatchFetch');
+
+      const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
+      expect(result.errors).toBeUndefined();
+      expect(JSON.parse((result.data as any).targets[0].complexDataItem.key)).toEqual({
+        id: 'a1',
+        active: true,
+        limit: 10,
+        filters: [{ id: 't1', tags: ['news', 'batch'] }],
+      });
+    });
+  });
+
+  describe('rejected invalid shapes report clear diagnostics', () => {
+    it('reports keyField without keysArg', () => {
+      const schema = makeTargetSchema({
+        sourceName: 'Subgraph1',
+        sourceTypeName: 'Query',
+        sourceFieldName: 'complexData',
+        keyField: 'authorId',
+      });
+      const document = parse('{ targets { complexDataItem { key } } }');
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([
+        '@resolveTo on field Target.complexDataItem specifies keyField without keysArg; batch @resolveTo requires both keyField and keysArg',
+      ]);
+    });
+
+    it('reports keysArg without keyField', () => {
+      const schema = makeTargetSchema({
+        sourceName: 'Subgraph1',
+        sourceTypeName: 'Query',
+        sourceFieldName: 'batchData',
+        keysArg: 'ids',
+      });
+      const document = parse('{ targets { id complexDataItem { key } } }');
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([
+        '@resolveTo on field Target.complexDataItem specifies keysArg without keyField; batch @resolveTo requires both keyField and keysArg',
+      ]);
+    });
+
+    it('reports valueKeyField without keyField and keysArg', () => {
+      const schema = makeTargetSchema({
+        sourceName: 'Subgraph1',
+        sourceTypeName: 'Query',
+        sourceFieldName: 'complexData',
+        valueKeyField: 'id',
+      });
+      const document = parse('{ targets { id complexDataItem { key } } }');
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([
+        '@resolveTo on field Target.complexDataItem specifies valueKeyField without keyField and keysArg; valueKeyField requires a batch @resolveTo',
+      ]);
+    });
+
+    it('reports interpolation roots outside root, args, context, env, info', () => {
+      const schema = makeTargetSchema({
+        sourceName: 'Subgraph1',
+        sourceTypeName: 'Query',
+        sourceFieldName: 'complexData',
+        sourceArgs: {
+          id: '{parent.id}',
+          tags: ['{headers.x}'],
+        },
+      });
+      const document = parse('{ targets { id complexDataItem { key } } }');
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([
+        '@resolveTo on field Target.complexDataItem uses unsupported interpolation root "parent" in sourceArgs.id (allowed roots: root, args, context, env, info)',
+        '@resolveTo on field Target.complexDataItem uses unsupported interpolation root "headers" in sourceArgs.tags[0] (allowed roots: root, args, context, env, info)',
+      ]);
+    });
+
+    it('rejects unclosed brackets after dotted segments while keeping mixed forms valid', async () => {
+      expect(normalizePrefixedBrackets("args['filter'].ids[", 'args')).toBeNull();
+      expect(normalizePrefixedBrackets('args.filter.ids[', 'args')).toBeNull();
+      expect(normalizePrefixedBrackets("root['account'].ids[", 'root')).toBeNull();
+      expect(normalizePrefixedBrackets("args['filter'].ids[0]", 'args')).toBe('args.filter.ids.0');
+      expect(normalizePrefixedBrackets("args['filter'].ids[0]#/name", 'args')).toBe(
+        'args.filter.ids.0#/name',
+      );
+      expect(normalizePrefixedBrackets("args['filter'].ids[0]|uppercase", 'args')).toBe(
+        'args.filter.ids.0|uppercase',
+      );
+
+      const badSchema = makeTargetSchema(
+        {
+          sourceName: 'Subgraph1',
+          sourceTypeName: 'Query',
+          sourceFieldName: 'complexData',
+          sourceArgs: {
+            id: "{args['filter'].ids[}",
+          },
+        },
+        '(filter: GatewayFilter)',
+      );
+      const badDoc = parse('{ targets { id complexDataItem(filter: { ids: ["k1"] }) { key } } }');
+      const badPlan = buildStitchPlan(badSchema, badDoc.definitions[0] as any, {}, undefined);
+      expect(badPlan.incompleteReasons).toEqual([
+        '@resolveTo on field Target.complexDataItem has malformed args bracket expression "{args[\'filter\'].ids[}" in sourceArgs.id',
+      ]);
+
+      const goodSchema = makeTargetSchema(
+        {
+          sourceName: 'Subgraph1',
+          sourceTypeName: 'Query',
+          sourceFieldName: 'complexData',
+          sourceArgs: {
+            id: "{args['filter'].ids[0]}",
+          },
+        },
+        '(filter: GatewayFilter)',
+      );
+      const goodDoc = parse('{ targets { id complexDataItem(filter: { ids: ["k1"] }) { key } } }');
+      const goodPlan = buildStitchPlan(goodSchema, goodDoc.definitions[0] as any, {}, undefined);
+      expect(goodPlan.incompleteReasons).toEqual([]);
+      const result = await exec(getBackboneExecutorBySchema(goodSchema), {
+        document: goodDoc,
+        context: {},
+      });
+      expect(result.errors).toBeUndefined();
+      expect(JSON.parse((result.data as any).targets[0].complexDataItem.key)).toEqual({
+        id: 'k1',
+      });
+    });
+  });
+
+  describe('producer waits and isolation remaps', () => {
+    it('adds BatchFetch producer wait for pointer-suffixed parent paths in array additionalArgs', async () => {
+      const targetsSubgraph = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Target {
+            id: ID!
+            authorId: ID!
+          }
+          type Query {
+            targets: [Target!]!
+          }
+        `,
+        resolvers: {
+          Query: {
+            targets: () => [{ id: 't1', authorId: 'a1' }],
+          },
+        },
+      });
+      const accountsSubgraph = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Account {
+            num: String!
+          }
+          type Target {
+            id: ID!
+            account: Account
+          }
+          type Query {
+            targetById(id: ID!): Target
+          }
+        `,
+        resolvers: {
+          Query: {
+            targetById: (_: unknown, { id }: { id: string }) => ({
+              id,
+              account: { num: `acct-${id}` },
+            }),
+          },
+        },
+      });
+      const itemsSubgraph = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Item {
+            key: String
+          }
+          type Query {
+            batchItems(ids: [ID!]!, tags: [String!]): [Item]
+          }
+        `,
+        resolvers: {
+          Query: {
+            batchItems: (_: unknown, args: { ids: string[]; tags?: string[] }) =>
+              args.ids.map(id => ({ key: `${id}:${(args.tags ?? []).join(',')}` })),
+          },
+        },
+      });
+
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            name: 'Targets',
+            schema: targetsSubgraph,
+            executor: createDefaultExecutor(targetsSubgraph),
+          },
+          {
+            name: 'Accounts',
+            schema: accountsSubgraph,
+            executor: createDefaultExecutor(accountsSubgraph),
+            merge: {
+              Target: {
+                selectionSet: '{ id }',
+                fieldName: 'targetById',
+                args: ({ id }: { id: string }) => ({ id }),
+              },
+            },
+          },
+          {
+            name: 'Items',
+            schema: itemsSubgraph,
+            executor: createDefaultExecutor(itemsSubgraph),
+          },
+        ],
+        typeDefs: /* GraphQL */ `
+          extend type Target {
+            item: Item
+          }
+        `,
+        resolvers: {
+          Target: {
+            item: () => null,
+          },
+        },
+      });
+
+      const field = (schema.getType('Target') as any).getFields().item;
+      field.extensions = {
+        ...field.extensions,
+        directives: {
+          resolveTo: [
+            {
+              sourceName: 'Items',
+              sourceTypeName: 'Query',
+              sourceFieldName: 'batchItems',
+              keyField: 'authorId',
+              keysArg: 'ids',
+              additionalArgs: {
+                tags: ['{root.account#/num}'],
+              },
+            },
+          ],
+        },
+      };
+
+      const document = parse(/* GraphQL */ `
+        {
+          targets {
+            account {
+              num
+            }
+            item {
+              key
+            }
+          }
+        }
+      `);
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([]);
+      const hops: StitchPlanNode[] = [];
+      const walk = (n: StitchPlanNode | undefined) => {
+        if (!n) return;
+        hops.push(n);
+        if ('continue' in n && n.continue) walk(n.continue);
+        if ('nodes' in n) {
+          for (const child of n.nodes) walk(child);
+        }
+        if (n.kind === 'Condition') {
+          walk(n.ifClause);
+          walk(n.elseClause);
+        }
+      };
+      walk(plan.root);
+      const accountHop = hops.find(
+        (h): h is Extract<StitchPlanNode, { kind: 'Fetch' }> =>
+          h.kind === 'Fetch' && h.subschema?.name === 'Accounts',
+      );
+      const itemBatch = hops.find(
+        (h): h is Extract<StitchPlanNode, { kind: 'BatchFetch' }> =>
+          h.kind === 'BatchFetch' && h.resolveToBatch?.responseKey === 'item',
+      );
+      expect(accountHop?.id).toBeTruthy();
+      expect(itemBatch?.dependsOn).toContain(accountHop!.id);
+
+      const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        targets: [{ account: { num: 'acct-t1' }, item: { key: 'a1:acct-t1' } }],
+      });
+    });
+
+    it('remaps bracket-indexed {root.profile[0].id} in string and array templates', () => {
+      const remapped = remapRootPathsInResolveToTemplates(
+        {
+          id: '{root.profile[0].id}',
+          tags: ['{root.profile[0].id}', '{root.profile#/id}', '{root.other[0].id}'],
+          nested: { ref: '{root.profile[1].code}' },
+        },
+        { profile: '__mesh_rss_profile' },
+      );
+      expect(remapped).toEqual({
+        id: '{root.__mesh_rss_profile[0].id}',
+        tags: [
+          '{root.__mesh_rss_profile[0].id}',
+          '{root.__mesh_rss_profile#/id}',
+          '{root.other[0].id}',
+        ],
+        nested: { ref: '{root.__mesh_rss_profile[1].code}' },
+      });
+    });
+
+    it('remaps unquoted bracket {root[profile]...} in string and array leaves', () => {
+      const remapped = remapRootPathsInResolveToTemplates(
+        {
+          id: '{root[profile][0].id}',
+          tags: ['{root[profile][0].id}', '{root[other][0].id}'],
+        },
+        { profile: '__mesh_rss_profile' },
+      );
+      expect(remapped).toEqual({
+        id: '{root[__mesh_rss_profile][0].id}',
+        tags: ['{root[__mesh_rss_profile][0].id}', '{root[other][0].id}'],
+      });
+    });
+
+    it.each([
+      ['{root.profile}', '{root.__mesh_rss_profile}'],
+      ['{root.profile.id}', '{root.__mesh_rss_profile.id}'],
+      ['{root.profile[0].id}', '{root.__mesh_rss_profile[0].id}'],
+      ['{root.profile#/id}', '{root.__mesh_rss_profile#/id}'],
+      ['{root.profile.id|uppercase}', '{root.__mesh_rss_profile.id|uppercase}'],
+      ['{root.profile.id:none}', '{root.__mesh_rss_profile.id:none}'],
+      ['{root[profile][0].id}', '{root[__mesh_rss_profile][0].id}'],
+      ["{root['profile'].id}", "{root['__mesh_rss_profile'].id}"],
+      ['{root["profile"].id}', '{root["__mesh_rss_profile"].id}'],
+      ["{root['profile']|uppercase}", "{root['__mesh_rss_profile']|uppercase}"],
+      ["{root['pro\\file'].id}", "{root['__mesh_rss_profile'].id}"],
+      ['{root["pro\\file"].id}', '{root["__mesh_rss_profile"].id}'],
+      ["{root['pro\\file']['x']}", "{root['__mesh_rss_profile']['x']}"],
+      ['{root#/profile/0/id}', '{root#/__mesh_rss_profile/0/id}'],
+      ['{root#/profile/id|uppercase}', '{root#/__mesh_rss_profile/id|uppercase}'],
+      [
+        '{root.profile.id}-{root.other.id}-{root#/profile/id}',
+        '{root.__mesh_rss_profile.id}-{root.other.id}-{root#/__mesh_rss_profile/id}',
+      ],
+      ['{root.other.id}', '{root.other.id}'],
+      ['{root.profileExtra.id}', '{root.profileExtra.id}'],
+      ['{root[other][0]}', '{root[other][0]}'],
+      ['{root#/other/0/id}', '{root#/other/0/id}'],
+      ['{root}', '{root}'],
+      ['{args.profile}', '{args.profile}'],
+      ['profile', 'profile'],
+    ])('remaps root reference %s', (template, expected) => {
+      const remaps = { profile: '__mesh_rss_profile' };
+      const remapped = remapRootPathsInResolveToTemplates(
+        { str: template, list: [template, 7, true], nested: { deep: [{ leaf: template }] } },
+        remaps,
+      );
+      expect(remapped).toEqual({
+        str: expected,
+        list: [expected, 7, true],
+        nested: { deep: [{ leaf: expected }] },
+      });
+    });
+  });
+});
