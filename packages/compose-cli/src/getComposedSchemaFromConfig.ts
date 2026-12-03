@@ -120,6 +120,11 @@ export async function getSubgraphSdlsFromConfig(
   });
   const sdls = new Map<string, string>();
   for (const subgraph of annotatedSubgraphs) {
+    if (sdls.has(subgraph.name)) {
+      throw new Error(
+        `Duplicate subgraph name "${subgraph.name}": every subgraph must resolve to a unique name`,
+      );
+    }
     sdls.set(subgraph.name, print(subgraph.typeDefs));
   }
   return sdls;

@@ -262,6 +262,42 @@ describe('subgraphs[].schema config', () => {
       expect(readFileSync(join(outputDir, 'posts.graphql'), 'utf8')).toContain('posts: [String]');
     });
 
+    it('rejects duplicate resolved subgraph names instead of dropping a schema', async () => {
+      await expect(
+        getSubgraphSdlsFromConfig(
+          {
+            subgraphs: [
+              subgraphs[0],
+              {
+                name: 'users',
+                schema: /* GraphQL */ `
+                  type Query {
+                    other: String
+                  }
+                `,
+                transport: { kind: 'http', location: 'http://other:4003/graphql' },
+              },
+            ],
+          },
+          log,
+        ),
+      ).rejects.toThrow(/Duplicate subgraph name "users"/);
+    });
+
+    it('rejects names that collide on a case-insensitive filesystem before writing', async () => {
+      const outputDir = mkdtempSync(join(tmpdir(), 'mesh-subgraph-all-'));
+      await expect(
+        writeSubgraphSdls(
+          outputDir,
+          new Map([
+            ['Users', 'type Query { a: Int }'],
+            ['users', 'type Query { b: Int }'],
+          ]),
+        ),
+      ).rejects.toThrow(/case-insensitive/);
+      expect(readdirSync(outputDir)).toEqual([]);
+    });
+
     it('rejects subgraph names that are not safe file names', async () => {
       const outputDir = mkdtempSync(join(tmpdir(), 'mesh-subgraph-all-'));
       await expect(

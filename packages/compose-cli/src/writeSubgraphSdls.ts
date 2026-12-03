@@ -18,6 +18,17 @@ export async function writeSubgraphSdls(
       );
     }
   }
+  const destinations = new Map<string, string>();
+  for (const name of sdls.keys()) {
+    const key = name.toLowerCase();
+    const existing = destinations.get(key);
+    if (existing != null) {
+      throw new Error(
+        `Subgraphs "${existing}" and "${name}" would be written to the same file on a case-insensitive filesystem`,
+      );
+    }
+    destinations.set(key, name);
+  }
   await fsPromises.mkdir(outputDir, { recursive: true });
   const written: string[] = [];
   for (const [name, sdl] of sdls) {
