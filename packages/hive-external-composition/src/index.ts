@@ -9,12 +9,13 @@ export {
 } from './compose.js';
 export {
   createExternalCompositionHandler,
-  createExternalCompositionServer,
   DEFAULT_HOST,
   DEFAULT_MAX_BODY_BYTES,
   DEFAULT_PORT,
   DEFAULT_REQUEST_TIMEOUT_MS,
   resolveConfigFromEnv,
+  type ExternalCompositionHandler,
+  type ExternalCompositionHandlerOptions,
   type ExternalCompositionLogger,
   type ExternalCompositionServerOptions,
   type ResolvedEnvConfig,

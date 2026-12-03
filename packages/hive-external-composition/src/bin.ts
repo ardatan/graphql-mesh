@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { createExternalCompositionServer, resolveConfigFromEnv } from './server.js';
+import { createExternalCompositionServer } from './node.js';
+import { resolveConfigFromEnv } from './server.js';
 
 const logger = {
   info(message: string) {

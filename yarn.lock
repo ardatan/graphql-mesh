@@ -8722,7 +8722,9 @@ __metadata:
     "@graphql-mesh/utils": "npm:^0.107.3"
     "@graphql-tools/utils": "npm:^13.2.3"
     "@theguild/federation-composition": "npm:^0.27.0"
+    "@whatwg-node/server": "npm:^0.13.3"
     esbuild: "npm:^0.28.2"
+    fets: "npm:^0.8.14"
     graphql: "npm:17.1.0"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0

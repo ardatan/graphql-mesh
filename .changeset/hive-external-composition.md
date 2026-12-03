@@ -16,8 +16,18 @@ Run the container with a shared secret and register `https://<your-host>/compose
 docker run -p 3069:3069 -e SECRET="your-shared-secret" ghcr.io/ardatan/mesh-hive-external-composition:latest
 ```
 
-Or run the npm package directly:
+Run the npm CLI directly:
 
 ```sh
 SECRET="your-shared-secret" npx mesh-hive-external-composition
+```
+
+Or use the portable Fetch API handler (`createExternalCompositionHandler`, built on `fets`, `@whatwg-node/server`, and WebCrypto) on Cloudflare Workers, Bun, Deno, Azure Functions, Google Cloud Functions, or Node.js:
+
+```ts
+import { createExternalCompositionHandler } from '@graphql-mesh/hive-external-composition';
+
+const handler = createExternalCompositionHandler({
+  secret: process.env.SECRET!,
+});
 ```

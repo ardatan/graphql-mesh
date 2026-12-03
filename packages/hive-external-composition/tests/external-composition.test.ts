@@ -6,7 +6,7 @@ import { validateSDL } from 'graphql/validation/validate.js';
 import { composeAnnotatedSubgraphs, getAnnotatedSubgraphs } from '@graphql-mesh/fusion-composition';
 import {
   composeSubgraphsForHive,
-  createExternalCompositionServer,
+  createExternalCompositionHandler,
   DEFAULT_HOST,
   DEFAULT_PORT,
   resolveConfigFromEnv,
@@ -16,6 +16,7 @@ import {
   type CompositionFailure,
   type CompositionSuccess,
 } from '../src/index.js';
+import { createExternalCompositionServer } from '../src/node.js';
 
 const TEST_SECRET = 'test-hive-external-composition-secret';
 
@@ -88,12 +89,12 @@ async function stopServer(server: Server | undefined): Promise<void> {
 }
 
 describe('@graphql-mesh/hive-external-composition', () => {
-  describe('signature verification', () => {
-    it('accepts a valid HMAC-SHA256 signature over the raw body', () => {
+  describe('signature verification (WebCrypto)', () => {
+    it('accepts a valid HMAC-SHA256 signature over the raw body', async () => {
       const rawBody = '[{"name":"users","sdl":"type Query { ok: Boolean }"}]';
-      const signature = signHivePayload(rawBody, TEST_SECRET);
+      const signature = await signHivePayload(rawBody, TEST_SECRET);
       expect(
-        verifyHiveSignature({
+        await verifyHiveSignature({
           body: rawBody,
           signature,
           secret: TEST_SECRET,
@@ -101,37 +102,44 @@ describe('@graphql-mesh/hive-external-composition', () => {
       ).toBeUndefined();
     });
 
-    it('rejects a bad signature', () => {
+    it('rejects a bad signature', async () => {
       const rawBody = '[{"name":"users","sdl":"type Query { ok: Boolean }"}]';
-      const wrongSecretSig = signHivePayload(rawBody, 'wrong-secret');
+      const wrongSecretSig = await signHivePayload(rawBody, 'wrong-secret');
       expect(
-        verifyHiveSignature({
+        await verifyHiveSignature({
           body: rawBody,
           signature: wrongSecretSig,
           secret: TEST_SECRET,
         }),
       ).toBe('ERR_INVALID_SIGNATURE');
       expect(
-        verifyHiveSignature({
+        await verifyHiveSignature({
           body: rawBody,
           signature: 'not-even-the-right-length',
           secret: TEST_SECRET,
         }),
       ).toBe('ERR_INVALID_SIGNATURE');
+      expect(
+        await verifyHiveSignature({
+          body: rawBody,
+          signature: (await signHivePayload(rawBody, TEST_SECRET)).toUpperCase(),
+          secret: TEST_SECRET,
+        }),
+      ).toBe('ERR_INVALID_SIGNATURE');
     });
 
-    it('rejects missing signature and empty body', () => {
+    it('rejects missing signature and empty body', async () => {
       expect(
-        verifyHiveSignature({
+        await verifyHiveSignature({
           body: '[]',
           signature: undefined,
           secret: TEST_SECRET,
         }),
       ).toBe('ERR_INVALID_SIGNATURE');
       expect(
-        verifyHiveSignature({
+        await verifyHiveSignature({
           body: '',
-          signature: signHivePayload('', TEST_SECRET),
+          signature: await signHivePayload('', TEST_SECRET),
           secret: TEST_SECRET,
         }),
       ).toBe('ERR_EMPTY_BODY');
@@ -159,7 +167,140 @@ describe('@graphql-mesh/hive-external-composition', () => {
     });
   });
 
-  describe('HTTP server', () => {
+  describe('Fetch API adapter (no Node server)', () => {
+    it('handles GET /health, POST /compose, signature checks, and schema validation via Request/Response', async () => {
+      const handler = createExternalCompositionHandler({ secret: TEST_SECRET });
+
+      const healthRes = await handler.fetch(new Request('https://composition.example.com/health'));
+      expect(healthRes.status).toBe(200);
+      expect(await healthRes.json()).toEqual({ status: 'ok' });
+
+      const headHealthRes = await handler.fetch(
+        new Request('https://composition.example.com/health', { method: 'HEAD' }),
+      );
+      expect(headHealthRes.status).toBe(200);
+      expect(await headHealthRes.text()).toBe('');
+
+      const notFoundRes = await handler.fetch(
+        new Request('https://composition.example.com/does-not-exist'),
+      );
+      expect(notFoundRes.status).toBe(404);
+
+      const methodNotAllowedRes = await handler.fetch(
+        new Request('https://composition.example.com/compose', { method: 'GET' }),
+      );
+      expect(methodNotAllowedRes.status).toBe(405);
+      expect(methodNotAllowedRes.headers.get('allow')).toBe('POST');
+
+      // Connectors + Federation composition directly through Request/Response.
+      const rawBody = JSON.stringify(
+        [
+          {
+            name: 'users',
+            url: 'https://users.example.com',
+            sdl: RAW_CONNECTORS_USERS_SDL,
+          },
+          {
+            name: 'reviews',
+            url: 'https://reviews.example.com/graphql',
+            sdl: FEDERATION_REVIEWS_SDL,
+          },
+        ],
+        null,
+        2,
+      );
+      const signature = await signHivePayload(rawBody, TEST_SECRET);
+
+      const composeRes = await handler.fetch(
+        new Request('https://composition.example.com/compose', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            [SIGNATURE_HEADER_NAME]: signature,
+          },
+          body: rawBody,
+        }),
+      );
+      expect(composeRes.status).toBe(200);
+      const composed = (await composeRes.json()) as CompositionSuccess;
+      expect(composed.type).toBe('success');
+      expect(composed.result.supergraph).toContain('https://specs.apollo.dev/connect/v0.4');
+      expect(composed.result.supergraph).toContain('name: "connect"');
+      expect(validateSDL(parse(composed.result.sdl))).toEqual([]);
+
+      // Invalid body schema (missing required sdl) is caught by feTS TypeBox
+      // validation AFTER signature verification and formatted in Hive's failure shape.
+      const badSchemaBody = JSON.stringify([{ name: 'users' }]);
+      const badSchemaRes = await handler.fetch(
+        new Request('https://composition.example.com/compose', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            [SIGNATURE_HEADER_NAME]: await signHivePayload(badSchemaBody, TEST_SECRET),
+          },
+          body: badSchemaBody,
+        }),
+      );
+      expect(badSchemaRes.status).toBe(400);
+      const badSchemaJson = (await badSchemaRes.json()) as CompositionFailure;
+      expect(badSchemaJson.type).toBe('failure');
+      expect(badSchemaJson.result.errors.length).toBeGreaterThan(0);
+      expect(badSchemaJson.result.errors[0].source).toBe('composition');
+    });
+
+    it('validates requests without eval or new Function (Cloudflare Workers fallback)', async () => {
+      const originalFunction = globalThis.Function;
+      const blockedFunction = function BlockedFunction() {
+        throw new EvalError('Code generation from strings disallowed for this context');
+      } as unknown as FunctionConstructor;
+
+      globalThis.Function = blockedFunction;
+      try {
+        const handler = createExternalCompositionHandler({ secret: TEST_SECRET });
+
+        const invalidBody = JSON.stringify([]);
+        const invalidRes = await handler.fetch(
+          new Request('https://composition.example.com/compose', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              [SIGNATURE_HEADER_NAME]: await signHivePayload(invalidBody, TEST_SECRET),
+            },
+            body: invalidBody,
+          }),
+        );
+        expect(invalidRes.status).toBe(400);
+        const invalidJson = (await invalidRes.json()) as CompositionFailure;
+        expect(invalidJson.type).toBe('failure');
+        expect(invalidJson.result.errors[0].source).toBe('composition');
+
+        const validBody = JSON.stringify([
+          {
+            name: 'users',
+            url: 'https://users.example.com',
+            sdl: RAW_CONNECTORS_USERS_SDL,
+          },
+        ]);
+        const validRes = await handler.fetch(
+          new Request('https://composition.example.com/compose', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              [SIGNATURE_HEADER_NAME]: await signHivePayload(validBody, TEST_SECRET),
+            },
+            body: validBody,
+          }),
+        );
+        expect(validRes.status).toBe(200);
+        const validJson = (await validRes.json()) as CompositionSuccess;
+        expect(validJson.type).toBe('success');
+      } finally {
+        globalThis.Function = originalFunction;
+      }
+    });
+  });
+
+  describe('Node HTTP server', () => {
     let server: Server | undefined;
     let baseUrl: string;
 
@@ -209,7 +350,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          [SIGNATURE_HEADER_NAME]: signHivePayload(compactBody, 'wrong-secret'),
+          [SIGNATURE_HEADER_NAME]: await signHivePayload(compactBody, 'wrong-secret'),
         },
         body: compactBody,
       });
@@ -223,7 +364,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          [SIGNATURE_HEADER_NAME]: signHivePayload(compactBody, TEST_SECRET),
+          [SIGNATURE_HEADER_NAME]: await signHivePayload(compactBody, TEST_SECRET),
         },
         body: prettyBody,
       });
@@ -234,7 +375,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          [SIGNATURE_HEADER_NAME]: signHivePayload('', TEST_SECRET),
+          [SIGNATURE_HEADER_NAME]: await signHivePayload('', TEST_SECRET),
         },
         body: '',
       });
@@ -248,7 +389,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          [SIGNATURE_HEADER_NAME]: signHivePayload(malformedBody, TEST_SECRET),
+          [SIGNATURE_HEADER_NAME]: await signHivePayload(malformedBody, TEST_SECRET),
         },
         body: malformedBody,
       });
@@ -262,7 +403,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          [SIGNATURE_HEADER_NAME]: signHivePayload(objectBody, TEST_SECRET),
+          [SIGNATURE_HEADER_NAME]: await signHivePayload(objectBody, TEST_SECRET),
         },
         body: objectBody,
       });
@@ -291,7 +432,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          [SIGNATURE_HEADER_NAME]: signHivePayload(rawBody, TEST_SECRET),
+          [SIGNATURE_HEADER_NAME]: await signHivePayload(rawBody, TEST_SECRET),
         },
         body: rawBody,
       });
@@ -389,7 +530,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          [SIGNATURE_HEADER_NAME]: signHivePayload(rawBody, TEST_SECRET),
+          [SIGNATURE_HEADER_NAME]: await signHivePayload(rawBody, TEST_SECRET),
         },
         body: rawBody,
       });
@@ -434,7 +575,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          [SIGNATURE_HEADER_NAME]: signHivePayload(conflictingPayload, TEST_SECRET),
+          [SIGNATURE_HEADER_NAME]: await signHivePayload(conflictingPayload, TEST_SECRET),
         },
         body: conflictingPayload,
       });
@@ -461,7 +602,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          [SIGNATURE_HEADER_NAME]: signHivePayload(syntaxPayload, TEST_SECRET),
+          [SIGNATURE_HEADER_NAME]: await signHivePayload(syntaxPayload, TEST_SECRET),
         },
         body: syntaxPayload,
       });
@@ -532,7 +673,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
-            [SIGNATURE_HEADER_NAME]: signHivePayload(bigBody, TEST_SECRET),
+            [SIGNATURE_HEADER_NAME]: await signHivePayload(bigBody, TEST_SECRET),
           },
           body: bigBody,
         });

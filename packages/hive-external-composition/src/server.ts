@@ -1,7 +1,11 @@
-// eslint-disable-next-line import/no-nodejs-modules
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { composeSubgraphsForHive, type HiveSubgraphInput } from './compose.js';
-import { SIGNATURE_HEADER_NAME, verifyHiveSignature } from './signature.js';
+import { createRouter, Response as FetsResponse, HTTPError, Type, type RouterPlugin } from 'fets';
+import type { ServerAdapter, ServerAdapterBaseObject } from '@whatwg-node/server';
+import {
+  composeSubgraphsForHive,
+  type CompositionFailure,
+  type HiveSubgraphInput,
+} from './compose.js';
+import { createSignatureVerifier, SIGNATURE_HEADER_NAME } from './signature.js';
 
 export const DEFAULT_PORT = 3069;
 export const DEFAULT_HOST = '0.0.0.0';
@@ -13,19 +17,22 @@ export interface ExternalCompositionLogger {
   error(message: string): void;
 }
 
-export interface ExternalCompositionServerOptions {
+export interface ExternalCompositionHandlerOptions {
   /** Shared secret configured in Hive Console for `x-hive-signature-256`. */
   secret: string;
+  /** Maximum request body size in bytes. @default 52428800 */
+  maxBodyBytes?: number;
+  /** Logger for startup and error messages. */
+  logger?: ExternalCompositionLogger;
+}
+
+export interface ExternalCompositionServerOptions extends ExternalCompositionHandlerOptions {
   /** Port to listen on. @default 3069 */
   port?: number;
   /** Host interface to bind. @default '0.0.0.0' */
   host?: string;
-  /** Maximum request body size in bytes. @default 52428800 */
-  maxBodyBytes?: number;
   /** Per-request timeout in milliseconds. @default 60000 */
   requestTimeoutMs?: number;
-  /** Logger for startup and error messages. */
-  logger?: ExternalCompositionLogger;
 }
 
 export interface ResolvedEnvConfig {
@@ -41,6 +48,49 @@ class PayloadTooLargeError extends Error {
     this.name = 'PayloadTooLargeError';
   }
 }
+
+const textDecoder = new TextDecoder();
+
+const HEALTH_RESPONSE_SCHEMA = Type.Object(
+  {
+    status: Type.Literal('ok'),
+  },
+  { additionalProperties: false },
+);
+
+const SUBGRAPH_LIST_SCHEMA = Type.Array(
+  Type.Object({
+    sdl: Type.String({ minLength: 1 }),
+    name: Type.String({ minLength: 1 }),
+    url: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  }),
+  { minItems: 1 },
+);
+
+const COMPOSITION_FAILURE_SCHEMA = Type.Object({
+  type: Type.Literal('failure'),
+  result: Type.Object({
+    errors: Type.Array(
+      Type.Object({
+        message: Type.String(),
+        source: Type.Union([Type.Literal('composition'), Type.Literal('graphql')]),
+      }),
+    ),
+  }),
+});
+
+const COMPOSITION_SUCCESS_SCHEMA = Type.Object({
+  type: Type.Literal('success'),
+  result: Type.Object({
+    supergraph: Type.String(),
+    sdl: Type.String(),
+  }),
+});
+
+const COMPOSITION_RESPONSE_SCHEMA = Type.Union([
+  COMPOSITION_SUCCESS_SCHEMA,
+  COMPOSITION_FAILURE_SCHEMA,
+]);
 
 export function resolveConfigFromEnv(
   env: Record<string, string | undefined> = globalThis.process?.env ?? {},
@@ -82,210 +132,311 @@ export function resolveConfigFromEnv(
   };
 }
 
-function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let totalBytes = 0;
-    let settled = false;
-
-    const fail = (error: Error) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      reject(error);
-    };
-
-    req.on('data', (chunk: Buffer | string) => {
-      if (settled) {
-        return;
-      }
-      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
-      totalBytes += buf.length;
-      if (totalBytes > maxBytes) {
-        req.pause();
-        fail(new PayloadTooLargeError(maxBytes));
-        return;
-      }
-      chunks.push(buf);
-    });
-
-    req.on('end', () => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      resolve(Buffer.concat(chunks, totalBytes));
-    });
-
-    req.on('error', err => fail(err instanceof Error ? err : new Error(String(err))));
-    req.on('aborted', () => fail(new Error('Request stream aborted.')));
-  });
-}
-
-function sendText(
-  res: ServerResponse,
-  statusCode: number,
-  body: string,
-  extraHeaders?: Record<string, string>,
-) {
-  res.writeHead(statusCode, {
-    'content-type': 'text/plain; charset=utf-8',
-    ...extraHeaders,
-  });
-  res.end(body);
-}
-
-function sendJson(res: ServerResponse, statusCode: number, payload: unknown) {
-  const body = JSON.stringify(payload);
-  res.writeHead(statusCode, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': String(Buffer.byteLength(body, 'utf8')),
-  });
-  res.end(body);
-}
-
-export function createExternalCompositionHandler(
-  options: Pick<ExternalCompositionServerOptions, 'secret' | 'maxBodyBytes' | 'logger'>,
-): (req: IncomingMessage, res: ServerResponse) => void {
-  const { secret, maxBodyBytes = DEFAULT_MAX_BODY_BYTES, logger } = options;
-
-  if (!secret) {
-    throw new Error('External composition handler requires a non-empty secret.');
+async function readRawRequestBytes(request: Request, maxBytes: number): Promise<Uint8Array> {
+  const body = request.body;
+  if (!body) {
+    const buffer = await request.arrayBuffer();
+    if (buffer.byteLength > maxBytes) {
+      throw new PayloadTooLargeError(maxBytes);
+    }
+    return new Uint8Array(buffer);
   }
 
-  return (req: IncomingMessage, res: ServerResponse) => {
-    handleRequest(req, res, { secret, maxBodyBytes, logger }).catch(error => {
-      const message = error instanceof Error ? error.message : String(error);
-      logger?.error(`Unhandled request error: ${message}`);
-      if (!res.headersSent) {
-        sendJson(res, 500, {
-          type: 'failure',
-          result: {
-            errors: [{ message: 'Internal composition server error.', source: 'composition' }],
-          },
-        });
-      } else if (!res.writableEnded) {
-        res.end();
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
       }
-    });
+      if (!value || value.byteLength === 0) {
+        continue;
+      }
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new PayloadTooLargeError(maxBytes);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (chunks.length === 0) {
+    return new Uint8Array(0);
+  }
+  if (chunks.length === 1) {
+    return chunks[0];
+  }
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+function formatRequestValidationFailure(error: unknown): CompositionFailure {
+  if (error instanceof HTTPError && error.details && typeof error.details === 'object') {
+    const details = error.details as {
+      errors?: Array<{ path?: string; message?: string }>;
+    };
+    if (Array.isArray(details.errors) && details.errors.length > 0) {
+      return {
+        type: 'failure',
+        result: {
+          errors: details.errors.map(item => {
+            const pathPrefix = item.path ? `${item.path}: ` : '';
+            const message = item.message || 'Invalid request payload.';
+            return {
+              message: `Invalid request body (${pathPrefix}${message})`,
+              source: 'composition' as const,
+            };
+          }),
+        },
+      };
+    }
+  }
+
+  if (error instanceof SyntaxError) {
+    return {
+      type: 'failure',
+      result: {
+        errors: [
+          {
+            message: `Invalid JSON request body: ${error.message}`,
+            source: 'composition',
+          },
+        ],
+      },
+    };
+  }
+
+  const message = error instanceof Error ? error.message : String(error);
+  return {
+    type: 'failure',
+    result: {
+      errors: [{ message, source: 'composition' }],
+    },
   };
 }
 
-async function handleRequest(
-  req: IncomingMessage,
-  res: ServerResponse,
-  options: {
-    secret: string;
-    maxBodyBytes: number;
-    logger?: ExternalCompositionLogger;
-  },
-): Promise<void> {
-  const method = (req.method ?? 'GET').toUpperCase();
-  const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+export type ExternalCompositionHandler = ServerAdapter<
+  Record<string, unknown>,
+  ServerAdapterBaseObject<Record<string, unknown>>
+>;
 
-  if (pathname === '/health') {
-    if (method === 'HEAD') {
-      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
-      res.end();
-      return;
-    }
-    if (method === 'GET') {
-      sendJson(res, 200, { status: 'ok' });
-      return;
-    }
-    sendText(res, 405, 'Method Not Allowed', { allow: 'GET, HEAD' });
-    return;
+/**
+ * Create a portable Fetch API (`@whatwg-node/server` + `fets`) handler for Hive
+ * Console external composition. Runs on Node.js, Bun, Deno, Cloudflare Workers,
+ * Azure Functions, Google Cloud Functions, and any other Fetch-compatible runtime.
+ */
+export function createExternalCompositionHandler(
+  options: ExternalCompositionHandlerOptions,
+): ExternalCompositionHandler {
+  const { secret, maxBodyBytes = DEFAULT_MAX_BODY_BYTES, logger } = options;
+
+  if (!secret || secret.trim().length === 0) {
+    throw new Error('External composition handler requires a non-empty secret.');
   }
 
-  if (pathname === '/compose') {
-    if (method !== 'POST') {
-      sendText(res, 405, 'Method Not Allowed', { allow: 'POST' });
-      return;
-    }
+  const verifySignature = createSignatureVerifier(secret);
 
-    const rawSignature = req.headers[SIGNATURE_HEADER_NAME];
-    const signature = Array.isArray(rawSignature) ? rawSignature[0] : rawSignature;
-    if (signature === undefined) {
-      sendText(res, 401, `Missing signature header '${SIGNATURE_HEADER_NAME}'.`);
-      return;
-    }
+  const hmacAndMethodGuardPlugin: RouterPlugin<any, any> = {
+    async onRequest({ request, url, fetchAPI, endResponse }) {
+      const method = request.method.toUpperCase();
+      const pathname = url.pathname;
 
-    const contentLengthHeader = req.headers['content-length'];
-    if (typeof contentLengthHeader === 'string') {
-      const declaredLength = Number(contentLengthHeader);
-      if (Number.isFinite(declaredLength) && declaredLength > options.maxBodyBytes) {
-        sendText(res, 413, `Request body exceeds maximum size of ${options.maxBodyBytes} bytes.`, {
-          connection: 'close',
-        });
+      if (pathname === '/health') {
+        if (method !== 'GET' && method !== 'HEAD') {
+          endResponse(
+            new fetchAPI.Response('Method Not Allowed', {
+              status: 405,
+              headers: {
+                'content-type': 'text/plain; charset=utf-8',
+                allow: 'GET, HEAD',
+              },
+            }),
+          );
+        }
         return;
       }
-    }
 
-    let rawBody: Buffer;
-    try {
-      rawBody = await readRawBody(req, options.maxBodyBytes);
-    } catch (error) {
-      if (error instanceof PayloadTooLargeError) {
-        sendText(res, 413, error.message, { connection: 'close' });
+      if (pathname !== '/compose') {
+        endResponse(
+          new fetchAPI.Response('Not Found', {
+            status: 404,
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+          }),
+        );
         return;
       }
-      throw error;
-    }
 
-    const verificationError = verifyHiveSignature({
-      body: rawBody,
-      signature,
-      secret: options.secret,
-    });
-    if (verificationError === 'ERR_EMPTY_BODY') {
-      sendText(res, 400, verificationError);
-      return;
-    }
-    if (verificationError === 'ERR_INVALID_SIGNATURE') {
-      sendText(res, 401, verificationError);
-      return;
-    }
-
-    let parsedBody: unknown;
-    try {
-      parsedBody = JSON.parse(rawBody.toString('utf8'));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      sendJson(res, 400, {
-        type: 'failure',
-        result: {
-          errors: [{ message: `Invalid JSON request body: ${message}`, source: 'composition' }],
-        },
-      });
-      return;
-    }
-
-    if (!Array.isArray(parsedBody)) {
-      sendJson(res, 400, {
-        type: 'failure',
-        result: {
-          errors: [
-            {
-              message: 'Expected request body to be a JSON array of subgraphs.',
-              source: 'composition',
+      if (method !== 'POST') {
+        endResponse(
+          new fetchAPI.Response('Method Not Allowed', {
+            status: 405,
+            headers: {
+              'content-type': 'text/plain; charset=utf-8',
+              allow: 'POST',
             },
-          ],
-        },
+          }),
+        );
+        return;
+      }
+
+      const signature = request.headers.get(SIGNATURE_HEADER_NAME);
+      if (signature === null) {
+        endResponse(
+          new fetchAPI.Response(`Missing signature header '${SIGNATURE_HEADER_NAME}'.`, {
+            status: 401,
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+          }),
+        );
+        return;
+      }
+
+      const contentLengthHeader = request.headers.get('content-length');
+      if (contentLengthHeader !== null) {
+        const declaredLength = Number(contentLengthHeader);
+        if (Number.isFinite(declaredLength) && declaredLength > maxBodyBytes) {
+          endResponse(
+            new fetchAPI.Response(`Request body exceeds maximum size of ${maxBodyBytes} bytes.`, {
+              status: 413,
+              headers: {
+                'content-type': 'text/plain; charset=utf-8',
+                connection: 'close',
+              },
+            }),
+          );
+          return;
+        }
+      }
+
+      let rawBytes: Uint8Array;
+      try {
+        rawBytes = await readRawRequestBytes(request, maxBodyBytes);
+      } catch (error) {
+        if (error instanceof PayloadTooLargeError) {
+          endResponse(
+            new fetchAPI.Response(error.message, {
+              status: 413,
+              headers: {
+                'content-type': 'text/plain; charset=utf-8',
+                connection: 'close',
+              },
+            }),
+          );
+          return;
+        }
+        throw error;
+      }
+
+      const verificationError = await verifySignature(rawBytes, signature);
+      if (verificationError === 'ERR_EMPTY_BODY') {
+        endResponse(
+          new fetchAPI.Response(verificationError, {
+            status: 400,
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+          }),
+        );
+        return;
+      }
+      if (verificationError === 'ERR_INVALID_SIGNATURE') {
+        endResponse(
+          new fetchAPI.Response(verificationError, {
+            status: 401,
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+          }),
+        );
+        return;
+      }
+
+      // Expose the verified raw bytes to feTS's TypeBox JSON validator and route
+      // handler without re-reading the already-consumed body stream.
+      Object.defineProperty(request, 'json', {
+        value: async () => JSON.parse(textDecoder.decode(rawBytes)),
+        configurable: true,
       });
-      return;
-    }
+    },
+  };
 
-    const result = composeSubgraphsForHive(parsedBody as HiveSubgraphInput[]);
-    sendJson(res, 200, result);
-    return;
-  }
+  return createRouter({
+    landingPage: false,
+    openAPI: { endpoint: '' },
+    swaggerUI: { endpoint: '' },
+    plugins: [hmacAndMethodGuardPlugin],
+    onError(error) {
+      if (error instanceof HTTPError) {
+        return FetsResponse.json(formatRequestValidationFailure(error), {
+          status: error.status as 400,
+          headers: error.headers,
+        });
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      logger?.error(`Unhandled request error: ${message}`);
+      return FetsResponse.json(
+        {
+          type: 'failure' as const,
+          result: {
+            errors: [
+              {
+                message: 'Internal composition server error.',
+                source: 'composition' as const,
+              },
+            ],
+          },
+        },
+        { status: 500 },
+      );
+    },
+  })
+    .route({
+      method: 'GET',
+      path: '/health',
+      schemas: {
+        responses: {
+          200: HEALTH_RESPONSE_SCHEMA,
+        },
+      },
+      handler: () => FetsResponse.json({ status: 'ok' as const }),
+    })
+    .route({
+      method: 'HEAD',
+      path: '/health',
+      handler: () =>
+        new FetsResponse(null, {
+          status: 200,
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+        }),
+    })
+    .route({
+      method: 'POST',
+      path: '/compose',
+      schemas: {
+        request: {
+          json: SUBGRAPH_LIST_SCHEMA,
+        },
+        responses: {
+          200: COMPOSITION_RESPONSE_SCHEMA,
+          400: COMPOSITION_FAILURE_SCHEMA,
+        },
+      },
+      async handler(request) {
+        let subgraphs: HiveSubgraphInput[];
+        try {
+          subgraphs = (await request.json()) as HiveSubgraphInput[];
+        } catch (error) {
+          return FetsResponse.json(formatRequestValidationFailure(error), { status: 400 });
+        }
 
-  sendText(res, 404, 'Not Found');
-}
-
-export function createExternalCompositionServer(options: ExternalCompositionServerOptions): Server {
-  const server = createServer(createExternalCompositionHandler(options));
-  server.requestTimeout = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
-  return server;
+        const result = composeSubgraphsForHive(subgraphs);
+        return FetsResponse.json(result, { status: 200 });
+      },
+    }) as unknown as ExternalCompositionHandler;
 }
