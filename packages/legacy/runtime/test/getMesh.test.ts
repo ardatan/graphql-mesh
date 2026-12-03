@@ -1057,6 +1057,110 @@ type Subscription {waveLarge:String wave0:String wave1:String}
     await mesh.destroy();
   });
 
+  it('stamps a nested merge key only on sources whose nested fields resolve', async () => {
+    const catalogSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          products: [Product!]!
+        }
+        type Product {
+          sku: String!
+          organization: Organization!
+        }
+        type Organization {
+          id: ID!
+          name: String
+        }
+      `,
+      resolvers: {
+        Query: {
+          products: () => [{ sku: 's1', organization: { id: 'o1', name: 'Acme' } }],
+        },
+      },
+    });
+    const pricingSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          pricesByOrgs(orgs: [ID!]!): [Product]
+        }
+        type Product {
+          organization: Organization!
+          price: Int
+        }
+        type Organization {
+          id: ID!
+        }
+      `,
+      resolvers: {
+        Query: {
+          pricesByOrgs: (_: unknown, { orgs }: { orgs: string[] }) =>
+            orgs.map(id => ({ organization: { id }, price: 10 })),
+        },
+      },
+    });
+    // Has `organization`, but its Organization type has no `id`: the nested key cannot resolve here.
+    const auditSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          auditPing: String
+        }
+        type Product {
+          sku: String!
+          organization: Organization
+        }
+        type Organization {
+          name: String
+        }
+      `,
+      resolvers: { Query: { auditPing: () => 'pong' } },
+    });
+    const sourceFor = (name: string, schema: any, merge?: Record<string, unknown>) => ({
+      name,
+      handler: {
+        getMeshSource: async () => ({ schema, ...(merge ? { merge } : {}) }),
+      } as MeshResolvedSource['handler'],
+      transforms: [],
+    });
+
+    const mesh = await getMesh({
+      cache,
+      pubsub,
+      log,
+      merger,
+      sources: [
+        sourceFor('catalog', catalogSchema),
+        sourceFor('pricing', pricingSchema, {
+          Product: {
+            selectionSet: '{ organization { id } }',
+            fieldName: 'pricesByOrgs',
+            key: ({ organization }: { organization: { id: string } }) => organization.id,
+            argsFromKeys: (orgs: string[]) => ({ orgs }),
+          },
+        }),
+        sourceFor('audit', auditSchema),
+      ],
+    });
+
+    const supergraphSdl = mesh.schema.extensions?.supergraphSdl as string;
+    expect(supergraphSdl).toContain('@join__type(graph: PRICING, key: "organization { id }")');
+    expect(supergraphSdl).toContain('@join__type(graph: CATALOG, key: "organization { id }")');
+    expect(supergraphSdl).not.toMatch(/@join__type\(graph: AUDIT, key:/);
+
+    const result = await mesh.execute(
+      /* GraphQL */ `
+        {
+          products {
+            sku
+            price
+          }
+        }
+      `,
+      {},
+    );
+    expect(result).toEqual({ data: { products: [{ sku: 's1', price: 10 }] } });
+    await mesh.destroy();
+  });
+
   it('accepts a merger context without typeDefs for a single source', async () => {
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `

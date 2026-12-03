@@ -1,13 +1,18 @@
 import {
   buildSchema,
+  getNamedType,
   GraphQLObjectType,
   GraphQLSchema,
+  isInterfaceType,
+  isLeafType,
   isObjectType,
   isTypeDefinitionNode,
   Kind,
   parse,
   visit,
   type DirectiveDefinitionNode,
+  type GraphQLInterfaceType,
+  type SelectionSetNode,
   type TypeDefinitionNode,
 } from 'graphql';
 import { type Logger } from '@graphql-hive/logger';
@@ -437,19 +442,43 @@ function selectionSetToKeyFields(selectionSet: string): string | undefined {
   return trimmed || undefined;
 }
 
-/** Top-level fields of a key selection (`id organization { id }` -> `id`, `organization`). */
-function getTopLevelKeyFieldNames(keyFields: string): string[] {
+/**
+ * Whether the whole key selection, nested fields included, resolves on the source's own types:
+ * Federation rejects a `@key` that names a field the subgraph does not define (KEY_INVALID_FIELDS).
+ */
+function keyResolvesOnType(keyFields: string, type: GraphQLObjectType): boolean {
+  let keySelectionSet: SelectionSetNode;
   try {
     const [operation] = parse(`{ ${keyFields} }`).definitions;
-    if (operation?.kind === Kind.OPERATION_DEFINITION) {
-      return operation.selectionSet.selections.flatMap(selection =>
-        selection.kind === Kind.FIELD ? [selection.name.value] : [],
-      );
+    if (operation?.kind !== Kind.OPERATION_DEFINITION) {
+      return false;
     }
+    keySelectionSet = operation.selectionSet;
   } catch {
-    // Not a parsable selection: fall through to the whitespace split below.
+    return false;
   }
-  return keyFields.split(/\s+/).filter(Boolean);
+  const resolves = (
+    parentType: GraphQLObjectType | GraphQLInterfaceType,
+    selectionSet: SelectionSetNode,
+  ): boolean =>
+    selectionSet.selections.every(selection => {
+      if (selection.kind !== Kind.FIELD) {
+        return false;
+      }
+      const field = parentType.getFields()[selection.name.value];
+      if (!field) {
+        return false;
+      }
+      const fieldType = getNamedType(field.type);
+      if (!selection.selectionSet) {
+        return isLeafType(fieldType);
+      }
+      return (
+        (isObjectType(fieldType) || isInterfaceType(fieldType)) &&
+        resolves(fieldType, selection.selectionSet)
+      );
+    });
+  return resolves(type, keySelectionSet);
 }
 
 function getRawMergeKeyFields(typeMergeConfig: MergedTypeConfig): string[] {
@@ -499,10 +528,7 @@ function stampRawMergeKeys(
       if (!type || !isObjectType(type)) {
         continue;
       }
-      const fieldNames = Object.keys(type.getFields());
-      const applicable = keys.filter(keyFields =>
-        getTopLevelKeyFieldNames(keyFields).every(fieldName => fieldNames.includes(fieldName)),
-      );
+      const applicable = keys.filter(keyFields => keyResolvesOnType(keyFields, type));
       if (applicable.length > 0) {
         stamps.push([typeName, applicable]);
       }
