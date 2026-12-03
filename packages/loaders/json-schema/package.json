@@ -58,8 +58,7 @@
     "pascal-case": "3.1.2",
     "qs": "^6.16.1",
     "to-json-schema": "^0.2.5",
-    "tslib": "^2.4.0",
-    "url-join": "6.0.0"
+    "tslib": "^2.4.0"
   },
   "devDependencies": {
     "@graphql-tools/executor": "^4.1.9",

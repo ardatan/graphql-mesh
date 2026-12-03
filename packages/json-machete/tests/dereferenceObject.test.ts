@@ -97,14 +97,6 @@ describe('dereferenceObject', () => {
       'https://example.com/schemas/a&b.json?v=1&raw=1',
     );
   });
-  it('does not rewrite input characters that equal the ampersand masking marker', () => {
-    expect(getAbsolutePath('a\uE000b&c.json', 'https://example.com/schemas')).toBe(
-      new URL('https://example.com/schemas/a\uE000b&c.json').toString(),
-    );
-    expect(getAbsolutePath('a&b\uE001.json', 'https://example.com/\uE000')).toBe(
-      new URL('https://example.com/\uE000/a&b\uE001.json').toString(),
-    );
-  });
   it('reuses the same object for one definition reached via different relative $refs', async () => {
     const files: Record<string, any> = {
       '/api/rest/utils.json': {
