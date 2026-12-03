@@ -40,16 +40,16 @@ export async function getComposedSchemaFromConfig(
   return supergraphSdl;
 }
 
-export async function getComposedResultFromConfig(
+async function loadSubgraphConfigs(
   config: MeshComposeCLIConfig,
   log: Logger,
-): Promise<ComposedResult> {
+): Promise<SubgraphConfig[]> {
   const ctx: LoaderContext = {
     fetch: config.fetch || defaultFetch,
     cwd: config.cwd || globalThis.process?.cwd?.(),
     log,
   };
-  const subgraphConfigsForComposition: SubgraphConfig[] = await Promise.all(
+  return Promise.all(
     config.subgraphs.map(async subgraphCLIConfig => {
       let subgraphName: string;
       if ('schema' in subgraphCLIConfig && subgraphCLIConfig.schema != null) {
@@ -103,6 +103,38 @@ export async function getComposedResultFromConfig(
       };
     }),
   );
+}
+
+/**
+ * Returns the SDL of every subgraph in the config keyed by subgraph name,
+ * each annotated with `@transport` so it can be published on its own.
+ */
+export async function getSubgraphSdlsFromConfig(
+  config: MeshComposeCLIConfig,
+  log: Logger,
+): Promise<Map<string, string>> {
+  const subgraphConfigs = await loadSubgraphConfigs(config, log);
+  const annotatedSubgraphs = getAnnotatedSubgraphs(subgraphConfigs, {
+    ignoreSemanticConventions: config.ignoreSemanticConventions,
+    alwaysAddTransportDirective: true,
+  });
+  const sdls = new Map<string, string>();
+  for (const subgraph of annotatedSubgraphs) {
+    if (sdls.has(subgraph.name)) {
+      throw new Error(
+        `Duplicate subgraph name "${subgraph.name}": every subgraph must resolve to a unique name`,
+      );
+    }
+    sdls.set(subgraph.name, print(subgraph.typeDefs));
+  }
+  return sdls;
+}
+
+export async function getComposedResultFromConfig(
+  config: MeshComposeCLIConfig,
+  log: Logger,
+): Promise<ComposedResult> {
+  const subgraphConfigsForComposition = await loadSubgraphConfigs(config, log);
 
   let additionalTypeDefs: DocumentNode[] | undefined;
   if (config.additionalTypeDefs != null) {

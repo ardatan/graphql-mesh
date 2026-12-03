@@ -5,7 +5,7 @@
   "dependencies": {
     "@apollo/gateway": "^2.14.4",
     "@graphql-hive/gateway": "^3.0.0",
-    "@types/dockerode": "^4.0.1",
+    "@types/dockerode": "^4.0.2",
     "@whatwg-node/disposablestack": "^0.1.0",
     "@whatwg-node/fetch": "^0.12.1",
     "@whatwg-node/promise-helpers": "^2.0.2",

@@ -41,7 +41,7 @@
     "@graphql-mesh/types": "^0.107.3",
     "@graphql-mesh/utils": "^0.107.3",
     "@whatwg-node/disposablestack": "^0.1.0",
-    "hot-shots": "^17.1.1",
+    "hot-shots": "^18.0.2",
     "tslib": "^2.4.0"
   },
   "devDependencies": {
