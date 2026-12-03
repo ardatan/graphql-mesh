@@ -14,6 +14,7 @@ import {
   suggestionList,
   validateFederationLookupDirectives,
 } from '@graphql-mesh/fusion-composition';
+import { getInterpolationKeys } from '@graphql-mesh/string-interpolation';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 
@@ -40,9 +41,17 @@ type ResolveToLike = {
   sourceTypeName?: string;
   sourceFieldName?: string;
   sourceArgs?: Record<string, unknown>;
+  additionalArgs?: Record<string, unknown>;
+  keyField?: string;
+  keysArg?: string;
+  valueKeyField?: string;
   /** PubSub / webhook subscription wiring - no subgraph sourceName required. */
   pubsubTopic?: string;
 };
+
+const RESOLVE_TO_INTERPOLATION_ROOTS = new Set(['root', 'args', 'context', 'env', 'info']);
+const ALLOWED_ROOTS_LABEL = 'root, args, context, env, info';
+const GRAPHQL_NAME_RE = /^[_A-Za-z][_0-9A-Za-z]*$/;
 
 /**
  * Compose-time DX checks so bad `@merge` / `@resolveTo` fail before Gateway
@@ -138,6 +147,13 @@ function collectResolveToLike(
           args.sourceArgs && typeof args.sourceArgs === 'object'
             ? (args.sourceArgs as Record<string, unknown>)
             : undefined,
+        additionalArgs:
+          args.additionalArgs && typeof args.additionalArgs === 'object'
+            ? (args.additionalArgs as Record<string, unknown>)
+            : undefined,
+        keyField: typeof args.keyField === 'string' ? args.keyField : undefined,
+        keysArg: typeof args.keysArg === 'string' ? args.keysArg : undefined,
+        valueKeyField: typeof args.valueKeyField === 'string' ? args.valueKeyField : undefined,
         pubsubTopic: typeof args.pubsubTopic === 'string' ? args.pubsubTopic : undefined,
       });
     }
@@ -268,6 +284,7 @@ function validateResolveToDirectives(opts: {
       );
       continue;
     }
+    validateResolveToShape(resolveToDirective, locationLabel, errors, astNode);
     if (resolveToDirective.sourceFieldName && resolveToDirective.sourceTypeName) {
       const typeDef = subgraph.typeDefs.definitions.find(
         def => 'name' in def && def.name.value === resolveToDirective.sourceTypeName,
@@ -310,14 +327,19 @@ function validateResolveToDirectives(opts: {
             ? fieldDef.arguments.map(arg => arg.name.value)
             : [];
         for (const argName in resolveToDirective.sourceArgs) {
-          if (!argOfFields.includes(argName)) {
-            const suggestions = suggestionList(argName, argOfFields);
+          const parsedPath = parseResolveToArgPath(argName);
+          if (!parsedPath) {
+            continue;
+          }
+          const topArgName = parsedPath[0]!;
+          if (!argOfFields.includes(topArgName)) {
+            const suggestions = suggestionList(topArgName, argOfFields);
             const suggestionStr = suggestions.length
               ? ` Did you mean "${suggestions.join(' or ')}"?`
               : '';
             errors.push(
               new GraphQLError(
-                `@resolveTo on ${locationLabel} references unknown argument ${argName} in field ${fieldName} of subgraph ${subgraphName}${suggestionStr}`,
+                `@resolveTo on ${locationLabel} references unknown argument ${topArgName} in field ${fieldName} of subgraph ${subgraphName}${suggestionStr}`,
                 { nodes: astNode || undefined },
               ),
             );
@@ -326,6 +348,346 @@ function validateResolveToDirectives(opts: {
       }
     }
   }
+}
+
+function parseResolveToArgPath(path: string): string[] | null {
+  if (!path) {
+    return null;
+  }
+  const parts: string[] = [];
+  let i = 0;
+  while (i < path.length && path[i] !== '.' && path[i] !== '[' && path[i] !== ']') {
+    i++;
+  }
+  const head = path.slice(0, i);
+  if (!GRAPHQL_NAME_RE.test(head)) {
+    return null;
+  }
+  parts.push(head);
+  while (i < path.length) {
+    const ch = path[i]!;
+    if (ch === '.') {
+      i++;
+      const start = i;
+      while (i < path.length && path[i] !== '.' && path[i] !== '[' && path[i] !== ']') {
+        i++;
+      }
+      if (i === start) {
+        return null;
+      }
+      parts.push(path.slice(start, i));
+      continue;
+    }
+    if (ch === '[') {
+      i++;
+      if (i >= path.length) {
+        return null;
+      }
+      const quote = path[i]!;
+      if (quote === "'" || quote === '"') {
+        let key = '';
+        let j = i + 1;
+        let closed = false;
+        for (; j < path.length; j++) {
+          const c = path[j]!;
+          if (c === '\\' && j + 1 < path.length) {
+            key += path[++j]!;
+          } else if (c === quote && path[j + 1] === ']') {
+            closed = true;
+            break;
+          } else {
+            key += c;
+          }
+        }
+        if (!closed || !key.length) {
+          return null;
+        }
+        parts.push(key);
+        i = j + 2;
+        continue;
+      }
+      if (quote === '`') {
+        return null;
+      }
+      const end = path.indexOf(']', i);
+      if (end < 0) {
+        return null;
+      }
+      const seg = path.slice(i, end);
+      if (!seg.length || /[[\]'"`.]/.test(seg)) {
+        return null;
+      }
+      parts.push(seg);
+      i = end + 1;
+      continue;
+    }
+    return null;
+  }
+  return parts.length > 0 ? parts : null;
+}
+
+function isValidPrefixedBracketKey(key: string, prefix: 'root' | 'args'): boolean {
+  if (key === prefix || !key.startsWith(prefix)) {
+    return true;
+  }
+  const rest = key.slice(prefix.length);
+  if (rest.startsWith('#') || rest.startsWith('|')) {
+    return true;
+  }
+  if (!rest.startsWith('[') && !rest.startsWith('.')) {
+    return false;
+  }
+  let i = 0;
+  while (i < rest.length) {
+    const ch = rest[i]!;
+    if (ch === '#' || ch === '|') {
+      break;
+    }
+    if (ch === '.') {
+      i++;
+      const start = i;
+      while (
+        i < rest.length &&
+        rest[i] !== '.' &&
+        rest[i] !== '[' &&
+        rest[i] !== ']' &&
+        rest[i] !== '#' &&
+        rest[i] !== '|'
+      ) {
+        i++;
+      }
+      if (i === start) {
+        return false;
+      }
+      if (/['"`]/.test(rest.slice(start, i))) {
+        return false;
+      }
+      continue;
+    }
+    if (ch === '[') {
+      i++;
+      if (i >= rest.length) {
+        return false;
+      }
+      const quote = rest[i]!;
+      if (quote === '`') {
+        return false;
+      }
+      if (quote === "'" || quote === '"') {
+        let len = 0;
+        let j = i + 1;
+        let closed = false;
+        for (; j < rest.length; j++) {
+          const c = rest[j]!;
+          if (c === '\\' && j + 1 < rest.length) {
+            j++;
+            len++;
+          } else if (c === quote && rest[j + 1] === ']') {
+            closed = true;
+            break;
+          } else {
+            len++;
+          }
+        }
+        if (!closed || !len) {
+          return false;
+        }
+        i = j + 2;
+        continue;
+      }
+      const end = rest.indexOf(']', i);
+      if (end < 0) {
+        return false;
+      }
+      const seg = rest.slice(i, end);
+      if (!seg.length || /['"`[.#|]/.test(seg)) {
+        return false;
+      }
+      i = end + 1;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function validateResolveToArgValue(
+  value: unknown,
+  locationLabel: string,
+  argField: string,
+  fullPath: string,
+  errors: GraphQLError[],
+  astNode?: ASTNode | null,
+): void {
+  if (typeof value === 'string') {
+    for (const key of getInterpolationKeys(value)) {
+      const root = key.split(/[.#|[\]]/, 1)[0] ?? '';
+      if (!RESOLVE_TO_INTERPOLATION_ROOTS.has(root)) {
+        errors.push(
+          new GraphQLError(
+            `@resolveTo on ${locationLabel} uses unsupported interpolation root "${root}" in ${argField}.${fullPath} (allowed roots: ${ALLOWED_ROOTS_LABEL})`,
+            { nodes: astNode || undefined },
+          ),
+        );
+        continue;
+      }
+      if (root === 'root' && !isValidPrefixedBracketKey(key, 'root')) {
+        errors.push(
+          new GraphQLError(
+            `@resolveTo on ${locationLabel} has malformed root bracket expression "{${key}}" in ${argField}.${fullPath}`,
+            { nodes: astNode || undefined },
+          ),
+        );
+      } else if (root === 'args' && !isValidPrefixedBracketKey(key, 'args')) {
+        errors.push(
+          new GraphQLError(
+            `@resolveTo on ${locationLabel} has malformed args bracket expression "{${key}}" in ${argField}.${fullPath}`,
+            { nodes: astNode || undefined },
+          ),
+        );
+      }
+    }
+    return;
+  }
+  if (typeof value === 'boolean' || value === null) {
+    return;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      errors.push(
+        new GraphQLError(
+          `@resolveTo on ${locationLabel} has non-finite numeric value in ${argField}.${fullPath}`,
+          { nodes: astNode || undefined },
+        ),
+      );
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      validateResolveToArgValue(
+        value[i],
+        locationLabel,
+        argField,
+        `${fullPath}[${i}]`,
+        errors,
+        astNode,
+      );
+    }
+    return;
+  }
+  if (isPlainObject(value)) {
+    for (const [k, v] of Object.entries(value)) {
+      const nextPath = `${fullPath}.${k}`;
+      if (!parseResolveToArgPath(nextPath)) {
+        errors.push(
+          new GraphQLError(
+            `@resolveTo on ${locationLabel} has invalid argument path "${nextPath}" in ${argField}`,
+            { nodes: astNode || undefined },
+          ),
+        );
+        continue;
+      }
+      validateResolveToArgValue(v, locationLabel, argField, nextPath, errors, astNode);
+    }
+    return;
+  }
+  errors.push(
+    new GraphQLError(
+      `@resolveTo on ${locationLabel} has unsupported value type "${typeof value}" in ${argField}.${fullPath}`,
+      { nodes: astNode || undefined },
+    ),
+  );
+}
+
+function validateResolveToArgMap(
+  argMap: Record<string, unknown> | undefined,
+  locationLabel: string,
+  argField: 'sourceArgs' | 'additionalArgs',
+  errors: GraphQLError[],
+  astNode?: ASTNode | null,
+): void {
+  if (!argMap) {
+    return;
+  }
+  for (const [argName, value] of Object.entries(argMap)) {
+    if (!parseResolveToArgPath(argName)) {
+      errors.push(
+        new GraphQLError(
+          `@resolveTo on ${locationLabel} has invalid argument path "${argName}" in ${argField}`,
+          { nodes: astNode || undefined },
+        ),
+      );
+      continue;
+    }
+    validateResolveToArgValue(value, locationLabel, argField, argName, errors, astNode);
+  }
+}
+
+function validateResolveToShape(
+  resolveToDirective: ResolveToLike,
+  locationLabel: string,
+  errors: GraphQLError[],
+  astNode?: ASTNode | null,
+): void {
+  const hasKeyField = Boolean(resolveToDirective.keyField);
+  const hasKeysArg = Boolean(resolveToDirective.keysArg);
+  const hasValueKeyField = Boolean(resolveToDirective.valueKeyField);
+
+  if (hasKeyField && !hasKeysArg) {
+    errors.push(
+      new GraphQLError(
+        `@resolveTo on ${locationLabel} specifies keyField without keysArg; batch @resolveTo requires both keyField and keysArg`,
+        { nodes: astNode || undefined },
+      ),
+    );
+  } else if (hasKeysArg && !hasKeyField) {
+    errors.push(
+      new GraphQLError(
+        `@resolveTo on ${locationLabel} specifies keysArg without keyField; batch @resolveTo requires both keyField and keysArg`,
+        { nodes: astNode || undefined },
+      ),
+    );
+  } else if (hasValueKeyField && !hasKeysArg && !hasKeyField) {
+    errors.push(
+      new GraphQLError(
+        `@resolveTo on ${locationLabel} specifies valueKeyField without keyField and keysArg; valueKeyField requires a batch @resolveTo`,
+        { nodes: astNode || undefined },
+      ),
+    );
+  }
+
+  if (resolveToDirective.keysArg && !parseResolveToArgPath(resolveToDirective.keysArg)) {
+    errors.push(
+      new GraphQLError(
+        `@resolveTo on ${locationLabel} has invalid keysArg path "${resolveToDirective.keysArg}"`,
+        { nodes: astNode || undefined },
+      ),
+    );
+  }
+
+  validateResolveToArgMap(
+    resolveToDirective.sourceArgs,
+    locationLabel,
+    'sourceArgs',
+    errors,
+    astNode,
+  );
+  validateResolveToArgMap(
+    resolveToDirective.additionalArgs,
+    locationLabel,
+    'additionalArgs',
+    errors,
+    astNode,
+  );
 }
 
 function readJoinGraphEnumToName(schema: ReturnType<typeof buildSchema>): Map<string, string> {
