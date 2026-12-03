@@ -1514,4 +1514,46 @@ describe('Federation Connectors HTTP / templates', () => {
     expect(result.errors).toBeUndefined();
     expect(urls).toEqual(['https://example.com/a&b']);
   });
+
+  it.each([
+    ['/users:lookup', 'users:lookup'],
+    ['users:lookup', 'users:lookup'],
+    ['/pets/1', 'pets/1'],
+    ['pets/1', 'pets/1'],
+    ['/', '/'],
+  ])('keeps relative connector path %s relative when no baseURL is set', async (path, expected) => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "API", http: { headers: [] }) {
+        query: Query
+      }
+
+      type Query {
+        item: Ok @connect(source: "API", http: { GET: ${JSON.stringify(path)} }, selection: "ok")
+      }
+
+      type Ok {
+        ok: Boolean
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(url);
+        return Response.json({ ok: true });
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          item {
+            ok
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(urls).toEqual([expected]);
+  });
 });
