@@ -1413,21 +1413,27 @@ function emitSatisfiabilityIfUnresolvable(
   return true;
 }
 
-/** Local Island resolver throw → GraphQLError on the field path (no serviceName). */
+/** Local Island resolver throw -> GraphQLError on the field path (no serviceName). */
 function errorFromIslandThrow(
   err: unknown,
   path: string | ReadonlyArray<string | number>,
   fieldNode?: FieldNode,
 ): GraphQLError {
-  const errorPath = Array.isArray(path) ? [...path] : [path];
+  const isRootString = typeof path === 'string';
+  const errorPath = isRootString ? [path] : [...path];
   if (err instanceof GraphQLError || isGraphQLErrorLike(err)) {
     const gqlErr = err as GraphQLError;
+    const resolvedPath = isRootString
+      ? gqlErr.path?.length
+        ? gqlErr.path
+        : errorPath
+      : [...errorPath, ...errorPathSuffixUnder(gqlErr.path, errorPath)];
     return new GraphQLError(gqlErr.message, {
       originalError: gqlErr instanceof Error ? gqlErr : undefined,
       nodes: gqlErr.nodes?.length ? gqlErr.nodes : fieldNode ? [fieldNode] : undefined,
       source: gqlErr.source,
       positions: gqlErr.positions,
-      path: gqlErr.path?.length ? gqlErr.path : errorPath,
+      path: resolvedPath,
       extensions: gqlErr.extensions,
     });
   }

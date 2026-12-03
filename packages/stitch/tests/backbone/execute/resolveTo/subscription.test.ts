@@ -1,4 +1,5 @@
 import {
+  GraphQLError,
   GraphQLScalarType,
   Kind,
   parse,
@@ -2345,7 +2346,29 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
               if (parent.id === 'throw-tag') {
                 throw new Error('computedTag failed');
               }
+              if (parent.id === 'throw-located') {
+                throw new GraphQLError('located tag failed', { path: ['lookup'] });
+              }
+              if (parent.id === 'throw-nested-located') {
+                throw new GraphQLError('nested located tag failed', {
+                  path: ['computedTag', 'inner'],
+                });
+              }
               return `tag-${parent.id}`;
+            },
+            asyncTag: async (parent: { id: string }) => {
+              await new Promise(resolve => setTimeout(resolve, 15));
+              return `async-${parent.id}`;
+            },
+            fixedSlotDetails: (parent: { authorId?: string }) => {
+              const obj: Record<string, unknown> = { authorId: parent.authorId ?? 'a-fixed' };
+              Object.defineProperty(obj, 'author', {
+                value: null,
+                writable: true,
+                enumerable: true,
+                configurable: false,
+              });
+              return obj;
             },
           },
         },
@@ -2390,6 +2413,15 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
                   sourceFieldName: "summary"
                   sourceArgs: { name: "{root.profile.id}" }
                 )
+              tagSummary: String
+                @resolveTo(
+                  sourceName: "authors"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "summary"
+                  sourceArgs: { name: "{root.asyncTag}" }
+                )
+              asyncTag: String
+              fixedSlotDetails: Details
               computedTag: String
             }
             extend type Details {
@@ -3583,6 +3615,137 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       const desc = Object.getOwnPropertyDescriptor(details, 'author');
       expect(typeof desc?.get).toBe('function');
       expect(desc?.set).toBeUndefined();
+    });
+
+    it('rebases located GraphQLErrors thrown by nested Islands onto each concrete event path', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newProducts {
+              id
+              computedTag
+            }
+          }
+        `,
+        'new_products',
+        [
+          { id: '1', name: 'Ok' },
+          { id: 'throw-located', name: 'Located' },
+          { id: 'throw-nested-located', name: 'NestedLocated' },
+        ],
+      );
+      expect(event.data).toEqual({
+        newProducts: [
+          { id: '1', computedTag: 'tag-1' },
+          { id: 'throw-located', computedTag: null },
+          { id: 'throw-nested-located', computedTag: null },
+        ],
+      });
+      expect(event.errors).toHaveLength(2);
+      expect(event.errors?.[0]?.message).toBe('located tag failed');
+      expect(event.errors?.[0]?.path).toEqual(['newProducts', 1, 'computedTag']);
+      expect(event.errors?.[1]?.message).toBe('nested located tag failed');
+      expect(event.errors?.[1]?.path).toEqual(['newProducts', 2, 'computedTag', 'inner']);
+    });
+
+    it('updates non-configurable writable data properties returned by an Island without throwing', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              fixedSlotDetails {
+                author {
+                  id
+                  name
+                }
+              }
+            }
+          }
+        `,
+        'new_product',
+        { id: '13', name: 'Desk', authorId: 'a13' },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '13',
+          fixedSlotDetails: {
+            author: { id: 'a13', name: 'Author-a13' },
+          },
+        },
+      });
+    });
+
+    it('waits for an asynchronous sibling Island write before running a @resolveTo hop that reads it', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema(),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              tagSummary
+              asyncTag
+            }
+          }
+        `,
+        'new_product',
+        { id: '14', name: 'Desk' },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '14',
+          tagSummary: 'Summary(async-14)',
+          asyncTag: 'async-14',
+        },
+      });
+    });
+
+    it('resolves repeated isolation chains to one final alias when a nested selection uses a reserved __mesh_rss_ alias', async () => {
+      const event = await firstEvent(
+        makeNestedLocalSchema({ mergeProduct: true }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              profile(lang: "en") {
+                bio
+              }
+              trSummary
+              subProduct {
+                id
+                __mesh_rss_profile: profile(lang: "en") {
+                  bio
+                }
+                trSummary
+              }
+            }
+          }
+        `,
+        'new_product',
+        {
+          id: '1',
+          name: 'Outer',
+          profile: { id: 'en-1', bio: 'Hello EN 1' },
+          subProduct: { id: '2', name: 'Inner', profile: { id: 'en-2', bio: 'Hello EN 2' } },
+        },
+      );
+      expect(event.errors).toBeUndefined();
+      expect(event.data).toEqual({
+        newProduct: {
+          id: '1',
+          profile: { bio: 'Hello EN 1' },
+          trSummary: 'Summary(tr-1)',
+          subProduct: {
+            id: '2',
+            __mesh_rss_profile: { bio: 'Hello EN 2' },
+            trSummary: 'Summary(tr-2)',
+          },
+        },
+      });
     });
   });
 });

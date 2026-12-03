@@ -53,6 +53,11 @@ export function defineDataProperty(
   key: string,
   value: unknown,
 ): void {
+  const existing = Object.getOwnPropertyDescriptor(target, key);
+  if (existing?.writable && !existing.configurable) {
+    Object.defineProperty(target, key, { value });
+    return;
+  }
   Object.defineProperty(target, key, {
     value,
     writable: true,

@@ -12829,6 +12829,7 @@ function assignDepsOnly(
     id: string;
   };
   const annotatedFetches: AnnotatedFetch[] = [];
+  const annotatedIslands: Array<{ id: string; paths: PathSegment[][] }> = [];
   let counter = 0;
   let islandSeq = 0;
 
@@ -12852,6 +12853,15 @@ function assignDepsOnly(
           const rk = fetch.rootField.alias?.value ?? fetch.rootField.name.value;
           if (islandPath[0] === rk) {
             ids.push(fetch.id);
+          }
+        }
+      }
+    }
+    for (const island of annotatedIslands) {
+      for (const islandPath of paths) {
+        for (const wp of island.paths) {
+          if (pathIsPrefix(wp, islandPath) || pathsEqual(wp, islandPath)) {
+            ids.push(island.id);
           }
         }
       }
@@ -12940,6 +12950,11 @@ function assignDepsOnly(
       const islandId = `is${islandSeq++}`;
       const islandPaths = node.flattenPaths;
       const producers = pathProducersFor(islandPaths);
+      const rk = node.fieldNode.alias?.value ?? node.fieldNode.name.value;
+      annotatedIslands.push({
+        id: islandId,
+        paths: islandPaths?.length ? islandPaths.map(fp => [...fp, rk]) : [[rk]],
+      });
       return {
         ...node,
         id: islandId,
@@ -13027,6 +13042,11 @@ function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode {
         id: node.id,
         paths: node.aliases.flatMap(a => a.flattenPaths.map(fp => [...fp, rk])),
       });
+    }
+    if (node.kind === 'Island' && node.id) {
+      const rk = node.fieldNode.alias?.value ?? node.fieldNode.name.value;
+      const paths = node.flattenPaths?.length ? node.flattenPaths.map(fp => [...fp, rk]) : [[rk]];
+      writes.push({ id: node.id, paths });
     }
     if (
       (node.kind === 'Fetch' ||
