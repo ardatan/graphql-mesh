@@ -227,7 +227,7 @@ export interface ComposeWithMongooseOpts {
   description?: string;
   fields?: ComposeWithMongooseFieldsOpts;
   inputType?: ComposeMongooseInputType;
-  resolvers?: TypeConverterResolversOpts1;
+  resolvers?: TypeConverterResolversOpts;
 }
 export interface ComposeWithMongooseFieldsOpts {
   only?: string[];
@@ -237,13 +237,8 @@ export interface ComposeWithMongooseFieldsOpts {
 export interface ComposeMongooseInputType {
   name?: string;
   description?: string;
-  fields?: ComposeWithMongooseFieldsOpts1;
+  fields?: ComposeWithMongooseFieldsOpts;
   resolvers?: TypeConverterResolversOpts;
-}
-export interface ComposeWithMongooseFieldsOpts1 {
-  only?: string[];
-  remove?: string[];
-  required?: string[];
 }
 export interface TypeConverterResolversOpts {
   /**
@@ -347,72 +342,6 @@ export interface RecordHelperArgsOpts {
 }
 export interface PaginationResolverOpts {
   perPage?: number;
-}
-export interface TypeConverterResolversOpts1 {
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  findById?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  findByIds?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  findOne?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  findMany?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  updateById?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  updateOne?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  updateMany?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  removeById?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  removeOne?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  removeMany?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  createOne?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  createMany?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  count?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, JSON
-   */
-  connection?:
-    | boolean
-    | {
-        [k: string]: any;
-      };
-  /**
-   * Any of: Boolean, PaginationResolverOpts
-   */
-  pagination?: boolean | PaginationResolverOpts;
 }
 export interface GraphQLHandlerHTTPConfiguration {
   /**
@@ -1601,7 +1530,7 @@ export interface RenameTransform {
 }
 export interface RenameTransformObject {
   from: RenameConfig;
-  to: RenameConfig1;
+  to: RenameConfig;
   /**
    * Use Regular Expression for type names
    */
@@ -1630,11 +1559,6 @@ export interface RenameConfig {
   field?: string;
   argument?: string;
 }
-export interface RenameConfig1 {
-  type?: string;
-  field?: string;
-  argument?: string;
-}
 /**
  * Transformer to replace GraphQL field with partial of full config from a different field
  */
@@ -1650,7 +1574,7 @@ export interface ReplaceFieldTransformConfig {
 }
 export interface ReplaceFieldTransformObject {
   from: ReplaceFieldConfig;
-  to: ReplaceFieldConfig1;
+  to: ReplaceFieldConfig;
   /**
    * Allowed values: config, hoistValue
    */
@@ -1659,10 +1583,6 @@ export interface ReplaceFieldTransformObject {
   name?: string;
 }
 export interface ReplaceFieldConfig {
-  type: string;
-  field: string;
-}
-export interface ReplaceFieldConfig1 {
   type: string;
   field: string;
 }

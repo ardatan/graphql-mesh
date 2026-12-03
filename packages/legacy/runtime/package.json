@@ -36,17 +36,17 @@
   },
   "dependencies": {
     "@envelop/core": "^6.0.1",
-    "@envelop/extended-validation": "^8.0.1",
-    "@graphql-hive/logger": "^1.2.0",
-    "@graphql-hive/pubsub": "^2.2.1",
+    "@envelop/extended-validation": "^8.0.2",
+    "@graphql-hive/logger": "^2.0.0",
+    "@graphql-hive/pubsub": "^3.0.0",
     "@graphql-mesh/cross-helpers": "^0.4.18",
     "@graphql-mesh/string-interpolation": "^0.5.18",
     "@graphql-mesh/types": "^0.107.3",
     "@graphql-mesh/utils": "^0.107.3",
     "@graphql-tools/batch-delegate": "^11.0.0",
     "@graphql-tools/delegate": "^13.0.0",
-    "@graphql-tools/executor": "^4.1.8",
-    "@graphql-tools/utils": "^13.2.2",
+    "@graphql-tools/executor": "^4.1.9",
+    "@graphql-tools/utils": "^13.2.3",
     "@graphql-tools/wrap": "^12.0.0",
     "@whatwg-node/disposablestack": "^0.1.0",
     "@whatwg-node/fetch": "^0.12.1",
@@ -54,7 +54,7 @@
     "tslib": "^2.4.0"
   },
   "devDependencies": {
-    "@graphql-tools/schema": "11.0.9",
+    "@graphql-tools/schema": "11.0.10",
     "graphql": "17.1.0"
   },
   "publishConfig": {

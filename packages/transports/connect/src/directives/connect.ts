@@ -20,7 +20,6 @@ import {
 } from 'graphql';
 import type { IStringifyOptions } from 'qs';
 import { stringify as qsStringify } from 'qs';
-import urlJoin from 'url-join';
 import { entitiesResolver } from '@apollo/subgraph';
 import { Logger, type Logger as HiveLogger } from '@graphql-hive/logger';
 import { process } from '@graphql-mesh/cross-helpers';
@@ -31,6 +30,7 @@ import { getDirectiveExtensions, memoize1 } from '@graphql-tools/utils';
 import { Blob, fetch as defaultFetch, File, FormData } from '@whatwg-node/fetch';
 import { fakePromise } from '@whatwg-node/promise-helpers';
 import { isFileUpload } from './isFileUpload.js';
+import { joinConnectorUrl } from './joinConnectorUrl.js';
 import { createODataBatchFetch, type ODataBatchMode } from './odataBatch.js';
 import {
   appendODataSelectExpand,
@@ -2555,7 +2555,7 @@ export function addConnectFieldResolver(
     const path = resolveTemplate(picked.path, vars, { encodeValues: true });
     let fullPath = /^https?:\/\//i.test(path)
       ? collapseExtraSlashes(path)
-      : urlJoin(baseURL || '', path) || path;
+      : joinConnectorUrl(baseURL, path) || path;
 
     const resolveArg = (argName: string, value: any) => {
       const argDef = activeField.args?.find(arg => arg.name === argName);

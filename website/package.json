@@ -24,14 +24,14 @@
     "@types/node": "^26.2.0",
     "@types/react": "19.3.0",
     "cross-env": "10.1.0",
-    "eslint": "10.15.0",
+    "eslint": "10.16.0",
     "eslint-config-next": "16.4.5",
     "pagefind": "1.6.0",
     "postcss": "8.5.26",
     "postcss-import": "16.1.1",
     "postcss-lightningcss": "1.1.2",
     "tailwindcss": "3.4.19",
-    "typescript": "^6.0.3"
+    "typescript": "^7.0.2"
   },
   "browserslist": {
     "production": [

@@ -37,12 +37,12 @@
   "dependencies": {
     "@envelop/core": "^6.0.1",
     "@graphql-mesh/utils": "^0.107.3",
-    "@graphql-tools/utils": "^13.2.2",
+    "@graphql-tools/utils": "^13.2.3",
     "graphql-jit": "^0.8.10",
     "tslib": "^2.4.0"
   },
   "devDependencies": {
-    "@graphql-hive/gateway-runtime": "^2.14.3",
+    "@graphql-hive/gateway-runtime": "^3.0.0",
     "graphql": "17.1.0"
   },
   "publishConfig": {

@@ -1,0 +1,907 @@
+import {
+  doTypesOverlap,
+  getNamedType,
+  isAbstractType,
+  isInterfaceType,
+  isNullableType,
+  isObjectType,
+  isUnionType,
+  Kind,
+  visit,
+  type DirectiveNode,
+  type DocumentNode,
+  type FieldNode,
+  type GraphQLNamedType,
+  type GraphQLObjectType,
+  type GraphQLSchema,
+  type OperationDefinitionNode,
+  type SelectionNode,
+  type SelectionSetNode,
+  type VariableDefinitionNode,
+} from 'graphql';
+import type { Subschema } from '@graphql-tools/delegate';
+import {
+  buildBatchedMergeDocument,
+  getBatchedMergeEntry,
+  inferMergeArgName,
+} from './mergeEntry.js';
+import type { StitchBatchAlias, StitchPlanNode } from './types.js';
+
+const TYPENAME_FIELD: FieldNode = {
+  kind: Kind.FIELD,
+  name: { kind: Kind.NAME, value: '__typename' },
+};
+
+function pushOrMergeField(next: SelectionNode[], seen: Map<string, number>, sel: FieldNode): void {
+  const key = sel.alias?.value ?? sel.name.value;
+  const idx = seen.get(key);
+  if (idx != null) {
+    const prev = next[idx];
+    if (prev?.kind === Kind.FIELD && (sel.selectionSet || prev.selectionSet)) {
+      const sels = [
+        ...(prev.selectionSet?.selections ?? []),
+        ...(sel.selectionSet?.selections ?? []),
+      ];
+      next[idx] = {
+        ...prev,
+        selectionSet: sels.length ? { kind: Kind.SELECTION_SET, selections: sels } : undefined,
+      };
+    }
+    return;
+  }
+  seen.set(key, next.length);
+  next.push(sel);
+}
+
+/**
+ * True when a fragment type condition can apply under `parentType` on the
+ * target schema (same rule as GraphQL execution: types must overlap).
+ */
+function fragmentTypeOverlapsParent(
+  schema: GraphQLSchema,
+  parentType: GraphQLNamedType,
+  typeConditionName: string,
+): boolean {
+  const condType = schema.getType(typeConditionName);
+  if (!condType || !(isObjectType(condType) || isAbstractType(condType))) {
+    return false;
+  }
+  if (!(isObjectType(parentType) || isAbstractType(parentType))) {
+    return false;
+  }
+  return doTypesOverlap(schema, parentType, condType);
+}
+
+/**
+ * True when every nested field in `selectionSet` exists on the target type
+ * (recursively). Used before injecting key deps so incomplete composite keys
+ * (warehouse { code } when target lacks code) are dropped rather than sent.
+ */
+function nestedDepsExistOnTarget(
+  selectionSet: SelectionSetNode,
+  typeName: string,
+  schema: GraphQLSchema,
+  fragments: Record<
+    string,
+    {
+      typeCondition: { name: { value: string } };
+      selectionSet: SelectionSetNode;
+      directives?: readonly DirectiveNode[];
+    }
+  >,
+): boolean {
+  const type = schema.getType(typeName);
+  if (!type) {
+    return false;
+  }
+  if (isUnionType(type)) {
+    for (const sel of selectionSet.selections) {
+      if (sel.kind === Kind.FIELD) {
+        if (sel.name.value === '__typename') {
+          continue;
+        }
+        return false;
+      }
+      if (sel.kind === Kind.INLINE_FRAGMENT) {
+        const on = sel.typeCondition?.name.value ?? typeName;
+        if (
+          (sel.typeCondition && !fragmentTypeOverlapsParent(schema, type, on)) ||
+          !nestedDepsExistOnTarget(sel.selectionSet, on, schema, fragments)
+        ) {
+          return false;
+        }
+      } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+        const frag = fragments[sel.name.value];
+        if (
+          !frag ||
+          !fragmentTypeOverlapsParent(schema, type, frag.typeCondition.name.value) ||
+          !nestedDepsExistOnTarget(
+            frag.selectionSet,
+            frag.typeCondition.name.value,
+            schema,
+            fragments,
+          )
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+  if (!('getFields' in type)) {
+    return false;
+  }
+  const fields = (type as { getFields(): Record<string, { type: any }> }).getFields();
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      if (sel.name.value === '__typename') {
+        continue;
+      }
+      const field = fields[sel.name.value];
+      if (!field) {
+        return false;
+      }
+      if (
+        sel.selectionSet &&
+        !nestedDepsExistOnTarget(
+          sel.selectionSet,
+          (getNamedType(field.type as any) as unknown as { name: string }).name,
+          schema,
+          fragments,
+        )
+      ) {
+        return false;
+      }
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      const on = sel.typeCondition?.name.value ?? typeName;
+      if (
+        (sel.typeCondition && !fragmentTypeOverlapsParent(schema, type, on)) ||
+        !nestedDepsExistOnTarget(sel.selectionSet, on, schema, fragments)
+      ) {
+        return false;
+      }
+    } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+      const frag = fragments[sel.name.value];
+      if (
+        !frag ||
+        !fragmentTypeOverlapsParent(schema, type, frag.typeCondition.name.value) ||
+        !nestedDepsExistOnTarget(
+          frag.selectionSet,
+          frag.typeCondition.name.value,
+          schema,
+          fragments,
+        )
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Filter an injected key-dependency field against the target subgraph.
+ * Drops the dep when the field is absent or a required nested child is missing
+ * on the target; otherwise returns the dep with nested selections filtered.
+ */
+function filterInjectedDepField(
+  dep: FieldNode,
+  fields: Record<string, { type: any }>,
+  schema: GraphQLSchema,
+  fragments: Record<
+    string,
+    {
+      typeCondition: { name: { value: string } };
+      selectionSet: SelectionSetNode;
+      directives?: readonly DirectiveNode[];
+    }
+  >,
+  fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
+): FieldNode | null {
+  if (dep.name.value === '__typename') {
+    return null;
+  }
+  const field = fields[dep.name.value];
+  if (!field) {
+    return null;
+  }
+  if (!dep.selectionSet?.selections.length) {
+    return dep;
+  }
+  const childTypeName = (getNamedType(field.type as any) as unknown as { name: string }).name;
+  if (!nestedDepsExistOnTarget(dep.selectionSet, childTypeName, schema, fragments)) {
+    return null;
+  }
+  return {
+    ...dep,
+    selectionSet: filterSelectionSetForSubschema(
+      dep.selectionSet,
+      childTypeName,
+      schema,
+      fragments,
+      fieldNodesByField,
+    ),
+  };
+}
+
+/**
+ * Hive QP strips selections to what the target subgraph can resolve - at plan
+ * time. Recurse into nested selections; inject `__typename` for later entity
+ * matching. Fragment spreads become inline fragments when the type exists.
+ *
+ * When a field is absent from the subgraph but `fieldNodesByField` lists key
+ * deps that *are* present (e.g. Book.author @resolveTo -> authorId), those deps
+ * are injected so nested Islands can read their keys.
+ *
+ * Union types have no fields - only fragment selections are kept (never collapse
+ * the whole set to bare `__typename`, which emptied union root fetches).
+ */
+export function filterSelectionSetForSubschema(
+  selectionSet: SelectionSetNode,
+  typeName: string,
+  schema: GraphQLSchema,
+  fragments: Record<
+    string,
+    {
+      typeCondition: { name: { value: string } };
+      selectionSet: SelectionSetNode;
+      directives?: readonly DirectiveNode[];
+    }
+  >,
+  fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
+): SelectionSetNode {
+  const type = schema.getType(typeName);
+  if (!type) {
+    return { kind: Kind.SELECTION_SET, selections: [TYPENAME_FIELD] };
+  }
+
+  if (isUnionType(type)) {
+    const next: SelectionNode[] = [];
+    let hasTypename = false;
+    const members = new Set(type.getTypes().map(t => t.name));
+    const pushFiltered = (filtered: SelectionSetNode) => {
+      for (const s of filtered.selections) {
+        if (s.kind === Kind.FIELD && s.name.value === '__typename') {
+          hasTypename = true;
+        }
+        next.push(s);
+      }
+    };
+    for (const sel of selectionSet.selections) {
+      if (sel.kind === Kind.FIELD) {
+        if (sel.name.value === '__typename') {
+          hasTypename = true;
+          next.push(sel);
+        }
+        continue;
+      }
+      if (sel.kind === Kind.INLINE_FRAGMENT) {
+        const on = sel.typeCondition?.name.value;
+        // Fragment/inline on the union itself (`... on PublisherType`): expand
+        // in place so nested member fragments survive filtering.
+        if (!on || on === typeName) {
+          const filtered = filterSelectionSetForSubschema(
+            sel.selectionSet,
+            typeName,
+            schema,
+            fragments,
+            fieldNodesByField,
+          );
+          // Keep @include/@skip (etc.) on the union wrapper so expansion does
+          // not force subgraph work when the directive would skip the fragment.
+          if (sel.directives?.length) {
+            if (filtered.selections.length) {
+              next.push({
+                kind: Kind.INLINE_FRAGMENT,
+                directives: sel.directives,
+                selectionSet: filtered,
+              });
+            }
+          } else {
+            pushFiltered(filtered);
+          }
+          continue;
+        }
+        if (!schema.getType(on)) {
+          continue;
+        }
+        if (members.has(on)) {
+          const filtered = filterSelectionSetForSubschema(
+            sel.selectionSet,
+            on,
+            schema,
+            fragments,
+            fieldNodesByField,
+          );
+          if (filtered.selections.length) {
+            next.push({ ...sel, selectionSet: filtered });
+          }
+          continue;
+        }
+        // Overlapping interface (e.g. Named on union members): expand onto each
+        // overlapping concrete — same rule as nestedDepsExistOnTarget.
+        if (!fragmentTypeOverlapsParent(schema, type, on)) {
+          continue;
+        }
+        for (const memberName of members) {
+          const memberType = schema.getType(memberName);
+          if (!memberType || !fragmentTypeOverlapsParent(schema, memberType, on)) {
+            continue;
+          }
+          const filtered = filterSelectionSetForSubschema(
+            sel.selectionSet,
+            memberName,
+            schema,
+            fragments,
+            fieldNodesByField,
+          );
+          if (filtered.selections.length) {
+            next.push({
+              kind: Kind.INLINE_FRAGMENT,
+              typeCondition: {
+                kind: Kind.NAMED_TYPE,
+                name: { kind: Kind.NAME, value: memberName },
+              },
+              directives: sel.directives,
+              selectionSet: filtered,
+            });
+          }
+        }
+        continue;
+      }
+      if (sel.kind === Kind.FRAGMENT_SPREAD) {
+        const frag = fragments[sel.name.value];
+        if (!frag) {
+          continue;
+        }
+        const on = frag.typeCondition.name.value;
+        if (!schema.getType(on)) {
+          continue;
+        }
+        // `fragment Publisher on PublisherType` — not a union member; expand.
+        if (on === typeName) {
+          const filtered = filterSelectionSetForSubschema(
+            frag.selectionSet,
+            typeName,
+            schema,
+            fragments,
+            fieldNodesByField,
+          );
+          const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
+          if (directives.length) {
+            if (filtered.selections.length) {
+              next.push({
+                kind: Kind.INLINE_FRAGMENT,
+                directives,
+                selectionSet: filtered,
+              });
+            }
+          } else {
+            pushFiltered(filtered);
+          }
+          continue;
+        }
+        if (!members.has(on)) {
+          // Overlapping interface spread: expand onto concrete members.
+          if (!fragmentTypeOverlapsParent(schema, type, on)) {
+            continue;
+          }
+          const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
+          for (const memberName of members) {
+            const memberType = schema.getType(memberName);
+            if (!memberType || !fragmentTypeOverlapsParent(schema, memberType, on)) {
+              continue;
+            }
+            const filtered = filterSelectionSetForSubschema(
+              frag.selectionSet,
+              memberName,
+              schema,
+              fragments,
+              fieldNodesByField,
+            );
+            if (filtered.selections.length) {
+              next.push({
+                kind: Kind.INLINE_FRAGMENT,
+                typeCondition: {
+                  kind: Kind.NAMED_TYPE,
+                  name: { kind: Kind.NAME, value: memberName },
+                },
+                directives: directives.length ? directives : undefined,
+                selectionSet: filtered,
+              });
+            }
+          }
+          continue;
+        }
+        const filtered = filterSelectionSetForSubschema(
+          frag.selectionSet,
+          on,
+          schema,
+          fragments,
+          fieldNodesByField,
+        );
+        if (filtered.selections.length) {
+          const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
+          next.push({
+            kind: Kind.INLINE_FRAGMENT,
+            typeCondition: {
+              kind: Kind.NAMED_TYPE,
+              name: { kind: Kind.NAME, value: on },
+            },
+            directives: directives.length ? directives : undefined,
+            selectionSet: filtered,
+          });
+        }
+      }
+    }
+    if (!hasTypename) {
+      next.unshift(TYPENAME_FIELD);
+    }
+    return { kind: Kind.SELECTION_SET, selections: next };
+  }
+
+  if (!('getFields' in type)) {
+    return { kind: Kind.SELECTION_SET, selections: [TYPENAME_FIELD] };
+  }
+  const fields = (type as { getFields(): Record<string, { type: any }> }).getFields();
+  const next: SelectionNode[] = [];
+  let hasTypename = false;
+  const seen = new Map<string, number>();
+  const pushField = (sel: FieldNode) => pushOrMergeField(next, seen, sel);
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      const name = sel.name.value;
+      if (name === '__typename') {
+        hasTypename = true;
+        pushField(sel);
+        continue;
+      }
+      const field = fields[name];
+      if (!field) {
+        // Field absent on this subgraph - still pull key deps (authorId for
+        // Book.author; Book.sku → id) so nested entity hops can resolve.
+        // fieldNodesByField is keyed by concrete types; under an abstract
+        // parent (Product.sku) also consult each possible concrete.
+        const pushDeps = (deps: readonly FieldNode[] | undefined) => {
+          if (!deps?.length) {
+            return;
+          }
+          for (const dep of deps) {
+            // `fields` is already the target subgraph schema's field map.
+            // Filter nested children; drop dep if a required nested is missing.
+            const filtered = filterInjectedDepField(
+              dep,
+              fields,
+              schema,
+              fragments,
+              fieldNodesByField,
+            );
+            if (filtered) {
+              pushField(filtered);
+            }
+          }
+        };
+        pushDeps(fieldNodesByField?.[typeName]?.[name]);
+        // Parent here always has getFields (object/interface). Unions are
+        // filtered out above — only interfaces need concrete key-dep lookup
+        // (e.g. Product.sku → id on each implementing type). Emit those deps
+        // inside `... on Concrete` so type-conditioned @requires (WorkAddress
+        // only) are not satisfied by bare interface keys on HomeAddress too.
+        if (isInterfaceType(type) && fieldNodesByField) {
+          for (const concrete of schema.getPossibleTypes(type)) {
+            const deps = fieldNodesByField[concrete.name]?.[name];
+            if (!deps?.length) {
+              continue;
+            }
+            const concreteFields = concrete.getFields();
+            const inner: FieldNode[] = [];
+            for (const dep of deps) {
+              // Prefer concrete field map; fall back to interface fields.
+              const targetFields = concreteFields[dep.name.value]
+                ? concreteFields
+                : fields[dep.name.value]
+                  ? fields
+                  : null;
+              if (!targetFields) {
+                continue;
+              }
+              const filtered = filterInjectedDepField(
+                dep,
+                targetFields,
+                schema,
+                fragments,
+                fieldNodesByField,
+              );
+              if (filtered) {
+                inner.push(filtered);
+              }
+            }
+            if (inner.length) {
+              next.push({
+                kind: Kind.INLINE_FRAGMENT,
+                typeCondition: {
+                  kind: Kind.NAMED_TYPE,
+                  name: { kind: Kind.NAME, value: concrete.name },
+                },
+                selectionSet: { kind: Kind.SELECTION_SET, selections: inner },
+              });
+            }
+          }
+        }
+        continue;
+      }
+      if (!sel.selectionSet) {
+        pushField(sel);
+        continue;
+      }
+      const childTypeName = (getNamedType(field.type as any) as unknown as { name: string }).name;
+      pushField({
+        ...sel,
+        selectionSet: filterSelectionSetForSubschema(
+          sel.selectionSet,
+          childTypeName,
+          schema,
+          fragments,
+          fieldNodesByField,
+        ),
+      });
+      continue;
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      const on = sel.typeCondition?.name.value ?? typeName;
+      if (sel.typeCondition && !schema.getType(on)) {
+        continue;
+      }
+      if (
+        sel.typeCondition &&
+        isObjectType(type) &&
+        on !== type.name &&
+        isObjectType(schema.getType(on))
+      ) {
+        continue;
+      }
+      const filtered = filterSelectionSetForSubschema(
+        sel.selectionSet,
+        on,
+        schema,
+        fragments,
+        fieldNodesByField,
+      );
+      if (filtered.selections.length) {
+        next.push({ ...sel, selectionSet: filtered });
+      }
+      continue;
+    }
+    if (sel.kind === Kind.FRAGMENT_SPREAD) {
+      const frag = fragments[sel.name.value];
+      if (!frag) {
+        continue;
+      }
+      const on = frag.typeCondition.name.value;
+      if (!schema.getType(on)) {
+        continue;
+      }
+      const filtered = filterSelectionSetForSubschema(
+        frag.selectionSet,
+        on,
+        schema,
+        fragments,
+        fieldNodesByField,
+      );
+      if (filtered.selections.length) {
+        next.push({
+          kind: Kind.INLINE_FRAGMENT,
+          typeCondition: {
+            kind: Kind.NAMED_TYPE,
+            name: { kind: Kind.NAME, value: on },
+          },
+          selectionSet: filtered,
+        });
+      }
+    }
+  }
+  if (!hasTypename) {
+    next.unshift(TYPENAME_FIELD);
+  }
+  return { kind: Kind.SELECTION_SET, selections: next };
+}
+
+function targetSchema(subschema: Subschema): GraphQLSchema {
+  return subschema.schema;
+}
+
+function collectUsedVariableNames(node: SelectionNode): Set<string> {
+  const used = new Set<string>();
+  visit(node, {
+    Variable(v) {
+      used.add(v.name.value);
+    },
+  });
+  return used;
+}
+
+function filterVariableDefinitions(
+  defs: readonly VariableDefinitionNode[] | undefined,
+  used: Set<string>,
+): VariableDefinitionNode[] | undefined {
+  if (!defs?.length) {
+    return undefined;
+  }
+  const filtered = defs.filter(d => used.has(d.variable.name.value));
+  return filtered.length ? filtered : undefined;
+}
+
+/** Same as execute rewriteNullabilityConflicts - plan-time for root docs. */
+function rewriteNullabilityConflicts(
+  selectionSet: SelectionSetNode,
+  schema: GraphQLSchema,
+): SelectionSetNode {
+  const seenNonNullable = new Set<string>();
+  const seenNullable = new Set<string>();
+  const selections = selectionSet.selections.map(sel => {
+    if (sel.kind !== Kind.INLINE_FRAGMENT || !sel.typeCondition) {
+      if (sel.kind === Kind.FIELD && sel.selectionSet) {
+        return {
+          ...sel,
+          selectionSet: rewriteNullabilityConflicts(sel.selectionSet, schema),
+        };
+      }
+      return sel;
+    }
+    const type = schema.getType(sel.typeCondition.name.value);
+    if (!type || !('getFields' in type) || !sel.selectionSet) {
+      return sel;
+    }
+    const fields = (type as GraphQLObjectType).getFields();
+    const nextSels = sel.selectionSet.selections.map(sub => {
+      if (sub.kind !== Kind.FIELD || sub.alias) {
+        if (sub.kind === Kind.FIELD && sub.selectionSet) {
+          return {
+            ...sub,
+            selectionSet: rewriteNullabilityConflicts(sub.selectionSet, schema),
+          };
+        }
+        return sub;
+      }
+      const field = fields[sub.name.value];
+      if (!field) {
+        return sub;
+      }
+      const nullable = isNullableType(field.type);
+      if (nullable) {
+        seenNullable.add(sub.name.value);
+      } else {
+        seenNonNullable.add(sub.name.value);
+      }
+      if (seenNullable.has(sub.name.value) && seenNonNullable.has(sub.name.value)) {
+        return {
+          ...sub,
+          alias: {
+            kind: Kind.NAME,
+            value: nullable ? `_nullable_${sub.name.value}` : `_nonNullable_${sub.name.value}`,
+          },
+          selectionSet: sub.selectionSet
+            ? rewriteNullabilityConflicts(sub.selectionSet, schema)
+            : undefined,
+        };
+      }
+      return sub.selectionSet
+        ? {
+            ...sub,
+            selectionSet: rewriteNullabilityConflicts(sub.selectionSet, schema),
+          }
+        : sub;
+    });
+    return {
+      ...sel,
+      selectionSet: {
+        ...sel.selectionSet,
+        selections: nextSels as readonly SelectionNode[],
+      },
+    };
+  });
+  return { ...selectionSet, selections: selections as readonly SelectionNode[] };
+}
+
+function buildRootFetchDocument(
+  operation: OperationDefinitionNode,
+  fieldNode: FieldNode,
+  subgraphSchema: GraphQLSchema,
+): { document: DocumentNode; variableNames: readonly string[] } {
+  // Keep nested @skip/@include for subgraph evaluation (provides-scope /
+  // Condition). Root Condition nodes strip only the root field's own
+  // directives before planning.
+  //
+  // Do NOT run filterSelectionSetForSubschema here: the planner already
+  // partitioned available (+ @provides) selections onto this rootField.
+  // Re-filtering against the raw subgraph SDL strips @provides fields
+  // (Book.title, Product.categories, User.name) that federation still
+  // resolves on the providing root. Gateway-only merge keys (Product.pid)
+  // are kept out earlier via raw-schema dep checks in partition/inject.
+  let cleaned = fieldNode;
+  if (cleaned.selectionSet) {
+    cleaned = {
+      ...cleaned,
+      selectionSet: rewriteNullabilityConflicts(cleaned.selectionSet, subgraphSchema),
+    };
+  }
+  const usedVars = collectUsedVariableNames(cleaned);
+  const variableNames = [...usedVars];
+  const filteredDefs = filterVariableDefinitions(operation.variableDefinitions, usedVars);
+  return {
+    document: {
+      kind: Kind.DOCUMENT,
+      definitions: [
+        {
+          kind: Kind.OPERATION_DEFINITION,
+          operation: operation.operation,
+          name: operation.name,
+          variableDefinitions: filteredDefs,
+          selectionSet: {
+            kind: Kind.SELECTION_SET,
+            selections: [cleaned],
+          },
+        },
+      ],
+    },
+    variableNames,
+  };
+}
+
+export interface PreparePlanDocumentsOptions {
+  operation: OperationDefinitionNode;
+  fragments: Record<string, any>;
+  /** Used to inject key deps for gateway-local fields stripped from subgraph docs. */
+  fieldNodesByField?: Record<string, Record<string, FieldNode[]>>;
+}
+
+/**
+ * Attach prebuilt subgraph documents (Hive QP model).
+ * Original selectionSets stay intact for Transformer fallback on nested/abstract.
+ */
+export function preparePlanDocuments(
+  root: StitchPlanNode,
+  options: PreparePlanDocumentsOptions,
+): StitchPlanNode {
+  const { operation, fragments, fieldNodesByField } = options;
+  if (root.kind === 'Sequence' || root.kind === 'Parallel') {
+    return {
+      kind: root.kind,
+      nodes: root.nodes.map(n => preparePlanDocuments(n, options)),
+    };
+  }
+  if (root.kind === 'Condition') {
+    // @skip/@include: prebuild both branches; execute only selects one.
+    return {
+      ...root,
+      ifClause: root.ifClause ? preparePlanDocuments(root.ifClause, options) : undefined,
+      elseClause: root.elseClause ? preparePlanDocuments(root.elseClause, options) : undefined,
+    };
+  }
+  if (root.kind === 'Island' || root.kind === 'Subscription') {
+    return root.continue
+      ? {
+          ...root,
+          continue: preparePlanDocuments(root.continue, options),
+        }
+      : root;
+  }
+  if (root.kind === 'Fetch') {
+    // Always prepare nested continue (resolveToWrite / merge follow-ups) even
+    // when this Fetch builds its own document — otherwise entity descendants
+    // lose planned batching and fall back to runtime merge delegation.
+    const preparedContinue = root.continue
+      ? preparePlanDocuments(root.continue, options)
+      : undefined;
+    if (root.rootField) {
+      const prepared = buildRootFetchDocument(
+        operation,
+        root.rootField,
+        targetSchema(root.subschema),
+      );
+      return {
+        ...root,
+        document: prepared.document,
+        variableNames: prepared.variableNames,
+        continue: preparedContinue,
+      };
+    }
+    if (!root.entityTypeName) {
+      return preparedContinue !== root.continue ? { ...root, continue: preparedContinue } : root;
+    }
+    const schema = targetSchema(root.subschema);
+    const filtered = filterSelectionSetForSubschema(
+      root.selectionSet,
+      root.entityTypeName,
+      schema,
+      fragments,
+      fieldNodesByField,
+    );
+    const entry = getBatchedMergeEntry(root.subschema, root.entityTypeName);
+    const built =
+      entry != null
+        ? buildBatchedMergeDocument(
+            schema,
+            entry,
+            [
+              {
+                entityTypeName: root.entityTypeName,
+                selectionSet: filtered,
+              },
+            ],
+            operation.name,
+            operation,
+          )
+        : null;
+    return {
+      ...root,
+      document: built?.document,
+      variableNames: built?.clientVariableNames,
+      mergeVariableName: built?.mergeVariableName,
+      continue: preparedContinue,
+    };
+  }
+  if (root.kind === 'BatchFetch') {
+    // `@resolveTo` batch hops call a subgraph root field via resolveToBatch;
+    // skip entity merge-document prep (no MergedTypeConfig for the parent).
+    if (root.resolveToBatch) {
+      return root.continue
+        ? {
+            ...root,
+            continue: preparePlanDocuments(root.continue, options),
+          }
+        : root;
+    }
+    const schema = targetSchema(root.subschema);
+    const filteredAliases = root.aliases.map(a => ({
+      ...a,
+      selectionSet: filterSelectionSetForSubschema(
+        a.selectionSet,
+        a.entityTypeName,
+        schema,
+        fragments,
+        fieldNodesByField,
+      ),
+    }));
+    // One prebuilt doc only when every alias shares the same merge field + arg.
+    const entries = filteredAliases.map(a =>
+      getBatchedMergeEntry(root.subschema, a.entityTypeName),
+    );
+    const first = entries[0];
+    const argName = first != null ? inferMergeArgName(first.argsFromKeys) : null;
+    const canBatchDoc =
+      first != null &&
+      argName != null &&
+      entries.every(
+        e =>
+          e != null &&
+          e.fieldName === first.fieldName &&
+          inferMergeArgName(e.argsFromKeys) === argName,
+      );
+    const built = canBatchDoc
+      ? buildBatchedMergeDocument(
+          schema,
+          first!,
+          filteredAliases.map(a => ({
+            entityTypeName: a.entityTypeName,
+            selectionSet: a.selectionSet,
+          })),
+          operation.name,
+          operation,
+        )
+      : null;
+    const mergeVar = built?.mergeVariableName ?? (canBatchDoc ? argName! : undefined);
+    const aliases: StitchBatchAlias[] = filteredAliases.map(a => ({
+      ...a,
+      representationsVariable: mergeVar,
+    }));
+    return {
+      ...root,
+      aliases,
+      document: built?.document,
+      variableNames: built?.clientVariableNames,
+      mergeVariableName: built?.mergeVariableName,
+    };
+  }
+  return root;
+}

@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  compileTS,
   getMeshArtifactEmitPlan,
   getMeshArtifactsPackageJson,
   readResolvedTsConfigModule,
@@ -222,6 +223,54 @@ describe('readResolvedTsConfigModule', () => {
     );
     try {
       expect(readResolvedTsConfigModule(projectDir)?.toLowerCase()).toBe('es2022');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('compileTS', () => {
+  it('emits only requested ESNext and CommonJS outputs while ignoring project tsconfig', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mesh-compile-ts-'));
+    const artifactsDir = join(root, '.mesh');
+    const sourceTypesDir = join(artifactsDir, 'sources', 'Demo');
+    mkdirSync(sourceTypesDir, { recursive: true });
+    writeFileSync(
+      join(root, 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: { strict: true, noEmit: true } }),
+    );
+    writeFileSync(
+      join(artifactsDir, 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: { strict: true, noEmit: true } }),
+    );
+    writeFileSync(
+      join(sourceTypesDir, 'types.ts'),
+      '// @ts-nocheck\nexport interface DemoItem { id: string }\n',
+    );
+    writeFileSync(join(root, 'helper.ts'), 'export const helperValue: string = "ok";\n');
+    const tsFilePath = join(artifactsDir, 'index.ts');
+    const jsFilePath = join(artifactsDir, 'index.js');
+    const dtsFilePath = join(artifactsDir, 'index.d.ts');
+    writeFileSync(
+      tsFilePath,
+      [
+        '// @ts-nocheck',
+        'import type { DemoItem } from "./sources/Demo/types";',
+        'import { helperValue } from "../helper";',
+        'export const item: DemoItem = { id: helperValue };',
+      ].join('\n'),
+    );
+
+    try {
+      await compileTS(tsFilePath, 'ESNext', [jsFilePath, dtsFilePath]);
+      expect(readFileSync(jsFilePath, 'utf8')).toContain('export const item');
+      expect(readFileSync(dtsFilePath, 'utf8')).toContain('export declare const item: DemoItem;');
+      expect(existsSync(join(sourceTypesDir, 'types.js'))).toBe(false);
+      expect(existsSync(join(root, 'helper.js'))).toBe(false);
+
+      await compileTS(tsFilePath, 'CommonJS', [jsFilePath, dtsFilePath]);
+      expect(readFileSync(jsFilePath, 'utf8')).toContain('exports.item');
+      expect(readFileSync(dtsFilePath, 'utf8')).toContain('export declare const item: DemoItem;');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -50,7 +50,9 @@ import {
   UNPATHED_ERRORS_SYMBOL,
   type BatchingOptions,
   type MergedFieldConfig,
+  type MergedFieldContextArgument,
   type MergedTypeConfig,
+  type StitchingInfo,
   type SubschemaConfig,
   type Transform,
 } from '@graphql-tools/delegate';
@@ -61,6 +63,7 @@ import {
   getDefaultFieldConfigMerger,
   stitchSchemas,
   ValidationLevel,
+  type IStitchSchemasOptions,
   type MergeFieldConfigCandidate,
   type TypeMergingOptions,
 } from '@graphql-tools/stitch';
@@ -72,12 +75,9 @@ import {
   parseSelectionSet,
   type ASTVisitorKeyMap,
   type Executor,
-  type SchemaExtensions,
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import {
-  createComplementaryPercentOverrideHandlers,
-  extractPercentageFromLabel,
   filterDirectivesByGraph,
   filterInternalFieldsAndTypes,
   getArgsFromKeysForFederation,
@@ -85,7 +85,6 @@ import {
   getKeyFnForFederation,
   getNamedTypeNode,
   parseJoinDirective,
-  progressiveOverridePossibilityHandler,
   type ProgressiveOverrideHandler,
 } from './utils.js';
 
@@ -168,8 +167,6 @@ export interface GetStitchingOptionsFromSupergraphSdlOpts {
   batchDelegateOptions?: MergedTypeConfig['dataLoaderOptions'];
 
   handleProgressiveOverride?: ProgressiveOverrideHandler;
-
-  getRng?: () => number;
 }
 
 export interface ProgressiveOverrideInfo {
@@ -194,6 +191,13 @@ export function getStitchingOptionsFromSupergraphSdl(
   const subgraphTypesMap = new Map<string, TypeDefinitionNode[]>();
   const typeNameKeysBySubgraphMap = new Map<string, Map<string, Set<string>>>();
   const typeNameFieldsKeyBySubgraphMap = new Map<string, Map<string, Map<string, string>>>();
+  /** Subgraph → type → field → join `contextArguments` (@fromContext). */
+  const typeNameContextArgsBySubgraphMap = new Map<
+    string,
+    Map<string, Map<string, MergedFieldContextArgument[]>>
+  >();
+  /** Composed context name (`subgraph__local`) → provider type names. */
+  const contextProviders: Record<string, string[]> = Object.create(null);
   const typeNameCanonicalMap = new Map<string, string>();
   const subgraphTypeNameProvidedMap = new Map<string, Map<string, Set<string>>>();
   const subgraphTypeNameFieldProvidedSelectionMap = new Map<
@@ -291,6 +295,23 @@ export function getStitchingOptionsFromSupergraphSdl(
   });
   // END TODO
   function TypeWithFieldsVisitor(typeNode: ObjectTypeDefinitionNode | InterfaceTypeDefinitionNode) {
+    // Federation `@context(name:)` composes onto the supergraph (context spec).
+    // Record providers so the stitch backbone can resolve `@fromContext`.
+    for (const directiveNode of typeNode.directives ?? []) {
+      if (directiveNode.name.value !== 'context') {
+        continue;
+      }
+      const nameArg = directiveNode.arguments?.find(
+        argumentNode => argumentNode.name.value === 'name',
+      );
+      if (nameArg?.value?.kind === Kind.STRING && nameArg.value.value) {
+        const contextName = nameArg.value.value;
+        const providers = contextProviders[contextName] ?? (contextProviders[contextName] = []);
+        if (!providers.includes(typeNode.name.value)) {
+          providers.push(typeNode.name.value);
+        }
+      }
+    }
     // TODO: Temporary fix to add missing join__type directives to Query
     // Use a local directives list so we never mutate the caller's supergraph AST.
     let typeNodeDirectives = typeNode.directives;
@@ -388,13 +409,43 @@ export function getStitchingOptionsFromSupergraphSdl(
                   const typeArg = joinFieldDirectiveNode.arguments?.find(
                     argumentNode => argumentNode.name.value === 'type',
                   );
-                  const typeNode =
+                  const fieldTypeNode =
                     typeArg?.value.kind === Kind.STRING
                       ? parseType(typeArg.value.value)
                       : fieldNode.type;
+                  // Public API omits `@fromContext` args; re-add them on the
+                  // subgraph field so entity fetches can pass the values.
+                  const contextArguments = parseJoinContextArguments(joinFieldDirectiveNode);
+                  const subgraphArgs: InputValueDefinitionNode[] = [
+                    ...((fieldNode.arguments as InputValueDefinitionNode[] | undefined) ?? []),
+                  ];
+                  if (contextArguments?.length) {
+                    for (const ca of contextArguments) {
+                      if (subgraphArgs.some(a => a.name.value === ca.name)) {
+                        continue;
+                      }
+                      subgraphArgs.push({
+                        kind: Kind.INPUT_VALUE_DEFINITION,
+                        name: { kind: Kind.NAME, value: ca.name },
+                        type: parseType(ca.type),
+                      });
+                    }
+                    let typeContextMap = typeNameContextArgsBySubgraphMap.get(graphName);
+                    if (!typeContextMap) {
+                      typeContextMap = new Map();
+                      typeNameContextArgsBySubgraphMap.set(graphName, typeContextMap);
+                    }
+                    let fieldContextMap = typeContextMap.get(typeNode.name.value);
+                    if (!fieldContextMap) {
+                      fieldContextMap = new Map();
+                      typeContextMap.set(typeNode.name.value, fieldContextMap);
+                    }
+                    fieldContextMap.set(fieldNode.name.value, contextArguments);
+                  }
                   fieldDefinitionNodesOfSubgraph.push({
                     ...fieldNode,
-                    type: typeNode,
+                    type: fieldTypeNode,
+                    arguments: subgraphArgs,
                     directives: filterDirectivesByGraph(graphName, fieldNode.directives, [
                       'join__field',
                     ]),
@@ -432,9 +483,8 @@ export function getStitchingOptionsFromSupergraphSdl(
                     from: overrideFromSubgraph,
                     label: overrideLabel,
                   });
-                  if (!overrideLabel.startsWith('percent(')) {
-                    overrideLabels.add(overrideLabel);
-                  }
+                  // Gateway resolves which labels (incl. percent(x)) are active per request.
+                  overrideLabels.add(overrideLabel);
                   const oppositeKey =
                     subgraphNameToEnumId.get(overrideFromSubgraph) ??
                     constantCase(overrideFromSubgraph);
@@ -786,6 +836,21 @@ export function getStitchingOptionsFromSupergraphSdl(
     },
     InterfaceTypeDefinition: TypeWithFieldsVisitor,
     UnionTypeDefinition(node) {
+      for (const directiveNode of node.directives ?? []) {
+        if (directiveNode.name.value !== 'context') {
+          continue;
+        }
+        const nameArg = directiveNode.arguments?.find(
+          argumentNode => argumentNode.name.value === 'name',
+        );
+        if (nameArg?.value?.kind === Kind.STRING && nameArg.value.value) {
+          const contextName = nameArg.value.value;
+          const providers = contextProviders[contextName] ?? (contextProviders[contextName] = []);
+          if (!providers.includes(node.name.value)) {
+            providers.push(node.name.value);
+          }
+        }
+      }
       let isOrphan = true;
       node.directives?.forEach(directiveNode => {
         if (directiveNode.name.value === 'join__type') {
@@ -984,11 +1049,6 @@ export function getStitchingOptionsFromSupergraphSdl(
     }
   }
   const subschemas: SubschemaConfig[] = [];
-  // Shared across destination/source subgraphs so percent decisions stay complementary.
-  const complementaryPercentHandlersByKey = new Map<
-    string,
-    ReturnType<typeof createComplementaryPercentOverrideHandlers>
-  >();
   for (const [subgraphName, endpoint] of subgraphEndpointMap) {
     const mergeConfig: SubschemaConfig['merge'] = {};
     const typeNameKeyMap = typeNameKeysBySubgraphMap.get(subgraphName);
@@ -1306,6 +1366,40 @@ export function getStitchingOptionsFromSupergraphSdl(
           fieldsConfig[fieldName] = {
             ...existing,
             provides: selectionSet,
+          };
+        }
+      }
+    }
+    const typeNameContextArgsMap = typeNameContextArgsBySubgraphMap.get(subgraphName);
+    if (typeNameContextArgsMap) {
+      for (const [typeName, fieldContextMap] of typeNameContextArgsMap) {
+        const mergedTypeConfig: MergedTypeConfig = (mergeConfig[typeName] ||= {});
+        const fieldsConfig: Record<string, MergedFieldConfig> = (mergedTypeConfig.fields ||= {});
+        for (const [fieldName, contextArguments] of fieldContextMap) {
+          let attached = false;
+          for (const pending of pendingConflictSubschemaConfigs) {
+            const pendingFields = pending.mergeTypeConfig.fields;
+            if (pending.typeName !== typeName || !pendingFields?.[fieldName]) {
+              continue;
+            }
+            const existing = pendingFields[fieldName]!;
+            pendingFields[fieldName] = {
+              ...existing,
+              computed: existing.computed ?? true,
+              contextArguments,
+            };
+            attached = true;
+            break;
+          }
+          if (attached) {
+            continue;
+          }
+          const existing = fieldsConfig[fieldName] ?? {};
+          fieldsConfig[fieldName] = {
+            ...existing,
+            // Force a separate entity hop after the ancestor context is fetched.
+            computed: existing.computed ?? true,
+            contextArguments,
           };
         }
       }
@@ -1638,6 +1732,7 @@ export function getStitchingOptionsFromSupergraphSdl(
     }
     let executor: Executor = buildHTTPExecutor({
       endpoint,
+      // Callers opt into request/body leakage via httpExecutorOpts.
       ...httpExecutorOpts,
     });
     if (globalThis.process?.env?.DEBUG) {
@@ -1766,17 +1861,6 @@ export function getStitchingOptionsFromSupergraphSdl(
         },
       });
     }
-    // Complementary percent decisions are shared across destination (override TO)
-    // and source (override FROM) for the same field/label so exactly one accepts.
-    function getComplementaryHandlers(key: string, possibility: number) {
-      let handlers = complementaryPercentHandlersByKey.get(key);
-      if (!handlers) {
-        handlers = createComplementaryPercentOverrideHandlers(possibility, opts.getRng);
-        complementaryPercentHandlersByKey.set(key, handlers);
-      }
-      return handlers;
-    }
-
     const progressiveOverrideInfosForSubgraph = progressiveOverrideInfos.get(subgraphName);
     if (progressiveOverrideInfosForSubgraph != null) {
       for (const [typeName, fieldInfos] of progressiveOverrideInfosForSubgraph) {
@@ -1795,19 +1879,27 @@ export function getStitchingOptionsFromSupergraphSdl(
           }
 
           const label = fieldInfo.label;
-          const percent = extractPercentageFromLabel(label);
-          if (percent != null) {
-            const possibility = percent / 100;
-            const handlers = getComplementaryHandlers(
-              `${typeName}.${fieldInfo.field}:${label}`,
-              possibility,
-            );
-            fieldConfig.override = handlers.destination;
-          } else if (opts.handleProgressiveOverride) {
-            const progressiveOverrideHandler = opts.handleProgressiveOverride;
-            fieldConfig.override = (context, info) =>
-              progressiveOverrideHandler(label, context, info);
-          }
+          // Destination wins when gateway put this label in the active set.
+          const labelsKey = Symbol.for('hive.gateway.overrideLabels');
+          fieldConfig.override = (context: any, info) => {
+            const active = context?.[labelsKey];
+            if (active == null || typeof active[Symbol.iterator] !== 'function') {
+              // Standalone federation: no gateway labels bag — consult the
+              // live stitchingInfo handler (onStitchingOptions may replace it;
+              // do not capture opts.handleProgressiveOverride at build time).
+              const handler = (
+                info?.schema?.extensions?.stitchingInfo as
+                  { handleProgressiveOverride?: ProgressiveOverrideHandler } | undefined
+              )?.handleProgressiveOverride;
+              return handler ? handler(label, context, info) : false;
+            }
+            for (const enabled of active) {
+              if (enabled === label) {
+                return true;
+              }
+            }
+            return false;
+          };
         }
       }
     }
@@ -1830,19 +1922,25 @@ export function getStitchingOptionsFromSupergraphSdl(
           }
 
           const label = fieldInfo.label;
-          const percent = extractPercentageFromLabel(label);
-          if (percent != null) {
-            const possibility = percent / 100;
-            const handlers = getComplementaryHandlers(
-              `${typeName}.${fieldInfo.field}:${label}`,
-              possibility,
-            );
-            fieldConfig.override = handlers.source;
-          } else if (opts.handleProgressiveOverride) {
-            const progressiveOverrideHandler = opts.handleProgressiveOverride;
-            fieldConfig.override = (context, info) =>
-              !progressiveOverrideHandler(label, context, info);
-          }
+          // Source keeps the field when the destination label is inactive.
+          const labelsKey = Symbol.for('hive.gateway.overrideLabels');
+          fieldConfig.override = (context: any, info) => {
+            const active = context?.[labelsKey];
+            if (active == null || typeof active[Symbol.iterator] !== 'function') {
+              // Live stitchingInfo handler — complementary to destination.
+              const handler = (
+                info?.schema?.extensions?.stitchingInfo as
+                  { handleProgressiveOverride?: ProgressiveOverrideHandler } | undefined
+              )?.handleProgressiveOverride;
+              return handler ? !handler(label, context, info) : true;
+            }
+            for (const enabled of active) {
+              if (enabled === label) {
+                return false;
+              }
+            }
+            return true;
+          };
         }
       }
     }
@@ -2239,16 +2337,6 @@ export function getStitchingOptionsFromSupergraphSdl(
       opts.onSubschemaConfig(subschema as FederationSubschemaConfig);
     }
   }
-  let schemaExtensions: SchemaExtensions | undefined;
-  if (overrideLabels.size) {
-    schemaExtensions = {
-      schemaExtensions: {
-        overrideLabels,
-      },
-      types: {},
-    };
-  }
-
   return {
     subschemas,
     typeDefs: additionalTypeDefs,
@@ -2261,25 +2349,133 @@ export function getStitchingOptionsFromSupergraphSdl(
       },
       fieldConfigMerger,
     },
-    schemaExtensions,
+    // First-class stitch opts — stitchSchemas copies onto stitchingInfo
+    // (no schemaExtensions write for progressive override).
+    ...(Object.keys(contextProviders).length ? { contextProviders } : {}),
+    ...(overrideLabels.size ? { overrideLabels } : {}),
+    ...(opts.handleProgressiveOverride != null
+      ? { handleProgressiveOverride: opts.handleProgressiveOverride }
+      : {}),
+    // Filter join internals then strip public `@fromContext` args — stitch
+    // attaches root proxies after this (proxies must land on the public schema).
+    onStitchedSchema(schema) {
+      const filtered = filterInternalFieldsAndTypes(schema) || schema;
+      return stripContextualArgsFromPublicSchema(filtered);
+    },
   };
 }
 
+export type StitchingOptionsFromSupergraphSdl = Omit<
+  ReturnType<typeof getStitchingOptionsFromSupergraphSdl>,
+  'typeDefs' | 'overrideLabels'
+> &
+  Partial<IStitchSchemasOptions>;
+
 export interface GetStitchedSchemaFromSupergraphSdlOpts extends GetStitchingOptionsFromSupergraphSdlOpts {
   supergraphSdl: string | DocumentNode;
-  onStitchingOptions?(opts: ReturnType<typeof getStitchingOptionsFromSupergraphSdl>): void;
-  onStitchedSchema?(schema: GraphQLSchema): GraphQLSchema | void;
+  /** Mutate stitch options (including `resolvers` / `typeDefs`) before stitch. */
+  onStitchingOptions?(opts: StitchingOptionsFromSupergraphSdl): void;
 }
 
+/**
+ * Build an executable stitched schema from Federation supergraph SDL.
+ * `getStitchingOptionsFromSupergraphSdl` sets `onStitchedSchema` (filter + user
+ * hook); stitch attaches root proxies once on the public schema afterward.
+ * Late root-resolve overrides via `onStitchedSchema` are not auto-marked as
+ * `localFields`. External post-stitch mapSchema is unsupported.
+ */
 export function getStitchedSchemaFromSupergraphSdl(opts: GetStitchedSchemaFromSupergraphSdlOpts) {
   const stitchSchemasOpts = getStitchingOptionsFromSupergraphSdl(opts);
   opts.onStitchingOptions?.(stitchSchemasOpts);
-  let supergraphSchema = stitchSchemas(stitchSchemasOpts);
-  supergraphSchema = filterInternalFieldsAndTypes(supergraphSchema);
-  if (opts.onStitchedSchema) {
-    supergraphSchema = opts.onStitchedSchema(supergraphSchema) || supergraphSchema;
+  return stitchSchemas(stitchSchemasOpts);
+}
+
+function stripContextualArgsFromPublicSchema(schema: GraphQLSchema): GraphQLSchema {
+  const stitchingInfo = schema.extensions?.stitchingInfo as StitchingInfo | undefined;
+  if (!stitchingInfo?.subschemaMap) {
+    return schema;
   }
-  return supergraphSchema;
+  const stripMap = new Map<string, Map<string, Set<string>>>();
+  for (const sub of stitchingInfo.subschemaMap.values()) {
+    if (!sub.merge) {
+      continue;
+    }
+    for (const typeName in sub.merge) {
+      const fields = sub.merge[typeName]?.fields;
+      if (!fields) {
+        continue;
+      }
+      for (const fieldName in fields) {
+        const contextArguments = fields[fieldName]?.contextArguments;
+        if (!contextArguments?.length) {
+          continue;
+        }
+        let fieldMap = stripMap.get(typeName);
+        if (!fieldMap) {
+          fieldMap = new Map();
+          stripMap.set(typeName, fieldMap);
+        }
+        let names = fieldMap.get(fieldName);
+        if (!names) {
+          names = new Set();
+          fieldMap.set(fieldName, names);
+        }
+        for (const ca of contextArguments) {
+          names.add(ca.name);
+        }
+      }
+    }
+  }
+  if (!stripMap.size) {
+    return schema;
+  }
+  return mapSchema(schema, {
+    [MapperKind.OBJECT_FIELD]: (fieldConfig, fieldName, typeName) => {
+      const names = stripMap.get(typeName)?.get(fieldName);
+      if (!names?.size || !fieldConfig.args) {
+        return fieldConfig;
+      }
+      const nextArgs: typeof fieldConfig.args = { ...fieldConfig.args };
+      let changed = false;
+      for (const name of names) {
+        if (Object.prototype.hasOwnProperty.call(nextArgs, name)) {
+          delete nextArgs[name];
+          changed = true;
+        }
+      }
+      return changed ? { ...fieldConfig, args: nextArgs } : fieldConfig;
+    },
+  });
+}
+
+/** Parse join v0.5 `@join__field(contextArguments: [...])` into merge field metadata. */
+function parseJoinContextArguments(
+  joinFieldDirectiveNode: DirectiveNode,
+): MergedFieldContextArgument[] | undefined {
+  const arg = joinFieldDirectiveNode.arguments?.find(
+    argumentNode => argumentNode.name.value === 'contextArguments',
+  );
+  if (arg?.value?.kind !== Kind.LIST) {
+    return undefined;
+  }
+  const result: MergedFieldContextArgument[] = [];
+  for (const item of arg.value.values) {
+    if (item.kind !== Kind.OBJECT) {
+      continue;
+    }
+    const readString = (fieldName: string): string | undefined => {
+      const field = item.fields.find(f => f.name.value === fieldName);
+      return field?.value.kind === Kind.STRING ? field.value.value : undefined;
+    };
+    const name = readString('name');
+    const type = readString('type');
+    const context = readString('context');
+    const selection = readString('selection');
+    if (name && type && context && selection != null) {
+      result.push({ name, type, context, selection });
+    }
+  }
+  return result.length ? result : undefined;
 }
 
 const anyTypeDefinitionNode: ScalarTypeDefinitionNode = {

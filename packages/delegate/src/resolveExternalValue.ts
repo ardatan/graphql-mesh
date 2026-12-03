@@ -5,6 +5,7 @@ import {
   isLeafType,
   isListType,
   locatedError,
+  responsePathAsArray,
   type GraphQLCompositeType,
   type GraphQLError,
   type GraphQLList,
@@ -43,7 +44,9 @@ export function resolveExternalValue<TContext extends Record<string, any>>(
   }
 
   if (result == null) {
-    return reportUnpathedErrorsViaNull(unpathedErrors);
+    // Only path-matching / genuinely unpathed errors — do not let a sibling
+    // field's located error be consumed by an earlier null leaf.
+    return reportUnpathedErrorsViaNull(errorsMatchingResponsePath(unpathedErrors, info));
   }
 
   if (isLeafType(type)) {
@@ -243,30 +246,90 @@ function resolveExternalList<TContext extends Record<string, any>>(
 
 const reportedErrors = new WeakSet<GraphQLError>();
 
-function reportUnpathedErrorsViaNull(unpathedErrors: Array<GraphQLError>) {
-  if (unpathedErrors.length) {
-    const unreportedErrors: Array<GraphQLError> = [];
-    for (const error of unpathedErrors) {
-      if (!reportedErrors.has(error)) {
-        unreportedErrors.push(error);
-        reportedErrors.add(error);
+/**
+ * Keep errors with no path, located errors on this field or its
+ * ancestors/descendants (aliases + list indices), and foreign/invalid paths
+ * that diverge at the root (e.g. `_entities.7.name` under `object.field1`).
+ * Sibling located errors (same parent, different key) must not be attributed
+ * to an unrelated null leaf.
+ */
+function errorsMatchingResponsePath(
+  errors: Array<GraphQLError>,
+  info: GraphQLResolveInfo | undefined,
+): Array<GraphQLError> {
+  if (info?.path == null) {
+    return errors;
+  }
+  const fieldPath = responsePathAsArray(info.path);
+  return errors.filter(error => {
+    const ep = error.path;
+    if (ep == null || ep.length === 0) {
+      return true;
+    }
+    // Accept when one path is a prefix of the other (exact / ancestor /
+    // descendant). Divergent keys after a shared parent are siblings — reject.
+    // Diverging at index 0 is a foreign/invalid path — keep so it still surfaces.
+    const n = Math.min(ep.length, fieldPath.length);
+    for (let i = 0; i < n; i++) {
+      if (ep[i] !== fieldPath[i]) {
+        return i === 0;
       }
     }
+    return true;
+  });
+}
 
-    if (unreportedErrors.length) {
-      const unreportedError = unreportedErrors[0];
-      if (unreportedErrors.length === 1 && unreportedError) {
-        return locatedError(unreportedError, undefined, unreportedError.path);
-      }
+function locateForNullLeaf(error: GraphQLError): GraphQLError {
+  return locatedError(error, undefined, error.path);
+}
 
-      return new AggregateError(
-        unreportedErrors.map(e => locatedError(e, undefined, e.path)),
-        unreportedErrors.map(error => error.message).join(', \n'),
-      );
+function aggregateLocated(errors: Array<GraphQLError>): GraphQLError | AggregateError {
+  const located = errors.map(locateForNullLeaf);
+  if (located.length === 1) {
+    return located[0]!;
+  }
+  return new AggregateError(located, located.map(error => error.message).join(', \n'));
+}
+
+function reportUnpathedErrorsViaNull(unpathedErrors: Array<GraphQLError>) {
+  if (!unpathedErrors.length) {
+    return null;
+  }
+  const unreported: Array<GraphQLError> = [];
+  for (const error of unpathedErrors) {
+    if (!reportedErrors.has(error)) {
+      unreported.push(error);
     }
   }
+  if (!unreported.length) {
+    return null;
+  }
 
-  return null;
+  const pathed = unreported.filter(e => e.path != null && e.path.length > 0);
+  const genuinelyUnpathed = unreported.filter(e => e.path == null || e.path.length === 0);
+
+  // Genuinely unpathed leftovers cannot be claimed by a later distinct path —
+  // flush all of them now (alone or alongside the first matching pathed error)
+  // so none are silently dropped when there is only one null leaf.
+  // @graphql-tools/executor expands AggregateError into per-error response
+  // entries (message + extensions); stock graphql-js joins the wrapper message.
+  if (genuinelyUnpathed.length) {
+    for (const error of genuinelyUnpathed) {
+      reportedErrors.add(error);
+    }
+    if (pathed.length) {
+      const first = pathed[0]!;
+      reportedErrors.add(first);
+      return aggregateLocated([first, ...genuinelyUnpathed]);
+    }
+    return aggregateLocated(genuinelyUnpathed);
+  }
+
+  // Pathed-only: one locatedError per null leaf so each path keeps extensions;
+  // remaining pathed errors stay for later null leaves.
+  const first = pathed[0]!;
+  reportedErrors.add(first);
+  return locateForNullLeaf(first);
 }
 
 function getReturnType(info: GraphQLResolveInfo | undefined): GraphQLOutputType {

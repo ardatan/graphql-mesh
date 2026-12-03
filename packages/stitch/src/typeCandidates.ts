@@ -1,10 +1,14 @@
 import {
+  GraphQLInterfaceType,
   isDirective,
+  isInterfaceType,
   isIntrospectionType,
   isNamedType,
+  isObjectType,
   isSpecifiedScalarType,
   type DocumentNode,
   type GraphQLDirective,
+  type GraphQLFieldConfig,
   type GraphQLNamedType,
   type GraphQLObjectType,
   type GraphQLSchema,
@@ -256,7 +260,63 @@ export function buildTypes<TContext = Record<string, any>>({
     }
   }
 
+  // GraphQL 17: implementation fields must not be deprecated unless the
+  // interface field is too. Canonical Product merges can keep `@deprecated`
+  // while IProduct does not — promote the reason onto the interface field.
+  promoteInterfaceDeprecationsFromImplementations(typeMap);
+
   return rewireTypes(typeMap, directives);
+}
+
+/**
+ * When an object field is deprecated but the matching interface field is not,
+ * copy `deprecationReason` onto the interface field so the stitched schema
+ * validates under GraphQL 17.
+ */
+function promoteInterfaceDeprecationsFromImplementations(
+  typeMap: Record<string, GraphQLNamedType>,
+): void {
+  for (const type of Object.values(typeMap)) {
+    if (!isObjectType(type)) {
+      continue;
+    }
+    const objectFields = type.getFields();
+    for (const iface of type.getInterfaces()) {
+      // Prefer the typeMap copy (may already have been updated this pass).
+      const ifaceType = typeMap[iface.name];
+      if (!isInterfaceType(ifaceType)) {
+        continue;
+      }
+      const ifaceConfig = ifaceType.toConfig();
+      // gql17 toConfig() fields are GraphQLFieldNormalizedConfig — rebuild via a
+      // plain FieldConfig map so deprecationReason assignment typechecks.
+      const fields: Record<string, GraphQLFieldConfig<any, any>> = {
+        ...ifaceConfig.fields,
+      };
+      let changed = false;
+      for (const fieldName of Object.keys(fields)) {
+        const objectField = objectFields[fieldName];
+        const ifaceField = fields[fieldName];
+        if (
+          objectField?.deprecationReason != null &&
+          ifaceField != null &&
+          ifaceField.deprecationReason == null
+        ) {
+          fields[fieldName] = {
+            ...ifaceField,
+            deprecationReason: objectField.deprecationReason,
+          };
+          changed = true;
+        }
+      }
+      if (changed) {
+        typeMap[iface.name] = new GraphQLInterfaceType({
+          ...ifaceConfig,
+          fields,
+        });
+      }
+    }
+  }
 }
 
 function onTypeConflictToCandidateSelector<TContext = Record<string, any>>(

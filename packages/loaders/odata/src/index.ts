@@ -20,8 +20,8 @@ import {
   GraphQLISO8601Duration,
   GraphQLJSON,
 } from 'graphql-scalars';
+import { joinUrlPreservingPathAmpersands } from 'json-machete';
 import { pascalCase } from 'pascal-case';
-import urljoin from 'url-join';
 import { type Logger } from '@graphql-hive/logger';
 import { process } from '@graphql-mesh/cross-helpers';
 import { parseInterpolationStrings, stringInterpolator } from '@graphql-mesh/string-interpolation';
@@ -156,7 +156,7 @@ export async function loadNonExecutableGraphQLSchemaFromOData(
 
   const aliasNamespaceMap = new Map<string, string>();
 
-  const metadataUrl = urljoin(endpoint, '$metadata');
+  const metadataUrl = joinUrlPreservingPathAmpersands(endpoint, '$metadata');
   const metadataText = await readFileOrUrl<string>(source || metadataUrl, {
     allowUnknownExtensions: true,
     cwd: baseDir,

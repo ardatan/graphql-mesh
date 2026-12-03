@@ -25,3 +25,9 @@ CI duration knobs: `BENCH_DURATION`, `BENCH_WARMUP_TIME`, `BENCH_WARMUP_ITERATIO
 - `bench/federation-example/federation-example.bench.ts` — HTTP load against `@graphql-hive/gateway`
   binary, Tools QP vs `HIVE_ROUTER_RUNTIME` (needs `@graphql-hive/router-runtime`). Ported from
   Gateway `e2e/federation-example/federation-example.bench.ts`.
+
+Hop counts for the 80-subgraph ecommerce fixture are written by
+`bench/write-planning-large-hops.mts` → `bench/planning-large-hops.json` for the sticky PR comment.
+Sticky **fails** if Mesh hops > master hops or Mesh hops > Hive Router QP hops (no
+`ceil(Hive×1.15)+2` cushion). Unit fold-gates still assert the band locally. No cold plan-time Hz
+suite.

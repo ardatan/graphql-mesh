@@ -52,13 +52,13 @@
   },
   "dependencies": {
     "@graphql-tools/delegate": "workspace:*",
-    "@graphql-tools/schema": "^11.0.9",
-    "@graphql-tools/utils": "^13.2.2",
+    "@graphql-tools/schema": "^11.0.10",
+    "@graphql-tools/utils": "^13.2.3",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "tslib": "^2.9.1"
   },
   "devDependencies": {
-    "@graphql-tools/mock": "^10.1.4",
+    "@graphql-tools/mock": "^10.1.5",
     "graphql": "17.1.0"
   },
   "publishConfig": {
