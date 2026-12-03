@@ -5,7 +5,7 @@ import { setMenu, useMenu } from 'nextra-theme-docs';
 import { Anchor, CallToAction, Search } from '@theguild/components';
 import { ForAgentsMenu } from './for-agents-menu';
 import { MeshLogo } from './mesh-logo';
-import { CONTACT_HREF } from './site-links';
+import { HELP_SECTION_HREF } from './site-links';
 
 const HamburgerButton: FC = () => {
   const open = useMenu();
@@ -80,14 +80,11 @@ export const SiteHeader: FC<{ children?: ReactNode }> = ({ children }) => {
           <ForAgentsMenu className="ml-4" />
           <CallToAction
             variant="tertiary"
-            href={CONTACT_HREF}
+            href={HELP_SECTION_HREF}
             className="ml-4 max-lg:hidden"
-            title="Contact us by email"
+            title="Need Help"
           >
             Contact us
-          </CallToAction>
-          <CallToAction variant="primary" href="/docs" className="ml-4">
-            Docs
           </CallToAction>
         </div>
         <ForAgentsMenu className="md:hidden" />

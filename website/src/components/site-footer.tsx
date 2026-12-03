@@ -2,7 +2,13 @@ import type { FC } from 'react';
 import { FaDiscord, FaGithub, FaHeart, FaLinkedinIn, FaXTwitter, FaYoutube } from 'react-icons/fa6';
 import { Anchor, CallToAction } from '@theguild/components';
 import { MeshLogo } from './mesh-logo';
-import { CONTACT_HREF, SOCIAL_LINKS, SPONSOR_HREF, SPONSOR_SECTION_ID } from './site-links';
+import {
+  CONTACT_HREF,
+  HELP_SECTION_ID,
+  SOCIAL_LINKS,
+  SPONSOR_HREF,
+  SPONSOR_SECTION_ID,
+} from './site-links';
 
 const SOCIAL_ICONS = {
   github: FaGithub,
@@ -53,8 +59,9 @@ export const SiteFooter: FC = () => {
           </section>
 
           <section
+            id={HELP_SECTION_ID}
             aria-labelledby="help-heading"
-            className="flex flex-col border-t border-beige-400/60 pt-10 md:border-t-0 md:border-l md:pt-0 md:pl-12 dark:border-neutral-700/60"
+            className="flex scroll-mt-28 flex-col border-t border-beige-400/60 pt-10 md:border-t-0 md:border-l md:pt-0 md:pl-12 dark:border-neutral-700/60"
           >
             <h2
               id="help-heading"
@@ -63,7 +70,7 @@ export const SiteFooter: FC = () => {
               Need Help?
             </h2>
             <p className="mt-3 max-w-md">
-              Using GraphQL Mesh, or thinking about it? Have a question? Get in touch for
+              Need help? Using GraphQL Mesh, or thinking about it? Have a question? Get in touch for
               collaboration, feedback, consulting, and support.
             </p>
             <div className="mt-auto pt-6">
