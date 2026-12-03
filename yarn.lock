@@ -7082,7 +7082,7 @@ __metadata:
     "@types/react": "npm:19.3.0"
     apollo-server-micro: "npm:3.13.0"
     graphql: "npm:17.1.0"
-    micro: "npm:10.0.1"
+    micro: "npm:10.0.2"
     next: "npm:16.4.5"
     react: "npm:19.3.1"
     react-dom: "npm:19.3.1"
@@ -34068,16 +34068,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"micro@npm:10.0.1":
-  version: 10.0.1
-  resolution: "micro@npm:10.0.1"
+"micro@npm:10.0.2":
+  version: 10.0.2
+  resolution: "micro@npm:10.0.2"
   dependencies:
     arg: "npm:4.1.0"
     content-type: "npm:1.0.4"
     raw-body: "npm:2.4.1"
   bin:
     micro: dist/src/bin/micro.js
-  checksum: 10c0/aab42f3cab0d0b494c3fef63759c38556c649d8f3c56813c6c1e2d7399fa702e9c127bdf72767fba91d7fae9a016ffb6741f2e1bebe1d53cf0a42a92a244b586
+  checksum: 10c0/177d367310dccc3c695c730b6c997684bfd50598160a83e6b78034e9615b6406bade4ee333015a83f61e4d089edb519d9ae38448a9e231a85c57df24f77952e8
   languageName: node
   linkType: hard
 
