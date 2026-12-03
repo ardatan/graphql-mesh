@@ -1,5 +1,5 @@
 import type { FC } from 'react';
-import { FaDiscord, FaGithub, FaLinkedinIn, FaXTwitter, FaYoutube } from 'react-icons/fa6';
+import { FaDiscord, FaGithub, FaHeart, FaLinkedinIn, FaXTwitter, FaYoutube } from 'react-icons/fa6';
 import { Anchor, CallToAction } from '@theguild/components';
 import { MeshLogo } from './mesh-logo';
 import { CONTACT_HREF, SOCIAL_LINKS, SPONSOR_HREF, SPONSOR_SECTION_ID } from './site-links';
@@ -39,12 +39,15 @@ export const SiteFooter: FC = () => {
               Support GraphQL Mesh
             </h2>
             <p className="mt-3 max-w-md">
-              GraphQL Mesh is open source. Sponsorship keeps maintenance, new protocol support, and
-              the docs moving.
+              GraphQL Mesh is built and maintained in the open for everyone who wants to federate
+              GraphQL and non-GraphQL APIs into a Supergraph. If GraphQL Mesh helps you or your team
+              ship with more confidence, consider sponsoring the project. Your support funds ongoing
+              maintenance, new protocol support, and the docs.
             </p>
             <div className="mt-auto pt-6">
               <CallToAction variant="primary" href={SPONSOR_HREF} newWindow>
-                Sponsor
+                <FaHeart className="size-4" aria-hidden="true" />
+                Sponsor the project
               </CallToAction>
             </div>
           </section>
