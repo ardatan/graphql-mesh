@@ -13,7 +13,7 @@ Stop synthesizing classic resolvers for `@resolveTo` directives in `additionalTy
 - `FederationMerger` (`@graphql-mesh/merger-federation`) composes single-source schemas when `additionalTypeDefs` uses `@resolveTo` and attaches the backbone executor to `schema.extensions`.
 - `stitchSchemas` (`@graphql-tools/stitch`) records fields introduced by `ObjectTypeExtension` / `InterfaceTypeExtension` in `stitchingInfo.localFields` so `extend type ... { field @resolveTo(...) }` works without stub resolvers.
 - User-written `additionalResolvers` and `@pubsubOperation` subscriptions remain on the classic resolver path.
-- `getAdditionalResolversFromTypeDefs` in `@graphql-mesh/utils` is deprecated in favor of `ensureResolveToDirectiveDefinition`, `hasResolveToDirective`, and `hasResolveToDirectiveDefinition`.
+- `getAdditionalResolversFromTypeDefs` in `@graphql-mesh/utils` is removed in favor of `ensureResolveToDirectiveDefinition`, `hasResolveToDirective`, and `hasResolveToDirectiveDefinition`.
 
 Migration:
 

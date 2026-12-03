@@ -1,12 +1,5 @@
-import type {
-  ConstObjectValueNode,
-  ConstValueNode,
-  DocumentNode,
-  FieldDefinitionNode,
-} from 'graphql';
+import type { DocumentNode } from 'graphql';
 import { Kind, parse, visit } from 'graphql';
-import type { YamlConfig } from '@graphql-mesh/types';
-import type { resolveAdditionalResolvers } from './resolve-additional-resolvers.js';
 
 export const RESOLVE_TO_DIRECTIVE_DEFINITION = /* GraphQL */ `
   scalar ResolveToSourceArgs
@@ -94,84 +87,4 @@ export function ensureResolveToDirectiveDefinition(
     return [parse(RESOLVE_TO_DIRECTIVE_DEFINITION), ...additionalTypeDefs];
   }
   return additionalTypeDefs;
-}
-
-function parseObject(ast: ConstObjectValueNode): any {
-  const value = Object.create(null);
-  ast.fields.forEach(field => {
-    value[field.name.value] = parseLiteral(field.value);
-  });
-
-  return value;
-}
-
-function parseLiteral(ast: ConstValueNode): any {
-  switch (ast.kind) {
-    case Kind.STRING:
-    case Kind.BOOLEAN:
-      return ast.value;
-    case Kind.INT:
-    case Kind.FLOAT:
-      return parseFloat(ast.value);
-    case Kind.OBJECT:
-      return parseObject(ast);
-    case Kind.LIST:
-      return ast.values.map(n => parseLiteral(n));
-    case Kind.NULL:
-      return null;
-  }
-}
-
-/**
- * @deprecated `@resolveTo` directives in `additionalTypeDefs` are passed
- * through to the stitch backbone directly rather than synthesized into classic
- * resolvers. Retained only for callers inspecting `@resolveTo` AST arguments.
- */
-export function getAdditionalResolversFromTypeDefs(
-  additionalTypeDefs: DocumentNode[],
-): (
-  | string
-  | YamlConfig.AdditionalStitchingBatchResolverObject
-  | YamlConfig.AdditionalStitchingResolverObject
-  | YamlConfig.AdditionalSubscriptionObject
-)[] {
-  const additionalResolversFromTypeDefs: Parameters<typeof resolveAdditionalResolvers>[1] = [];
-  function handleFieldNode(targetTypeName: string, fieldNode: FieldDefinitionNode) {
-    if (fieldNode.directives?.length) {
-      const resolveToDef = fieldNode.directives.find(d => d.name.value === 'resolveTo');
-      if (resolveToDef != null) {
-        const resolveToArgumentMap: any = {};
-        for (const resolveToArg of resolveToDef.arguments) {
-          const resolveToArgName = resolveToArg.name.value;
-          resolveToArgumentMap[resolveToArgName] = parseLiteral(resolveToArg.value);
-        }
-        additionalResolversFromTypeDefs.push({
-          targetTypeName,
-          targetFieldName: fieldNode.name.value,
-          ...resolveToArgumentMap,
-        });
-      }
-    }
-  }
-  additionalTypeDefs?.forEach(typeDefs => {
-    visit(typeDefs, {
-      ObjectTypeDefinition(objectNode) {
-        objectNode.fields?.forEach(fieldNode => handleFieldNode(objectNode.name.value, fieldNode));
-      },
-      ObjectTypeExtension(objectNode) {
-        objectNode.fields?.forEach(fieldNode => handleFieldNode(objectNode.name.value, fieldNode));
-      },
-      InterfaceTypeDefinition(interfaceNode) {
-        interfaceNode.fields?.forEach(fieldNode =>
-          handleFieldNode(interfaceNode.name.value, fieldNode),
-        );
-      },
-      InterfaceTypeExtension(interfaceNode) {
-        interfaceNode.fields?.forEach(fieldNode =>
-          handleFieldNode(interfaceNode.name.value, fieldNode),
-        );
-      },
-    });
-  });
-  return additionalResolversFromTypeDefs;
 }
