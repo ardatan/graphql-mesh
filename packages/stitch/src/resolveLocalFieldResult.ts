@@ -2,6 +2,7 @@ import {
   getNamedType,
   isAbstractType,
   Kind,
+  type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLResolveInfo,
   type SelectionNode,
@@ -73,12 +74,36 @@ export function resolveLocalFieldResult<TContext extends Record<string, any> = R
   context: TContext,
   info: GraphQLResolveInfo,
   stitchingInfo = getStitchingInfo<TContext>(info.schema),
-  providedFields?: ReadonlySet<string>,
+  providedFields?: ReadonlySet<string> | ReadonlyMap<string, ReadonlySet<string>>,
+  fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
 ): any {
   if (stitchingInfo == null || result == null) {
     return result;
   }
-  return resolveOne(result, context, info, stitchingInfo, providedFields);
+  return resolveOne(result, context, info, stitchingInfo, providedFields, fieldNodesByField);
+}
+
+function fragmentTypeApplies(
+  info: GraphQLResolveInfo,
+  typeConditionName: string | undefined,
+  typeName: string,
+): boolean {
+  if (typeConditionName == null || typeConditionName === typeName) {
+    return true;
+  }
+  const schema = info.schema;
+  if (schema == null) {
+    return true;
+  }
+  const condType = schema.getType(typeConditionName);
+  const targetType = schema.getType(typeName);
+  if (condType == null || targetType == null) {
+    return false;
+  }
+  if (isAbstractType(condType)) {
+    return !isAbstractType(targetType) ? schema.isSubType(condType, targetType as any) : true;
+  }
+  return condType === targetType;
 }
 
 // selections the value does not cover, so only those get delegated;
@@ -88,6 +113,8 @@ function getMissingSelections(
   value: unknown,
   selections: readonly SelectionNode[],
   fragments: Record<string, FragmentDefinitionNode> = {},
+  info?: GraphQLResolveInfo,
+  typeName?: string,
 ): SelectionNode[] {
   if (value == null || typeof value !== 'object') {
     return [...selections];
@@ -96,7 +123,20 @@ function getMissingSelections(
   const missing: SelectionNode[] = [];
   for (const selection of selections) {
     if (selection.kind === Kind.INLINE_FRAGMENT) {
-      const sub = getMissingSelections(value, selection.selectionSet.selections, fragments);
+      if (
+        info != null &&
+        typeName != null &&
+        !fragmentTypeApplies(info, selection.typeCondition?.name.value, typeName)
+      ) {
+        continue;
+      }
+      const sub = getMissingSelections(
+        value,
+        selection.selectionSet.selections,
+        fragments,
+        info,
+        typeName,
+      );
       if (sub.length) {
         missing.push({
           ...selection,
@@ -111,7 +151,20 @@ function getMissingSelections(
         missing.push(selection);
         continue;
       }
-      const sub = getMissingSelections(value, fragment.selectionSet.selections, fragments);
+      if (
+        info != null &&
+        typeName != null &&
+        !fragmentTypeApplies(info, fragment.typeCondition.name.value, typeName)
+      ) {
+        continue;
+      }
+      const sub = getMissingSelections(
+        value,
+        fragment.selectionSet.selections,
+        fragments,
+        info,
+        typeName,
+      );
       if (sub.length) {
         missing.push({
           kind: Kind.INLINE_FRAGMENT,
@@ -197,13 +250,15 @@ function resolveOne<TContext extends Record<string, any>>(
   context: TContext,
   info: GraphQLResolveInfo,
   stitchingInfo: StitchingInfo<TContext>,
-  providedFields?: ReadonlySet<string>,
+  providedFields?: ReadonlySet<string> | ReadonlyMap<string, ReadonlySet<string>>,
+  fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
 ): any {
   if (Array.isArray(value)) {
     return value.map(item =>
       handleMaybePromise(
         () => item,
-        resolvedItem => resolveOne(resolvedItem, context, info, stitchingInfo, providedFields),
+        resolvedItem =>
+          resolveOne(resolvedItem, context, info, stitchingInfo, providedFields, fieldNodesByField),
       ),
     );
   }
@@ -225,43 +280,89 @@ function resolveOne<TContext extends Record<string, any>>(
   }
   let selections = info.fieldNodes.flatMap(fieldNode => fieldNode.selectionSet?.selections ?? []);
   let skippedTypenameDep = false;
-  if (providedFields?.size) {
+  const effectiveProvided =
+    providedFields instanceof Map ? providedFields.get(typeName) : providedFields;
+  if (effectiveProvided?.size) {
     // Local field resolvers are excluded from the required selection, but
     // their declared selectionSet dependencies (fieldNodesByField) must still
-    // be hydrated when absent from the parent. Skip `__typename` — merge always
+    // be hydrated when absent from the parent. Skip `__typename` - merge always
     // stamps it on the payload, and injecting it as a "missing" dep spuriously
     // delegates when the payload + local resolvers already cover the request.
     // Also skip deps already present on the value (e.g. merge-key `id`).
     const dependencySelections: SelectionNode[] = [];
-    const fieldDeps = stitchingInfo.fieldNodesByField?.[typeName];
-    selections = selections.filter(selection => {
-      if (selection.kind !== Kind.FIELD || !providedFields.has(selection.name.value)) {
-        return true;
-      }
-      const deps = fieldDeps?.[selection.name.value];
-      if (deps?.length) {
-        for (const dep of deps) {
-          if (dep.name.value === '__typename') {
-            skippedTypenameDep = true;
+    const fieldDeps = fieldNodesByField?.[typeName] ?? stitchingInfo.fieldNodesByField?.[typeName];
+    const filterSelections = (nodes: readonly SelectionNode[]): SelectionNode[] => {
+      const kept: SelectionNode[] = [];
+      for (const selection of nodes) {
+        if (selection.kind === Kind.FIELD) {
+          if (!effectiveProvided.has(selection.name.value)) {
+            kept.push(selection);
             continue;
           }
-          // Skip only when the dependency selection is fully present. Own
-          // properties set to undefined and partial nested objects (e.g.
-          // `seller: { id }` while deps need `seller { name }`) still hydrate.
-          const depMissing = getMissingSelections(objectValue, [dep], info.fragments);
-          if (!depMissing.length) {
+          const deps = fieldDeps?.[selection.name.value];
+          if (deps?.length) {
+            for (const dep of deps) {
+              if (dep.name.value === '__typename') {
+                skippedTypenameDep = true;
+                continue;
+              }
+              // Skip only when the dependency selection is fully present. Own
+              // properties set to undefined and partial nested objects (e.g.
+              // `seller: { id }` while deps need `seller { name }`) still hydrate.
+              const depMissing = getMissingSelections(
+                objectValue,
+                [dep],
+                info.fragments,
+                info,
+                typeName,
+              );
+              if (!depMissing.length) {
+                continue;
+              }
+              dependencySelections.push(dep);
+            }
+          }
+          continue;
+        }
+        if (selection.kind === Kind.INLINE_FRAGMENT) {
+          if (!fragmentTypeApplies(info, selection.typeCondition?.name.value, typeName)) {
             continue;
           }
-          dependencySelections.push(dep);
+          const sub = filterSelections(selection.selectionSet.selections);
+          if (sub.length) {
+            kept.push({
+              ...selection,
+              selectionSet: { kind: Kind.SELECTION_SET, selections: sub },
+            });
+          }
+          continue;
+        }
+        const fragment = info.fragments[selection.name.value];
+        if (fragment == null) {
+          kept.push(selection);
+          continue;
+        }
+        if (!fragmentTypeApplies(info, fragment.typeCondition.name.value, typeName)) {
+          continue;
+        }
+        const sub = filterSelections(fragment.selectionSet.selections);
+        if (sub.length) {
+          kept.push({
+            kind: Kind.INLINE_FRAGMENT,
+            typeCondition: fragment.typeCondition,
+            directives: [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+            selectionSet: { kind: Kind.SELECTION_SET, selections: sub },
+          });
         }
       }
-      return false;
-    });
+      return kept;
+    };
+    selections = filterSelections(selections);
     if (dependencySelections.length) {
       selections = [...selections, ...dependencySelections];
     }
   }
-  const missingSelections = getMissingSelections(value, selections, info.fragments);
+  const missingSelections = getMissingSelections(value, selections, info.fragments, info, typeName);
   if (!missingSelections.length) {
     // No-fetch path: when we skipped a `__typename` dependency, stamp it on a
     // copy (do not invent one for abstract return types).

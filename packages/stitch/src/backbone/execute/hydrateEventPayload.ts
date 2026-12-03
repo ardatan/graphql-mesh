@@ -2,6 +2,7 @@ import {
   getNamedType,
   isAbstractType,
   isInterfaceType,
+  isLeafType,
   isObjectType,
   Kind,
   type FieldNode,
@@ -16,6 +17,8 @@ import {
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { resolveLocalFieldResult } from '../../resolveLocalFieldResult.js';
+import { readResolveToConfig } from '../plan/resolveTo/config.js';
+import type { PathSegment, StitchPlanNode } from '../types.js';
 
 /**
  * Shallow own-property copy that keeps prototype, symbols and non-enumerable
@@ -52,15 +55,24 @@ export function hydrateEventPayload(
   context: Record<string, any>,
   info: GraphQLResolveInfo,
   stitchingInfo: StitchingInfo,
+  fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
 ): MaybePromise<unknown> {
-  const returnTypeName = getNamedType(info.returnType).name;
-  const provided = stitchingInfo.localFields?.get(returnTypeName);
+  const returnType = getNamedType(info.returnType);
+  const shouldMerge =
+    stitchingInfo.mergedTypes[returnType.name] != null || isAbstractType(returnType);
   return handleMaybePromise(
     () =>
-      stitchingInfo.mergedTypes[returnTypeName] != null
-        ? resolveLocalFieldResult(value, context, info, stitchingInfo, provided)
+      shouldMerge
+        ? resolveLocalFieldResult(
+            value,
+            context,
+            info,
+            stitchingInfo,
+            stitchingInfo.localFields,
+            fieldNodesByField,
+          )
         : value,
-    hydrated => hydrateNestedSelections(hydrated, context, info, stitchingInfo),
+    hydrated => hydrateNestedSelections(hydrated, context, info, stitchingInfo, fieldNodesByField),
   );
 }
 
@@ -69,6 +81,7 @@ function hydrateNestedSelections(
   context: Record<string, any>,
   info: GraphQLResolveInfo,
   stitchingInfo: StitchingInfo,
+  fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
 ): MaybePromise<unknown> {
   if (value == null || typeof value !== 'object') {
     return value;
@@ -76,7 +89,9 @@ function hydrateNestedSelections(
   if (Array.isArray(value)) {
     // resolveLocalFieldResult maps lists to per-item (possibly pending) values.
     const settle = (items: unknown[]): MaybePromise<unknown[]> => {
-      const mapped = items.map(item => hydrateNestedSelections(item, context, info, stitchingInfo));
+      const mapped = items.map(item =>
+        hydrateNestedSelections(item, context, info, stitchingInfo, fieldNodesByField),
+      );
       return mapped.some(isPromise) ? Promise.all(mapped) : mapped;
     };
     return value.some(isPromise) ? Promise.all(value).then(settle) : settle(value);
@@ -121,7 +136,7 @@ function hydrateNestedSelections(
   let chain: MaybePromise<void>;
   for (const fieldNode of fieldNodes) {
     const field = fields[fieldNode.name.value];
-    if (field == null) {
+    if (field == null || readResolveToConfig(field) != null) {
       continue;
     }
     const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
@@ -146,7 +161,14 @@ function hydrateNestedSelections(
       () => previous,
       () =>
         handleMaybePromise(
-          () => hydrateEventPayload(objectValue[payloadKey], context, nestedInfo, stitchingInfo),
+          () =>
+            hydrateEventPayload(
+              objectValue[payloadKey],
+              context,
+              nestedInfo,
+              stitchingInfo,
+              fieldNodesByField,
+            ),
           hydrated => {
             if (hydrated !== objectValue[payloadKey]) {
               writes.push([writeKey, hydrated]);
@@ -289,4 +311,223 @@ function buildNestedSubscribeInfo(
       typename: parentType.name,
     },
   };
+}
+
+type PathTrie = Map<string, PathTrie>;
+
+function collectTopContinueFlattenPaths(node: StitchPlanNode, out: PathSegment[][]): void {
+  if (node.kind === 'Fetch' || node.kind === 'Island') {
+    if (node.flattenPaths?.length) {
+      out.push(...node.flattenPaths);
+    }
+    return;
+  }
+  if (node.kind === 'BatchFetch') {
+    for (const alias of node.aliases) {
+      out.push(...alias.flattenPaths);
+    }
+    return;
+  }
+  if (node.kind === 'Parallel' || node.kind === 'Sequence') {
+    for (const child of node.nodes) {
+      collectTopContinueFlattenPaths(child, out);
+    }
+    return;
+  }
+  if (node.kind === 'Condition') {
+    if (node.ifClause) {
+      collectTopContinueFlattenPaths(node.ifClause, out);
+    }
+    if (node.elseClause) {
+      collectTopContinueFlattenPaths(node.elseClause, out);
+    }
+  }
+}
+
+function collectAllFieldNodes(
+  selections: readonly SelectionNode[],
+  concreteType: GraphQLObjectType | GraphQLInterfaceType,
+  info: GraphQLResolveInfo,
+  into = new Map<string, FieldNode>(),
+): FieldNode[] {
+  for (const selection of selections) {
+    if (selection.kind === Kind.FIELD) {
+      const responseKey = selection.alias?.value ?? selection.name.value;
+      if (!into.has(responseKey)) {
+        into.set(responseKey, selection);
+      }
+    } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+      if (fragmentApplies(info.schema, selection.typeCondition?.name.value, concreteType)) {
+        collectAllFieldNodes(selection.selectionSet.selections, concreteType, info, into);
+      }
+    } else {
+      const fragment = info.fragments[selection.name.value];
+      if (
+        fragment != null &&
+        fragmentApplies(info.schema, fragment.typeCondition.name.value, concreteType)
+      ) {
+        collectAllFieldNodes(fragment.selectionSet.selections, concreteType, info, into);
+      }
+    }
+  }
+  return [...into.values()];
+}
+
+function cloneWritableValue(value: unknown, declaredType: GraphQLNamedType | undefined): unknown {
+  if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(item => cloneWritableValue(item, declaredType));
+  }
+  if (declaredType != null && isLeafType(declaredType)) {
+    return value;
+  }
+  const owned = cloneRecord(value as Record<string, unknown>);
+  if (
+    typeof owned.__typename !== 'string' &&
+    declaredType != null &&
+    isObjectType(declaredType) &&
+    !isAbstractType(declaredType)
+  ) {
+    owned.__typename = declaredType.name;
+  }
+  return owned;
+}
+
+/**
+ * Prepare event payload parents along paths targeted by `Subscription.continue`
+ * hops: ensure nested objects/arrays are event-owned writable clones (never
+ * mutating frozen or shared publisher payloads) and materialize aliased parent
+ * keys from schema field names without colliding with sibling selections.
+ */
+export function prepareEventParentsForContinue(
+  data: Record<string, any>,
+  responseKey: string,
+  continueNode: StitchPlanNode,
+  info: GraphQLResolveInfo,
+): void {
+  const rootValue = data[responseKey];
+  if (rootValue == null || typeof rootValue !== 'object') {
+    return;
+  }
+  const flattenPaths: PathSegment[][] = [];
+  collectTopContinueFlattenPaths(continueNode, flattenPaths);
+  const trie: PathTrie = new Map();
+  for (const fp of flattenPaths) {
+    if (fp.length <= 1 || fp[0] !== responseKey) {
+      continue;
+    }
+    let cursor = trie;
+    for (let i = 1; i < fp.length; i++) {
+      const seg = String(fp[i]);
+      let next = cursor.get(seg);
+      if (!next) {
+        next = new Map();
+        cursor.set(seg, next);
+      }
+      cursor = next;
+    }
+  }
+  if (!trie.size) {
+    return;
+  }
+
+  const walk = (
+    value: unknown,
+    declaredType: GraphQLNamedType | undefined,
+    selections: readonly SelectionNode[],
+    needed: PathTrie,
+  ): unknown => {
+    if (value == null || typeof value !== 'object') {
+      return value;
+    }
+    if (Array.isArray(value)) {
+      return value.map(item => walk(item, declaredType, selections, needed));
+    }
+    if (!needed.size) {
+      return cloneWritableValue(value, declaredType);
+    }
+    const obj = value as Record<string, unknown>;
+    const concreteType =
+      declaredType != null ? resolveConcreteType(info.schema, declaredType, obj) : undefined;
+    const owned = cloneRecord(obj);
+    if (concreteType == null) {
+      return owned;
+    }
+    if (typeof owned.__typename !== 'string' && isObjectType(concreteType)) {
+      owned.__typename = concreteType.name;
+    }
+    const compositeFields = collectCompositeFieldNodes(selections, concreteType, info);
+    const byResponseKey = new Map<string, FieldNode>();
+    for (const fn of compositeFields) {
+      byResponseKey.set(fn.alias?.value ?? fn.name.value, fn);
+    }
+    const allFields = collectAllFieldNodes(selections, concreteType, info);
+    const fields = concreteType.getFields();
+
+    // Snapshot sibling selections whose schema field name matches an alias
+    // response key we are about to write, so schema-field fallback in
+    // projection never reads the aliased value.
+    for (const childResponseKey of needed.keys()) {
+      const childNode = byResponseKey.get(childResponseKey);
+      if (
+        childNode?.alias == null ||
+        childResponseKey === childNode.name.value ||
+        !hasOwn(obj, childNode.name.value)
+      ) {
+        continue;
+      }
+      const shadowsSchemaField = fields[childResponseKey] != null;
+      if (!shadowsSchemaField && hasOwn(obj, childResponseKey)) {
+        continue;
+      }
+      for (const other of allFields) {
+        const otherResponseKey = other.alias?.value ?? other.name.value;
+        if (
+          other.name.value === childResponseKey &&
+          otherResponseKey !== childResponseKey &&
+          !hasOwn(owned, otherResponseKey)
+        ) {
+          owned[otherResponseKey] = hasOwn(obj, childResponseKey) ? obj[childResponseKey] : null;
+        }
+      }
+    }
+
+    for (const [childResponseKey, grandChildren] of needed) {
+      const childNode = byResponseKey.get(childResponseKey);
+      if (childNode == null) {
+        continue;
+      }
+      const schemaField = fields[childNode.name.value];
+      if (schemaField == null) {
+        continue;
+      }
+      const shadowsSchemaField =
+        childNode.alias != null &&
+        childResponseKey !== childNode.name.value &&
+        fields[childResponseKey] != null;
+      const sourceVal =
+        !shadowsSchemaField && hasOwn(obj, childResponseKey)
+          ? obj[childResponseKey]
+          : hasOwn(obj, childNode.name.value)
+            ? obj[childNode.name.value]
+            : undefined;
+      if (sourceVal == null) {
+        continue;
+      }
+      const childNamedType = getNamedType(schemaField.type);
+      owned[childResponseKey] = grandChildren.size
+        ? walk(sourceVal, childNamedType, childNode.selectionSet?.selections ?? [], grandChildren)
+        : cloneWritableValue(sourceVal, childNamedType);
+    }
+    return owned;
+  };
+
+  data[responseKey] = walk(
+    rootValue,
+    info.returnType != null ? getNamedType(info.returnType) : undefined,
+    info.fieldNodes.flatMap(fn => fn.selectionSet?.selections ?? []),
+    trie,
+  );
 }

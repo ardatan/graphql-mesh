@@ -3068,10 +3068,10 @@ function planContinueAfterLocalField(
 }
 
 /**
- * Continue after a Subscription event payload. The event is not produced by any
- * subgraph, so every merge entry point may need to hydrate missing fields —
- * unlike {@link planContinueAfterLocalField}, which assumes a source subschema
- * (and yields nothing when a single owner leaves `targetSubschemas` empty).
+ * Continue after a Subscription event payload. Missing entity fields on the
+ * event payload (and nested merged objects) are hydrated at runtime by
+ * `hydrateEventPayload` so event leaves win; this continuation holds nested
+ * gateway-local hops (`@resolveTo` / `Island`) and their own follow-ups.
  */
 function planContinueAfterSubscription(
   schema: GraphQLSchema,
@@ -3088,52 +3088,7 @@ function planContinueAfterSubscription(
     return undefined;
   }
   const returnType = getNamedType(field.type);
-  const nestedFields = flattenToFieldNodes(fieldNode.selectionSet.selections, fragments);
-  if (
-    (isObjectType(returnType) || isAbstractType(returnType)) &&
-    stitchingInfo.mergedTypes[returnType.name]
-  ) {
-    const merged = stitchingInfo.mergedTypes[returnType.name]!;
-    const resolverSubs = [...merged.resolvers.keys()];
-    const fetches: StitchPlanNode[] = [];
-    for (const sub of resolverSubs) {
-      const typeInSub = sub.transformedSchema?.getType(returnType.name);
-      if (
-        typeInSub == null ||
-        (!isObjectType(typeInSub) && !isInterfaceType(typeInSub) && !isUnionType(typeInSub))
-      ) {
-        continue;
-      }
-      // Restrict the entity selection to fields this subgraph actually defines
-      // (multi-subgraph Product: products owns name, inventory owns price).
-      const available =
-        isObjectType(typeInSub) || isInterfaceType(typeInSub) ? typeInSub.getFields() : null;
-      const forSub =
-        available == null
-          ? nestedFields
-          : nestedFields.filter(
-              f => f.name.value === '__typename' || available[f.name.value] != null,
-            );
-      if (!forSub.length) {
-        continue;
-      }
-      fetches.push({
-        kind: 'Fetch',
-        subschema: sub,
-        entityTypeName: returnType.name,
-        selectionSet: ensureTypename(selectionSetOf(forSub)),
-        flattenPaths: [childPath],
-      });
-    }
-    if (fetches.length === 1) {
-      return fetches[0];
-    }
-    if (fetches.length > 1) {
-      return { kind: 'Parallel', nodes: fetches };
-    }
-  }
-  // Non-merged return: nested gateway-local Islands (same as local continue).
-  if (isObjectType(returnType) || isInterfaceType(returnType)) {
+  if (isObjectType(returnType) || isAbstractType(returnType)) {
     const nestedIslands = planLocalFieldIslandsFromSelections(
       schema,
       stitchingInfo,
@@ -3144,12 +3099,13 @@ function planContinueAfterSubscription(
       childPath,
       planCtx,
       incompleteReasons,
+      { recurseIntoMergedTypes: true },
     );
     if (nestedIslands.length === 1) {
       return nestedIslands[0];
     }
     if (nestedIslands.length > 1) {
-      return { kind: 'Sequence', nodes: nestedIslands };
+      return { kind: 'Parallel', nodes: nestedIslands };
     }
   }
   return undefined;
@@ -4187,7 +4143,10 @@ function coalesceOverlappingParallelHops(
     };
   }
   if (
-    (node.kind === 'Fetch' || node.kind === 'BatchFetch' || node.kind === 'Island') &&
+    (node.kind === 'Fetch' ||
+      node.kind === 'BatchFetch' ||
+      node.kind === 'Island' ||
+      node.kind === 'Subscription') &&
     node.continue
   ) {
     return {
@@ -4274,6 +4233,7 @@ function planLocalFieldIslandsFromSelections(
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
   incompleteReasons: string[],
+  opts?: { recurseIntoMergedTypes?: boolean },
 ): StitchPlanNode[] {
   const fieldNodes: FieldNode[] = [];
   const islands: StitchPlanNode[] = [];
@@ -4296,6 +4256,7 @@ function planLocalFieldIslandsFromSelections(
         flattenPath,
         planCtx,
         incompleteReasons,
+        opts,
       );
       if (gate.clauses.length) {
         nested = nested.map(n => stampRunIf(n, gate.clauses));
@@ -4318,6 +4279,7 @@ function planLocalFieldIslandsFromSelections(
           flattenPath,
           planCtx,
           incompleteReasons,
+          opts,
         );
         if (gate.clauses.length) {
           nested = nested.map(n => stampRunIf(n, gate.clauses));
@@ -4338,6 +4300,7 @@ function planLocalFieldIslandsFromSelections(
         flattenPath,
         planCtx,
         incompleteReasons,
+        opts,
       ),
     );
   }
@@ -4515,6 +4478,7 @@ function planLocalFieldIslands(
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
   incompleteReasons: string[],
+  opts?: { recurseIntoMergedTypes?: boolean },
 ): StitchPlanNode[] {
   const islands: StitchPlanNode[] = [];
   const parentType = schema.getType(parentTypeName);
@@ -4581,7 +4545,7 @@ function planLocalFieldIslands(
       continue;
     }
     const namedReturn = getNamedType(field.type);
-    if (!isObjectType(namedReturn) && !isInterfaceType(namedReturn)) {
+    if (!isObjectType(namedReturn) && !isAbstractType(namedReturn)) {
       continue;
     }
     const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
@@ -4600,15 +4564,16 @@ function planLocalFieldIslands(
           childPath,
           planCtx,
           incompleteReasons,
+          opts,
         ),
       );
       continue;
     }
-    // Merged return types: only emit Islands for gateway-local fields on that
-    // type. Entity hops stay with planMergedTypeFollowUps / appendNestedForFields.
-    // Flatten stamps parent fragment gates onto fields (including same-name
-    // @include with different variables); planLocalFieldIsland turns them into runIf.
-    if (stitchingInfo.mergedTypes[namedReturn.name]) {
+    // Merged return types: for queries/mutations only emit Islands for
+    // gateway-local fields on that type (entity hops stay with
+    // planMergedTypeFollowUps / appendNestedForFields). Subscriptions hydrate
+    // all merged depths on the event payload, so recurse through merged types.
+    if (stitchingInfo.mergedTypes[namedReturn.name] && !opts?.recurseIntoMergedTypes) {
       const nestedFieldNodes = flattenToFieldNodes(fieldNode.selectionSet.selections, fragments);
       for (const nested of nestedFieldNodes) {
         if (nested.name.value === '__typename') {
@@ -4632,7 +4597,8 @@ function planLocalFieldIslands(
       }
       continue;
     }
-    // Non-merged object: preserve fragment scopes so nested
+    // Non-merged object (or subscription walking through merged types):
+    // preserve fragment scopes so nested
     // `... @include(if:$outer) { field @include(if:$inner) }` keeps both gates.
     islands.push(
       ...planLocalFieldIslandsFromSelections(
@@ -4645,6 +4611,7 @@ function planLocalFieldIslands(
         childPath,
         planCtx,
         incompleteReasons,
+        opts,
       ),
     );
   }
@@ -5230,6 +5197,15 @@ function planRootField(
       // mark the whole plan incomplete and bounce the subscription to the
       // classic path, which has no PubSub resolver for this field.
       const continuationReasons: string[] = [];
+      ensureResolveToKeyFieldDeps(
+        schema,
+        stitchingInfo,
+        planCtx,
+        rootType.name,
+        [fieldNode],
+        new Set(),
+        fragments,
+      );
       const continuePlan = field
         ? planContinueAfterSubscription(
             schema,
@@ -5251,6 +5227,7 @@ function planRootField(
         pubsubTopic: topicConfig.pubsubTopic,
         filterBy: topicConfig.filterBy,
         result: topicConfig.result,
+        fieldNodesByField: planFieldNodesByField(stitchingInfo, planCtx),
         continue: continuePlan,
       };
     }
@@ -8401,7 +8378,7 @@ function collectEntityFetchOrders(
     }
     return;
   }
-  if (node.kind === 'Island') {
+  if (node.kind === 'Island' || node.kind === 'Subscription') {
     if (node.continue) {
       collectEntityFetchOrders(node.continue, locs, counter);
     }
@@ -8446,7 +8423,7 @@ function applyFetchOrderUpdates(
     }
     return cont === next.continue ? next : { ...next, continue: cont };
   }
-  if (node.kind === 'Island') {
+  if (node.kind === 'Island' || node.kind === 'Subscription') {
     if (!node.continue) {
       return node;
     }
@@ -8623,7 +8600,11 @@ function packIndependentWaves(
   stitchingInfo: StitchingInfo,
   planCtx?: PlanCtx,
 ): StitchPlanNode {
-  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
+  if (
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
+  ) {
     return node.continue
       ? {
           ...node,
@@ -9289,7 +9270,11 @@ function optimizeStitchPlanNode(
   stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
 ): StitchPlanNode {
-  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
+  if (
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
+  ) {
     return node.continue
       ? {
           ...node,
@@ -9800,6 +9785,12 @@ function assignRunIfDeep(node: StitchPlanNode, runIf: StitchRunIf | undefined): 
       continue: node.continue ? assignRunIfDeep(node.continue, runIf) : undefined,
     };
   }
+  if (node.kind === 'Subscription') {
+    return {
+      ...node,
+      continue: node.continue ? assignRunIfDeep(node.continue, runIf) : undefined,
+    };
+  }
   if (node.kind === 'Condition') {
     return {
       ...node,
@@ -10283,7 +10274,11 @@ function collectExecutableFetches(
  * root Fetches. Does not peel entity hops (that starved overlapping work).
  */
 function peelRootParallelHeads(node: StitchPlanNode, stitchingInfo: StitchingInfo): StitchPlanNode {
-  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
+  if (
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
+  ) {
     return node.continue
       ? {
           ...node,
@@ -10357,7 +10352,11 @@ function peelLeadingEntityFetches(
   stitchingInfo: StitchingInfo,
   planCtx?: PlanCtx,
 ): StitchPlanNode {
-  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
+  if (
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
+  ) {
     return node.continue
       ? {
           ...node,
@@ -10471,7 +10470,11 @@ function compressProductsIntoDeepWave(
   stitchingInfo: StitchingInfo,
   planCtx?: PlanCtx,
 ): StitchPlanNode {
-  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
+  if (
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
+  ) {
     return node.continue
       ? {
           ...node,
@@ -11067,7 +11070,11 @@ function attachContextArgumentsToPlan(
         : undefined,
     };
   }
-  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
+  if (
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    (node.kind === 'Fetch' && node.continue)
+  ) {
     return node.continue
       ? {
           ...node,
@@ -11738,6 +11745,9 @@ function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
       }
       return next;
     }
+    if (node.kind === 'Subscription') {
+      return node.continue ? { ...node, continue: rewrite(node.continue) } : node;
+    }
     if (node.kind === 'Condition') {
       return {
         ...node,
@@ -11831,7 +11841,11 @@ function groupParallelBatchFetches(
   stitchingInfo: StitchingInfo,
   planCtx?: PlanCtx,
 ): StitchPlanNode {
-  if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
+  if (
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
+  ) {
     return node.continue
       ? {
           ...node,
@@ -12158,6 +12172,7 @@ function foldEntityHopsByKey(
     }
     if (
       node.kind === 'Island' ||
+      node.kind === 'Subscription' ||
       (node.kind === 'Fetch' && node.continue) ||
       (node.kind === 'BatchFetch' && node.continue)
     ) {
@@ -12461,9 +12476,13 @@ function annotateEntityReuse(root: StitchPlanNode): StitchPlanNode {
       };
     }
     if (node.kind === 'BatchFetch') {
-      return node;
+      return node.continue ? { ...node, continue: rewrite(node.continue) } : node;
     }
-    if (node.kind === 'Island' || (node.kind === 'Fetch' && node.continue)) {
+    if (
+      node.kind === 'Island' ||
+      node.kind === 'Subscription' ||
+      (node.kind === 'Fetch' && node.continue)
+    ) {
       return {
         ...node,
         continue: node.continue ? rewrite(node.continue) : undefined,
