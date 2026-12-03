@@ -13,14 +13,3 @@ export const SOCIAL_LINKS = [
     href: 'https://www.youtube.com/results?search_query=graphql+mesh',
   },
 ] as const;
-
-export const LEGAL_LINKS = [
-  {
-    label: 'Privacy Policy',
-    href: 'https://the-guild.dev/graphql/hive/privacy-policy.pdf',
-  },
-  {
-    label: 'Terms of Use',
-    href: 'https://the-guild.dev/graphql/hive/terms-of-use.pdf',
-  },
-] as const;

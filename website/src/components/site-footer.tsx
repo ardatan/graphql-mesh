@@ -2,7 +2,7 @@ import type { FC } from 'react';
 import { FaDiscord, FaGithub, FaLinkedinIn, FaXTwitter, FaYoutube } from 'react-icons/fa6';
 import { Anchor, CallToAction } from '@theguild/components';
 import { MeshLogo } from './mesh-logo';
-import { CONTACT_HREF, LEGAL_LINKS, SOCIAL_LINKS, SPONSOR_SECTION_ID } from './site-links';
+import { CONTACT_HREF, SOCIAL_LINKS, SPONSOR_SECTION_ID } from './site-links';
 
 const SOCIAL_ICONS = {
   github: FaGithub,
@@ -63,24 +63,7 @@ export const SiteFooter: FC = () => {
               );
             })}
           </ul>
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-            <nav aria-label="Legal">
-              <ul className="flex gap-4">
-                {LEGAL_LINKS.map(({ label, href }) => (
-                  <li key={label}>
-                    <Anchor
-                      href={href}
-                      newWindow
-                      className="hive-focus rounded text-xs hover:text-blue-700 hover:underline dark:hover:text-blue-100"
-                    >
-                      {label}
-                    </Anchor>
-                  </li>
-                ))}
-              </ul>
-            </nav>
-            <p>&copy; {new Date().getFullYear()} Arda TANRIKULU</p>
-          </div>
+          <p>&copy; {new Date().getFullYear()} Arda TANRIKULU</p>
         </div>
       </div>
     </footer>
