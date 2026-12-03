@@ -64,20 +64,19 @@ Your support helps fund ongoing maintenance, better documentation, performance i
 features for the community. Every contribution, large or small, helps keep GraphQL Mesh healthy and
 moving forward.
 
-## Contributions
+## Contributing
 
-Contributions, issues and feature requests are very welcome. If you are using this package and fixed
-a bug for yourself, please consider submitting a PR!
+If this is your first time contributing to this project, please do read our
+[Contributor Workflow Guide](https://github.com/ardatan/graphql-mesh/blob/master/CONTRIBUTING.md)
+before you get started.
 
-And if this is your first time contributing to this project, please do read our
-[Contributor Workflow Guide](https://github.com/the-guild-org/Stack/blob/master/CONTRIBUTING.md)
-before you get started off.
+Feel free to open issues and pull requests. We welcome support from the community.
 
-### Code of Conduct
+## Code of Conduct
 
 Help us keep GraphQL Mesh open and inclusive. Please read and follow our
-[Code of Conduct](https://github.com/the-guild-org/Stack/blob/master/CODE_OF_CONDUCT.md) as adopted
-from [Contributor Covenant](https://www.contributor-covenant.org/)
+[Code of Conduct](https://github.com/ardatan/graphql-mesh/blob/master/CODE_OF_CONDUCT.md), which is
+adapted from the [Contributor Covenant](https://www.contributor-covenant.org/).
 
 ### License
 
