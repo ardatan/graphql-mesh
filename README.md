@@ -8,13 +8,8 @@
   </a>
 </p>
 
-<p align="center">
-  <a href="https://graphql-mesh.dev">
-    <img alt="GraphQL Mesh" src="./website/public/graphql-mesh-og.png" />
-  </a>
-</p>
-
 <div align="center">
+  <h6>Federate any API into a GraphQL Supergraph</h6>
   <a href="https://graphql-mesh.dev/v2"><b>Go to documentation</b></a>
   ·
   <a href="https://specs.graphql-mesh.dev"><b>Mesh specs</b></a>
