@@ -93,7 +93,7 @@ This subgraph exposes two operations against a REST API (`https://api.example.co
 ```graphql filename="reviews.graphql"
 extend schema
   @link(url: "https://specs.apollo.dev/link/v1.0")
-  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key"])
+  @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
   @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
   @source(name: "reviews", http: { baseURL: "https://api.example.com" })
 
@@ -138,9 +138,8 @@ type Review @key(fields: "id") {
 ```
 
 <Callout type="info">
-  Use `@link` Federation **v2.6** with `mesh-compose`. When composing Connect v0.4 with Apollo Rover
-  or publishing to GraphOS, `@link` Federation **v2.14** (major.minor only; composition
-  **2.14.1+**).
+  Connect v0.4 needs Federation **v2.14** (**2.14.1+**) and Apollo Router **2.15.0+**. Mesh's
+  Connect link version will follow in a separate PR.
 </Callout>
 
 ### 2. Wire `mesh.config.ts`
@@ -448,13 +447,13 @@ The same hand-write pattern applies to other Mesh protocols:
 
 ## Common mistakes and compose errors
 
-| Error or symptom                                                                              | Cause                                                                                  | Fix                                                                                                              |
-| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `Could not find matching directive definition for argument to @composeDirective "@transport"` | `@composeDirective` names a directive with no local `directive @...` definition        | Copy the `directive @transport(...)`, `directive @sql(...)`, and helper scalars/enums from the spec into the SDL |
-| `Invalid version v2.14 for the federation feature in @link directive on schema`               | `mesh-compose` supports up to Federation `v2.9`                                        | Use `federation/v2.6` for `mesh-compose`; switch to `v2.14` (2.14.1+) only for Apollo Rover / GraphOS Connect    |
-| `cannot move to subgraph ..., because none of the @key ... are resolvable`                    | Used `@key(fields: "id", resolvable: false)` on a type where this subgraph adds fields | Remove `resolvable: false` and add a type-level entity resolver (`@connect` or `@sql` using `$this.id`)          |
-| SQL fields return `null` or unknown column errors                                             | Reversed alias in `selection` (wrote `SQLColumn: graphqlField`)                        | Always map `GraphQLField: SQLColumn` in `selection` (e.g. `id: ArtistId`), and `SQLColumn: $args...` in `where`  |
-| Gateway fails to load transport kind at runtime                                               | Missing `@graphql-mesh/transport-<kind>` package (or non-Connect SDL on Apollo Router) | Install the matching transport package for Hive Gateway, or use [Serve Subgraph](/v2/serve-subgraph) for Router  |
+| Error or symptom                                                                              | Cause                                                                                  | Fix                                                                                                                               |
+| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `Could not find matching directive definition for argument to @composeDirective "@transport"` | `@composeDirective` names a directive with no local `directive @...` definition        | Copy the `directive @transport(...)`, `directive @sql(...)`, and helper scalars/enums from the spec into the SDL                  |
+| `Invalid version v2.14 for the federation feature in @link directive on schema`               | `mesh-compose` supports up to Federation `v2.9`                                        | Connect v0.4 needs Federation v2.14 (2.14.1+) and Apollo Router 2.15.0+. Mesh's Connect link version will follow in a separate PR |
+| `cannot move to subgraph ..., because none of the @key ... are resolvable`                    | Used `@key(fields: "id", resolvable: false)` on a type where this subgraph adds fields | Remove `resolvable: false` and add a type-level entity resolver (`@connect` or `@sql` using `$this.id`)                           |
+| SQL fields return `null` or unknown column errors                                             | Reversed alias in `selection` (wrote `SQLColumn: graphqlField`)                        | Always map `GraphQLField: SQLColumn` in `selection` (e.g. `id: ArtistId`), and `SQLColumn: $args...` in `where`                   |
+| Gateway fails to load transport kind at runtime                                               | Missing `@graphql-mesh/transport-<kind>` package (or non-Connect SDL on Apollo Router) | Install the matching transport package for Hive Gateway, or use [Serve Subgraph](/v2/serve-subgraph) for Router                   |
 
 [Apollo's VS Code extension](https://www.apollographql.com/docs/ide-support/vs-code) supports Apollo
 Connectors. Mesh doesn't have an editor extension yet.
