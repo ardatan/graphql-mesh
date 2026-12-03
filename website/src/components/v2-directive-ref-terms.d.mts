@@ -24,9 +24,6 @@ export declare const DIRECTIVES: {
   readonly is: DirectiveTerm;
   readonly internal: DirectiveTerm;
   readonly transport: DirectiveTerm;
-  readonly sql__query: DirectiveTerm;
-  readonly sql__mutation: DirectiveTerm;
-  readonly sql__relation: DirectiveTerm;
   readonly sql: DirectiveTerm;
   readonly mongo: DirectiveTerm;
   readonly protobuf__rpc: DirectiveTerm;

@@ -42,26 +42,11 @@ export const DIRECTIVES = {
     anchor: 'transport',
     description: 'Schema stamp: which Mesh transport Hive Gateway loads.',
   },
-  sql__query: {
-    label: '@sql',
-    anchor: 'sql',
-    description:
-      'SQL SELECT mapping via @sql(kind: ROW|ROWS|...) (table, where, selection, entity).',
-  },
-  sql__mutation: {
-    label: '@sql',
-    anchor: 'sql',
-    description: 'SQL INSERT / UPDATE / DELETE via @sql(kind: INSERT|UPDATE|DELETE).',
-  },
-  sql__relation: {
-    label: '@sql',
-    anchor: 'sql',
-    description: 'SQL FK / join navigation via @sql on object fields.',
-  },
   sql: {
     label: '@sql',
     anchor: 'sql',
-    description: 'SQL protocol directive (kind discriminator for query / mutation / relation).',
+    description:
+      'SQL protocol directive via @sql(kind: ROW|ROWS|CONNECTION|COUNT|INSERT|UPDATE|DELETE) for queries, mutations, and relations.',
   },
   mongo: {
     label: '@mongo__*',
