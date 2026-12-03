@@ -1,7 +1,7 @@
 ---
 description:
   v0 docs style First Gateway -- Books OpenAPI, Authors gRPC, and Stores GraphQL composed for Hive
-  Gateway (Mesh v2 rewrite of the classic first-gateway docs, page by page)
+  Gateway (GraphQL Mesh rewrite of the classic first-gateway docs, page by page)
 ---
 
 import { Callout, Cards } from '@theguild/components'
@@ -12,8 +12,8 @@ import { V2FlowDiagram } from '../../../../components/v2-flow-diagram'
 
 Build a Mesh gateway from three sample services: **Books** (REST / OpenAPI), **Authors** (gRPC /
 Protobuf), and **Stores** (GraphQL HTTP). This section rewrites the classic v0 getting-started
-guides for **Mesh v2**: `mesh.config.ts` + Mesh Compose, Federation-ready subgraph SDL, and **Hive
-Gateway** (Apollo Router for the Connect slice).
+guides for **GraphQL Mesh**: `mesh.config.ts` + Mesh Compose, Federation-ready subgraph SDL, and
+**Hive Gateway** (Apollo Router for the Connect slice).
 
 The chapters below mirror the original page-by-page depth (one progressive lesson per page), not a
 single compressed summary.
@@ -68,12 +68,12 @@ for the v2 shape.
   />
 </Cards>
 
-| Chapter                                                                        | Classic v0 guide                                                                                                 | What you learn                                                                                      |
-| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| [Your First Gateway](/v2/examples/first-gateway/your-first-gateway)            | [Your first Mesh gateway](https://the-guild.dev/graphql/mesh/docs/getting-started/your-first-mesh-gateway)       | Books OpenAPI alone, Compose config, rename / filter / prune step by step                           |
-| [Sources with No Definition](/v2/examples/first-gateway/sources-no-definition) | [Sources with no definition](https://the-guild.dev/graphql/mesh/docs/getting-started/sources-with-no-definition) | `loadJSONSchemaSubgraph` operations, samples, typed args, mutations, multi-shape responses          |
-| [Combine Multiple Sources](/v2/examples/first-gateway/combine-sources)         | [Combine many sources](https://the-guild.dev/graphql/mesh/docs/getting-started/combine-multiple-sources)         | Authors gRPC + Stores GraphQL, raw merged schema, nesting with `@resolveTo`, compose + Hive Gateway |
-| [Extending the Schema](/v2/examples/first-gateway/extending-schema)            | [Extending the unified schema](https://the-guild.dev/graphql/mesh/docs/guides/extending-unified-schema)          | Programmatic `additionalResolvers` on Hive Gateway when `@resolveTo` is not enough                  |
+| Chapter                                                                        | Classic v0 guide                                                                                       | What you learn                                                                                      |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| [Your First Gateway](/v2/examples/first-gateway/your-first-gateway)            | [Your first Mesh gateway](https://graphql-mesh.dev/docs/getting-started/your-first-mesh-gateway)       | Books OpenAPI alone, Compose config, rename / filter / prune step by step                           |
+| [Sources with No Definition](/v2/examples/first-gateway/sources-no-definition) | [Sources with no definition](https://graphql-mesh.dev/docs/getting-started/sources-with-no-definition) | `loadJSONSchemaSubgraph` operations, samples, typed args, mutations, multi-shape responses          |
+| [Combine Multiple Sources](/v2/examples/first-gateway/combine-sources)         | [Combine many sources](https://graphql-mesh.dev/docs/getting-started/combine-multiple-sources)         | Authors gRPC + Stores GraphQL, raw merged schema, nesting with `@resolveTo`, compose + Hive Gateway |
+| [Extending the Schema](/v2/examples/first-gateway/extending-schema)            | [Extending the unified schema](https://graphql-mesh.dev/docs/guides/extending-unified-schema)          | Programmatic `additionalResolvers` on Hive Gateway when `@resolveTo` is not enough                  |
 
 ## Services
 

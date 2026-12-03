@@ -169,12 +169,15 @@ type Query {
 }
 ```
 
-After edit -- extend a catalog entity (join stub + field Connect). Binders use `$this.id` on
-`Track.reviews`:
+After edit -- extend a catalog entity (resolvable `@key` with a virtual type-level `@connect`
+returning `$this.id`, plus field-level `@connect` calling the Reviews API's
+`GET /reviews?trackId=...` route). Binders use `$this.id` on `Track` and `Track.reviews`:
 
 {/* prettier-ignore */}
-```graphql {1,6}
-type Track @key(fields: "id", resolvable: false) {
+```graphql {2-3,7}
+type Track
+  @key(fields: "id")
+  @connect(selection: "id: $this.id") {
   id: ID!
   reviews: [Review!]
     @connect(
@@ -216,7 +219,7 @@ list/batch -- [Directives](/v2/directives#lookup). Guide:
   <Cards.Card arrow title="Hand-write" href="/v2/paths/hand-write" />
   <Cards.Card arrow title="Composition" href="/v2/compose" />
   <Cards.Card arrow title="buildSubgraphSchema" href="/v2/guides/build-subgraph-schema" />
-  <Cards.Card arrow title="AI-assisted authoring" href="/v2/guides/ai-assisted-authoring" />
+  <Cards.Card arrow title="AI-assisted authoring" href="/v2/ai/ai-assisted-authoring" />
   <Cards.Card arrow title="Transform Subgraph" href="/v2/transforms" />
   <Cards.Card arrow title="Selection mapping" href="/v2/guides/selection-mapping" />
   <Cards.Card arrow title="Reviews with feTS" href="/v2/examples/music-store/reviews-fets" />

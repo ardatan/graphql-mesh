@@ -1,5 +1,5 @@
 ---
-description: Mesh v2 documentation -- GraphQL SDL, Composition, Hive Gateway, and Apollo Router
+description: GraphQL Mesh documentation -- GraphQL SDL, Composition, Hive Gateway, and Apollo Router
 ---
 
 import { Callout, Cards } from '@theguild/components'
@@ -7,12 +7,13 @@ import { ConceptRef } from '../../components/v2-directive-ref'
 import { V2FlowDiagram } from '../../components/v2-flow-diagram'
 import { V2JourneyCards } from '../../components/v2-journey-cards'
 
-# Mesh v2
+# GraphQL Mesh
 
 <Callout type="info">
   Mesh v2 docs are actively expanding. Prefer [Mesh v1](/v1) for production runbooks that still use
   the v1 Compose + Hive Gateway path. Coming from an older Mesh? Start at the [Mesh
-  Migration](/v2/guides/migration) hub (v0 → v1 → v2 and cutover paths).
+  Migration](/v2/guides/migration) hub (v0 → v1 → v2 and cutover paths). Agents: use [Agent &
+  AI](/v2/ai) (skills + page-scoped copy prompts; not only `llms.txt`).
 </Callout>
 
 <ConceptRef name="mesh">Mesh</ConceptRef> turns GraphQL and non-GraphQL sources into
@@ -55,7 +56,7 @@ when you [Serve Subgraph](/v2/serve-subgraph) separately --
 answers: [FAQ: existing Federation](/v2/faq#can-mesh-drop-into-an-existing-federation-setup).
 
 <V2FlowDiagram
-  ariaLabel="Mesh v2 stack from sources through Composition to gateway transports"
+  ariaLabel="GraphQL Mesh stack from sources through Composition to gateway transports"
   caption="Same path for generated or authored SDL."
   footnote={{ label: 'Registry / publish / pull', fromStep: 2, toStep: 3 }}
   steps={[
@@ -69,7 +70,10 @@ answers: [FAQ: existing Federation](/v2/faq#can-mesh-drop-into-an-existing-feder
 
 ## Build your Subgraph
 
-Three equal journeys. No primary funnel.
+Start with [**Generate**](/v2/paths/generate) for a fast first subgraph, move to
+[**Generate-then-edit**](/v2/paths/generate-then-edit) when you want to trim and own the SDL, or use
+[**Hand-write**](/v2/paths/hand-write) as the advanced, selective, directive-first and
+agent-friendly path.
 
 <V2JourneyCards />
 
@@ -92,6 +96,9 @@ composed graph, see [Serve Supergraph](/v2/serve).
 
 <Cards>
   <Cards.Card arrow title="Build your Subgraph" href="/v2/paths/generate" />
+  <Cards.Card arrow title="Publish to a registry" href="/v2/registry" />
+  <Cards.Card arrow title="Agent & AI" href="/v2/ai" />
+  <Cards.Card arrow title="Agent flow" href="/v2/ai/agent-flow" />
   <Cards.Card arrow title="Transform Subgraph" href="/v2/transforms" />
   <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />
   <Cards.Card arrow title="Composition" href="/v2/compose" />

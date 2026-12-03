@@ -1,61 +1,55 @@
 import { Fragment } from 'react';
-import {
-  Anchor,
-  ArrowIcon,
-  cn,
-  DecorationIsolation,
-  Heading,
-  MeshIcon,
-} from '@theguild/components';
+import { Anchor, ArrowIcon, cn, DecorationIsolation, Heading } from '@theguild/components';
+import { MeshLogoIcon } from './mesh-logo';
 
 const datasources = [
   {
     name: 'GraphQL',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/graphql',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/graphql',
   },
   {
     name: 'OpenAPI',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/openapi',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/openapi',
   },
   {
     name: 'gRPC',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/grpc',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/grpc',
   },
   {
     name: 'JSON Schema',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/json-schema',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/json-schema',
   },
   {
     name: 'SOAP',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/soap',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/soap',
   },
   {
     name: 'OData',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/odata',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/odata',
   },
   {
     name: 'Thrift',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/thrift',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/thrift',
   },
   {
     name: 'SQLite',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/sqlite',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/sqlite',
   },
   {
     name: 'MySQL',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/mysql',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/mysql',
   },
   {
     name: 'Neo4j',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/neo4j',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/neo4j',
   },
   {
     name: 'PostgreSQL',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/postgres',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/postgres',
   },
   {
     name: 'MongoDB',
-    href: 'https://the-guild.dev/graphql/mesh/v1/source-handlers/mongodb',
+    href: 'https://graphql-mesh.dev/v1/source-handlers/mongodb',
   },
 ];
 
@@ -69,10 +63,12 @@ export function DatasourcesListSection(props: React.HTMLAttributes<HTMLDivElemen
       )}
     >
       <DecorationIsolation className="absolute">
-        <MeshIcon
+        <MeshLogoIcon
+          variant="light"
+          decorative
           width={871}
           height={865}
-          className="[&>g]:fill-none stroke-beige-300 [&>g]:stroke-[0.1px] [&>g]:[clip-path:none] right-0 bottom-0 absolute translate-x-1/2 translate-y-1/2"
+          className="pointer-events-none absolute bottom-0 right-0 translate-x-1/2 translate-y-1/2 select-none opacity-[0.07]"
         />
       </DecorationIsolation>
       <Heading as="h3" size="md" className="text-center relative">

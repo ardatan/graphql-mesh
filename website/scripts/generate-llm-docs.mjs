@@ -9,8 +9,9 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const websiteRoot = path.resolve(__dirname, '..');
 const contentRoot = path.join(websiteRoot, 'src/content/v2');
+const skillsRoot = path.join(websiteRoot, 'skills');
 const publicRoot = path.join(websiteRoot, 'public');
-const siteUrl = (process.env.SITE_URL || 'https://the-guild.dev/graphql/mesh').replace(/\/$/, '');
+const siteUrl = (process.env.SITE_URL || 'https://graphql-mesh.dev').replace(/\/$/, '');
 const specsLlms = 'https://specs.graphql-mesh.dev/llms.txt';
 
 function readMeta(dir) {
@@ -148,11 +149,106 @@ function ensureDir(filePath) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
 }
 
-function writeMarkdownTwin(file, route) {
+export function rewriteInternalUrl(url, baseUrl = siteUrl, knownRoutes = null) {
+  if (!url || !url.startsWith('/') || url.startsWith('//')) return url;
+  const base = baseUrl.replace(/\/$/, '');
+  let basePath = '';
+  try {
+    basePath = new URL(base).pathname.replace(/\/$/, '');
+  } catch {
+    basePath = '';
+  }
+
+  const m = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(url);
+  if (!m) return url;
+  const [, rawPath, query = '', hash = ''] = m;
+
+  let relPath = rawPath;
+  if (basePath && (relPath === basePath || relPath.startsWith(`${basePath}/`))) {
+    relPath = relPath.slice(basePath.length) || '/';
+  }
+
+  const normalized = relPath.length > 1 ? relPath.replace(/\/+$/, '') : relPath;
+  const hasExtension = /\/[^/]+\.[a-z0-9]+$/i.test(normalized);
+  const isV2Twin =
+    !hasExtension &&
+    (knownRoutes
+      ? knownRoutes.has(normalized)
+      : normalized === '/v2' || normalized.startsWith('/v2/'));
+
+  if (isV2Twin) {
+    return `${base}${normalized}.md${query}${hash}`;
+  }
+
+  return `${base}${relPath}${query}${hash}`;
+}
+
+function rewriteProseChunk(chunk, baseUrl, knownRoutes) {
+  // Priority order:
+  // 1. Inline code spans (preserved verbatim so examples like `[a](/v2/foo)` stay untouched)
+  // 2. Markdown links/images (allows inline code inside label and single-newline wrapped labels)
+  // 3. JSX href="/..." or href='/...' attributes (e.g. <Cards.Card href="/v2/..." />)
+  const tokenRe =
+    /(`+)(?:(?!\1)[\s\S])+?\1|(\[(?:`[^`\n]*`|[^[\]`\n]|\n(?!\n))*\]\()(\/(?!\/)[^)\s]+)((?:\s+(?:"[^"]*"|'[^']*'))?\))|(\bhref=)(["'])(\/(?!\/)[^"']+)\6/g;
+
+  return chunk.replace(
+    tokenRe,
+    (match, _codeTicks, mdPrefix, mdUrl, mdSuffix, hrefPrefix, hrefQuote, hrefUrl) => {
+      if (mdPrefix && mdUrl) {
+        return `${mdPrefix}${rewriteInternalUrl(mdUrl, baseUrl, knownRoutes)}${mdSuffix}`;
+      }
+      if (hrefPrefix && hrefUrl) {
+        return `${hrefPrefix}${hrefQuote}${rewriteInternalUrl(hrefUrl, baseUrl, knownRoutes)}${hrefQuote}`;
+      }
+      return match;
+    },
+  );
+}
+
+export function rewriteInternalLinks(body, baseUrl = siteUrl, knownRoutes = null) {
+  const lines = body.split('\n');
+  const out = [];
+  let proseBuf = [];
+  let fenceChar = null;
+  let fenceLen = 0;
+
+  const flushProse = () => {
+    if (proseBuf.length === 0) return;
+    out.push(rewriteProseChunk(proseBuf.join('\n'), baseUrl, knownRoutes));
+    proseBuf = [];
+  };
+
+  for (const line of lines) {
+    if (!fenceChar) {
+      const open = /^\s*(`{3,}|~{3,})/.exec(line);
+      if (open) {
+        flushProse();
+        fenceChar = open[1][0];
+        fenceLen = open[1].length;
+        out.push(line);
+      } else {
+        proseBuf.push(line);
+      }
+    } else {
+      out.push(line);
+      const close = new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`);
+      if (close.test(line)) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+    }
+  }
+  flushProse();
+
+  return out.join('\n');
+}
+
+function writeMarkdownTwin(file, route, knownRoutes) {
   const raw = fs.readFileSync(file, 'utf8');
   const { data, body } = parseFrontmatter(raw);
   const title = data.title || firstHeading(body) || route;
   const description = data.description || '';
+  const rewrittenBody = rewriteInternalLinks(body.trim(), siteUrl, knownRoutes);
   const front = [
     '---',
     `title: ${JSON.stringify(title)}`,
@@ -168,8 +264,29 @@ function writeMarkdownTwin(file, route) {
       ? path.join(publicRoot, 'v2.md')
       : path.join(publicRoot, `${route.slice(1)}.md`);
   ensureDir(outPath);
-  fs.writeFileSync(outPath, `${front}\n\n${body.trim()}\n`);
+  fs.writeFileSync(outPath, `${front}\n\n${rewrittenBody}\n`);
   return { route, title, description };
+}
+
+function copySkills() {
+  const published = [];
+  const publicSkillsRoot = path.join(publicRoot, 'skills');
+  // Always reconcile: drop stale published skills before copying current sources.
+  fs.rmSync(publicSkillsRoot, { recursive: true, force: true });
+  if (!fs.existsSync(skillsRoot)) return published;
+  for (const entry of fs.readdirSync(skillsRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const skillFile = path.join(skillsRoot, entry.name, 'SKILL.md');
+    if (!fs.existsSync(skillFile)) continue;
+    const dest = path.join(publicSkillsRoot, entry.name, 'SKILL.md');
+    ensureDir(dest);
+    fs.copyFileSync(skillFile, dest);
+    published.push({
+      name: entry.name,
+      url: `${siteUrl}/skills/${entry.name}/SKILL.md`,
+    });
+  }
+  return published;
 }
 
 function main() {
@@ -182,9 +299,10 @@ function main() {
     if (!byRoute.has(entry.route)) byRoute.set(entry.route, entry);
   }
 
+  const knownRoutes = new Set(byRoute.keys());
   const pages = [];
   for (const entry of byRoute.values()) {
-    pages.push(writeMarkdownTwin(entry.file, entry.route));
+    pages.push(writeMarkdownTwin(entry.file, entry.route, knownRoutes));
   }
 
   // Also expose /v2/index.md twin for agents that append index
@@ -196,16 +314,25 @@ function main() {
     fs.copyFileSync(src, dest);
   }
 
+  const skills = copySkills();
+
   const lines = [
     '# GraphQL Mesh',
     '',
-    '> Federation Framework for any API -- generate or hand-write Mesh subgraph SDL, compose, and serve on Hive Gateway or any Federation-compatible gateway.',
+    '> Federation Framework for any API -- Generate, Hand-write, or Generate-then-edit Mesh subgraph SDL (agents: selective Hand-write first, or Generate + filter for large specs); compose and serve on Hive Gateway or any Federation-compatible gateway.',
+    '',
+    '## Agent skills (preferred agent lever)',
+    '',
+    'Skills teach the recommended GraphQL Mesh path. Use these before relying on this index alone.',
+    '',
+    ...skills.map(s => `- [${s.name}](${s.url})`),
+    skills.length ? '' : '- (no skills published yet)',
     '',
     '## Specs',
     '',
     `- [Mesh directive specs (llms.txt)](${specsLlms})`,
     '',
-    '## Mesh v2 documentation',
+    '## GraphQL Mesh documentation (site-for-LLMs page index)',
     '',
     ...pages.map(p => {
       const desc = p.description ? `: ${p.description}` : '';
@@ -215,7 +342,14 @@ function main() {
   ];
 
   fs.writeFileSync(path.join(publicRoot, 'llms.txt'), lines.join('\n'));
-  console.log(`Wrote public/llms.txt and ${pages.length} Markdown twins under public/v2`);
+  console.log(
+    `Wrote public/llms.txt, ${pages.length} Markdown twins under public/v2, and ${skills.length} skill(s)`,
+  );
 }
 
-main();
+const isDirectRun =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectRun) {
+  main();
+}

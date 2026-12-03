@@ -5,3 +5,27 @@
 body {
   --nextra-content-width: 92rem;
 }
+
+.mesh-logo-light {
+  display: block;
+}
+
+.mesh-logo-dark {
+  display: none;
+}
+
+.dark .mesh-logo-light {
+  display: none;
+}
+
+.dark .mesh-logo-dark {
+  display: block;
+}
+
+.dark .light .mesh-logo-light {
+  display: block;
+}
+
+.dark .light .mesh-logo-dark {
+  display: none;
+}

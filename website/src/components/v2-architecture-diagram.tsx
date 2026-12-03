@@ -1,5 +1,5 @@
 /**
- * Compact Mesh v2 stack diagram for /v2/architecture.
+ * Compact GraphQL Mesh stack diagram for /v2/architecture.
  * Text labels only (no third-party logos). Scales for mobile via overflow-x.
  */
 export function V2ArchitectureDiagram() {
@@ -13,7 +13,7 @@ export function V2ArchitectureDiagram() {
           aria-label="Mesh stack: Sources to SDL to Composition to Serve Supergraph (Hive Gateway or Apollo Router) to Transports, with optional schema registry"
           className="mx-auto h-auto w-full min-w-[40rem] max-w-4xl text-neutral-800 dark:text-neutral-100"
         >
-          <title>Mesh v2 architecture stack</title>
+          <title>GraphQL Mesh architecture stack</title>
           <defs>
             <marker
               id="v2-arch-arrow"

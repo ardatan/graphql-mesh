@@ -1,6 +1,5 @@
 export default {
   migration: 'Migration',
-  'ai-assisted-authoring': 'AI-assisted authoring',
   'reading-generated-sdl': 'Reading generated SDL',
   'build-subgraph-schema': 'buildSubgraphSchema',
   'schema-coordinates': 'Schema Coordinates',

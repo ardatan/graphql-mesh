@@ -1,0 +1,51 @@
+---
+description:
+  Per-page Copy prompt for agent -- page-scoped path, title, skills, and task for GraphQL Mesh docs
+---
+
+import { Callout, Cards } from '@theguild/components'
+
+# Copy prompt
+
+Every `/v2` page shows **Copy prompt for agent**. The button is the same affordance; the **prompt
+text is page-scoped** -- not one global string repeated everywhere.
+
+## What changes page by page
+
+| Included           | Source                                                        |
+| ------------------ | ------------------------------------------------------------- |
+| Path + page title  | Current route / heading                                       |
+| Markdown twin URL  | `/v2/….md` for this page (always listed first)                |
+| Directive spec URL | Family spec for protocol / feature pages (e.g. `sql/v0.1`)    |
+| Section focus      | Page-specific focus (paths, protocols, compose, serve, AI, …) |
+| Relevant skills    | Included only on pages that need them (never dumped globally) |
+| Related docs links | Only nearby docs relevant to this page (`llms.txt` last)      |
+| Task               | Derived from the page (overridable)                           |
+
+Only the `/v2` intro carries the general Mesh overview paragraph and general links. Prompts stay
+agent-oriented (selective Hand-write first, with Generate-then-filter for large sources). The
+`mesh-compose` / gateway validation line is included only on paths, compose, and serve pages.
+
+## How to use it
+
+1. Open the Mesh docs page that matches the work (for example [SQL](/v2/protocols/sql) or
+   [Agent flow](/v2/ai/agent-flow)).
+2. Click **Copy prompt for agent**.
+3. Paste into any coding agent or IDE chat, then attach your upstream specs / field list.
+
+Skills remain the agent lever; `llms.txt` is only the site index. See
+[Agent skills](/v2/ai/agent-skills).
+
+<Callout type="info">
+  Production docs are served at `https://graphql-mesh.dev`, and PR previews run on their own preview
+  origin -- the toolbar builds absolute URLs for whichever host you are on.
+</Callout>
+
+## Related
+
+<Cards>
+  <Cards.Card arrow title="Agent & AI overview" href="/v2/ai" />
+  <Cards.Card arrow title="Agent skills" href="/v2/ai/agent-skills" />
+  <Cards.Card arrow title="Agent flow" href="/v2/ai/agent-flow" />
+  <Cards.Card arrow title="AI-assisted authoring" href="/v2/ai/ai-assisted-authoring" />
+</Cards>

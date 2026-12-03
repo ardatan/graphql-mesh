@@ -1,4 +1,12 @@
-[![Mesh GIF](./website/public/static/img/twitter_1200X345.gif)](https://graphql-mesh.com)
+<p align="center">
+  <a href="https://graphql-mesh.dev">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./website/public/logo-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="./website/public/logo.svg" />
+      <img alt="GraphQL Mesh" src="./website/public/logo.svg" height="72" />
+    </picture>
+  </a>
+</p>
 
 <!-- Graphql logo readme banner START -->
 <p style="float: right; margin: 0 0 10px 10px;">
@@ -11,7 +19,7 @@
 <div align="center">
   &nbsp;<h3>GraphQL Mesh</h3>
   <h6>Federate any API into a GraphQL Supergraph</h6>
-  <a href="https://the-guild.dev/graphql/mesh/v2"><b>Go to documentation</b></a>
+  <a href="https://graphql-mesh.dev/v2"><b>Go to documentation</b></a>
   ·
   <a href="https://specs.graphql-mesh.dev"><b>Mesh specs</b></a>
 </div>
@@ -51,11 +59,9 @@ Same contract whether you Generate or Hand-write: Mesh directives and HTTP/REST 
 (`@connect` / `@source`) stamped in GraphQL SDL. Spec imports live under
 [specs.graphql-mesh.dev](https://specs.graphql-mesh.dev).
 
-[Mesh v2 docs](https://the-guild.dev/graphql/mesh/v2) ·
-[Generate](https://the-guild.dev/graphql/mesh/v2/paths/generate) ·
-[Hand-write](https://the-guild.dev/graphql/mesh/v2/paths/hand-write) ·
-[Protocols](https://the-guild.dev/graphql/mesh/v2/protocols) ·
-[Mesh specs](https://specs.graphql-mesh.dev)
+[Mesh v2 docs](https://graphql-mesh.dev/v2) · [Generate](https://graphql-mesh.dev/v2/paths/generate)
+· [Hand-write](https://graphql-mesh.dev/v2/paths/hand-write) ·
+[Protocols](https://graphql-mesh.dev/v2/protocols) · [Mesh specs](https://specs.graphql-mesh.dev)
 
 ## Support GraphQL Mesh
 
