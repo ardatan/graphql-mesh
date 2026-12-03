@@ -1,10 +1,13 @@
-import { createRouter, Response as FetsResponse, HTTPError, Type, type RouterPlugin } from 'fets';
-import type { ServerAdapter, ServerAdapterBaseObject } from '@whatwg-node/server';
 import {
-  composeSubgraphsForHive,
-  type CompositionFailure,
-  type HiveSubgraphInput,
-} from './compose.js';
+  createRouter,
+  Response as FetsResponse,
+  HTTPError,
+  Type,
+  type RouterPlugin,
+  type Static,
+} from 'fets';
+import type { ServerAdapter, ServerAdapterBaseObject } from '@whatwg-node/server';
+import { composeSubgraphsForHive, type CompositionFailure } from './compose.js';
 import { createSignatureVerifier, SIGNATURE_HEADER_NAME } from './signature.js';
 
 export const DEFAULT_PORT = 3069;
@@ -366,7 +369,7 @@ export function createExternalCompositionHandler(
     },
   };
 
-  return createRouter({
+  return createRouter<Record<string, unknown>>({
     landingPage: false,
     openAPI: { endpoint: '' },
     swaggerUI: { endpoint: '' },
@@ -428,15 +431,15 @@ export function createExternalCompositionHandler(
         },
       },
       async handler(request) {
-        let subgraphs: HiveSubgraphInput[];
+        let subgraphs: Static<typeof SUBGRAPH_LIST_SCHEMA>;
         try {
-          subgraphs = (await request.json()) as HiveSubgraphInput[];
+          subgraphs = await request.json();
         } catch (error) {
           return FetsResponse.json(formatRequestValidationFailure(error), { status: 400 });
         }
 
         const result = composeSubgraphsForHive(subgraphs);
-        return FetsResponse.json(result, { status: 200 });
+        return FetsResponse.json(result);
       },
-    }) as unknown as ExternalCompositionHandler;
+    });
 }
