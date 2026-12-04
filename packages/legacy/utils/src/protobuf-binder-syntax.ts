@@ -1,3 +1,5 @@
+import { checkProtoRefs, type ProtoRefCheck } from './protobuf-ref-check.js';
+
 export const PROTO_SCALARS = new Set([
   'bool',
   'int32',
@@ -36,26 +38,24 @@ export function protoSnippet(source: string, i: number): string {
   return JSON.stringify(source.slice(i, i + 24));
 }
 
-export type ProtoRefCheck =
-  { kind: 'named'; name: string } | { kind: 'ancestor'; levelsUp: number; depth: number };
-
 export function parseProtoType(
   source: string,
   start: number,
   depth: number,
   refs: ProtoRefCheck[],
+  container: string | null,
 ): number {
   let i = skipProtoWs(source, start);
   if (source.startsWith('repeated', i) && !/[A-Za-z0-9_]/.test(source[i + 8] || '')) {
-    return parseProtoType(source, i + 8, depth, refs);
+    return parseProtoType(source, i + 8, depth, refs, container);
   }
   if (source.startsWith('map<', i)) {
-    i = parseProtoType(source, i + 4, depth, refs);
+    i = parseProtoType(source, i + 4, depth, refs, container);
     i = skipProtoWs(source, i);
     if (source[i] !== ',') {
       throw new Error(`expected "," in map<> at ${protoSnippet(source, i)}`);
     }
-    i = parseProtoType(source, i + 1, depth, refs);
+    i = parseProtoType(source, i + 1, depth, refs, container);
     i = skipProtoWs(source, i);
     if (source[i] !== '>') {
       throw new Error(`expected ">" in map<> at ${protoSnippet(source, i)}`);
@@ -102,7 +102,7 @@ export function parseProtoType(
         while (j < source.length && /[0-9]/.test(source[j]!)) j++;
         levelsUp = Number(source.slice(numStart, j));
       }
-      refs.push({ kind: 'ancestor', levelsUp, depth });
+      refs.push({ kind: 'ancestor', levelsUp, depth, container });
       return j;
     }
     if (source[j] === '@') {
@@ -113,7 +113,7 @@ export function parseProtoType(
       if (!name) {
         throw new Error(`expected name after "message@" at ${protoSnippet(source, j)}`);
       }
-      refs.push({ kind: 'named', name });
+      refs.push({ kind: 'named', name, depth, container });
       return j;
     }
     return j;
@@ -132,6 +132,7 @@ export function parseProtoFieldList(
   start: number,
   depth: number,
   refs: ProtoRefCheck[],
+  container: string | null,
 ): number {
   let i = skipProtoWs(source, start);
   while (i < source.length && source[i] !== '}') {
@@ -149,7 +150,7 @@ export function parseProtoFieldList(
     if (source.startsWith('optional', i) && !/[A-Za-z0-9_]/.test(source[i + 8] || '')) {
       i = skipProtoWs(source, i + 8);
     }
-    i = parseProtoType(source, i, depth, refs);
+    i = parseProtoType(source, i, depth, refs, container);
     i = skipProtoWs(source, i);
     if (source[i] !== ')') {
       throw new Error(`expected ")" after type at ${protoSnippet(source, i)}`);
@@ -160,7 +161,7 @@ export function parseProtoFieldList(
     }
     i = skipProtoWs(source, i + 1);
     if (source[i] === '{') {
-      i = parseProtoFieldList(source, i + 1, depth + 1, refs);
+      i = parseProtoFieldList(source, i + 1, depth + 1, refs, container);
       i = skipProtoWs(source, i);
       if (source[i] !== '}') {
         throw new Error(`expected "}" at ${protoSnippet(source, i)}`);
@@ -174,7 +175,7 @@ export function parseProtoFieldList(
     }
     const afterBind = skipProtoWs(source, i);
     if (source[afterBind] === '{') {
-      i = parseProtoFieldList(source, afterBind + 1, depth + 1, refs);
+      i = parseProtoFieldList(source, afterBind + 1, depth + 1, refs, container);
       i = skipProtoWs(source, i);
       if (source[i] !== '}') {
         throw new Error(`expected "}" at ${protoSnippet(source, i)}`);
@@ -209,8 +210,7 @@ export function validateProtobufCompactMappingSyntax(source: string): string | n
       if (source[i] !== '{') {
         throw new Error(`expected "{" after @${name} at ${protoSnippet(source, i)}`);
       }
-      // Named def bodies are parsed at depth 1 (enclosing message = 0 levels up).
-      i = parseProtoFieldList(source, i + 1, 1, refs);
+      i = parseProtoFieldList(source, i + 1, 1, refs, name);
       i = skipProtoWs(source, i);
       if (source[i] !== '}') {
         throw new Error(`expected "}" after @${name} at ${protoSnippet(source, i)}`);
@@ -218,21 +218,12 @@ export function validateProtobufCompactMappingSyntax(source: string): string | n
       defs.add(name);
       i = skipProtoWs(source, i + 1);
     }
-    const end = parseProtoFieldList(source, i, 1, refs);
+    const end = parseProtoFieldList(source, i, 1, refs, null);
     const tail = skipProtoWs(source, end);
     if (tail < source.length) {
       throw new Error(`unexpected trailing token at ${protoSnippet(source, tail)}`);
     }
-    for (const ref of refs) {
-      if (ref.kind === 'named' && !defs.has(ref.name)) {
-        throw new Error(`unknown message@${ref.name}: no matching @${ref.name} { ... } definition`);
-      }
-      if (ref.kind === 'ancestor' && ref.levelsUp >= ref.depth) {
-        throw new Error(
-          `invalid message&${ref.levelsUp === 0 ? '' : ref.levelsUp}: exceeds nesting depth ${ref.depth}`,
-        );
-      }
-    }
+    checkProtoRefs(refs, defs);
     return null;
   } catch (err) {
     return (err as Error).message;

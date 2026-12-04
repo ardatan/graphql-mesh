@@ -135,7 +135,7 @@ export function parseMongoBlock(text: string, start: number, expectClosing: bool
 export function validateMongoMappingSyntax(source: string): string | null {
   if (!source.trim()) return null;
   try {
-    const text = stripInlineHashComments(source);
+    const text = stripInlineHashComments(source, true);
     const next = parseMongoBlock(text, 0, false);
     if (next < text.length && text.slice(next).trim()) {
       return `unexpected trailing content "${text.slice(next, next + 40).trim()}"`;

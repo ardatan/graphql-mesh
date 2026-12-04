@@ -144,7 +144,7 @@ export const MESH_DIRECTIVE_ALLOWED_LOCATIONS: ReadonlyMap<
   ['transport', new Set<MeshDirectiveLocation>(['SCHEMA'])],
   ['hoist', FIELD_ONLY],
   ['resolveTo', FIELD_ONLY],
-  ['merge', FIELD_OR_OBJECT],
+  ['merge', FIELD_ONLY],
   ['meshSource', MESH_SOURCE_LOCATIONS],
   ['source', MESH_SOURCE_LOCATIONS],
   ['pubsubOperation', FIELD_ONLY],
@@ -179,12 +179,13 @@ export const MESH_NEO4J_ALLOWED_LOCATIONS: ReadonlyMap<
   ['plural', new Set<MeshDirectiveLocation>(['OBJECT', 'INTERFACE', 'UNION'])],
 ]);
 
-/** Mesh stitching `@source` has `subgraph:`; Connectors `@source` has `http:`. */
-export function isMeshStitchingSourceArgs(value: unknown): boolean {
-  return (
-    !!value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    typeof (value as { subgraph?: unknown }).subgraph === 'string'
-  );
+/**
+ * Mesh stitching `@source` has `subgraph:`; Connectors `@source` has `http:`. When the Mesh core
+ * `@link` imports `@source` under its own name (`meshOwnsSource`), any non-Connectors shape is
+ * treated as Mesh so malformed arguments are still validated.
+ */
+export function isMeshStitchingSourceArgs(value: unknown, meshOwnsSource = false): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (Object.prototype.hasOwnProperty.call(value, 'subgraph')) return true;
+  return meshOwnsSource && !Object.prototype.hasOwnProperty.call(value, 'http');
 }

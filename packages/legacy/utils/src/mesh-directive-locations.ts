@@ -18,9 +18,10 @@ export function validateMeshDirectiveLocation(
   directiveArgs: unknown,
   isNeo4jSubgraph: boolean,
   fail: MeshDirectiveFailFn,
+  meshOwnsSource = false,
 ): void {
   // Connectors SCHEMA `@source(http:)` is not Mesh stitching `@source`.
-  if (directiveName === 'source' && !isMeshStitchingSourceArgs(directiveArgs)) {
+  if (directiveName === 'source' && !isMeshStitchingSourceArgs(directiveArgs, meshOwnsSource)) {
     return;
   }
   const allowed =

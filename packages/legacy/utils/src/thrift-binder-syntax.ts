@@ -1,3 +1,6 @@
+import { findDepth0Comma } from './binder-scan.js';
+import { validateThriftPipeSuffixes } from './thrift-pipe-syntax.js';
+
 export const THRIFT_WIRE_TOKENS = new Set([
   'bool',
   'byte',
@@ -13,17 +16,6 @@ export const THRIFT_WIRE_TOKENS = new Set([
   'map',
   'void',
 ]);
-
-export function findDepth0Comma(s: string): number {
-  let depth = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (c === '<') depth++;
-    else if (c === '>') depth--;
-    else if (c === ',' && depth === 0) return i;
-  }
-  return -1;
-}
 
 export function validateThriftWireType(wire: string): string | null {
   const trimmed = wire.trim();
@@ -52,46 +44,6 @@ export function validateThriftWireType(wire: string): string | null {
     return null;
   }
   return `unknown Thrift wire type "${trimmed}"`;
-}
-
-export function validateThriftPipeSuffixes(rest: string): string | null {
-  let cursor = rest.trim();
-  while (cursor.length > 0) {
-    if (!cursor.startsWith('->')) {
-      return `unexpected trailing token "${cursor}"`;
-    }
-    if (cursor.startsWith('->get("')) {
-      const end = cursor.indexOf('")', 7);
-      if (end < 0) {
-        return `unclosed ->get("...") pipe in "${cursor}"`;
-      }
-      cursor = cursor.slice(end + 2).trim();
-      continue;
-    }
-    if (cursor.startsWith('->match(') || cursor.startsWith('->map(')) {
-      const headLen = cursor.startsWith('->match(') ? '->match'.length : '->map'.length;
-      let depth = 0;
-      let closedAt = -1;
-      for (let i = headLen; i < cursor.length; i++) {
-        const c = cursor[i];
-        if (c === '(') depth++;
-        else if (c === ')') {
-          depth--;
-          if (depth === 0) {
-            closedAt = i;
-            break;
-          }
-        }
-      }
-      if (closedAt < 0) {
-        return `unclosed pipe expression "${cursor}"`;
-      }
-      cursor = cursor.slice(closedAt + 1).trim();
-      continue;
-    }
-    return `unsupported Thrift pipe "${cursor}"`;
-  }
-  return null;
 }
 
 export function flattenThriftLines(source: string): string[] {

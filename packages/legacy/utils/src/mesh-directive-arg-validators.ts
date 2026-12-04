@@ -22,9 +22,10 @@ export function validateMeshDirectiveArgs(
   coordinate: string,
   isNeo4jSubgraph: boolean,
   fail: MeshDirectiveFailFn,
+  meshOwnsSource = false,
 ): void {
   if (directiveName === 'source') {
-    if (!isMeshStitchingSourceArgs(rawArgs)) {
+    if (!isMeshStitchingSourceArgs(rawArgs, meshOwnsSource)) {
       return;
     }
     validateMeshSourceArgs('source', rawArgs, coordinate, fail);

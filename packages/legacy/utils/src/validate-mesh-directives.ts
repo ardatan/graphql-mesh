@@ -21,6 +21,8 @@ import {
 } from './mesh-directive-specs.js';
 import {
   asArray,
+  coreLinkImportsSource,
+  getMeshDirectiveAliases,
   validateMeshSpecLinks,
   validateRequiredMeshLinks,
 } from './mesh-link-validation.js';
@@ -100,6 +102,9 @@ export function validateMeshDirectives(
 
   validateMeshSpecLinks(links, { consumer, isNeo4jSubgraph, fail });
 
+  const directiveAliases = getMeshDirectiveAliases(links);
+  const meshOwnsSource = coreLinkImportsSource(links);
+
   for (const transport of transports) {
     validateTransportArgs(transport, fail, { allowedTransportKinds });
   }
@@ -114,9 +119,14 @@ export function validateMeshDirectives(
     coordinate: string,
   ) => {
     if (!dirs) return;
-    for (const [name, rawValue] of Object.entries(dirs)) {
+    for (const [localName, rawValue] of Object.entries(dirs)) {
       const entries = asArray(rawValue);
       if (entries.length === 0) continue;
+
+      // Aliased Mesh imports (`{ name: "@sql", as: "@db" }`) validate as the original directive;
+      // `@meshSource` is already the Mesh-owned alias of `@source`.
+      const name =
+        localName === 'meshSource' ? localName : (directiveAliases.get(localName) ?? localName);
 
       if (MESH_CORE_USAGE_NAMES.has(name)) {
         sawCoreUsage = true;
@@ -133,12 +143,20 @@ export function validateMeshDirectives(
       }
 
       for (const entry of entries) {
-        if (name === 'source' && isMeshStitchingSourceArgs(entry)) {
+        if (name === 'source' && isMeshStitchingSourceArgs(entry, meshOwnsSource)) {
           sawCoreUsage = true;
         }
-        validateMeshDirectiveLocation(name, location, coordinate, entry, isNeo4jSubgraph, fail);
+        validateMeshDirectiveLocation(
+          name,
+          location,
+          coordinate,
+          entry,
+          isNeo4jSubgraph,
+          fail,
+          meshOwnsSource,
+        );
         if (name !== 'transport') {
-          validateMeshDirectiveArgs(name, entry, coordinate, isNeo4jSubgraph, fail);
+          validateMeshDirectiveArgs(name, entry, coordinate, isNeo4jSubgraph, fail, meshOwnsSource);
         }
       }
     }

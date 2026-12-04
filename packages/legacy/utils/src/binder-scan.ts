@@ -1,12 +1,16 @@
 /** Shared scanner primitives for Mesh protocol binder syntax validators. */
 
-export function stripInlineHashComments(source: string): string {
+/**
+ * Drop `#` comments to end of line, keeping `#` inside quoted strings.
+ * Mongo binders keep quote state across lines (`carryQuoteAcrossLines`), SQL binders reset it per line.
+ */
+export function stripInlineHashComments(source: string, carryQuoteAcrossLines = false): string {
+  let carriedQuote: '"' | "'" | null = null;
   return source
     .split('\n')
     .map(line => {
-      const idx = line.indexOf('#');
-      if (idx === -1) return line;
-      let inQuote: '"' | "'" | null = null;
+      let inQuote: '"' | "'" | null = carryQuoteAcrossLines ? carriedQuote : null;
+      let cutAt = line.length;
       for (let i = 0; i < line.length; i++) {
         const c = line[i];
         if (inQuote) {
@@ -22,10 +26,12 @@ export function stripInlineHashComments(source: string): string {
           continue;
         }
         if (c === '#') {
-          return line.slice(0, i);
+          cutAt = i;
+          break;
         }
       }
-      return line;
+      if (carryQuoteAcrossLines) carriedQuote = inQuote;
+      return line.slice(0, cutAt);
     })
     .join('\n');
 }
@@ -44,23 +50,30 @@ export function isIdentCont(c: string): boolean {
   return /[A-Za-z0-9_]/.test(c);
 }
 
-export function readIdent(text: string, start: number): { value: string; next: number } {
-  const i0 = skipWs(text, start);
-  if (i0 >= text.length || !isIdentStart(text[i0]!)) {
-    throw new Error(`expected identifier at index ${i0} near "${text.slice(i0, i0 + 20)}"`);
+/** Read an identifier starting exactly at `start` (no leading whitespace skip). */
+export function readIdentStrict(text: string, start: number): { value: string; next: number } {
+  if (start >= text.length || !isIdentStart(text[start]!)) {
+    throw new Error(
+      `expected identifier at index ${start} near "${text.slice(start, start + 20)}"`,
+    );
   }
-  let i = i0 + 1;
+  let i = start + 1;
   while (i < text.length && isIdentCont(text[i]!)) i++;
-  return { value: text.slice(i0, i), next: i };
+  return { value: text.slice(start, i), next: i };
 }
 
+export function readIdent(text: string, start: number): { value: string; next: number } {
+  return readIdentStrict(text, skipWs(text, start));
+}
+
+/** Dotted identifier path where every segment must start right after its dot (`address.street`). */
 export function readDottedIdent(text: string, start: number): { value: string; next: number } {
-  const first = readIdent(text, start);
+  const first = readIdentStrict(text, start);
   let value = first.value;
   let i = first.next;
   while (i < text.length && text[i] === '.') {
     i++;
-    const next = readIdent(text, i);
+    const next = readIdentStrict(text, i);
     value += `.${next.value}`;
     i = next.next;
   }
@@ -84,6 +97,7 @@ export function readQuoted(text: string, start: number): number {
   throw new Error('unclosed string literal');
 }
 
+/** Scan a JSON-like number; returns the end index, or `null` when the token is not a finite number. */
 export function readNumberLiteral(text: string, start: number): number | null {
   let i = start;
   if (text[i] === '-') i++;
@@ -100,5 +114,19 @@ export function readNumberLiteral(text: string, start: number): number | null {
     if (i >= text.length || text[i]! < '0' || text[i]! > '9') return null;
     while (i < text.length && text[i]! >= '0' && text[i]! <= '9') i++;
   }
+  if (i < text.length && isIdentCont(text[i]!)) return null;
+  if (!Number.isFinite(Number(text.slice(start, i)))) return null;
   return i;
+}
+
+/** Index of the first `,` at angle-bracket depth 0, or -1. */
+export function findDepth0Comma(s: string): number {
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '<') depth++;
+    else if (c === '>') depth--;
+    else if (c === ',' && depth === 0) return i;
+  }
+  return -1;
 }

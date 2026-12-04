@@ -167,3 +167,33 @@ export function validateRequiredMeshLinks(opts: {
     }
   }
 }
+
+/** True when a core `@link` imports `@source` under its own name (not aliased to `@meshSource`). */
+export function coreLinkImportsSource(links: MeshSpecLinkArgs[]): boolean {
+  for (const link of links) {
+    const parsed = parseMeshSpecUrl(link?.url);
+    if (!parsed || parsed.name !== 'core' || link.import == null) continue;
+    for (const entry of asArray(link.import)) {
+      if (getImportedDirectiveName(entry) !== 'source') continue;
+      const alias = entry && typeof entry === 'object' ? (entry as { as?: unknown }).as : undefined;
+      if (typeof alias !== 'string' || alias.replace(/^@/, '') === 'source') return true;
+    }
+  }
+  return false;
+}
+
+/** Local directive name -> original Mesh directive name for aliased Mesh `@link` imports. */
+export function getMeshDirectiveAliases(links: MeshSpecLinkArgs[]): Map<string, string> {
+  const aliases = new Map<string, string>();
+  for (const link of links) {
+    if (!parseMeshSpecUrl(link?.url) || link.import == null) continue;
+    for (const entry of asArray(link.import)) {
+      const original = getImportedDirectiveName(entry);
+      const alias = entry && typeof entry === 'object' ? (entry as { as?: unknown }).as : undefined;
+      if (!original || typeof alias !== 'string') continue;
+      const local = alias.replace(/^@/, '');
+      if (local !== original) aliases.set(local, original);
+    }
+  }
+  return aliases;
+}
