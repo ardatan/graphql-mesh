@@ -3,8 +3,6 @@
 '@graphql-mesh/transport-sql': minor
 '@graphql-mesh/fusion-composition': minor
 '@graphql-mesh/mysql': minor
-'@graphql-mesh/tuql': minor
-'@graphql-mesh/postgraphile': minor
 ---
 
 ## TL;DR (breaking)
@@ -21,41 +19,12 @@ Relations use the same `@sql` with `$this` binders in `where`.
 - `@omnigraph/mysql`, `@omnigraph/sqlite`
 - `@graphql-mesh/transport-mysql`, `@graphql-mesh/transport-sqlite`
 
-**Legacy v0 handlers** (same YAML entrypoints, now call `@omnigraph/sql` + `transport-sql`):
+**Legacy v0 handler** (same YAML entrypoint, now calls `@omnigraph/sql` + `transport-sql`):
 
 - `@graphql-mesh/mysql` -- `pool` / `tableFields` supported
-- `@graphql-mesh/tuql` -- `infile` is materialized to a sqlite file inside the legacy handler
-  (not a core loader/transport feature). The cache key is dump path + dump bytes: if the
-  dump is unchanged, a later restart reuses the cached DB including any executor writes
-  (the dump is no longer the sole source of truth once the cache has been mutated).
-- `@graphql-mesh/postgraphile` -- schema emit and execution use `@sql` / `transport-sql` only
-  (no longer loads the previous embedded runtime). See migration notes below.
 
 Adapters are `postgres` | `mysql` | `sqlite` via loader `adapter` / URI / `options.adapter`. All
 three are end-to-end on the new stack.
-
-## Migration (`@graphql-mesh/postgraphile`)
-
-Breaking for v0.minor: the handler no longer depends on the `postgraphile` /
-`postgraphile-core` packages.
-
-| Still supported | Removed / ignored |
-| --- | --- |
-| `connectionString` (env interpolation; optional when `pool` is a real `pg.Pool`) | `appendPlugins` / `skipPlugins` |
-| `schemaName` (first entry only; default `public`) | `options` (opaque library options bag) |
-| `pool` as an existing `pg.Pool` (or module export) -- used for introspect + execute | `pool` as plain settings object |
-| `tables` / `tableFields` (new, mysql-parity) | `subscriptions` / `live` |
-| | `contextOptions` (pgSettings helpers) |
-
-When the old `pool` settings object carried TLS/CA (or other options the URI cannot
-express), export a module that constructs a configured `pg.Pool` and point
-`pool` at that export. This YAML handler does not read compose `@transport`
-options -- those apply when migrating to `loadSqlSubgraph`.
-
-Emitted GraphQL is the shared Mesh SQL CRUD / connection / `where` surface
-(`allX` connections, filters, mutations) -- not the previous handler's plugin-shaped
-schema. Recompose and update clients. Prefer compose `loadSqlSubgraph` for new work;
-keep this handler only as a v0 YAML bridge.
 
 ## Migration (compose)
 
@@ -160,7 +129,6 @@ albums(where: AlbumFilter, orderBy: [AlbumOrderBy!], limit: Int, offset: Int): [
   serialize; `int(n) unsigned` keeps UNSIGNED → BigInt; joined / has-many rows encode Buffer;
   SQLite skips JSON has-many folds that project `Byte`
 - MySQL generated columns: only `STORED` / `VIRTUAL GENERATED` (not `DEFAULT_GENERATED`)
-- tuql dump cache: per-uid tmp fallback; reject symlink / foreign owner / group-writable dirs
 - Batching: reject `$this` pagination binders; omit only the equality `$args` leaf (keep sibling
   filters such as `input.filter` in the loader identity); planner keys vs column bindings
   (`limit: $args.id` binds as a column)
@@ -170,9 +138,7 @@ albums(where: AlbumFilter, orderBy: [AlbumOrderBy!], limit: Int, offset: Int): [
   pool config uses discrete URI fields so `sslmode` cannot override `ssl.ca`
 - `tableFields`: always keeps PK, FK, and NOT NULL insert-required columns; second FK to the
   same ref gets a column-stem relation field name instead of being skipped
-- Legacy mysql `ssl.ca` path -> PEM; MySQL FKs limited to the loaded schema; tuql: blank-path
-  reject, explicit `adapter: 'sqlite'`, dump-bytes cache key under a trusted cache dir,
-  create-if-absent publish (no live-DB overwrite)
+- Legacy mysql `ssl.ca` path -> PEM; MySQL FKs limited to the loaded schema
 - Mutations: reject structured `where` that is `null` / non-object / empty, or that produces no
   SQL predicate; soft-delete marker alone is not enough to authorize DELETE/UPDATE
 - Empty `IN ()` -> FALSE; empty `nin: []` -> TRUE (so NOT/OR compose); mutations reject

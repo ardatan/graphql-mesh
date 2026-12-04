@@ -7,7 +7,7 @@
   },
   "dependencies": {
     "@graphql-mesh/cli": "0.103.4",
-    "@graphql-mesh/tuql": "workspace:*",
+    "@graphql-mesh/tuql": "0.108.3",
     "graphql": "17.1.0"
   },
   "resolutions": {
