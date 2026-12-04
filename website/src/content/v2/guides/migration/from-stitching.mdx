@@ -212,6 +212,13 @@ export const composeConfig = defineComposeConfig({
       transport: { kind: 'http', location: 'http://localhost:4001/graphql' },
       // Federation URL of the Mesh-served users subgraph
       routingUrl: 'http://localhost:4101/graphql'
+    },
+    {
+      name: 'posts',
+      schema: './posts.graphql',
+      transport: { kind: 'http', location: 'http://localhost:4002/graphql' },
+      // Federation URL of the Mesh-served posts subgraph
+      routingUrl: 'http://localhost:4102/graphql'
     }
   ]
 })
@@ -231,8 +238,12 @@ You can also publish the subgraph SDL into your registry instead
 
 ```bash
 mesh-compose --subgraph users -o users-subgraph.graphql
-hive-gateway subgraph users-subgraph.graphql
-# Router / GraphOS uses this served URL (the routingUrl above) as the users subgraph URL
+hive-gateway subgraph users-subgraph.graphql --port 4101
+# Router / GraphOS uses http://localhost:4101/graphql (the users routingUrl above)
+
+mesh-compose --subgraph posts -o posts-subgraph.graphql
+hive-gateway subgraph posts-subgraph.graphql --port 4102
+# Router / GraphOS uses http://localhost:4102/graphql (the posts routingUrl above)
 ```
 
 ```ts
