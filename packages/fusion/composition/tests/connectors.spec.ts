@@ -1171,6 +1171,80 @@ describe('Federation Connectors composition', () => {
     expect(publicFieldTransport.supergraphSdl).toBeDefined();
   });
 
+  it('canonicalizes explicit @composeDirective referencing an aliased @connect import', () => {
+    const sdl = /* GraphQL */ `
+      extend schema
+        @link(
+          url: "https://specs.apollo.dev/federation/v2.6"
+          import: ["@key", "@composeDirective"]
+        )
+        @link(
+          url: "https://specs.apollo.dev/connect/v0.4"
+          import: [{ name: "@connect", as: "@apiConnect" }, "@source"]
+        )
+        @composeDirective(name: "@apiConnect")
+        @source(name: "usersApi", http: { baseURL: "https://users.example.com" })
+
+      type Query {
+        user(id: ID!): User
+          @apiConnect(
+            source: "usersApi"
+            http: { GET: "/users/{$args.id}" }
+            selection: "id name"
+            entity: true
+          )
+      }
+
+      type User @key(fields: "id") {
+        id: ID!
+        name: String
+      }
+    `;
+
+    const result = composeAnnotatedSubgraphs([
+      { name: 'users', url: 'https://users.example.com', typeDefs: parse(sdl) },
+    ]);
+    expect(result.errors).toBeUndefined();
+    expect(result.supergraphSdl).toContain('name: "connect"');
+    expect(result.supergraphSdl).toContain('name: "source"');
+
+    const aliasedComposeSdl = /* GraphQL */ `
+      extend schema
+        @link(
+          url: "https://specs.apollo.dev/federation/v2.6"
+          import: ["@key", { name: "@composeDirective", as: "@compose" }]
+        )
+        @link(
+          url: "https://specs.apollo.dev/connect/v0.4"
+          import: [{ name: "@connect", as: "@apiConnect" }, "@source"]
+        )
+        @compose(name: "@apiConnect")
+        @source(name: "usersApi", http: { baseURL: "https://users.example.com" })
+
+      type Query {
+        user(id: ID!): User
+          @apiConnect(
+            source: "usersApi"
+            http: { GET: "/users/{$args.id}" }
+            selection: "id name"
+            entity: true
+          )
+      }
+
+      type User @key(fields: "id") {
+        id: ID!
+        name: String
+      }
+    `;
+
+    const aliasedComposeResult = composeAnnotatedSubgraphs([
+      { name: 'users', url: 'https://users.example.com', typeDefs: parse(aliasedComposeSdl) },
+    ]);
+    expect(aliasedComposeResult.errors).toBeUndefined();
+    expect(aliasedComposeResult.supergraphSdl).toContain('name: "connect"');
+    expect(aliasedComposeResult.supergraphSdl).toContain('name: "source"');
+  });
+
   it('validates Federation @lookup and supergraph @merge/@resolveTo in composeAnnotatedSubgraphs', () => {
     const badLookup = composeAnnotatedSubgraphs([
       {
