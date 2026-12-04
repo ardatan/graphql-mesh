@@ -473,6 +473,70 @@ describe('protobuf mapping + codec', () => {
       items: { a: { year: 2024 } },
     });
   });
+
+  it('parses GraphQL-field-first selection syntax (nested, repeated, enum, optional, @Name, message&)', () => {
+    const argsFields = parseMapping(`
+      1(message): $args.input.movie {
+        1(string): name
+        2(int64): year
+        6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2}): genre
+      }
+    `);
+    const bytes = encodeMessage(argsFields, {
+      input: { movie: { name: 'Arrival', year: 2016, genre: 'DRAMA' } },
+    });
+
+    const selectionFields = parseMapping(`
+      # GraphQL-field-first selection (Thrift/SQL/Mongo/Connect order)
+      movie: 1(message) {
+        name: 1(string)
+        year: 2(int64)
+        note: 3(optional string)
+        genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
+      }
+    `);
+    const decoded = decodeMessage(selectionFields, bytes);
+    expect(decoded).toEqual({
+      movie: { name: 'Arrival', year: 2016, genre: 'DRAMA' },
+    });
+    expect(decoded.movie.note).toBeUndefined();
+  });
+
+  it('parses GraphQL-field-first hoisted @Name defs, repeated, map, and message& cycles', () => {
+    const fields = parseMapping(`
+      @Leaf {
+        n: 1(int32)
+      }
+      left: 1(message@Leaf)
+      right: 2(repeated message@Leaf)
+      byKey: 3(map<string,message@Leaf>)
+      next: 4(message&)
+    `);
+    const value = {
+      left: { n: 1 },
+      right: [{ n: 2 }, { n: 3 }],
+      byKey: { a: { n: 4 } },
+      next: {
+        left: { n: 5 },
+        right: [],
+        byKey: {},
+      },
+    };
+    const bytes = encodeMessage(fields, value);
+    expect(decodeMessage(fields, bytes)).toEqual(value);
+  });
+
+  it('parses compact single-line GraphQL-field-first selection and accepts legacy wire-id-first', () => {
+    const compactNew = parseMapping(`result: 1(repeated message){name:1(string) year:2(int64)}`);
+    const legacyOld = parseMapping(
+      `1(repeated message): result { 1(string): name 2(int64): year }`,
+    );
+    expect(compactNew).toEqual(legacyOld);
+    const bytes = encodeMessage(legacyOld, { result: [{ name: 'Dune', year: 2021 }] });
+    expect(decodeMessage(compactNew, bytes)).toEqual({
+      result: [{ name: 'Dune', year: 2021 }],
+    });
+  });
 });
 
 describe('resolveHttpUrl', () => {

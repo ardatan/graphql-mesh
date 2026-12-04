@@ -267,17 +267,33 @@ export function rewriteProtobufMappingBinds(
     );
   }
 
-  // Path binds after `):` — allow whitespace around `:`; delimiters match parseMapping
-  // (`\s`, `}`, `{`, `#`, EOS), including compact one-liners.
+  // Path binds: wire-id-first (`1(string): name`) and GraphQL-field-first (`name: 1(string)`).
+  // Delimiters match parseMapping (`\s`, `}`, `{`, `#`, EOS), including compact one-liners.
   out = out.replace(
-    /(\)\s*:\s*)([\w$]+(?:\.[\w$]+)*)(?=[\s{}#]|$)/g,
-    (_m, pre: string, path: string, offset: number, whole: string) => {
+    /(\)\s*:\s*)([\w$]+(?:\.[\w$]+)*)(?=[\s{}#]|$)|(^|[\s{}])([A-Za-z_$][\w$]*(?:\.[\w$]+)*)(\s*:\s*\d+\s*\()/g,
+    (
+      match,
+      idPre: string | undefined,
+      idPath: string | undefined,
+      bindPre: string | undefined,
+      bindPath: string | undefined,
+      bindSuf: string | undefined,
+      offset: number,
+      whole: string,
+    ) => {
+      const pre = idPre ?? bindPre ?? '';
+      const path = idPath ?? bindPath ?? '';
+      const suf = bindSuf ?? '';
+      const bindOffset = offset + pre.length;
+      if (isInsideHashComment(whole, bindOffset)) {
+        return match;
+      }
       if (path.startsWith('$args') || path.startsWith('$this')) {
-        // First segment is handled by the `$args/$this` pass above (avoid a→b→c chaining).
+        // First segment is handled by the `$args/$this` pass above (avoid a->b->c chaining).
         // When splitRootNested, deeper segments use nestedRenameMap (input field renames),
-        // e.g. `$args.input.release_year` → `$args.input.releaseYear`.
+        // e.g. `$args.input.release_year` -> `$args.input.releaseYear`.
         if (!splitRootNested) {
-          return `${pre}${path}`;
+          return `${pre}${path}${suf}`;
         }
         const scope = path.startsWith('$args') ? '$args' : '$this';
         const rest =
@@ -287,15 +303,15 @@ export function rewriteProtobufMappingBinds(
               ? path.slice(scope.length + 1).split('.')
               : [];
         if (rest.length <= 1) {
-          return `${pre}${path}`;
+          return `${pre}${path}${suf}`;
         }
         const rewritten = [scope, rest[0]];
         for (let i = 1; i < rest.length; i++) {
           rewritten.push(nestedLookup.get(rest[i]) ?? rest[i]);
         }
-        return `${pre}${rewritten.join('.')}`;
+        return `${pre}${rewritten.join('.')}${suf}`;
       }
-      const depth = braceDepthAt(whole, offset);
+      const depth = braceDepthAt(whole, bindOffset);
       const segments = path.split('.');
       const next = segments
         .map((seg, i) => {
@@ -311,7 +327,7 @@ export function rewriteProtobufMappingBinds(
           return rootLookup.get(seg) ?? seg;
         })
         .join('.');
-      return `${pre}${next}`;
+      return `${pre}${next}${suf}`;
     },
   );
   return out;
@@ -699,6 +715,39 @@ function typeAtBindPath(
   return cur;
 }
 
+/** Matching `)` for a `(` at `openParenOffset`, or -1 if unclosed. */
+function findMatchingCloseParen(source: string, openParenOffset: number): number {
+  let depth = 0;
+  for (let j = openParenOffset; j < source.length; j++) {
+    const c = source[j];
+    if (c === '(') depth++;
+    else if (c === ')') {
+      depth--;
+      if (depth === 0) {
+        return j;
+      }
+    }
+  }
+  return -1;
+}
+
+/** True when the next non-whitespace / non-comment token from `start` is `{`. */
+function skipsToOpenBrace(source: string, start: number): boolean {
+  let j = start;
+  while (j < source.length) {
+    if (/\s/.test(source[j])) {
+      j++;
+      continue;
+    }
+    if (source[j] === '#') {
+      while (j < source.length && source[j] !== '\n') j++;
+      continue;
+    }
+    break;
+  }
+  return source[j] === '{';
+}
+
 /** `message@Name` in the type clause that ends at the `)` of a `): path` bind. */
 function messageAtNameAtBind(source: string, closeParenOffset: number): string | undefined {
   let depth = 0;
@@ -716,10 +765,26 @@ function messageAtNameAtBind(source: string, closeParenOffset: number): string |
   return undefined;
 }
 
+/** `message@Name` in a GraphQL-field-first type clause `name: 1(message@Name)`. */
+function messageAtNameFromOpenParen(source: string, openParenOffset: number): string | undefined {
+  const closeParenOffset = findMatchingCloseParen(source, openParenOffset);
+  if (closeParenOffset < 0) return undefined;
+  const inside = source.slice(openParenOffset + 1, closeParenOffset);
+  return /message@([A-Za-z0-9_]+)/.exec(inside)?.[1];
+}
+
+/**
+ * Matches both wire-id-first (`1(type): path`) and GraphQL-field-first (`path: 1(type)`)
+ * protobuf mapping binds, including dual `$this.x|$args.y` and relative `a|b`.
+ */
+function createProtobufTypeScopedBindRe(): RegExp {
+  return /(\)\s*:\s*)(\$this(?:\.[\w$]+)*(?:\|\$args(?:\.[\w$]+)*)?|\$args(?:\.[\w$]+)*|[\w$]+(?:\.[\w$]+)*(?:\|[\w$]+(?:\.[\w$]+)*)?)(?=[\s{}#]|$)|(^|[\s{}])(\$this(?:\.[\w$]+)*(?:\|\$args(?:\.[\w$]+)*)?|\$args(?:\.[\w$]+)*|[A-Za-z_$][\w$]*(?:\.[\w$]+)*(?:\|[A-Za-z_$][\w$]*(?:\.[\w$]+)*)?)(\s*:\s*\d+\s*\()/g;
+}
+
 /**
  * Map each hoisted `@Name` to the GraphQL type of the message it defines, inferred from
- * `message@Name: path` reference sites. Walks binds so refs inside inline `{ … }` blocks
- * resolve against that block's owner (e.g. `child { message@Leaf: leaf }` → Branch.leaf).
+ * `message@Name: path` or `path: id(message@Name)` reference sites. Walks binds so refs
+ * inside inline `{ ... }` blocks resolve against that block's owner (e.g. `child { leaf: 1(message@Leaf) }` -> Branch.leaf).
  */
 function collectNamedDefOwners(
   mapping: string,
@@ -731,8 +796,7 @@ function collectNamedDefOwners(
   const owners = new Map<string, GraphQLNamedType>();
   if (!ranges.length) return owners;
   const hasArgTypes = Boolean(options.argTypes?.size);
-  const bindRe =
-    /(\)\s*:\s*)(\$this(?:\.[\w$]+)*(?:\|\$args(?:\.[\w$]+)*)?|\$args(?:\.[\w$]+)*|[\w$]+(?:\.[\w$]+)*(?:\|[\w$]+(?:\.[\w$]+)*)?)(?=[\s{}#]|$)/g;
+  const bindRe = createProtobufTypeScopedBindRe();
   let progressed = true;
   while (progressed) {
     progressed = false;
@@ -744,35 +808,36 @@ function collectNamedDefOwners(
     bindRe.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = bindRe.exec(mapping))) {
-      const path = m[2];
+      const isBindFirst = m[4] != null;
+      const pre = isBindFirst ? (m[3] ?? '') : (m[1] ?? '');
+      const path = isBindFirst ? m[4] : m[2];
       const offset = m.index;
-      if (isInsideHashComment(mapping, offset)) continue;
+      const bindOffset = offset + pre.length;
+      if (isInsideHashComment(mapping, bindOffset)) continue;
       clearOwnersClosedBetween(
         mapping,
         scannedTo,
-        offset,
+        bindOffset,
         typeAtDepth,
         argsRootAtDepth,
         altArgTypeAtDepth,
       );
       scannedTo = offset + m[0].length;
 
-      const depth = braceDepthAt(mapping, offset);
-      let j = offset + m[0].length;
-      while (j < mapping.length) {
-        if (/\s/.test(mapping[j])) {
-          j++;
-          continue;
-        }
-        if (mapping[j] === '#') {
-          while (j < mapping.length && mapping[j] !== '\n') j++;
-          continue;
-        }
-        break;
+      const depth = braceDepthAt(mapping, bindOffset);
+      let entersBlock: boolean;
+      let msgName: string | undefined;
+      if (isBindFirst) {
+        const openParenOffset = offset + m[0].length - 1;
+        const closeParenOffset = findMatchingCloseParen(mapping, openParenOffset);
+        entersBlock = closeParenOffset >= 0 && skipsToOpenBrace(mapping, closeParenOffset + 1);
+        msgName = messageAtNameFromOpenParen(mapping, openParenOffset);
+      } else {
+        entersBlock = skipsToOpenBrace(mapping, offset + m[0].length);
+        msgName = messageAtNameAtBind(mapping, offset);
       }
-      const entersBlock = mapping[j] === '{';
 
-      const namedCtx = namedDefAt(offset, ranges);
+      const namedCtx = namedDefAt(bindOffset, ranges);
       const defOwner = namedCtx ? owners.get(namedCtx.name) : undefined;
       // Inside a named def whose owner is not yet known, skip recording until a later pass.
       if (namedCtx && defOwner === undefined) {
@@ -789,7 +854,6 @@ function collectNamedDefOwners(
       );
 
       // Record owner for `message@Name` using the enclosing inline / named-def owner.
-      const msgName = messageAtNameAtBind(mapping, offset);
       if (msgName && !owners.has(msgName)) {
         const tip = typeAtBindPath(
           path,
@@ -977,56 +1041,64 @@ export function rewriteProtobufMappingBindsTypeScoped(
   /** End offset of the previous bind match — brace walk clears stale owners between binds. */
   let scannedTo = 0;
 
-  // Dual `$this.x|$args.y` and relative `a|b` must match as one token so nested `{ … }`
-  // records the child owner (otherwise `|` stops the path match).
+  // Dual `$this.x|$args.y` and relative `a|b` must match as one token so nested `{ ... }`
+  // records the child owner (otherwise `|` stops the path match). Matches both wire-id-first
+  // (`1(type): path`) and GraphQL-field-first (`path: 1(type)`).
   return mapping.replace(
-    /(\)\s*:\s*)(\$this(?:\.[\w$]+)*(?:\|\$args(?:\.[\w$]+)*)?|\$args(?:\.[\w$]+)*|[\w$]+(?:\.[\w$]+)*(?:\|[\w$]+(?:\.[\w$]+)*)?)(?=[\s{}#]|$)/g,
-    (match, pre: string, path: string, offset: number, whole: string) => {
-      // `# 2(int64): ignored }` must not count as a bind — matching it advances scannedTo past
-      // `#`, so a later brace walk would see the commented `}` as real and clear owners.
-      if (isInsideHashComment(whole, offset)) {
+    createProtobufTypeScopedBindRe(),
+    (
+      match,
+      idPre: string | undefined,
+      idPath: string | undefined,
+      bindPre: string | undefined,
+      bindPath: string | undefined,
+      bindSuf: string | undefined,
+      offset: number,
+      whole: string,
+    ) => {
+      const isBindFirst = bindPath != null;
+      const pre = isBindFirst ? (bindPre ?? '') : (idPre ?? '');
+      const path = isBindFirst ? bindPath : (idPath ?? '');
+      const suf = isBindFirst ? (bindSuf ?? '') : '';
+      const bindOffset = offset + pre.length;
+      // `# 2(int64): ignored }` or `# ignored: 2(int64)` must not count as a bind - matching
+      // it advances scannedTo past `#`, so a later brace walk would see a commented `}` as real.
+      if (isInsideHashComment(whole, bindOffset)) {
         return match;
       }
-      // Pop owners when blocks close so a later unbound `{ … }` does not keep a sibling's type.
+      // Pop owners when blocks close so a later unbound `{ ... }` does not keep a sibling's type.
       clearOwnersClosedBetween(
         whole,
         scannedTo,
-        offset,
+        bindOffset,
         typeAtDepth,
         argsRootAtDepth,
         altArgTypeAtDepth,
       );
       scannedTo = offset + match.length;
 
-      const depth = braceDepthAt(whole, offset);
-      const afterPath = offset + match.length;
-      // Skip whitespace and `# …` comments so `1(message): input # doc\n{` still enters a block.
-      let j = afterPath;
-      while (j < whole.length) {
-        if (/\s/.test(whole[j])) {
-          j++;
-          continue;
-        }
-        if (whole[j] === '#') {
-          while (j < whole.length && whole[j] !== '\n') j++;
-          continue;
-        }
-        break;
+      const depth = braceDepthAt(whole, bindOffset);
+      let entersBlock: boolean;
+      if (isBindFirst) {
+        const openParenOffset = offset + match.length - 1;
+        const closeParenOffset = findMatchingCloseParen(whole, openParenOffset);
+        entersBlock = closeParenOffset >= 0 && skipsToOpenBrace(whole, closeParenOffset + 1);
+      } else {
+        entersBlock = skipsToOpenBrace(whole, offset + match.length);
       }
-      const entersBlock = whole[j] === '{';
 
-      const namedCtx = namedDefAt(offset, namedDefRanges);
+      const namedCtx = namedDefAt(bindOffset, namedDefRanges);
       const defOwner = namedCtx ? namedDefOwners.get(namedCtx.name) : undefined;
       const ownersFallback = defOwner ?? options.rootType;
-      // Inside `@Name { … }`, do not inherit the outer mapping root through depth 0.
+      // Inside `@Name { ... }`, do not inherit the outer mapping root through depth 0.
       const inheritFloor = namedCtx ? namedCtx.bodyDepth : 0;
 
-      // Dual `$this…|$args…`: leave text for the dual-bind pass; still record the child owner
+      // Dual `$this...|$args...`: leave text for the dual-bind pass; still record the child owner
       // from the `$this` side (parent path) with `$args` as fallback when parent lacks the field.
       const dualPipe = path.indexOf('|$args');
       if (path.startsWith('$this') && dualPipe !== -1) {
         const thisPath = path.slice(0, dualPipe);
-        const argsPath = path.slice(dualPipe + 1); // `$args…`
+        const argsPath = path.slice(dualPipe + 1); // `$args...`
         const thisRest =
           thisPath === '$this'
             ? []
@@ -1050,15 +1122,15 @@ export function rewriteProtobufMappingBindsTypeScoped(
         if (entersBlock) {
           recordThisBlockOwners(depth, resolved, typeAtDepth, altArgTypeAtDepth, argsRootAtDepth);
         }
-        return `${pre}${path}`;
+        return `${pre}${path}${suf}`;
       }
 
-      // `$args.input { … }` / `$args.input.movie`: keep `$args` prefix; descend into
+      // `$args.input { ... }` / `$args.input.movie`: keep `$args` prefix; descend into
       // arg/input types so nested relative binds (e.g. `year`) rename against the owner.
-      // Bare `$args { … }` marks the next depth as args-root so nested `year` uses arg renames.
+      // Bare `$args { ... }` marks the next depth as args-root so nested `year` uses arg renames.
       if (path.startsWith('$args')) {
         if (!hasArgTypes && !argRenameLookup.size) {
-          return `${pre}${path}`;
+          return `${pre}${path}${suf}`;
         }
         const rest =
           path === '$args'
@@ -1084,7 +1156,7 @@ export function rewriteProtobufMappingBindsTypeScoped(
           altArgTypeAtDepth[depth + 1] = undefined;
           argsRootAtDepth[depth + 1] = rest.length === 0;
         }
-        return `${pre}${rewritten.join('.')}`;
+        return `${pre}${rewritten.join('.')}${suf}`;
       }
 
       // `$this.<field>` entity binds: parent owner (`rootType`) when the parent path exists;
@@ -1111,14 +1183,14 @@ export function rewriteProtobufMappingBindsTypeScoped(
           if (entersBlock) {
             recordThisBlockOwners(depth, resolved, typeAtDepth, altArgTypeAtDepth, argsRootAtDepth);
           }
-          return `${pre}${path}`;
+          return `${pre}${path}${suf}`;
         }
         // Rewrite `$this` segments only when walking the parent field map (not arg fallback).
         if (usedArgFallback) {
           if (entersBlock) {
             recordThisBlockOwners(depth, resolved, typeAtDepth, altArgTypeAtDepth, argsRootAtDepth);
           }
-          return `${pre}${path}`;
+          return `${pre}${path}${suf}`;
         }
         const rewritten = ['$this'];
         let cur: GraphQLNamedType | null | undefined = options.rootType;
@@ -1130,7 +1202,7 @@ export function rewriteProtobufMappingBindsTypeScoped(
         if (entersBlock) {
           recordThisBlockOwners(depth, resolved, typeAtDepth, altArgTypeAtDepth, argsRootAtDepth);
         }
-        return `${pre}${rewritten.join('.')}`;
+        return `${pre}${rewritten.join('.')}${suf}`;
       }
 
       // Relative dual `parentYear|requestYear` from an earlier transform: rewrite each arm
@@ -1161,14 +1233,14 @@ export function rewriteProtobufMappingBindsTypeScoped(
           altArgTypeAtDepth[depth + 1] = owners.altCur != null ? (right.type ?? null) : undefined;
           argsRootAtDepth[depth + 1] = false;
         }
-        return `${pre}${nextPath}`;
+        return `${pre}${nextPath}${suf}`;
       }
 
       const segments = path.split('.');
 
-      // Depth-0 args mode, or nested relative binds under bare `$args { … }`
+      // Depth-0 args mode, or nested relative binds under bare `$args { ... }`
       // (including through unbound nested blocks that inherit the args-root marker).
-      // Named-def bodies are always relative field maps — never arg-root.
+      // Named-def bodies are always relative field maps - never arg-root.
       if (
         !namedCtx &&
         (hasArgTypes || argRenameLookup.size) &&
@@ -1193,10 +1265,10 @@ export function rewriteProtobufMappingBindsTypeScoped(
           altArgTypeAtDepth[depth + 1] = undefined;
           argsRootAtDepth[depth + 1] = false;
         }
-        return `${pre}${rewritten.join('.')}`;
+        return `${pre}${rewritten.join('.')}${suf}`;
       }
 
-      // Unbound nested `{ … }` leaves typeAtDepth[depth] unset (undefined) — inherit the
+      // Unbound nested `{ ... }` leaves typeAtDepth[depth] unset (undefined) - inherit the
       // enclosing owner. Explicit unknown owners are stored as `null` and must not inherit.
       // Hoisted `@Name` bodies use the GraphQL type of the referenced nested message.
       const owners = resolveOwnersAtDepth(
@@ -1233,7 +1305,7 @@ export function rewriteProtobufMappingBindsTypeScoped(
         altArgTypeAtDepth[depth + 1] = walkAlt ? (altCur ?? null) : undefined;
         argsRootAtDepth[depth + 1] = false;
       }
-      return `${pre}${nextPath}`;
+      return `${pre}${nextPath}${suf}`;
     },
   );
 }

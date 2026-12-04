@@ -1778,9 +1778,9 @@ describe('rewriteProtobufMappingBindsTypeScoped ownership', () => {
       ]),
       { rootType: schema.getType('Branch')! },
     );
-    expect(out).toMatch(/@Leaf\s*\{[\s\S]*2\(int64\):\s*leafYear/);
-    expect(out).not.toMatch(/@Leaf\s*\{[\s\S]*2\(int64\):\s*branchYear/);
-    expect(out).toMatch(/3\(int64\):\s*branchYear/);
+    expect(out).toMatch(/@Leaf\s*\{[^}]*leafYear:\s*2\(int64\)/);
+    expect(out).not.toMatch(/@Leaf\s*\{[^}]*branchYear:/);
+    expect(out).toMatch(/branchYear:\s*3\(int64\)/);
   });
 
   it('resolves message@Name inside inline blocks from the enclosing owner', async () => {
@@ -2123,5 +2123,180 @@ describe('naming-convention type-scoped protobuf field renames', () => {
     expect(fetchArgs).not.toMatch(/1\(string\):\s*get\b/);
     expect(movieArgs).toMatch(/1\(string\):\s*get\b/);
     expect(movieArgs).toMatch(/2\(string\):\s*title/);
+  });
+});
+
+describe('protobuf GraphQL-field-first selection and $args.input.* rewrites', () => {
+  it('rewrites GraphQL-field-first selection (inline, enum, comments, hoisted @Name) with type scoping', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @transport(
+          subgraph: String!
+          kind: String!
+          location: String
+        ) repeatable on SCHEMA
+
+        directive @protobuf__rpc(
+          subgraph: String
+          service: String
+          method: String!
+          args: String
+          selection: String!
+          stream: Boolean
+          entity: Boolean
+        ) on FIELD_DEFINITION | OBJECT
+
+        schema @transport(subgraph: "movies", kind: "protobuf", location: "localhost:1") {
+          query: Query
+        }
+
+        input MovieInput {
+          release_year: Int
+        }
+
+        type Movie {
+          title: String!
+          year: Int!
+          genre: Genre
+        }
+
+        type Review {
+          year: Int!
+          score: Float!
+        }
+
+        type MoviesResult {
+          result: [Movie!]!
+          review: Review
+        }
+
+        enum Genre {
+          UNSPECIFIED
+          ACTION
+          DRAMA
+        }
+
+        type Query {
+          moviesByYear(input: MovieInput): MoviesResult!
+            @protobuf__rpc(
+              service: "Example"
+              method: "GetMovies"
+              args: """
+              # Encode args with explicit $args.input prefix
+              1(message): $args.input {
+                2(int64): release_year
+              }
+              """
+              selection: """
+              # Decode GraphQL-field-first with hoisted @Movie and inline review
+              @Movie {
+                # year stays on Movie when only Review.year renames
+                title: 1(string)
+                year: 2(int64)
+                genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
+              }
+              result: 1(repeated message@Movie)
+              review: 2(message) {
+                year: 1(int64)
+                score: 2(float)
+              }
+              """
+            )
+        }
+      `,
+      { assumeValid: true, assumeValidSDL: true },
+    );
+
+    const annotated = getAnnotatedSubgraphs([
+      {
+        name: 'movies',
+        schema,
+        transforms: [
+          createRenameTransform({
+            argRenamer: ({ argName }) => (argName === 'input' ? 'filter' : argName),
+            fieldRenamer: ({ typeName, fieldName }) => {
+              if (typeName === 'MovieInput' && fieldName === 'release_year') return 'releaseYear';
+              if (typeName === 'Movie' && fieldName === 'title') return 'movieTitle';
+              if (typeName === 'Review' && fieldName === 'year') return 'reviewYear';
+              if (typeName === 'MoviesResult' && fieldName === 'result') return 'items';
+              return fieldName;
+            },
+          }),
+        ],
+      },
+    ]);
+    const sdl = print(annotated[0].typeDefs);
+    expect(sdl).toContain('moviesByYear(filter: MovieInput)');
+    // `$args.input` -> `$args.filter`, nested `release_year` -> `releaseYear`.
+    expect(sdl).toMatch(/1\(message\):\s*\$args\.filter/);
+    expect(sdl).toMatch(/2\(int64\):\s*releaseYear/);
+    // Hoisted `@Movie`: `title` -> `movieTitle`, `Movie.year` stays `year`.
+    const movieDef = sdl.match(/@Movie\s*\{[\s\S]*?\\n\}/)?.[0] ?? '';
+    expect(movieDef).toMatch(/movieTitle:\s*1\(string\)/);
+    expect(movieDef).toMatch(/year:\s*2\(int64\)/);
+    expect(movieDef).not.toMatch(/reviewYear:/);
+    // Top-level `result` -> `items`; inline `Review.year` -> `reviewYear`.
+    expect(sdl).toMatch(/items:\s*1\(repeated message@Movie\)/);
+    expect(sdl).toMatch(/review:\s*2\(message\)\s*\{[\s\S]*reviewYear:\s*1\(int64\)/);
+  });
+
+  it('rewrites GraphQL-field-first selection under naming-convention transform', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @transport(
+          subgraph: String!
+          kind: String!
+          location: String
+        ) repeatable on SCHEMA
+
+        directive @protobuf__rpc(
+          subgraph: String
+          service: String
+          method: String!
+          args: String
+          selection: String!
+        ) on FIELD_DEFINITION | OBJECT
+
+        schema @transport(subgraph: "org", kind: "protobuf", location: "localhost:1") {
+          query: Query
+        }
+
+        input GetOrgRequest {
+          org_id: String
+        }
+
+        type Org {
+          image_url: String
+          default_org: Boolean
+        }
+
+        type Query {
+          get_org(input: GetOrgRequest): Org
+            @protobuf__rpc(
+              service: "OrgService"
+              method: "GetOrg"
+              args: """
+              1(string): $args.input.org_id
+              """
+              selection: """
+              image_url: 5(string)
+              default_org: 7(bool)
+              """
+            )
+        }
+      `,
+      { assumeValid: true, assumeValidSDL: true },
+    );
+    const annotated = getAnnotatedSubgraphs([
+      {
+        name: 'org',
+        schema,
+        transforms: [createNamingConventionTransform({ fieldNames: 'camelCase' })],
+      },
+    ]);
+    const sdl = print(annotated[0].typeDefs);
+    expect(sdl).toMatch(/1\(string\):\s*\$args\.input\.orgId/);
+    expect(sdl).toMatch(/imageUrl:\s*5\(string\)/);
+    expect(sdl).toMatch(/defaultOrg:\s*7\(bool\)/);
   });
 });
