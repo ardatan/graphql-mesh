@@ -20,6 +20,7 @@ import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/p
 import { resolveLocalFieldResult } from '../../resolveLocalFieldResult.js';
 import { readResolveToConfig } from '../plan/resolveTo/config.js';
 import type { PathSegment, StitchPlanNode } from '../types.js';
+import { resolveAbstractObjectType } from './resolveAbstractType.js';
 
 /**
  * Shallow own-property copy that keeps prototype, symbols and non-enumerable
@@ -87,6 +88,75 @@ export function defineDataProperty(
 }
 
 /**
+ * Stamp a resolved `__typename` onto event payload records (single objects or
+ * nested lists) without mutating publisher-owned objects. Concrete fields stamp
+ * their declared type when `stampConcrete` is enabled; abstract fields consult
+ * schema `resolveType` / `isTypeOf` so typeless events work across hydration,
+ * guarded hops, and projection.
+ */
+export function stampEventTypename(
+  payload: unknown,
+  fieldType: GraphQLOutputType | undefined,
+  schema: GraphQLSchema,
+  context: unknown,
+  info: GraphQLResolveInfo,
+  opts?: { alwaysClone?: boolean; stampConcrete?: boolean },
+): MaybePromise<unknown> {
+  if (payload == null || typeof payload !== 'object') {
+    return payload;
+  }
+  const named = fieldType == null ? undefined : getNamedType(fieldType);
+  // Leaf payloads (a Date for a custom scalar, JSON objects) go to their
+  // serializer as published: a record copy would lose internal slots.
+  if (named != null && isLeafType(named)) {
+    return payload;
+  }
+  if (Array.isArray(payload)) {
+    let changed = false;
+    const mapped = payload.map(item => {
+      const next = stampEventTypename(item, fieldType, schema, context, info, opts);
+      if (next !== item) {
+        changed = true;
+      }
+      return next;
+    });
+    if (mapped.some(isPromise)) {
+      return Promise.all(mapped);
+    }
+    return changed || opts?.alwaysClone ? mapped : payload;
+  }
+  if (isPromise(payload)) {
+    return payload;
+  }
+  const obj = payload as Record<string, unknown>;
+  if (typeof obj.__typename === 'string' || named == null) {
+    return opts?.alwaysClone ? cloneRecord(obj) : obj;
+  }
+  if (isObjectType(named) && !isAbstractType(named)) {
+    if (!opts?.stampConcrete) {
+      return opts?.alwaysClone ? cloneRecord(obj) : obj;
+    }
+    const owned = cloneRecord(obj);
+    defineDataProperty(owned, '__typename', named.name);
+    return owned;
+  }
+  if (isAbstractType(named)) {
+    return handleMaybePromise(
+      () => resolveAbstractObjectType(schema, named, obj, context, info),
+      concrete => {
+        if (concrete != null) {
+          const owned = cloneRecord(obj);
+          defineDataProperty(owned, '__typename', concrete.name);
+          return owned;
+        }
+        return opts?.alwaysClone ? cloneRecord(obj) : obj;
+      },
+    );
+  }
+  return opts?.alwaysClone ? cloneRecord(obj) : obj;
+}
+
+/**
  * Hydrate a plain payload (e.g. a pubsub event) against the stitched schema:
  * missing-field merge for merged return types (payload leaves win), then
  * recurse into nested selections like the gateway default resolver would.
@@ -105,17 +175,25 @@ export function hydrateEventPayload(
     stitchingInfo.mergedTypes[returnType.name] != null || isAbstractType(returnType);
   return handleMaybePromise(
     () =>
-      shouldMerge
-        ? resolveLocalFieldResult(
-            value,
-            context,
-            info,
-            stitchingInfo,
-            stitchingInfo.localFields,
-            fieldNodesByField,
-          )
+      isAbstractType(returnType)
+        ? stampEventTypename(value, info.returnType, info.schema, context, info)
         : value,
-    hydrated => hydrateNestedSelections(hydrated, context, info, stitchingInfo, fieldNodesByField),
+    typedValue =>
+      handleMaybePromise(
+        () =>
+          shouldMerge
+            ? resolveLocalFieldResult(
+                typedValue,
+                context,
+                info,
+                stitchingInfo,
+                stitchingInfo.localFields,
+                fieldNodesByField,
+              )
+            : typedValue,
+        hydrated =>
+          hydrateNestedSelections(hydrated, context, info, stitchingInfo, fieldNodesByField),
+      ),
   );
 }
 

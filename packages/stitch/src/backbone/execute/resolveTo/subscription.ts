@@ -1,22 +1,11 @@
 import {
   getArgumentValues,
-  getNamedType,
   GraphQLError,
-  isAbstractType,
-  isInterfaceType,
-  isLeafType,
-  isObjectType,
-  Kind,
   OperationTypeNode,
   type ExecutionResult,
-  type FieldNode,
-  type GraphQLInterfaceType,
-  type GraphQLNamedType,
-  type GraphQLObjectType,
   type GraphQLOutputType,
   type GraphQLResolveInfo,
   type GraphQLSchema,
-  type SelectionNode,
 } from 'graphql';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import type { StitchingInfo } from '@graphql-tools/delegate';
@@ -34,10 +23,9 @@ import { BackboneStatus, setBackboneStatus } from '../../backboneStatus.js';
 import { executeDataflowPlan, finalizeRootResult } from '../../executeStitchPlan.js';
 import type { BackboneExecutionContext, StitchPlanNode, StitchPlanSchedule } from '../../types.js';
 import {
-  cloneRecord,
-  defineDataProperty,
   hydrateEventPayload,
   prepareEventParentsForContinue,
+  stampEventTypename,
 } from '../hydrateEventPayload.js';
 import { parseResolveToResultSegments } from './write.js';
 
@@ -83,36 +71,6 @@ function compileFilterBy(
       { extensions: { code: 'PUBSUB_FILTERBY_PARSE' } },
     );
   }
-}
-
-/**
- * Entity Fetch parents need `__typename` for concrete merge types
- * (`matchEntityParent` rejects typeless object parents). Stamp the field's
- * named return type when the event payload is a plain object without one.
- */
-function stampEventTypename(payload: unknown, fieldType: GraphQLOutputType | undefined): unknown {
-  if (payload == null || typeof payload !== 'object') {
-    return payload;
-  }
-  const named = fieldType == null ? undefined : getNamedType(fieldType);
-  // Leaf payloads (a Date for a custom scalar, JSON objects) go to their
-  // serializer as published: a record copy would lose internal slots.
-  if (named != null && isLeafType(named)) {
-    return payload;
-  }
-  if (Array.isArray(payload)) {
-    return payload.map(item => stampEventTypename(item, fieldType));
-  }
-  // Event-owned copy: in-memory pubsubs hand the same (possibly frozen) object
-  // to every subscriber, and hydration / local hops write into the record.
-  const owned = cloneRecord(payload as Record<string, unknown>);
-  if (typeof owned.__typename === 'string' || named == null) {
-    return owned;
-  }
-  if (isObjectType(named) && !isAbstractType(named)) {
-    defineDataProperty(owned, '__typename', named.name);
-  }
-  return owned;
 }
 
 /**
@@ -233,52 +191,64 @@ function applyEventAndContinue(
   fieldType: GraphQLOutputType | undefined,
   schedule?: StitchPlanSchedule,
 ): MaybePromise<ExecutionResult> {
-  const payload = stampEventTypename(extractPubSubResult(rawPayload, node.result), fieldType);
-  const ctx: BackboneExecutionContext = {
-    ...baseCtx,
-    data: { [node.responseKey]: payload },
-    errors: [],
-    entityByRepHash: new Map(),
-    entityForks: undefined,
-    abortRemainingHops: false,
-  };
-
-  setBackboneStatus(ctx.contextValue, BackboneStatus.EXECUTING);
   return handleMaybePromise(
-    () => {
-      // Missing-field hydration keeps event payload leaves (e.g. edfs publishes
-      // name/price; only review needs entity resolution) and recurses into
-      // nested merged stubs (Review.content) like classic pubsub did through
-      // graphql-js + defaultMergedResolver. Nested gateway-local hops
-      // (@resolveTo / Island) and their follow-ups run afterwards via
-      // node.continue.
-      const stitchingInfo = getStitchingInfo(ctx.schema);
-      if (stitchingInfo != null) {
-        return handleMaybePromise(
-          () =>
-            hydrateEventPayload(
-              ctx.data[node.responseKey],
-              ctx.contextValue as Record<string, any>,
-              info,
-              stitchingInfo,
-              node.fieldNodesByField,
-            ),
-          hydrated => {
-            ctx.data[node.responseKey] = hydrated;
-            if (!node.continue) {
-              return undefined;
-            }
-            prepareEventParentsForContinue(ctx.data, node.responseKey, node.continue, info);
-            return executeDataflowPlan(node.continue, ctx, schedule);
-          },
-        );
-      }
-      return node.continue ? executeDataflowPlan(node.continue, ctx, schedule) : undefined;
-    },
-    () => finalizeRootResult(ctx),
-    undefined,
-    () => {
-      setBackboneStatus(ctx.contextValue, BackboneStatus.HYDRATED);
+    () =>
+      stampEventTypename(
+        extractPubSubResult(rawPayload, node.result),
+        fieldType,
+        baseCtx.schema,
+        baseCtx.contextValue,
+        info,
+        { alwaysClone: true, stampConcrete: true },
+      ),
+    payload => {
+      const ctx: BackboneExecutionContext = {
+        ...baseCtx,
+        data: { [node.responseKey]: payload },
+        errors: [],
+        entityByRepHash: new Map(),
+        entityForks: undefined,
+        abortRemainingHops: false,
+      };
+
+      setBackboneStatus(ctx.contextValue, BackboneStatus.EXECUTING);
+      return handleMaybePromise(
+        () => {
+          // Missing-field hydration keeps event payload leaves (e.g. edfs publishes
+          // name/price; only review needs entity resolution) and recurses into
+          // nested merged stubs (Review.content) like classic pubsub did through
+          // graphql-js + defaultMergedResolver. Nested gateway-local hops
+          // (@resolveTo / Island) and their follow-ups run afterwards via
+          // node.continue.
+          const stitchingInfo = getStitchingInfo(ctx.schema);
+          if (stitchingInfo != null) {
+            return handleMaybePromise(
+              () =>
+                hydrateEventPayload(
+                  ctx.data[node.responseKey],
+                  ctx.contextValue as Record<string, any>,
+                  info,
+                  stitchingInfo,
+                  node.fieldNodesByField,
+                ),
+              hydrated => {
+                ctx.data[node.responseKey] = hydrated;
+                if (!node.continue) {
+                  return undefined;
+                }
+                prepareEventParentsForContinue(ctx.data, node.responseKey, node.continue, info);
+                return executeDataflowPlan(node.continue, ctx, schedule);
+              },
+            );
+          }
+          return node.continue ? executeDataflowPlan(node.continue, ctx, schedule) : undefined;
+        },
+        () => finalizeRootResult(ctx),
+        undefined,
+        () => {
+          setBackboneStatus(ctx.contextValue, BackboneStatus.HYDRATED);
+        },
+      );
     },
   );
 }

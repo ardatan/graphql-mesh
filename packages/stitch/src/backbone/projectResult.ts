@@ -4,6 +4,7 @@ import type {
   GraphQLNamedType,
   GraphQLObjectType,
   GraphQLOutputType,
+  GraphQLResolveInfo,
   GraphQLSchema,
   OperationDefinitionNode,
   SelectionNode,
@@ -36,6 +37,7 @@ import {
   type ExecutionResult,
 } from '@graphql-tools/utils';
 import { asGetArgumentValuesVariables } from '../variableValues.js';
+import { resolveAbstractObjectTypeSync } from './execute/resolveAbstractType.js';
 import {
   copyPlanResolvedFields,
   isPlanResolvedField,
@@ -439,6 +441,15 @@ function projectValue(
     }
     // else: __typename is still an interface (@interfaceObject) - project
     // via projectInterfaceObjectValue below.
+  } else if (isAbstractType(runtimeType)) {
+    objectType = resolveAbstractObjectTypeSync(schema, runtimeType, value, contextValue, {
+      schema,
+      fragments,
+      variableValues,
+      fieldNodes,
+      fieldName: fieldNodes[0]?.name.value ?? '',
+      returnType: runtimeType,
+    } as unknown as GraphQLResolveInfo);
   } else if (typeof value.__typename === 'string') {
     const t = schema.getType(value.__typename);
     if (isObjectType(t)) {
@@ -546,11 +557,10 @@ function projectValue(
   // client did not select `__typename`.
   if (
     isAbstractType(runtimeType) &&
-    typeof value.__typename === 'string' &&
     !Object.prototype.hasOwnProperty.call(projected, '__typename')
   ) {
     Object.defineProperty(projected, '__typename', {
-      value: value.__typename,
+      value: typeof value.__typename === 'string' ? value.__typename : objectType.name,
       enumerable: false,
       configurable: true,
       writable: true,
