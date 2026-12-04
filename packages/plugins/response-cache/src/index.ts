@@ -306,6 +306,17 @@ function applyCacheControlOperationHints(params: {
                 break;
               }
             }
+            const concreteFieldDef = possibleType.getFields()[fieldName];
+            if (concreteFieldDef) {
+              const concreteReturnType = getNamedType(concreteFieldDef.type);
+              if (
+                isCompositeType(concreteReturnType) &&
+                getTypeScope(concreteReturnType.name) === 'PRIVATE'
+              ) {
+                onPrivate();
+                break;
+              }
+            }
           }
         }
         const returnNamedType = getNamedType(fieldDef.type);

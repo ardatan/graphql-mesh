@@ -1600,4 +1600,194 @@ describe('@cacheControl scope and abstract type locations', () => {
       extensions: { responseCache: { hit: true } },
     });
   });
+
+  it('enforces PRIVATE scope on covariant concrete field return types selected through an interface', async () => {
+    const upstreamSchema = createSchema({
+      typeDefs: /* GraphQL */ `
+        scalar link__Import
+        directive @link(url: String!, import: [link__Import]) repeatable on SCHEMA
+        directive @composeDirective(name: String!) repeatable on SCHEMA
+
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.1", import: ["@composeDirective"])
+          @link(url: "https://specs.graphql-mesh.dev/cache/v0.1", import: ["@cacheControl"])
+          @composeDirective(name: "@cacheControl")
+
+        enum CacheControlScope {
+          PUBLIC
+          PRIVATE
+        }
+
+        directive @cacheControl(
+          maxAge: Int
+          scope: CacheControlScope
+          inheritMaxAge: Boolean
+        ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
+
+        interface Node {
+          id: ID!
+          value: String!
+        }
+
+        interface PrivateSubNode implements Node @cacheControl(scope: PRIVATE) {
+          id: ID!
+          value: String!
+        }
+
+        type PrivateNode implements Node @cacheControl(scope: PRIVATE) {
+          id: ID!
+          value: String!
+        }
+
+        type PublicNode implements Node {
+          id: ID!
+          value: String!
+        }
+
+        type PlainSubNode implements Node & PrivateSubNode {
+          id: ID!
+          value: String!
+        }
+
+        interface PrivateObjContainer {
+          child: Node
+        }
+
+        type PrivateObjImpl implements PrivateObjContainer {
+          child: PrivateNode
+        }
+
+        interface PrivateSubIfaceContainer {
+          child: Node
+        }
+
+        type PrivateSubIfaceImpl implements PrivateSubIfaceContainer {
+          child: PrivateSubNode
+        }
+
+        interface PublicContainer {
+          child: Node
+        }
+
+        type PublicImpl implements PublicContainer {
+          child: PublicNode
+        }
+
+        type Query {
+          privateObjContainer: PrivateObjContainer
+          privateObjContainerNull: PrivateObjContainer
+          privateSubIfaceContainer: PrivateSubIfaceContainer
+          publicContainer: PublicContainer
+        }
+      `,
+      resolvers: {
+        Query: {
+          privateObjContainer: () => ({
+            __typename: 'PrivateObjImpl',
+            child: { __typename: 'PrivateNode', id: 'n1', value: 'secret-obj' },
+          }),
+          privateObjContainerNull: () => ({
+            __typename: 'PrivateObjImpl',
+            child: null,
+          }),
+          privateSubIfaceContainer: () => ({
+            __typename: 'PrivateSubIfaceImpl',
+            child: { __typename: 'PlainSubNode', id: 'n2', value: 'secret-sub-iface' },
+          }),
+          publicContainer: () => ({
+            __typename: 'PublicImpl',
+            child: { __typename: 'PublicNode', id: 'n3', value: 'public-val' },
+          }),
+        },
+        PrivateObjContainer: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        PrivateSubIfaceContainer: {
+          __resolveType: (obj: { __typename: string }) => obj.__typename,
+        },
+        PublicContainer: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        Node: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        PrivateSubNode: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+      },
+    });
+    const supergraph = getUnifiedGraphGracefully([
+      {
+        name: 'upstream',
+        schema: upstreamSchema,
+        url: 'http://localhost:4001/graphql',
+      },
+    ]);
+    await using upstreamServer = createYoga({ schema: upstreamSchema });
+    const cache = createMemoryCache();
+    await using gw = createGatewayRuntime({
+      supergraph,
+      plugins: ctx => [
+        useCustomFetch((url, options) => upstreamServer.fetch(url, options)),
+        useMeshResponseCache({
+          ...ctx,
+          cache,
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+          session: req => req.headers.get('x-session'),
+        }),
+      ],
+    });
+
+    async function exec(query: string, sessionHeader?: string) {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (sessionHeader != null) {
+        headers['x-session'] = sessionHeader;
+      }
+      const res = await gw.fetch('http://localhost:4000/graphql', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ query }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as ExecutionResult;
+    }
+
+    // Covariant OBJECT return type (PrivateNode): non-null without __typename and null
+    await expect(exec('{ privateObjContainer { child { value } } }')).resolves.toMatchObject({
+      data: { privateObjContainer: { child: { value: 'secret-obj' } } },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    await expect(exec('{ privateObjContainer { child { value } } }')).resolves.toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    await expect(exec('{ privateObjContainerNull { child { value } } }')).resolves.toMatchObject({
+      data: { privateObjContainerNull: { child: null } },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+
+    // Covariant sub-INTERFACE return type (PrivateSubNode -> PlainSubNode) with __typename
+    await expect(
+      exec('{ privateSubIfaceContainer { __typename child { __typename value } } }'),
+    ).resolves.toMatchObject({
+      data: {
+        privateSubIfaceContainer: {
+          __typename: 'PrivateSubIfaceImpl',
+          child: { __typename: 'PlainSubNode', value: 'secret-sub-iface' },
+        },
+      },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    await expect(
+      exec('{ privateSubIfaceContainer { __typename child { __typename value } } }', 'user-1'),
+    ).resolves.toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: true, ttl: 60_000 } },
+    });
+    await expect(
+      exec('{ privateSubIfaceContainer { __typename child { __typename value } } }', 'user-1'),
+    ).resolves.toMatchObject({
+      extensions: { responseCache: { hit: true } },
+    });
+
+    // Public covariant return type stays cacheable anonymously
+    await expect(exec('{ publicContainer { child { value } } }')).resolves.toMatchObject({
+      data: { publicContainer: { child: { value: 'public-val' } } },
+      extensions: { responseCache: { hit: false, didCache: true, ttl: 60_000 } },
+    });
+    await expect(exec('{ publicContainer { child { value } } }')).resolves.toMatchObject({
+      extensions: { responseCache: { hit: true } },
+    });
+  });
 });
