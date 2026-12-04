@@ -1,7 +1,7 @@
 ---
 description:
-  Response caching on Hive Gateway for Mesh supergraphs -- the @cacheControl directive, where it
-  lives, and how to keep it through composition
+  Response caching on Hive Gateway for Mesh supergraphs -- why @cacheControl belongs on the
+  subgraph, how the directive works, and a full SDL example
 ---
 
 import { Callout, Cards } from '@theguild/components'
@@ -9,25 +9,52 @@ import { ApiRef } from '../../../components/v2-directive-ref'
 
 # Response caching
 
-<ApiRef name="hive-gateway" /> can cache whole query responses. Turn it on in the gateway config and
-use `@cacheControl` in subgraph SDL to say how long each type or field may be cached.
+Response caching stores the full result of a GraphQL query on the gateway, so the next identical
+request is answered from the cache without query planning or any subgraph call. Subgraph authors
+describe how long each type or field may be cached with `@cacheControl`; the gateway applies it.
+
+This guide covers Hive Gateway (see <ApiRef name="hive-gateway" />).
+
+## Turn it on
+
+Enable `responseCaching` in the gateway config. The gateway also needs a cache storage; without one
+the plugin fails at startup with "Response Cache is enabled, but no cache is configured".
 
 ```ts
 import { defineConfig } from '@graphql-hive/gateway'
 
 export const gatewayConfig = defineConfig({
   responseCaching: {
-    // Needed for scope: PRIVATE. Requests without a session skip private fields
-    session: request => request.headers.get('authorization')
+    // One shared cache for every caller. See "Scope and sessions" for per-user caching
+    session: () => null
   }
 })
 ```
 
-## `@cacheControl`
+Gateway options such as `ttl`, `ttlPerSchemaCoordinate`, `scopePerSchemaCoordinate`, `enabled`,
+`invalidateViaMutation`, and `idFields` configure the same behavior from the gateway side. See
+[Hive Gateway: Response caching](https://the-guild.dev/graphql/hive/docs/gateway/other-features/performance/response-caching)
+for every option. The rest of this page is about the directive.
 
-`@cacheControl` is **not** a Mesh spec directive. It is not part of the Mesh core, pubsub, or any
-other `specs.graphql-mesh.dev` family. It comes from the Envelop / Yoga response-cache plugin that
-Hive Gateway uses for `responseCaching`, which exports this definition:
+## Why `@cacheControl` belongs on the subgraph
+
+The subgraph owns the data, so it knows how long a `Product` or a `Query.topProducts` result stays
+valid. Putting the directive in subgraph SDL keeps that knowledge next to the schema it describes,
+and composition carries it to the gateway. Hive Gateway compares three ways to use `@cacheControl`:
+
+| Where the directive is handled                                                                         | Calls to the subgraph for a cached result                                                        | Invalidation by mutations                                                    |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| Subgraph on Apollo Server, using the HTTP `Cache-Control` header and the gateway HTTP caching plugin   | None until the TTL in the header expires                                                         | Not available. Wait for the TTL or reset the gateway cache manually          |
+| Subgraph on GraphQL Yoga with its response cache plugin, using the `ETag` header                       | Still one HTTP request per GraphQL request, answered with `304` and no body                      | Yes. A changed value changes the `ETag`, so the gateway drops its copy       |
+| `@cacheControl` kept in the supergraph with `@composeDirective`, handled by the gateway response cache | None until the TTL in the directive expires. The gateway also skips query planning and execution | Yes. The gateway invalidates cached responses directly from mutation results |
+
+The third row is the recommended setup. It is the only one that avoids the extra HTTP calls and
+invalidates automatically, and it works with a subgraph on any server implementation, because the
+gateway reads the directive from the supergraph and does not depend on subgraph runtime support.
+
+## How the directive works
+
+### Definition
 
 ```graphql
 enum CacheControlScope {
@@ -38,19 +65,77 @@ enum CacheControlScope {
 directive @cacheControl(maxAge: Int, scope: CacheControlScope) on FIELD_DEFINITION | OBJECT
 ```
 
-| Argument | Meaning                                                                                    |
-| -------- | ------------------------------------------------------------------------------------------ |
-| `maxAge` | Time to live in **seconds** for the type or field. `0` turns caching off for it            |
-| `scope`  | `PUBLIC` (default) or `PRIVATE`. A `PRIVATE` type or field is cached only with a `session` |
+| Argument | Meaning                                                                                                  |
+| -------- | -------------------------------------------------------------------------------------------------------- |
+| `maxAge` | Time to live in **seconds**. `0` means a response that includes this type or field is never cached       |
+| `scope`  | `PUBLIC` (default) or `PRIVATE`. A `PRIVATE` type or field is cached only when the request has a session |
 
-It applies on `OBJECT` types (every field of the type) and on `FIELD_DEFINITION`. A field setting
-overrides the type setting for that field.
+The plugin reads only `maxAge` and `scope`. Hive Gateway's own page shows a wider definition with
+`inheritMaxAge` and the `INTERFACE` and `UNION` locations; use the definition above.
 
-### Keep it in the supergraph
+### Where it applies
 
-Hive Gateway reads the directive from the supergraph, so each subgraph must define it, link it, and
-list it in `@composeDirective`. Federation needs a `@link` to carry a custom directive; the URL only
-has to be a stable identifier for the spec (it is not one of the Mesh spec URLs).
+| Location           | Effect                                                        |
+| ------------------ | ------------------------------------------------------------- |
+| `OBJECT`           | Applies whenever a response contains an object of that type   |
+| `FIELD_DEFINITION` | Applies whenever a response selects that field (`Type.field`) |
+
+### What the gateway does with it
+
+1. **Load.** When the supergraph loads, the gateway reads every `@cacheControl` application and
+   writes it into its per-coordinate settings: `maxAge` (converted to milliseconds) into the TTL map
+   and `scope` into the scope map, keyed by `Type` or `Type.field`. A directive value replaces a
+   config value for the same coordinate.
+2. **Lookup.** For each query, the cache key is built from the operation text, operation name,
+   variables, and the session id. A hit is returned straight away.
+3. **Miss.** The query runs normally. While the result is processed, the gateway collects the TTL of
+   every type and field it contains.
+4. **Store.** The **lowest** TTL found wins. If none of them sets a TTL, the global `ttl` option
+   applies, which by default never expires. A TTL of `0` skips caching. Results with errors are
+   never cached, and introspection is never cached.
+5. **Shorten by upstream header.** If a subgraph response carries `Cache-Control` with `max-age` or
+   `s-maxage`, that value can only shorten the TTL, never extend it.
+6. **Invalidate.** A mutation result is scanned for entities (`__typename` plus the `id` field;
+   `idFields` changes which field). Cached responses that contain those entities are removed.
+   `invalidateViaMutation: false` turns this off.
+
+Because TTLs combine by taking the lowest value, a field TTL can shorten a type TTL but cannot
+extend it. To cache `Product` for 60 seconds and `Product.price` for 5, a response that selects
+`price` is cached for 5 seconds and one that does not is cached for 60.
+
+### Scope and sessions
+
+By default every caller shares the same cached response. Set `session` to cache per caller or per
+group, for example from a verified header:
+
+```ts
+import { defineConfig } from '@graphql-hive/gateway'
+
+export const gatewayConfig = defineConfig({
+  responseCaching: {
+    // Validate the token first; an unverified value can leak cached data
+    session: request => request.headers.get('authorization')
+  }
+})
+```
+
+The session id is part of the cache key. A response that contains a `PRIVATE` type, or a selected
+field marked `PRIVATE`, is cached only when `session` returns a value. With no session the response
+is not cached at all.
+
+## Keep it in the supergraph
+
+For the gateway to see the directive, each subgraph defines it, links it, and lists it in
+`@composeDirective`. `@composeDirective` needs Federation v2.1 or later. The `@link` URL only has to
+identify the spec so Federation can carry the directive; it is not a Mesh spec URL.
+
+`@cacheControl` is **not** a Mesh spec directive. It is not part of Mesh core, pubsub, or any other
+`specs.graphql-mesh.dev` family. It comes from the Envelop and Yoga response cache plugin that Hive
+Gateway runs for `responseCaching`, so it is not on the Mesh spec directive list.
+
+### Full example
+
+A `catalog` subgraph that uses each part of the directive:
 
 {/* prettier-ignore */}
 ```graphql
@@ -66,31 +151,58 @@ enum CacheControlScope {
 
 directive @cacheControl(maxAge: Int, scope: CacheControlScope) on FIELD_DEFINITION | OBJECT
 
-# Every Product field is cached for 60 seconds unless a field says otherwise
+# Any response that contains a Product is cached for at most 60 seconds
 type Product @key(fields: "id") @cacheControl(maxAge: 60) {
   id: ID!
   name: String!
-  # Price changes often: shorter TTL on this one field
+  # Changes often: a response that selects price is cached for at most 5 seconds
   price: Float! @cacheControl(maxAge: 5)
-  # Only cached when the request has a session (see responseCaching.session)
-  margin: Float @cacheControl(maxAge: 120, scope: PRIVATE)
+  # Never cached for a request without a session
+  costPrice: Float @cacheControl(scope: PRIVATE)
+}
+
+type Viewer @cacheControl(scope: PRIVATE) {
+  id: ID!
+  email: String!
 }
 
 type Query {
   product(id: ID!): Product
-  # maxAge: 0 turns caching off for this field
-  currentUser: String @cacheControl(maxAge: 0)
+  topProducts: [Product!]! @cacheControl(maxAge: 30)
+  # Only cached with a session
+  me: Viewer
+  # maxAge 0: a response that selects this field is never cached
+  serverTime: String @cacheControl(maxAge: 0)
+}
+
+type Mutation {
+  # A successful result invalidates cached responses that contain this Product id
+  renameProduct(id: ID!, name: String!): Product
 }
 ```
 
-Compose as usual; the directive and its applications stay on the supergraph.
+What this subgraph gives you on the gateway:
+
+| Query selects               | Cached for                       |
+| --------------------------- | -------------------------------- |
+| `product { id name }`       | 60 seconds                       |
+| `product { id name price }` | 5 seconds                        |
+| `topProducts { id name }`   | 30 seconds (lowest of 30 and 60) |
+| `product { costPrice }`     | Only with a session              |
+| `me { email }`              | Only with a session              |
+| `serverTime`                | Never                            |
+
+After `renameProduct(id: "1", name: "New") { id name }`, every cached response that contains
+`Product` `1` is dropped.
+
+Compose it as usual. The directive and its applications stay on the supergraph, and Hive Gateway
+reads them when it loads that supergraph.
 
 <Callout type="info">
-  Gateway config can also set TTLs without SDL (`ttl`, `ttlPerType`, `ttlPerSchemaCoordinate`).
-  Directive annotations are merged into those per-coordinate settings when the schema loads. See
-  [Hive Gateway: Response
-  caching](https://graphql-hive.com/docs/gateway/other-features/performance/response-caching) for
-  the full option list.
+  Gateway-only setups can skip the directive and set TTLs and scopes with `ttlPerSchemaCoordinate`
+  and `scopePerSchemaCoordinate`. Keys can be a type (`Product`), a field (`Query.topProducts`), or
+  a Mesh selector with `*` such as `Query.*`. Config TTLs are in milliseconds, directive `maxAge` is
+  in seconds.
 </Callout>
 
 ## Related
@@ -98,10 +210,11 @@ Compose as usual; the directive and its applications stay on the supergraph.
 <Cards>
   <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
   <Cards.Card arrow title="Rate limiting" href="/v2/guides/rate-limit" />
+  <Cards.Card arrow title="Schema coordinates" href="/v2/guides/schema-coordinates" />
   <Cards.Card arrow title="Directives" href="/v2/directives" />
   <Cards.Card
     arrow
     title="Hive Gateway: Response caching"
-    href="https://graphql-hive.com/docs/gateway/other-features/performance/response-caching"
+    href="https://the-guild.dev/graphql/hive/docs/gateway/other-features/performance/response-caching"
   />
 </Cards>
