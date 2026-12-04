@@ -1,7 +1,7 @@
 // Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
 
 exports[`Cache Control Composition via Apollo Rover composes 1`] = `
-schema @link(url:"https://specs.apollo.dev/link/v1.0") @link(url:"https://specs.apollo.dev/join/v0.3" for:EXECUTION) @link(url:"https://www.apollographql.com/docs/federation/v1/performance/caching/v1.0" import:["@cacheControl"]) {query:Query}
+schema @link(url:"https://specs.apollo.dev/link/v1.0") @link(url:"https://specs.apollo.dev/join/v0.3" for:EXECUTION) @link(url:"https://specs.graphql-mesh.dev/cache/v0.1" import:["@cacheControl"]) {query:Query}
 directive @cacheControl(maxAge:Int scope:CacheControlScope inheritMaxAge:Boolean) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
 directive @join__enumValue(graph:join__Graph!) repeatable on ENUM_VALUE
 directive @join__field(graph:join__Graph requires:join__FieldSet provides:join__FieldSet
@@ -25,7 +25,7 @@ type Query @join__type(graph:AUTHORS) @join__type(graph:BOOKS) @join__type(graph
 `;
 
 exports[`Cache Control Composition via Mesh Compose composes 1`] = `
-schema @link(url:"https://specs.apollo.dev/link/v1.0") @link(url:"https://specs.apollo.dev/join/v0.3" for:EXECUTION) @link(url:"https://www.apollographql.com/docs/federation/v1/performance/caching/v1.0" import:["@cacheControl"]) {query:Query}
+schema @link(url:"https://specs.apollo.dev/link/v1.0") @link(url:"https://specs.apollo.dev/join/v0.3" for:EXECUTION) @link(url:"https://specs.graphql-mesh.dev/cache/v0.1" import:["@cacheControl"]) {query:Query}
 directive @join__enumValue(graph:join__Graph!) repeatable on ENUM_VALUE
 directive @join__graph(name:String! url:String!) on ENUM_VALUE
 directive @join__field(graph:join__Graph requires:join__FieldSet provides:join__FieldSet

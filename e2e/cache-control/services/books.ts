@@ -18,10 +18,7 @@ startStandaloneServer(
               url: "https://specs.apollo.dev/federation/v2.1"
               import: ["@composeDirective", "@key", "@external", "@extends"]
             )
-            @link(
-              url: "https://www.apollographql.com/docs/federation/v1/performance/caching/v1.0"
-              import: ["@cacheControl"]
-            )
+            @link(url: "https://specs.graphql-mesh.dev/cache/v0.1", import: ["@cacheControl"])
             @composeDirective(name: "@cacheControl")
 
           enum CacheControlScope {
