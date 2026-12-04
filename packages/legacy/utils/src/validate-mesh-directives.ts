@@ -8,15 +8,11 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
-import {
-  validateMeshDirectiveArgs,
-  validateMeshDirectiveLocation,
-} from './mesh-directive-arg-validators.js';
+import { validateMeshDirectiveArgs } from './mesh-directive-arg-validators.js';
+import { validateMeshDirectiveLocation } from './mesh-directive-locations.js';
 import {
   isMeshStitchingSourceArgs,
-  KNOWN_MESH_TRANSPORT_KINDS,
   MESH_CORE_USAGE_NAMES,
-  MESH_DEDICATED_FAMILY_DIRECTIVES,
   MESH_NEO4J_DIRECTIVE_NAMES,
   MESH_PROTOCOL_DIRECTIVE_FAMILIES,
   MESH_PUBSUB_USAGE_NAMES,
@@ -24,13 +20,17 @@ import {
   type MeshProtocolFamily,
 } from './mesh-directive-specs.js';
 import {
-  assertSupportedMeshSpec,
-  isMeshSpecLinkUrl,
-  MESH_SUPPORTED_SPEC_VERSIONS,
-  meshSpecUrl,
-  parseMeshSpecUrl,
-  type MeshSpecLinkArgs,
-} from './mesh-spec.js';
+  asArray,
+  validateMeshSpecLinks,
+  validateRequiredMeshLinks,
+} from './mesh-link-validation.js';
+import { parseMeshSpecUrl, type MeshSpecLinkArgs } from './mesh-spec.js';
+import { resolveAllowedTransportKinds, validateTransportArgs } from './validate-transport-args.js';
+
+export {
+  validateTransportArgs,
+  type ValidateTransportArgsOptions,
+} from './validate-transport-args.js';
 
 export interface ValidateMeshDirectivesOptions {
   /** Label for error messages. */
@@ -61,39 +61,9 @@ export interface ValidateMeshDirectivesOptions {
   soft?: boolean;
 }
 
-export interface ValidateTransportArgsOptions {
-  /**
-   * Allowed `@transport(kind:)` values. Defaults to {@link KNOWN_MESH_TRANSPORT_KINDS}.
-   * Pass `false` to skip the kind allowlist check.
-   */
-  allowedTransportKinds?: ReadonlySet<string> | readonly string[] | false;
-}
-
 export interface MeshDirectiveValidationIssue {
   message: string;
   directive?: string;
-}
-
-function getImportedDirectiveName(entry: unknown): string | null {
-  if (typeof entry === 'string') {
-    return entry.startsWith('@') ? entry.slice(1) : entry;
-  }
-  if (entry && typeof entry === 'object' && 'name' in entry) {
-    const name = (entry as { name?: unknown }).name;
-    if (typeof name === 'string') {
-      return name.startsWith('@') ? name.slice(1) : name;
-    }
-  }
-  return null;
-}
-
-function resolveAllowedTransportKinds(
-  opt: ReadonlySet<string> | readonly string[] | false | undefined,
-  defaultAllowlist: boolean,
-): ReadonlySet<string> | false {
-  if (opt === false) return false;
-  if (opt == null) return defaultAllowlist ? KNOWN_MESH_TRANSPORT_KINDS : false;
-  return opt instanceof Set ? opt : new Set(opt);
 }
 
 /**
@@ -128,51 +98,8 @@ export function validateMeshDirectives(
       t => t != null && typeof t === 'object' && (t as { kind?: unknown }).kind === 'neo4j',
     ) || links.some(link => parseMeshSpecUrl(link?.url)?.name === 'neo4j');
 
-  // Spec URL contract: every Mesh `@link` must parse, use a supported version,
-  // and import directives from their owning Mesh spec family.
-  for (const link of links) {
-    const url = link?.url;
-    if (typeof url !== 'string') continue;
-    const parsed = parseMeshSpecUrl(url);
-    if (!parsed) {
-      if (isMeshSpecLinkUrl(url)) {
-        fail(
-          `invalid Mesh @link URL "${url}" on schema; expected https://specs.graphql-mesh.dev/<family>/v0.1`,
-          'link',
-        );
-      }
-      continue;
-    }
-    try {
-      assertSupportedMeshSpec({
-        name: parsed.name,
-        supportedVersions: MESH_SUPPORTED_SPEC_VERSIONS,
-        links: [link],
-        required: true,
-        consumer,
-        acceptLegacyCore: true,
-      });
-    } catch (err) {
-      fail((err as Error).message.replace(/^[^:]+:\s*/, ''), parsed.name);
-    }
-    if (!parsed.legacy && link.import != null) {
-      for (const entry of asArray(link.import)) {
-        const imported = getImportedDirectiveName(entry);
-        if (!imported) continue;
-        const dedicatedFamily =
-          MESH_DEDICATED_FAMILY_DIRECTIVES.get(imported) ??
-          (isNeo4jSubgraph && MESH_NEO4J_DIRECTIVE_NAMES.has(imported) ? 'neo4j' : undefined);
-        if (dedicatedFamily && parsed.name !== dedicatedFamily) {
-          fail(
-            `@${imported} belongs to ${meshSpecUrl(dedicatedFamily)}, not ${parsed.name}/${parsed.version}`,
-            imported,
-          );
-        }
-      }
-    }
-  }
+  validateMeshSpecLinks(links, { consumer, isNeo4jSubgraph, fail });
 
-  // Schema-level `@transport` args.
   for (const transport of transports) {
     validateTransportArgs(transport, fail, { allowedTransportKinds });
   }
@@ -290,138 +217,16 @@ export function validateMeshDirectives(
     }
   }
 
-  if (requireCoreLinkForUsages && sawCoreUsage) {
-    try {
-      assertSupportedMeshSpec({
-        name: 'core',
-        supportedVersions: MESH_SUPPORTED_SPEC_VERSIONS,
-        links,
-        required: true,
-        consumer,
-        acceptLegacyCore: true,
-      });
-    } catch (err) {
-      fail(
-        `Mesh core directives are used but no supported core @link was found. ${
-          (err as Error).message
-        }`,
-        'core',
-      );
-    }
-  }
-
-  if (requireCoreLinkForUsages && sawPubSubUsage) {
-    try {
-      assertSupportedMeshSpec({
-        name: 'pubsub',
-        supportedVersions: MESH_SUPPORTED_SPEC_VERSIONS,
-        links,
-        required: true,
-        consumer,
-        acceptLegacyCore: false,
-      });
-    } catch (err) {
-      fail(
-        `Mesh pubsub directives are used but no supported pubsub @link was found. ${
-          (err as Error).message
-        }`,
-        'pubsub',
-      );
-    }
-  }
-
-  if (requireProtocolLinkForUsages) {
-    for (const family of usedProtocolFamilies) {
-      try {
-        assertSupportedMeshSpec({
-          name: family,
-          supportedVersions: MESH_SUPPORTED_SPEC_VERSIONS,
-          links,
-          required: true,
-          consumer,
-          acceptLegacyCore: false,
-        });
-      } catch (err) {
-        fail(
-          `Mesh ${family} directives are used but no supported ${family} @link was found. ${
-            (err as Error).message
-          }`,
-          family,
-        );
-      }
-    }
-  }
+  validateRequiredMeshLinks({
+    links,
+    consumer,
+    fail,
+    sawCoreUsage,
+    sawPubSubUsage,
+    usedProtocolFamilies,
+    requireCoreLinkForUsages,
+    requireProtocolLinkForUsages,
+  });
 
   return issues;
-}
-
-export function validateTransportArgs(
-  transport: Record<string, unknown> | null | undefined,
-  fail: (message: string, directive?: string) => void,
-  options: ValidateTransportArgsOptions = {},
-) {
-  if (transport == null || typeof transport !== 'object' || Array.isArray(transport)) {
-    fail('@transport args must be an object', 'transport');
-    return;
-  }
-  const allowedKinds = resolveAllowedTransportKinds(options.allowedTransportKinds, true);
-  if (
-    transport.kind == null ||
-    (typeof transport.kind === 'string' && transport.kind.trim() === '')
-  ) {
-    // Lean join may emit options/headers-only `@transport` for Connectors;
-    // Gateway infers `kind: "connect"` from join connect/source.
-    const inferredConnect = transport.options != null || transport.headers != null;
-    if (!inferredConnect) {
-      fail('@transport.kind is required', 'transport');
-    }
-  } else if (typeof transport.kind !== 'string') {
-    fail('@transport.kind must be a string', 'transport');
-  } else if (allowedKinds !== false && !allowedKinds.has(transport.kind)) {
-    fail(
-      `@transport.kind "${transport.kind}" on schema is not a recognized Mesh transport kind (known kinds: ${[...allowedKinds].sort().join(', ')})`,
-      'transport',
-    );
-  }
-  if (transport.subgraph != null) {
-    if (typeof transport.subgraph !== 'string') {
-      fail('@transport.subgraph must be a string', 'transport');
-    } else if (!transport.subgraph.trim()) {
-      fail('@transport.subgraph must be a non-empty string on schema', 'transport');
-    }
-  }
-  if (transport.location != null && typeof transport.location !== 'string') {
-    fail('@transport.location must be a string', 'transport');
-  }
-  if (
-    transport.options != null &&
-    (typeof transport.options !== 'object' || Array.isArray(transport.options))
-  ) {
-    fail('@transport.options must be an object', 'transport');
-  }
-  if (transport.headers != null) {
-    if (!Array.isArray(transport.headers)) {
-      fail('@transport.headers must be an array', 'transport');
-    } else {
-      for (let i = 0; i < transport.headers.length; i++) {
-        const pair = transport.headers[i];
-        if (
-          !Array.isArray(pair) ||
-          pair.length !== 2 ||
-          typeof pair[0] !== 'string' ||
-          typeof pair[1] !== 'string'
-        ) {
-          fail(
-            `@transport.headers[${i}] must be a [name, value] string pair on schema`,
-            'transport',
-          );
-        }
-      }
-    }
-  }
-}
-
-function asArray<T>(value: T | T[] | null | undefined): T[] {
-  if (value == null) return [];
-  return Array.isArray(value) ? value : [value];
 }
