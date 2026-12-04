@@ -168,18 +168,19 @@ export function validateRequiredMeshLinks(opts: {
   }
 }
 
-/** True when a core `@link` imports `@source` under its own name (not aliased to `@meshSource`). */
-export function coreLinkImportsSource(links: MeshSpecLinkArgs[]): boolean {
+/** Local names under which a core `@link` imports `@source` (`source`, or its alias such as `src`). */
+export function getCoreSourceLocalNames(links: MeshSpecLinkArgs[]): Set<string> {
+  const names = new Set<string>();
   for (const link of links) {
     const parsed = parseMeshSpecUrl(link?.url);
     if (!parsed || parsed.name !== 'core' || link.import == null) continue;
     for (const entry of asArray(link.import)) {
       if (getImportedDirectiveName(entry) !== 'source') continue;
       const alias = entry && typeof entry === 'object' ? (entry as { as?: unknown }).as : undefined;
-      if (typeof alias !== 'string' || alias.replace(/^@/, '') === 'source') return true;
+      names.add(typeof alias === 'string' ? alias.replace(/^@/, '') : 'source');
     }
   }
-  return false;
+  return names;
 }
 
 /** Local directive name -> original Mesh directive name for aliased Mesh `@link` imports. */

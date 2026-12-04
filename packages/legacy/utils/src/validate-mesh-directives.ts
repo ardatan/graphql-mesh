@@ -21,7 +21,7 @@ import {
 } from './mesh-directive-specs.js';
 import {
   asArray,
-  coreLinkImportsSource,
+  getCoreSourceLocalNames,
   getMeshDirectiveAliases,
   validateMeshSpecLinks,
   validateRequiredMeshLinks,
@@ -93,7 +93,14 @@ export function validateMeshDirectives(
 
   const schemaDirs = getDirectiveExtensions(schema) || {};
   const links = (schemaDirs.link || []) as MeshSpecLinkArgs[];
-  const transports = asArray(schemaDirs.transport);
+  const directiveAliases = getMeshDirectiveAliases(links);
+  const transportLocalNames = [
+    'transport',
+    ...[...directiveAliases]
+      .filter(([, original]) => original === 'transport')
+      .map(([local]) => local),
+  ];
+  const transports = transportLocalNames.flatMap(localName => asArray(schemaDirs[localName]));
 
   const isNeo4jSubgraph =
     transports.some(
@@ -102,8 +109,7 @@ export function validateMeshDirectives(
 
   validateMeshSpecLinks(links, { consumer, isNeo4jSubgraph, fail });
 
-  const directiveAliases = getMeshDirectiveAliases(links);
-  const meshOwnsSource = coreLinkImportsSource(links);
+  const sourceOwnedNames = getCoreSourceLocalNames(links);
 
   for (const transport of transports) {
     validateTransportArgs(transport, fail, { allowedTransportKinds });
@@ -127,6 +133,7 @@ export function validateMeshDirectives(
       // `@meshSource` is already the Mesh-owned alias of `@source`.
       const name =
         localName === 'meshSource' ? localName : (directiveAliases.get(localName) ?? localName);
+      const meshOwnsSource = sourceOwnedNames.has(localName);
 
       if (MESH_CORE_USAGE_NAMES.has(name)) {
         sawCoreUsage = true;

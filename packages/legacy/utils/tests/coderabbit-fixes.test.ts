@@ -45,6 +45,20 @@ describe('protobuf named definitions resolve ancestors in their reference contex
     );
   });
 
+  it('uses the first reference in document order, like the transport', () => {
+    const def = '@D {\n  1(message&2): parent\n}\n';
+    expect(
+      validateProtobufCompactMappingSyntax(
+        `${def}1(message@D): shallow\n2(message): nested {\n  1(message@D): deep\n}`,
+      ),
+    ).toMatch(/invalid message&2: exceeds nesting depth 2/);
+    expect(
+      validateProtobufCompactMappingSyntax(
+        `${def}2(message): nested {\n  1(message@D): deep\n}\n1(message@D): shallow`,
+      ),
+    ).toBeNull();
+  });
+
   it('does not check ancestors of definitions that are never referenced', () => {
     expect(
       validateProtobufCompactMappingSyntax('@Unused {\n  1(message&9): x\n}\n1(string): id'),
@@ -212,5 +226,52 @@ describe('aliased Mesh directive imports', () => {
     expect(() =>
       validateMeshDirectives(schemaWith(links, { meshSource: [{ name: 'items' }] })),
     ).toThrow(/@meshSource\.subgraph is required/);
+  });
+
+  it('keeps Mesh ownership for a renamed @source import', () => {
+    const links = [
+      {
+        url: 'https://specs.graphql-mesh.dev/core/v0.1',
+        import: [{ name: '@source', as: '@src' }],
+      },
+    ];
+    expect(() => validateMeshDirectives(schemaWith(links, { src: [{ name: 'items' }] }))).toThrow(
+      /@source\.subgraph is required and must be a non-empty string on field "Query\.items"/,
+    );
+    expect(() =>
+      validateMeshDirectives(schemaWith(links, { src: [{ name: 'items', subgraph: 'api' }] })),
+    ).not.toThrow();
+    expect(() =>
+      validateMeshDirectives(
+        schemaWith(links, {
+          src: [{ name: 'rest', http: { baseURL: 'https://api.example.com' } }],
+        }),
+      ),
+    ).not.toThrow();
+  });
+
+  it('validates arguments of an aliased @transport', () => {
+    const links = [
+      {
+        url: 'https://specs.graphql-mesh.dev/core/v0.1',
+        import: [{ name: '@transport', as: '@t' }],
+      },
+    ];
+    const withTransport = (entry: Record<string, unknown>) => {
+      const schema = buildSchema('type Query { items: String }');
+      (schema.extensions as any) = { directives: { link: links, t: [entry] } };
+      return schema;
+    };
+    expect(() => validateMeshDirectives(withTransport({ kind: 42 }))).toThrow(
+      /@transport\.kind must be a string/,
+    );
+    expect(() =>
+      validateMeshDirectives(withTransport({ subgraph: 'api', kind: 'postgress' })),
+    ).toThrow(/@transport\.kind "postgress"/);
+    expect(() =>
+      validateMeshDirectives(
+        withTransport({ subgraph: 'api', kind: 'http', location: 'http://x' }),
+      ),
+    ).not.toThrow();
   });
 });
