@@ -5060,7 +5060,7 @@ __metadata:
     "@whatwg-node/fetch": "npm:^0.12.1"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     graphql: "npm:16.14.0"
-    graphql-sse: "npm:^2.6.3"
+    graphql-sse: "npm:^2.6.4"
     graphql-yoga: "npm:^6.1.1"
   languageName: unknown
   linkType: soft
@@ -5075,7 +5075,7 @@ __metadata:
     "@nats-io/transport-node": "npm:^3.5.0"
     "@whatwg-node/fetch": "npm:^0.12.1"
     graphql: "npm:16.14.0"
-    graphql-sse: "npm:^2.6.3"
+    graphql-sse: "npm:^2.6.4"
     graphql-yoga: "npm:^6.1.1"
   languageName: unknown
   linkType: soft
@@ -5091,7 +5091,7 @@ __metadata:
     "@nats-io/transport-node": "npm:^3.5.0"
     "@whatwg-node/fetch": "npm:^0.12.1"
     graphql: "npm:16.14.0"
-    graphql-sse: "npm:^2.6.3"
+    graphql-sse: "npm:^2.6.4"
     graphql-yoga: "npm:^6.1.1"
   languageName: unknown
   linkType: soft
@@ -5105,7 +5105,7 @@ __metadata:
     "@nats-io/transport-node": "npm:^3.5.0"
     "@whatwg-node/fetch": "npm:^0.12.1"
     graphql: "npm:16.14.0"
-    graphql-sse: "npm:^2.6.3"
+    graphql-sse: "npm:^2.6.4"
     graphql-yoga: "npm:^6.1.1"
   languageName: unknown
   linkType: soft
@@ -5211,7 +5211,7 @@ __metadata:
     "@whatwg-node/fetch": "npm:^0.12.1"
     express: "npm:^5.3.0"
     graphql: "npm:^16.14.0"
-    graphql-sse: "npm:^2.6.3"
+    graphql-sse: "npm:^2.6.4"
     graphql-ws: "npm:^6.4.3"
     ws: "npm:^8.23.1"
   languageName: unknown
@@ -5293,7 +5293,7 @@ __metadata:
     "@graphql-hive/gateway": "npm:^3.0.0"
     fets: "npm:^0.8.14"
     graphql: "npm:17.1.0"
-    graphql-sse: "npm:^2.6.3"
+    graphql-sse: "npm:^2.6.4"
   languageName: unknown
   linkType: soft
 
@@ -5505,7 +5505,7 @@ __metadata:
     "@graphql-hive/gateway": "npm:^3.0.0"
     fets: "npm:^0.8.14"
     graphql: "npm:17.1.0"
-    graphql-sse: "npm:^2.6.3"
+    graphql-sse: "npm:^2.6.4"
     url-join: "npm:^6.0.0"
   languageName: unknown
   linkType: soft
@@ -29135,12 +29135,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"graphql-sse@npm:^2.6.3":
-  version: 2.6.3
-  resolution: "graphql-sse@npm:2.6.3"
+"graphql-sse@npm:^2.6.4":
+  version: 2.6.4
+  resolution: "graphql-sse@npm:2.6.4"
   peerDependencies:
     graphql: ">=0.11 <=17"
-  checksum: 10c0/4ea795ee4c19e3c21045feb73e816241ff67bf80436bb571b7217c8673da4cb1bd7630418a95b6e2caf1be8d96e003dcb768b403011337db101e6a42682cb97d
+  checksum: 10c0/6c58c50701e9bc37c78a6104b071a9c7b8e73580e702dd60e0d5218d8dadb79e4f0a9683c18315c8178a2aacbb5a36113ecf9f542725e3c14c932ddaa5292e9d
   languageName: node
   linkType: hard
 
