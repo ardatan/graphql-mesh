@@ -8,8 +8,22 @@ import type {
   EnumTypeDefinitionNode,
   StringValueNode,
 } from 'graphql';
-import { Kind, parse, print, visit } from 'graphql';
-import { isMeshSpecLinkUrl, MESH_CORE_SPEC_URL, parseMeshSpecUrl } from '@graphql-mesh/utils';
+import {
+  buildASTSchema,
+  GraphQLError,
+  isNonNullType,
+  Kind,
+  parse,
+  print,
+  valueFromAST,
+  visit,
+} from 'graphql';
+import {
+  isMeshSpecLinkUrl,
+  MESH_CORE_SPEC_URL,
+  parseMeshSpecUrl,
+  validateTransportArgs,
+} from '@graphql-mesh/utils';
 import { astFromValueUntyped } from '@graphql-tools/utils';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 import { prepareJoinDirectiveArgs } from './ast-from-value-block.js';
@@ -19,6 +33,7 @@ export interface CollectedSchemaDirective {
   args: Record<string, unknown>;
   isConnectSource: boolean;
   definition?: DirectiveDefinitionNode;
+  argumentNodes?: readonly ConstArgumentNode[];
 }
 
 const CONNECT_SPEC_PREFIX = 'https://specs.apollo.dev/connect';
@@ -54,8 +69,12 @@ const DEFAULT_APOLLO_SOURCE_DIRECTIVE_SDL = /* GraphQL */ `
  * `@composeDirective`) per subgraph into an in-memory map before calling Guild's
  * `composeServices`, which only emits `@link` on its supergraph `schema` node.
  *
- * Unknown/undefined directives on `schema` are left in place so Guild validation
- * rejects them instead of silently accepting invalid SDL.
+ * Only Mesh `@transport`, Connectors `@source`, and directives whose local
+ * definition allows `SCHEMA` are collected. Anything else on `schema` (unknown
+ * directives, or linked directives such as Federation `@key` that are not valid on
+ * `schema`) is left in place so Guild validation rejects it instead of silently
+ * accepting invalid SDL. Raw Mesh `@transport` applications are validated before
+ * they are stripped.
  */
 export function collectSchemaDirectivesBeforeGuild(annotatedSubgraphs: ServiceDefinition[]): {
   subgraphs: ServiceDefinition[];
@@ -72,7 +91,6 @@ export function collectSchemaDirectivesBeforeGuild(annotatedSubgraphs: ServiceDe
     const directiveDefs = new Map<string, DirectiveDefinitionNode>();
     const connectSourceLocalNames = new Set<string>();
     const meshTransportLocalNames = new Set<string>();
-    const allLinkedDirectiveNames = new Set<string>();
     let composeDirectiveLocalName = 'composeDirective';
 
     for (const def of doc.definitions) {
@@ -90,9 +108,6 @@ export function collectSchemaDirectivesBeforeGuild(annotatedSubgraphs: ServiceDe
         const url = getStringArg(dir, 'url');
         if (!url) {
           continue;
-        }
-        for (const imported of collectImportedDirectiveNames(dir)) {
-          allLinkedDirectiveNames.add(imported);
         }
         if (url.startsWith(CONNECT_SPEC_PREFIX)) {
           const importedSource = findImportedLocalName(dir, '@source');
@@ -143,15 +158,19 @@ export function collectSchemaDirectivesBeforeGuild(annotatedSubgraphs: ServiceDe
         const isMeshTransport =
           meshTransportLocalNames.has(dir.name.value) ||
           (dir.name.value === 'transport' && isSchemaDef);
-        const isKnownSchemaDirective =
-          isConnectSource ||
-          isMeshTransport ||
-          isSchemaDef ||
-          allLinkedDirectiveNames.has(dir.name.value);
+        const isKnownSchemaDirective = isConnectSource || isMeshTransport || isSchemaDef;
 
         if (!isKnownSchemaDirective) {
           // Leave unknown/undefined directives in place so Guild rejects them.
           continue;
+        }
+
+        if (isMeshTransport) {
+          validateTransportArgs(args, (message, directive) => {
+            throw new GraphQLError(
+              `${message} (subgraph: ${subgraph.name}${directive ? `, directive: @${directive}` : ''})`,
+            );
+          });
         }
 
         strippedDirectives.add(dir);
@@ -166,6 +185,7 @@ export function collectSchemaDirectivesBeforeGuild(annotatedSubgraphs: ServiceDe
           args,
           isConnectSource,
           definition: defNode,
+          argumentNodes: dir.arguments,
         });
       }
     }
@@ -251,6 +271,13 @@ export function stampSchemaDirectivesOnSupergraph(
   let emittedJoinSource = false;
   let emittedRawSource = false;
   let stampedTransport = false;
+  const nativeApplications: { subgraphName: string; node: ConstDirectiveNode }[] = [];
+  const emittedDefinitions = new Map<string, DirectiveDefinitionNode>();
+  for (const def of document.definitions) {
+    if (def.kind === Kind.DIRECTIVE_DEFINITION) {
+      emittedDefinitions.set(def.name.value, def);
+    }
+  }
 
   for (const [subgraphName, entries] of collectedBySubgraph) {
     const graphEnum = subgraphToGraphEnum.get(subgraphName);
@@ -269,7 +296,15 @@ export function stampSchemaDirectivesOnSupergraph(
       if (entry.name === 'transport') {
         stampedTransport = true;
       }
-      schemaDirectiveNodes.push(buildConstDirective(entry.name, entry.args));
+      if (entry.name === 'transport') {
+        schemaDirectiveNodes.push(buildConstDirective(entry.name, entry.args));
+      } else {
+        const node = entry.argumentNodes
+          ? buildDirectiveFromArgumentNodes(entry.name, entry.argumentNodes)
+          : buildConstDirective(entry.name, entry.args);
+        schemaDirectiveNodes.push(node);
+        nativeApplications.push({ subgraphName, node });
+      }
 
       if (
         entry.name !== 'transport' &&
@@ -277,6 +312,7 @@ export function stampSchemaDirectivesOnSupergraph(
         !existingDirectiveNames.has(entry.name)
       ) {
         definitionsToAppend.push(entry.definition);
+        emittedDefinitions.set(entry.name, entry.definition);
         existingDirectiveNames.add(entry.name);
       }
     }
@@ -358,7 +394,76 @@ export function stampSchemaDirectivesOnSupergraph(
       }
     : withDirectives;
 
+  if (nativeApplications.length > 0) {
+    validateNativeSchemaApplications(finalDocument, nativeApplications, emittedDefinitions);
+  }
+
   return print(finalDocument).trim();
+}
+
+function validateNativeSchemaApplications(
+  document: DocumentNode,
+  applications: { subgraphName: string; node: ConstDirectiveNode }[],
+  emittedDefinitions: Map<string, DirectiveDefinitionNode>,
+): void {
+  const owners = new Map<string, string[]>();
+  for (const { subgraphName, node } of applications) {
+    const list = owners.get(node.name.value) || [];
+    list.push(subgraphName);
+    owners.set(node.name.value, list);
+  }
+  for (const [name, subgraphNames] of owners) {
+    const definition = emittedDefinitions.get(name);
+    if (subgraphNames.length > 1 && definition && !definition.repeatable) {
+      throw new GraphQLError(
+        `Directive "@${name}" is not repeatable but is applied to the supergraph schema by ${subgraphNames.length} applications (subgraphs: ${[...new Set(subgraphNames)].join(', ')}).`,
+      );
+    }
+  }
+
+  const schema = buildASTSchema(document, { assumeValidSDL: true });
+  for (const { subgraphName, node } of applications) {
+    const directive = schema.getDirective(node.name.value);
+    if (!directive) {
+      continue;
+    }
+    const where = `(subgraph: ${subgraphName}, directive: @${directive.name})`;
+    const provided = new Map((node.arguments || []).map(arg => [arg.name.value, arg]));
+    for (const argName of provided.keys()) {
+      if (!directive.args.some(arg => arg.name === argName)) {
+        throw new GraphQLError(
+          `Unknown argument "${argName}" on the stamped schema directive "@${directive.name}" ${where}.`,
+        );
+      }
+    }
+    for (const argDef of directive.args) {
+      const argNode = provided.get(argDef.name);
+      if (!argNode) {
+        if (isNonNullType(argDef.type) && argDef.defaultValue === undefined) {
+          throw new GraphQLError(
+            `Missing required argument "${argDef.name}" on the stamped schema directive "@${directive.name}" ${where}.`,
+          );
+        }
+        continue;
+      }
+      if (valueFromAST(argNode.value, argDef.type) === undefined) {
+        throw new GraphQLError(
+          `Argument "${argDef.name}" of the stamped schema directive "@${directive.name}" ${where} does not match the emitted definition (${argDef.type.toString()}).`,
+        );
+      }
+    }
+  }
+}
+
+function buildDirectiveFromArgumentNodes(
+  name: string,
+  argumentNodes: readonly ConstArgumentNode[],
+): ConstDirectiveNode {
+  return {
+    kind: Kind.DIRECTIVE,
+    name: { kind: Kind.NAME, value: name },
+    arguments: [...argumentNodes],
+  };
 }
 
 function rewriteSchemaLinks<T extends { directives?: readonly ConstDirectiveNode[] }>(
@@ -465,33 +570,6 @@ function ensureImport(directive: ConstDirectiveNode, importName: string): ConstD
         : arg,
     ),
   };
-}
-
-function collectImportedDirectiveNames(linkDirective: ConstDirectiveNode): string[] {
-  const importArg = linkDirective.arguments?.find(arg => arg.name.value === 'import');
-  if (!importArg) {
-    return [];
-  }
-  const values = importArg.value.kind === Kind.LIST ? importArg.value.values : [importArg.value];
-  const names: string[] = [];
-  for (const value of values) {
-    if (value.kind === Kind.STRING && value.value.startsWith('@')) {
-      names.push(value.value.slice(1));
-    } else if (value.kind === Kind.OBJECT) {
-      const asField = value.fields.find(f => f.name.value === 'as');
-      const nameField = value.fields.find(f => f.name.value === 'name');
-      const raw =
-        asField?.value.kind === Kind.STRING
-          ? asField.value.value
-          : nameField?.value.kind === Kind.STRING
-            ? nameField.value.value
-            : undefined;
-      if (raw?.startsWith('@')) {
-        names.push(raw.slice(1));
-      }
-    }
-  }
-  return names;
 }
 
 function findImportedLocalName(
