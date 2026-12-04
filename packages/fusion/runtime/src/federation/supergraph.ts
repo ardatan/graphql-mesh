@@ -11,9 +11,6 @@ import {
   asArray,
   getDirectiveExtensions,
   getDocumentNodeFromSchema,
-  MapperKind,
-  mapSchema,
-  memoize1,
   type TypeSource,
 } from '@graphql-tools/utils';
 import { wrapExecutorWithPubsubPublish } from '../pubsubPublish.js';
@@ -22,62 +19,13 @@ import type { UnifiedGraphHandlerOpts, UnifiedGraphHandlerResult } from '../unif
 import { compareSubgraphNames } from '../utils.js';
 import { handleFederationSubschema } from './subgraph.js';
 
-// Memoize to avoid re-parsing the same schema AST
-// Workaround for unsupported directives on composition: restore extra directives
-export const restoreExtraDirectives = memoize1(function restoreExtraDirectives(
-  schema: GraphQLSchema,
-) {
-  const queryType = schema.getQueryType();
-  if (!queryType) {
-    throw new Error('Query type is required');
-  }
-  const queryTypeExtensions = getDirectiveExtensions<{
-    extraSchemaDefinitionDirective?: { directives: Record<string, any[]> };
-  }>(queryType);
-  const extraSchemaDefinitionDirectives = queryTypeExtensions?.extraSchemaDefinitionDirective;
-  if (extraSchemaDefinitionDirectives?.length) {
-    schema = mapSchema(schema, {
-      [MapperKind.TYPE]: type => {
-        const typeDirectiveExtensions = getDirectiveExtensions(type) || {};
-        const TypeCtor = Object.getPrototypeOf(type).constructor;
-        if (type.name === queryType.name) {
-          const typeConfig = type.toConfig();
-          // Cleanup extra directives on Query type
-          return new TypeCtor({
-            ...typeConfig,
-            extensions: {
-              ...(type.extensions || {}),
-              directives: {
-                ...typeDirectiveExtensions,
-                extraSchemaDefinitionDirective: [],
-              },
-            },
-            // Cleanup ASTNode to prevent conflicts
-            astNode: undefined,
-          });
-        }
-      },
-    });
-    if (extraSchemaDefinitionDirectives?.length) {
-      const schemaDirectives = getDirectiveExtensions(schema);
-      for (const extensionObj of extraSchemaDefinitionDirectives) {
-        if (extensionObj != null) {
-          const { directives } = extensionObj;
-          for (const directiveName in directives) {
-            const directiveObjects = directives[directiveName];
-            if (Array.isArray(directiveObjects)) {
-              schemaDirectives[directiveName] ||= [];
-              schemaDirectives[directiveName].push(...directiveObjects);
-            }
-          }
-        }
-      }
-      const schemaExtensions: Record<string, unknown> = (schema.extensions ||= {});
-      schemaExtensions.directives = schemaDirectives;
-    }
-  }
+/**
+ * @deprecated No-op retained while `@graphql-hive/gateway-runtime` still imports
+ * this symbol by name. SCHEMA directives now stay on `schema` directly.
+ */
+export function restoreExtraDirectives(schema: GraphQLSchema): GraphQLSchema {
   return schema;
-});
+}
 
 export function getStitchingDirectivesTransformerForSubschema() {
   const { stitchingDirectivesTransformer } = stitchingDirectives({

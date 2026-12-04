@@ -61,8 +61,6 @@ const JOIN_SAFE_MESH_LOCATIONS = new Set<MeshJoinLocation>([
  *
  * NOT join-ified (not subgraph-owned / not final-SG metadata):
  * - `@resolveTo` / `@additionalField` - gateway/virtual field wiring
- * - `@extraSchemaDefinitionDirective` - SCHEMA-usage composition workaround; lifted
- *   away before this pass (`liftExtraSchemaDefinitionDirectives`)
  *
  * Protocol field dirs (`@thrift__rpc`, `@sql`, `@protobuf__rpc`, …) join the same
  * way as `@merge` - `graphs:` owns attribution; drop redundant `subgraph:`.

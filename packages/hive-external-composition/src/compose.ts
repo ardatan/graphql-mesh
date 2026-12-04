@@ -1,16 +1,7 @@
-import type {
-  ConstArgumentNode,
-  ConstDirectiveNode,
-  ConstValueNode,
-  DefinitionNode,
-  DocumentNode,
-  ObjectTypeDefinitionNode,
-  ObjectTypeExtensionNode,
-} from 'graphql';
-import { Kind, parse, print, visit } from 'graphql';
+import type { ConstDirectiveNode, ConstValueNode, DocumentNode } from 'graphql';
+import { GraphQLError, Kind, parse, print, visit } from 'graphql';
 import { composeAnnotatedSubgraphs } from '@graphql-mesh/fusion-composition';
-import { isMeshSpecLinkUrl, MESH_CORE_SPEC_URL } from '@graphql-mesh/utils';
-import { astFromValueUntyped } from '@graphql-tools/utils';
+import { isMeshSpecLinkUrl } from '@graphql-mesh/utils';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 import { transformSupergraphToPublicSchema } from '@theguild/federation-composition';
 
@@ -43,31 +34,13 @@ export interface CompositionFailure {
 export type CompositionResponse = CompositionSuccess | CompositionFailure;
 
 const CONNECT_SPEC_PREFIX = 'https://specs.apollo.dev/connect';
-const FEDERATION_SPEC_PREFIX = 'https://specs.apollo.dev/federation/';
 const FEDERATION_LOOKUP_SPEC_PREFIX = 'https://graphql.github.io/graphql-federation-spec/';
-
-const EXTRA_SCHEMA_DIRECTIVE_SUPPORT_SDL = /* GraphQL */ `
-  scalar _DirectiveExtensions
-  directive @extraSchemaDefinitionDirective(directives: _DirectiveExtensions) repeatable on OBJECT
-`;
 
 const MESH_PUBLIC_COMPANION_TYPES = new Set([
   'TransportOptions',
-  '_DirectiveExtensions',
   'ThriftMessageType',
   'SqlKind',
   'FieldSelectionMap',
-]);
-
-const EXECUTABLE_DIRECTIVE_LOCATIONS = new Set([
-  'QUERY',
-  'MUTATION',
-  'SUBSCRIPTION',
-  'FIELD',
-  'FRAGMENT_DEFINITION',
-  'FRAGMENT_SPREAD',
-  'INLINE_FRAGMENT',
-  'VARIABLE_DEFINITION',
 ]);
 
 /**
@@ -103,17 +76,17 @@ export function composeSubgraphsForHive(subgraphs: HiveSubgraphInput[]): Composi
       return failure(`Failed to parse SDL for subgraph "${entry.name}": ${message}`, 'graphql');
     }
 
-    let prepared: { document: DocumentNode; url: string | undefined };
+    let resolvedUrl: string | undefined;
     try {
-      prepared = prepareSubgraphDocument(document, entry.name, entry.url ?? undefined);
+      resolvedUrl = entry.url && entry.url.length > 0 ? entry.url : inferFallbackJoinUrl(document);
     } catch (error) {
       return failureFromCaughtError(error);
     }
 
     serviceDefinitions.push({
       name: entry.name,
-      typeDefs: prepared.document,
-      url: prepared.url,
+      typeDefs: document,
+      url: resolvedUrl,
     });
   }
 
@@ -130,7 +103,7 @@ export function composeSubgraphsForHive(subgraphs: HiveSubgraphInput[]): Composi
       result: {
         errors: composed.errors.map(error => ({
           message: error instanceof Error ? error.message : String(error),
-          source: 'composition',
+          source: classifyErrorSource(error),
         })),
       },
     };
@@ -154,6 +127,17 @@ export function composeSubgraphsForHive(subgraphs: HiveSubgraphInput[]): Composi
   }
 }
 
+function classifyErrorSource(error: unknown): CompositionError['source'] {
+  if (error instanceof GraphQLError) {
+    const code = error.extensions?.code;
+    if (typeof code === 'string' && code !== 'INVALID_GRAPHQL') {
+      return 'composition';
+    }
+    return 'graphql';
+  }
+  return 'composition';
+}
+
 function failure(
   message: string,
   source: CompositionError['source'] = 'composition',
@@ -173,51 +157,25 @@ function failureFromCaughtError(error: unknown): CompositionFailure {
       result: {
         errors: error.errors.map(item => ({
           message: item instanceof Error ? item.message : String(item),
-          source: 'composition',
+          source: classifyErrorSource(item),
         })),
       },
     };
   }
   const message = error instanceof Error ? error.message : String(error);
-  return failure(message);
+  return failure(message, classifyErrorSource(error));
 }
 
 /**
- * Park recognized Mesh and Connectors schema directives (such as Connectors
- * `@source` or Mesh `@transport`) onto the Query type via
- * `@extraSchemaDefinitionDirective` so Guild composition preserves them for
- * `liftExtraSchemaDefinitionDirectives` and finalization.
- *
- * Unrecognized schema directives remain on the schema node so Guild validates
- * and reports unknown directives instead of silently packing them.
- *
- * Subgraphs already emitted by `mesh-compose --subgraph` / `--subgraph-all` and
- * plain Federation subgraphs have no extra schema directives to pack and pass
- * through untouched (while still inferring fallback join URLs from packed extras
- * when Hive omits `url`).
+ * Infer a fallback `@join__graph(url:)` when Hive omits `url` (`null` / `undefined`),
+ * preferring Connectors `@source(http: { baseURL })` over `@transport(location:)`
+ * regardless of declaration order. A non-empty Hive `url` always takes precedence.
  */
-function prepareSubgraphDocument(
-  document: DocumentNode,
-  subgraphName: string,
-  explicitUrl: string | undefined,
-): { document: DocumentNode; url: string | undefined } {
-  const extraDirectives: Record<string, Array<Record<string, unknown>>> = Object.create(null);
-  let hasConnectLink = false;
-  let hasApolloSource = false;
-  let hasFederationLink = false;
-  let hasMeshCoreLink = false;
-  let inferredSourceUrl: string | undefined;
-  let inferredTransportUrl: string | undefined;
-  let queryTypeName = 'Query';
+function inferFallbackJoinUrl(document: DocumentNode): string | undefined {
   const connectSourceLocalNames = new Set<string>();
-  const meshSchemaDirectiveLocalNames = new Set<string>();
   const meshTransportLocalNames = new Set<string>();
   let hasSchemaTransportDefinition = false;
-  let composeDirectiveLocalName = 'composeDirective';
 
-  // First pass: resolve root query type name, @link aliases across all schema
-  // blocks, and declared SCHEMA @transport definitions before deciding which
-  // schema directives to pack.
   for (const def of document.definitions) {
     if (
       def.kind === Kind.DIRECTIVE_DEFINITION &&
@@ -230,11 +188,6 @@ function prepareSubgraphDocument(
     if (def.kind !== Kind.SCHEMA_DEFINITION && def.kind !== Kind.SCHEMA_EXTENSION) {
       continue;
     }
-    for (const op of def.operationTypes || []) {
-      if (op.operation === 'query') {
-        queryTypeName = op.type.name.value;
-      }
-    }
     for (const dir of def.directives || []) {
       if (dir.name.value !== 'link') {
         continue;
@@ -244,26 +197,13 @@ function prepareSubgraphDocument(
         continue;
       }
       if (url.startsWith(CONNECT_SPEC_PREFIX)) {
-        hasConnectLink = true;
         const importedSource = findImportedLocalName(dir, '@source');
         if (importedSource) {
           connectSourceLocalNames.add(importedSource);
         }
         const namespacePrefix = getStringArg(dir, 'as') || 'connect';
         connectSourceLocalNames.add(`${namespacePrefix}__source`);
-      } else if (url.startsWith(FEDERATION_SPEC_PREFIX)) {
-        hasFederationLink = true;
-        const importedCompose = findImportedLocalName(dir, '@composeDirective');
-        if (importedCompose) {
-          composeDirectiveLocalName = importedCompose;
-        }
       } else if (isMeshSpecLinkUrl(url)) {
-        if (url === MESH_CORE_SPEC_URL) {
-          hasMeshCoreLink = true;
-        }
-        for (const imported of collectImportedDirectiveNames(dir)) {
-          meshSchemaDirectiveLocalNames.add(imported);
-        }
         const importedTransport = findImportedLocalName(dir, '@transport');
         if (importedTransport) {
           meshTransportLocalNames.add(importedTransport);
@@ -272,29 +212,14 @@ function prepareSubgraphDocument(
     }
   }
 
-  let hasComposeExtra = false;
-  const packedDirectives = new Set<ConstDirectiveNode>();
+  let sourceUrl: string | undefined;
+  let transportUrl: string | undefined;
 
   for (const def of document.definitions) {
     if (def.kind !== Kind.SCHEMA_DEFINITION && def.kind !== Kind.SCHEMA_EXTENSION) {
       continue;
     }
     for (const dir of def.directives || []) {
-      if (
-        (dir.name.value === composeDirectiveLocalName || dir.name.value === 'composeDirective') &&
-        getStringArg(dir, 'name') === '@extraSchemaDefinitionDirective'
-      ) {
-        hasComposeExtra = true;
-        continue;
-      }
-      if (
-        dir.name.value === 'link' ||
-        dir.name.value === 'composeDirective' ||
-        dir.name.value === composeDirectiveLocalName
-      ) {
-        continue;
-      }
-
       const args = constDirectiveArgsToJs(dir);
       const isConnectSource =
         connectSourceLocalNames.has(dir.name.value) ||
@@ -302,357 +227,36 @@ function prepareSubgraphDocument(
           args.http != null &&
           typeof args.http === 'object' &&
           !Array.isArray(args.http));
-      const isMeshTransport =
-        meshTransportLocalNames.has(dir.name.value) ||
-        (dir.name.value === 'transport' && hasSchemaTransportDefinition);
-      const isRecognizedMeshSchemaDirective =
-        isMeshTransport || meshSchemaDirectiveLocalNames.has(dir.name.value);
-
-      if (!isConnectSource && !isRecognizedMeshSchemaDirective) {
-        // Leave unrecognized schema directives in place so Guild validates them.
-        continue;
-      }
-
-      packedDirectives.add(dir);
-      const storageKey = isConnectSource
-        ? 'source'
-        : isMeshTransport
-          ? 'transport'
-          : dir.name.value;
-
       if (isConnectSource) {
-        hasApolloSource = true;
         const http = args.http;
         if (http && typeof http === 'object' && !Array.isArray(http)) {
           const baseURL = (http as Record<string, unknown>).baseURL;
-          if (!inferredSourceUrl && typeof baseURL === 'string' && baseURL.length > 0) {
-            inferredSourceUrl = baseURL;
+          if (!sourceUrl && typeof baseURL === 'string' && baseURL.length > 0) {
+            sourceUrl = baseURL;
           }
         }
-      } else if (isMeshTransport) {
+        continue;
+      }
+      const isMeshTransport =
+        meshTransportLocalNames.has(dir.name.value) ||
+        (dir.name.value === 'transport' && hasSchemaTransportDefinition);
+      if (isMeshTransport) {
         const location = args.location;
-        if (!inferredTransportUrl && typeof location === 'string' && location.length > 0) {
-          inferredTransportUrl = location;
-        }
-      }
-
-      extraDirectives[storageKey] ||= [];
-      extraDirectives[storageKey].push(args);
-    }
-  }
-
-  // Prefer Connectors @source http.baseURL over @transport location regardless
-  // of declaration order, matching Mesh Compose. A non-empty Hive URL wins.
-  const inferredUrl =
-    inferredSourceUrl ?? inferredTransportUrl ?? inferUrlFromPackedExtras(document, queryTypeName);
-  const resolvedUrl = explicitUrl && explicitUrl.length > 0 ? explicitUrl : inferredUrl;
-  if (packedDirectives.size === 0) {
-    return { document, url: resolvedUrl };
-  }
-
-  if (hasConnectLink || hasApolloSource) {
-    extraDirectives.meshComposeSubgraph = [{ name: subgraphName }];
-  }
-
-  const extraDirectiveNode: ConstDirectiveNode = {
-    kind: Kind.DIRECTIVE,
-    name: { kind: Kind.NAME, value: 'extraSchemaDefinitionDirective' },
-    arguments: [
-      {
-        kind: Kind.ARGUMENT,
-        name: { kind: Kind.NAME, value: 'directives' },
-        value: astFromValueUntyped(extraDirectives) as ConstValueNode,
-      },
-    ],
-  };
-
-  let attachedToQuery = false;
-  let addedMissingLinks = false;
-  let hasExtraDirectiveDef = false;
-  let hasDirectiveExtensionsScalar = false;
-
-  for (const def of document.definitions) {
-    if (
-      def.kind === Kind.DIRECTIVE_DEFINITION &&
-      def.name.value === 'extraSchemaDefinitionDirective'
-    ) {
-      hasExtraDirectiveDef = true;
-    } else if (
-      def.kind === Kind.SCALAR_TYPE_DEFINITION &&
-      def.name.value === '_DirectiveExtensions'
-    ) {
-      hasDirectiveExtensionsScalar = true;
-    }
-  }
-
-  const updatedDefinitions: DefinitionNode[] = document.definitions.map(def => {
-    if (def.kind === Kind.SCHEMA_DEFINITION || def.kind === Kind.SCHEMA_EXTENSION) {
-      let directives = (def.directives || [])
-        .filter(dir => !packedDirectives.has(dir))
-        .map(dir => {
-          if (dir.name.value !== 'link') {
-            return dir;
-          }
-          const url = getStringArg(dir, 'url');
-          if (url?.startsWith(FEDERATION_SPEC_PREFIX)) {
-            return ensureLinkImport(dir, '@composeDirective');
-          }
-          if (url === MESH_CORE_SPEC_URL) {
-            return ensureLinkImport(dir, '@extraSchemaDefinitionDirective');
-          }
-          return dir;
-        });
-
-      if (!addedMissingLinks) {
-        addedMissingLinks = true;
-        if (!hasFederationLink) {
-          directives = [
-            ...directives,
-            {
-              kind: Kind.DIRECTIVE,
-              name: { kind: Kind.NAME, value: 'link' },
-              arguments: [
-                stringArg('url', 'https://specs.apollo.dev/federation/v2.6'),
-                listStringArg('import', ['@composeDirective']),
-              ],
-            },
-          ];
-        }
-        if (!hasMeshCoreLink) {
-          directives = [
-            ...directives,
-            {
-              kind: Kind.DIRECTIVE,
-              name: { kind: Kind.NAME, value: 'link' },
-              arguments: [
-                stringArg('url', MESH_CORE_SPEC_URL),
-                listStringArg('import', ['@extraSchemaDefinitionDirective']),
-              ],
-            },
-          ];
-        }
-        if (!hasComposeExtra) {
-          directives = [
-            ...directives,
-            {
-              kind: Kind.DIRECTIVE,
-              name: { kind: Kind.NAME, value: composeDirectiveLocalName },
-              arguments: [stringArg('name', '@extraSchemaDefinitionDirective')],
-            },
-          ];
-        }
-      }
-      return { ...def, directives };
-    }
-    if (
-      !attachedToQuery &&
-      (def.kind === Kind.OBJECT_TYPE_DEFINITION || def.kind === Kind.OBJECT_TYPE_EXTENSION) &&
-      def.name.value === queryTypeName
-    ) {
-      attachedToQuery = true;
-      return {
-        ...def,
-        directives: [...(def.directives || []), extraDirectiveNode],
-      } as ObjectTypeDefinitionNode | ObjectTypeExtensionNode;
-    }
-    return def;
-  });
-
-  if (!attachedToQuery) {
-    updatedDefinitions.push({
-      kind: Kind.OBJECT_TYPE_EXTENSION,
-      name: { kind: Kind.NAME, value: queryTypeName },
-      directives: [extraDirectiveNode],
-    });
-  }
-
-  if (!hasExtraDirectiveDef || !hasDirectiveExtensionsScalar) {
-    const supportDefs = parse(EXTRA_SCHEMA_DIRECTIVE_SUPPORT_SDL, { noLocation: true }).definitions;
-    for (const def of supportDefs) {
-      if (
-        def.kind === Kind.SCALAR_TYPE_DEFINITION &&
-        def.name.value === '_DirectiveExtensions' &&
-        !hasDirectiveExtensionsScalar
-      ) {
-        updatedDefinitions.push(def);
-      } else if (
-        def.kind === Kind.DIRECTIVE_DEFINITION &&
-        def.name.value === 'extraSchemaDefinitionDirective' &&
-        !hasExtraDirectiveDef
-      ) {
-        updatedDefinitions.push(def);
-      }
-    }
-  }
-
-  return {
-    document: { kind: Kind.DOCUMENT, definitions: updatedDefinitions },
-    url: resolvedUrl,
-  };
-}
-
-function inferUrlFromPackedExtras(
-  document: DocumentNode,
-  queryTypeName: string,
-): string | undefined {
-  for (const def of document.definitions) {
-    if (
-      (def.kind !== Kind.OBJECT_TYPE_DEFINITION && def.kind !== Kind.OBJECT_TYPE_EXTENSION) ||
-      def.name.value !== queryTypeName
-    ) {
-      continue;
-    }
-    for (const dir of def.directives || []) {
-      if (dir.name.value !== 'extraSchemaDefinitionDirective') {
-        continue;
-      }
-      const directivesArg = dir.arguments?.find(arg => arg.name.value === 'directives');
-      if (!directivesArg) {
-        continue;
-      }
-      const value = constValueToJs(directivesArg.value);
-      if (!value || typeof value !== 'object' || Array.isArray(value)) {
-        continue;
-      }
-      const blob = value as Record<string, unknown>;
-      const sources = Array.isArray(blob.source) ? blob.source : blob.source ? [blob.source] : [];
-      for (const source of sources) {
-        if (!source || typeof source !== 'object' || Array.isArray(source)) {
-          continue;
-        }
-        const http = (source as Record<string, unknown>).http;
-        if (http && typeof http === 'object' && !Array.isArray(http)) {
-          const baseURL = (http as Record<string, unknown>).baseURL;
-          if (typeof baseURL === 'string' && baseURL.length > 0) {
-            return baseURL;
-          }
-        }
-      }
-      const transports = Array.isArray(blob.transport)
-        ? blob.transport
-        : blob.transport
-          ? [blob.transport]
-          : [];
-      for (const transport of transports) {
-        if (!transport || typeof transport !== 'object' || Array.isArray(transport)) {
-          continue;
-        }
-        const location = (transport as Record<string, unknown>).location;
-        if (typeof location === 'string' && location.length > 0) {
-          return location;
+        if (!transportUrl && typeof location === 'string' && location.length > 0) {
+          transportUrl = location;
         }
       }
     }
   }
-  return undefined;
-}
 
-function collectImportedDirectiveNames(linkDirective: ConstDirectiveNode): string[] {
-  const importArg = linkDirective.arguments?.find(arg => arg.name.value === 'import');
-  if (!importArg) {
-    return [];
-  }
-  const values = importArg.value.kind === Kind.LIST ? importArg.value.values : [importArg.value];
-  const names: string[] = [];
-  for (const value of values) {
-    if (value.kind === Kind.STRING && value.value.startsWith('@')) {
-      names.push(value.value.slice(1));
-    } else if (value.kind === Kind.OBJECT) {
-      const asField = value.fields.find(f => f.name.value === 'as');
-      const nameField = value.fields.find(f => f.name.value === 'name');
-      const raw =
-        asField?.value.kind === Kind.STRING
-          ? asField.value.value
-          : nameField?.value.kind === Kind.STRING
-            ? nameField.value.value
-            : undefined;
-      if (raw?.startsWith('@')) {
-        names.push(raw.slice(1));
-      }
-    }
-  }
-  return names;
-}
-
-function findImportedLocalName(
-  linkDirective: ConstDirectiveNode,
-  canonicalName: string,
-): string | undefined {
-  const importArg = linkDirective.arguments?.find(arg => arg.name.value === 'import');
-  if (!importArg) {
-    return undefined;
-  }
-  const values = importArg.value.kind === Kind.LIST ? importArg.value.values : [importArg.value];
-  const bareCanonical = canonicalName.startsWith('@') ? canonicalName.slice(1) : canonicalName;
-  for (const item of values) {
-    if (item.kind === Kind.STRING && item.value === canonicalName) {
-      return bareCanonical;
-    }
-    if (item.kind === Kind.OBJECT) {
-      const nameField = item.fields.find(f => f.name.value === 'name');
-      if (nameField?.value.kind !== Kind.STRING || nameField.value.value !== canonicalName) {
-        continue;
-      }
-      const asField = item.fields.find(f => f.name.value === 'as');
-      if (asField?.value.kind === Kind.STRING && asField.value.value.length > 0) {
-        return asField.value.value.startsWith('@')
-          ? asField.value.value.slice(1)
-          : asField.value.value;
-      }
-      return bareCanonical;
-    }
-  }
-  return undefined;
-}
-
-function ensureLinkImport(directive: ConstDirectiveNode, importName: string): ConstDirectiveNode {
-  const importArg = directive.arguments?.find(arg => arg.name.value === 'import');
-  if (!importArg) {
-    return {
-      ...directive,
-      arguments: [...(directive.arguments || []), listStringArg('import', [importName])],
-    };
-  }
-  const existingValues =
-    importArg.value.kind === Kind.LIST ? [...importArg.value.values] : [importArg.value];
-  const alreadyPresent = existingValues.some(v => {
-    if (v.kind === Kind.STRING) {
-      return v.value === importName;
-    }
-    if (v.kind === Kind.OBJECT) {
-      const nameField = v.fields.find(f => f.name.value === 'name');
-      const asField = v.fields.find(f => f.name.value === 'as');
-      return (
-        (nameField?.value.kind === Kind.STRING && nameField.value.value === importName) ||
-        (asField?.value.kind === Kind.STRING && asField.value.value === importName)
-      );
-    }
-    return false;
-  });
-  if (alreadyPresent && importArg.value.kind === Kind.LIST) {
-    return directive;
-  }
-  const nextValues = alreadyPresent
-    ? existingValues
-    : [...existingValues, { kind: Kind.STRING, value: importName } as const];
-  return {
-    ...directive,
-    arguments: (directive.arguments || []).map(arg =>
-      arg.name.value === 'import'
-        ? {
-            ...arg,
-            value: { kind: Kind.LIST, values: nextValues },
-          }
-        : arg,
-    ),
-  };
+  return sourceUrl ?? transportUrl;
 }
 
 /**
  * Derive the public API SDL expected by Hive Console from a finalized Mesh
  * supergraph SDL, stripping Federation supergraph directives as well as any
  * Mesh-internal directive definitions and unused companion scalars while
- * preserving public executable directives.
+ * preserving public non-SCHEMA directives and their applications.
  */
 export function extractPublicSdl(supergraphSdl: string): string {
   const supergraphDoc = parse(supergraphSdl, { noLocation: true });
@@ -660,23 +264,39 @@ export function extractPublicSdl(supergraphSdl: string): string {
   let publicDoc = transformSupergraphToPublicSchema(supergraphDoc);
 
   if (meshDirectiveNames.size > 0) {
+    // Any DirectiveDefinition retained on publicDoc that targets non-SCHEMA locations
+    // (for example `directive @transport(mode: String!) on FIELD` or `on FIELD_DEFINITION`)
+    // is a public user directive rather than Mesh's SCHEMA-only `@transport` metadata.
+    // Preserve both its definition and its field/type applications.
+    const preservedPublicDirectives = new Set<string>();
+    for (const def of publicDoc.definitions) {
+      if (
+        def.kind === Kind.DIRECTIVE_DEFINITION &&
+        meshDirectiveNames.has(def.name.value) &&
+        def.locations.some(loc => loc.value !== 'SCHEMA')
+      ) {
+        preservedPublicDirectives.add(def.name.value);
+      }
+    }
+
     publicDoc = visit(publicDoc, {
       DirectiveDefinition(node) {
         if (!meshDirectiveNames.has(node.name.value)) {
           return undefined;
         }
-        // Keep executable directive definitions (for example `directive @transport on FIELD`)
-        // even when the supergraph also carries Mesh `@join__directive(name: "transport", ...)`.
-        if (node.locations.some(loc => EXECUTABLE_DIRECTIVE_LOCATIONS.has(loc.value))) {
+        if (preservedPublicDirectives.has(node.name.value)) {
           return undefined;
         }
         return null;
       },
       Directive(node) {
-        if (meshDirectiveNames.has(node.name.value)) {
-          return null;
+        if (!meshDirectiveNames.has(node.name.value)) {
+          return undefined;
         }
-        return undefined;
+        if (preservedPublicDirectives.has(node.name.value)) {
+          return undefined;
+        }
+        return null;
       },
     });
   }
@@ -761,23 +381,62 @@ function pruneUnreferencedMeshCompanionTypes(document: DocumentNode): DocumentNo
   };
 }
 
-function stringArg(name: string, value: string): ConstArgumentNode {
-  return {
-    kind: Kind.ARGUMENT,
-    name: { kind: Kind.NAME, value: name },
-    value: { kind: Kind.STRING, value },
-  };
+function collectImportedDirectiveNames(linkDirective: ConstDirectiveNode): string[] {
+  const importArg = linkDirective.arguments?.find(arg => arg.name.value === 'import');
+  if (!importArg) {
+    return [];
+  }
+  const values = importArg.value.kind === Kind.LIST ? importArg.value.values : [importArg.value];
+  const names: string[] = [];
+  for (const value of values) {
+    if (value.kind === Kind.STRING && value.value.startsWith('@')) {
+      names.push(value.value.slice(1));
+    } else if (value.kind === Kind.OBJECT) {
+      const asField = value.fields.find(f => f.name.value === 'as');
+      const nameField = value.fields.find(f => f.name.value === 'name');
+      const raw =
+        asField?.value.kind === Kind.STRING
+          ? asField.value.value
+          : nameField?.value.kind === Kind.STRING
+            ? nameField.value.value
+            : undefined;
+      if (raw?.startsWith('@')) {
+        names.push(raw.slice(1));
+      }
+    }
+  }
+  return names;
 }
 
-function listStringArg(name: string, values: string[]): ConstArgumentNode {
-  return {
-    kind: Kind.ARGUMENT,
-    name: { kind: Kind.NAME, value: name },
-    value: {
-      kind: Kind.LIST,
-      values: values.map(value => ({ kind: Kind.STRING, value })),
-    },
-  };
+function findImportedLocalName(
+  linkDirective: ConstDirectiveNode,
+  canonicalName: string,
+): string | undefined {
+  const importArg = linkDirective.arguments?.find(arg => arg.name.value === 'import');
+  if (!importArg) {
+    return undefined;
+  }
+  const values = importArg.value.kind === Kind.LIST ? importArg.value.values : [importArg.value];
+  const bareCanonical = canonicalName.startsWith('@') ? canonicalName.slice(1) : canonicalName;
+  for (const item of values) {
+    if (item.kind === Kind.STRING && item.value === canonicalName) {
+      return bareCanonical;
+    }
+    if (item.kind === Kind.OBJECT) {
+      const nameField = item.fields.find(f => f.name.value === 'name');
+      if (nameField?.value.kind !== Kind.STRING || nameField.value.value !== canonicalName) {
+        continue;
+      }
+      const asField = item.fields.find(f => f.name.value === 'as');
+      if (asField?.value.kind === Kind.STRING && asField.value.value.length > 0) {
+        return asField.value.value.startsWith('@')
+          ? asField.value.value.slice(1)
+          : asField.value.value;
+      }
+      return bareCanonical;
+    }
+  }
+  return undefined;
 }
 
 function getStringArg(directive: ConstDirectiveNode, name: string): string | undefined {

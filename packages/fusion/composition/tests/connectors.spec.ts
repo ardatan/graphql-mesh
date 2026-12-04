@@ -10,7 +10,6 @@ import {
   isFederationConnectorsSubgraph,
   isMongoSubgraph,
   isSqlSubgraph,
-  liftExtraSchemaDefinitionDirectives,
   parseEntityStubTypesFromSelection,
   skipsMeshSourceAnnotations,
 } from '../src/index.js';
@@ -196,7 +195,7 @@ describe('Federation Connectors composition', () => {
     expect(sdl).not.toMatch(/name: "transport"/);
   });
 
-  it('keeps Apollo @source on schema extensions path', () => {
+  it('keeps Apollo @source directly on schema without @extraSchemaDefinitionDirective', () => {
     const annotated = getAnnotatedSubgraphs([
       {
         name: 'REST',
@@ -204,9 +203,9 @@ describe('Federation Connectors composition', () => {
       },
     ]);
     const sdl = print(annotated[0].typeDefs);
-    // Apollo `@source` is carried via Mesh `@extraSchemaDefinitionDirective` on Query
-    // until compose post-process lifts it onto `schema @source`.
-    expect(sdl).toContain('extraSchemaDefinitionDirective');
+    expect(sdl).not.toContain('extraSchemaDefinitionDirective');
+    expect(sdl).not.toContain('_DirectiveExtensions');
+    expect(sdl).toMatch(/schema[\s\S]*@source\(name: "rest"/);
     expect(sdl).toContain('https://api.example.com');
   });
 
@@ -719,65 +718,25 @@ describe('Federation Connectors composition', () => {
     }
   });
 
-  it('lifts transport/source from extras onto schema and drops the wrapper', () => {
-    const sdl = /* GraphQL */ `
-      schema
-        @link(url: "https://specs.apollo.dev/link/v1.0")
-        @link(url: "https://specs.apollo.dev/join/v0.3", for: EXECUTION)
-        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect"])
-        @link(
-          url: "https://specs.graphql-mesh.dev/core/v0.1"
-          import: ["@extraSchemaDefinitionDirective"]
-        ) {
+  it('preserves custom SCHEMA directives on the composed supergraph schema without @extraSchemaDefinitionDirective', () => {
+    const customSchemaDirSubgraph = buildSchema(/* GraphQL */ `
+      schema @customMeta(owner: "platform") {
         query: Query
       }
-
-      directive @link(
-        url: String
-        as: String
-        for: link__Purpose
-        import: [link__Import]
-      ) repeatable on SCHEMA
-      scalar link__Import
-      enum link__Purpose {
-        SECURITY
-        EXECUTION
+      directive @customMeta(owner: String!) repeatable on SCHEMA
+      type Query {
+        ok: Boolean
       }
+    `);
 
-      directive @extraSchemaDefinitionDirective(
-        directives: _DirectiveExtensions
-      ) repeatable on OBJECT
-      scalar _DirectiveExtensions
-
-      directive @connect(source: String, selection: String!) repeatable on FIELD_DEFINITION
-
-      input SourceHTTP {
-        baseURL: String!
-      }
-
-      type Query
-        @extraSchemaDefinitionDirective(
-          directives: {
-            source: [{ name: "rest", http: { baseURL: "https://api.example.com" } }]
-            transport: [{ subgraph: "REST", kind: "connect", location: "https://api.example.com" }]
-          }
-        ) {
-        user: String @connect(source: "rest", selection: "id")
-      }
-    `;
-
-    const lifted = liftExtraSchemaDefinitionDirectives(sdl);
-    expect(lifted).not.toContain('extraSchemaDefinitionDirective');
-    expect(lifted).not.toContain('_DirectiveExtensions');
-    expect(lifted).toMatch(/schema[\s\S]*@source\(name: "rest"/);
-    expect(lifted).toMatch(/schema[\s\S]*@transport\(subgraph: "REST"/);
-    expect(lifted).toContain('directive @source');
-    expect(lifted).toContain('directive @transport');
-    expect(compactGql(lifted)).toMatch(/connect\/v0\.4",import:\["@connect","@source"\]/);
-    expect(compactGql(lifted)).toMatch(
-      /specs\.graphql-mesh\.dev\/.*\/v0\.1".*import:\["@transport"\]/,
-    );
-    expect(() => buildSchema(lifted, { assumeValidSDL: true })).not.toThrow();
+    const result = composeSubgraphs([{ name: 'CUSTOM', schema: customSchemaDirSubgraph }]);
+    expect(result.errors).toBeUndefined();
+    const sdl = result.supergraphSdl!;
+    expect(sdl).not.toContain('extraSchemaDefinitionDirective');
+    expect(sdl).not.toContain('_DirectiveExtensions');
+    expect(sdl).toMatch(/schema[\s\S]*@customMeta\(owner: "platform"\)/);
+    expect(sdl).toContain('directive @customMeta(owner: String!) repeatable on SCHEMA');
+    expect(() => buildSchema(sdl, { assumeValidSDL: true })).not.toThrow();
   });
 
   it('composes connectors as Router-shaped @join__directive supergraph (no extras)', () => {

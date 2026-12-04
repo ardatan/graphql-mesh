@@ -38,7 +38,6 @@ const MESH_CORE_USAGE_NAMES = new Set([
   'pubsubOperation',
   'pubsubPublish',
   'hoist',
-  'extraSchemaDefinitionDirective',
 ]);
 
 /** Mesh stitching `@source` has `subgraph:`; Apollo Connectors `@source` has `http:`. */

@@ -701,7 +701,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
       }
     });
 
-    it('handles schema directives named after Object.prototype keys without throwing', () => {
+    it('handles schema directives named after Object.prototype keys cleanly in schema collection', () => {
       const result = composeSubgraphsForHive([
         {
           name: 'proto',
@@ -715,7 +715,55 @@ describe('@graphql-mesh/hive-external-composition', () => {
           `,
         },
       ]);
-      expect(result.type === 'success' || result.type === 'failure').toBe(true);
+      expect(result.type).toBe('success');
+      if (result.type !== 'success') {
+        return;
+      }
+      expect(result.result.supergraph).toContain('@constructor(label: "test")');
+      expect(result.result.supergraph).toContain('directive @constructor(label: String) on SCHEMA');
+      expect(validateSDL(parse(result.result.sdl))).toEqual([]);
+    });
+
+    it('canonicalizes aliased Connectors @connect imports alongside aliased @source', () => {
+      const aliasedConnectSdl = /* GraphQL */ `
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
+          @link(
+            url: "https://specs.apollo.dev/connect/v0.4"
+            import: [{ name: "@connect", as: "@apiConnect" }, { name: "@source", as: "@apiSource" }]
+          )
+          @apiSource(name: "usersApi", http: { baseURL: "https://users.example.com" })
+
+        type Query {
+          user(id: ID!): User
+            @apiConnect(
+              source: "usersApi"
+              http: { GET: "/users/{$args.id}" }
+              selection: "id name"
+              entity: true
+            )
+        }
+
+        type User @key(fields: "id") {
+          id: ID!
+          name: String
+        }
+      `;
+
+      const result = composeSubgraphsForHive([
+        { name: 'users', url: null, sdl: aliasedConnectSdl },
+      ]);
+      expect(result.type).toBe('success');
+      if (result.type !== 'success') {
+        return;
+      }
+      expect(result.result.supergraph).toContain('name: "source"');
+      expect(result.result.supergraph).toContain('name: "connect"');
+      expect(result.result.supergraph).toContain('/users/{$args.id}');
+      expect(result.result.supergraph).toContain(
+        '@join__graph(name: "users", url: "https://users.example.com")',
+      );
+      expect(validateSDL(parse(result.result.sdl))).toEqual([]);
     });
 
     it('resolves aliased Connectors @source imports into canonical join__directive source metadata', () => {
@@ -765,7 +813,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
       expect(validateSDL(parse(result.result.sdl))).toEqual([]);
     });
 
-    it('infers join URL from packed @extraSchemaDefinitionDirective when Hive sends url: null', () => {
+    it('infers join URL from annotated Mesh subgraph SDL when Hive sends url: null', () => {
       const connectorsSchema = buildSchema(/* GraphQL */ `
         schema
           @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
@@ -981,6 +1029,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
         return;
       }
       expect(result.result.errors.some(e => e.message.includes('missing'))).toBe(true);
+      expect(result.result.errors.every(e => e.source === 'graphql')).toBe(true);
     });
 
     it('updates an existing Mesh core @link on a later extend schema without duplicating it', () => {
@@ -1025,7 +1074,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
       expect(validateSDL(parse(result.result.sdl))).toEqual([]);
     });
 
-    it('preserves executable @transport in public SDL even when Mesh transport metadata is also present', () => {
+    it('preserves public @transport definition and field applications even when Mesh transport metadata is also present', () => {
       const mixedSupergraph = /* GraphQL */ `
         schema
           @link(url: "https://specs.apollo.dev/link/v1.0")
@@ -1062,15 +1111,18 @@ describe('@graphql-mesh/hive-external-composition', () => {
           SHIPPING @join__graph(name: "shipping", url: "https://shipping.example.com/graphql")
         }
 
-        directive @transport(mode: String!) on FIELD
+        directive @transport(mode: String!) on FIELD | FIELD_DEFINITION
 
         type Query @join__type(graph: GEO) @join__type(graph: SHIPPING) {
-          ok: Boolean
+          ok: Boolean @transport(mode: "fast")
         }
       `;
 
       const publicSdl = extractPublicSdl(mixedSupergraph);
-      expect(publicSdl).toContain('directive @transport(mode: String!) on FIELD');
+      expect(publicSdl).toContain(
+        'directive @transport(mode: String!) on FIELD | FIELD_DEFINITION',
+      );
+      expect(publicSdl).toContain('ok: Boolean @transport(mode: "fast")');
       expect(validateSDL(parse(publicSdl))).toEqual([]);
     });
   });

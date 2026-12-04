@@ -14,13 +14,10 @@ schema
       "@composeDirective"
     ]
   )
-  @link(
-    url: "https://specs.graphql-mesh.dev/core/v0.1"
-    import: ["@httpOperation", "@transport", "@extraSchemaDefinitionDirective"]
-  )
+  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@httpOperation", "@transport"])
   @composeDirective(name: "@httpOperation")
   @composeDirective(name: "@transport")
-  @composeDirective(name: "@extraSchemaDefinitionDirective") {
+  @transport(subgraph: "myrest", kind: "connect", location: "http://localhost:4002") {
   query: Query
 }
 
@@ -45,13 +42,7 @@ directive @transport(
   queryParams: ObjMap
 ) repeatable on SCHEMA
 
-type Query
-  @shareable
-  @extraSchemaDefinitionDirective(
-    directives: {
-      transport: [{ subgraph: "myrest", kind: "connect", location: "http://localhost:4002" }]
-    }
-  ) {
+type Query @shareable {
   greetingsFromREST(name: String!): greetingsFromREST_200_response
     @httpOperation(
       subgraph: "myrest"
@@ -78,7 +69,3 @@ enum HTTPMethod {
   TRACE
   PATCH
 }
-
-scalar _DirectiveExtensions
-
-directive @extraSchemaDefinitionDirective(directives: _DirectiveExtensions) repeatable on OBJECT
