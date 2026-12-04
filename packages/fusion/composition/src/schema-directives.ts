@@ -29,7 +29,7 @@ import { isMeshSpecLinkUrl, MESH_CORE_SPEC_URL, parseMeshSpecUrl } from '@graphq
 import { astFromValueUntyped } from '@graphql-tools/utils';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 import { prepareJoinDirectiveArgs } from './ast-from-value-block.js';
-import { assertValidTransportArgs } from './validate.js';
+import { assertValidTransportArgs } from './validate/index.js';
 
 export interface CollectedSchemaDirective {
   name: string;

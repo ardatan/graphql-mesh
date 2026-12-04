@@ -60,7 +60,7 @@ import {
   assertValidTransportArgs,
   validateAnnotatedSubgraphs,
   validateSupergraphSdl,
-} from './validate.js';
+} from './validate/index.js';
 
 export interface SubgraphConfig {
   name: string;
