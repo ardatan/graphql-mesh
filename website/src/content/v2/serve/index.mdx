@@ -7,8 +7,9 @@ import { ApiRef, ConceptRef, ProtocolRef } from '../../../components/v2-directiv
 
 # Serve Supergraph
 
-After [Composition](/v2/compose) you have <ConceptRef name="subgraph">subgraph</ConceptRef> or
+{/* prettier-ignore-start */}
 
+After [Composition](/v2/compose) you have <ConceptRef name="subgraph">subgraph</ConceptRef> or
 <ConceptRef name="supergraph">supergraph</ConceptRef> GraphQL SDL. **Serve Supergraph** means
 running the composed SDL on a <ConceptRef name="gateway">federation gateway</ConceptRef> runtime.
 <ConceptRef name="mesh">Mesh</ConceptRef> is gateway-independent: use
@@ -18,6 +19,8 @@ already serves your base Federation graph when you [enhance it with Mesh
 subgraphs](/v2#enhance-an-existing-federation). To run one Mesh subgraph as its own Federation
 endpoint, see [Serve Subgraph](/v2/serve-subgraph). New to Federation terms? See [Federation
 definitions](/v2/concepts/federation-definitions).
+
+{/* prettier-ignore-end */}
 
 | Runtime                                        | Role                            | What it executes                                                                                                                                                                                                |
 | ---------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

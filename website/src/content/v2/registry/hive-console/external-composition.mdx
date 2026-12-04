@@ -23,6 +23,8 @@ import { ApiRef, ConceptRef } from '../../../../components/v2-directive-ref'
   GHCR.
 </Callout>
 
+{/* prettier-ignore-start */}
+
 <ApiRef name="hive-console" />
 's built-in <ConceptRef name="composition">composition</ConceptRef>
 does not support <ConceptRef name="connectors">Connectors</ConceptRef> (`connect/v0.4`) or
@@ -34,6 +36,8 @@ so Hive composes <ConceptRef name="subgraph">subgraphs</ConceptRef> into a
 <ConceptRef name="mesh">GraphQL Mesh</ConceptRef>. Return to [Publish to Hive
 Console](/v2/registry/hive-console) once registration is done. Federation terms: [Federation
 definitions](/v2/concepts/federation-definitions).
+
+{/* prettier-ignore-end */}
 
 The HTTP server is built on `fets` and `@whatwg-node/server` with WebCrypto (`crypto.subtle`), so
 the same Fetch handler runs on Node.js, Cloudflare Workers, Bun, Deno, Azure Functions, and Google

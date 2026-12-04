@@ -8,11 +8,14 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Transports
 
+{/* prettier-ignore-start */}
+
 A **transport** (`@graphql-mesh/transport-*`) runs at **gateway request time**. It reads Mesh /
 Connect directives on the supergraph (or subgraph) and talks to the upstream -- SQL, HTTP Connect,
 gRPC, Thrift, ... Transports do **not** design schema;
-
 <ConceptRef name="loaders">loaders</ConceptRef> and hand SDL do that earlier.
+
+{/* prettier-ignore-end */}
 
 Hive Gateway resolves transports from `@transport(kind: ...)` (and built-in Connect). On **Node /
 Hive Gateway CLI**, you do not need a gateway config at all to serve a composed supergraph: install
@@ -105,10 +108,13 @@ Protocol: <ProtocolRef name="sql" />. Reading the stamp:
 
 ## Related
 
-Pair with <ConceptRef name="loaders">loaders</ConceptRef> (emit) and
+{/* prettier-ignore-start */}
 
+Pair with <ConceptRef name="loaders">loaders</ConceptRef> (emit) and
 <ConceptRef name="composition">composition</ConceptRef> (merge). Full family matrix:
 [Protocols](/v2/protocols).
+
+{/* prettier-ignore-end */}
 
 <Cards>
   <Cards.Card arrow title="Loaders" href="/v2/concepts/loaders" />

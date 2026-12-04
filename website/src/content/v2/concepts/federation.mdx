@@ -9,8 +9,9 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Federation
 
-**GraphQL Federation** is **standardized type merging**:
+{/* prettier-ignore-start */}
 
+**GraphQL Federation** is **standardized type merging**:
 <ConceptRef name="subgraph">subgraphs</ConceptRef> declare shared
 <ConceptRef name="entity">entities</ConceptRef> with <DirectiveRef name="key" /> (and related
 Federation directives such as <DirectiveRef name="shareable" />
@@ -22,6 +23,8 @@ Federation directives such as <DirectiveRef name="shareable" />
 <ConceptRef name="gateway">federation gateway</ConceptRef> runtime plans queries across subgraphs.
 For a plain-language glossary of every term, see [Federation
 definitions](/v2/concepts/federation-definitions).
+
+{/* prettier-ignore-end */}
 
 Same underlying idea as [Schema Stitching](/v2/concepts/stitching) -- combine types across services
 -- but Federation is the **standardized entity/`@key` contract** plus composition into a
@@ -137,12 +140,15 @@ type Track
 }
 ```
 
+{/* prettier-ignore-start */}
+
 See [Selection mapping](/v2/guides/selection-mapping) for `$this` / `$batch` binders, and
 [Directives](/v2/directives) for `entity` on `@connect` / `@sql` / `@protobuf__rpc`
 (<ProtocolRef name="http-rest" />, <ProtocolRef name="sql" />,
-
 <ProtocolRef name="protobuf" />
 ).
+
+{/* prettier-ignore-end */}
 
 ### Loader ById / ByIds conventions
 
@@ -213,11 +219,14 @@ Guide-length walkthrough:
 [Working with Entities Across Subgraphs](/v2/guides/entities-across-subgraphs). Semantic ById
 conventions: [Composition](/v2/compose#semantic-conventions).
 
+{/* prettier-ignore-start */}
+
 Prefer Federation `@lookup` / `@is` / `@internal` (or `@key` + Connect / protocol `entity: true`)
 for one-object entity entry fields -- [Directives: @lookup](/v2/directives#lookup). Use Type Merging
-
 <DirectiveRef name="merge" /> for list/batch entry fields. <DirectiveRef name="resolveTo" />
 remains for field delegation when entity stubs are not enough.
+
+{/* prettier-ignore-end */}
 
 <Cards>
   <Cards.Card

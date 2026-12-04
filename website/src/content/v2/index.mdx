@@ -16,12 +16,16 @@ import { V2JourneyCards } from '../../components/v2-journey-cards'
   AI](/v2/ai) (skills + page-scoped copy prompts; not only `llms.txt`).
 </Callout>
 
+{/* prettier-ignore-start */}
+
 <ConceptRef name="mesh">Mesh</ConceptRef> turns GraphQL and non-GraphQL sources into
 <ConceptRef name="federation">Federation</ConceptRef>-ready
 <ConceptRef name="subgraph">subgraphs</ConceptRef> (and optionally a composed
 <ConceptRef name="supergraph">supergraph</ConceptRef>). Authors work in GraphQL SDL with Mesh
 <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> and Mesh protocol directives. New to
 Federation terms? See [Federation definitions](/v2/concepts/federation-definitions).
+
+{/* prettier-ignore-end */}
 
 - **Already on Federation?** Extend the graph with <ProtocolRef name="http-rest">REST</ProtocolRef>,
   <ProtocolRef name="sql">SQL</ProtocolRef>, and <ProtocolRef name="protobuf">gRPC</ProtocolRef>
@@ -43,11 +47,14 @@ Federation terms? See [Federation definitions](/v2/concepts/federation-definitio
 
 ## Enhance an existing Federation
 
-Already on <ApiRef name="apollo-graphos">Apollo GraphOS</ApiRef> +
+{/* prettier-ignore-start */}
 
+Already on <ApiRef name="apollo-graphos">Apollo GraphOS</ApiRef> +
 <ApiRef name="apollo-router">Router</ApiRef>, <ApiRef name="hive-gateway">Hive Gateway</ApiRef> +
 <ApiRef name="hive-console">Hive Console</ApiRef>, or another Federation stack? Mesh **extends**
 that graph -- it does not replace it.
+
+{/* prettier-ignore-end */}
 
 Typical pattern:
 
@@ -88,12 +95,15 @@ answers: [FAQ: existing Federation](/v2/faq#can-mesh-drop-into-an-existing-feder
 
 ## Build your Subgraph
 
-Start with [**Generate**](/v2/paths/generate) for a fast first
+{/* prettier-ignore-start */}
 
+Start with [**Generate**](/v2/paths/generate) for a fast first
 <ConceptRef name="subgraph">subgraph</ConceptRef>, move to
 [**Generate-then-edit**](/v2/paths/generate-then-edit) when you want to trim and own the SDL, or use
 [**Hand-write**](/v2/paths/hand-write) as the advanced, selective, directive-first and
 agent-friendly path.
+
+{/* prettier-ignore-end */}
 
 <V2JourneyCards />
 
@@ -105,8 +115,9 @@ Optional reshape after you have SDL -- [Automatic](/v2/transforms/automatic) (Co
 
 ## Serve Subgraph
 
-Run <ConceptRef name="subgraph">subgraph</ConceptRef> SDL as its own
+{/* prettier-ignore-start */}
 
+Run <ConceptRef name="subgraph">subgraph</ConceptRef> SDL as its own
 <ConceptRef name="federation">Federation</ConceptRef> endpoint -- [Hive Gateway
 subgraph](/v2/serve-subgraph#hive-gateway-as-a-subgraph) or
 [`buildSubgraphSchema`](/v2/serve-subgraph#buildsubgraphschema-with-other-graphql-servers) on Yoga
@@ -115,6 +126,8 @@ subgraph](/v2/serve-subgraph#hive-gateway-as-a-subgraph) or
 ,<ApiRef name="hive-gateway">Hive Gateway</ApiRef>, and others). Overview: [Serve
 Subgraph](/v2/serve-subgraph). For the composed
 <ConceptRef name="supergraph">supergraph</ConceptRef>, see [Serve Supergraph](/v2/serve).
+
+{/* prettier-ignore-end */}
 
 ## Where to go next
 

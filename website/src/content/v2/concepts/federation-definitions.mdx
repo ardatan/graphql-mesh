@@ -157,11 +157,14 @@ Related: [Directives: Federation](/v2/directives#federation),
 
 ## Router and gateway
 
+{/* prettier-ignore-start */}
+
 A **router** or **federation gateway** is the runtime that accepts client GraphQL requests, reads
 the composed supergraph, plans the minimum subgraph and upstream hops, and merges responses. In
 Mesh, <ApiRef name="hive-gateway" /> executes the full Mesh transport surface and
-
 <ApiRef name="apollo-router" /> executes GraphQL subgraphs and HTTP/REST Connectors natively.
+
+{/* prettier-ignore-end */}
 
 Related: [Gateway (concept)](/v2/concepts/gateway), [Serve Supergraph](/v2/serve),
 [Hive Gateway](/v2/serve/hive-gateway), [Apollo Router](/v2/serve/apollo-router).

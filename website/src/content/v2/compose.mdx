@@ -9,6 +9,8 @@ import { ApiRef, ConceptRef, DirectiveRef, ProtocolRef } from '../../components/
 
 # Composition
 
+{/* prettier-ignore-start */}
+
 <ConceptRef name="composition">Composition</ConceptRef> via <ApiRef name="compose" /> turns
 <ConceptRef name="subgraph">subgraph</ConceptRef> definitions into subgraph or
 <ConceptRef name="supergraph">supergraph</ConceptRef> GraphQL SDL -- running schema
@@ -16,6 +18,8 @@ import { ApiRef, ConceptRef, DirectiveRef, ProtocolRef } from '../../components/
 <ConceptRef name="satisfiability">satisfiability checks</ConceptRef> along the same path for loader
 emit and hand-written files. New to these terms? See [Federation
 definitions](/v2/concepts/federation-definitions).
+
+{/* prettier-ignore-end */}
 
 ## Config shape
 
@@ -134,15 +138,18 @@ Use this for join-only subgraphs, fully authored Connect SDL, and edited loader 
 
 ## Semantic conventions (ById / ByIds)
 
+{/* prettier-ignore-start */}
+
 During composition, Mesh applies **loader / Query semantic conventions** unless you opt out. When
 the same object type appears across subgraphs and a Query field matches a ById / ByIds naming
 pattern with a key arg that lines up with a key field on that type, Compose stamps Federation entity
 wiring automatically -- `@key` plus Connect/protocol `entity: true` (or type-level `$this` maps) on
 HTTP/REST Connectors and protocol subgraphs (<ProtocolRef name="http-rest" />,{' '}
-
 <ProtocolRef name="sql" />, …). GraphQL one-object hops use Federation `@lookup` (+ `@is` when
 needed); list/batch GraphQL hops may use Type Merging `@merge` -- see [Directives:
 @lookup](/v2/directives#lookup) and [Directives: @merge](/v2/directives#merge).
+
+{/* prettier-ignore-end */}
 
 Naming is matched in snake_case. Typical patterns (key field often `id`):
 
@@ -211,13 +218,16 @@ Or compose the full supergraph for local serve without a registry:
 mesh-compose -o supergraph.graphql
 ```
 
+{/* prettier-ignore-start */}
+
 Check and publish the <ConceptRef name="subgraph">subgraph</ConceptRef> SDL to
 [Hive Console](/v2/registry/hive-console) (`hive schema:publish`, <ApiRef name="hive-console" />) or
 [Apollo GraphOS](/v2/registry/apollo-graphos) (`rover subgraph publish`,
-
 <ApiRef name="apollo-graphos" /> / <ApiRef name="rover" />
 ). Scenario matrix and overview: [Publish to a registry](/v2/registry) (concept overview: [Schema
 registry](/v2/concepts/schema-registry)).
+
+{/* prettier-ignore-end */}
 
 **Non-Connect** Mesh directives (and other non-core imports such as draft `@lookup`) must survive
 composition via `@composeDirective` **and** matching `directive` definitions, or they are stripped

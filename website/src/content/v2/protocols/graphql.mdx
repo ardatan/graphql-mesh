@@ -7,11 +7,14 @@ import { ConceptRef, DirectiveRef } from '../../../components/v2-directive-ref'
 
 # GraphQL HTTP / Federation
 
+{/* prettier-ignore-start */}
+
 Use this family when the upstream is **already GraphQL** -- a plain GraphQL HTTP API or a Federation
 subgraph. Mesh loads the schema (introspection or a `.graphql` / URL source), stamps
-
 <DirectiveRef name="transport" /> for Hive Gateway's HTTP transport, and composes it beside
 Omnigraph-generated or hand-written subgraphs.
+
+{/* prettier-ignore-end */}
 
 This is **not** HTTP/REST Connectors. There is no `@connect` emit unless you also author Connect
 fields. Apollo Router Connectors apply only when the **composed** supergraph is Connect-shaped; a

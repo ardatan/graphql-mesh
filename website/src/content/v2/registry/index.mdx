@@ -9,16 +9,19 @@ import { ApiRef, ConceptRef } from '../../../components/v2-directive-ref'
 
 # Publish to a registry
 
+{/* prettier-ignore-start */}
+
 Emit <ConceptRef name="subgraph">subgraph</ConceptRef> SDL with [Composition](/v2/compose)
 (<ApiRef name="compose" />: `mesh-compose --subgraph <name>` or
 `mesh-compose --subgraph-all -o <dir>`) or author it by hand, publish each subgraph to a
-
 <ConceptRef name="schema-registry">schema registry</ConceptRef> (<ApiRef name="apollo-graphos" /> or
 <ApiRef name="hive-console" />
 ), and let your <ConceptRef name="gateway">gateway</ConceptRef>
 (<ApiRef name="hive-gateway" /> or <ApiRef name="apollo-router" />) pull the composed
 <ConceptRef name="supergraph">supergraph</ConceptRef> automatically. New to Federation terms? See
 [Federation definitions](/v2/concepts/federation-definitions).
+
+{/* prettier-ignore-end */}
 
 ## Choose your path
 

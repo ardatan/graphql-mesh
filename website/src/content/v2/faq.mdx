@@ -19,8 +19,9 @@ full story. Journey order: [Build your Subgraph](/v2/paths/generate) ->
 
 ## Already have Federation: why Mesh?
 
-Bring non-GraphQL sources (<ProtocolRef name="http-rest">REST</ProtocolRef>,
+{/* prettier-ignore-start */}
 
+Bring non-GraphQL sources (<ProtocolRef name="http-rest">REST</ProtocolRef>,
 <ProtocolRef name="sql">SQL</ProtocolRef>, <ProtocolRef name="protobuf">gRPC</ProtocolRef>, and
 more) in as real <ConceptRef name="federation">Federation</ConceptRef>
 <ConceptRef name="subgraph">subgraphs</ConceptRef>. [Generate](/v2/paths/generate) the SDL, or
@@ -31,24 +32,33 @@ sources become GraphQL fields. Reshape with [Transform Subgraph](/v2/transforms)
 <ConceptRef name="schema-registry">registry</ConceptRef> you already run without replacing the
 stack. [Enhance an existing Federation](/v2#enhance-an-existing-federation).
 
+{/* prettier-ignore-end */}
+
 <a id="new-to-federation-why-mesh" />
 
 ## New to Federation: why Mesh?
 
+{/* prettier-ignore-start */}
+
 [Generate](/v2/paths/generate) Federation-ready <ConceptRef name="subgraph">subgraphs</ConceptRef>
 from OpenAPI, SQL, and more instead of hand-writing every subgraph. Run
-
 <ConceptRef name="composition">composition</ConceptRef> into a
 <ConceptRef name="supergraph">supergraph</ConceptRef> and [Serve Supergraph](/v2/serve) on any
 Federation-compatible <ConceptRef name="gateway">gateway</ConceptRef>. Lower barrier than starting
 from blank Federation SDL alone. Agents: [Agent & AI](/v2/ai).
 
+{/* prettier-ignore-end */}
+
 ## I have Apollo Router but a SQL subgraph -- what do I do?
+
+{/* prettier-ignore-start */}
 
 <ApiRef name="apollo-router" /> executes
 <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@connect` / `@source`) from
 composed SDL. It does **not** execute Mesh protocol directives such as `@sql`, `@protobuf__rpc`, or
 `@mongo`.
+
+{/* prettier-ignore-end */}
 
 Pick one:
 

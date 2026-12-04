@@ -8,12 +8,15 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Loaders
 
+{/* prettier-ignore-start */}
+
 A **loader** turns an upstream description -- OpenAPI, SQL database, `.thrift` IDL, `$metadata`, ...
 -- into **subgraph GraphQL SDL** stamped with
-
 <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> and/or Mesh protocol directives.
 Loaders do **not** serve traffic; they only emit (or supply) schema for
 <ConceptRef name="composition">composition</ConceptRef>.
+
+{/* prettier-ignore-end */}
 
 **Omnigraph** is the Mesh package family for those loaders (`@omnigraph/openapi`, `@omnigraph/sql`,
 `@omnigraph/soap`, ...). Omnigraph packages emit source → subgraph SDL for Mesh Compose; they are

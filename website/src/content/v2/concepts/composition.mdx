@@ -8,15 +8,18 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Composition
 
+{/* prettier-ignore-start */}
+
 **Composition** combines one or more <ConceptRef name="subgraph">subgraph</ConceptRef> GraphQL
 schemas into a <ConceptRef name="supergraph">supergraph</ConceptRef> (and runs schema
-
 <ConceptRef name="validation">validation</ConceptRef> plus
 <ConceptRef name="satisfiability">satisfiability checks</ConceptRef>, or validates a single subgraph
 for registry publish). Tooling is flexible: <ApiRef name="compose" />,
 <ApiRef name="hive-console">Hive</ApiRef> composition, <ApiRef name="rover" />, or another
 Federation-compatible composer. Glossary: [Federation
 definitions](/v2/concepts/federation-definitions).
+
+{/* prettier-ignore-end */}
 
 ## Where it lives
 
@@ -36,11 +39,14 @@ definitions](/v2/concepts/federation-definitions).
 | Mesh Compose | Typical config in `mesh.config.ts`                                      |
 | Outputs      | Supergraph file, subgraph SDL for registry, binary formats as supported |
 
-Composition is **not** serving traffic, **not** executing
+{/* prettier-ignore-start */}
 
+Composition is **not** serving traffic, **not** executing
 <ConceptRef name="transports">transports</ConceptRef>, and **not** the schema registry (though you
 often compose then publish). Inputs may come from <ConceptRef name="loaders">loaders</ConceptRef> or
 hand SDL.
+
+{/* prettier-ignore-end */}
 
 ## What Mesh Compose adds
 

@@ -10,14 +10,17 @@ import { V2FlowDiagram } from '../../components/v2-flow-diagram'
 
 # Serve Subgraph
 
+{/* prettier-ignore-start */}
+
 [Build your Subgraph](/v2/paths) produces Mesh <ConceptRef name="subgraph">subgraph</ConceptRef>
 SDL. [Transform Subgraph](/v2/transforms) optionally reshapes it. **Serve Subgraph** is when that
 SDL runs as its own <ConceptRef name="federation">Federation</ConceptRef> subgraph process -- an
 HTTP GraphQL endpoint a <ConceptRef name="gateway">gateway</ConceptRef> (such as
-
 <ApiRef name="hive-gateway" /> or <ApiRef name="apollo-router" />) can call -- instead of (or in
 addition to) folding everything into one [Serve Supergraph](/v2/serve) runtime for a
 <ConceptRef name="supergraph">supergraph</ConceptRef>.
+
+{/* prettier-ignore-end */}
 
 <V2FlowDiagram
   ariaLabel="Serve Subgraph between authored SDL and the federation gateway"

@@ -8,8 +8,9 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 # Gateway
 
-A **gateway** is the runtime that accepts client GraphQL operations, plans them, and executes
+{/* prettier-ignore-start */}
 
+A **gateway** is the runtime that accepts client GraphQL operations, plans them, and executes
 <ConceptRef name="subgraph">subgraphs</ConceptRef> /
 <ConceptRef name="transports">transports</ConceptRef>. In GraphQL Mesh the default story is a
 federation gateway against a <ConceptRef name="supergraph">supergraph</ConceptRef>
@@ -17,6 +18,8 @@ federation gateway against a <ConceptRef name="supergraph">supergraph</ConceptRe
 definitions](/v2/concepts/federation-definitions)). Another type-merging runtime in the same job
 family is **Schema Stitching** (`stitchSchemas`) -- see [Schema Stitching](/v2/concepts/stitching).
 Two peers share the **Serve Supergraph** nav:
+
+{/* prettier-ignore-end */}
 
 | Gateway                         | Role                                                        |
 | ------------------------------- | ----------------------------------------------------------- |
@@ -53,11 +56,14 @@ hive-gateway supergraph
 ./router --supergraph supergraph.graphql
 ```
 
-Run the **full** multi-protocol graph on Hive Gateway (<ProtocolRef name="sql" /> + Connect +
+{/* prettier-ignore-start */}
 
+Run the **full** multi-protocol graph on Hive Gateway (<ProtocolRef name="sql" /> + Connect +
 <ProtocolRef name="protobuf" />, ...). Use Apollo Router when the composed SDL stays
 Connect-compatible. See [Music Store Example](/v2/examples/music-store) and
 [Architecture](/v2/architecture).
+
+{/* prettier-ignore-end */}
 
 <Cards>
   <Cards.Card arrow title="Federation" href="/v2/concepts/federation" />

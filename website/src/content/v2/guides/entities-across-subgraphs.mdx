@@ -9,6 +9,8 @@ import { ConceptRef, DirectiveRef, ProtocolRef } from '../../../components/v2-di
 
 # Working with Entities Across Subgraphs
 
+{/* prettier-ignore-start */}
+
 <ConceptRef name="entity">Entities</ConceptRef> let Mesh combine fields for the same object from
 more than one <ConceptRef name="subgraph">subgraph</ConceptRef> into one
 <ConceptRef name="supergraph">supergraph</ConceptRef> through
@@ -17,6 +19,8 @@ walkthrough for that pattern: <ConceptRef name="federation">Federation</ConceptR
 <DirectiveRef name="key" />, entity entry fields, Connect / protocol fills, Type Merging
 <DirectiveRef name="merge" />, and when <DirectiveRef name="resolveTo" /> still fits. Glossary:
 [Federation definitions](/v2/concepts/federation-definitions).
+
+{/* prettier-ignore-end */}
 
 Upstream Connectors framing (same problem space, Connect-first wording):
 [Working with Entities Across Subgraphs](https://www.apollographql.com/docs/graphos/connectors/entities/across-subgraphs)
@@ -105,10 +109,13 @@ type Review {
 }
 ```
 
+{/* prettier-ignore-start */}
+
 `$this.id` is the entity key already selected on `Product` (often from another subgraph). Selection
 mapping: [Selection mapping](/v2/guides/selection-mapping). HTTP/REST Connectors:
-
 <ProtocolRef name="http-rest" />.
+
+{/* prettier-ignore-end */}
 
 SQL / protobuf / other protocols use the same entity idea with their own directives (`@sql` with
 `$this`, `@protobuf__rpc`, ...). See [Entity resolution](/v2/concepts/federation#entity-resolution).
@@ -248,12 +255,15 @@ subgraphs.
 
 ## When `@resolveTo` is the right tool
 
-Entity stubs + Connect / `@lookup` / `@merge` are the default for **shared types**. Use
+{/* prettier-ignore-start */}
 
+Entity stubs + Connect / `@lookup` / `@merge` are the default for **shared types**. Use
 <DirectiveRef name="resolveTo" /> (or Hive Gateway `additionalResolvers`) when you need a **field
 hop** that is not shaped as entity recall: nest `Store.bookSells`, map `Book.authorId` into a gRPC
 `GetAuthor` input, or wire a one-off delegation without promoting both sides to the same `@key`
 graph yet.
+
+{/* prettier-ignore-end */}
 
 Surface example: [First Gateway](/v2/examples/first-gateway) Books (OpenAPI) + Authors (gRPC) +
 Stores (GraphQL). [Combine Multiple Sources](/v2/examples/first-gateway/combine-sources) walks

@@ -16,12 +16,15 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
   is the small OData primer on [HTTP / REST](/v2/protocols/http-rest#odata-trippin).
 </Callout>
 
+{/* prettier-ignore-start */}
+
 How we built a Mesh subgraph from **Microsoft Graph** OData `$metadata`: load the metadata (or a
 pinned fixture), stamp
-
 <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@source` / `@connect`), pass a
 Bearer token via `operationHeaders`, compose once, and serve where Connectors are native in both
 **Hive Gateway** (JS/TS) and **Apollo Router**.
+
+{/* prettier-ignore-end */}
 
 <V2FlowDiagram
   ariaLabel="Microsoft Graph how-we-built: metadata to generate to Composition to Serve Supergraph"

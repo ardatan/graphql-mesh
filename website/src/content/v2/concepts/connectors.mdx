@@ -35,10 +35,14 @@ Connectors are native in both Hive Gateway and Apollo Router.
 
 HTTP/REST Connectors are **not** Mesh-only protocol mapping.
 
+{/* prettier-ignore-start */}
+
 <ProtocolRef name="sql" />, <ProtocolRef name="mongo" />, <ProtocolRef name="protobuf" />,
 <ProtocolRef name="thrift" />, and <ProtocolRef name="neo4j" /> use their own Mesh protocol
 directives plus `@transport`. Those are Mesh protocols, not Connectors, and composition is a
 separate step.
+
+{/* prettier-ignore-end */}
 
 ## Short example
 

@@ -12,10 +12,13 @@ import { DirectiveRef } from '../../../../components/v2-directive-ref'
 Classic guide:
 [Extending the unified schema](https://graphql-mesh.dev/docs/guides/extending-unified-schema) (v0).
 
-[Combine Multiple Sources](/v2/examples/first-gateway/combine-sources) showed nesting with
+{/* prettier-ignore-start */}
 
+[Combine Multiple Sources](/v2/examples/first-gateway/combine-sources) showed nesting with
 <DirectiveRef name="resolveTo" /> (Compose `additionalTypeDefs` **or** an extra subgraph
 `.graphql`).
+
+{/* prettier-ignore-end */}
 
 Sometimes you want the same field extensions with **programmatic** resolvers: TypeScript that calls
 subgraph fields through the **in-context SDK** on gateway `context` (`context.Source.Query…`). That

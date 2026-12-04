@@ -1010,11 +1010,14 @@ type Query {
 
 `@thrift__rpc`
 
+{/* prettier-ignore-start */}
+
 Binary Thrift path. TJSON over HTTP can emit HTTP/REST Connectors `@connect` instead (native on
 Apollo Router when Connect-compatible). Binary Thrift is a Mesh protocol -- not HTTP/REST
 Connectors. Protocol:
-
 <ProtocolRef name="thrift" />.
+
+{/* prettier-ignore-end */}
 
 **Import**
 
@@ -1071,10 +1074,13 @@ Same IDL, Connect body is a TJSON request array -- see <ProtocolRef name="thrift
 
 ## Neo4j
 
+{/* prettier-ignore-start */}
+
 Mesh does **not** invent a `@neo4j__*` dialect. Cypher / schema mapping is **Neo4j GraphQL under the
 hood**. Mesh only stamps `@link` + `@transport` so Hive Gateway loads `transport-neo4j`. Protocol:
-
 <ProtocolRef name="neo4j" />.
+
+{/* prettier-ignore-end */}
 
 | Piece                         | Who owns it                                                                                   |
 | ----------------------------- | --------------------------------------------------------------------------------------------- |
