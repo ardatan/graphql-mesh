@@ -9,6 +9,7 @@
     "notes": [
       "Mesh stitching `@source` uses `subgraph:` (and optional `type:`). HTTP/REST Connectors `@source` uses `http:` and lives under specs.apollo.dev/connect.",
       "PubSub directives are published under https://specs.graphql-mesh.dev/pubsub/v0.1 (not on this core page).",
+      "`@cacheControl` is published under https://specs.graphql-mesh.dev/cache/v0.1 (not on this core page).",
       "Mesh `@merge` is supported on this family for type-merging entry points (especially list/batch). For single-object entity resolution, prefer Federation Spec `@lookup` / `@is` / `@internal`.",
       "Validation: Mesh `@link` family URLs must use supported versions (`v0.1`). `@transport` is SCHEMA-only; `kind` required; `@hoist.pathConfig` must be an array when present."
     ]
@@ -111,6 +112,18 @@
     "stamp": "Import with `@link(url: \"https://specs.graphql-mesh.dev/rate-limit/v0.1\", import: [\"@rateLimit\"])`.",
     "notes": [
       "A conforming gateway must enforce these annotations; without an enforcer they have no effect."
+    ]
+  },
+  {
+    "name": "cache",
+    "title": "cache",
+    "version": "v0.1",
+    "summary": "Response cache hints (@cacheControl) read by the Hive Gateway / Envelop response cache plugin.",
+    "imports": ["@cacheControl"],
+    "stamp": "Import with `@link(url: \"https://specs.graphql-mesh.dev/cache/v0.1\", import: [\"@cacheControl\"])`.",
+    "notes": [
+      "Define the directive and the `CacheControlScope` enum in the subgraph schema and keep it with `@composeDirective(name: \"@cacheControl\")`.",
+      "The gateway response cache plugin must be enabled; without it the annotations have no effect."
     ]
   }
 ]

@@ -1,0 +1,49 @@
+{
+  "enums": {
+    "CacheControlScope": {
+      "summary": "Visibility of a cached response entry for `@cacheControl`.",
+      "authors": "`PUBLIC` entries may be served to any viewer. `PRIVATE` entries are only cached and served when the gateway can resolve a session for the request (see the `session` option of the response cache plugin); without a session they are not cached.",
+      "implementers": "Treat `PRIVATE` on a type or field as \"cache only when a session id is present\". Treat `PUBLIC` as the default, session-independent behavior."
+    }
+  },
+  "directives": {
+    "@cacheControl": {
+      "summary": "Declares static response cache hints (time to live and scope) on fields and composite types, read by the Hive Gateway / Envelop response cache plugin.",
+      "authors": {
+        "intro": "Import with `@link(url: \"https://specs.graphql-mesh.dev/cache/v0.1\", import: [\"@cacheControl\"])` and `@composeDirective(name: \"@cacheControl\")` so the Supergraph keeps the directive. Declare the directive and the `CacheControlScope` enum in the subgraph schema, exactly as printed in the definition above, then annotate fields and types.\n\nThe gateway response cache plugin must be enabled for the hints to have any effect. Without it the annotation is inert. The directive definition must be present in the schema the plugin sees: the plugin looks the directive up by the name `cacheControl`.\n\nHints apply per schema coordinate. A hint on a type applies whenever a query result contains that type; a hint on a field applies whenever the operation selects that field. When a result contains several hinted coordinates, the lowest `maxAge` wins. `maxAge: 0` marks a coordinate as never cacheable.",
+        "example": "extend schema\n  @link(\n    url: \"https://specs.apollo.dev/federation/v2.1\"\n    import: [\"@composeDirective\"]\n  )\n  @link(\n    url: \"https://specs.graphql-mesh.dev/cache/v0.1\"\n    import: [\"@cacheControl\"]\n  )\n  @composeDirective(name: \"@cacheControl\")\n\nenum CacheControlScope {\n  PUBLIC\n  PRIVATE\n}\n\ndirective @cacheControl(\n  maxAge: Int\n  scope: CacheControlScope\n  inheritMaxAge: Boolean\n) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION\n\ntype Query {\n  me: User @cacheControl(scope: PRIVATE)\n  time: String @cacheControl(maxAge: 0)\n}\n\ntype User @cacheControl(maxAge: 240) {\n  id: ID!\n  name: String!\n}"
+      },
+      "implementers": {
+        "intro": "This family documents the directive the Hive Gateway response cache plugin (`@envelop/response-cache`, also used by `@graphql-yoga/plugin-response-cache`) already reads. The SDL matches the definition in the Hive Gateway response caching documentation. Reading is by directive name (`cacheControl`) on the executable schema; the plugin does nothing when the schema does not define the directive.\n\nWhat the reference plugin reads today: `maxAge` and `scope`, on object types and on fields. `inheritMaxAge`, and the `INTERFACE` and `UNION` locations, are part of the published definition so that Apollo-style subgraph definitions stay valid and compose cleanly; the reference plugin does not read them.",
+        "compose": "Preserve `@cacheControl` and its arguments on the Supergraph with `@composeDirective(name: \"@cacheControl\")` in each subgraph that uses it, together with the `CacheControlScope` enum definition.",
+        "runtime": "On each schema change, walk the composite types and fields. For every `@cacheControl` application: when `maxAge` is set, record a TTL for that schema coordinate (the type name, or `Type.field`) as `maxAge` seconds converted to milliseconds; when `scope` is set, record that scope for the coordinate. When serving a query, the effective TTL of a response is the lowest TTL among the coordinates it contains. A response that contains any `PRIVATE` coordinate is cached only when a session id is available. Mutation results invalidate cached entries by entity identity; that behavior is configured on the plugin, not through this directive.",
+        "validation": "`maxAge`, when present, is an Int number of seconds; `0` disables caching for the coordinate. `scope`, when present, must be `PUBLIC` or `PRIVATE`. Apply the directive only on FIELD_DEFINITION, OBJECT, INTERFACE, or UNION."
+      },
+      "args": {
+        "maxAge": {
+          "defaults": "Optional. When omitted, the coordinate adds no TTL and the plugin's global or per-coordinate configuration applies.",
+          "constraints": "Int, in seconds. `0` means never cache a response containing this coordinate.",
+          "authors": "How long a cached response that includes this type or field may be served. The plugin converts the value to milliseconds, so `maxAge: 240` is four minutes. When one response includes several hinted coordinates, the lowest `maxAge` is used.",
+          "implementers": "Store `maxAge * 1000` milliseconds as the TTL for the coordinate. Take the minimum across all coordinates present in a result.",
+          "example": "maxAge: 240",
+          "validation": "If present, must be an Int. Negative values are not meaningful."
+        },
+        "scope": {
+          "defaults": "Optional. When omitted, no scope is recorded for the coordinate.",
+          "constraints": "`CacheControlScope`: `PUBLIC` or `PRIVATE`.",
+          "authors": "Use `PRIVATE` for data that depends on the viewer, so it is never cached or shared without a session.",
+          "implementers": "Record the scope for the coordinate. Skip caching a result that contains a `PRIVATE` coordinate when no session id is available.",
+          "example": "scope: PRIVATE",
+          "validation": "If present, must be a `CacheControlScope` value."
+        },
+        "inheritMaxAge": {
+          "defaults": "Optional.",
+          "constraints": "Boolean. Part of the published definition; not read by the reference response cache plugin.",
+          "authors": "Accepted so that subgraph definitions copied from Apollo-style schemas validate. It has no effect on the Hive Gateway response cache plugin. Do not rely on it to inherit a parent TTL there.",
+          "implementers": "Declare the argument so definitions stay compatible. Read it only if your implementation documents its own inheritance behavior; the reference plugin ignores it.",
+          "example": "inheritMaxAge: true"
+        }
+      }
+    }
+  }
+}
