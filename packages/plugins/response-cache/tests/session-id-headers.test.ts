@@ -2073,6 +2073,7 @@ describe('@cacheControl scope and abstract type locations', () => {
         type Query {
           publicContainer: PublicContainer
           shortContainer: ShortContainer
+          privateContainer: PrivateContainer
           anyContainer: Container
         }
       `,
@@ -2085,6 +2086,10 @@ describe('@cacheControl scope and abstract type locations', () => {
           shortContainer: () => ({
             __typename: 'ShortContainer',
             child: { __typename: 'ShortNode', id: 'n2', value: 'short' },
+          }),
+          privateContainer: () => ({
+            __typename: 'PrivateContainer',
+            child: { __typename: 'PrivateNode', id: 'n3', value: 'priv' },
           }),
           anyContainer: () => ({
             __typename: 'ShortContainer',
@@ -2112,15 +2117,19 @@ describe('@cacheControl scope and abstract type locations', () => {
           cache: createMemoryCache(),
           ttl: 60_000,
           includeExtensionMetadata: true,
-          session: () => null,
+          session: req => req.headers.get('x-session'),
         }),
       ],
     });
 
-    const exec = async (query: string) => {
+    const exec = async (query: string, sessionHeader?: string) => {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (sessionHeader != null) {
+        headers['x-session'] = sessionHeader;
+      }
       const res = await gw.fetch('http://localhost:4000/graphql', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ query }),
       });
       expect(res.status).toBe(200);
@@ -2166,6 +2175,23 @@ describe('@cacheControl scope and abstract type locations', () => {
       didCache: false,
     });
 
+    // PrivateContainer isolated from ShortNode: blocked anonymously, cached with session
+    const privAnon = await exec('{ privateContainer { ... on Container { child { value } } } }');
+    expect(privAnon.errors).toBeUndefined();
+    expect(privAnon.data).toEqual({ privateContainer: { child: { value: 'priv' } } });
+    expect(privAnon.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
+    const privSess = await exec(
+      '{ privateContainer { ... on Container { child { value } } } }',
+      'user-1',
+    );
+    expect(privSess.errors).toBeUndefined();
+    expect(privSess.data).toEqual({ privateContainer: { child: { value: 'priv' } } });
+    expect(privSess.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+      ttl: 60_000,
+    });
+
     // Abstract Container field still honors reachable ShortContainer/PrivateContainer
     const abstractRes = await exec('{ anyContainer { child { value } } }');
     expect(abstractRes.errors).toBeUndefined();
@@ -2174,5 +2200,206 @@ describe('@cacheControl scope and abstract type locations', () => {
       hit: false,
       didCache: false,
     });
+  });
+
+  it('applies abstract fragment maxAge, inherited interface field TTLs, and per-type fragment memoization', async () => {
+    const upstreamSchema = createSchema({
+      typeDefs: /* GraphQL */ `
+        scalar link__Import
+        directive @link(url: String!, import: [link__Import]) repeatable on SCHEMA
+        directive @composeDirective(name: String!) repeatable on SCHEMA
+
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.1", import: ["@composeDirective"])
+          @link(url: "https://specs.graphql-mesh.dev/cache/v0.1", import: ["@cacheControl"])
+          @composeDirective(name: "@cacheControl")
+
+        enum CacheControlScope {
+          PUBLIC
+          PRIVATE
+        }
+
+        directive @cacheControl(
+          maxAge: Int
+          scope: CacheControlScope
+          inheritMaxAge: Boolean
+        ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
+
+        interface Item {
+          id: ID!
+          value: String!
+        }
+
+        interface ShortItem implements Item @cacheControl(maxAge: 0) {
+          id: ID!
+          value: String!
+        }
+
+        interface LimitedItem {
+          value: String! @cacheControl(maxAge: 0)
+        }
+
+        interface MidA implements Item {
+          id: ID!
+          value: String!
+        }
+
+        interface MidB implements Item {
+          id: ID!
+          value: String!
+        }
+
+        type Product implements Item & ShortItem & LimitedItem & MidA {
+          id: ID!
+          value: String!
+        }
+
+        type OverrideProduct implements Item & LimitedItem & MidB {
+          id: ID!
+          value: String! @cacheControl(maxAge: 20)
+        }
+
+        type PlainProduct implements Item & MidA & MidB {
+          id: ID!
+          value: String!
+        }
+
+        type Query {
+          item: Item
+          plainItem: PlainProduct
+          overrideItem: OverrideProduct
+        }
+      `,
+      resolvers: {
+        Query: {
+          item: () => ({ __typename: 'Product', id: 'p1', value: 'v1' }),
+          plainItem: () => ({ __typename: 'PlainProduct', id: 'p2', value: 'v2' }),
+          overrideItem: () => ({ __typename: 'OverrideProduct', id: 'p3', value: 'v3' }),
+        },
+        Item: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        ShortItem: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        LimitedItem: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        MidA: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        MidB: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+      },
+    });
+    const supergraph = getUnifiedGraphGracefully([
+      {
+        name: 'upstream',
+        schema: upstreamSchema,
+        url: 'http://localhost:4001/graphql',
+      },
+    ]);
+    await using upstreamServer = createYoga({ schema: upstreamSchema });
+    await using gw = createGatewayRuntime({
+      supergraph,
+      plugins: ctx => [
+        useCustomFetch((url, options) => upstreamServer.fetch(url, options)),
+        useMeshResponseCache({
+          ...ctx,
+          cache: createMemoryCache(),
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+          session: () => null,
+        }),
+      ],
+    });
+    await using directYoga = createYoga({
+      schema: upstreamSchema,
+      plugins: [
+        useMeshResponseCache({
+          cache: createMemoryCache(),
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+          session: () => null,
+        }),
+      ],
+    });
+
+    for (const server of [gw, directYoga]) {
+      const exec = async (query: string) => {
+        const res = await server.fetch('http://localhost:4000/graphql', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query }),
+        });
+        expect(res.status).toBe(200);
+        return (await res.json()) as ExecutionResult;
+      };
+
+      // Matching abstract fragment condition applies ShortItem maxAge: 0
+      const matchingFrag = await exec('{ item { __typename ... on ShortItem { id } } }');
+      expect(matchingFrag.errors).toBeUndefined();
+      expect(matchingFrag.data).toEqual({ item: { __typename: 'Product', id: 'p1' } });
+      expect(matchingFrag.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
+
+      // Skipped abstract fragment must NOT cap TTL
+      const skippedFrag = await exec(
+        '{ item { __typename id ... on ShortItem @skip(if: true) { id } } }',
+      );
+      expect(skippedFrag.errors).toBeUndefined();
+      expect(skippedFrag.data).toEqual({ item: { __typename: 'Product', id: 'p1' } });
+      expect(skippedFrag.extensions?.responseCache).toMatchObject({
+        hit: false,
+        didCache: true,
+        ttl: 60_000,
+      });
+
+      // Nonmatching abstract fragment on PlainProduct (does not implement ShortItem) must NOT cap TTL
+      const nonMatchingFrag = await exec(
+        '{ plainItem { ... on Item { id ... on ShortItem { id } } } }',
+      );
+      expect(nonMatchingFrag.errors).toBeUndefined();
+      expect(nonMatchingFrag.data).toEqual({ plainItem: { id: 'p2' } });
+      expect(nonMatchingFrag.extensions?.responseCache).toMatchObject({
+        hit: false,
+        didCache: true,
+        ttl: 60_000,
+      });
+
+      // Inherited field TTL from LimitedItem.value (maxAge: 0) applies through Item
+      const inheritedZero = await exec('{ item { __typename value } }');
+      expect(inheritedZero.errors).toBeUndefined();
+      expect(inheritedZero.data).toEqual({ item: { __typename: 'Product', value: 'v1' } });
+      expect(inheritedZero.extensions?.responseCache).toMatchObject({
+        hit: false,
+        didCache: false,
+      });
+
+      // Direct field override on OverrideProduct.value (maxAge: 20) overrides LimitedItem.value (0)
+      const directOverride = await exec('{ overrideItem { ... on Item { value } } }');
+      expect(directOverride.errors).toBeUndefined();
+      expect(directOverride.data).toEqual({ overrideItem: { value: 'v3' } });
+      expect(directOverride.extensions?.responseCache).toMatchObject({
+        hit: false,
+        didCache: true,
+        ttl: 20_000,
+      });
+
+      // PlainProduct (does not implement LimitedItem) stays cached at global TTL
+      const plainThroughIface = await exec('{ plainItem { ... on Item { value } } }');
+      expect(plainThroughIface.errors).toBeUndefined();
+      expect(plainThroughIface.data).toEqual({ plainItem: { value: 'v2' } });
+      expect(plainThroughIface.extensions?.responseCache).toMatchObject({
+        hit: false,
+        didCache: true,
+        ttl: 60_000,
+      });
+
+      // Overlapping narrowing DAG across multiple concrete types memoizes per (fragment, type)
+      const depth = 5;
+      const dagFrags: string[] = [];
+      for (let i = 0; i < depth; i++) {
+        dagFrags.push(
+          `fragment D${i} on Item { ... on MidA { ...D${i + 1} } ... on MidB { ...D${i + 1} } ...D${i + 1} }`,
+        );
+      }
+      dagFrags.push(`fragment D${depth} on Item { ... on ShortItem { id } }`);
+      const dagQuery = `query { item { __typename ...D0 } }\n${dagFrags.join('\n')}`;
+      const dagRes = await exec(dagQuery);
+      expect(dagRes.errors).toBeUndefined();
+      expect(dagRes.data).toEqual({ item: { __typename: 'Product', id: 'p1' } });
+      expect(dagRes.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
+    }
   });
 });

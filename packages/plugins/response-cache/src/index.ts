@@ -273,6 +273,12 @@ function applyCacheControlOperationHints(params: {
     if (getTypeScope(parentType.name) === 'PRIVATE') {
       onPrivate();
     }
+    if (isInterfaceType(parentType) || isUnionType(parentType)) {
+      const parentAbstractTtl = getTypeTtlMs(parentType.name);
+      if (parentAbstractTtl != null) {
+        onTtl(parentAbstractTtl);
+      }
+    }
     for (const selection of selectionSet.selections) {
       if (!shouldIncludeNode(selection, variableValues, variableDefaults)) {
         continue;
@@ -325,6 +331,24 @@ function applyCacheControlOperationHints(params: {
                 if (getFieldScope(`${concreteIface.name}.${fieldName}`) === 'PRIVATE') {
                   onPrivate();
                   break;
+                }
+              }
+            }
+            const concreteFieldHint = schemaHints.fields.get(concreteCoordinate);
+            const hasConcreteDirectFieldTtl =
+              isValidTtl(concreteFieldHint?.maxAgeMs) ||
+              concreteFieldHint?.inheritMaxAge === true ||
+              isValidTtl(configuredTtlPerCoordinate[concreteCoordinate]);
+            if (hasConcreteDirectFieldTtl) {
+              const concreteFieldTtl = getFieldTtlMs(concreteCoordinate);
+              if (concreteFieldTtl != null) {
+                onTtl(concreteFieldTtl);
+              }
+            } else {
+              for (const concreteIface of possibleType.getInterfaces()) {
+                const concreteIfaceTtl = getFieldTtlMs(`${concreteIface.name}.${fieldName}`);
+                if (concreteIfaceTtl != null) {
+                  onTtl(concreteIfaceTtl);
                 }
               }
             }
@@ -392,15 +416,16 @@ function applyCacheControlOperationHints(params: {
           if (nextApplicable.length === 0) {
             continue;
           }
-          const visitedKey = `${fragName}:${nextApplicable
-            .map(type => type.name)
-            .sort()
-            .join(',')}`;
-          if (visitedFragments.has(visitedKey)) {
+          const unvisitedTypes = nextApplicable.filter(
+            type => !visitedFragments.has(`${fragName}:${type.name}`),
+          );
+          if (unvisitedTypes.length === 0) {
             continue;
           }
-          visitedFragments.add(visitedKey);
-          walkSelectionSet(fragment.selectionSet, fragType, nextApplicable);
+          for (const type of unvisitedTypes) {
+            visitedFragments.add(`${fragName}:${type.name}`);
+          }
+          walkSelectionSet(fragment.selectionSet, fragType, unvisitedTypes);
         }
       }
     }
