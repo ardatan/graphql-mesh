@@ -75,6 +75,11 @@ import {
   resolveToHopReturnType,
 } from './execute/resolveTo/write.js';
 import {
+  ancestorsMatchTypeGuards,
+  parentAndAncestorsMatchTypeGuards,
+  parentMatchesTypeGuard,
+} from './execute/typeGuards.js';
+import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
   inferMergeArgName,
@@ -1948,7 +1953,7 @@ export function collectEntitiesAtPathWithPaths(
   }));
 }
 
-function collectEntitiesWithAncestorsAtPath(
+export function collectEntitiesWithAncestorsAtPath(
   data: any,
   path: PathSegment[],
 ): Array<{ entity: Record<string, any>; ancestors: object[]; gatewayPath: PathSegment[] }> {
@@ -3294,7 +3299,10 @@ function executeFetchNode(
     }> = [];
     const byParent = new Map<Record<string, any>, number>();
     for (const path of node.flattenPaths) {
-      for (const { entity: p, gatewayPath } of collectEntitiesAtPathWithPaths(ctx.data, path)) {
+      for (const { entity: p, ancestors, gatewayPath } of collectEntitiesWithAncestorsAtPath(
+        ctx.data,
+        path,
+      )) {
         if (p == null || typeof p !== 'object') {
           continue;
         }
@@ -3302,7 +3310,13 @@ function executeFetchNode(
           (declaringType &&
             (isObjectType(declaringType) || isInterfaceType(declaringType)) &&
             !parentMatchesIslandType(p, declaringType, ctx.schema)) ||
-          !parentMatchesTypeGuard(p, node.parentTypeGuard, ctx.schema)
+          !parentAndAncestorsMatchTypeGuards(
+            p,
+            ancestors,
+            node.parentTypeGuard,
+            node.ancestorTypeGuards,
+            ctx.schema,
+          )
         ) {
           continue;
         }
@@ -3322,7 +3336,7 @@ function executeFetchNode(
             node.subschema,
             node.resolveToWrite?.operation,
           ) &&
-          planHasActiveConcreteResolveToWrite(ctx, p.__typename, responseKey, path)
+          planHasActiveConcreteResolveToWrite(ctx, p.__typename, responseKey, path, ancestors)
         ) {
           continue;
         }
@@ -4284,13 +4298,19 @@ function executeIslandNode(
     if (flattenPaths?.length) {
       const seen = new Set<Record<string, any>>();
       for (const path of flattenPaths) {
-        for (const p of collectEntitiesAtPath(ctx.data, path)) {
+        for (const { entity: p, ancestors } of collectEntitiesWithAncestorsAtPath(ctx.data, path)) {
           if (
             p != null &&
             typeof p === 'object' &&
             !seen.has(p) &&
             parentMatchesIslandType(p, parentType, ctx.schema) &&
-            parentMatchesTypeGuard(p, node.parentTypeGuard, ctx.schema)
+            parentAndAncestorsMatchTypeGuards(
+              p,
+              ancestors,
+              node.parentTypeGuard,
+              node.ancestorTypeGuards,
+              ctx.schema,
+            )
           ) {
             seen.add(p);
             defineDataProperty(p, responseKey, typename);
@@ -4411,12 +4431,21 @@ function executeIslandNode(
     }> = [];
     const byParent = new Map<Record<string, any>, number>();
     for (const path of flattenPaths) {
-      for (const { entity: p, gatewayPath } of collectEntitiesAtPathWithPaths(ctx.data, path)) {
+      for (const { entity: p, ancestors, gatewayPath } of collectEntitiesWithAncestorsAtPath(
+        ctx.data,
+        path,
+      )) {
         if (
           p == null ||
           typeof p !== 'object' ||
           !parentMatchesIslandType(p, parentType, ctx.schema) ||
-          !parentMatchesTypeGuard(p, node.parentTypeGuard, ctx.schema)
+          !parentAndAncestorsMatchTypeGuards(
+            p,
+            ancestors,
+            node.parentTypeGuard,
+            node.ancestorTypeGuards,
+            ctx.schema,
+          )
         ) {
           continue;
         }
@@ -4993,40 +5022,6 @@ export function parentMatchesIslandType(
   return isObjectType(runtime) && isTypeSubTypeOf(schema, runtime, parentType);
 }
 
-/**
- * Additional guard from enclosing fragment type conditions
- * (`... on ProductEvent { ... on Event { author } }`). Every listed type must
- * be satisfied by the runtime parent's concrete `__typename`.
- */
-export function parentMatchesTypeGuard(
-  parent: Record<string, any>,
-  parentTypeGuard: readonly string[] | undefined,
-  schema: GraphQLSchema,
-): boolean {
-  if (!parentTypeGuard?.length) {
-    return true;
-  }
-  const tn = parent.__typename;
-  if (typeof tn !== 'string') {
-    return false;
-  }
-  const runtime = schema.getType(tn);
-  if (!isObjectType(runtime)) {
-    return false;
-  }
-  for (const condName of parentTypeGuard) {
-    const condType = schema.getType(condName);
-    if (
-      condType == null ||
-      !(isObjectType(condType) || isAbstractType(condType)) ||
-      !isTypeSubTypeOf(schema, runtime, condType)
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
 /** Plan flattenPaths share the same parent location as `abstractPath`. */
 function resolveToWriteFlattenPathsOverlap(
   concretePaths: PathSegment[][] | undefined,
@@ -5054,6 +5049,7 @@ function planHasActiveConcreteResolveToWrite(
   concreteTypeName: string | undefined,
   responseKey: string,
   abstractFlattenPath: PathSegment[],
+  ancestors?: readonly object[],
 ): boolean {
   const planRoot = ctx.planRoot;
   if (!planRoot || !concreteTypeName) {
@@ -5067,6 +5063,8 @@ function planHasActiveConcreteResolveToWrite(
       n.resolveToWrite?.responseKey === responseKey &&
       n.parentTypeName === concreteTypeName &&
       parentMatchesTypeGuard({ __typename: concreteTypeName }, n.parentTypeGuard, ctx.schema) &&
+      (ancestors == null ||
+        ancestorsMatchTypeGuards(ancestors, n.ancestorTypeGuards, ctx.schema)) &&
       evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
       resolveToWriteFlattenPathsOverlap(n.flattenPaths, abstractFlattenPath)
     ) {
@@ -5078,6 +5076,8 @@ function planHasActiveConcreteResolveToWrite(
       n.resolveToBatch?.responseKey === responseKey &&
       n.resolveToBatch.parentTypeName === concreteTypeName &&
       parentMatchesTypeGuard({ __typename: concreteTypeName }, n.parentTypeGuard, ctx.schema) &&
+      (ancestors == null ||
+        ancestorsMatchTypeGuards(ancestors, n.ancestorTypeGuards, ctx.schema)) &&
       evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
       resolveToWriteFlattenPathsOverlap(
         n.aliases.flatMap(a => a.flattenPaths),

@@ -12,7 +12,7 @@ import { getDefinedRootType, isDangerousObjectKey, relocatedError } from '@graph
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { asGetArgumentValuesVariables } from '../../../variableValues.js';
 import {
-  collectEntitiesAtPathWithPaths,
+  collectEntitiesWithAncestorsAtPath,
   collectUsedVariableNames,
   deepSetPath,
   ensureUsedVariableValues,
@@ -23,13 +23,13 @@ import {
   maybeAbortMutationAfterNullifiedRoot,
   mergeRootValues,
   parentMatchesIslandType,
-  parentMatchesTypeGuard,
   responsePathFromSegments,
 } from '../../executeStitchPlan.js';
 import { evaluateResolveToArgValue, templatesNeedFieldArgs } from '../../plan/resolveTo/args.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../../planResolvedFields.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../../types.js';
 import { defineDataProperty } from '../hydrateEventPayload.js';
+import { parentAndAncestorsMatchTypeGuards } from '../typeGuards.js';
 import {
   coerceProjectedResolveToLeaf,
   extractResolveToResult,
@@ -220,7 +220,10 @@ export function executeResolveToBatchFetch(
   const byParent = new Map<Record<string, any>, number>();
   for (const alias of node.aliases) {
     for (const path of alias.flattenPaths) {
-      for (const { entity: p, gatewayPath } of collectEntitiesAtPathWithPaths(ctx.data, path)) {
+      for (const { entity: p, ancestors, gatewayPath } of collectEntitiesWithAncestorsAtPath(
+        ctx.data,
+        path,
+      )) {
         if (p == null || typeof p !== 'object') {
           continue;
         }
@@ -230,7 +233,13 @@ export function executeResolveToBatchFetch(
           (aliasParentType &&
             (isObjectType(aliasParentType) || isInterfaceType(aliasParentType)) &&
             !parentMatchesIslandType(p, aliasParentType, ctx.schema)) ||
-          !parentMatchesTypeGuard(p, node.parentTypeGuard, ctx.schema)
+          !parentAndAncestorsMatchTypeGuards(
+            p,
+            ancestors,
+            node.parentTypeGuard,
+            node.ancestorTypeGuards,
+            ctx.schema,
+          )
         ) {
           continue;
         }

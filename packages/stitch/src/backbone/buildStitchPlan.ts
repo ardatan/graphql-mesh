@@ -71,6 +71,16 @@ import {
   type PlanCtx,
 } from './plan/resolveTo/deps.js';
 import { readPubSubTopicConfig } from './plan/resolveTo/pubsubTopic.js';
+import {
+  ancestorTypeGuardsKey,
+  concreteMatchesParentTypeGuard,
+  descendGuardScope,
+  narrowGuardScope,
+  resolveHopTypeGuards,
+  stampAncestorTypeGuardsOnLocalHops,
+  typeGuardsKey,
+  type LocalHopGuardScope,
+} from './plan/typeGuards.js';
 import { buildPlanSchedule, collectExecutableHops, planHasCondition } from './planSchedule.js';
 import { flattenPlanControlFlow } from './planShape.js';
 import { preparePlanDocuments } from './preparePlanDocuments.js';
@@ -3003,6 +3013,7 @@ function planContinueAfterLocalField(
    * Islands keep the first merged target when omitted.
    */
   preferredSource?: Subschema,
+  guardScope?: LocalHopGuardScope,
 ): StitchPlanNode | undefined {
   if (!fieldNode.selectionSet) {
     return undefined;
@@ -3037,7 +3048,7 @@ function planContinueAfterLocalField(
       // returns (Node + `... on Book { gatewayOnly }`) still plan concrete
       // local Islands via the selection-preserving walk below.
       if (mergedContinue != null) {
-        return mergedContinue;
+        return stampAncestorTypeGuardsOnLocalHops(mergedContinue, guardScope?.ancestorGuards);
       }
     }
   }
@@ -3056,6 +3067,8 @@ function planContinueAfterLocalField(
       childPath,
       planCtx,
       incompleteReasons,
+      undefined,
+      guardScope,
     );
     if (nestedIslands.length === 1) {
       return nestedIslands[0];
@@ -3252,7 +3265,7 @@ function planLocalFieldIsland(
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
   incompleteReasons: string[],
-  enclosingTypes?: readonly string[],
+  guardScope?: LocalHopGuardScope,
 ): StitchPlanNode {
   const parentType = schema.getType(parentTypeName);
   const field =
@@ -3261,7 +3274,16 @@ function planLocalFieldIsland(
       : undefined;
   const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
   const childPath = [...flattenPath, responseKey];
-  const parentTypeGuard = computeParentTypeGuard(schema, parentTypeName, enclosingTypes);
+  const hopTypeGuards = resolveHopTypeGuards(schema, parentTypeName, guardScope);
+  const childGuardScope = field
+    ? descendGuardScope(
+        schema,
+        guardScope,
+        parentTypeName,
+        flattenPath.length,
+        getNamedType(field.type).name,
+      )
+    : undefined;
 
   // Field @skip/@include → hop runIf (AND with any parent fragment stampRunIf).
   // Strip own gates from the stored fieldNode — runIf owns gating (avoids
@@ -3289,12 +3311,14 @@ function planLocalFieldIsland(
           childPath,
           planCtx,
           incompleteReasons,
+          undefined,
+          childGuardScope,
         )
       : undefined;
     const island: StitchPlanNode = {
       kind: 'Island',
       parentTypeName,
-      ...(parentTypeGuard ? { parentTypeGuard } : {}),
+      ...hopTypeGuards,
       fieldNode: stripOwnSkipIncludeDirectives(fieldNode),
       flattenPaths: islandFlattenPaths,
       // Encapsulate namespace: write sourceTypeName without additionalResolvers.
@@ -3455,12 +3479,13 @@ function planLocalFieldIsland(
             planCtx,
             incompleteReasons,
             subschema,
+            childGuardScope,
           )
         : undefined;
       const batch: StitchPlanNode = {
         kind: 'BatchFetch',
         subschema,
-        ...(parentTypeGuard ? { parentTypeGuard } : {}),
+        ...hopTypeGuards,
         aliases: [
           {
             alias: responseKey,
@@ -3542,6 +3567,7 @@ function planLocalFieldIsland(
             planCtx,
             incompleteReasons,
             subschema,
+            childGuardScope,
           )
         : undefined;
       // Remapped flat templates drive execute interpolation; argsFromParent
@@ -3558,7 +3584,7 @@ function planLocalFieldIsland(
         selectionSet: sourceSelection,
         flattenPaths: [flattenPath],
         parentTypeName,
-        ...(parentTypeGuard ? { parentTypeGuard } : {}),
+        ...hopTypeGuards,
         resolveToWrite: {
           responseKey,
           argsFromParent: argsFromParentTemplates(remappedSourceArgs, schema, parentTypeName),
@@ -3601,12 +3627,14 @@ function planLocalFieldIsland(
         childPath,
         planCtx,
         incompleteReasons,
+        undefined,
+        childGuardScope,
       )
     : undefined;
   const island: StitchPlanNode = {
     kind: 'Island',
     parentTypeName,
-    ...(parentTypeGuard ? { parentTypeGuard } : {}),
+    ...hopTypeGuards,
     fieldNode: stripOwnSkipIncludeDirectives(fieldNode),
     flattenPaths: islandFlattenPaths,
     continue: continuePlan,
@@ -3791,17 +3819,13 @@ function isUnconditionallyOmittedByDirectives(
  *
  * @internal Exported for resolveToWrite merge-identity regressions.
  */
-function parentTypeGuardKey(guard: readonly string[] | undefined): string {
-  return guard?.length ? `:guard=${guard.join(',')}` : '';
-}
-
 export function localFieldHopContractKey(node: StitchPlanNode): string | null {
   if (node.kind === 'Island') {
     return `Island:${node.fieldNode.alias?.value ?? node.fieldNode.name.value}:${islandFlattenPaths(
       node,
     )
       .map(p => p.join('\0'))
-      .join('/')}${parentTypeGuardKey(node.parentTypeGuard)}`;
+      .join('/')}${typeGuardsKey(node.parentTypeGuard, node.ancestorTypeGuards)}`;
   }
   if (node.kind === 'Fetch' && node.resolveToWrite) {
     const rtw = node.resolveToWrite;
@@ -3817,7 +3841,7 @@ export function localFieldHopContractKey(node: StitchPlanNode): string | null {
       rtw.argsFromParent ?? null,
     )}:${JSON.stringify(rtw.argsFromFieldArgs ?? null)}:${JSON.stringify(
       rtw.sourceArgTemplates ?? null,
-    )}${parentTypeGuardKey(node.parentTypeGuard)}`;
+    )}${typeGuardsKey(node.parentTypeGuard, node.ancestorTypeGuards)}`;
   }
   if (node.kind === 'BatchFetch' && node.resolveToBatch) {
     const rtb = node.resolveToBatch;
@@ -3828,7 +3852,7 @@ export function localFieldHopContractKey(node: StitchPlanNode): string | null {
       rtb.valueKeyField ?? ''
     }:${rtb.resultPath ?? ''}:${rtb.operation ?? ''}:${JSON.stringify(
       rtb.additionalArgTemplates ?? null,
-    )}${parentTypeGuardKey(node.parentTypeGuard)}`;
+    )}${typeGuardsKey(node.parentTypeGuard, node.ancestorTypeGuards)}`;
   }
   return null;
 }
@@ -4359,84 +4383,6 @@ function mergeOverlappingLocalFieldHops(
   return out;
 }
 
-function enclosingTypeConditionsIntersect(
-  schema: GraphQLSchema,
-  typeNames: readonly string[],
-): boolean {
-  let allowed: Set<GraphQLObjectType> | null = null;
-  for (const name of typeNames) {
-    const t = schema.getType(name);
-    if (!t || (!isObjectType(t) && !isAbstractType(t))) {
-      return false;
-    }
-    const concretes = isObjectType(t) ? [t] : schema.getPossibleTypes(t);
-    if (allowed == null) {
-      allowed = new Set(concretes);
-    } else {
-      const next = new Set<GraphQLObjectType>();
-      for (const c of concretes) {
-        if (allowed.has(c)) {
-          next.add(c);
-        }
-      }
-      allowed = next;
-    }
-    if (allowed.size === 0) {
-      return false;
-    }
-  }
-  return allowed == null || allowed.size > 0;
-}
-
-function computeParentTypeGuard(
-  schema: GraphQLSchema,
-  parentTypeName: string,
-  enclosingTypes: readonly string[] | undefined,
-): readonly string[] | undefined {
-  if (!enclosingTypes?.length) {
-    return undefined;
-  }
-  const parentType = schema.getType(parentTypeName);
-  const guard = new Set<string>();
-  for (const condName of enclosingTypes) {
-    if (condName === parentTypeName) {
-      continue;
-    }
-    const condType = schema.getType(condName);
-    if (
-      parentType &&
-      condType &&
-      isAbstractType(condType) &&
-      (isObjectType(parentType) || isInterfaceType(parentType)) &&
-      schema.isSubType(condType, parentType)
-    ) {
-      continue;
-    }
-    guard.add(condName);
-  }
-  return guard.size ? [...guard].sort() : undefined;
-}
-
-function concreteMatchesParentTypeGuard(
-  schema: GraphQLSchema,
-  concreteType: GraphQLObjectType,
-  guard: readonly string[] | undefined,
-): boolean {
-  if (!guard?.length) {
-    return true;
-  }
-  for (const condName of guard) {
-    if (condName === concreteType.name) {
-      continue;
-    }
-    const condType = schema.getType(condName);
-    if (!condType || !isAbstractType(condType) || !schema.isSubType(condType, concreteType)) {
-      return false;
-    }
-  }
-  return true;
-}
-
 function planLocalFieldIslandsFromSelections(
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
@@ -4448,10 +4394,11 @@ function planLocalFieldIslandsFromSelections(
   planCtx: PlanCtx,
   incompleteReasons: string[],
   opts?: { recurseIntoMergedTypes?: boolean },
-  enclosingTypes: readonly string[] = [],
+  guardScope?: LocalHopGuardScope,
 ): StitchPlanNode[] {
   const fieldNodes: FieldNode[] = [];
   const islands: StitchPlanNode[] = [];
+  const effectiveScope: LocalHopGuardScope = guardScope ?? { declaredTypeName: parentTypeName };
   for (const selection of selections) {
     if (selection.kind === Kind.FIELD) {
       fieldNodes.push(selection);
@@ -4462,13 +4409,8 @@ function planLocalFieldIslandsFromSelections(
       }
       const typeCond = selection.typeCondition?.name.value;
       const cond = typeCond ?? parentTypeName;
-      const nextEnclosing =
-        typeCond != null
-          ? enclosingTypes.includes(typeCond)
-            ? enclosingTypes
-            : [...enclosingTypes, typeCond]
-          : enclosingTypes;
-      if (typeCond != null && !enclosingTypeConditionsIntersect(schema, nextEnclosing)) {
+      const nextScope = narrowGuardScope(schema, effectiveScope, parentTypeName, typeCond);
+      if (nextScope == null) {
         continue;
       }
       let nested = planLocalFieldIslandsFromSelections(
@@ -4482,7 +4424,7 @@ function planLocalFieldIslandsFromSelections(
         planCtx,
         incompleteReasons,
         opts,
-        nextEnclosing,
+        nextScope,
       );
       if (gate.clauses.length) {
         nested = nested.map(n => stampRunIf(n, gate.clauses));
@@ -4496,10 +4438,8 @@ function planLocalFieldIslandsFromSelections(
       const fragment = fragments[selection.name.value];
       if (fragment) {
         const typeCond = fragment.typeCondition.name.value;
-        const nextEnclosing = enclosingTypes.includes(typeCond)
-          ? enclosingTypes
-          : [...enclosingTypes, typeCond];
-        if (!enclosingTypeConditionsIntersect(schema, nextEnclosing)) {
+        const nextScope = narrowGuardScope(schema, effectiveScope, parentTypeName, typeCond);
+        if (nextScope == null) {
           continue;
         }
         let nested = planLocalFieldIslandsFromSelections(
@@ -4513,7 +4453,7 @@ function planLocalFieldIslandsFromSelections(
           planCtx,
           incompleteReasons,
           opts,
-          nextEnclosing,
+          nextScope,
         );
         if (gate.clauses.length) {
           nested = nested.map(n => stampRunIf(n, gate.clauses));
@@ -4535,7 +4475,7 @@ function planLocalFieldIslandsFromSelections(
         planCtx,
         incompleteReasons,
         opts,
-        enclosingTypes,
+        effectiveScope,
       ),
     );
   }
@@ -4606,6 +4546,16 @@ function unionAbstractResolveToSelectionsOntoConcrete(
         continue;
       }
       if (!concreteMatchesParentTypeGuard(schema, concreteType, abstract.parentTypeGuard)) {
+        continue;
+      }
+      if (
+        ancestorTypeGuardsKey(abstract.ancestorTypeGuards) !==
+        ancestorTypeGuardsKey(
+          absorbed.kind === 'Fetch' || absorbed.kind === 'BatchFetch'
+            ? absorbed.ancestorTypeGuards
+            : undefined,
+        )
+      ) {
         continue;
       }
       // Same contract already merged; only absorb across different sources.
@@ -4717,7 +4667,7 @@ function planLocalFieldIslands(
   planCtx: PlanCtx,
   incompleteReasons: string[],
   opts?: { recurseIntoMergedTypes?: boolean },
-  enclosingTypes?: readonly string[],
+  guardScope?: LocalHopGuardScope,
 ): StitchPlanNode[] {
   const islands: StitchPlanNode[] = [];
   const parentType = schema.getType(parentTypeName);
@@ -4739,7 +4689,7 @@ function planLocalFieldIslands(
           flattenPath,
           planCtx,
           incompleteReasons,
-          enclosingTypes,
+          guardScope,
         ),
       );
       continue;
@@ -4756,7 +4706,7 @@ function planLocalFieldIslands(
         .find(
           pt =>
             isLocalField(stitchingInfo.localFields, pt.name, fieldNode.name.value) &&
-            concreteMatchesParentTypeGuard(schema, pt, enclosingTypes),
+            concreteMatchesParentTypeGuard(schema, pt, guardScope?.enclosingTypes),
         );
       if (owner) {
         islands.push(
@@ -4770,7 +4720,7 @@ function planLocalFieldIslands(
             flattenPath,
             planCtx,
             incompleteReasons,
-            enclosingTypes,
+            guardScope,
           ),
         );
         continue;
@@ -4799,6 +4749,13 @@ function planLocalFieldIslands(
     }
     const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
     const childPath = [...flattenPath, responseKey];
+    const childGuardScope = descendGuardScope(
+      schema,
+      guardScope,
+      parentTypeName,
+      flattenPath.length,
+      namedReturn.name,
+    );
     const applyFieldGate = (nodes: StitchPlanNode[]) =>
       fieldGate.clauses.length ? nodes.map(n => stampRunIf(n, fieldGate.clauses)) : nodes;
     // Preserve fragment type conditions (abstract returns) so concrete
@@ -4817,6 +4774,7 @@ function planLocalFieldIslands(
             planCtx,
             incompleteReasons,
             opts,
+            childGuardScope,
           ),
         ),
       );
@@ -4845,6 +4803,7 @@ function planLocalFieldIslands(
               childPath,
               planCtx,
               incompleteReasons,
+              childGuardScope,
             ),
           );
         }
@@ -4868,6 +4827,7 @@ function planLocalFieldIslands(
           planCtx,
           incompleteReasons,
           opts,
+          childGuardScope,
         ),
       ),
     );
@@ -7322,7 +7282,7 @@ export function coalesceFetchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }
         node.resolveToWrite.argsFromFieldArgs ?? null,
       )}:${JSON.stringify(node.resolveToWrite.sourceArgTemplates ?? null)}:${clientFieldArgsIdentity(
         node.resolveToWrite.clientFieldNode,
-      )}:${node.resolveToWrite.resultPath ?? ''}:${node.resolveToWrite.operation ?? ''}${parentTypeGuardKey(node.parentTypeGuard)}`;
+      )}:${node.resolveToWrite.resultPath ?? ''}:${node.resolveToWrite.operation ?? ''}${typeGuardsKey(node.parentTypeGuard, node.ancestorTypeGuards)}`;
     }
     return key;
   }

@@ -4209,5 +4209,314 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         },
       });
     });
+
+    it('preserves ancestor fragment type guards across nested non-merged, merged, abstract, and batched hops', async () => {
+      const authorLookups: string[] = [];
+      const batchAuthorLookups: string[][] = [];
+      const makeGuardedDescentSchema = (opts?: { mergeDetails?: boolean }) => {
+        const eventsSub = makeExecutableSchema({
+          typeDefs: /* GraphQL */ `
+            type Details {
+              id: ID!
+              authorId: ID
+            }
+            interface ChildNode {
+              id: ID!
+            }
+            type ConcreteChild implements ChildNode {
+              id: ID!
+              authorId: ID
+            }
+            interface Event {
+              id: ID!
+              details: Details
+              child: ChildNode
+            }
+            type ProductEvent implements Event {
+              id: ID!
+              details: Details
+              child: ChildNode
+            }
+            type OtherEvent implements Event {
+              id: ID!
+              details: Details
+              child: ChildNode
+              note: String
+            }
+            type Query {
+              detailsById(id: ID!): Details
+            }
+          `,
+          resolvers: {
+            Query: {
+              detailsById: (_: unknown, { id }: { id: string }) => ({
+                id,
+                authorId: `hydrated-${id}`,
+              }),
+            },
+          },
+        });
+        const authorsSub = makeExecutableSchema({
+          typeDefs: /* GraphQL */ `
+            type Author {
+              id: ID!
+              name: String!
+            }
+            type Query {
+              authorById(id: ID!): Author
+              authorsByIds(ids: [ID!]!): [Author!]!
+            }
+          `,
+          resolvers: {
+            Query: {
+              authorById: (_: unknown, { id }: { id: string }) => {
+                authorLookups.push(id);
+                return { id, name: `Author-${id}` };
+              },
+              authorsByIds: (_: unknown, { ids }: { ids: string[] }) => {
+                batchAuthorLookups.push(ids);
+                return ids.map(id => ({ id, name: `Author-${id}` }));
+              },
+            },
+          },
+        });
+        return stitchSchemas({
+          subschemas: [
+            {
+              schema: eventsSub,
+              name: 'events',
+              ...(opts?.mergeDetails
+                ? {
+                    merge: {
+                      Details: {
+                        selectionSet: '{ id }',
+                        fieldName: 'detailsById',
+                        args: ({ id }: { id: string }) => ({ id }),
+                      },
+                    },
+                  }
+                : {}),
+            },
+            { schema: authorsSub, name: 'authors' },
+          ],
+          typeDefs: [
+            RESOLVE_TO_TYPEDEFS,
+            /* GraphQL */ `
+              extend schema {
+                subscription: Subscription
+              }
+              extend type Details {
+                author: Author
+                  @resolveTo(
+                    sourceName: "authors"
+                    sourceTypeName: "Query"
+                    sourceFieldName: "authorById"
+                    sourceArgs: { id: "{root.authorId}" }
+                  )
+                batchedAuthor: Author
+                  @resolveTo(
+                    sourceName: "authors"
+                    sourceTypeName: "Query"
+                    sourceFieldName: "authorsByIds"
+                    keyField: "authorId"
+                    keysArg: "ids"
+                    valueKeyField: "id"
+                  )
+              }
+              extend type ConcreteChild {
+                author: Author
+                  @resolveTo(
+                    sourceName: "authors"
+                    sourceTypeName: "Query"
+                    sourceFieldName: "authorById"
+                    sourceArgs: { id: "{root.authorId}" }
+                  )
+              }
+              type Subscription {
+                newEvent: Event! @resolveTo(pubsubTopic: "new_event")
+                newEvents: [Event!]! @resolveTo(pubsubTopic: "new_events")
+              }
+            `,
+          ],
+        });
+      };
+
+      const sharedDetailsDoc = /* GraphQL */ `
+        subscription {
+          newEvent {
+            id
+            details {
+              authorId
+            }
+            ... on ProductEvent {
+              details {
+                author {
+                  id
+                  name
+                }
+              }
+            }
+            ... on OtherEvent {
+              note
+            }
+          }
+        }
+      `;
+
+      const fragmentOnlyDetailsDoc = /* GraphQL */ `
+        subscription {
+          newEvent {
+            id
+            ... on ProductEvent {
+              details {
+                author {
+                  id
+                  name
+                }
+              }
+            }
+            ... on OtherEvent {
+              note
+            }
+          }
+        }
+      `;
+
+      for (const mergeDetails of [false, true]) {
+        const schema = makeGuardedDescentSchema({ mergeDetails });
+
+        for (const doc of [sharedDetailsDoc, fragmentOnlyDetailsDoc]) {
+          authorLookups.length = 0;
+          const other = await firstEvent(schema, doc, 'new_event', {
+            __typename: 'OtherEvent',
+            id: '2',
+            details: { id: 'd2', authorId: 'should-not-fetch' },
+            note: 'other-note',
+          });
+          expect(other.errors).toBeUndefined();
+          expect(authorLookups).toEqual([]);
+          expect(other.data).toEqual({
+            newEvent:
+              doc === sharedDetailsDoc
+                ? { id: '2', details: { authorId: 'should-not-fetch' }, note: 'other-note' }
+                : { id: '2', note: 'other-note' },
+          });
+
+          authorLookups.length = 0;
+          const prod = await firstEvent(schema, doc, 'new_event', {
+            __typename: 'ProductEvent',
+            id: '1',
+            details: mergeDetails ? { id: 'd1' } : { id: 'd1', authorId: 'a1' },
+          });
+          const expectedAuthorId = mergeDetails ? 'hydrated-d1' : 'a1';
+          expect(prod.errors).toBeUndefined();
+          expect(authorLookups).toEqual([expectedAuthorId]);
+          expect(prod.data).toEqual({
+            newEvent: {
+              id: '1',
+              details: {
+                ...(doc === sharedDetailsDoc ? { authorId: expectedAuthorId } : {}),
+                author: { id: expectedAuthorId, name: `Author-${expectedAuthorId}` },
+              },
+            },
+          });
+        }
+      }
+
+      // Abstract child descent keeps the enclosing ProductEvent ancestor guard.
+      const schema = makeGuardedDescentSchema();
+      const abstractChildDoc = /* GraphQL */ `
+        subscription {
+          newEvent {
+            id
+            ... on ProductEvent {
+              child {
+                ... on ConcreteChild {
+                  author {
+                    id
+                    name
+                  }
+                }
+              }
+            }
+            ... on OtherEvent {
+              note
+            }
+          }
+        }
+      `;
+
+      authorLookups.length = 0;
+      const otherAbstractChild = await firstEvent(schema, abstractChildDoc, 'new_event', {
+        __typename: 'OtherEvent',
+        id: 'o1',
+        child: { __typename: 'ConcreteChild', id: 'c1', authorId: 'skip-child' },
+        note: 'skip',
+      });
+      expect(otherAbstractChild.errors).toBeUndefined();
+      expect(authorLookups).toEqual([]);
+      expect(otherAbstractChild.data).toEqual({ newEvent: { id: 'o1', note: 'skip' } });
+
+      authorLookups.length = 0;
+      const prodAbstractChild = await firstEvent(schema, abstractChildDoc, 'new_event', {
+        __typename: 'ProductEvent',
+        id: 'p1',
+        child: { __typename: 'ConcreteChild', id: 'c2', authorId: 'a2' },
+      });
+      expect(prodAbstractChild.errors).toBeUndefined();
+      expect(authorLookups).toEqual(['a2']);
+      expect(prodAbstractChild.data).toEqual({
+        newEvent: {
+          id: 'p1',
+          child: { author: { id: 'a2', name: 'Author-a2' } },
+        },
+      });
+
+      // Mixed event list with batched @resolveTo only packs ProductEvent keys.
+      batchAuthorLookups.length = 0;
+      const mixedList = await firstEvent(
+        schema,
+        /* GraphQL */ `
+          subscription {
+            newEvents {
+              id
+              ... on ProductEvent {
+                details {
+                  batchedAuthor {
+                    id
+                    name
+                  }
+                }
+              }
+              ... on OtherEvent {
+                note
+              }
+            }
+          }
+        `,
+        'new_events',
+        [
+          {
+            __typename: 'OtherEvent',
+            id: 'e1',
+            details: { id: 'd1', authorId: 'skip-batch' },
+            note: 'n1',
+          },
+          {
+            __typename: 'ProductEvent',
+            id: 'e2',
+            details: { id: 'd2', authorId: 'b2' },
+          },
+        ],
+      );
+      expect(mixedList.errors).toBeUndefined();
+      expect(batchAuthorLookups).toEqual([['b2']]);
+      expect(mixedList.data).toEqual({
+        newEvents: [
+          { id: 'e1', note: 'n1' },
+          { id: 'e2', details: { batchedAuthor: { id: 'b2', name: 'Author-b2' } } },
+        ],
+      });
+    });
   });
 });
