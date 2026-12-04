@@ -1,7 +1,31 @@
-import type { GraphQLSchema } from 'graphql';
-import { getDirectiveExtensions, MapperKind, mapSchema } from '@graphql-tools/utils';
+import {
+  isEnumType,
+  isInputObjectType,
+  isInterfaceType,
+  isObjectType,
+  isScalarType,
+  isUnionType,
+  type GraphQLSchema,
+} from 'graphql';
+import { getDirectiveExtensions } from '@graphql-tools/utils';
+import {
+  validateMeshDirectiveArgs,
+  validateMeshDirectiveLocation,
+} from './mesh-directive-arg-validators.js';
+import {
+  isMeshStitchingSourceArgs,
+  KNOWN_MESH_TRANSPORT_KINDS,
+  MESH_CORE_USAGE_NAMES,
+  MESH_DEDICATED_FAMILY_DIRECTIVES,
+  MESH_NEO4J_DIRECTIVE_NAMES,
+  MESH_PROTOCOL_DIRECTIVE_FAMILIES,
+  MESH_PUBSUB_USAGE_NAMES,
+  type MeshDirectiveLocation,
+  type MeshProtocolFamily,
+} from './mesh-directive-specs.js';
 import {
   assertSupportedMeshSpec,
+  isMeshSpecLinkUrl,
   MESH_SUPPORTED_SPEC_VERSIONS,
   meshSpecUrl,
   parseMeshSpecUrl,
@@ -13,28 +37,42 @@ export interface ValidateMeshDirectivesOptions {
   consumer?: string;
   /**
    * When true, require a Mesh `core` `@link` if any Mesh core directive is used.
-   * @default true
+   * @default true (false in soft mode)
    */
   requireCoreLinkForUsages?: boolean;
   /**
-   * Soft mode: do not require a Mesh `core` `@link` when usages are present
-   * (unified-graph extract may omit links). Shape / unsupported-version errors
-   * still throw.
+   * When true, require the matching protocol `@link` (`sql/v0.1`, `mongo/v0.1`,
+   * `thrift/v0.1`, `protobuf/v0.1`, `neo4j/v0.1`) when protocol directives are used.
+   * @default true (false in soft mode)
+   */
+  requireProtocolLinkForUsages?: boolean;
+  /**
+   * Allowed `@transport(kind:)` values. Defaults to {@link KNOWN_MESH_TRANSPORT_KINDS}
+   * in strict mode and `false` (no allowlist check) in soft mode.
+   */
+  allowedTransportKinds?: ReadonlySet<string> | readonly string[] | false;
+  /**
+   * Soft mode: do not require Mesh `@link` entries when usages are present
+   * (unified-graph extract may omit links) and skip unknown transport-kind rejection.
+   * Directive shape, location, binder syntax, wrong-family imports, and unsupported
+   * spec version errors still throw.
    * @default false
    */
   soft?: boolean;
+}
+
+export interface ValidateTransportArgsOptions {
+  /**
+   * Allowed `@transport(kind:)` values. Defaults to {@link KNOWN_MESH_TRANSPORT_KINDS}.
+   * Pass `false` to skip the kind allowlist check.
+   */
+  allowedTransportKinds?: ReadonlySet<string> | readonly string[] | false;
 }
 
 export interface MeshDirectiveValidationIssue {
   message: string;
   directive?: string;
 }
-
-/** Directives that are always Mesh core (never Apollo Connectors). */
-const MESH_CORE_USAGE_NAMES = new Set(['transport', 'merge', 'meshSource', 'resolveTo', 'hoist']);
-
-/** Directives belonging to the Mesh `pubsub` spec (`https://specs.graphql-mesh.dev/pubsub/v0.1`). */
-const MESH_PUBSUB_USAGE_NAMES = new Set(['pubsubOperation', 'pubsubPublish']);
 
 function getImportedDirectiveName(entry: unknown): string | null {
   if (typeof entry === 'string') {
@@ -49,29 +87,20 @@ function getImportedDirectiveName(entry: unknown): string | null {
   return null;
 }
 
-/** Mesh stitching `@source` has `subgraph:`; Apollo Connectors `@source` has `http:`. */
-function isMeshStitchingSourceArgs(value: unknown): boolean {
-  return (
-    !!value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    typeof (value as { subgraph?: unknown }).subgraph === 'string'
-  );
+function resolveAllowedTransportKinds(
+  opt: ReadonlySet<string> | readonly string[] | false | undefined,
+  defaultAllowlist: boolean,
+): ReadonlySet<string> | false {
+  if (opt === false) return false;
+  if (opt == null) return defaultAllowlist ? KNOWN_MESH_TRANSPORT_KINDS : false;
+  return opt instanceof Set ? opt : new Set(opt);
 }
 
 /**
- * Validate Mesh directive **syntax / contract** on a subgraph or unified schema.
+ * Validate Mesh directive syntax, locations, arguments, binder expressions, and
+ * `@link` spec contracts on a subgraph or unified schema.
  *
- * First slice (GM-37):
- * - `@link` Mesh spec URLs parse + supported versions (`assertSupportedMeshSpec`)
- * - `@transport` shape: required non-empty `kind` string; `subgraph`/`location` strings when present
- * - `@hoist.pathConfig` must be an array when present
- * - If Mesh core dirs are used, a `core` (or legacy) Mesh `@link` should exist
- * - If Mesh pubsub dirs (`@pubsubOperation`, `@pubsubPublish`) are used, a `pubsub`
- *   Mesh `@link` (`https://specs.graphql-mesh.dev/pubsub/v0.1`) should exist, and
- *   importing them from `core/v0.1` is rejected in both strict and soft mode
- *
- * Throws on the first hard error unless `soft: true` (returns issues).
+ * Throws on the first error with the offending directive and GraphQL coordinate.
  */
 export function validateMeshDirectives(
   schema: GraphQLSchema,
@@ -80,6 +109,8 @@ export function validateMeshDirectives(
   const consumer = options.consumer || 'Mesh';
   const soft = options.soft === true;
   const requireCoreLinkForUsages = options.requireCoreLinkForUsages !== false && !soft;
+  const requireProtocolLinkForUsages = options.requireProtocolLinkForUsages !== false && !soft;
+  const allowedTransportKinds = resolveAllowedTransportKinds(options.allowedTransportKinds, !soft);
   const issues: MeshDirectiveValidationIssue[] = [];
 
   const fail = (message: string, directive?: string) => {
@@ -90,14 +121,26 @@ export function validateMeshDirectives(
 
   const schemaDirs = getDirectiveExtensions(schema) || {};
   const links = (schemaDirs.link || []) as MeshSpecLinkArgs[];
+  const transports = asArray(schemaDirs.transport);
 
-  // Spec URL contract: every Mesh `@link` must parse; unsupported versions error.
+  const isNeo4jSubgraph =
+    transports.some(
+      t => t != null && typeof t === 'object' && (t as { kind?: unknown }).kind === 'neo4j',
+    ) || links.some(link => parseMeshSpecUrl(link?.url)?.name === 'neo4j');
+
+  // Spec URL contract: every Mesh `@link` must parse, use a supported version,
+  // and import directives from their owning Mesh spec family.
   for (const link of links) {
     const url = link?.url;
     if (typeof url !== 'string') continue;
     const parsed = parseMeshSpecUrl(url);
     if (!parsed) {
-      // Non-Mesh links (Apollo federation/connect/join) - ignore.
+      if (isMeshSpecLinkUrl(url)) {
+        fail(
+          `invalid Mesh @link URL "${url}" on schema; expected https://specs.graphql-mesh.dev/<family>/v0.1`,
+          'link',
+        );
+      }
       continue;
     }
     try {
@@ -112,14 +155,16 @@ export function validateMeshDirectives(
     } catch (err) {
       fail((err as Error).message.replace(/^[^:]+:\s*/, ''), parsed.name);
     }
-    // PubSub directives belong to `pubsub/v0.1`, not `core/v0.1`.
-    // Reject in both strict and soft modes (handle both list and single-value `import`).
-    if (parsed.name === 'core' && !parsed.legacy && link.import != null) {
+    if (!parsed.legacy && link.import != null) {
       for (const entry of asArray(link.import)) {
         const imported = getImportedDirectiveName(entry);
-        if (imported && MESH_PUBSUB_USAGE_NAMES.has(imported)) {
+        if (!imported) continue;
+        const dedicatedFamily =
+          MESH_DEDICATED_FAMILY_DIRECTIVES.get(imported) ??
+          (isNeo4jSubgraph && MESH_NEO4J_DIRECTIVE_NAMES.has(imported) ? 'neo4j' : undefined);
+        if (dedicatedFamily && parsed.name !== dedicatedFamily) {
           fail(
-            `@${imported} belongs to ${meshSpecUrl('pubsub')}, not ${parsed.name}/${parsed.version}`,
+            `@${imported} belongs to ${meshSpecUrl(dedicatedFamily)}, not ${parsed.name}/${parsed.version}`,
             imported,
           );
         }
@@ -127,78 +172,121 @@ export function validateMeshDirectives(
     }
   }
 
-  // @transport usages (schema extensions + SCHEMA directive apps via extensions).
-  const transports = asArray(schemaDirs.transport);
+  // Schema-level `@transport` args.
   for (const transport of transports) {
-    validateTransportArgs(transport, fail);
+    validateTransportArgs(transport, fail, { allowedTransportKinds });
   }
 
-  // Also scan type/field extensions for mistakenly placed @transport (should be SCHEMA-only).
   let sawCoreUsage = transports.length > 0;
   let sawPubSubUsage = false;
-  mapSchema(schema, {
-    [MapperKind.OBJECT_TYPE]: type => {
-      const dirs = getDirectiveExtensions(type) || {};
-      for (const name of Object.keys(dirs) as string[]) {
-        if (MESH_CORE_USAGE_NAMES.has(name)) {
-          sawCoreUsage = true;
-        }
-        if (MESH_PUBSUB_USAGE_NAMES.has(name)) {
-          sawPubSubUsage = true;
-        }
-        if (name === 'transport') {
-          fail(`@transport is SCHEMA-only; found on type "${type.name}"`, 'transport');
-        }
-      }
-      for (const src of asArray(dirs.source)) {
-        if (isMeshStitchingSourceArgs(src)) {
-          sawCoreUsage = true;
-        }
-      }
-      return type;
-    },
-    [MapperKind.OBJECT_FIELD]: (fieldConfig, fieldName, typeName) => {
-      const dirs = getDirectiveExtensions(fieldConfig) || {};
-      for (const name of Object.keys(dirs) as string[]) {
-        if (MESH_CORE_USAGE_NAMES.has(name)) {
-          sawCoreUsage = true;
-        }
-        if (MESH_PUBSUB_USAGE_NAMES.has(name)) {
-          sawPubSubUsage = true;
-        }
-        if (name === 'transport') {
-          fail(`@transport is SCHEMA-only; found on field "${typeName}.${fieldName}"`, 'transport');
-        }
-      }
-      for (const src of asArray(dirs.source)) {
-        if (isMeshStitchingSourceArgs(src)) {
-          sawCoreUsage = true;
-        }
-      }
-      // Validate `@hoist(pathConfig:)` when present (arg is `pathConfig`, not `path`).
-      for (const hoist of asArray(dirs.hoist)) {
-        if (!hoist || typeof hoist !== 'object') continue;
-        if (hoist.pathConfig == null) continue;
-        if (!Array.isArray(hoist.pathConfig)) {
-          fail(`@hoist.pathConfig must be an array on ${typeName}.${fieldName}`, 'hoist');
-        }
-      }
-      return fieldConfig;
-    },
-  });
+  const usedProtocolFamilies = new Set<MeshProtocolFamily>();
 
-  // Schema-level Mesh dirs also count as usage
-  for (const name of Object.keys(schemaDirs) as string[]) {
-    if (MESH_CORE_USAGE_NAMES.has(name)) {
-      sawCoreUsage = true;
+  const inspectDirectives = (
+    dirs: Record<string, unknown> | undefined,
+    location: MeshDirectiveLocation,
+    coordinate: string,
+  ) => {
+    if (!dirs) return;
+    for (const [name, rawValue] of Object.entries(dirs)) {
+      const entries = asArray(rawValue);
+      if (entries.length === 0) continue;
+
+      if (MESH_CORE_USAGE_NAMES.has(name)) {
+        sawCoreUsage = true;
+      }
+      if (MESH_PUBSUB_USAGE_NAMES.has(name)) {
+        sawPubSubUsage = true;
+      }
+      const protocolFamily = MESH_PROTOCOL_DIRECTIVE_FAMILIES.get(name);
+      if (protocolFamily) {
+        usedProtocolFamilies.add(protocolFamily);
+      }
+      if (isNeo4jSubgraph && MESH_NEO4J_DIRECTIVE_NAMES.has(name)) {
+        usedProtocolFamilies.add('neo4j');
+      }
+
+      for (const entry of entries) {
+        if (name === 'source' && isMeshStitchingSourceArgs(entry)) {
+          sawCoreUsage = true;
+        }
+        validateMeshDirectiveLocation(name, location, coordinate, entry, isNeo4jSubgraph, fail);
+        if (name !== 'transport') {
+          validateMeshDirectiveArgs(name, entry, coordinate, isNeo4jSubgraph, fail);
+        }
+      }
     }
-    if (MESH_PUBSUB_USAGE_NAMES.has(name)) {
-      sawPubSubUsage = true;
-    }
-  }
-  for (const src of asArray(schemaDirs.source)) {
-    if (isMeshStitchingSourceArgs(src)) {
-      sawCoreUsage = true;
+  };
+
+  inspectDirectives(schemaDirs, 'SCHEMA', 'schema');
+
+  const typeMap = schema.getTypeMap();
+  for (const typeName in typeMap) {
+    if (typeName.startsWith('__')) continue;
+    const type = typeMap[typeName];
+    if (!type) continue;
+
+    if (isObjectType(type)) {
+      inspectDirectives(getDirectiveExtensions(type, schema), 'OBJECT', `type "${type.name}"`);
+      for (const [fieldName, field] of Object.entries(type.getFields())) {
+        inspectDirectives(
+          getDirectiveExtensions(field, schema),
+          'FIELD_DEFINITION',
+          `field "${type.name}.${fieldName}"`,
+        );
+        for (const arg of field.args) {
+          inspectDirectives(
+            getDirectiveExtensions(arg, schema),
+            'ARGUMENT_DEFINITION',
+            `argument "${type.name}.${fieldName}(${arg.name}:)"`,
+          );
+        }
+      }
+    } else if (isInterfaceType(type)) {
+      inspectDirectives(
+        getDirectiveExtensions(type, schema),
+        'INTERFACE',
+        `interface "${type.name}"`,
+      );
+      for (const [fieldName, field] of Object.entries(type.getFields())) {
+        inspectDirectives(
+          getDirectiveExtensions(field, schema),
+          'FIELD_DEFINITION',
+          `field "${type.name}.${fieldName}"`,
+        );
+        for (const arg of field.args) {
+          inspectDirectives(
+            getDirectiveExtensions(arg, schema),
+            'ARGUMENT_DEFINITION',
+            `argument "${type.name}.${fieldName}(${arg.name}:)"`,
+          );
+        }
+      }
+    } else if (isUnionType(type)) {
+      inspectDirectives(getDirectiveExtensions(type, schema), 'UNION', `union "${type.name}"`);
+    } else if (isEnumType(type)) {
+      inspectDirectives(getDirectiveExtensions(type, schema), 'ENUM', `enum "${type.name}"`);
+      for (const enumValue of type.getValues()) {
+        inspectDirectives(
+          getDirectiveExtensions(enumValue, schema),
+          'ENUM_VALUE',
+          `enum value "${type.name}.${enumValue.name}"`,
+        );
+      }
+    } else if (isScalarType(type)) {
+      inspectDirectives(getDirectiveExtensions(type, schema), 'SCALAR', `scalar "${type.name}"`);
+    } else if (isInputObjectType(type)) {
+      inspectDirectives(
+        getDirectiveExtensions(type, schema),
+        'INPUT_OBJECT',
+        `input "${type.name}"`,
+      );
+      for (const [fieldName, inputField] of Object.entries(type.getFields())) {
+        inspectDirectives(
+          getDirectiveExtensions(inputField, schema),
+          'INPUT_FIELD_DEFINITION',
+          `input field "${type.name}.${fieldName}"`,
+        );
+      }
     }
   }
 
@@ -242,18 +330,45 @@ export function validateMeshDirectives(
     }
   }
 
+  if (requireProtocolLinkForUsages) {
+    for (const family of usedProtocolFamilies) {
+      try {
+        assertSupportedMeshSpec({
+          name: family,
+          supportedVersions: MESH_SUPPORTED_SPEC_VERSIONS,
+          links,
+          required: true,
+          consumer,
+          acceptLegacyCore: false,
+        });
+      } catch (err) {
+        fail(
+          `Mesh ${family} directives are used but no supported ${family} @link was found. ${
+            (err as Error).message
+          }`,
+          family,
+        );
+      }
+    }
+  }
+
   return issues;
 }
 
 export function validateTransportArgs(
   transport: Record<string, unknown> | null | undefined,
   fail: (message: string, directive?: string) => void,
+  options: ValidateTransportArgsOptions = {},
 ) {
-  if (transport == null || typeof transport !== 'object') {
+  if (transport == null || typeof transport !== 'object' || Array.isArray(transport)) {
     fail('@transport args must be an object', 'transport');
     return;
   }
-  if (transport.kind == null || transport.kind === '') {
+  const allowedKinds = resolveAllowedTransportKinds(options.allowedTransportKinds, true);
+  if (
+    transport.kind == null ||
+    (typeof transport.kind === 'string' && transport.kind.trim() === '')
+  ) {
     // Lean join may emit options/headers-only `@transport` for Connectors;
     // Gateway infers `kind: "connect"` from join connect/source.
     const inferredConnect = transport.options != null || transport.headers != null;
@@ -262,9 +377,18 @@ export function validateTransportArgs(
     }
   } else if (typeof transport.kind !== 'string') {
     fail('@transport.kind must be a string', 'transport');
+  } else if (allowedKinds !== false && !allowedKinds.has(transport.kind)) {
+    fail(
+      `@transport.kind "${transport.kind}" on schema is not a recognized Mesh transport kind (known kinds: ${[...allowedKinds].sort().join(', ')})`,
+      'transport',
+    );
   }
-  if (transport.subgraph != null && typeof transport.subgraph !== 'string') {
-    fail('@transport.subgraph must be a string', 'transport');
+  if (transport.subgraph != null) {
+    if (typeof transport.subgraph !== 'string') {
+      fail('@transport.subgraph must be a string', 'transport');
+    } else if (!transport.subgraph.trim()) {
+      fail('@transport.subgraph must be a non-empty string on schema', 'transport');
+    }
   }
   if (transport.location != null && typeof transport.location !== 'string') {
     fail('@transport.location must be a string', 'transport');
@@ -275,8 +399,25 @@ export function validateTransportArgs(
   ) {
     fail('@transport.options must be an object', 'transport');
   }
-  if (transport.headers != null && !Array.isArray(transport.headers)) {
-    fail('@transport.headers must be an array', 'transport');
+  if (transport.headers != null) {
+    if (!Array.isArray(transport.headers)) {
+      fail('@transport.headers must be an array', 'transport');
+    } else {
+      for (let i = 0; i < transport.headers.length; i++) {
+        const pair = transport.headers[i];
+        if (
+          !Array.isArray(pair) ||
+          pair.length !== 2 ||
+          typeof pair[0] !== 'string' ||
+          typeof pair[1] !== 'string'
+        ) {
+          fail(
+            `@transport.headers[${i}] must be a [name, value] string pair on schema`,
+            'transport',
+          );
+        }
+      }
+    }
   }
 }
 

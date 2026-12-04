@@ -121,11 +121,17 @@ const INVENTORY_GRPC_MESH_SDL = /* GraphQL */ `
     subgraph: String
     service: String!
     method: String!
+    selection: String!
   ) repeatable on FIELD_DEFINITION
 
   type Query {
     stock(sku: ID!): StockItem
-      @protobuf__rpc(subgraph: "inventory", service: "inventory.StockService", method: "GetStock")
+      @protobuf__rpc(
+        subgraph: "inventory"
+        service: "inventory.StockService"
+        method: "GetStock"
+        selection: "1(string): sku\n2(int32): quantity"
+      )
   }
 
   type StockItem @key(fields: "sku") {
