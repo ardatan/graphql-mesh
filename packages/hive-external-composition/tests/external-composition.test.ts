@@ -1147,6 +1147,52 @@ describe('@graphql-mesh/hive-external-composition', () => {
       );
     });
 
+    it('prefers an imported Connectors @source alias over a preceding unlinked local @source when inferring join URL', () => {
+      const sdl = /* GraphQL */ `
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
+          @link(
+            url: "https://specs.apollo.dev/connect/v0.4"
+            import: ["@connect", { name: "@source", as: "@apiSource" }]
+          )
+          @source(name: "local", http: { baseURL: "https://wrong.example.com" })
+          @apiSource(name: "usersApi", http: { baseURL: "https://right.example.com" })
+
+        input LocalHttp {
+          baseURL: String!
+        }
+
+        directive @source(name: String!, http: LocalHttp!) on SCHEMA
+
+        type Query {
+          user(id: ID!): User
+            @connect(
+              source: "usersApi"
+              http: { GET: "/users/{$args.id}" }
+              selection: "id name"
+              entity: true
+            )
+        }
+
+        type User @key(fields: "id") {
+          id: ID!
+          name: String
+        }
+      `;
+
+      const result = composeSubgraphsForHive([{ name: 'users', url: null, sdl }]);
+      expect(result.type).toBe('success');
+      if (result.type !== 'success') {
+        return;
+      }
+      expect(result.result.supergraph).toContain(
+        '@join__graph(name: "users", url: "https://right.example.com")',
+      );
+      expect(result.result.supergraph).not.toContain(
+        '@join__graph(name: "users", url: "https://wrong.example.com")',
+      );
+    });
+
     it('leaves unrecognized schema directives visible so Guild rejects unknown directives', () => {
       const result = composeSubgraphsForHive([
         {
