@@ -3,8 +3,6 @@ import {
   Kind,
   visit,
   type ASTNode,
-  type ConstDirectiveNode,
-  type ConstValueNode,
   type DirectiveDefinitionNode,
   type DocumentNode,
 } from 'graphql';
@@ -16,6 +14,12 @@ import {
   validateTransportArgs,
   type MeshSpecLinkArgs,
 } from '@graphql-mesh/utils';
+import {
+  asArray,
+  constDirectiveArgsToJs,
+  getImportedDirectiveName,
+  getImportedLocalNameFor,
+} from './directive-utils.js';
 
 const REMOVED_PACKED_DIRECTIVE_NAME = 'extraSchemaDefinitionDirective';
 const MESH_PUBSUB_USAGE_NAMES = new Set(['pubsubOperation', 'pubsubPublish']);
@@ -61,6 +65,7 @@ export function validateMeshDirectivesOnDocument(
   const directiveDefs = new Map<string, DirectiveDefinitionNode>();
   const links: MeshSpecLinkArgs[] = [];
   const meshTransportLocalNames = new Set<string>();
+  const meshHoistLocalNames = new Set<string>();
   let sawPubSubUsage = false;
 
   const pushMeshError = (message: string, node?: ASTNode) => {
@@ -115,6 +120,15 @@ export function validateMeshDirectivesOnDocument(
         pushMeshError((err as Error).message.replace(/^[^:]+:\s*/, ''), dir);
       }
 
+      if (linkArgs.import != null) {
+        for (const entry of asArray(linkArgs.import)) {
+          const hoistName = getImportedLocalNameFor(entry, '@hoist');
+          if (hoistName) {
+            meshHoistLocalNames.add(hoistName);
+          }
+        }
+      }
+
       if (parsed.name === 'core' && !parsed.legacy && linkArgs.import != null) {
         for (const entry of asArray(linkArgs.import)) {
           const imported = getImportedDirectiveName(entry);
@@ -146,7 +160,12 @@ export function validateMeshDirectivesOnDocument(
     meshTransportLocalNames.has(name) || (name === 'transport' && !hasPublicNonSchemaTransportDef);
 
   for (const def of doc.definitions) {
-    if (def.kind !== Kind.OBJECT_TYPE_DEFINITION && def.kind !== Kind.OBJECT_TYPE_EXTENSION) {
+    if (
+      def.kind !== Kind.OBJECT_TYPE_DEFINITION &&
+      def.kind !== Kind.OBJECT_TYPE_EXTENSION &&
+      def.kind !== Kind.INTERFACE_TYPE_DEFINITION &&
+      def.kind !== Kind.INTERFACE_TYPE_EXTENSION
+    ) {
       continue;
     }
     const typeName = def.name.value;
@@ -170,7 +189,7 @@ export function validateMeshDirectivesOnDocument(
             dir,
           );
         }
-        if (dir.name.value === 'hoist') {
+        if (meshHoistLocalNames.has(dir.name.value)) {
           const pathConfigArg = dir.arguments?.find(a => a.name.value === 'pathConfig');
           if (
             pathConfigArg &&
@@ -199,75 +218,5 @@ export function validateMeshDirectivesOnDocument(
         `Mesh pubsub directives are used but no supported pubsub @link was found. ${(err as Error).message}`,
       );
     }
-  }
-}
-
-function asArray<T>(value: T | T[] | null | undefined): T[] {
-  if (value == null) return [];
-  return Array.isArray(value) ? value : [value];
-}
-
-function getImportedDirectiveName(entry: unknown): string | null {
-  if (typeof entry === 'string') {
-    return entry.startsWith('@') ? entry.slice(1) : entry;
-  }
-  if (entry && typeof entry === 'object' && 'name' in entry) {
-    const name = (entry as { name?: unknown }).name;
-    if (typeof name === 'string') {
-      return name.startsWith('@') ? name.slice(1) : name;
-    }
-  }
-  return null;
-}
-
-function getImportedLocalNameFor(entry: unknown, canonicalName: string): string | undefined {
-  const bareCanonical = canonicalName.startsWith('@') ? canonicalName.slice(1) : canonicalName;
-  if (typeof entry === 'string' && entry === canonicalName) {
-    return bareCanonical;
-  }
-  if (entry && typeof entry === 'object' && 'name' in entry) {
-    const { name, as } = entry as { name?: unknown; as?: unknown };
-    if (name !== canonicalName) {
-      return undefined;
-    }
-    if (typeof as === 'string' && as.length > 0) {
-      return as.startsWith('@') ? as.slice(1) : as;
-    }
-    return bareCanonical;
-  }
-  return undefined;
-}
-
-function constDirectiveArgsToJs(directive: ConstDirectiveNode): Record<string, unknown> {
-  const out: Record<string, unknown> = Object.create(null);
-  for (const arg of directive.arguments || []) {
-    out[arg.name.value] = constValueToJs(arg.value);
-  }
-  return out;
-}
-
-function constValueToJs(value: ConstValueNode): unknown {
-  switch (value.kind) {
-    case Kind.STRING:
-    case Kind.BOOLEAN:
-    case Kind.ENUM:
-      return value.value;
-    case Kind.INT:
-      return parseInt(value.value, 10);
-    case Kind.FLOAT:
-      return parseFloat(value.value);
-    case Kind.NULL:
-      return null;
-    case Kind.LIST:
-      return value.values.map(constValueToJs);
-    case Kind.OBJECT: {
-      const obj: Record<string, unknown> = Object.create(null);
-      for (const field of value.fields) {
-        obj[field.name.value] = constValueToJs(field.value);
-      }
-      return obj;
-    }
-    default:
-      return undefined;
   }
 }

@@ -75,11 +75,13 @@ export function validateMergeDirectives(opts: {
         );
         continue;
       }
-      // When merge is on a Query field, keyArg should exist on that field if set.
+      // When merge is on a Query field, the first segment of keyArg (which may be a
+      // dotted path such as `input.id`) should be an argument of that field.
       if (field && mergeDirective.keyArg) {
         const argNames = field.args.map(a => a.name);
-        if (!argNames.includes(mergeDirective.keyArg)) {
-          const suggestions = suggestionList(mergeDirective.keyArg, argNames);
+        const keyArgRoot = mergeDirective.keyArg.split('.')[0]!;
+        if (!argNames.includes(keyArgRoot)) {
+          const suggestions = suggestionList(keyArgRoot, argNames);
           const suggestionStr = suggestions.length
             ? ` Did you mean "${suggestions.join(' or ')}"?`
             : '';

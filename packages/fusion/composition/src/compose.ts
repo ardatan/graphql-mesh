@@ -1041,7 +1041,22 @@ export function composeSubgraphs(
   };
 }
 
-export function composeAnnotatedSubgraphs(annotatedSubgraphs: ServiceDefinition[]) {
+export interface ComposeAnnotatedSubgraphsOptions {
+  /**
+   * Skip the post-composition `@merge` / `@resolveTo` supergraph validation.
+   * Use it when the caller changes the composed supergraph afterwards (for example
+   * by merging additional type definitions) and validates the final result itself
+   * with `validateSupergraphSdl`.
+   *
+   * @default false
+   */
+  skipSupergraphValidation?: boolean;
+}
+
+export function composeAnnotatedSubgraphs(
+  annotatedSubgraphs: ServiceDefinition[],
+  options: ComposeAnnotatedSubgraphsOptions = {},
+) {
   // Run shared pre-composition validation (removed packed directives, Mesh @link
   // and directive syntax checks, Federation @lookup/@is/@internal checks) before
   // composition or join rewriting transforms the subgraphs.
@@ -1074,7 +1089,9 @@ export function composeAnnotatedSubgraphs(annotatedSubgraphs: ServiceDefinition[
   const withConnectors = finalizeConnectorsSupergraph(stamped);
   const finalSupergraphSdl = finalizeMeshJoinDirectives(withConnectors);
   // Run shared post-composition validation (@merge, @resolveTo, native @lookup/@is/@internal).
-  const supergraphValidationErrors = validateSupergraphSdl(finalSupergraphSdl, annotatedSubgraphs);
+  const supergraphValidationErrors = options.skipSupergraphValidation
+    ? []
+    : validateSupergraphSdl(finalSupergraphSdl, annotatedSubgraphs);
   if (supergraphValidationErrors.length > 0) {
     return {
       errors: supergraphValidationErrors,

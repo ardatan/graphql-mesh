@@ -1,7 +1,7 @@
 import { parse } from 'graphql';
 import { composeAnnotatedSubgraphs } from '../src/index.js';
 
-describe('shared composition validation', () => {
+describe('shared subgraph directive validation', () => {
   it('validates Mesh spec versions, pubsub links, @hoist, and SCHEMA-only @transport in composeAnnotatedSubgraphs', () => {
     const unsupportedSpec = composeAnnotatedSubgraphs([
       {
@@ -111,99 +111,41 @@ describe('shared composition validation', () => {
     expect(publicFieldTransport.supergraphSdl).toBeDefined();
   });
 
-  it('validates Federation @lookup and supergraph @merge/@resolveTo in composeAnnotatedSubgraphs', () => {
-    const badLookup = composeAnnotatedSubgraphs([
-      {
-        name: 'products',
-        url: 'http://products/graphql',
-        typeDefs: parse(/* GraphQL */ `
-          extend schema
-            @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key"])
-            @link(
-              url: "https://graphql.github.io/graphql-federation-spec/v0.0"
-              import: ["@lookup"]
-            )
-          directive @lookup on FIELD_DEFINITION
-          extend type Query {
-            products(id: ID!): [Product] @lookup
-          }
-          type Product @key(fields: "id") {
-            id: ID!
-          }
-        `),
-      },
-    ]);
-    expect(badLookup.supergraphSdl).toBeUndefined();
-    expect(badLookup.errors?.some(e => e.message.includes('not a list'))).toBe(true);
+  it('applies the SCHEMA-only @transport check to interface types and fields', () => {
+    const interfaceSdl = (placement: 'type' | 'field') => /* GraphQL */ `
+      extend schema
+        @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+      directive @transport(kind: String!) repeatable on SCHEMA
+      interface Node ${placement === 'type' ? '@transport(kind: "http")' : ''} {
+        id: ID! ${placement === 'field' ? '@transport(kind: "http")' : ''}
+      }
+      type Query {
+        node: Node
+      }
+    `;
+    for (const placement of ['type', 'field'] as const) {
+      const result = composeAnnotatedSubgraphs([
+        { name: 'a', url: 'http://a/graphql', typeDefs: parse(interfaceSdl(placement)) },
+      ]);
+      expect(result.supergraphSdl).toBeUndefined();
+      expect(result.errors?.some(e => e.message.includes('@transport is SCHEMA-only'))).toBe(true);
+    }
+  });
 
-    const badMerge = composeAnnotatedSubgraphs([
+  it('only checks @hoist.pathConfig for Mesh @hoist imported from a Mesh link', () => {
+    const userHoist = composeAnnotatedSubgraphs([
       {
-        name: 'products',
-        url: 'http://products/graphql',
+        name: 'a',
+        url: 'http://a/graphql',
         typeDefs: parse(/* GraphQL */ `
-          extend schema
-            @link(
-              url: "https://specs.apollo.dev/federation/v2.6"
-              import: ["@key", "@composeDirective"]
-            )
-            @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@merge"])
-            @composeDirective(name: "@merge")
-          directive @merge(
-            subgraph: String
-            keyField: String
-            keyArg: String
-          ) repeatable on FIELD_DEFINITION
+          directive @hoist(pathConfig: String!) on FIELD_DEFINITION
           type Query {
-            product(id: ID!): Product
-              @merge(subgraph: "products", keyField: "id", keyArg: "missing")
-          }
-          type Product @key(fields: "id") {
-            id: ID!
+            name: String @hoist(pathConfig: "display")
           }
         `),
       },
     ]);
-    expect(badMerge.supergraphSdl).toBeUndefined();
-    expect(
-      badMerge.errors?.some(e => e.message.includes('references unknown argument missing')),
-    ).toBe(true);
-
-    const badResolveTo = composeAnnotatedSubgraphs([
-      {
-        name: 'books',
-        url: 'http://books/graphql',
-        typeDefs: parse(/* GraphQL */ `
-          extend schema
-            @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
-            @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
-            @composeDirective(name: "@resolveTo")
-          directive @resolveTo(
-            sourceName: String
-            sourceTypeName: String
-            sourceFieldName: String
-            keyField: String
-            keysArg: String
-          ) on FIELD_DEFINITION
-          type Query {
-            books: [Book]
-          }
-          type Book {
-            authorId: ID!
-            author: String
-              @resolveTo(
-                sourceName: "missingSubgraph"
-                sourceTypeName: "Query"
-                sourceFieldName: "author"
-              )
-          }
-        `),
-      },
-    ]);
-    expect(badResolveTo.supergraphSdl).toBeUndefined();
-    expect(
-      badResolveTo.errors?.some(e =>
-        e.message.includes('references unknown subgraph missingSubgraph'),
-      ),
-    ).toBe(true);
+    expect(userHoist.errors).toBeUndefined();
+    expect(userHoist.supergraphSdl).toBeDefined();
   });
 });
