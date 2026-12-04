@@ -121,9 +121,10 @@ jobs:
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         env:
           JEST_ALL_PROJECTS: '1'
+          JEST_RETRY_TIMES: '2'
         with:
           timeout_minutes: 15
-          max_attempts: 3
+          max_attempts: 2
           command: yarn test --selectProjects unit-gql16 unit-gql17
 
   leak-shard:
@@ -284,17 +285,19 @@ jobs:
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         env:
           GRAPHQL_VERSION: 16
+          JEST_RETRY_TIMES: '2'
         with:
           timeout_minutes: 10
-          max_attempts: 3
+          max_attempts: 2
           command: yarn test:integration
       - name: Run Integration Tests (GraphQL v17)
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         env:
           GRAPHQL_VERSION: 17
+          JEST_RETRY_TIMES: '2'
         with:
           timeout_minutes: 10
-          max_attempts: 3
+          max_attempts: 2
           command: yarn test:integration
 
   e2e:
@@ -353,7 +356,9 @@ jobs:
         with:
           timeout_minutes: 60
           max_attempts: 5
-          command: yarn test:e2e
+          retry_wait_seconds: 30
+          command: node scripts/jest-e2e-ci.js first
+          new_command_on_retry: node scripts/jest-e2e-ci.js retry
 
   apollo-federation-compatibility:
     runs-on: ubuntu-latest
