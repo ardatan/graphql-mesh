@@ -1,0 +1,13 @@
+# cache v0.1
+# @link(url: "https://specs.graphql-mesh.dev/cache/v0.1", import: ["@cacheControl"])
+
+enum CacheControlScope {
+  PUBLIC
+  PRIVATE
+}
+
+directive @cacheControl(
+  maxAge: Int
+  scope: CacheControlScope
+  inheritMaxAge: Boolean
+) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
