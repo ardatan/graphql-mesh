@@ -89,8 +89,7 @@ describe('getTransportEntryMapUsingFusionAndFederationDirectives', () => {
   ])(
     'accepts %s and wires @pubsubOperation / @pubsubPublish by name on supergraph runtime',
     async linkUrl => {
-      const unifiedGraph = buildSchema(
-        /* GraphQL */ `
+      const supergraphSdl = /* GraphQL */ `
           schema
             @link(url: "https://specs.apollo.dev/link/v1.0")
             @link(url: "https://specs.apollo.dev/join/v0.5", for: EXECUTION)
@@ -166,9 +165,8 @@ describe('getTransportEntryMapUsingFusionAndFederationDirectives', () => {
             id: ID!
             name: String!
           }
-        `,
-        { assumeValid: true, assumeValidSDL: true },
-      );
+        `;
+      const unifiedGraph = buildSchema(supergraphSdl, { assumeValid: true, assumeValidSDL: true });
 
       expect(() =>
         getTransportEntryMapUsingFusionAndFederationDirectives(unifiedGraph),
@@ -190,6 +188,7 @@ describe('getTransportEntryMapUsingFusionAndFederationDirectives', () => {
 
       const { executor } = handleFederationSupergraph({
         unifiedGraph,
+        getUnifiedGraphSDL: () => supergraphSdl,
         onSubgraphExecute() {
           return { data: { createItem: { id: '1', name: 'Widget' } } };
         },
