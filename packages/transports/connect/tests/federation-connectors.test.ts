@@ -5,6 +5,7 @@ import { Response } from '@whatwg-node/fetch';
 import { processConnectDirectives } from '../src/directives/connect.js';
 import { processDirectives } from '../src/directives/process.js';
 import { processScalarType } from '../src/directives/scalars.js';
+import transport from '../src/index.js';
 
 /**
  * Directive SDL required by graphql-js `buildSchema` for Federation Connectors examples
@@ -1555,5 +1556,67 @@ describe('Federation Connectors HTTP / templates', () => {
     });
     expect(result.errors).toBeUndefined();
     expect(urls).toEqual([expected]);
+  });
+
+  it('rejects core/v0.1 pubsub imports in transport-connect getSubgraphExecutor and accepts pubsub/v0.1', () => {
+    const makeSubgraph = (linkUrl: string, importArg: string) =>
+      buildSchema(
+        /* GraphQL */ `
+          ${CONNECTOR_DIRECTIVES}
+          directive @pubsubOperation(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+          extend schema @link(url: "${linkUrl}", import: ${importArg})
+
+          type Query {
+            ok: String
+          }
+          type Subscription {
+            itemCreated: String @pubsubOperation(pubsubTopic: "item_created")
+          }
+        `,
+        { assumeValid: true, assumeValidSDL: true },
+      );
+
+    expect(() =>
+      transport.getSubgraphExecutor({
+        subgraphName: 'events',
+        transportEntry: { kind: 'connect', subgraph: 'events' },
+        subgraph: makeSubgraph('https://specs.graphql-mesh.dev/core/v0.1', '["@pubsubOperation"]'),
+        getTransportExecutor: () => {
+          throw new Error('unused');
+        },
+        log: console as any,
+      }),
+    ).toThrow(
+      /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
+
+    expect(() =>
+      transport.getSubgraphExecutor({
+        subgraphName: 'events',
+        transportEntry: { kind: 'connect', subgraph: 'events' },
+        subgraph: makeSubgraph('https://specs.graphql-mesh.dev/core/v0.1', '"@pubsubOperation"'),
+        getTransportExecutor: () => {
+          throw new Error('unused');
+        },
+        log: console as any,
+      }),
+    ).toThrow(
+      /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
+
+    expect(() =>
+      transport.getSubgraphExecutor({
+        subgraphName: 'events',
+        transportEntry: { kind: 'connect', subgraph: 'events' },
+        subgraph: makeSubgraph(
+          'https://specs.graphql-mesh.dev/pubsub/v0.1',
+          '["@pubsubOperation"]',
+        ),
+        getTransportExecutor: () => {
+          throw new Error('unused');
+        },
+        log: console as any,
+      }),
+    ).not.toThrow();
   });
 });

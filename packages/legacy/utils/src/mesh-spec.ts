@@ -15,10 +15,13 @@ export const MESH_CORE_DIRECTIVES = [
   '@merge',
   '@source',
   '@resolveTo',
-  '@pubsubOperation',
-  '@pubsubPublish',
   '@hoist',
 ] as const;
+
+/**
+ * PubSub (EDFS) directives stamped under {@link MESH_PUBSUB_SPEC_URL}.
+ */
+export const MESH_PUBSUB_DIRECTIVES = ['@pubsubOperation', '@pubsubPublish'] as const;
 
 /** Strip leading/trailing `/` without regex (avoids ReDoS on long `/` runs). */
 function trimSlashes(value: string): string {
@@ -44,14 +47,20 @@ export function meshSpecUrl(protocol: string, version = 'v0.1'): string {
 
 /**
  * Mesh **core** `@link` for shared directives (`@transport`, `@merge`, `@hoist`,
- * `@source`, `@resolveTo`, `@pubsubOperation`, `@pubsubPublish`, ...).
- * Protocol loaders use {@link meshSpecUrl} for protocol-only dirs (`sql`, `thrift`, ...)
- * and this URL for core dirs.
+ * `@source`, `@resolveTo`, ...).
+ * Protocol and feature loaders use {@link meshSpecUrl} for non-core families
+ * (`pubsub`, `sql`, `thrift`, ...) and this URL for core dirs.
  */
 export const MESH_SPEC_URL = meshSpecUrl('core');
 
 /** Alias of {@link MESH_SPEC_URL} (`https://specs.graphql-mesh.dev/core/v0.1`). */
 export const MESH_CORE_SPEC_URL = MESH_SPEC_URL;
+
+/**
+ * Mesh **pubsub** `@link` for EDFS topic and webhook directives
+ * (`@pubsubOperation`, `@pubsubPublish`).
+ */
+export const MESH_PUBSUB_SPEC_URL = meshSpecUrl('pubsub');
 
 /**
  * Prior Mesh-spec `@link` URL still seen on existing supergraphs.
@@ -138,7 +147,7 @@ export function parseMeshSpecUrl(url: string | null | undefined): ParsedMeshSpec
 
 export type MeshSpecLinkArgs = {
   url?: string;
-  import?: unknown[];
+  import?: unknown | unknown[];
 };
 
 export interface AssertSupportedMeshSpecOptions {

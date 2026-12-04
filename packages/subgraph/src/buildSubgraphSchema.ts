@@ -12,6 +12,7 @@ import {
 import type { Logger } from '@graphql-hive/logger';
 import type { PubSub } from '@graphql-hive/pubsub';
 import type { KeyValueCache, MeshFetch } from '@graphql-mesh/types';
+import { validateMeshDirectives } from '@graphql-mesh/utils';
 import { addResolversToSchema } from '@graphql-tools/schema';
 import { isDocumentNode, type IResolvers } from '@graphql-tools/utils';
 import { wrapSchema } from '@graphql-tools/wrap';
@@ -267,6 +268,10 @@ export function buildSubgraphSchema(
 ): MaybePromise<GraphQLSchema> {
   const { typeDefs, resolvers: resolversList } = normalizeModulesOrSDL(modulesOrSDL);
   let schema = coerceToSchema(typeDefs);
+  validateMeshDirectives(schema, {
+    consumer: '@graphql-mesh/subgraph',
+    soft: true,
+  });
 
   for (const resolvers of resolversList) {
     schema = addResolversToSchema({

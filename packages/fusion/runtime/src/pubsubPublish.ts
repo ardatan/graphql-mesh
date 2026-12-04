@@ -1,6 +1,6 @@
 import { getNamedType, type GraphQLSchema, type SelectionSetNode } from 'graphql';
 import {
-  getDirectiveInExtensions,
+  getDirectiveExtensions,
   getOperationASTFromRequest,
   isAsyncIterable,
   memoize2,
@@ -42,8 +42,10 @@ export function getPubsubPublishMetadata(
       if (!fieldDef) {
         continue;
       }
-      const pubsubPublishes = getDirectiveInExtensions(fieldDef, 'pubsubPublish');
-      if (!pubsubPublishes) {
+      const pubsubPublishes = getDirectiveExtensions<{
+        pubsubPublish: { pubsubTopic: string };
+      }>(fieldDef)?.pubsubPublish;
+      if (!pubsubPublishes?.length) {
         continue;
       }
       for (const { pubsubTopic } of pubsubPublishes) {
@@ -119,10 +121,10 @@ export function handleResultWithPubSubPublish(
  * No-op when the schema has no such directive.
  */
 export function wrapExecutorWithPubsubPublish(schema: GraphQLSchema, executor: Executor): Executor {
-  if (!schema.getDirective('pubsubPublish')) {
+  const metadata = getPubsubPublishMetadata(schema);
+  if (!metadata.size) {
     return executor;
   }
-  const metadata = getPubsubPublishMetadata(schema);
   return function pubsubPublishExecutor(request) {
     return handleMaybePromise(
       () => executor(request),

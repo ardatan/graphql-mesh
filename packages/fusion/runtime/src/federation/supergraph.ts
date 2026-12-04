@@ -16,7 +16,7 @@ import {
 import { wrapExecutorWithPubsubPublish } from '../pubsubPublish.js';
 import { getRealSubgraphNameMap } from '../realSubgraphNameMap.js';
 import type { UnifiedGraphHandlerOpts, UnifiedGraphHandlerResult } from '../unifiedGraphManager.js';
-import { compareSubgraphNames } from '../utils.js';
+import { assertValidMeshSpecLinks, compareSubgraphNames } from '../utils.js';
 import { handleFederationSubschema } from './subgraph.js';
 
 /**
@@ -135,6 +135,7 @@ export const handleFederationSupergraph = function ({
   // no logger was provided, use a muted logger for consistency across plugin hooks
   log: rootLog = new Logger({ level: false }),
 }: UnifiedGraphHandlerOpts): HandleFederationSupergraphResult {
+  assertValidMeshSpecLinks(unifiedGraph);
   const additionalTypeDefs = [...asArray(additionalTypeDefsFromConfig)];
   const additionalResolvers = [...asArray(additionalResolversFromConfig)];
   let subschemas: SubschemaConfig[] = [];
