@@ -125,9 +125,9 @@ export function resolveConfigFromEnv(
   let maxBodyBytes = DEFAULT_MAX_BODY_BYTES;
   if (env.MAX_BODY_BYTES !== undefined && env.MAX_BODY_BYTES.trim() !== '') {
     const parsedMax = Number(env.MAX_BODY_BYTES);
-    if (!Number.isInteger(parsedMax) || parsedMax <= 0) {
+    if (!Number.isSafeInteger(parsedMax) || parsedMax <= 0) {
       throw new Error(
-        `Invalid MAX_BODY_BYTES "${env.MAX_BODY_BYTES}". Expected a positive integer.`,
+        `Invalid MAX_BODY_BYTES "${env.MAX_BODY_BYTES}". Expected a positive safe integer.`,
       );
     }
     maxBodyBytes = parsedMax;
@@ -254,8 +254,8 @@ export function createExternalCompositionHandler(
     throw new Error('External composition handler requires a non-empty secret.');
   }
 
-  if (!Number.isInteger(maxBodyBytes) || maxBodyBytes <= 0) {
-    throw new Error(`Invalid maxBodyBytes "${maxBodyBytes}". Expected a positive finite integer.`);
+  if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes <= 0) {
+    throw new Error(`Invalid maxBodyBytes "${maxBodyBytes}". Expected a positive safe integer.`);
   }
 
   const verifySignature = createSignatureVerifier(secret);

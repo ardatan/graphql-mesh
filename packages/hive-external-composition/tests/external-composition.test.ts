@@ -9,6 +9,7 @@ import {
   createExternalCompositionHandler,
   DEFAULT_HOST,
   DEFAULT_PORT,
+  extractPublicSdl,
   resolveConfigFromEnv,
   SIGNATURE_HEADER_NAME,
   signHivePayload,
@@ -897,6 +898,180 @@ describe('@graphql-mesh/hive-external-composition', () => {
       }
       expect(result.result.sdl).toContain('directive @transport(mode: String!) on FIELD');
       expect(validateSDL(parse(result.result.sdl))).toEqual([]);
+    });
+
+    it('prefers Connectors @source baseURL over @transport location when Hive omits url', () => {
+      const sdl = /* GraphQL */ `
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
+          @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+          @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+          @transport(
+            subgraph: "users"
+            kind: "connect"
+            location: "https://transport.example.com"
+            options: { timeout: 5000 }
+          )
+          @source(name: "usersApi", http: { baseURL: "https://source.example.com" })
+
+        scalar TransportOptions
+        directive @transport(
+          subgraph: String!
+          kind: String!
+          location: String
+          headers: [[String]]
+          options: TransportOptions
+        ) repeatable on SCHEMA
+
+        type Query {
+          user(id: ID!): User
+            @connect(
+              source: "usersApi"
+              http: { GET: "/users/{$args.id}" }
+              selection: "id name"
+              entity: true
+            )
+        }
+
+        type User @key(fields: "id") {
+          id: ID!
+          name: String
+        }
+      `;
+
+      const withoutUrl = composeSubgraphsForHive([{ name: 'users', url: null, sdl }]);
+      expect(withoutUrl.type).toBe('success');
+      if (withoutUrl.type !== 'success') {
+        return;
+      }
+      expect(withoutUrl.result.supergraph).toContain(
+        '@join__graph(name: "users", url: "https://source.example.com")',
+      );
+
+      const withExplicitUrl = composeSubgraphsForHive([
+        { name: 'users', url: 'https://hive.example.com', sdl },
+      ]);
+      expect(withExplicitUrl.type).toBe('success');
+      if (withExplicitUrl.type !== 'success') {
+        return;
+      }
+      expect(withExplicitUrl.result.supergraph).toContain(
+        '@join__graph(name: "users", url: "https://hive.example.com")',
+      );
+    });
+
+    it('leaves unrecognized schema directives visible so Guild rejects unknown directives', () => {
+      const result = composeSubgraphsForHive([
+        {
+          name: 'invalid',
+          url: 'https://invalid.example.com/graphql',
+          sdl: /* GraphQL */ `
+            schema @missing {
+              query: Query
+            }
+            type Query {
+              ok: Boolean
+            }
+          `,
+        },
+      ]);
+
+      expect(result.type).toBe('failure');
+      if (result.type !== 'failure') {
+        return;
+      }
+      expect(result.result.errors.some(e => e.message.includes('missing'))).toBe(true);
+    });
+
+    it('updates an existing Mesh core @link on a later extend schema without duplicating it', () => {
+      const splitSchemaSdl = /* GraphQL */ `
+        schema {
+          query: Query
+        }
+
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key"])
+          @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+          @transport(subgraph: "geo", kind: "sql", location: "postgres://localhost/db")
+
+        scalar TransportOptions
+        directive @transport(
+          subgraph: String!
+          kind: String!
+          location: String
+          headers: [[String]]
+          options: TransportOptions
+        ) repeatable on SCHEMA
+
+        type Query {
+          city(id: ID!): City
+        }
+
+        type City @key(fields: "id") {
+          id: ID!
+          name: String!
+        }
+      `;
+
+      const result = composeSubgraphsForHive([
+        { name: 'geo', url: 'postgres://localhost/db', sdl: splitSchemaSdl },
+      ]);
+      expect(result.type).toBe('success');
+      if (result.type !== 'success') {
+        return;
+      }
+      expect(result.result.supergraph).toContain('name: "transport"');
+      expect(result.result.supergraph).toContain('kind: "sql"');
+      expect(validateSDL(parse(result.result.sdl))).toEqual([]);
+    });
+
+    it('preserves executable @transport in public SDL even when Mesh transport metadata is also present', () => {
+      const mixedSupergraph = /* GraphQL */ `
+        schema
+          @link(url: "https://specs.apollo.dev/link/v1.0")
+          @link(url: "https://specs.apollo.dev/join/v0.5", for: EXECUTION)
+          @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+          @join__directive(
+            graphs: [GEO]
+            name: "transport"
+            args: { kind: "sql", location: "postgres://localhost/db" }
+          ) {
+          query: Query
+        }
+
+        directive @join__graph(name: String!, url: String!) on ENUM_VALUE
+        directive @join__type(graph: join__Graph!) repeatable on OBJECT
+        directive @join__directive(
+          graphs: [join__Graph!]
+          name: String!
+          args: join__DirectiveArguments
+        ) repeatable on SCHEMA
+        scalar join__DirectiveArguments
+        directive @link(
+          url: String
+          for: link__Purpose
+          import: [link__Import]
+        ) repeatable on SCHEMA
+        scalar link__Import
+        enum link__Purpose {
+          SECURITY
+          EXECUTION
+        }
+        enum join__Graph {
+          GEO @join__graph(name: "geo", url: "postgres://localhost/db")
+          SHIPPING @join__graph(name: "shipping", url: "https://shipping.example.com/graphql")
+        }
+
+        directive @transport(mode: String!) on FIELD
+
+        type Query @join__type(graph: GEO) @join__type(graph: SHIPPING) {
+          ok: Boolean
+        }
+      `;
+
+      const publicSdl = extractPublicSdl(mixedSupergraph);
+      expect(publicSdl).toContain('directive @transport(mode: String!) on FIELD');
+      expect(validateSDL(parse(publicSdl))).toEqual([]);
     });
   });
 });
