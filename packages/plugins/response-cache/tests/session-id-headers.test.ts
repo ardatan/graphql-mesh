@@ -1,4 +1,5 @@
 import type { ExecutionResult } from 'graphql';
+import { GraphQLError } from 'graphql';
 import { createSchema, createYoga } from 'graphql-yoga';
 import { createGatewayRuntime, useCustomFetch } from '@graphql-hive/gateway-runtime';
 import { getUnifiedGraphGracefully } from '@graphql-mesh/fusion-composition';
@@ -1222,6 +1223,381 @@ describe('@cacheControl scope and abstract type locations', () => {
     expect(res2.status).toBe(200);
     expect(await res2.json()).toMatchObject({
       extensions: { responseCache: { hit: false, didCache: false } },
+    });
+  });
+
+  it('ignores NaN in configured abstract-type TTLs while keeping 0 as an explicit TTL', async () => {
+    const upstreamSchema = createSchema({
+      typeDefs: /* GraphQL */ `
+        interface Media {
+          id: ID!
+          title: String!
+        }
+        type Book implements Media {
+          id: ID!
+          title: String!
+        }
+        type Query {
+          media: Media
+        }
+      `,
+      resolvers: {
+        Query: {
+          media: () => ({ __typename: 'Book', id: 'b1', title: 'Dune' }),
+        },
+        Media: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+      },
+    });
+    await using upstreamServer = createYoga({ schema: upstreamSchema });
+    const supergraph = getUnifiedGraphGracefully([
+      {
+        name: 'upstream',
+        schema: upstreamSchema,
+        url: 'http://localhost:4001/graphql',
+      },
+    ]);
+
+    const nanCache = createMemoryCache();
+    await using gwNan = createGatewayRuntime({
+      supergraph,
+      plugins: ctx => [
+        useCustomFetch((url, options) => upstreamServer.fetch(url, options)),
+        useMeshResponseCache({
+          ...ctx,
+          cache: nanCache,
+          ttl: 0,
+          includeExtensionMetadata: true,
+          ttlPerCoordinate: [{ coordinate: 'Media', ttl: Number.NaN }],
+        }),
+      ],
+    });
+    const nanRes = await gwNan.fetch('http://localhost:4000/graphql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: '{ media { __typename id title } }' }),
+    });
+    expect(nanRes.status).toBe(200);
+    expect(await nanRes.json()).toMatchObject({
+      data: { media: { __typename: 'Book', id: 'b1', title: 'Dune' } },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+
+    const zeroCache = createMemoryCache();
+    await using gwZero = createGatewayRuntime({
+      supergraph,
+      plugins: ctx => [
+        useCustomFetch((url, options) => upstreamServer.fetch(url, options)),
+        useMeshResponseCache({
+          ...ctx,
+          cache: zeroCache,
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+          ttlPerCoordinate: [{ coordinate: 'Media', ttl: 0 }],
+        }),
+      ],
+    });
+    const zeroRes = await gwZero.fetch('http://localhost:4000/graphql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: '{ media { __typename id title } }' }),
+    });
+    expect(zeroRes.status).toBe(200);
+    expect(await zeroRes.json()).toMatchObject({
+      data: { media: { __typename: 'Book', id: 'b1', title: 'Dune' } },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+  });
+
+  it('enforces PRIVATE scope when a concrete implementer marks a field selected through an interface', async () => {
+    const upstreamSchema = createSchema({
+      typeDefs: /* GraphQL */ `
+        scalar link__Import
+        directive @link(url: String!, import: [link__Import]) repeatable on SCHEMA
+        directive @composeDirective(name: String!) repeatable on SCHEMA
+
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.1", import: ["@composeDirective"])
+          @link(url: "https://specs.graphql-mesh.dev/cache/v0.1", import: ["@cacheControl"])
+          @composeDirective(name: "@cacheControl")
+
+        enum CacheControlScope {
+          PUBLIC
+          PRIVATE
+        }
+
+        directive @cacheControl(
+          maxAge: Int
+          scope: CacheControlScope
+          inheritMaxAge: Boolean
+        ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
+
+        interface Item {
+          id: ID!
+          price: Int!
+          label: String!
+        }
+
+        type PricedProduct implements Item {
+          id: ID!
+          price: Int! @cacheControl(scope: PRIVATE)
+          label: String!
+        }
+
+        type FreeItem implements Item {
+          id: ID!
+          price: Int!
+          label: String!
+        }
+
+        type Query {
+          item: Item
+        }
+      `,
+      resolvers: {
+        Query: {
+          item: () => ({ __typename: 'PricedProduct', id: 'p1', price: 99, label: 'Widget' }),
+        },
+        Item: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+      },
+    });
+    const supergraph = getUnifiedGraphGracefully([
+      {
+        name: 'upstream',
+        schema: upstreamSchema,
+        url: 'http://localhost:4001/graphql',
+      },
+    ]);
+    await using upstreamServer = createYoga({ schema: upstreamSchema });
+    const cache = createMemoryCache();
+    await using gw = createGatewayRuntime({
+      supergraph,
+      plugins: ctx => [
+        useCustomFetch((url, options) => upstreamServer.fetch(url, options)),
+        useMeshResponseCache({
+          ...ctx,
+          cache,
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+          session: req => req.headers.get('x-session'),
+        }),
+      ],
+    });
+
+    async function exec(query: string, sessionHeader?: string) {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (sessionHeader != null) {
+        headers['x-session'] = sessionHeader;
+      }
+      const res = await gw.fetch('http://localhost:4000/graphql', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ query }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as ExecutionResult;
+    }
+
+    // Aliased concrete PRIVATE field selected on interface: must NOT cache anonymously
+    await expect(exec('{ item { __typename id amount: price } }')).resolves.toMatchObject({
+      data: { item: { __typename: 'PricedProduct', id: 'p1', amount: 99 } },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    await expect(exec('{ item { __typename id amount: price } }')).resolves.toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+
+    // With a session, caches per session
+    await expect(exec('{ item { __typename id amount: price } }', 'user-1')).resolves.toMatchObject(
+      {
+        extensions: { responseCache: { hit: false, didCache: true, ttl: 60_000 } },
+      },
+    );
+    await expect(exec('{ item { __typename id amount: price } }', 'user-1')).resolves.toMatchObject(
+      {
+        extensions: { responseCache: { hit: true } },
+      },
+    );
+
+    // Non-private interface field stays cacheable anonymously
+    await expect(exec('{ item { __typename id label } }')).resolves.toMatchObject({
+      data: { item: { __typename: 'PricedProduct', id: 'p1', label: 'Widget' } },
+      extensions: { responseCache: { hit: false, didCache: true, ttl: 60_000 } },
+    });
+    await expect(exec('{ item { __typename id label } }')).resolves.toMatchObject({
+      extensions: { responseCache: { hit: true } },
+    });
+  });
+
+  it('memoizes visited fragments on diamond fragment DAGs and respects skipped spreads', async () => {
+    const upstreamSchema = createCacheControlSubgraph();
+    await using yoga = createYoga({
+      schema: upstreamSchema,
+      plugins: [
+        useMeshResponseCache({
+          cache: createMemoryCache(),
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+          session: () => null,
+        }),
+      ],
+    });
+
+    // 28-level binary diamond DAG: 2^28 paths without memoization, 29 nodes with memoization
+    const depth = 28;
+    const fragments: string[] = [];
+    for (let i = 0; i < depth; i++) {
+      fragments.push(`fragment F${i} on Product { ...F${i + 1} ...F${i + 1} }`);
+    }
+    fragments.push(`fragment F${depth} on Product { secret: costPrice }`);
+    const diamondQuery = `query { product { id ...F0 } }\n${fragments.join('\n')}`;
+
+    const diamondRes = await yoga.fetch('http://localhost:4000/graphql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: diamondQuery }),
+    });
+    expect(diamondRes.status).toBe(200);
+    expect(await diamondRes.json()).toMatchObject({
+      data: { product: { id: 'p1', secret: 99 } },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+
+    // A skipped spread must not prevent a later included spread of the same fragment from running
+    const skippedThenIncluded = /* GraphQL */ `
+      query {
+        product {
+          id
+          ...SecretLeaf @skip(if: true)
+          ...SecretLeaf
+        }
+      }
+      fragment SecretLeaf on Product {
+        secret: costPrice
+      }
+    `;
+    const skipRes = await yoga.fetch('http://localhost:4000/graphql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: skippedThenIncluded }),
+    });
+    expect(skipRes.status).toBe(200);
+    expect(await skipRes.json()).toMatchObject({
+      data: { product: { id: 'p1', secret: 99 } },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+  });
+
+  it('resets per-context directive TTL and private state across SCHEMA_RELOAD retries', async () => {
+    function buildMediaSchema(directiveArgs: string) {
+      return createSchema({
+        typeDefs: /* GraphQL */ `
+          enum CacheControlScope {
+            PUBLIC
+            PRIVATE
+          }
+          directive @cacheControl(
+            maxAge: Int
+            scope: CacheControlScope
+            inheritMaxAge: Boolean
+          ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
+
+          interface Media @cacheControl(${directiveArgs}) {
+            id: ID!
+            title: String!
+          }
+          type Book implements Media {
+            id: ID!
+            title: String!
+          }
+          type Query {
+            media: Media
+          }
+        `,
+        resolvers: {
+          Query: {
+            media: () => ({ __typename: 'Book', id: 'b1', title: 'Dune' }),
+          },
+          Media: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        },
+      });
+    }
+
+    const schemaV1 = buildMediaSchema('maxAge: 0, scope: PRIVATE');
+    const schemaV2 = buildMediaSchema('maxAge: 30');
+    let currentSchema = schemaV1;
+    let attempt = 0;
+
+    // Mimics Hive Gateway useRetryOnSchemaReload: retries paramsHandler with the same context
+    const execHandlerByContext = new WeakMap<object, () => unknown>();
+    await using yoga = createYoga({
+      schema: () => currentSchema,
+      plugins: [
+        {
+          onParams({ request, params, context, paramsHandler }) {
+            execHandlerByContext.set(context as object, () =>
+              paramsHandler({ request, params, context: context as any }),
+            );
+          },
+          onExecute({ args, setExecuteFn }) {
+            attempt += 1;
+            if (attempt === 1) {
+              setExecuteFn(() => ({
+                errors: [
+                  new GraphQLError('Schema reloaded', {
+                    extensions: { code: 'SCHEMA_RELOAD' },
+                  }),
+                ],
+              }));
+            } else {
+              args.schema = currentSchema;
+            }
+          },
+          onExecutionResult({ context, result, setResult }) {
+            const execHandler = execHandlerByContext.get(context as object);
+            if (
+              execHandler &&
+              !Array.isArray(result) &&
+              'errors' in result &&
+              result.errors?.some(e => e.extensions?.code === 'SCHEMA_RELOAD')
+            ) {
+              currentSchema = schemaV2;
+              execHandlerByContext.delete(context as object);
+              return Promise.resolve(execHandler()).then(retryResult => {
+                setResult(retryResult as ExecutionResult);
+              });
+            }
+          },
+        },
+        useMeshResponseCache({
+          cache: createMemoryCache(),
+          ttl: 120_000,
+          includeExtensionMetadata: true,
+          session: () => null,
+        }),
+      ],
+    });
+
+    const query = '{ media { __typename id title } }';
+    const res1 = await yoga.fetch('http://localhost:4000/graphql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query }),
+    });
+    expect(res1.status).toBe(200);
+    expect(attempt).toBe(2);
+    expect(await res1.json()).toMatchObject({
+      data: { media: { __typename: 'Book', id: 'b1', title: 'Dune' } },
+      extensions: { responseCache: { hit: false, didCache: true, ttl: 30_000 } },
+    });
+
+    const res2 = await yoga.fetch('http://localhost:4000/graphql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query }),
+    });
+    expect(res2.status).toBe(200);
+    expect(await res2.json()).toMatchObject({
+      extensions: { responseCache: { hit: true } },
     });
   });
 });

@@ -73,6 +73,10 @@ function readCacheControlHint(
   return { maxAgeMs, scope, inheritMaxAge };
 }
 
+function isValidTtl(value: unknown): value is number {
+  return typeof value === 'number' && !Number.isNaN(value);
+}
+
 function getSchemaCacheControlHints(schema: GraphQLSchema): SchemaCacheControlHints {
   const cached = schemaCacheControlCache.get(schema);
   if (cached) {
@@ -214,7 +218,11 @@ function applyCacheControlOperationHints(params: {
     if (hint?.inheritMaxAge) {
       return undefined;
     }
-    return hint?.maxAgeMs ?? configuredTtlPerCoordinate[typeName];
+    if (isValidTtl(hint?.maxAgeMs)) {
+      return hint.maxAgeMs;
+    }
+    const configured = configuredTtlPerCoordinate[typeName];
+    return isValidTtl(configured) ? configured : undefined;
   }
 
   function getFieldScope(coordinate: string): CacheControlScope | undefined {
@@ -226,10 +234,14 @@ function applyCacheControlOperationHints(params: {
     if (hint?.inheritMaxAge) {
       return undefined;
     }
-    return hint?.maxAgeMs ?? configuredTtlPerCoordinate[coordinate];
+    if (isValidTtl(hint?.maxAgeMs)) {
+      return hint.maxAgeMs;
+    }
+    const configured = configuredTtlPerCoordinate[coordinate];
+    return isValidTtl(configured) ? configured : undefined;
   }
 
-  const activeFragments = new Set<string>();
+  const visitedFragments = new Set<string>();
 
   function walkSelectionSet(selectionSet: SelectionSetNode, parentType: GraphQLCompositeType) {
     if (getTypeScope(parentType.name) === 'PRIVATE') {
@@ -258,9 +270,9 @@ function applyCacheControlOperationHints(params: {
         }
         const directFieldHint = schemaHints.fields.get(coordinate);
         const hasDirectFieldTtl =
-          directFieldHint?.maxAgeMs !== undefined ||
+          isValidTtl(directFieldHint?.maxAgeMs) ||
           directFieldHint?.inheritMaxAge === true ||
-          coordinate in configuredTtlPerCoordinate;
+          isValidTtl(configuredTtlPerCoordinate[coordinate]);
         for (const iface of parentType.getInterfaces()) {
           const ifaceCoordinate = `${iface.name}.${fieldName}`;
           if (directFieldScope == null && getFieldScope(ifaceCoordinate) === 'PRIVATE') {
@@ -270,6 +282,29 @@ function applyCacheControlOperationHints(params: {
             const ifaceFieldTtl = getFieldTtlMs(ifaceCoordinate);
             if (ifaceFieldTtl != null) {
               onTtl(ifaceFieldTtl);
+            }
+          }
+        }
+        if (isInterfaceType(parentType)) {
+          for (const possibleType of schema.getPossibleTypes(parentType)) {
+            const concreteCoordinate = `${possibleType.name}.${fieldName}`;
+            const concreteFieldScope = getFieldScope(concreteCoordinate);
+            if (concreteFieldScope === 'PRIVATE') {
+              onPrivate();
+              break;
+            }
+            if (concreteFieldScope == null) {
+              let inheritedPrivate = false;
+              for (const concreteIface of possibleType.getInterfaces()) {
+                if (getFieldScope(`${concreteIface.name}.${fieldName}`) === 'PRIVATE') {
+                  inheritedPrivate = true;
+                  break;
+                }
+              }
+              if (inheritedPrivate) {
+                onPrivate();
+                break;
+              }
             }
           }
         }
@@ -297,7 +332,7 @@ function applyCacheControlOperationHints(params: {
         }
       } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
         const fragName = selection.name.value;
-        if (activeFragments.has(fragName)) {
+        if (visitedFragments.has(fragName)) {
           continue;
         }
         const fragment = fragmentsByName.get(fragName);
@@ -306,9 +341,8 @@ function applyCacheControlOperationHints(params: {
         }
         const fragType = schema.getType(fragment.typeCondition.name.value);
         if (fragType && isCompositeType(fragType)) {
-          activeFragments.add(fragName);
+          visitedFragments.add(fragName);
           walkSelectionSet(fragment.selectionSet, fragType);
-          activeFragments.delete(fragName);
         }
       }
     }
@@ -637,6 +671,9 @@ export default function useMeshResponseCache(
   const headerTtlByContext = new WeakMap<object, number>();
 
   function takeMinTtl(map: WeakMap<object, number>, context: object, ttl: number) {
+    if (!isValidTtl(ttl)) {
+      return;
+    }
     const current = map.get(context);
     if (current == null || ttl < current) {
       map.set(context, ttl);
@@ -740,6 +777,14 @@ export default function useMeshResponseCache(
   const envelopOnExecute = plugin.onExecute;
   plugin.onExecute = function onExecuteWithMeshSelectors(payload) {
     const context = payload.args.contextValue as GatewayContext;
+    if (context && typeof context === 'object') {
+      // Clear per-attempt state so retries (e.g. SCHEMA_RELOAD reusing the same context)
+      // compute TTL and privacy strictly from the current schema and execution attempt.
+      selectorTtlByContext.delete(context as object);
+      directiveTtlByContext.delete(context as object);
+      privateOperationByContext.delete(context as object);
+      headerTtlByContext.delete(context as object);
+    }
     if (meshSchemaSelectors.length > 0) {
       applyMeshSelectorTtls({
         schema: payload.args.schema,
