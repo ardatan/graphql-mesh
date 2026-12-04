@@ -131,7 +131,8 @@ const schema = await buildSubgraphSchema(
     resolvers: {
       Query: {
         // Example: hand-owned @lookup entry beside directive-driven fields
-        reviewById: (_root, { id }, ctx) => ctx.reviews.load(id)
+        // (getReviewById is your own data access; no extra Yoga context is needed)
+        reviewById: (_root, { id }) => getReviewById(id)
       }
     }
   },

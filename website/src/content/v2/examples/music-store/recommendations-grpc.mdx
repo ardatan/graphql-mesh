@@ -169,15 +169,14 @@ directive @protobuf__rpc(
 
 scalar TransportOptions
 
-schema
-  @transport(subgraph: "recommendations", kind: "protobuf", location: "http://localhost:50051") {
+schema @transport(subgraph: "recommendations", kind: "protobuf", location: "localhost:50051") {
   query: Query
 }
 
 type Query {
   recommendation(trackId: ID!): Recommendation!
     @protobuf__rpc(
-      service: "Recommendations"
+      service: "recommendations.Recommendations"
       method: "GetRecommendation"
       args: """
       1(string): $args.trackId

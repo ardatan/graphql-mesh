@@ -131,7 +131,10 @@ test('rewriteInternalLinks rewrites Markdown, multiline, inline-code labels, ima
 test('generated agent-flow.md twin rewrites links against its own canonical base URL (prod or preview)', () => {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const agentFlowTwin = path.resolve(__dirname, '../public/v2/ai/agent-flow.md');
-  if (!fs.existsSync(agentFlowTwin)) return;
+  assert.ok(
+    fs.existsSync(agentFlowTwin),
+    'missing generated public/v2/ai/agent-flow.md; run "yarn generate:llm-docs" first',
+  );
 
   const content = fs.readFileSync(agentFlowTwin, 'utf8');
   const canonicalMatch = /^canonical:\s*"([^"]+)"/m.exec(content);
@@ -352,7 +355,10 @@ test('buildPrompt handles split registry and serve pages with matching single sk
 test('generated llms.txt orders Build your Subgraph paths as Generate -> Hand-write -> Generate-then-edit', () => {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const llmsPath = path.resolve(__dirname, '../public/llms.txt');
-  if (!fs.existsSync(llmsPath)) return;
+  assert.ok(
+    fs.existsSync(llmsPath),
+    'missing generated public/llms.txt; run "yarn generate:llm-docs" first',
+  );
 
   const content = fs.readFileSync(llmsPath, 'utf8');
   const genIdx = content.indexOf('/v2/paths/generate.md');
@@ -403,7 +409,10 @@ test('generated llms.txt links all point at the same origin as the generated twi
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const llmsPath = path.resolve(__dirname, '../public/llms.txt');
   const twinPath = path.resolve(__dirname, '../public/v2/ai/agent-flow.md');
-  if (!fs.existsSync(llmsPath) || !fs.existsSync(twinPath)) return;
+  assert.ok(
+    fs.existsSync(llmsPath) && fs.existsSync(twinPath),
+    'missing generated llms.txt or agent-flow.md; run "yarn generate:llm-docs" first',
+  );
 
   const canonical = /^canonical:\s*"([^"]+)"/m.exec(fs.readFileSync(twinPath, 'utf8'));
   assert.ok(canonical, 'expected canonical frontmatter in agent-flow.md');
@@ -430,6 +439,48 @@ test('default OG and Twitter metadata use the production OG image and a large su
   assert.equal(png.subarray(1, 4).toString('ascii'), 'PNG');
   assert.equal(png.readUInt32BE(16), 1200);
   assert.equal(png.readUInt32BE(20), 630);
+});
+
+test('For Agents menu resolves absolute URLs, limits page prompts to /v2 routes, and clears stale fallback text', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const menu = fs.readFileSync(
+    path.resolve(__dirname, '../src/components/for-agents-menu.tsx'),
+    'utf8',
+  );
+  assert.match(menu, /new URL\(path, window\.location\.origin\)\.href/);
+  assert.match(menu, /buildPrompt\([\s\S]*resolveAbsoluteUrl[\s\S]*\)/);
+  assert.match(menu, /pathname === '\/v2' \|\| pathname\.startsWith\('\/v2\/'\)/);
+  assert.match(menu, /\{hasPagePrompt \? \(/);
+  assert.match(menu, /setFallbackText\(null\);\s*setStatus\('idle'\);[\s\S]*\[pathname\]/);
+
+  const refs = fs.readFileSync(
+    path.resolve(__dirname, '../src/components/v2-directive-ref.tsx'),
+    'utf8',
+  );
+  assert.match(refs, /group-hover\/ref:block group-focus-visible\/ref:block/);
+});
+
+test('published skills keep shell commands runnable and document the Router 2.15 Connect gate', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const skillsDir = path.resolve(__dirname, '../skills');
+  for (const name of fs.readdirSync(skillsDir)) {
+    const body = fs.readFileSync(path.join(skillsDir, name, 'SKILL.md'), 'utf8');
+    assert.doesNotMatch(body, /< \w[\w-]* >/, `${name} has a spaced placeholder like "< name >"`);
+    assert.match(body, /^name: .+\n(?:description: [\s\S]+?)---/m, `${name} needs frontmatter`);
+  }
+
+  const router = fs.readFileSync(
+    path.join(skillsDir, 'mesh-v2-serve-apollo-router', 'SKILL.md'),
+    'utf8',
+  );
+  assert.match(router, /preview_connect_v0_4: true/);
+  assert.match(router, /2\.16\.0/);
+
+  const hive = fs.readFileSync(
+    path.join(skillsDir, 'mesh-v2-publish-hive-console', 'SKILL.md'),
+    'utf8',
+  );
+  assert.match(hive, /If it is registered, continue/);
 });
 
 test('hover reference dictionary terms all have plain-ASCII descriptions and valid target pages and anchors', () => {

@@ -87,11 +87,14 @@ Transforms that rename GraphQL args rewrite `$args` / `$this` inside these binde
 
 ### Scenario: nested field from parent key (Music Store Reviews)
 
-`Track` is a join stub (`@key` resolvable false). Reviews come from REST using `$this.id`:
+`Track` keeps a resolvable `@key` and a type-level entity connector that returns `$this.id`, so the
+gateway can enter this subgraph from the catalog key. Reviews come from REST using `$this.id`:
 
 {/* prettier-ignore */}
 ```graphql
-type Track @key(fields: "id", resolvable: false) {
+type Track
+  @key(fields: "id")
+  @connect(selection: "id: $this.id") {
   id: ID!
   reviews: [Review!]
     @connect(

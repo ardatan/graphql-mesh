@@ -25,15 +25,19 @@ hand-written join SDL -- not a gateway-only resolver dump. Compose already treat
 ## Prefer entity joins
 
 1. Own the hub type in one subgraph (Music Store catalog stamps `Track @key`).
-2. Other subgraphs contribute fields with `resolvable: false` stubs or `entity: true` / protocol
-   entity binders ([Entity resolution](/v2/concepts/federation#entity-resolution)).
+2. Other subgraphs contribute fields with a resolvable `@key` plus a type-level entity binder
+   (`@connect(selection: "id: $this.id")`, or `entity: true` / protocol binders) so the gateway can
+   enter them from the hub type ([Entity resolution](/v2/concepts/federation#entity-resolution)).
+   Keep `resolvable: false` for reference-only stubs that add no fields.
 3. Optional join-only file (no `Query`) for polymorphic references -- FHIR
    `reference-resource.graphql` is the supporting example ([FHIR](/v2/examples/fhir)).
 
 {/* prettier-ignore */}
 ```graphql
 # reviews.graphql -- extend Track owned by catalog
-type Track @key(fields: "id", resolvable: false) {
+type Track
+  @key(fields: "id")
+  @connect(selection: "id: $this.id") {
   id: ID!
   reviews: [Review!]
     @connect(
@@ -56,8 +60,9 @@ cannot express the field.
 **`additionalTypeDefs` is optional.** Three paths for the same kind of hop:
 
 1. Compose `additionalTypeDefs` with `@resolveTo` (inline in `mesh.config.ts`)
-2. Extra subgraph `.graphql` with `@resolveTo` (wire as its own Compose subgraph entry, or merge
-   into existing hand SDL) -- preferred when you want checked-in SDL and registry publish UX
+2. Extra subgraph `.graphql` with `@resolveTo` that declares the types it extends (each `schema:`
+   entry is built on its own, or merge into existing hand SDL) -- preferred when you want checked-in
+   SDL and registry publish UX
 3. Type-only `additionalTypeDefs` (or subgraph type extensions) + Hive Gateway `additionalResolvers`
    with the
    [in-context SDK](/v2/examples/first-gateway/extending-schema#in-context-sdk-contextsourcequery)
@@ -85,7 +90,9 @@ extend type Book {
 }
 ```
 
-Wire the file as its own Compose subgraph entry (or merge into an existing hand SDL):
+This file only extends types owned by other subgraphs, so it is not a standalone subgraph. Wire it
+with `additionalTypeDefs`, which Compose applies after composing the real subgraphs (do not list it
+under `subgraphs`):
 
 ```ts filename="mesh.config.ts"
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
@@ -93,10 +100,10 @@ import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
 export const composeConfig = defineComposeConfig({
   subgraphs: [
     { name: 'catalog', schema: './catalog.graphql' },
-    { name: 'authors', schema: './authors.graphql' },
-    // Gateway-local extensions with @resolveTo
-    { name: 'extensions', schema: './extensions.graphql' }
-  ]
+    { name: 'authors', schema: './authors.graphql' }
+  ],
+  // Gateway-local extensions with @resolveTo
+  additionalTypeDefs: './extensions.graphql'
 })
 ```
 

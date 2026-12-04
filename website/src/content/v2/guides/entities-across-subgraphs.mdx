@@ -37,13 +37,13 @@ Same idea as [Federation](/v2/concepts/federation) / [Schema Stitching](/v2/conc
 merging: identify the object once, fill missing fields from other subgraphs. Mesh emits and accepts
 Federation-ready SDL so those hops work on a federation gateway.
 
-| Goal                        | Prefer                                                                                          |
-| --------------------------- | ----------------------------------------------------------------------------------------------- |
-| Name the shared object      | <DirectiveRef name="key" /> on the type                                                         |
-| One-object entry (ById)     | Federation `@lookup` / `@is` / `@internal`, or Connect / protocol `entity: true` / `$this` maps |
-| List / batch entry (ByIds)  | Type Merging <DirectiveRef name="merge" />, or batched Connect / protocol maps                  |
-| Contribute fields on a stub | `@key(..., resolvable: false)` + Connect / protocol on the field                                |
-| Non-entity field delegation | <DirectiveRef name="resolveTo" /> or Hive `additionalResolvers`                                 |
+| Goal                           | Prefer                                                                                          |
+| ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| Name the shared object         | <DirectiveRef name="key" /> on the type                                                         |
+| One-object entry (ById)        | Federation `@lookup` / `@is` / `@internal`, or Connect / protocol `entity: true` / `$this` maps |
+| List / batch entry (ByIds)     | Type Merging <DirectiveRef name="merge" />, or batched Connect / protocol maps                  |
+| Contribute fields to an entity | Resolvable `@key` + type-level entity connector, then Connect / protocol on the field           |
+| Non-entity field delegation    | <DirectiveRef name="resolveTo" /> or Hive `additionalResolvers`                                 |
 
 Concept deep-dive: [Entity resolution](/v2/concepts/federation#entity-resolution). Directive
 reference: [Directives](/v2/directives).
@@ -63,8 +63,9 @@ type Book @key(fields: "id") {
 }
 ```
 
-Another subgraph that only needs to **point at** a book (or add fields later) repeats the key. Use
-`resolvable: false` when this subgraph cannot fill the whole entity by itself:
+Another subgraph that only needs to **point at** a book repeats the key. Use `resolvable: false` for
+that reference-only stub: it adds no fields and cannot fill the entity by itself. A subgraph that
+**adds fields** keeps the key resolvable (see the next section):
 
 {/* prettier-ignore */}
 ```graphql
@@ -79,12 +80,16 @@ Composition unifies those definitions. The gateway uses the key when planning cr
 ## Contributing fields from another subgraph
 
 Any number of subgraphs can add fields to the same entity. Catalog might own product identity; a
-reviews subgraph adds `reviews` via an HTTP/REST Connector on the stub:
+reviews subgraph adds `reviews` via an HTTP/REST Connector. Because it contributes fields, it keeps
+a resolvable `@key` and a type-level entity connector that returns `$this.id`, so the gateway can
+enter `Product` from the catalog key:
 
 {/* prettier-ignore */}
 ```graphql
 # reviews.graphql
-type Product @key(fields: "id", resolvable: false) {
+type Product
+  @key(fields: "id")
+  @connect(selection: "id: $this.id") {
   id: ID!
   reviews: [Review]
     @connect(
@@ -153,7 +158,6 @@ type Product
       name
       description
     """
-    entity: true
   ) {
   id: ID!
   name: String

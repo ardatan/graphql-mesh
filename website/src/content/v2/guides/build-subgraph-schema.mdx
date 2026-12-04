@@ -166,7 +166,7 @@ type Query {
   # Unary RPC Recommendations.GetRecommendation
   recommendation(trackId: ID!): Recommendation!
     @protobuf__rpc(
-      service: "Recommendations"
+      service: "recommendations.Recommendations"
       method: "GetRecommendation"
       # Request field 1 = track_id on the wire
       args: """
@@ -282,6 +282,9 @@ import { loadProtobufSubgraph } from '@omnigraph/protobuf'
 export const composeConfig = defineComposeConfig({
   subgraphs: [
     {
+      name: 'recommendations',
+      // Join URL for the gateway: the Yoga process from step 3, not the gRPC upstream
+      routingUrl: 'http://localhost:4002/graphql',
       // Keep Generate:
       sourceHandler: loadProtobufSubgraph('recommendations', {
         type: 'grpc',

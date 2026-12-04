@@ -273,15 +273,14 @@ export const composeConfig = defineComposeConfig({
 
 Extend the same renamer (or add a second `createRenameTransform`):
 
-```ts filename="mesh.config.ts" {14-16}
+```ts filename="mesh.config.ts" {7}
 createRenameTransform({
   fieldRenamer: ({ typeName, fieldName }) => {
     if (typeName !== 'Query') return fieldName
-    if (fieldName.startsWith('AppController_')) {
-      return fieldName.slice('AppController_'.length)
-    }
-    if (fieldName === 'categories') return 'booksCategories'
-    return fieldName
+    const name = fieldName.startsWith('AppController_')
+      ? fieldName.slice('AppController_'.length)
+      : fieldName
+    return name === 'categories' ? 'booksCategories' : name
   }
 })
 ```

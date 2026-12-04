@@ -28,17 +28,22 @@ GraphQL arg **and** the binder in one edit (Automatic would do both via `createR
 {/* prettier-ignore */}
 ```diff
 type Query {
--  moviesByYear(year: Int!): [Movie!]!
-+  moviesByYear(releaseYear: Int!): [Movie!]!
+-  moviesByYear(year: Int!): MoviesResult!
++  moviesByYear(releaseYear: Int!): MoviesResult!
      @protobuf__rpc(
-       method: "Movies/ByYear"
+       service: "Example"
+       method: "GetMovies"
        args: """
--        year: $args.year
-+        year: $args.releaseYear
+         1(message): {
+-          2(int64): $args.year
++          2(int64): $args.releaseYear
+         }
        """
        selection: """
-         id
-         title
+         1(repeated message): result {
+           1(string): name
+           2(int64): year
+         }
        """
      )
 }
@@ -141,9 +146,10 @@ Optional later:
 Import those from the same Federation draft `@link` only when you need them -- full tables:
 [Directives: @lookup](/v2/directives#lookup).
 
-Automatic equivalent: `createFederationTransform({ Type: { key: ..., fields: ... } })` -- see
-[Entity resolution](/v2/concepts/federation#entity-resolution). Prefer Manual when the subgraph file
-is already under authorship (Hand-write / Generate-then-edit).
+Automatic equivalent for the example above:
+`createFederationTransform({ Product: { key: { fields: 'upc', resolveReference: { fieldName: 'product' } } } })`
+-- see [Entity resolution](/v2/concepts/federation#entity-resolution). Prefer Manual when the
+subgraph file is already under authorship (Hand-write / Generate-then-edit).
 
 ## Checklist after a hand transform
 

@@ -40,8 +40,8 @@ matching URL.
      Subgraph so it listens at `liveUrl`:
 
 ```bash
-pnpm exec mesh-compose --subgraph < name > -o < name > -subgraph.graphql
-pnpm exec hive-gateway subgraph --port 4001 < name > -subgraph.graphql
+pnpm exec mesh-compose --subgraph catalog -o catalog-subgraph.graphql
+pnpm exec hive-gateway subgraph --port 4001 catalog-subgraph.graphql
 ```
 
      (or host with `buildSubgraphSchema` from `@graphql-mesh/subgraph` on Yoga / Node).
@@ -63,6 +63,9 @@ subgraph endpoint:
 ```yaml
 supergraph:
   listen: 0.0.0.0:4000
+# Router 2.15.x only (Connect v0.4 preview gate); not needed on Router 2.16.0 and later
+connectors:
+  preview_connect_v0_4: true
 ```
 
 4. Start Apollo Router using the matching source:

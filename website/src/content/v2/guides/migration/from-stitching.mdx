@@ -149,22 +149,29 @@ into Mesh SDL.
 
 ### 2. Wire Compose (replace `stitchSchemas`)
 
-```ts {5-12}
+```ts {6-9,12-14}
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
 
 export const composeConfig = defineComposeConfig({
   subgraphs: [
     {
       name: 'users',
-      schema: './users.graphql'
+      schema: './users.graphql',
+      // Replaces `usersExecutor`: the gateway calls this upstream over HTTP
+      transport: { kind: 'http', location: 'http://localhost:4001/graphql' }
     },
     {
       name: 'posts',
-      schema: './posts.graphql'
+      schema: './posts.graphql',
+      transport: { kind: 'http', location: 'http://localhost:4002/graphql' }
     }
   ]
 })
 ```
+
+`transport` stamps `@transport` on each subgraph so the gateway knows where the service lives; it
+takes the place of the stitching `executor`. Add `routingUrl` only when the gateway-facing join URL
+differs from the upstream URL ([Composition: routingUrl](/v2/compose#routing-url)).
 
 ```bash
 # Supergraph for Hive Gateway / Apollo Router / registry
@@ -203,7 +210,13 @@ hive-gateway subgraph users-subgraph.graphql
 import { buildSubgraphSchema } from '@graphql-mesh/subgraph'
 import { readFileSync } from 'node:fs'
 
-const schema = await buildSubgraphSchema({ typeDefs: readFileSync('./users.graphql', 'utf8') })
+const schema = await buildSubgraphSchema({
+  typeDefs: readFileSync('./users.graphql', 'utf8'),
+  resolvers: {
+    // `@lookup` marks the entry field; your existing code still implements it
+    Query: { userById: (_root, { id }) => getUserById(id) }
+  }
+})
 // serve with Yoga / Apollo Server / …
 ```
 
@@ -317,8 +330,10 @@ as well -- see [Directives: @resolveTo](/v2/directives#resolveTo).
 - })
 + author: Author @resolveTo(
 +   sourceName: "authors"
++   sourceTypeName: "Query"
 +   sourceFieldName: "authorById"
 +   sourceArgs: { id: "{root.authorId}" }
++   requiredSelectionSet: "{ authorId }"
 + )
 ```
 

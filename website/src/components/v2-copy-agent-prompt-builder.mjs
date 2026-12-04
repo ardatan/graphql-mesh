@@ -306,7 +306,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         'Publish GraphQL Mesh subgraph SDL to Hive Console with @graphql-hive/cli (using external composition when Connectors are present) and serve on Hive Gateway or Apollo Router.';
       task =
         taskHint?.trim() ||
-        'Use the skill mesh-v2-publish-hive-console to check and publish my non-Connector Mesh subgraphs to Hive Console with these inputs: HIVE_TARGET, HIVE_TOKEN (from env), target gateway, subgraph names/schema paths, and matching --url values (use mesh-v2-hive-external-composition first if Connectors are present).';
+        'Use the skill mesh-v2-publish-hive-console to check and publish my Mesh subgraphs to Hive Console with these inputs: HIVE_TARGET, HIVE_TOKEN (from env), target gateway, subgraph names/schema paths, and matching --url values (if Connectors are present, register external composition first with mesh-v2-hive-external-composition).';
     } else {
       related = [
         docLink('/v2/serve/hive-gateway', 'Hive Gateway'),

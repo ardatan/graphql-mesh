@@ -171,10 +171,10 @@ createPrefixTransform({
 
 ```ts
 createNamingConventionTransform({
-  typeNames: 'PascalCase',
+  typeNames: 'pascalCase',
   fieldNames: 'camelCase',
   fieldArgumentNames: 'camelCase',
-  enumValues: 'UPPER_CASE'
+  enumValues: 'constantCase'
 })
 ```
 
@@ -187,7 +187,7 @@ Compose.
 createFilterTransform({
   rootFieldFilter: (typeName, fieldName) => !(typeName === 'Query' && fieldName === 'adminDump'),
   fieldFilter: (typeName, fieldName) => !(typeName === 'Customer' && fieldName === 'internalScore'),
-  typeFilter: typeName => typeName !== 'AdminDumpPayload'
+  typeFilter: type => type.name !== 'AdminDumpPayload'
 })
 
 // After filter, drop types that nothing references anymore:

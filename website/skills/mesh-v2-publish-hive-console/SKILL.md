@@ -1,18 +1,17 @@
 ---
 name: mesh-v2-publish-hive-console
 description: >-
-  Check and publish non-Connector GraphQL Mesh subgraph SDL files to Hive Console using
-  @graphql-hive/cli (hive schema:check and hive schema:publish), aligning --url with how subgraphs
-  run. Use when publishing GraphQL or non-Connect Mesh subgraphs to Hive Console; if Connectors are
-  present, use mesh-v2-hive-external-composition first.
+  Check and publish GraphQL Mesh subgraph SDL files to Hive Console using @graphql-hive/cli (hive
+  schema:check and hive schema:publish), aligning --url with how subgraphs run. Use when publishing
+  GraphQL or Mesh subgraphs to Hive Console; if Connectors are present, Hive Console external
+  composition must be registered first (mesh-v2-hive-external-composition).
 ---
 
 # GraphQL Mesh: publish to Hive Console
 
 ## Goal
 
-Check and publish GraphQL Mesh subgraph SDL files (without Connectors) to Hive Console with
-`@graphql-hive/cli`.
+Check and publish GraphQL Mesh subgraph SDL files to Hive Console with `@graphql-hive/cli`.
 
 Note on Connectors: if any subgraph uses Connectors (`@source` / `@connect`, Federation v2.14), Hive
 Console needs external composition first via the `mesh-v2-hive-external-composition` skill. External
@@ -25,6 +24,8 @@ directly.
 - `HIVE_TARGET`: `<org>/<project>/<target>` (or confirm a target-scoped token without `--target`)
 - `HIVE_TOKEN`: provided via environment variable (never pasted into code or chat)
 - Target gateway: `hive-gateway` | `apollo-router`
+- If any subgraph uses Connectors: whether Hive Console external composition is already registered
+  and its Test passed (`registered` | `not registered`)
 - Subgraphs list: for each subgraph:
   - `service`: subgraph name
   - `schema`: `.graphql` file path or `mesh.config.ts` subgraph name
@@ -34,9 +35,11 @@ directly.
 
 ## Ordered steps
 
-1. Inspect the subgraph SDL for `@source`, `@connect`, or Federation `v2.14`. If present, stop and
-   tell the user to set up external composition first with `mesh-v2-hive-external-composition`
-   (`/v2/registry/hive-console/external-composition`).
+1. Inspect the subgraph SDL for `@source`, `@connect`, or Federation `v2.14`. If present, confirm
+   Hive Console external composition is registered (the Test in Hive Console passed). If it is not
+   registered, stop and send the user to `mesh-v2-hive-external-composition`
+   (`/v2/registry/hive-console/external-composition`). If it is registered, continue with the
+   remaining steps.
 2. Ensure `@graphql-hive/cli` is installed as a devDependency:
 
 ```sh
@@ -46,7 +49,7 @@ npm i -D @graphql-hive/cli
 3. Emit subgraph SDL if any subgraph comes from `mesh.config.ts`:
 
 ```bash
-mesh-compose --subgraph < service > -o < service > -subgraph.graphql
+mesh-compose --subgraph catalog -o catalog-subgraph.graphql
 # or emit every subgraph in one run:
 mesh-compose --subgraph-all -o subgraphs
 ```

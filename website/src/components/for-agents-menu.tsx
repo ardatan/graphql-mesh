@@ -21,6 +21,10 @@ const TASK_HINTS: Record<string, string> = {
     'Author selective Mesh subgraph SDL for the described upstreams and compose it.',
 };
 
+function resolveAbsoluteUrl(path: string): string {
+  return new URL(path, window.location.origin).href;
+}
+
 function pageTitleFromDocument(): string | undefined {
   const title = document.title.replace(/\s+\|\s+GraphQL Mesh$/, '').trim();
   return title || undefined;
@@ -59,8 +63,12 @@ export function ForAgentsMenu({ className }: { className?: string }) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [fallbackText, setFallbackText] = useState<string | null>(null);
 
+  const hasPagePrompt = pathname === '/v2' || pathname.startsWith('/v2/');
+
   useEffect(() => {
     setOpen(false);
+    setFallbackText(null);
+    setStatus('idle');
   }, [pathname]);
 
   useEffect(() => {
@@ -80,7 +88,12 @@ export function ForAgentsMenu({ className }: { className?: string }) {
   }, [open]);
 
   const onCopy = useCallback(async () => {
-    const text = buildPrompt(pathname, pageTitleFromDocument(), TASK_HINTS[pathname]);
+    const text = buildPrompt(
+      pathname,
+      pageTitleFromDocument(),
+      TASK_HINTS[pathname],
+      resolveAbsoluteUrl,
+    );
     const ok = await copyText(text);
     if (ok) {
       setFallbackText(null);
@@ -122,9 +135,11 @@ export function ForAgentsMenu({ className }: { className?: string }) {
           role="menu"
           className="absolute right-0 z-30 mt-1 w-64 rounded-xl border border-beige-200 bg-white p-2 shadow-[0px_16px_32px_-12px_rgba(14,18,27,0.10)] dark:border-neutral-800 dark:bg-neutral-900"
         >
-          <button type="button" role="menuitem" className={itemClass} onClick={onCopy}>
-            {copyLabel}
-          </button>
+          {hasPagePrompt ? (
+            <button type="button" role="menuitem" className={itemClass} onClick={onCopy}>
+              {copyLabel}
+            </button>
+          ) : null}
           <Anchor href="/v2/ai/copy-prompt" className={itemClass}>
             Per-page prompts
           </Anchor>

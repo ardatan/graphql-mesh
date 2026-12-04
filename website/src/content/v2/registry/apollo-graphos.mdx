@@ -29,7 +29,9 @@ definitions](/v2/concepts/federation-definitions).
 - **Connectors version requirement:** <ConceptRef name="connectors">HTTP/REST
   Connectors</ConceptRef> (`@source` and `@connect` on `connect/v0.4`) require
   <ConceptRef name="federation">Federation</ConceptRef> **v2.14** (`2.14.1+`) and
-  <ApiRef name="apollo-router" /> **2.15.0+**.
+  <ApiRef name="apollo-router" /> **2.15.0+**. On Router 2.15.x, also set
+  `connectors.preview_connect_v0_4: true` in `router.yaml` (later versions do not need it; see
+  [Apollo Router](/v2/serve/apollo-router#with-apollo-graphos)).
 - **Non-Connect Mesh protocols:** Apollo Router executes Connectors and standard GraphQL subgraphs
   natively, but it does not execute `@sql`, `@protobuf__rpc`, `@mongo__*`, binary `@thrift__rpc`,
   Neo4j, or SOAP-as-Connect directives directly. Host each non-Connect Mesh subgraph with

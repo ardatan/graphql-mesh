@@ -108,21 +108,13 @@ then switch config.
 
 ### 2. Consume the edited subgraph for compose (config)
 
-Switch the subgraph entry from `sourceHandler` to **`schema:`** pointing at your edited file. Other
-subgraphs (still generated or already authored) stay beside it:
+Switch the subgraph entry from `sourceHandler` to **`schema:`** pointing at your edited file:
 
-```ts filename="mesh.config.ts" {7-10,12-16}
+```ts filename="mesh.config.ts" {6-8}
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
-import { loadSqlSubgraph } from '@omnigraph/sql'
 
 export const composeConfig = defineComposeConfig({
   subgraphs: [
-    {
-      // Still generated (or already owned)
-      sourceHandler: loadSqlSubgraph('chinook', {
-        endpoint: 'file:chinook.db'
-      })
-    },
     {
       // Generate-then-edit: Compose loads your checked-in SDL
       name: 'reviews',
@@ -130,6 +122,21 @@ export const composeConfig = defineComposeConfig({
     }
   ]
 })
+```
+
+Other subgraphs (still generated or already authored) stay beside it. For example, an existing SQL
+subgraph needs its own loader, transport, and database
+(`npm i @omnigraph/sql @graphql-mesh/transport-sql`):
+
+```ts filename="mesh.config.ts (optional second subgraph)"
+import { loadSqlSubgraph } from '@omnigraph/sql'
+
+// Add next to the reviews entry in `subgraphs`
+{
+  sourceHandler: loadSqlSubgraph('chinook', {
+    endpoint: 'file:chinook.db'
+  })
+}
 ```
 
 ```bash

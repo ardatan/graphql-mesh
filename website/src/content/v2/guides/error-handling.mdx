@@ -31,7 +31,7 @@ type Query {
       # Map non-2xx JSON bodies into GraphQL errors
       errors: {
         message: "$.message"
-        extensions: [{ name: "code", value: "$.code" }]
+        extensions: "code: $.code"
       }
     )
 }
@@ -59,15 +59,16 @@ Redacting stack traces, setting `maskError`, and correlating logs with traces ar
 features:
 
 ```ts filename="gateway.config.ts"
+import { GraphQLError } from 'graphql'
 import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
 
 export const gatewayConfig = defineGatewayConfig({
   // Hide internal stack traces from clients; keep detail in gateway logs / traces
   maskedErrors: {
-    maskError: (error, message) => ({
-      message,
-      extensions: { code: error.extensions?.code }
-    })
+    maskError: (error, message) =>
+      new GraphQLError(message, {
+        extensions: { code: (error as GraphQLError).extensions?.code }
+      })
   }
 })
 ```

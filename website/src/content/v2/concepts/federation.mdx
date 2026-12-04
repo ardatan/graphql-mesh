@@ -198,9 +198,11 @@ type Track @key(fields: "id") {
   name: String
 }
 
-# Reviews subgraph -- join stub + field Connect
+# Reviews subgraph -- resolvable key + type-level entity Connect, then the field Connect
 
-type Track @key(fields: "id", resolvable: false) {
+type Track
+  @key(fields: "id")
+  @connect(selection: "id: $this.id") {
   id: ID!
   reviews: [Review!]
     @connect(

@@ -99,6 +99,10 @@ GraphOS Uplink automatically:
 ```yaml filename="router.yaml"
 supergraph:
   listen: 0.0.0.0:4000
+# Router 2.15.x only: Connect v0.4 sits behind a preview gate.
+# Router 2.16.0 and later no longer need this setting.
+connectors:
+  preview_connect_v0_4: true
 ```
 
 ```bash
@@ -138,10 +142,13 @@ docker run -p 4000:4000 \
 For binary downloads, version tags, custom Rust builds, and usage reporting, see the
 [Hive Console Apollo Router integration docs](https://the-guild.dev/graphql/hive/docs/other-integrations/apollo-router).
 
+On Router 2.15.x builds, mount a `router.yaml` that sets `connectors.preview_connect_v0_4: true`
+(see the GraphOS section above) and pass it with `--config`. Router 2.16.0 and later do not need it.
+
 ## Local supergraph file
 
 For local development without a registry, compose once with [Composition](/v2/compose) and pass the
-file directly:
+file directly. Use the same `router.yaml` as above on Router 2.15.x (the Connect v0.4 gate):
 
 ```bash
 mesh-compose -o supergraph.graphql

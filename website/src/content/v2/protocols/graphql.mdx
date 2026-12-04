@@ -44,7 +44,7 @@ export const composeConfig = defineComposeConfig({
         // Optional: SDL file or URL instead of introspection
         // source: './users.graphql',
         operationHeaders: {
-          Authorization: 'Bearer {$env.USERS_TOKEN}'
+          Authorization: 'Bearer {env.USERS_TOKEN}'
         },
         // Set true when the upstream already speaks Federation
         federation: false
@@ -91,18 +91,24 @@ loadGraphQLHTTPSubgraph('users', {
 ```ts
 loadGraphQLHTTPSubgraph('users', {
   endpoint: 'http://localhost:4001/graphql',
+  // Load the schema from a file: with `useGETForQueries`, introspection would also use GET
+  source: './users.graphql',
   useGETForQueries: true,
   operationHeaders: {
-    Authorization: 'Bearer {$env.USERS_TOKEN}'
+    Authorization: 'Bearer {env.USERS_TOKEN}'
   }
 })
 ```
 
+`useGETForQueries` is a runtime transport option for queries. Without `source`, schema loading
+introspects with the same method, so pin the schema with `source` when you turn GET on.
+
 ## Serve
 
 Hive Gateway executes `kind: "http"` without an extra `transports` map entry in typical setups.
-Apollo Router can run the **supergraph** when every subgraph is Connect-compatible -- a GraphQL-HTTP
-subgraph alone does not make the graph Connect; it participates as Federation GraphQL.
+Apollo Router also serves supergraphs built from ordinary Federation GraphQL subgraphs, so a
+GraphQL-HTTP subgraph participates as a standard Federation subgraph. Connect-compatible SDL is
+required only for the subgraphs that Router must execute as Connectors (`@connect` / `@source`).
 
 <Callout type="info">
   Prefer Omnigraph loaders when the source is REST, SQL, gRPC, ... -- those emit Mesh / Connect

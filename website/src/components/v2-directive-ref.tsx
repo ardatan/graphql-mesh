@@ -57,7 +57,7 @@ function RefLink({
       {body}
       <span
         role="tooltip"
-        className="pointer-events-none absolute bottom-[calc(100%+0.35rem)] left-1/2 z-20 hidden w-max max-w-[16rem] -translate-x-1/2 rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 text-left text-xs font-normal normal-case tracking-normal text-neutral-700 shadow-md group-hover/ref:block dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-200"
+        className="pointer-events-none absolute bottom-[calc(100%+0.35rem)] left-1/2 z-20 hidden w-max max-w-[16rem] -translate-x-1/2 rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 text-left text-xs font-normal normal-case tracking-normal text-neutral-700 shadow-md group-hover/ref:block group-focus-visible/ref:block dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-200"
       >
         {description}
       </span>

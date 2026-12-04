@@ -46,7 +46,9 @@ query / body binders in `http` (and related args):
 
 {/* prettier-ignore */}
 ```graphql
-type Track @key(fields: "id", resolvable: false) {
+type Track
+  @key(fields: "id")
+  @connect(selection: "id: $this.id") {
   id: ID!
   reviews: [Review!]
     @connect(

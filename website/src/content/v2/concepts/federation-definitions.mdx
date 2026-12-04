@@ -70,9 +70,10 @@ Related: [Composition](/v2/compose), [Composition (concept)](/v2/concepts/compos
 ## Validation
 
 **Validation** checks subgraph SDL and the composed supergraph for syntax errors, conflicting field
-types, missing directive definitions (such as `@composeDirective` pairs), and breaking changes
-before traffic reaches production. Run validation locally with `mesh-compose` or in CI with
-`hive schema:check` / `rover subgraph check`.
+types, and missing directive definitions (such as `@composeDirective` pairs). Running `mesh-compose`
+locally validates the current composition only. Breaking-change checks compare a new schema against
+the one already published, so run them in CI with `hive schema:check` / `rover subgraph check`
+before traffic reaches production.
 
 Related: [Composition](/v2/compose), [Publish to a registry](/v2/registry),
 [Apollo Federation error codes](https://www.apollographql.com/docs/graphos/schema-design/federated-schemas/reference/errors).
@@ -107,12 +108,16 @@ type Track @key(fields: "id") {
   title: String!
 }
 
-# Reviews subgraph
-type Track @key(fields: "id", resolvable: false) {
+# Reviews subgraph (resolves Track by its key, then adds reviews)
+type Track @key(fields: "id") @connect(selection: "id: $this.id") {
   id: ID!
   reviews: [Review!]!
 }
 ```
+
+The subgraph that adds fields must be able to resolve the entity from its key, so keep the key
+resolvable and add an entity resolver (in Mesh, a type-level `@connect` or `@sql` that uses
+`$this.id`).
 
 Related: [Federation](/v2/concepts/federation),
 [Working with Entities Across Subgraphs](/v2/guides/entities-across-subgraphs),
@@ -133,8 +138,9 @@ Related: [Federation: Entity resolution](/v2/concepts/federation#entity-resoluti
 ## `@key`
 
 The **`@key`** directive marks the field set that uniquely identifies an entity across subgraphs
-(for example `@key(fields: "id")`). Add `resolvable: false` when a subgraph only references the key
-stub and relies on another subgraph to resolve the entity's fields.
+(for example `@key(fields: "id")`). Add `resolvable: false` only for a reference-only stub: a
+subgraph that mentions the entity but adds no fields to it and relies on another subgraph to resolve
+it. A subgraph that contributes fields keeps the key resolvable.
 
 Related: [Directives: Federation](/v2/directives#federation),
 [Apollo Federation directives](https://www.apollographql.com/docs/graphos/schema-design/federated-schemas/reference/directives).

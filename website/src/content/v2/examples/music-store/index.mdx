@@ -203,7 +203,10 @@ cp reviews-subgraph.graphql reviews.graphql
 # Config 2: schema: './reviews.graphql' (+ chinook still loaded or owned)
 pnpm exec mesh-compose -o supergraph.graphql
 pnpm exec hive-gateway supergraph
-./router --supergraph supergraph.graphql # Apollo Router (Connect Reviews)
+# Apollo Router cannot run @sql: compose a Connect-only Reviews supergraph for it
+# (mesh.router.config.ts lists only reviews, see the composition section below)
+pnpm exec mesh-compose -c ./mesh.router.config.ts -o router-supergraph.graphql
+./router --supergraph router-supergraph.graphql
 ```
 
 ```ts
@@ -218,11 +221,14 @@ import { loadOpenAPISubgraph } from '@omnigraph/openapi'
 }
 ```
 
-After edit -- Reviews extend catalog Track (join stub + field-level Connect):
+After edit -- Reviews extend catalog Track (resolvable key + type-level entity Connect + field-level
+Connect):
 
 {/* prettier-ignore */}
-```graphql {1,6}
-type Track @key(fields: "id", resolvable: false) {
+```graphql {2-3,8}
+type Track
+  @key(fields: "id")
+  @connect(selection: "id: $this.id") {
   id: ID!
   reviews: [Review!]
     @connect(
@@ -263,7 +269,7 @@ Sketch of the hand SDL (full proto + server + directive defs on the nested page)
 type Query {
   recommendation(trackId: ID!): Recommendation!
     @protobuf__rpc(
-      service: "Recommendations"
+      service: "recommendations.Recommendations"
       method: "GetRecommendation"
       args: """
         1(string): $args.trackId
@@ -308,19 +314,14 @@ Skill: [Composition](/v2/compose) | Serve Supergraph: [Hive Gateway](/v2/serve/h
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
 import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
 import { loadSqlSubgraph } from '@omnigraph/sql'
-import { loadOpenAPISubgraph } from '@omnigraph/openapi'
 
 export const composeConfig = defineComposeConfig({
   subgraphs: [
     {
       sourceHandler: loadSqlSubgraph('catalog', { endpoint: 'file:chinook.db' })
     },
-    {
-      sourceHandler: loadOpenAPISubgraph('reviews', {
-        source: 'http://localhost:4001/openapi.json',
-        endpoint: 'http://localhost:4001'
-      })
-    },
+    // The edited, owned file from Stage 2 (includes Track.reviews)
+    { name: 'reviews', schema: './reviews.graphql' },
     { name: 'recommendations', schema: './recommendations.graphql' }
   ]
 })
@@ -333,12 +334,26 @@ export const gatewayConfig = defineGatewayConfig({
 })
 ```
 
+Apollo Router only executes Connect, so it gets its own Connect-only config that lists just the
+Reviews subgraph (no SQL or protobuf):
+
+```ts filename="mesh.router.config.ts"
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [{ name: 'reviews', schema: './reviews.graphql' }]
+})
+```
+
 ```bash
 # Assumes Packages install above
+# Full graph (SQL + Connect + protobuf) on Hive Gateway
 pnpm exec mesh-compose -o supergraph.graphql
 pnpm exec hive-gateway supergraph
-# Connect Reviews on Apollo Router only (Connect):
-./router --supergraph supergraph.graphql
+
+# Connect Reviews slice on Apollo Router (separate Connect-only supergraph)
+pnpm exec mesh-compose -c ./mesh.router.config.ts -o router-supergraph.graphql
+./router --supergraph router-supergraph.graphql
 ```
 
 ## Further / what else you can do next

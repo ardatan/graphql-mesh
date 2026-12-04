@@ -140,7 +140,7 @@ type Query {
     @connect(
       source: "MicrosoftGraph"
       http: {
-        GET: "/messages"
+        GET: "/me/messages"
         queryParams: """
         "$top": $args.queryOptions.top
         "$filter": $args.queryOptions.filter
@@ -161,7 +161,7 @@ type message
   @key(fields: "id")
   @connect(
     source: "MicrosoftGraph"
-    http: { GET: "/messages/{$this.id}/" }
+    http: { GET: "/me/messages/{$this.id}/" }
     selection: """
       id
       subject

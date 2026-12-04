@@ -88,7 +88,7 @@ extend schema
   @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
   @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
 
-schema @transport(subgraph: "movies", kind: "protobuf", location: "http://localhost:50051") {
+schema @transport(subgraph: "movies", kind: "protobuf", location: "localhost:50051") {
   query: Query
 }
 
