@@ -57,7 +57,7 @@ function settleJobs(subJobs: PromiseLike<unknown>[]): MaybePromise<void> {
     return undefined;
   }
   if (subJobs.length === 1) {
-    return subJobs[0].then(() => undefined);
+    return Promise.resolve(subJobs[0]).then(() => undefined);
   }
   return Promise.all(subJobs).then(() => undefined);
 }
