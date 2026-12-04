@@ -34,6 +34,8 @@ const NEVER_AUTO_MESH_COMPOSE_DIRECTIVE = new Set<string>([
   '@lookup',
   '@is',
   '@internal',
+  // Federation v2.12 @cacheTag (must stay in federation/v2.12+, never Mesh core/v0.1)
+  '@cacheTag',
   '@link',
   '@composeDirective',
   '@stream',

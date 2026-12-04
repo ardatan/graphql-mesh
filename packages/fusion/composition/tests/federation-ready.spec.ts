@@ -290,4 +290,56 @@ describe('importMeshDirectives / Connectors compose', () => {
       supergraphSdl!.indexOf('specs.graphql-mesh.dev/core/v0.1'),
     );
   });
+
+  it('composes a federation/v2.12 @cacheTag GraphQLSchema without importing @cacheTag into core/v0.1 or cache/v0.1', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.12", import: ["@key", "@cacheTag"])
+
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
+        directive @key(fields: String!, resolvable: Boolean = true) repeatable on OBJECT | INTERFACE
+        directive @cacheTag(format: String!) repeatable on FIELD_DEFINITION | OBJECT
+
+        type Query {
+          product(id: ID!): Product @cacheTag(format: "product-{$args.id}")
+        }
+
+        type Product @key(fields: "id") @cacheTag(format: "product-{$key.id}") {
+          id: ID!
+          name: String!
+        }
+      `,
+      { assumeValid: true, assumeValidSDL: true },
+    );
+    const { supergraphSdl, errors } = composeSubgraphs([{ name: 'catalog', schema }]);
+    expect(errors).toBeUndefined();
+    expect(supergraphSdl).toContain(
+      '@link(url: "https://specs.apollo.dev/cacheTag/v0.1", for: EXECUTION)',
+    );
+    expect(supergraphSdl).toMatch(
+      /@join__directive\(graphs: \[CATALOG\], name: "cacheTag", args: \{\s*format: "product-\{\$args\.id\}"\s*\}\)/,
+    );
+    expect(supergraphSdl).toMatch(
+      /@join__directive\(graphs: \[CATALOG\], name: "cacheTag", args: \{\s*format: "product-\{\$key\.id\}"\s*\}\)/,
+    );
+    expect(supergraphSdl).not.toContain('specs.graphql-mesh.dev/core/v0.1');
+    expect(supergraphSdl).not.toContain('specs.graphql-mesh.dev/cache/v0.1');
+  });
+
+  it('does not auto-import unlinked @cacheTag under core/v0.1', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @cacheTag(format: String!) repeatable on FIELD_DEFINITION | OBJECT
+
+        type Query {
+          hello: String @cacheTag(format: "hello")
+        }
+      `,
+      { assumeValid: true, assumeValidSDL: true },
+    );
+    const result = importCustomDirectivesForComposition(schema);
+    const links = getDirectiveExtensions(result)?.link || [];
+    expect(links).toEqual([]);
+  });
 });

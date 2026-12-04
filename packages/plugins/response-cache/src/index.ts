@@ -20,6 +20,7 @@ import {
   visit,
   visitWithTypeInfo,
 } from 'graphql';
+import { isAsyncIterable } from '@envelop/core';
 import { defaultBuildResponseCacheKey } from '@envelop/response-cache';
 import type { GatewayContext, GatewayPlugin } from '@graphql-hive/gateway-runtime';
 import { process } from '@graphql-mesh/cross-helpers';
@@ -30,6 +31,16 @@ import { getDirective } from '@graphql-tools/utils';
 import type { UseResponseCacheParameter } from '@graphql-yoga/plugin-response-cache';
 import { useResponseCache } from '@graphql-yoga/plugin-response-cache';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
+import {
+  collectQueryFieldCacheTags,
+  extractEntityCacheTagsAndStripResult,
+  getCacheTagEntryId,
+  getSchemaCacheTagHints,
+  injectCacheTagKeyFields,
+  invalidateResponseCacheByTags,
+} from './cache-tag.js';
+
+export { invalidateResponseCacheByTags };
 
 type CacheControlScope = 'PUBLIC' | 'PRIVATE';
 
@@ -591,7 +602,10 @@ function getShouldCacheResult(
   };
 }
 
-function getCacheForResponseCache(meshCache?: KeyValueCache): UseResponseCacheParameter['cache'] {
+function getCacheForResponseCache(
+  meshCache?: KeyValueCache,
+  pendingTagsByCacheKey?: Map<string, Set<string>>,
+): UseResponseCacheParameter['cache'] {
   if (!meshCache) {
     throw new Error(
       'Response Cache is enabled, but no cache is configured. Please provide a cache instance through the `cache` option.',
@@ -619,6 +633,21 @@ function getCacheForResponseCache(meshCache?: KeyValueCache): UseResponseCachePa
           jobs.push(job2);
         }
       }
+      const tags = pendingTagsByCacheKey?.get(responseId);
+      if (tags) {
+        pendingTagsByCacheKey?.delete(responseId);
+        for (const tag of tags) {
+          const entryId = getCacheTagEntryId(tag);
+          const job1 = meshCache.set(`response-cache:${entryId}:${responseId}`, {}, ttlConfig);
+          const job2 = meshCache.set(`response-cache:${responseId}:${entryId}`, {}, ttlConfig);
+          if (isPromise(job1)) {
+            jobs.push(job1);
+          }
+          if (isPromise(job2)) {
+            jobs.push(job2);
+          }
+        }
+      }
       if (jobs.length === 0) {
         return undefined;
       }
@@ -632,12 +661,13 @@ function getCacheForResponseCache(meshCache?: KeyValueCache): UseResponseCachePa
       const entitiesToRemoveJobs: PromiseLike<any>[] = [];
       for (const { typename, id } of entitiesToRemove) {
         const entryId = `${typename}.${id}`;
+        const prefix = `response-cache:${entryId}:`;
         const job = handleMaybePromise(
-          () => meshCache.getKeysByPrefix(`response-cache:${entryId}:`),
+          () => meshCache.getKeysByPrefix(prefix),
           cacheEntriesToDelete => {
             const jobs: PromiseLike<any>[] = [];
             for (const cacheEntryName of cacheEntriesToDelete) {
-              const [, , responseId] = cacheEntryName.split(':');
+              const responseId = cacheEntryName.slice(prefix.length);
               responseIdsToCheck.add(responseId);
               const job = meshCache.delete(cacheEntryName);
               if (isPromise(job)) {
@@ -752,13 +782,16 @@ export default function useMeshResponseCache(
     'ttl' in options && options.ttl != null ? (options.ttl as number) : Number.POSITIVE_INFINITY;
 
   // Selector / coordinate-like TTLs (Mesh globs), @cacheControl abstract/interface hints,
-  // private-scope flags, resolved session IDs, and upstream Cache-Control caps.
+  // private-scope flags, resolved session IDs, upstream Cache-Control caps, and @cacheTag state.
   const selectorTtlByContext = new WeakMap<object, number>();
   const directiveTtlByContext = new WeakMap<object, number>();
   const privateOperationByContext = new WeakMap<object, boolean>();
   const sessionIdByContext = new WeakMap<object, string | null | undefined>();
   const sessionIdByRequest = new WeakMap<Request, string | null | undefined>();
   const headerTtlByContext = new WeakMap<object, number>();
+  const resolvedTtlByContext = new WeakMap<object, number>();
+  const operationTagsByContext = new WeakMap<object, Set<string>>();
+  const pendingTagsByCacheKey = new Map<string, Set<string>>();
 
   function takeMinTtl(map: WeakMap<object, number>, context: object, ttl: number) {
     if (!isValidTtl(ttl)) {
@@ -769,6 +802,13 @@ export default function useMeshResponseCache(
       map.set(context, ttl);
     }
   }
+
+  const enabledFn =
+    'enabled' in options && typeof options.enabled === 'function'
+      ? options.enabled
+      : 'if' in options && options.if
+        ? generateEnabledFactory(options.if)
+        : undefined;
 
   const baseSession =
     'session' in options && typeof options.session === 'function'
@@ -788,7 +828,7 @@ export default function useMeshResponseCache(
       options.includeExtensionMetadata != null
         ? options.includeExtensionMetadata
         : process.env.DEBUG === '1',
-    enabled: 'if' in options ? generateEnabledFactory(options.if) : undefined,
+    enabled: enabledFn,
     buildResponseCacheKey:
       'cacheKey' in options ? getBuildResponseCacheKey(options.cacheKey) : undefined,
 
@@ -811,6 +851,7 @@ export default function useMeshResponseCache(
 
     shouldCacheResult(params) {
       const ctx = params.context as (Record<string, unknown> & { request?: Request }) | undefined;
+      let shouldCache: boolean;
       if (ctx && privateOperationByContext.get(ctx)) {
         const resolvedSessionId = sessionIdByContext.has(ctx)
           ? sessionIdByContext.get(ctx)
@@ -822,11 +863,19 @@ export default function useMeshResponseCache(
         }
       }
       if (userShouldCacheResult) {
-        return userShouldCacheResult(params);
+        shouldCache = userShouldCacheResult(params);
+      } else {
+        shouldCache = !params.result.errors?.length;
       }
-      return !params.result.errors?.length;
+      if (shouldCache && ctx && resolvedTtlByContext.get(ctx) !== 0) {
+        const tags = operationTagsByContext.get(ctx);
+        if (tags && tags.size > 0) {
+          pendingTagsByCacheKey.set(params.cacheKey, tags);
+        }
+      }
+      return shouldCache;
     },
-    cache: getCacheForResponseCache(options.cache),
+    cache: getCacheForResponseCache(options.cache, pendingTagsByCacheKey),
     ttlPerType: undefined,
     ttlPerSchemaCoordinate: { ...configuredTtlPerCoordinate },
     scopePerSchemaCoordinate: { ...configuredScopePerCoordinate },
@@ -857,10 +906,11 @@ export default function useMeshResponseCache(
       }
 
       // 2) Upstream Cache-Control may only shorten the resolved TTL.
-      if (headerTtl != null) {
-        return Math.min(resolved, headerTtl);
+      const finalTtl = headerTtl != null ? Math.min(resolved, headerTtl) : resolved;
+      if (context && typeof context === 'object') {
+        resolvedTtlByContext.set(context as object, finalTtl);
       }
-      return resolved;
+      return finalTtl;
     },
   });
 
@@ -869,11 +919,13 @@ export default function useMeshResponseCache(
     const context = payload.args.contextValue as GatewayContext;
     if (context && typeof context === 'object') {
       // Clear per-attempt state so retries (e.g. SCHEMA_RELOAD reusing the same context)
-      // compute TTL and privacy strictly from the current schema and execution attempt.
+      // compute TTL, privacy, and tags strictly from the current schema and execution attempt.
       selectorTtlByContext.delete(context as object);
       directiveTtlByContext.delete(context as object);
       privateOperationByContext.delete(context as object);
       headerTtlByContext.delete(context as object);
+      resolvedTtlByContext.delete(context as object);
+      operationTagsByContext.delete(context as object);
     }
     if (meshSchemaSelectors.length > 0) {
       applyMeshSelectorTtls({
@@ -898,6 +950,98 @@ export default function useMeshResponseCache(
         },
         onTtl: ttl => takeMinTtl(directiveTtlByContext, context as object, ttl),
       });
+    }
+    const cacheTagHints = getSchemaCacheTagHints(payload.args.schema);
+    if (
+      cacheTagHints.hasAnyTags &&
+      (!enabledFn || enabledFn((context as { request?: Request })?.request as Request, context))
+    ) {
+      const operation = getOperationAST(
+        payload.args.document,
+        payload.args.operationName ?? undefined,
+      );
+      if (operation?.operation === 'query') {
+        const queryTags = collectQueryFieldCacheTags({
+          schema: payload.args.schema,
+          document: payload.args.document,
+          operationName: payload.args.operationName,
+          variableValues: payload.args.variableValues as Record<string, unknown> | null | undefined,
+          hints: cacheTagHints,
+        });
+        if (context && typeof context === 'object' && queryTags.size > 0) {
+          operationTagsByContext.set(context as object, queryTags);
+        }
+        if (cacheTagHints.hasAnyObjectTags) {
+          const baseExecuteFn = payload.executeFn;
+          payload.setExecuteFn(execArgs => {
+            const augmentedDoc = injectCacheTagKeyFields(
+              execArgs.document,
+              execArgs.schema,
+              cacheTagHints,
+              execArgs.operationName,
+            );
+            return handleMaybePromise(
+              () => baseExecuteFn({ ...execArgs, document: augmentedDoc }),
+              execResult => {
+                if (!execResult || isAsyncIterable(execResult) || !execResult.data) {
+                  return execResult;
+                }
+                const { data, tags } = extractEntityCacheTagsAndStripResult(
+                  execResult.data,
+                  cacheTagHints,
+                );
+                if (context && typeof context === 'object' && tags.size > 0) {
+                  let existing = operationTagsByContext.get(context as object);
+                  if (!existing) {
+                    existing = new Set();
+                    operationTagsByContext.set(context as object, existing);
+                  }
+                  for (const tag of tags) {
+                    existing.add(tag);
+                  }
+                }
+                return { ...execResult, data };
+              },
+            );
+          });
+        }
+      } else if (
+        operation?.operation === 'mutation' &&
+        options.invalidateViaMutation !== false &&
+        cacheTagHints.hasAnyObjectTags &&
+        options.cache
+      ) {
+        const meshCache = options.cache;
+        const baseExecuteFn = payload.executeFn;
+        payload.setExecuteFn(execArgs => {
+          const augmentedDoc = injectCacheTagKeyFields(
+            execArgs.document,
+            execArgs.schema,
+            cacheTagHints,
+            execArgs.operationName,
+          );
+          return handleMaybePromise(
+            () => baseExecuteFn({ ...execArgs, document: augmentedDoc }),
+            execResult => {
+              if (!execResult || isAsyncIterable(execResult) || !execResult.data) {
+                return execResult;
+              }
+              const { data, tags } = extractEntityCacheTagsAndStripResult(
+                execResult.data,
+                cacheTagHints,
+              );
+              const cleanedResult = { ...execResult, data };
+              if (tags.size > 0) {
+                return handleMaybePromise(
+                  () => invalidateResponseCacheByTags(meshCache, tags),
+                  () => cleanedResult,
+                );
+              }
+              return cleanedResult;
+            },
+          );
+        });
+      }
     }
     return envelopOnExecute?.call(this, payload);
   };

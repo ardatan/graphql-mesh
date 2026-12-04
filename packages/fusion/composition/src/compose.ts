@@ -36,6 +36,7 @@ import {
 } from '@graphql-tools/utils';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 import { composeServices } from '@theguild/federation-composition';
+import { collectCacheTagsBeforeGuild, stampCacheTagsOnSupergraph } from './cache-tag.js';
 import { clampFederationLinkVersions } from './clamp-federation-link-version.js';
 import {
   ensureNonResolvableKeysForEntityStubs,
@@ -1048,10 +1049,22 @@ export function composeAnnotatedSubgraphs(annotatedSubgraphs: ServiceDefinition[
   // them back onto the composed supergraph schema node before finalization.
   const { subgraphs: strippedSubgraphs, collectedBySubgraph } =
     collectSchemaDirectivesBeforeGuild(annotatedSubgraphs);
+  const {
+    subgraphs: cacheTagPreparedSubgraphs,
+    collectedBySubgraph: collectedCacheTags,
+    errors: cacheTagErrors,
+  } = collectCacheTagsBeforeGuild(strippedSubgraphs);
+  if (cacheTagErrors.length) {
+    return {
+      errors: cacheTagErrors,
+      supergraphSdl: undefined,
+      annotatedSubgraphs,
+    };
+  }
   // Guild needs `@composeDirective(name: "@connect")` (+ connect def if missing).
   // Loaders already print connect defs; composeDirective is Guild-only.
   const guildSubgraphs = clampFederationLinkVersions(
-    prepareConnectorsBeforeGuild(strippedSubgraphs),
+    prepareConnectorsBeforeGuild(cacheTagPreparedSubgraphs),
   );
   const composedSupergraphSdl = composeServices(guildSubgraphs);
   const rawSupergraphSdl = composedSupergraphSdl.supergraphSdl?.trim();
@@ -1059,9 +1072,14 @@ export function composeAnnotatedSubgraphs(annotatedSubgraphs: ServiceDefinition[
     ? stampSchemaDirectivesOnSupergraph(rawSupergraphSdl, collectedBySubgraph)
     : rawSupergraphSdl;
   const withConnectors = stamped ? finalizeConnectorsSupergraph(stamped) : stamped;
+  const withMeshJoins = withConnectors
+    ? finalizeMeshJoinDirectives(withConnectors)
+    : withConnectors;
   return {
     ...composedSupergraphSdl,
-    supergraphSdl: withConnectors ? finalizeMeshJoinDirectives(withConnectors) : withConnectors,
+    supergraphSdl: withMeshJoins
+      ? stampCacheTagsOnSupergraph(withMeshJoins, collectedCacheTags)
+      : withMeshJoins,
     annotatedSubgraphs,
   };
 }
