@@ -20,7 +20,7 @@ createServer(
               import: ["@composeDirective", "@key"]
             )
             @link(
-              url: "https://www.apollographql.com/docs/federation/v1/performance/caching/v1.0"
+              url: "https://specs.graphql-mesh.dev/cache/v0.1"
               import: ["@cacheControl"]
             )
             @composeDirective(name: "@cacheControl")
