@@ -7,7 +7,7 @@ description:
 import { Callout, Cards } from '@theguild/components'
 import { ConceptRef, DirectiveRef } from '../../../../components/v2-directive-ref'
 
-# HTTP webhooks
+# HTTP Webhooks
 
 A webhook subscription turns an HTTP call from an upstream service into a GraphQL subscription
 event. It is plain [EDFS](/v2/guides/subscriptions/edfs) with one special topic form:
@@ -42,7 +42,7 @@ export const gatewayConfig = defineConfig({
 | `pubsub` required | The Hive Gateway CLI defaults to an in-memory pubsub; embedding `gateway-runtime` must pass one explicitly |
 
 With the in-memory default, the subscriber and the webhook request must reach the same gateway
-process. Use a shared engine from [PubSub engines](/v2/guides/subscriptions/pubsub-engines) when you
+process. Use a shared engine from [PubSub Engines](/v2/guides/subscriptions/pubsub-engines) when you
 run replicas.
 
 Topics may interpolate subscription arguments, for example
@@ -405,10 +405,10 @@ type Subscription {
   <Cards.Card arrow title="Subscriptions overview" href="/v2/guides/subscriptions" />
   <Cards.Card
     arrow
-    title="Event-driven federated subscriptions"
+    title="Event-Driven Federated Subscriptions"
     href="/v2/guides/subscriptions/edfs"
   />
-  <Cards.Card arrow title="PubSub engines" href="/v2/guides/subscriptions/pubsub-engines" />
+  <Cards.Card arrow title="PubSub Engines" href="/v2/guides/subscriptions/pubsub-engines" />
   <Cards.Card arrow title="HTTP / REST" href="/v2/protocols/http-rest" />
   <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
 </Cards>

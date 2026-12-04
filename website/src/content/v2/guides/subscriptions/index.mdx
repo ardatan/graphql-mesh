@@ -18,8 +18,8 @@ The same two directives work in two places, and both read a shared `pubsub` engi
 
 | Where                 | Configure                                                | Page                                                      |
 | --------------------- | -------------------------------------------------------- | --------------------------------------------------------- |
-| Hive Gateway          | `defineConfig({ pubsub, webhooks })` in `gateway.config` | [PubSub engines](/v2/guides/subscriptions/pubsub-engines) |
-| `buildSubgraphSchema` | `buildSubgraphSchema(schemaModule, { pubsub })`          | [PubSub engines](/v2/guides/subscriptions/pubsub-engines) |
+| Hive Gateway          | `defineConfig({ pubsub, webhooks })` in `gateway.config` | [PubSub Engines](/v2/guides/subscriptions/pubsub-engines) |
+| `buildSubgraphSchema` | `buildSubgraphSchema(schemaModule, { pubsub })`          | [PubSub Engines](/v2/guides/subscriptions/pubsub-engines) |
 
 ## The pieces
 
@@ -35,11 +35,11 @@ The same two directives work in two places, and both read a shared `pubsub` engi
 
 | Goal                                                 | Read                                                                                                        |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Subgraph owns subscribe and publish                  | [Event-driven federated subscriptions](/v2/guides/subscriptions/edfs)                                       |
-| Mutation result should reach subscribers             | [Event-driven federated subscriptions: @pubsubPublish](/v2/guides/subscriptions/edfs#pubsubpublish)         |
-| Upstream REST API calls you back (OpenAPI callbacks) | [HTTP webhooks: OpenAPI](/v2/guides/subscriptions/webhooks#example-1-openapi-callbacks)                     |
-| Hand-written Connect subgraph with a callback route  | [HTTP webhooks: hand-written Connector](/v2/guides/subscriptions/webhooks#example-2-hand-written-connector) |
-| Scale across gateway or subgraph replicas            | [PubSub engines](/v2/guides/subscriptions/pubsub-engines)                                                   |
+| Subgraph owns subscribe and publish                  | [Event-Driven Federated Subscriptions](/v2/guides/subscriptions/edfs)                                       |
+| Mutation result should reach subscribers             | [Event-Driven Federated Subscriptions: @pubsubPublish](/v2/guides/subscriptions/edfs#pubsubpublish)         |
+| Upstream REST API calls you back (OpenAPI callbacks) | [HTTP Webhooks: OpenAPI](/v2/guides/subscriptions/webhooks#example-1-openapi-callbacks)                     |
+| Hand-written Connect subgraph with a callback route  | [HTTP Webhooks: hand-written Connector](/v2/guides/subscriptions/webhooks#example-2-hand-written-connector) |
+| Scale across gateway or subgraph replicas            | [PubSub Engines](/v2/guides/subscriptions/pubsub-engines)                                                   |
 
 ## Directive reference
 
@@ -124,11 +124,11 @@ export const composeConfig = defineComposeConfig({
 <Cards>
   <Cards.Card
     arrow
-    title="Event-driven federated subscriptions"
+    title="Event-Driven Federated Subscriptions"
     href="/v2/guides/subscriptions/edfs"
   />
-  <Cards.Card arrow title="HTTP webhooks" href="/v2/guides/subscriptions/webhooks" />
-  <Cards.Card arrow title="PubSub engines" href="/v2/guides/subscriptions/pubsub-engines" />
+  <Cards.Card arrow title="HTTP Webhooks" href="/v2/guides/subscriptions/webhooks" />
+  <Cards.Card arrow title="PubSub Engines" href="/v2/guides/subscriptions/pubsub-engines" />
   <Cards.Card arrow title="Directives: pubsub" href="/v2/directives#pubsub" />
   <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
   <Cards.Card

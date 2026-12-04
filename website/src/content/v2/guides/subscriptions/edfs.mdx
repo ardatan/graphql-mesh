@@ -7,7 +7,7 @@ description:
 import { Callout, Cards } from '@theguild/components'
 import { DirectiveRef } from '../../../../components/v2-directive-ref'
 
-# Event-driven federated subscriptions
+# Event-Driven Federated Subscriptions
 
 Event-driven federated subscriptions (EDFS) move events over a topic bus instead of holding a
 subscription connection open to every subgraph. Two directives describe the bus:
@@ -27,7 +27,7 @@ subscription connection open to every subgraph. Two directives describe the bus:
    from the subgraphs that own them (entity resolution), and sends the result to the client.
 
 For several gateway or subgraph processes to see the same events, they must use a shared broker with
-the same prefix. See [PubSub engines](/v2/guides/subscriptions/pubsub-engines).
+the same prefix. See [PubSub Engines](/v2/guides/subscriptions/pubsub-engines).
 
 <Callout type="info">
   Subscribers must be connected **before** the event is published. Memory, Redis, and NATS core do
@@ -100,7 +100,7 @@ subscription {
 
 Anything that publishes `product_updated:42` reaches that client. With a broker, an external service
 can do it directly; the wire name is `<prefix>:<topic>` and the body is JSON (see
-[PubSub engines](/v2/guides/subscriptions/pubsub-engines#publish-from-outside-mesh)):
+[PubSub Engines](/v2/guides/subscriptions/pubsub-engines#publish-from-outside-mesh)):
 
 ```sh
 nats pub shop:product_updated:42 '{"id":"42"}'
@@ -260,14 +260,14 @@ createServer(createYoga({ schema })).listen(4001)
 Behind Hive Gateway, the gateway and every publishing process must share a broker and prefix, so
 swap `MemPubSub` for Redis or NATS on both sides. The gateway config, the subgraph config, and the
 external publish commands for each engine are on
-[PubSub engines](/v2/guides/subscriptions/pubsub-engines).
+[PubSub Engines](/v2/guides/subscriptions/pubsub-engines).
 
 ## Related
 
 <Cards>
   <Cards.Card arrow title="Subscriptions overview" href="/v2/guides/subscriptions" />
-  <Cards.Card arrow title="HTTP webhooks" href="/v2/guides/subscriptions/webhooks" />
-  <Cards.Card arrow title="PubSub engines" href="/v2/guides/subscriptions/pubsub-engines" />
+  <Cards.Card arrow title="HTTP Webhooks" href="/v2/guides/subscriptions/webhooks" />
+  <Cards.Card arrow title="PubSub Engines" href="/v2/guides/subscriptions/pubsub-engines" />
   <Cards.Card arrow title="Directives: pubsub" href="/v2/directives#pubsub" />
   <Cards.Card arrow title="buildSubgraphSchema" href="/v2/guides/build-subgraph-schema" />
 </Cards>
