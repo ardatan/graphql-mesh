@@ -51,9 +51,12 @@ import {
   normalizeDirectiveExtensions,
   type MeshDirectiveImport,
 } from './federation-utils.js';
-import { liftExtraSchemaDefinitionDirectives } from './lift-extra-schema-directives.js';
 import { finalizeMeshJoinDirectives } from './mesh-join-supergraph.js';
 import { prepareConnectorsBeforeGuild } from './prepare-connectors-for-guild.js';
+import {
+  collectSchemaDirectivesBeforeGuild,
+  stampSchemaDirectivesOnSupergraph,
+} from './schema-directives.js';
 import { validateFederationLookupDirectives } from './validate-federation-lookup.js';
 
 export interface SubgraphConfig {
@@ -273,9 +276,6 @@ export function getAnnotatedSubgraphs(
     if (isConnectorsSubgraph) {
       const extensions: Record<string, any> = (normalizedSchema.extensions ||= {});
       extensions.directives = extensions.directives || {};
-      // Compose-only owner stamp for lifting SCHEMA `@source` → `@join__directive`.
-      // Stripped in lift (not printed).
-      extensions.directives.meshComposeSubgraph = [{ name: subgraphName }];
       const existingTransport = (extensions.directives.transport || [])[0] || {};
       // Legacy bag (pre options-only stamp); prefer stamped `@transport(options:)`.
       const bagOpts =
@@ -798,11 +798,7 @@ export function getAnnotatedSubgraphs(
         return valueConfig;
       },
     });
-    // Workaround to keep directives on unsupported nodes since not all of them are supported by the composition library
-    let extraSchemaDefinitionDirectives: Record<string, any> | undefined;
     const schemaDirectiveExtensions = getDirectiveExtensions(transformedSubgraph);
-    // Validate retained `@transport` before moving into Query extras - after the
-    // move, validateMeshDirectives only sees schema-level apps (already stripped).
     if (!removeTransportFromExtras && schemaDirectiveExtensions?.transport) {
       const transports = Array.isArray(schemaDirectiveExtensions.transport)
         ? schemaDirectiveExtensions.transport
@@ -814,31 +810,24 @@ export function getAnnotatedSubgraphs(
           );
         });
       }
+      importedCoreDirectives.push('@transport');
     }
-    if (schemaDirectiveExtensions) {
-      const schemaDirectiveExtensionsEntries = Object.entries(schemaDirectiveExtensions);
-      const schemaDirectiveExtraEntries = schemaDirectiveExtensionsEntries.filter(
-        ([dirName]) =>
-          dirName !== 'link' &&
-          dirName !== 'composeDirective' &&
-          (removeTransportFromExtras ? dirName !== 'transport' : true),
-      );
-      if (schemaDirectiveExtraEntries.length) {
-        transformedSubgraph = new GraphQLSchema({
-          ...transformedSubgraph.toConfig(),
-          extensions: {
-            ...transformedSubgraph.extensions,
-            directives: {
-              link: schemaDirectiveExtensions.link || [],
-              composeDirective: schemaDirectiveExtensions.composeDirective || [],
-            },
-          },
-          // Cleanup AST Node to avoid conflicts with extensions
-          astNode: undefined,
-          extensionASTNodes: [],
-        });
-        extraSchemaDefinitionDirectives = Object.fromEntries(schemaDirectiveExtraEntries);
+    if (removeTransportFromExtras && schemaDirectiveExtensions?.transport) {
+      const keptDirectives: Record<string, any> = {};
+      for (const [dirName, value] of Object.entries(schemaDirectiveExtensions)) {
+        if (dirName !== 'transport') {
+          keptDirectives[dirName] = value;
+        }
       }
+      transformedSubgraph = new GraphQLSchema({
+        ...transformedSubgraph.toConfig(),
+        extensions: {
+          ...transformedSubgraph.extensions,
+          directives: keptDirectives,
+        },
+        astNode: undefined,
+        extensionASTNodes: [],
+      });
     }
 
     const importedDirectivesAST = new Set<string>();
@@ -877,34 +866,6 @@ export function getAnnotatedSubgraphs(
         ) repeatable on SCALAR | OBJECT | FIELD_DEFINITION | ARGUMENT_DEFINITION | INTERFACE | UNION | ENUM | ENUM_VALUE | INPUT_OBJECT | INPUT_FIELD_DEFINITION
       `);
     }
-    const composeDirectiveNames = (
-      getDirectiveExtensions(transformedSubgraph)?.composeDirective || []
-    ).map((d: { name?: string }) => d?.name);
-
-    const queryType = transformedSubgraph.getQueryType();
-    if (queryType) {
-      const queryTypeDirectives = getDirectiveExtensions(queryType) || {};
-
-      if (extraSchemaDefinitionDirectives) {
-        importedCoreDirectives.push('@extraSchemaDefinitionDirective');
-        importedDirectivesAST.add(/* GraphQL */ `
-          scalar _DirectiveExtensions
-        `);
-        importedDirectivesAST.add(/* GraphQL */ `
-          directive @extraSchemaDefinitionDirective(
-            directives: _DirectiveExtensions
-          ) repeatable on OBJECT
-        `);
-        queryTypeDirectives.extraSchemaDefinitionDirective ||= [];
-        queryTypeDirectives.extraSchemaDefinitionDirective.push({
-          directives: extraSchemaDefinitionDirectives,
-        });
-      }
-
-      const queryTypeExtensions: Record<string, unknown> = (queryType.extensions ||= {});
-      queryTypeExtensions.directives = queryTypeDirectives;
-    }
-
     if (sourceImport) {
       // Mesh stitching `@source` / `@meshSource` under core/v0.1 (same link as
       // `@merge` / `@transport`). Gateway still accepts older Mesh `@link` prefixes.
@@ -919,6 +880,9 @@ export function getAnnotatedSubgraphs(
         consumer: '@graphql-mesh/fusion-composition',
       });
     }
+    const composeDirectiveNames = (
+      getDirectiveExtensions(transformedSubgraph)?.composeDirective || []
+    ).map((d: { name?: string }) => d?.name);
     // GM-37: after Mesh `@link` stamps - syntax + spec contract.
     validateMeshDirectives(transformedSubgraph, {
       consumer: `@graphql-mesh/fusion-composition(subgraph: ${subgraphName})`,
@@ -1079,18 +1043,22 @@ export function composeSubgraphs(
 }
 
 export function composeAnnotatedSubgraphs(annotatedSubgraphs: ServiceDefinition[]) {
+  // Collect SCHEMA directives per subgraph before Guild composition (Guild's
+  // createSchemaNode only emits @link on the supergraph schema node), then stamp
+  // them back onto the composed supergraph schema node before finalization.
+  const { subgraphs: strippedSubgraphs, collectedBySubgraph } =
+    collectSchemaDirectivesBeforeGuild(annotatedSubgraphs);
   // Guild needs `@composeDirective(name: "@connect")` (+ connect def if missing).
   // Loaders already print connect defs; composeDirective is Guild-only.
   const guildSubgraphs = clampFederationLinkVersions(
-    prepareConnectorsBeforeGuild(annotatedSubgraphs),
+    prepareConnectorsBeforeGuild(strippedSubgraphs),
   );
   const composedSupergraphSdl = composeServices(guildSubgraphs);
   const rawSupergraphSdl = composedSupergraphSdl.supergraphSdl?.trim();
-  // Lift SCHEMA extras → Connectors `@join__directive` → GM-41 transport join.
-  const lifted = rawSupergraphSdl
-    ? liftExtraSchemaDefinitionDirectives(rawSupergraphSdl)
+  const stamped = rawSupergraphSdl
+    ? stampSchemaDirectivesOnSupergraph(rawSupergraphSdl, collectedBySubgraph)
     : rawSupergraphSdl;
-  const withConnectors = lifted ? finalizeConnectorsSupergraph(lifted) : lifted;
+  const withConnectors = stamped ? finalizeConnectorsSupergraph(stamped) : stamped;
   return {
     ...composedSupergraphSdl,
     supergraphSdl: withConnectors ? finalizeMeshJoinDirectives(withConnectors) : withConnectors,

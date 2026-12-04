@@ -240,11 +240,11 @@ describe('buildSubgraphSchema Mesh @source transforms', () => {
 });
 
 describe('buildSubgraphSchema pubsub option', () => {
-  const typeDefs = /* GraphQL */ `
+  const makePubSubTypeDefs = (linkUrl: string) => /* GraphQL */ `
     ${PUBSUB_DIRECTIVES}
     extend schema
       @link(
-        url: "https://specs.graphql-mesh.dev/core/v0.1"
+        url: "${linkUrl}"
         import: ["@pubsubOperation", "@pubsubPublish"]
       )
 
@@ -265,6 +265,7 @@ describe('buildSubgraphSchema pubsub option', () => {
       name: String!
     }
   `;
+  const typeDefs = makePubSubTypeDefs('https://specs.graphql-mesh.dev/pubsub/v0.1');
 
   it('no-ops @pubsubOperation / @pubsubPublish when pubsub is omitted', async () => {
     const schema = await buildSubgraphSchema(
@@ -359,4 +360,24 @@ describe('buildSubgraphSchema pubsub option', () => {
       newProduct: { id: '9', name: 'Lamp' },
     });
   }, 15_000);
+
+  it('rejects core/v0.1 links importing @pubsubOperation or @pubsubPublish', async () => {
+    await using pubsub = new MemPubSub();
+    expect(() =>
+      buildSubgraphSchema(
+        {
+          typeDefs: makePubSubTypeDefs('https://specs.graphql-mesh.dev/core/v0.1'),
+          resolvers: {
+            Query: { hello: () => 'world' },
+            Mutation: {
+              createProduct: (_r, { name }) => ({ id: '10', name }),
+            },
+          },
+        },
+        { skipTransports: true, pubsub },
+      ),
+    ).toThrow(
+      /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
+  });
 });
