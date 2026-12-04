@@ -5336,7 +5336,7 @@ __metadata:
     "@graphql-mesh/transport-mongo": "npm:0.1.0"
     "@omnigraph/mongo": "npm:0.1.0"
     graphql: "npm:^16.14.0"
-    mongoose: "npm:^9.0.0"
+    mongoose: "npm:^9.12.2"
   languageName: unknown
   linkType: soft
 
@@ -6997,7 +6997,7 @@ __metadata:
     "@graphql-mesh/mongoose": "npm:0.107.3"
     graphql: "npm:17.1.0"
     jest: "npm:30.4.2"
-    mongoose: "npm:9.11.4"
+    mongoose: "npm:9.12.2"
   languageName: unknown
   linkType: soft
 
@@ -8872,7 +8872,7 @@ __metadata:
     graphql-compose-connection: "npm:^8.2.1"
     graphql-compose-mongoose: "npm:^10.1.0"
     graphql-compose-pagination: "npm:^8.3.0"
-    mongoose: "npm:9.11.4"
+    mongoose: "npm:9.12.2"
     tslib: "npm:^2.4.0"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -9842,7 +9842,7 @@ __metadata:
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
     mongodb: "npm:^7.9.1"
-    mongoose: "npm:^9.0.0"
+    mongoose: "npm:^9.12.2"
     tslib: "npm:^2.4.0"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -13713,7 +13713,7 @@ __metadata:
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
     mongodb: "npm:^7.9.1"
-    mongoose: "npm:^9.0.0"
+    mongoose: "npm:^9.12.2"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
     mongoose: "*"
@@ -35047,7 +35047,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mongodb@npm:^7.9.1":
+"mongodb@npm:^7.9.1, mongodb@npm:~7.9":
   version: 7.9.1
   resolution: "mongodb@npm:7.9.1"
   dependencies:
@@ -35078,40 +35078,6 @@ __metadata:
     socks:
       optional: true
   checksum: 10c0/d62b1fe8db85301fbc31fb0b9777132643e10b93b477e6ffba449ea74f90af44a4d0e13179b23de450df6769319c316dd22967539c7427c47c45d812b09da74c
-  languageName: node
-  linkType: hard
-
-"mongodb@npm:~7.7":
-  version: 7.7.0
-  resolution: "mongodb@npm:7.7.0"
-  dependencies:
-    "@mongodb-js/saslprep": "npm:^1.5.0"
-    bson: "npm:^7.3.2"
-    mongodb-connection-string-url: "npm:^7.0.2"
-  peerDependencies:
-    "@aws-sdk/credential-providers": ^3.806.0
-    "@mongodb-js/zstd": ^7.0.0
-    gcp-metadata: ^7.0.1
-    kerberos: ^7.0.0
-    mongodb-client-encryption: ^7.2.0
-    snappy: ^7.3.2
-    socks: ^2.8.6
-  peerDependenciesMeta:
-    "@aws-sdk/credential-providers":
-      optional: true
-    "@mongodb-js/zstd":
-      optional: true
-    gcp-metadata:
-      optional: true
-    kerberos:
-      optional: true
-    mongodb-client-encryption:
-      optional: true
-    snappy:
-      optional: true
-    socks:
-      optional: true
-  checksum: 10c0/1da73343caa716308e5ef7e2e2efe439f58e093384b6b3066c3bcf343a050a5ee776443a401056728b130a86a2b92f35bf5216ab4b4778cb8e06a950da30be33
   languageName: node
   linkType: hard
 
@@ -35149,22 +35115,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mongoose@npm:9.11.4":
-  version: 9.11.4
-  resolution: "mongoose@npm:9.11.4"
-  dependencies:
-    "@standard-schema/spec": "npm:^1.1.0"
-    kareem: "npm:3.4.1"
-    mongodb: "npm:~7.7"
-    mpath: "npm:0.9.0"
-    mquery: "npm:6.0.1"
-    ms: "npm:2.1.3"
-    sift: "npm:17.1.3"
-  checksum: 10c0/4fab337e4a7cf3a8369ff48f965406ef29963145ec16aff286812ceca5e0d0c9d0a8dfbf318104fe1c26df51eedbc73eb6a3732dd1642383f2978975eb640373
-  languageName: node
-  linkType: hard
-
-"mongoose@npm:^9.0.0":
+"mongoose@npm:9.12.2":
   version: 9.12.2
   resolution: "mongoose@npm:9.12.2"
   dependencies:
@@ -35176,6 +35127,21 @@ __metadata:
     ms: "npm:2.1.3"
     sift: "npm:17.1.4"
   checksum: 10c0/f275003f6c21bf42e6bd6cff609f6484e4c8cc685cfaedb81fee6a6d35e8f2996b55a39e9b615ba287474bbee9e2edfc9e1e4b506f19938a066629a14fabd764
+  languageName: node
+  linkType: hard
+
+"mongoose@npm:^9.12.2":
+  version: 9.13.2
+  resolution: "mongoose@npm:9.13.2"
+  dependencies:
+    "@standard-schema/spec": "npm:^1.1.0"
+    kareem: "npm:3.4.1"
+    mongodb: "npm:~7.9"
+    mpath: "npm:0.9.0"
+    mquery: "npm:6.0.1"
+    ms: "npm:2.1.3"
+    sift: "npm:17.1.4"
+  checksum: 10c0/9353858a7e2a9920937fc90c3c2731b03c1432d668a14a2ae3afa053d7dd79d432ef365dcb1b10b7838954b2c7637c1a9a184639a330728d808ce1e48f4ffc8d
   languageName: node
   linkType: hard
 
@@ -40822,13 +40788,6 @@ __metadata:
     side-channel-map: "npm:^1.0.1"
     side-channel-weakmap: "npm:^1.0.2"
   checksum: 10c0/dc0ab81d67f61bda9247d053ce93f41c3fd8ad2bdcb9cf9d8d2f8540d488f26d87a5e99ebfc07eea49ec025867b2452b705442d974b1478f0395e69f6bfb3270
-  languageName: node
-  linkType: hard
-
-"sift@npm:17.1.3":
-  version: 17.1.3
-  resolution: "sift@npm:17.1.3"
-  checksum: 10c0/bb05d1d65cc9b549b402c1366ba1fcf685311808b6d5c2f4fa2f477d7b524218bbf6c99587562d5613d407820a6b5a7cad809f89c3f75c513ff5d8c0e0a0cead
   languageName: node
   linkType: hard
 
