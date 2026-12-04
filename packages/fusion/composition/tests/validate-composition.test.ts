@@ -148,4 +148,48 @@ describe('shared subgraph directive validation', () => {
     expect(userHoist.errors).toBeUndefined();
     expect(userHoist.supergraphSdl).toBeDefined();
   });
+
+  it('does not treat an unlinked user-defined @pubsubPublish on INTERFACE as Mesh PubSub', () => {
+    const result = composeAnnotatedSubgraphs([
+      {
+        name: 'a',
+        url: 'http://a/graphql',
+        typeDefs: parse(/* GraphQL */ `
+          directive @pubsubPublish(topic: String!) on INTERFACE
+          interface Event @pubsubPublish(topic: "events") {
+            id: ID!
+          }
+          type Query {
+            event: Event
+          }
+        `),
+      },
+    ]);
+    expect(result.errors).toBeUndefined();
+    expect(result.supergraphSdl).toBeDefined();
+  });
+
+  it('still requires a pubsub @link for legacy FIELD_DEFINITION @pubsubPublish usage', () => {
+    const result = composeAnnotatedSubgraphs([
+      {
+        name: 'a',
+        url: 'http://a/graphql',
+        typeDefs: parse(/* GraphQL */ `
+          directive @pubsubPublish(pubsubTopic: String) on FIELD_DEFINITION
+          type Query {
+            ok: Boolean
+          }
+          type Mutation {
+            createItem: String @pubsubPublish(pubsubTopic: "item_created")
+          }
+        `),
+      },
+    ]);
+    expect(result.supergraphSdl).toBeUndefined();
+    expect(
+      result.errors?.some(e =>
+        e.message.includes('Mesh pubsub directives are used but no supported pubsub @link'),
+      ),
+    ).toBe(true);
+  });
 });

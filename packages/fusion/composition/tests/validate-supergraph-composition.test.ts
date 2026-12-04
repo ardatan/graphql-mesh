@@ -131,6 +131,20 @@ describe('shared supergraph validation', () => {
     );
   });
 
+  it('rejects a non-PubSub @resolveTo without sourceTypeName', () => {
+    const result = composeAnnotatedSubgraphs([
+      {
+        name: 'books',
+        url: 'http://books/graphql',
+        typeDefs: parse(resolveToSdl('sourceName: "books", sourceFieldName: "author"')),
+      },
+    ]);
+    expect(result.supergraphSdl).toBeUndefined();
+    expect(result.errors?.some(e => e.message.includes('to have a sourceTypeName argument'))).toBe(
+      true,
+    );
+  });
+
   it('skips the supergraph @resolveTo check when skipSupergraphValidation is set', () => {
     const typeDefs = parse(
       resolveToSdl('sourceName: "placeholder", sourceTypeName: "Query", sourceFieldName: "author"'),

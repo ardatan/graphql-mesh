@@ -87,6 +87,18 @@ export function validateResolveToDirectives(opts: {
       );
       continue;
     }
+    if (!resolveToDirective.sourceTypeName) {
+      errors.push(
+        new GraphQLError(
+          `Expected @resolveTo on ${locationLabel} to have a sourceTypeName argument`,
+          {
+            nodes: astNode ?? undefined,
+            extensions: { code: 'INVALID_RESOLVE_TO_DIRECTIVE' },
+          },
+        ),
+      );
+      continue;
+    }
     if (!subgraph) {
       errors.push(
         new GraphQLError(
