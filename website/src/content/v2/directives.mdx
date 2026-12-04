@@ -169,7 +169,7 @@ type User
 }
 ```
 
-See [Entity resolution](/v2/concepts/federation#entity-resolution) and
+See [Entity resolution](/v2/concepts/federation/entity-resolution) and
 [Composition semantic conventions](/v2/compose#semantic-conventions).
 
 ### Scenario: SOAP envelope body
@@ -337,7 +337,7 @@ type Query {
 ```
 
 Connect / protocol `entity: true` and type-level `$this` maps remain the Mesh-native path for
-loader-emitted entity fill -- see [Entity resolution](/v2/concepts/federation#entity-resolution).
+loader-emitted entity fill -- see [Entity resolution](/v2/concepts/federation/entity-resolution).
 Hand-written GraphQL subgraphs that need an entity entry field should stamp `@lookup` (with `@is` /
 `@internal` as needed).
 
@@ -390,7 +390,7 @@ type Vaccination @key(fields: "id") {
 }
 ```
 
-See [Entity resolution](/v2/concepts/federation#entity-resolution) and
+See [Entity resolution](/v2/concepts/federation/entity-resolution) and
 [Federation `@lookup`](#lookup) for one-object entry fields.
 
 ---
@@ -1198,7 +1198,7 @@ type Track @key(fields: "id", resolvable: false) {
 ```
 
 Combine with Connect / protocol fields for nested data -- not `@resolveTo` / additional resolvers
-for new work. See [Entity resolution](/v2/concepts/federation#entity-resolution).
+for new work. See [Entity resolution](/v2/concepts/federation/entity-resolution).
 
 ### Scenario: `@requires` + `@external`
 
@@ -1428,7 +1428,7 @@ definitions -- Mesh Compose does not invent them (it only special-cases a few st
   <Cards.Card arrow title="Reading generated SDL" href="/v2/guides/reading-generated-sdl" />
   <Cards.Card arrow title="Hand-write" href="/v2/paths/hand-write" />
   <Cards.Card arrow title="Protocols" href="/v2/protocols" />
-  <Cards.Card arrow title="Entity resolution" href="/v2/concepts/federation#entity-resolution" />
+  <Cards.Card arrow title="Entity resolution" href="/v2/concepts/federation/entity-resolution" />
   <Cards.Card
     arrow
     title="Apollo Federation directives"

@@ -96,4 +96,4 @@ rover subgraph publish "$APOLLO_GRAPH_REF" \
 - `/v2/serve/apollo-router.md`
 - `/v2/serve-subgraph.md`
 - `/v2/compose.md`
-- `/v2/concepts/federation-definitions.md`
+- `/v2/concepts/federation/terms.md`

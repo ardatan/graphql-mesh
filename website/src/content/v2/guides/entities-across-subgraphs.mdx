@@ -18,7 +18,7 @@ more than one <ConceptRef name="subgraph">subgraph</ConceptRef> into one
 walkthrough for that pattern: <ConceptRef name="federation">Federation</ConceptRef>
 <DirectiveRef name="key" />, entity entry fields, Connect / protocol fills, Type Merging
 <DirectiveRef name="merge" />, and when <DirectiveRef name="resolveTo" /> still fits. Glossary:
-[Federation definitions](/v2/concepts/federation-definitions).
+[Federation terms](/v2/concepts/federation/terms).
 
 {/* prettier-ignore-end */}
 
@@ -45,7 +45,7 @@ Federation-ready SDL so those hops work on a federation gateway.
 | Contribute fields to an entity | Resolvable `@key` + type-level entity connector, then Connect / protocol on the field           |
 | Non-entity field delegation    | <DirectiveRef name="resolveTo" /> or Hive `additionalResolvers`                                 |
 
-Concept deep-dive: [Entity resolution](/v2/concepts/federation#entity-resolution). Directive
+Concept deep-dive: [Entity resolution](/v2/concepts/federation/entity-resolution). Directive
 reference: [Directives](/v2/directives).
 
 ## Keys across subgraphs
@@ -123,7 +123,7 @@ mapping: [Selection mapping](/v2/guides/selection-mapping). HTTP/REST Connectors
 {/* prettier-ignore-end */}
 
 SQL / protobuf / other protocols use the same entity idea with their own directives (`@sql` with
-`$this`, `@protobuf__rpc`, ...). See [Entity resolution](/v2/concepts/federation#entity-resolution).
+`$this`, `@protobuf__rpc`, ...). See [Entity resolution](/v2/concepts/federation/entity-resolution).
 
 ## Prefer entity references over raw foreign keys
 
@@ -303,7 +303,7 @@ Guide: [Schema extensions](/v2/guides/schema-extensions).
 
 <Cards>
   <Cards.Card arrow title="Federation (concept)" href="/v2/concepts/federation" />
-  <Cards.Card arrow title="Entity resolution" href="/v2/concepts/federation#entity-resolution" />
+  <Cards.Card arrow title="Entity resolution" href="/v2/concepts/federation/entity-resolution" />
   <Cards.Card arrow title="Directives" href="/v2/directives" />
   <Cards.Card arrow title="Schema extensions" href="/v2/guides/schema-extensions" />
   <Cards.Card arrow title="Selection mapping" href="/v2/guides/selection-mapping" />

@@ -96,4 +96,4 @@ docker run -d \
 
 - `/v2/registry/hive-console/external-composition.md`
 - `/v2/registry/hive-console.md`
-- `/v2/concepts/federation-definitions.md`
+- `/v2/concepts/federation/terms.md`

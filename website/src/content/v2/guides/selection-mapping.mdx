@@ -67,7 +67,7 @@ type Track
 - The `selection` block is the **response** side (JSON keys -> GraphQL fields).
 - Entity / batch patterns add `$batch` and `entity: true` -- see
   [HTTP/REST Connectors mapping](https://www.apollographql.com/docs/graphos/connectors/mapping) and
-  [Entity resolution](/v2/concepts/federation#entity-resolution).
+  [Entity resolution](/v2/concepts/federation/entity-resolution).
 
 ById root with Composition-stamped `entity: true`:
 
@@ -217,7 +217,7 @@ types. See [Protobuf / gRPC](/v2/protocols/protobuf) / [Thrift](/v2/protocols/th
    [Generate-then-edit](/v2/paths/generate-then-edit).
 5. For entity wiring, match [ById conventions](/v2/compose#semantic-conventions) or stamp
    `entity: true` / type-level `$this` yourself
-   ([Entity resolution](/v2/concepts/federation#entity-resolution)).
+   ([Entity resolution](/v2/concepts/federation/entity-resolution)).
 
 <Callout type="info">
   Walk through [Music Store Example](/v2/examples/music-store) stage 1 (SQL) -> stage 2 (Connect

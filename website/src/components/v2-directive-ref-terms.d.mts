@@ -57,7 +57,7 @@ export declare const CONCEPTS: {
   readonly transports: LinkedTerm;
   readonly connectors: LinkedTerm;
   readonly federation: LinkedTerm;
-  readonly 'federation-definitions': LinkedTerm;
+  readonly 'federation-terms': LinkedTerm;
   readonly supergraph: LinkedTerm;
   readonly subgraph: LinkedTerm;
   readonly validation: LinkedTerm;

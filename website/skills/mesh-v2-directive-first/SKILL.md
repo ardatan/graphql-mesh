@@ -73,7 +73,7 @@ Paths to append:
 - Directives: `/v2/directives.md`
 - Selection mapping: `/v2/guides/selection-mapping.md`
 - Composition: `/v2/compose.md`
-- Federation definitions: `/v2/concepts/federation-definitions.md`
+- Federation terms: `/v2/concepts/federation/terms.md`
 - Protocols: `/v2/protocols.md` (http-rest, sql, protobuf, …)
 - AI-assisted authoring: `/v2/ai/ai-assisted-authoring.md`
 

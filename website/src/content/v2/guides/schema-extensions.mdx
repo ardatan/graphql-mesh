@@ -27,7 +27,7 @@ hand-written join SDL -- not a gateway-only resolver dump. Compose already treat
 1. Own the hub type in one subgraph (Music Store catalog stamps `Track @key`).
 2. Other subgraphs contribute fields with a resolvable `@key` plus a type-level entity binder
    (`@connect(selection: "id: $this.id")`, or `entity: true` / protocol binders) so the gateway can
-   enter them from the hub type ([Entity resolution](/v2/concepts/federation#entity-resolution)).
+   enter them from the hub type ([Entity resolution](/v2/concepts/federation/entity-resolution)).
    Keep `resolvable: false` for reference-only stubs that add no fields.
 3. Optional join-only file (no `Query`) for polymorphic references -- FHIR
    `reference-resource.graphql` is the supporting example ([FHIR](/v2/examples/fhir)).

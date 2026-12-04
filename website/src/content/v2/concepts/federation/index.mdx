@@ -1,0 +1,83 @@
+---
+description:
+  Federation overview for GraphQL Mesh -- standardized type merging, supergraphs, and how Mesh
+  compares to Schema Stitching
+---
+
+import { Cards } from '@theguild/components'
+import { ConceptRef, DirectiveRef, ProtocolRef } from '../../../../components/v2-directive-ref'
+import { V2FlowDiagram } from '../../../../components/v2-flow-diagram'
+
+# Federation
+
+{/* prettier-ignore-start */}
+
+**GraphQL Federation** is **standardized type merging**:
+<ConceptRef name="subgraph">subgraphs</ConceptRef> declare shared
+<ConceptRef name="entity">entities</ConceptRef> with <DirectiveRef name="key" /> (and related
+Federation directives such as <DirectiveRef name="shareable" />
+),
+<ConceptRef name="composition">composition</ConceptRef> runs schema
+<ConceptRef name="validation">validation</ConceptRef> and
+<ConceptRef name="satisfiability">satisfiability checks</ConceptRef> to build a
+<ConceptRef name="supergraph">supergraph</ConceptRef>, and a
+<ConceptRef name="gateway">federation gateway</ConceptRef> runtime plans queries across subgraphs.
+The terms used across these docs are defined in [Federation terms](/v2/concepts/federation/terms).
+
+{/* prettier-ignore-end */}
+
+Same underlying idea as [Schema Stitching](/v2/concepts/stitching) -- combine types across services
+-- but Federation is the **standardized entity/`@key` contract** plus composition into a
+**supergraph** served by a **federation gateway**. Schema Stitching is the programmatic
+**type-merging runtime** (`stitchSchemas`); it can also run Federation-shaped merges (similar role
+to Hive Gateway). **Schema Stitching Directives** are a separate optional directive spec to
+configure stitching -- a Fed-directives alternative, not Schema Stitching and not Federation itself.
+Mesh aims to emit and accept **Federation-compatible** subgraph SDL (generated or hand-written).
+
+## Where it lives
+
+<V2FlowDiagram
+  ariaLabel="Federation: subgraphs through composition to federation gateway"
+  caption="Standardized type merging via entities / @key, then a federation gateway runtime."
+  steps={[
+    { title: 'Subgraphs', lines: ['A / B / ...'] },
+    { title: 'Composition', accent: true },
+    { title: 'Supergraph', accent: true },
+    { title: 'Fed gateway', lines: ['Hive / Apollo Router'] }
+  ]}
+/>
+
+| Piece                                   | Role                                                              |
+| --------------------------------------- | ----------------------------------------------------------------- |
+| Subgraph SDL                            | Types, <DirectiveRef name="key" />, Connect / protocol directives |
+| [Composition](/v2/concepts/composition) | Merge subgraphs -> supergraph                                     |
+| [Gateway](/v2/concepts/gateway)         | **Federation gateway** runtime (Hive Gateway / Apollo Router)     |
+
+Federation is **not** Schema Stitching, **not** Schema Stitching Directives, **not** a registry, and
+**not** a transport. See [Schema Stitching](/v2/concepts/stitching).
+
+## Vs Schema Stitching
+
+|                           | <ConceptRef name="federation" />                                        | <ConceptRef name="stitching" />                                                    |
+| ------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| What it is                | Entity/`@key` **contract** + composition + federation **gateway**       | Programmatic **type-merging runtime** (`stitchSchemas`)                            |
+| Typical config            | Federation directives on subgraphs                                      | Programmatic `SubschemaConfig.merge`                                               |
+| Optional directive config | Core of the Federation contract                                         | **Schema Stitching Directives** (Fed-directives alternative; not Schema Stitching) |
+| Runtime peers             | Hive Gateway / Apollo Router (Schema Stitching can also execute merges) | Stitched `GraphQLSchema` + delegation                                              |
+| GraphQL Mesh story        | Default path                                                            | Migrating off `stitchSchemas` only; still a type-merging engine                    |
+
+## Core terms
+
+[Federation terms](/v2/concepts/federation/terms) defines supergraph, subgraph, composition,
+validation, satisfiability check, entity, `@key`, `@shareable`, router, and schema registry in plain
+language. [Entity resolution](/v2/concepts/federation/entity-resolution) explains how a gateway
+fills fields on a shared entity at request time.
+
+<Cards>
+  <Cards.Card arrow title="Federation terms" href="/v2/concepts/federation/terms" />
+  <Cards.Card arrow title="Entity resolution" href="/v2/concepts/federation/entity-resolution" />
+  <Cards.Card arrow title="Composition" href="/v2/concepts/composition" />
+  <Cards.Card arrow title="Schema Stitching" href="/v2/concepts/stitching" />
+  <Cards.Card arrow title="Gateway" href="/v2/concepts/gateway" />
+  <Cards.Card arrow title="Concepts overview" href="/v2/concepts" />
+</Cards>

@@ -194,63 +194,63 @@ export const CONCEPTS = {
     href: '/v2/concepts/federation',
     description: 'Standardized type merging: entities/@key plus a federation gateway runtime.',
   },
-  'federation-definitions': {
-    label: 'Federation definitions',
-    href: '/v2/concepts/federation-definitions',
+  'federation-terms': {
+    label: 'Federation terms',
+    href: '/v2/concepts/federation/terms',
     description:
       'Plain-language definitions for supergraph, subgraph, composition, validation, satisfiability, entity, and entity resolution.',
   },
   supergraph: {
     label: 'supergraph',
-    href: '/v2/concepts/federation-definitions#supergraph',
+    href: '/v2/concepts/federation/terms#supergraph',
     description:
       'Unified composed GraphQL schema built from one or more subgraphs and served by a federation gateway.',
   },
   subgraph: {
     label: 'subgraph',
-    href: '/v2/concepts/federation-definitions#subgraph',
+    href: '/v2/concepts/federation/terms#subgraph',
     description:
       'Individual GraphQL schema (or Mesh-generated SDL) representing one service or data source inside a supergraph.',
   },
   validation: {
     label: 'validation',
-    href: '/v2/concepts/federation-definitions#validation',
+    href: '/v2/concepts/federation/terms#validation',
     description:
       'Checking subgraph schemas and the composed supergraph for syntax, directive, type, and breaking-change errors.',
   },
   satisfiability: {
     label: 'satisfiability check',
-    href: '/v2/concepts/federation-definitions#satisfiability-check',
+    href: '/v2/concepts/federation/terms#satisfiability-check',
     description:
       'Composition check proving the gateway can plan and resolve every queryable field path across subgraphs.',
   },
   entity: {
     label: 'entity',
-    href: '/v2/concepts/federation-definitions#entity',
+    href: '/v2/concepts/federation/terms#entity',
     description:
       'Object type shared across multiple subgraphs and identified by one or more @key fields.',
   },
   'entity-resolution': {
     label: 'entity resolution',
-    href: '/v2/concepts/federation-definitions#entity-resolution',
+    href: '/v2/concepts/federation/entity-resolution',
     description:
       'How a federation gateway fills fields on an entity from another subgraph via @key, _entities, entity: true, @lookup, or @merge.',
   },
   key: {
     label: '@key',
-    href: '/v2/concepts/federation-definitions#key',
+    href: '/v2/concepts/federation/terms#key',
     description:
       'Federation directive marking the primary key fields that identify an entity across subgraphs.',
   },
   shareable: {
     label: '@shareable',
-    href: '/v2/concepts/federation-definitions#shareable',
+    href: '/v2/concepts/federation/terms#shareable',
     description:
       'Federation directive allowing multiple subgraphs to resolve the same field on an object type.',
   },
   router: {
     label: 'router',
-    href: '/v2/concepts/federation-definitions#router-and-gateway',
+    href: '/v2/concepts/federation/terms#router-and-gateway',
     description:
       'Entry-point runtime (Hive Gateway or Apollo Router) that reads the supergraph and plans queries across subgraphs.',
   },
@@ -267,12 +267,12 @@ export const CONCEPTS = {
   },
   composition: {
     label: 'Composition',
-    href: '/v2/concepts/federation-definitions#composition',
+    href: '/v2/concepts/composition',
     description: 'Combining subgraph SDL into a supergraph (Mesh Compose, Hive, Rover, ...).',
   },
   'schema-registry': {
     label: 'Schema registry',
-    href: '/v2/concepts/federation-definitions#schema-registry',
+    href: '/v2/concepts/schema-registry',
     description: 'Stores and distributes versioned subgraph and supergraph SDL.',
   },
 };

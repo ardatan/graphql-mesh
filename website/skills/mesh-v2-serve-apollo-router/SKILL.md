@@ -112,4 +112,4 @@ docker run -p 4000:4000 \
 - `/v2/registry/hive-console.md`
 - `/v2/serve-subgraph.md`
 - `/v2/compose.md`
-- `/v2/concepts/federation-definitions.md`
+- `/v2/concepts/federation/terms.md`
