@@ -1790,4 +1790,208 @@ describe('@cacheControl scope and abstract type locations', () => {
       extensions: { responseCache: { hit: true } },
     });
   });
+
+  it('applies maxAge of covariant concrete field return types selected through an interface', async () => {
+    const upstreamSchema = createSchema({
+      typeDefs: /* GraphQL */ `
+        scalar link__Import
+        directive @link(url: String!, import: [link__Import]) repeatable on SCHEMA
+        directive @composeDirective(name: String!) repeatable on SCHEMA
+
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.1", import: ["@composeDirective"])
+          @link(url: "https://specs.graphql-mesh.dev/cache/v0.1", import: ["@cacheControl"])
+          @composeDirective(name: "@cacheControl")
+
+        enum CacheControlScope {
+          PUBLIC
+          PRIVATE
+        }
+
+        directive @cacheControl(
+          maxAge: Int
+          scope: CacheControlScope
+          inheritMaxAge: Boolean
+        ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
+
+        interface Node {
+          id: ID!
+          value: String!
+        }
+
+        interface ShortIface implements Node @cacheControl(maxAge: 0) {
+          id: ID!
+          value: String!
+        }
+
+        type ShortLivedNode implements Node @cacheControl(maxAge: 0) {
+          id: ID!
+          value: String!
+        }
+
+        type TenSecondNode implements Node @cacheControl(maxAge: 10) {
+          id: ID!
+          value: String!
+        }
+
+        type PlainShortImpl implements Node & ShortIface {
+          id: ID!
+          value: String!
+        }
+
+        type PlainNode implements Node {
+          id: ID!
+          value: String!
+        }
+
+        interface ObjContainer {
+          child: Node
+        }
+
+        type ObjImpl implements ObjContainer {
+          child: ShortLivedNode
+        }
+
+        interface IfaceContainer {
+          child: Node
+        }
+
+        type IfaceImpl implements IfaceContainer {
+          child: ShortIface
+        }
+
+        interface TenContainer {
+          child: Node
+        }
+
+        type TenImpl implements TenContainer {
+          child: TenSecondNode
+        }
+
+        interface PlainContainer {
+          child: Node
+        }
+
+        type PlainImpl implements PlainContainer {
+          child: PlainNode
+        }
+
+        type Query {
+          objContainer: ObjContainer
+          objContainerNull: ObjContainer
+          ifaceContainer: IfaceContainer
+          ifaceContainerNull: IfaceContainer
+          tenContainer: TenContainer
+          plainContainer: PlainContainer
+        }
+      `,
+      resolvers: {
+        Query: {
+          objContainer: () => ({
+            __typename: 'ObjImpl',
+            child: { __typename: 'ShortLivedNode', id: 'n1', value: 'v1' },
+          }),
+          objContainerNull: () => ({ __typename: 'ObjImpl', child: null }),
+          ifaceContainer: () => ({
+            __typename: 'IfaceImpl',
+            child: { __typename: 'PlainShortImpl', id: 'n2', value: 'v2' },
+          }),
+          ifaceContainerNull: () => ({ __typename: 'IfaceImpl', child: null }),
+          tenContainer: () => ({
+            __typename: 'TenImpl',
+            child: { __typename: 'TenSecondNode', id: 'n3', value: 'v3' },
+          }),
+          plainContainer: () => ({
+            __typename: 'PlainImpl',
+            child: { __typename: 'PlainNode', id: 'n4', value: 'v4' },
+          }),
+        },
+        ObjContainer: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        IfaceContainer: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        TenContainer: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        PlainContainer: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        Node: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        ShortIface: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+      },
+    });
+    const supergraph = getUnifiedGraphGracefully([
+      {
+        name: 'upstream',
+        schema: upstreamSchema,
+        url: 'http://localhost:4001/graphql',
+      },
+    ]);
+    await using upstreamServer = createYoga({ schema: upstreamSchema });
+    await using gw = createGatewayRuntime({
+      supergraph,
+      plugins: ctx => [
+        useCustomFetch((url, options) => upstreamServer.fetch(url, options)),
+        useMeshResponseCache({
+          ...ctx,
+          cache: createMemoryCache(),
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+          session: () => null,
+        }),
+      ],
+    });
+    await using directYoga = createYoga({
+      schema: upstreamSchema,
+      plugins: [
+        useMeshResponseCache({
+          cache: createMemoryCache(),
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+          session: () => null,
+        }),
+      ],
+    });
+
+    for (const server of [gw, directYoga]) {
+      const exec = async (query: string) => {
+        const res = await server.fetch('http://localhost:4000/graphql', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query }),
+        });
+        expect(res.status).toBe(200);
+        return (await res.json()) as ExecutionResult;
+      };
+      const notCached = {
+        extensions: { responseCache: { hit: false, didCache: false } },
+      };
+
+      // Covariant OBJECT return type with maxAge 0, without __typename and null
+      await expect(exec('{ objContainer { child { value } } }')).resolves.toMatchObject(notCached);
+      await expect(exec('{ objContainer { child { value } } }')).resolves.toMatchObject(notCached);
+      await expect(exec('{ objContainerNull { child { value } } }')).resolves.toMatchObject(
+        notCached,
+      );
+
+      // Covariant sub-INTERFACE return type with maxAge 0, with and without __typename, and null
+      await expect(exec('{ ifaceContainer { child { value } } }')).resolves.toMatchObject(
+        notCached,
+      );
+      await expect(
+        exec('{ ifaceContainer { __typename child { __typename value } } }'),
+      ).resolves.toMatchObject(notCached);
+      await expect(exec('{ ifaceContainerNull { child { value } } }')).resolves.toMatchObject(
+        notCached,
+      );
+
+      // Positive covariant maxAge caps the global TTL (minimum), and a public return type keeps it
+      await expect(
+        exec('{ tenContainer { __typename child { __typename value } } }'),
+      ).resolves.toMatchObject({
+        extensions: { responseCache: { hit: false, didCache: true, ttl: 10_000 } },
+      });
+      await expect(exec('{ plainContainer { child { value } } }')).resolves.toMatchObject({
+        data: { plainContainer: { child: { value: 'v4' } } },
+        extensions: { responseCache: { hit: false, didCache: true, ttl: 60_000 } },
+      });
+      await expect(exec('{ plainContainer { child { value } } }')).resolves.toMatchObject({
+        extensions: { responseCache: { hit: true } },
+      });
+    }
+  });
 });

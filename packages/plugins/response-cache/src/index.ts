@@ -291,30 +291,25 @@ function applyCacheControlOperationHints(params: {
             const concreteFieldScope = getFieldScope(concreteCoordinate);
             if (concreteFieldScope === 'PRIVATE') {
               onPrivate();
-              break;
-            }
-            if (concreteFieldScope == null) {
-              let inheritedPrivate = false;
+            } else if (concreteFieldScope == null) {
               for (const concreteIface of possibleType.getInterfaces()) {
                 if (getFieldScope(`${concreteIface.name}.${fieldName}`) === 'PRIVATE') {
-                  inheritedPrivate = true;
+                  onPrivate();
                   break;
                 }
-              }
-              if (inheritedPrivate) {
-                onPrivate();
-                break;
               }
             }
             const concreteFieldDef = possibleType.getFields()[fieldName];
             if (concreteFieldDef) {
               const concreteReturnType = getNamedType(concreteFieldDef.type);
-              if (
-                isCompositeType(concreteReturnType) &&
-                getTypeScope(concreteReturnType.name) === 'PRIVATE'
-              ) {
-                onPrivate();
-                break;
+              if (isCompositeType(concreteReturnType)) {
+                if (getTypeScope(concreteReturnType.name) === 'PRIVATE') {
+                  onPrivate();
+                }
+                const concreteReturnTtl = getTypeTtlMs(concreteReturnType.name);
+                if (concreteReturnTtl != null) {
+                  onTtl(concreteReturnTtl);
+                }
               }
             }
           }
