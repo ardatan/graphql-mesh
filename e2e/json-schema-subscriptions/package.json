@@ -5,6 +5,6 @@
     "@graphql-hive/gateway": "^3.0.0",
     "fets": "^0.8.14",
     "graphql": "17.1.0",
-    "graphql-sse": "^2.6.3"
+    "graphql-sse": "^2.6.4"
   }
 }

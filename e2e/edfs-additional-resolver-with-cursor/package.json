@@ -9,7 +9,7 @@
     "@whatwg-node/fetch": "^0.12.1",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "graphql": "16.14.0",
-    "graphql-sse": "^2.6.3",
+    "graphql-sse": "^2.6.4",
     "graphql-yoga": "^6.1.1"
   }
 }
