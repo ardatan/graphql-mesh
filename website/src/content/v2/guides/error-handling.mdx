@@ -65,13 +65,20 @@ import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
 export const gatewayConfig = defineGatewayConfig({
   // Hide internal stack traces from clients; keep detail in gateway logs / traces
   maskedErrors: {
-    maskError: (error, message) =>
-      new GraphQLError(message, {
-        extensions: { code: (error as GraphQLError).extensions?.code }
+    maskError: (error, message) => {
+      const original = error as GraphQLError
+      return new GraphQLError(message, {
+        // Keep nodes and path so clients still see which field failed
+        nodes: original.nodes,
+        path: original.path,
+        extensions: { code: original.extensions?.code }
       })
+    }
   }
 })
 ```
+
+Without `nodes` and `path`, the masked error reaches the client with no `locations` and no `path`.
 
 Product docs:
 [Logging and error handling](https://the-guild.dev/graphql/hive/docs/gateway/logging-and-error-handling)

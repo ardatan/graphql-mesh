@@ -73,11 +73,11 @@ directive @cacheControl(
 ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
 ```
 
-| Argument        | Meaning                                                                                                  | Gateway today |
-| --------------- | -------------------------------------------------------------------------------------------------------- | ------------- |
-| `maxAge`        | Time to live in **seconds**. `0` means a response that includes this type or field is never cached       | Honored       |
-| `scope`         | `PUBLIC` (default) or `PRIVATE`. A `PRIVATE` type or field is cached only when the request has a session | Honored       |
-| `inheritMaxAge` | Intended to inherit the parent TTL. Accepted so Apollo-style definitions validate and compose            | Not honored   |
+| Argument        | Meaning                                                                                                                                                         | Gateway today |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `maxAge`        | Time to live in **seconds**. `0` means a response that includes this type or field is never cached                                                              | Honored       |
+| `scope`         | `PUBLIC` (default) or `PRIVATE`. A `PRIVATE` type or field is cached only when the request has a session (field-level: see the aliased fields limitation below) | Honored       |
+| `inheritMaxAge` | Intended to inherit the parent TTL. Accepted so Apollo-style definitions validate and compose                                                                   | Not honored   |
 
 | Location           | Effect                                                        | Gateway today |
 | ------------------ | ------------------------------------------------------------- | ------------- |
@@ -130,9 +130,17 @@ export const gatewayConfig = defineConfig({
 })
 ```
 
-The session id is part of the cache key. A response that contains a `PRIVATE` type, or a selected
-field marked `PRIVATE`, is cached only when `session` returns a value. With no session the response
-is not cached at all.
+The session id is part of the cache key. A response that contains a `PRIVATE` type, or a field
+marked `PRIVATE` that is selected under its own name, is cached only when `session` returns a value.
+With no session such a response is not cached at all.
+
+**Known limitation: aliased fields.** Today the gateway's `PRIVATE` check for a field matches the
+response key, not the schema field name. A field-level `PRIVATE` is therefore not enforced when the
+field is selected with an alias. With no session, `{ product { id secret: costPrice } }` can be
+stored in the shared cache and served to other callers, while `{ product { id costPrice } }` is not
+cached. A `PRIVATE` on a type is matched by type name, so aliases do not affect it. This limit comes
+from the response cache plugin (checked with `@envelop/response-cache` 10.0.1) and stays until a
+gateway fix lands, so do not rely on field-level `PRIVATE` alone for data that must never be shared.
 
 ## Keep it in the supergraph
 
@@ -179,7 +187,7 @@ type Product @key(fields: "id") @cacheControl(maxAge: 60) {
   name: String!
   # Changes often: a response that selects price is cached for at most 5 seconds
   price: Float! @cacheControl(maxAge: 5)
-  # Never cached for a request without a session
+  # Not cached without a session when selected by its own name (see the aliased fields limitation)
   costPrice: Float @cacheControl(scope: PRIVATE)
 }
 

@@ -59,6 +59,7 @@ export function ForAgentsMenu({ className }: { className?: string }) {
   const pathname = usePathname() || '/';
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
+  const pathnameRef = useRef(pathname);
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [fallbackText, setFallbackText] = useState<string | null>(null);
@@ -66,6 +67,7 @@ export function ForAgentsMenu({ className }: { className?: string }) {
   const hasPagePrompt = pathname === '/v2' || pathname.startsWith('/v2/');
 
   useEffect(() => {
+    pathnameRef.current = pathname;
     setOpen(false);
     setFallbackText(null);
     setStatus('idle');
@@ -88,6 +90,7 @@ export function ForAgentsMenu({ className }: { className?: string }) {
   }, [open]);
 
   const onCopy = useCallback(async () => {
+    const startPath = pathname;
     const text = buildPrompt(
       pathname,
       pageTitleFromDocument(),
@@ -95,6 +98,7 @@ export function ForAgentsMenu({ className }: { className?: string }) {
       resolveAbsoluteUrl,
     );
     const ok = await copyText(text);
+    if (startPath !== pathnameRef.current) return;
     if (ok) {
       setFallbackText(null);
       setStatus('copied');

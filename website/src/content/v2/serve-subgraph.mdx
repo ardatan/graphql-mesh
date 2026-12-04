@@ -124,6 +124,10 @@ import { readFileSync } from 'node:fs'
 
 const typeDefs = readFileSync('./reviews.graphql', 'utf8')
 
+// Stand-in data so the example runs; replace with your own data access
+const reviews = new Map([['1', { id: '1', body: 'Great album' }]])
+const getReviewById = (id: string) => reviews.get(id) ?? null
+
 const schema = await buildSubgraphSchema(
   {
     typeDefs,
@@ -131,7 +135,7 @@ const schema = await buildSubgraphSchema(
     resolvers: {
       Query: {
         // Example: hand-owned @lookup entry beside directive-driven fields
-        // (getReviewById is your own data access; no extra Yoga context is needed)
+        // (getReviewById is the stand-in above; no extra Yoga context is needed)
         reviewById: (_root, { id }) => getReviewById(id)
       }
     }
