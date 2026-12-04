@@ -34,7 +34,6 @@ import {
 } from '@graphql-tools/utils';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
-import { restoreExtraDirectives } from './federation/supergraph.js';
 import { type Instrumentation, type TransportEntryAdditions } from './unifiedGraphManager.js';
 
 export type { TransportEntry, TransportGetSubgraphExecutor, TransportGetSubgraphExecutorOptions };
@@ -611,7 +610,6 @@ export function getTransportEntryMapUsingFusionAndFederationDirectives(
   unifiedGraph: GraphQLSchema,
   transportEntryAdditions?: TransportEntryAdditions,
 ) {
-  unifiedGraph = restoreExtraDirectives(unifiedGraph);
   // Mesh spec contract: reject unsupported specs.graphql-mesh.dev versions and
   // core/v0.1 pubsub imports on @link.
   assertValidMeshSpecLinks(unifiedGraph);

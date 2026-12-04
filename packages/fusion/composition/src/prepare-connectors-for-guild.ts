@@ -22,10 +22,12 @@ export function prepareConnectorsBeforeGuild(
   const connectSupportDefs = getConnectSupportDefinitions();
 
   return annotatedSubgraphs.map(subgraph => {
-    const doc =
+    const rawDoc =
       typeof subgraph.typeDefs === 'string'
         ? parse(subgraph.typeDefs, { noLocation: true })
         : subgraph.typeDefs;
+
+    const doc = canonicalizeAliasedConnect(rawDoc);
 
     if (!documentNeedsConnectCompose(doc)) {
       return subgraph;
@@ -341,4 +343,120 @@ function getStringArg(directive: ConstDirectiveNode, name: string): string | und
     return arg.value.value;
   }
   return undefined;
+}
+
+/**
+ * Canonicalize an aliased or namespace-prefixed Connectors `@connect` import
+ * (for example `{ name: "@connect", as: "@apiConnect" }` or `connect__connect`)
+ * to bare `@connect` across directive applications, definitions, and `@link`
+ * imports before Guild composition.
+ */
+function canonicalizeAliasedConnect(doc: DocumentNode): DocumentNode {
+  const aliasedConnectNames = new Set<string>();
+  for (const def of doc.definitions) {
+    if (def.kind !== Kind.SCHEMA_DEFINITION && def.kind !== Kind.SCHEMA_EXTENSION) {
+      continue;
+    }
+    for (const dir of def.directives || []) {
+      if (dir.name.value !== 'link') {
+        continue;
+      }
+      const url = getStringArg(dir, 'url');
+      if (!url?.startsWith('https://specs.apollo.dev/connect')) {
+        continue;
+      }
+      const ns = getStringArg(dir, 'as') || 'connect';
+      aliasedConnectNames.add(`${ns}__connect`);
+      const importArg = dir.arguments?.find(a => a.name.value === 'import');
+      if (!importArg) {
+        continue;
+      }
+      const items = importArg.value.kind === Kind.LIST ? importArg.value.values : [importArg.value];
+      for (const item of items) {
+        if (item.kind !== Kind.OBJECT) {
+          continue;
+        }
+        const nameField = item.fields.find(f => f.name.value === 'name');
+        const asField = item.fields.find(f => f.name.value === 'as');
+        if (
+          nameField?.value.kind === Kind.STRING &&
+          nameField.value.value === '@connect' &&
+          asField?.value.kind === Kind.STRING &&
+          asField.value.value !== '@connect'
+        ) {
+          const local = asField.value.value.startsWith('@')
+            ? asField.value.value.slice(1)
+            : asField.value.value;
+          if (local && local !== 'connect') {
+            aliasedConnectNames.add(local);
+          }
+        }
+      }
+    }
+  }
+
+  if (aliasedConnectNames.size === 0) {
+    return doc;
+  }
+
+  let hasAliasedUsageOrDef = false;
+  visit(doc, {
+    Directive(node) {
+      if (aliasedConnectNames.has(node.name.value)) {
+        hasAliasedUsageOrDef = true;
+      }
+    },
+    DirectiveDefinition(node) {
+      if (aliasedConnectNames.has(node.name.value)) {
+        hasAliasedUsageOrDef = true;
+      }
+    },
+  });
+  if (!hasAliasedUsageOrDef) {
+    return doc;
+  }
+
+  return visit(doc, {
+    Directive(node) {
+      if (node.name.value === 'link') {
+        const url = getStringArg(node as ConstDirectiveNode, 'url');
+        if (!url?.startsWith('https://specs.apollo.dev/connect')) {
+          return undefined;
+        }
+        const importArg = node.arguments?.find(a => a.name.value === 'import');
+        if (!importArg) {
+          return undefined;
+        }
+        const items =
+          importArg.value.kind === Kind.LIST ? importArg.value.values : [importArg.value];
+        const nextItems = items.map(item => {
+          if (item.kind === Kind.OBJECT) {
+            const nameField = item.fields.find(f => f.name.value === 'name');
+            if (nameField?.value.kind === Kind.STRING && nameField.value.value === '@connect') {
+              return { kind: Kind.STRING, value: '@connect' } as const;
+            }
+          }
+          return item;
+        });
+        return {
+          ...node,
+          arguments: (node.arguments || []).map(arg =>
+            arg.name.value === 'import'
+              ? { ...arg, value: { kind: Kind.LIST, values: nextItems } }
+              : arg,
+          ),
+        };
+      }
+      if (aliasedConnectNames.has(node.name.value)) {
+        return { ...node, name: { kind: Kind.NAME, value: 'connect' } };
+      }
+      return undefined;
+    },
+    DirectiveDefinition(node) {
+      if (aliasedConnectNames.has(node.name.value)) {
+        return { ...node, name: { kind: Kind.NAME, value: 'connect' } };
+      }
+      return undefined;
+    },
+  });
 }

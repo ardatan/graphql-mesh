@@ -31,14 +31,7 @@ export interface MeshDirectiveValidationIssue {
 }
 
 /** Directives that are always Mesh core (never Apollo Connectors). */
-const MESH_CORE_USAGE_NAMES = new Set([
-  'transport',
-  'merge',
-  'meshSource',
-  'resolveTo',
-  'hoist',
-  'extraSchemaDefinitionDirective',
-]);
+const MESH_CORE_USAGE_NAMES = new Set(['transport', 'merge', 'meshSource', 'resolveTo', 'hoist']);
 
 /** Directives belonging to the Mesh `pubsub` spec (`https://specs.graphql-mesh.dev/pubsub/v0.1`). */
 const MESH_PUBSUB_USAGE_NAMES = new Set(['pubsubOperation', 'pubsubPublish']);

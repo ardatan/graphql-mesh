@@ -16,7 +16,6 @@ export const MESH_CORE_DIRECTIVES = [
   '@source',
   '@resolveTo',
   '@hoist',
-  '@extraSchemaDefinitionDirective',
 ] as const;
 
 /**
@@ -48,9 +47,9 @@ export function meshSpecUrl(protocol: string, version = 'v0.1'): string {
 
 /**
  * Mesh **core** `@link` for shared directives (`@transport`, `@merge`, `@hoist`,
- * `@source`, `@resolveTo`, `@extraSchemaDefinitionDirective`, …).
+ * `@source`, `@resolveTo`, ...).
  * Protocol and feature loaders use {@link meshSpecUrl} for non-core families
- * (`pubsub`, `sql`, `thrift`, …) and this URL for core dirs.
+ * (`pubsub`, `sql`, `thrift`, ...) and this URL for core dirs.
  */
 export const MESH_SPEC_URL = meshSpecUrl('core');
 
