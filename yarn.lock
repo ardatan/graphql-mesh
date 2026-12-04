@@ -44460,7 +44460,7 @@ __metadata:
     next: "npm:16.4.6"
     next-sitemap: "npm:^4.2.3"
     pagefind: "npm:1.6.0"
-    postcss: "npm:8.5.26"
+    postcss: "npm:8.5.34"
     postcss-import: "npm:17.0.1"
     postcss-lightningcss: "npm:1.1.2"
     react: "npm:^19.3.1"
