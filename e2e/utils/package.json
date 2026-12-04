@@ -3,7 +3,7 @@
   "type": "module",
   "private": true,
   "dependencies": {
-    "@apollo/gateway": "^2.14.4",
+    "@apollo/gateway": "^2.14.5",
     "@graphql-hive/gateway": "^3.0.0",
     "@types/dockerode": "^4.0.2",
     "@whatwg-node/disposablestack": "^0.1.0",
