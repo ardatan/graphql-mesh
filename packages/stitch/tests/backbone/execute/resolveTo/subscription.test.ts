@@ -4518,5 +4518,179 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         ],
       });
     });
+
+    it('preserves hydrated slots and original sibling values for multi-alias and swapped shadowing aliases', async () => {
+      // Multi-alias shadowing on a merged stub: details: review + other: review.
+      const multiAliasEvent = await firstEvent(
+        makeNestedLocalSchema({ mergeReview: true }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              details: review {
+                id
+                content
+                author {
+                  id
+                  name
+                }
+              }
+              other: review {
+                id
+              }
+            }
+          }
+        `,
+        'new_product',
+        {
+          id: '10',
+          name: 'Desk',
+          details: { authorId: 'from-details' },
+          review: { id: 'r10' },
+        },
+      );
+      expect(multiAliasEvent.errors).toBeUndefined();
+      expect(multiAliasEvent.data).toEqual({
+        newProduct: {
+          id: '10',
+          details: {
+            id: 'r10',
+            content: 'content-r10',
+            author: { id: 'a-r10', name: 'Author-a-r10' },
+          },
+          other: {
+            id: 'r10',
+          },
+        },
+      });
+
+      // Swapped aliases on a non-merged parent: details: review + review: details.
+      const swappedEvent = await firstEvent(
+        makeNestedLocalSchema({ mergeReview: false }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              details: review {
+                id
+                author {
+                  id
+                  name
+                }
+              }
+              review: details {
+                authorId
+              }
+            }
+          }
+        `,
+        'new_product',
+        {
+          id: '11',
+          name: 'Chair',
+          details: { authorId: 'from-details' },
+          review: { id: 'r11', authorId: 'from-review' },
+        },
+      );
+      expect(swappedEvent.errors).toBeUndefined();
+      expect(swappedEvent.data).toEqual({
+        newProduct: {
+          id: '11',
+          details: {
+            id: 'r11',
+            author: { id: 'from-review', name: 'Author-from-review' },
+          },
+          review: {
+            authorId: 'from-details',
+          },
+        },
+      });
+
+      // Combined: merged multi-alias shadowing + swapped sibling alias.
+      const combinedEvent = await firstEvent(
+        makeNestedLocalSchema({ mergeReview: true }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              details: review {
+                id
+                content
+                author {
+                  id
+                  name
+                }
+              }
+              review: details {
+                authorId
+              }
+              other: review {
+                id
+              }
+            }
+          }
+        `,
+        'new_product',
+        {
+          id: '12',
+          name: 'Lamp',
+          details: { authorId: 'from-details' },
+          review: { id: 'r12' },
+        },
+      );
+      expect(combinedEvent.errors).toBeUndefined();
+      expect(combinedEvent.data).toEqual({
+        newProduct: {
+          id: '12',
+          details: {
+            id: 'r12',
+            content: 'content-r12',
+            author: { id: 'a-r12', name: 'Author-a-r12' },
+          },
+          review: {
+            authorId: 'from-details',
+          },
+          other: {
+            id: 'r12',
+          },
+        },
+      });
+
+      // Missing review still rejects the publisher's unrelated details slot.
+      const missingReview = await firstEvent(
+        makeNestedLocalSchema({ mergeReview: true }),
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              details: review {
+                id
+                author {
+                  id
+                  name
+                }
+              }
+              other: review {
+                id
+              }
+            }
+          }
+        `,
+        'new_product',
+        {
+          id: '13',
+          name: 'Table',
+          details: { authorId: 'from-details' },
+        },
+      );
+      expect(missingReview.errors).toBeUndefined();
+      expect(missingReview.data).toEqual({
+        newProduct: {
+          id: '13',
+          details: null,
+          other: null,
+        },
+      });
+    });
   });
 });

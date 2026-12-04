@@ -46,10 +46,19 @@ function hasOwn(value: object, key: string): boolean {
 }
 
 /**
+ * Tracks response keys populated on cloned event records by
+ * `hydrateNestedSelections` (mapping `responseKey -> schemaFieldName`), so
+ * preparation reuses a selection's hydrated slot even when its alias shadows
+ * another schema field on the concrete type.
+ */
+const hydratedSlotSourceByObject = new WeakMap<object, Map<string, string>>();
+
+/**
  * Resolve which payload property supplies `fieldNode` on `objectValue`.
  * Publishers key payloads by schema field name, not subscriber aliases; an
  * alias that names a different schema field on the concrete type must read its
- * own schema field rather than the unrelated shadowed property.
+ * own schema field rather than the unrelated shadowed property, unless
+ * hydration already populated that response slot for this selection.
  */
 function selectEventPayloadKey(
   objectValue: Record<string, unknown>,
@@ -57,12 +66,68 @@ function selectEventPayloadKey(
   fields: Record<string, unknown>,
 ): string | undefined {
   const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
+  if (
+    hydratedSlotSourceByObject.get(objectValue)?.get(responseKey) === fieldNode.name.value &&
+    hasOwn(objectValue, responseKey)
+  ) {
+    return responseKey;
+  }
   const shadowsSchemaField =
     fieldNode.alias != null && responseKey !== fieldNode.name.value && fields[responseKey] != null;
   if (!shadowsSchemaField && hasOwn(objectValue, responseKey)) {
     return responseKey;
   }
   return hasOwn(objectValue, fieldNode.name.value) ? fieldNode.name.value : undefined;
+}
+
+/**
+ * Snapshot sibling selections whose schema field name matches a response key
+ * about to be overwritten on `target` (following transitive shadowing chains
+ * such as `details: review` + `review: details` + `other: review`).
+ */
+function snapshotShadowedSiblings(
+  source: Record<string, unknown>,
+  target: Record<string, unknown>,
+  initialKeys: readonly string[],
+  allFields: readonly FieldNode[],
+  fields: Record<string, unknown>,
+  recordedSlots?: Map<string, string>,
+): void {
+  const queue = [...initialKeys];
+  const processed = new Set<string>();
+  const sourceSlots = hydratedSlotSourceByObject.get(source);
+  for (let i = 0; i < queue.length; i++) {
+    const overwrittenKey = queue[i]!;
+    if (processed.has(overwrittenKey)) {
+      continue;
+    }
+    processed.add(overwrittenKey);
+    for (const other of allFields) {
+      const otherResponseKey = other.alias?.value ?? other.name.value;
+      if (other.name.value !== overwrittenKey || otherResponseKey === overwrittenKey) {
+        continue;
+      }
+      const otherShadowsSchemaField = fields[otherResponseKey] != null;
+      const alreadyOwnedForOther =
+        sourceSlots?.get(otherResponseKey) === other.name.value ||
+        (!otherShadowsSchemaField && hasOwn(target, otherResponseKey));
+      if (alreadyOwnedForOther) {
+        continue;
+      }
+      const otherSourceKey = selectEventPayloadKey(source, other, fields);
+      defineDataProperty(
+        target,
+        otherResponseKey,
+        otherSourceKey != null ? source[otherSourceKey] : null,
+      );
+      if (recordedSlots != null) {
+        recordedSlots.set(otherResponseKey, other.name.value);
+      }
+      if (fields[otherResponseKey] != null && !processed.has(otherResponseKey)) {
+        queue.push(otherResponseKey);
+      }
+    }
+  }
 }
 
 /**
@@ -268,7 +333,7 @@ function hydrateNestedSelections(
       selectionsPerPayloadKey.set(payloadKey, (selectionsPerPayloadKey.get(payloadKey) ?? 0) + 1);
     }
   }
-  const writes: Array<[string, unknown]> = [];
+  const writes: Array<[string, string, unknown]> = [];
   let chain: MaybePromise<void>;
   for (const fieldNode of fieldNodes) {
     const field = fields[fieldNode.name.value];
@@ -307,7 +372,7 @@ function hydrateNestedSelections(
             ),
           hydrated => {
             if (hydrated !== objectValue[payloadKey]) {
-              writes.push([writeKey, hydrated]);
+              writes.push([writeKey, fieldNode.name.value, hydrated]);
             }
           },
         ),
@@ -320,8 +385,34 @@ function hydrateNestedSelections(
         return objectValue;
       }
       const owned = cloneRecord(objectValue);
-      for (const [key, hydrated] of writes) {
+      const existingSlots = hydratedSlotSourceByObject.get(objectValue);
+      let hydratedSlots = existingSlots ? new Map(existingSlots) : undefined;
+      const shadowedAliasKeys: string[] = [];
+      for (const [key, fieldName] of writes) {
+        if (key !== fieldName && fields[key] != null) {
+          shadowedAliasKeys.push(key);
+        }
+      }
+      if (shadowedAliasKeys.length) {
+        hydratedSlots ??= new Map();
+        const allFields = collectAllFieldNodes(rootSelections, concreteType, info);
+        snapshotShadowedSiblings(
+          objectValue,
+          owned,
+          shadowedAliasKeys,
+          allFields,
+          fields,
+          hydratedSlots,
+        );
+      }
+      for (const [key, fieldName, hydrated] of writes) {
         defineDataProperty(owned, key, hydrated);
+        if (key !== fieldName) {
+          (hydratedSlots ??= new Map()).set(key, fieldName);
+        }
+      }
+      if (hydratedSlots?.size) {
+        hydratedSlotSourceByObject.set(owned, hydratedSlots);
       }
       return owned;
     },
@@ -614,6 +705,7 @@ export function prepareEventParentsForContinue(
     // response key we are about to write (or clear when the aliased source is
     // missing), so schema-field fallback in projection never reads the aliased
     // or cleared slot.
+    const overwrittenKeys: string[] = [];
     for (const childResponseKey of needed.keys()) {
       const childNode = byResponseKey.get(childResponseKey);
       if (childNode?.alias == null || childResponseKey === childNode.name.value) {
@@ -626,20 +718,10 @@ export function prepareEventParentsForContinue(
       ) {
         continue;
       }
-      for (const other of allFields) {
-        const otherResponseKey = other.alias?.value ?? other.name.value;
-        if (
-          other.name.value === childResponseKey &&
-          otherResponseKey !== childResponseKey &&
-          !hasOwn(owned, otherResponseKey)
-        ) {
-          defineDataProperty(
-            owned,
-            otherResponseKey,
-            hasOwn(obj, childResponseKey) ? obj[childResponseKey] : null,
-          );
-        }
-      }
+      overwrittenKeys.push(childResponseKey);
+    }
+    if (overwrittenKeys.length) {
+      snapshotShadowedSiblings(obj, owned, overwrittenKeys, allFields, fields);
     }
 
     for (const [childResponseKey, grandChildren] of needed) {
