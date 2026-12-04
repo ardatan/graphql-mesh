@@ -1,0 +1,191 @@
+name: hive-external-composition-e2e
+
+networks:
+  stack:
+
+services:
+  db:
+    image: postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+    environment:
+      POSTGRES_DB: registry
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -d registry -U postgres']
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    networks:
+      - stack
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.3.12.3-alpine@sha256:c246f5c07d647c5b4f50e99609d1fe3a79e58880ef28c2043edc4bb55762a65d
+    environment:
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: clickhousepass
+    healthcheck:
+      test: ['CMD', 'wget', '--spider', '-q', 'http://127.0.0.1:8123/ping']
+      interval: 2s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    networks:
+      - stack
+
+  redis:
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ['redis-server', '--requirepass', 'redispass']
+    healthcheck:
+      test: ['CMD', 'redis-cli', '-a', 'redispass', 'ping']
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    networks:
+      - stack
+
+  s3:
+    image: ghcr.io/versity/versitygw:v1.8.0@sha256:30292fc2eeacc67a36993b01f7a7a5e3361a19cced0e80c1d71cfa2a4b0a2499
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - >-
+        mkdir -p /data/artifacts /data/audit-logs /metadata && exec /usr/local/bin/versitygw --port
+        :9000 --webui :9001 --webui-no-tls --region us-east-1 --health /minio/health/live
+        --disable-acl posix --sidecar /metadata /data
+    environment:
+      ROOT_ACCESS_KEY: minioadmin
+      ROOT_SECRET_KEY: minioadmin
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:9000/minio/health/live']
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    networks:
+      - stack
+
+  migrations:
+    image: ghcr.io/graphql-hive/storage@sha256:c4c8a6890db6419519116587faeced1f0846c8e5f0fd4cb4e3a4cb159ac973e0
+    depends_on:
+      db:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      MIGRATOR: 'up'
+      CLICKHOUSE_MIGRATOR: 'up'
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: registry
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: redispass
+      CLICKHOUSE_PROTOCOL: http
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: 8123
+      CLICKHOUSE_USERNAME: clickhouse
+      CLICKHOUSE_PASSWORD: clickhousepass
+      TS_NODE_TRANSPILE_ONLY: 'true'
+      LOG_LEVEL: warn
+    networks:
+      - stack
+
+  policy:
+    image: ghcr.io/graphql-hive/policy@sha256:b6a7d64b7638aa3484b3d85f8a03e0f72b2ee0c99bd083fb51c8ceb000fec085
+    environment:
+      NODE_ENV: production
+      PORT: 3012
+      LOG_LEVEL: warn
+    networks:
+      - stack
+
+  schema:
+    image: ghcr.io/graphql-hive/schema@sha256:fddb89011f44b496182183810aebe22f1cd5f1f955295f6d6805d9d1daa12d51
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3002
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: redispass
+      ENCRYPTION_SECRET: wowverysecuremuchsecret
+      LOG_LEVEL: info
+    networks:
+      - stack
+
+  mesh-external-composition:
+    image: '${MESH_EXTERNAL_COMPOSITION_IMAGE:-mesh-hive-external-composition:e2e}'
+    pull_policy: never
+    environment:
+      SECRET: '${EXTERNAL_COMPOSITION_SECRET:-e2e-shared-secret-mesh-hive}'
+      PORT: 3069
+    ports:
+      - '${MESH_EXT_COMP_PORT:-13069}:3069'
+    networks:
+      - stack
+
+  server:
+    image: ghcr.io/graphql-hive/server@sha256:5f12e607de1d39f8dc6ac8ce00d6a6fa68d45fc34fdc516b278009f1a6367fbb
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+      migrations:
+        condition: service_completed_successfully
+      schema:
+        condition: service_healthy
+      policy:
+        condition: service_healthy
+      mesh-external-composition:
+        condition: service_healthy
+    ports:
+      - '${HIVE_SERVER_PORT:-18082}:3001'
+    environment:
+      NODE_ENV: production
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: registry
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      CLICKHOUSE_PROTOCOL: http
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: 8123
+      CLICKHOUSE_USERNAME: clickhouse
+      CLICKHOUSE_PASSWORD: clickhousepass
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: redispass
+      SCHEMA_ENDPOINT: http://schema:3002
+      SCHEMA_POLICY_ENDPOINT: http://policy:3012
+      ENCRYPTION_SECRET: wowverysecuremuchsecret
+      WEB_APP_URL: http://localhost:18080
+      PORT: 3001
+      S3_ENDPOINT: http://s3:9000
+      S3_ACCESS_KEY_ID: minioadmin
+      S3_SECRET_ACCESS_KEY: minioadmin
+      S3_BUCKET_NAME: artifacts
+      S3_AUDIT_LOG_ENDPOINT: http://s3:9000
+      S3_AUDIT_LOG_ACCESS_KEY_ID: minioadmin
+      S3_AUDIT_LOG_SECRET_ACCESS_KEY: minioadmin
+      S3_AUDIT_LOG_BUCKET_NAME: audit-logs
+      CDN_AUTH_PRIVATE_KEY: 6b4721a99bd2ef6c00ce4328f34d95d7
+      CDN_API: '1'
+      CDN_API_BASE_URL: 'http://localhost:${HIVE_SERVER_PORT:-18082}'
+      LOG_LEVEL: info
+      AUTH_ORGANIZATION_OIDC: '0'
+      AUTH_REQUIRE_EMAIL_VERIFICATION: '0'
+      GRAPHQL_PUBLIC_ORIGIN: 'http://localhost:${HIVE_SERVER_PORT:-18082}'
+      SUPERTOKENS_RATE_LIMIT: '0'
+      SUPERTOKENS_REFRESH_TOKEN_KEY: '1000:15e5968d52a9a48921c1c63d88145441a8099b4a44248809a5e1e733411b3eeb80d87a6e10d3390468c222f6a91fef3427f8afc8b91ea1820ab10c7dfd54a268:39f72164821e08edd6ace99f3bd4e387f45fa4221fe3cd80ecfee614850bc5d647ac2fddc14462a00647fff78c22e8d01bc306a91294f5b889a90ba891bf0aa0'
+      SUPERTOKENS_ACCESS_TOKEN_KEY: 's-aaa5da0d-8678-46ef-b56d-9cd19e1cdb5b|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'
+    networks:
+      - stack

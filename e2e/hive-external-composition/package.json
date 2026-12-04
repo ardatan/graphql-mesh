@@ -1,0 +1,12 @@
+{
+  "name": "@e2e/hive-external-composition",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node ./run.mjs"
+  },
+  "devDependencies": {
+    "@graphql-hive/cli": "0.69.0",
+    "graphql": "17.1.0"
+  }
+}

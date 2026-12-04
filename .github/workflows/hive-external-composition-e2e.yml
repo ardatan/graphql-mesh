@@ -1,0 +1,48 @@
+name: Hive External Composition E2E
+
+on:
+  pull_request:
+    paths:
+      - 'packages/hive-external-composition/**'
+      - 'packages/fusion/composition/**'
+      - 'e2e/hive-external-composition/**'
+      - '.github/workflows/hive-external-composition-e2e.yml'
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CI: true
+  NODE_NO_WARNINGS: 1
+  YARN_ENABLE_HARDENED_MODE: 0
+
+jobs:
+  e2e:
+    name: self-hosted Hive e2e
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - name: Set up env
+        uses: the-guild-org/shared-config/setup@v1
+        with:
+          node-version-file: .node-version
+      - name: Build packages
+        run: yarn build
+      - name: Bundle external composition service
+        run: yarn workspace @graphql-mesh/hive-external-composition bundle
+      - name: Build external composition Docker image
+        run: docker build -t mesh-hive-external-composition:e2e packages/hive-external-composition
+      - name: Run self-hosted Hive e2e
+        env:
+          SKIP_BUILD: '1'
+          SKIP_DOCKER_BUILD: '1'
+        run: yarn workspace @e2e/hive-external-composition test

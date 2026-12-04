@@ -5227,6 +5227,15 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@e2e/hive-external-composition@workspace:e2e/hive-external-composition":
+  version: 0.0.0-use.local
+  resolution: "@e2e/hive-external-composition@workspace:e2e/hive-external-composition"
+  dependencies:
+    "@graphql-hive/cli": "npm:0.69.0"
+    graphql: "npm:17.1.0"
+  languageName: unknown
+  linkType: soft
+
 "@e2e/hoist-and-prefix-transform@workspace:e2e/hoist-and-prefix-transform":
   version: 0.0.0-use.local
   resolution: "@e2e/hoist-and-prefix-transform@workspace:e2e/hoist-and-prefix-transform"
