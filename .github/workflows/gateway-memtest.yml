@@ -15,7 +15,16 @@ on:
       - 'packages/federation/**'
       - 'packages/executors/**'
       - 'packages/fusion/runtime/**'
+      - 'packages/fusion/composition/**'
+      - 'packages/compose-cli/**'
+      - 'packages/legacy/utils/**'
+      - 'packages/legacy/types/**'
+      - 'packages/string-interpolation/**'
+      - 'packages/json-machete/**'
+      - 'packages/loaders/json-schema/**'
+      - 'packages/loaders/openapi/**'
       - 'packages/transports/common/**'
+      - 'packages/transports/connect/**'
       - 'packages/transports/http/**'
       - 'packages/transports/http-callback/**'
       - 'packages/transports/ws/**'
@@ -81,9 +90,11 @@ jobs:
           const path = require('node:path');
           const { createRequire } = require('node:module');
           const meshRoot = path.resolve('..');
-          // Do not overlay `@graphql-mesh/utils` / `@graphql-tools/utils` — Mesh's
-          // utils pulls a newer tools/utils that drops exports Gateway plugins still
-          // need. fusion-runtime inlines lookup helpers so it can overlay alone.
+          // Overlay both the runtime packages and the Mesh supergraph composition
+          // toolchain (compose-cli, fusion-composition, openapi/json-schema loaders,
+          // transport-connect, and their shared Mesh deps) so Gateway memtests compose
+          // supergraphs with this branch's toolchain instead of an older published
+          // compose-cli that still packs @extraSchemaDefinitionDirective.
           const packages = {
             '@graphql-tools/stitch': 'packages/stitch',
             '@graphql-tools/stitching-directives': 'packages/stitching-directives',
@@ -96,11 +107,23 @@ jobs:
             '@graphql-tools/executor-http': 'packages/executors/http',
             '@graphql-tools/executor-graphql-ws': 'packages/executors/graphql-ws',
             '@graphql-mesh/fusion-runtime': 'packages/fusion/runtime',
+            '@graphql-mesh/fusion-composition': 'packages/fusion/composition',
+            '@graphql-mesh/compose-cli': 'packages/compose-cli',
+            '@graphql-mesh/utils': 'packages/legacy/utils',
+            '@graphql-mesh/types': 'packages/legacy/types',
+            '@graphql-mesh/string-interpolation': 'packages/string-interpolation',
+            'json-machete': 'packages/json-machete',
+            '@omnigraph/json-schema': 'packages/loaders/json-schema',
+            '@omnigraph/openapi': 'packages/loaders/openapi',
             '@graphql-mesh/transport-common': 'packages/transports/common',
+            '@graphql-mesh/transport-connect': 'packages/transports/connect',
             '@graphql-mesh/transport-http': 'packages/transports/http',
             '@graphql-mesh/transport-http-callback': 'packages/transports/http-callback',
             '@graphql-mesh/transport-ws': 'packages/transports/ws',
           };
+          // Third-party deps required by newly overlaid packages (such as
+          // @graphql-mesh/transport-connect) that are not in Gateway's lockfile.
+          const extraNodeModuleDeps = ['http-string-parser'];
           const requireFromGateway = createRequire(path.join(process.cwd(), 'package.json'));
           function rmrf(p) {
             fs.rmSync(p, { recursive: true, force: true });
@@ -129,6 +152,31 @@ jobs:
             }
             if (changed) fs.writeFileSync(pkgJsonPath, JSON.stringify(pkg, null, 2) + '\n');
           }
+          function collectNestedNodeModuleRoots(baseDir) {
+            const roots = [];
+            if (!fs.existsSync(baseDir)) return roots;
+            for (const ent of fs.readdirSync(baseDir, { withFileTypes: true })) {
+              if (!ent.isDirectory()) continue;
+              const full = path.join(baseDir, ent.name);
+              if (ent.name.startsWith('@')) {
+                for (const sub of fs.readdirSync(full, { withFileTypes: true })) {
+                  if (!sub.isDirectory()) continue;
+                  const nm = path.join(full, sub.name, 'node_modules');
+                  if (fs.existsSync(nm)) roots.push(nm);
+                }
+              } else {
+                const nm = path.join(full, 'node_modules');
+                if (fs.existsSync(nm)) roots.push(nm);
+              }
+            }
+            return roots;
+          }
+          const searchNodeModuleRoots = [
+            path.join(process.cwd(), 'node_modules'),
+            ...collectNestedNodeModuleRoots(path.join(process.cwd(), 'node_modules')),
+            ...collectNestedNodeModuleRoots(path.join(process.cwd(), 'e2e')),
+            ...collectNestedNodeModuleRoots(path.join(process.cwd(), 'packages')),
+          ];
           function findInstalls(name) {
             const targets = new Set();
             try {
@@ -136,8 +184,13 @@ jobs:
             } catch {
               /* optional until overlay creates it */
             }
-            const top = path.join(process.cwd(), 'node_modules', ...name.split('/'));
-            if (fs.existsSync(path.join(top, 'package.json'))) targets.add(top);
+            const segs = name.split('/');
+            for (const nmRoot of searchNodeModuleRoots) {
+              const candidate = path.join(nmRoot, ...segs);
+              if (fs.existsSync(path.join(candidate, 'package.json'))) {
+                targets.add(candidate);
+              }
+            }
             return [...targets];
           }
           function overlayIntoTargets(name, src, label) {
@@ -148,12 +201,14 @@ jobs:
               targets = [top];
             }
             for (const target of targets) {
+              // Keep nested node_modules inside each target so Yarn's per-package
+              // version-conflict pins (e.g. commander@15, @theguild/federation-composition@0.27)
+              // stay intact; any nested copies of overlaid packages are overwritten by findInstalls.
               for (const ent of fs.readdirSync(target)) {
+                if (ent === 'node_modules') continue;
                 rmrf(path.join(target, ent));
               }
               copyDir(src, target);
-              const nestedNm = path.join(target, 'node_modules');
-              if (fs.existsSync(nestedNm)) rmrf(nestedNm);
               const pkgJsonPath = path.join(target, 'package.json');
               if (fs.existsSync(pkgJsonPath)) rewriteWorkspaceDeps(pkgJsonPath);
               console.log(`Overlaid ${name} <- ${label} -> ${path.relative(process.cwd(), target)}`);
@@ -165,6 +220,16 @@ jobs:
               throw new Error(`Missing Mesh build output: ${dist}`);
             }
             overlayIntoTargets(name, dist, `${rel}/dist`);
+          }
+          for (const dep of extraNodeModuleDeps) {
+            const dest = path.join(process.cwd(), 'node_modules', ...dep.split('/'));
+            if (fs.existsSync(path.join(dest, 'package.json'))) continue;
+            const src = path.join(meshRoot, 'node_modules', ...dep.split('/'));
+            if (!fs.existsSync(path.join(src, 'package.json'))) {
+              throw new Error(`Missing Mesh node_modules dependency: ${src}`);
+            }
+            copyDir(src, dest);
+            console.log(`Copied extra dep ${dep} -> ${path.relative(process.cwd(), dest)}`);
           }
           NODE
       - name: Hash Docker Images
