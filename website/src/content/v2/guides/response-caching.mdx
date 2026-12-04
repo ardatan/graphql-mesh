@@ -5,13 +5,14 @@ description:
 ---
 
 import { Callout, Cards } from '@theguild/components'
-import { ApiRef } from '../../../components/v2-directive-ref'
+import { ApiRef, DirectiveRef } from '../../../components/v2-directive-ref'
 
 # Response caching
 
 Response caching stores the full result of a GraphQL query on the gateway, so the next identical
 request is answered from the cache without query planning or any subgraph call. Subgraph authors
-describe how long each type or field may be cached with `@cacheControl`; the gateway applies it.
+describe how long each type or field may be cached with <DirectiveRef name="cacheControl" />, which
+is part of the Mesh `cache` spec family; the gateway applies it.
 
 This guide covers Hive Gateway (see <ApiRef name="hive-gateway" />).
 
@@ -56,29 +57,39 @@ gateway reads the directive from the supergraph and does not depend on subgraph 
 
 ### Definition
 
+The Mesh `cache` spec (`https://specs.graphql-mesh.dev/cache/v0.1`) defines the directive and its
+scope enum:
+
 ```graphql
 enum CacheControlScope {
   PUBLIC
   PRIVATE
 }
 
-directive @cacheControl(maxAge: Int, scope: CacheControlScope) on FIELD_DEFINITION | OBJECT
+directive @cacheControl(
+  maxAge: Int
+  scope: CacheControlScope
+  inheritMaxAge: Boolean
+) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
 ```
 
-| Argument | Meaning                                                                                                  |
-| -------- | -------------------------------------------------------------------------------------------------------- |
-| `maxAge` | Time to live in **seconds**. `0` means a response that includes this type or field is never cached       |
-| `scope`  | `PUBLIC` (default) or `PRIVATE`. A `PRIVATE` type or field is cached only when the request has a session |
+| Argument        | Meaning                                                                                                  | Gateway today |
+| --------------- | -------------------------------------------------------------------------------------------------------- | ------------- |
+| `maxAge`        | Time to live in **seconds**. `0` means a response that includes this type or field is never cached       | Honored       |
+| `scope`         | `PUBLIC` (default) or `PRIVATE`. A `PRIVATE` type or field is cached only when the request has a session | Honored       |
+| `inheritMaxAge` | Intended to inherit the parent TTL. Accepted so Apollo-style definitions validate and compose            | Not honored   |
 
-The plugin reads only `maxAge` and `scope`. Hive Gateway's own page shows a wider definition with
-`inheritMaxAge` and the `INTERFACE` and `UNION` locations; use the definition above.
+| Location           | Effect                                                        | Gateway today |
+| ------------------ | ------------------------------------------------------------- | ------------- |
+| `OBJECT`           | Applies whenever a response contains an object of that type   | Honored       |
+| `FIELD_DEFINITION` | Applies whenever a response selects that field (`Type.field`) | Honored       |
+| `INTERFACE`        | Accepted by the spec                                          | Not honored   |
+| `UNION`            | Accepted by the spec                                          | Not honored   |
 
-### Where it applies
-
-| Location           | Effect                                                        |
-| ------------------ | ------------------------------------------------------------- |
-| `OBJECT`           | Applies whenever a response contains an object of that type   |
-| `FIELD_DEFINITION` | Applies whenever a response selects that field (`Type.field`) |
+Hive Gateway runs the Envelop and Yoga response cache plugin, which currently reads only `maxAge`
+and `scope`, and only on `OBJECT` and `FIELD_DEFINITION`. `inheritMaxAge` and the `INTERFACE` and
+`UNION` locations are accepted by the spec: they validate and compose, but they have no effect on
+caching today, so do not rely on them. Other implementations of the spec may honor them.
 
 ### What the gateway does with it
 
@@ -125,13 +136,20 @@ is not cached at all.
 
 ## Keep it in the supergraph
 
-For the gateway to see the directive, each subgraph defines it, links it, and lists it in
-`@composeDirective`. `@composeDirective` needs Federation v2.1 or later. The `@link` URL only has to
-identify the spec so Federation can carry the directive; it is not a Mesh spec URL.
+For the gateway to see the directive, each subgraph links it from the `cache` spec, lists it in
+`@composeDirective`, and declares the directive and the `CacheControlScope` enum exactly as printed
+in the definition above. `@composeDirective` needs Federation v2.1 or later.
 
-`@cacheControl` is **not** a Mesh spec directive. It is not part of Mesh core, pubsub, or any other
-`specs.graphql-mesh.dev` family. It comes from the Envelop and Yoga response cache plugin that Hive
-Gateway runs for `responseCaching`, so it is not on the Mesh spec directive list.
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+  @link(url: "https://specs.graphql-mesh.dev/cache/v0.1", import: ["@cacheControl"])
+  @composeDirective(name: "@cacheControl")
+```
+
+`@cacheControl` is its own Mesh spec family, like pubsub and rate limit. It is not part of Mesh
+`core`, so import it from `cache/v0.1` and not from `core/v0.1`. The behavior comes from the Envelop
+and Yoga response cache plugin that Hive Gateway runs for `responseCaching`.
 
 ### Full example
 
@@ -141,7 +159,7 @@ A `catalog` subgraph that uses each part of the directive:
 ```graphql
 extend schema
   @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key", "@composeDirective"])
-  @link(url: "https://the-guild.dev/mesh/v1.0", import: ["@cacheControl"])
+  @link(url: "https://specs.graphql-mesh.dev/cache/v0.1", import: ["@cacheControl"])
   @composeDirective(name: "@cacheControl")
 
 enum CacheControlScope {
@@ -149,7 +167,11 @@ enum CacheControlScope {
   PRIVATE
 }
 
-directive @cacheControl(maxAge: Int, scope: CacheControlScope) on FIELD_DEFINITION | OBJECT
+directive @cacheControl(
+  maxAge: Int
+  scope: CacheControlScope
+  inheritMaxAge: Boolean
+) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
 
 # Any response that contains a Product is cached for at most 60 seconds
 type Product @key(fields: "id") @cacheControl(maxAge: 60) {
@@ -197,6 +219,52 @@ After `renameProduct(id: "1", name: "New") { id name }`, every cached response t
 
 Compose it as usual. The directive and its applications stay on the supergraph, and Hive Gateway
 reads them when it loads that supergraph.
+
+### Accepted by the spec, not honored yet
+
+These uses validate and compose, but the gateway ignores them today. `Product` still caches for 60
+seconds, the honored value. The `Node` interface hint, the `SearchResult` union hint, and
+`inheritMaxAge` change nothing:
+
+{/* prettier-ignore */}
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key", "@composeDirective"])
+  @link(url: "https://specs.graphql-mesh.dev/cache/v0.1", import: ["@cacheControl"])
+  @composeDirective(name: "@cacheControl")
+
+enum CacheControlScope {
+  PUBLIC
+  PRIVATE
+}
+
+directive @cacheControl(
+  maxAge: Int
+  scope: CacheControlScope
+  inheritMaxAge: Boolean
+) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
+
+interface Node @cacheControl(maxAge: 30) {
+  id: ID!
+}
+
+type Product implements Node @key(fields: "id") @cacheControl(maxAge: 60) {
+  id: ID!
+  name: String!
+  seller: Seller @cacheControl(inheritMaxAge: true)
+}
+
+type Seller implements Node {
+  id: ID!
+  name: String!
+}
+
+union SearchResult @cacheControl(maxAge: 10) = Product | Seller
+
+type Query {
+  search(term: String!): [SearchResult!]!
+}
+```
 
 <Callout type="info">
   Gateway-only setups can skip the directive and set TTLs and scopes with `ttlPerSchemaCoordinate`

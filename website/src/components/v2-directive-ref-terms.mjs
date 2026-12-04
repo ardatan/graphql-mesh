@@ -101,6 +101,11 @@ export const DIRECTIVES = {
     anchor: 'pubsub',
     description: 'Publish a field result to a pubsub topic after it resolves.',
   },
+  cacheControl: {
+    label: '@cacheControl',
+    anchor: 'cache',
+    description: 'Response cache TTL and scope hint on a type or field, read by Hive Gateway.',
+  },
   skipAuth: {
     label: '@skipAuth',
     anchor: 'auth',

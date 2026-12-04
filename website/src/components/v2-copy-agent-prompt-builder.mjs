@@ -43,6 +43,10 @@ const MESH_FAMILY_SPECS = {
     label: 'Mesh PubSub spec (@pubsubOperation, @pubsubPublish)',
     href: 'https://specs.graphql-mesh.dev/pubsub/v0.1',
   },
+  cache: {
+    label: 'Mesh Cache spec (@cacheControl)',
+    href: 'https://specs.graphql-mesh.dev/cache/v0.1',
+  },
   auth: {
     label: 'Mesh Auth spec (@skipAuth)',
     href: 'https://specs.graphql-mesh.dev/auth/v0.1',
@@ -541,6 +545,14 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
       task =
         taskHint?.trim() ||
         'Annotate the subgraph SDL with Federation auth directives and Mesh @skipAuth per the specs above.';
+    } else if (leaf === 'response-caching') {
+      specs = [MESH_FAMILY_SPECS.cache];
+      related = [docLink('/v2/directives', 'Directives')];
+      focus =
+        'Response caching on Hive Gateway with @cacheControl TTL and scope hints on subgraph SDL.';
+      task =
+        taskHint?.trim() ||
+        'Add @cacheControl directives per the spec above (including @composeDirective and local directive definition) and enable responseCaching on Hive Gateway.';
     } else if (leaf === 'rate-limit') {
       specs = [MESH_FAMILY_SPECS['rate-limit']];
       related = [docLink('/v2/directives', 'Directives')];

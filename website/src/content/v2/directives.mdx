@@ -39,6 +39,7 @@ not just arg lists. Binders: [Selection mapping](/v2/guides/selection-mapping). 
 | Federation / join      | `@key`, `@requires`, `@external`, … + `@composeDirective`    | Core Fed directives; composeDirective for non-core           |
 | Gateway auth           | `@authenticated`, `@requiresScopes`, `@policy`, `@skipAuth`  | Field protect / complete-protection opt-out                  |
 | Gateway rate limit     | `@rateLimit`                                                 | Field budgets on subgraph SDL                                |
+| Gateway response cache | `@cacheControl`                                              | TTL and scope hints on types and fields                      |
 | Spec imports           | `@link`                                                      | Spec URL table                                               |
 
 ---
@@ -1376,6 +1377,56 @@ type Query {
 
 ---
 
+<a id="cache" />
+
+## Gateway response cache
+
+`@cacheControl`
+
+TTL and scope hints for the Hive Gateway response cache. Enable `responseCaching` on the gateway.
+Guide: [Response caching](/v2/guides/response-caching).
+
+Not Mesh `core` -- import from the **cache** Mesh spec:
+
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+  @link(url: "https://specs.graphql-mesh.dev/cache/v0.1", import: ["@cacheControl"])
+  @composeDirective(name: "@cacheControl")
+
+enum CacheControlScope {
+  PUBLIC
+  PRIVATE
+}
+
+directive @cacheControl(
+  maxAge: Int
+  scope: CacheControlScope
+  inheritMaxAge: Boolean
+) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
+
+type Query {
+  me: User @cacheControl(scope: PRIVATE)
+  time: String @cacheControl(maxAge: 0)
+}
+
+type User @cacheControl(maxAge: 240) {
+  id: ID!
+  name: String!
+}
+```
+
+| Arg             | Meaning                                                         | Gateway today |
+| --------------- | --------------------------------------------------------------- | ------------- |
+| `maxAge`        | Seconds to cache a response that contains this type or field    | Honored       |
+| `scope`         | `PUBLIC` or `PRIVATE` (`PRIVATE` is cached only with a session) | Honored       |
+| `inheritMaxAge` | Accepted by the spec so Apollo-style definitions compose        | Not honored   |
+
+The gateway acts on `OBJECT` and `FIELD_DEFINITION` today. `INTERFACE` and `UNION` are accepted by
+the spec and not yet honored.
+
+---
+
 <a id="link" />
 
 ## Spec imports
@@ -1396,6 +1447,7 @@ extend schema @link(url: "https://specs.apollo.dev/link/v1.0")
 | Federation hops   | `https://graphql.github.io/graphql-federation-spec/draft` | `@lookup`, `@is`, `@internal` (not Mesh-owned; not under `specs.graphql-mesh.dev`) |
 | Mesh core         | `https://specs.graphql-mesh.dev/core/v0.1`                | `@transport`, `@merge`, `@resolveTo`, `@hoist`, ...                                |
 | Mesh pubsub       | `https://specs.graphql-mesh.dev/pubsub/v0.1`              | `@pubsubOperation`, `@pubsubPublish`                                               |
+| Mesh cache        | `https://specs.graphql-mesh.dev/cache/v0.1`               | `@cacheControl`                                                                    |
 | Mesh auth         | `https://specs.graphql-mesh.dev/auth/v0.1`                | `@skipAuth` (not Federation `@authenticated`)                                      |
 | Mesh rate-limit   | `https://specs.graphql-mesh.dev/rate-limit/v0.1`          | `@rateLimit`                                                                       |
 | Mesh SQL          | `https://specs.graphql-mesh.dev/sql/v0.1`                 | `@sql`                                                                             |
@@ -1404,8 +1456,9 @@ extend schema @link(url: "https://specs.apollo.dev/link/v1.0")
 | Mesh Thrift       | `https://specs.graphql-mesh.dev/thrift/v0.1`              | `@thrift__rpc`                                                                     |
 | Mesh Neo4j        | `https://specs.graphql-mesh.dev/neo4j/v0.1`               | `@node`, `@relationship`, ...                                                      |
 
-Do **not** import `@skipAuth`, `@rateLimit`, `@pubsubOperation`, or `@pubsubPublish` from Mesh
-`core` -- those are separate **family** specs (`auth`, `rate-limit`, `pubsub`), not core.
+Do **not** import `@skipAuth`, `@rateLimit`, `@pubsubOperation`, `@pubsubPublish`, or
+`@cacheControl` from Mesh `core` -- those are separate **family** specs (`auth`, `rate-limit`,
+`pubsub`, `cache`), not core.
 
 **Spec host:** Document Mesh `@link` URLs as **`https://specs.graphql-mesh.dev/<family>/v0.1`**
 (core, sql, auth, rate-limit, ...). Older Hive / Mesh v1 snippets may show
