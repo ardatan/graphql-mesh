@@ -36,10 +36,73 @@ export function getCacheTagEntryId(tag: string): string {
   return `${CACHE_TAG_ENTRY_PREFIX}${encodeCacheTagKey(tag)}`;
 }
 
+/**
+ * Per-write ownership marker stored on response-cache index entries so invalidation
+ * cleanup can skip entries rewritten by a replacement response after payload delete.
+ */
+export function createResponseIndexEntry(owner: string): { o: string } {
+  return { o: owner };
+}
+
+function readIndexOwner(value: unknown): string | undefined {
+  if (value == null || typeof value !== 'object') {
+    return undefined;
+  }
+  const owner = (value as { o?: unknown }).o;
+  return typeof owner === 'string' && owner.length > 0 ? owner : undefined;
+}
+
+function settleJobs(subJobs: PromiseLike<unknown>[]): MaybePromise<void> {
+  if (subJobs.length === 0) {
+    return undefined;
+  }
+  if (subJobs.length === 1) {
+    return subJobs[0].then(() => undefined);
+  }
+  return Promise.all(subJobs).then(() => undefined);
+}
+
+/**
+ * Deletes index keys. When `owners` is non-empty, only removes entries that still
+ * carry one of those ownership markers (or legacy entries with no marker). When
+ * empty, falls back to unconditional delete (pre-ownership / unsupported backends).
+ */
+function deleteIndexKeysConditionally(
+  meshCache: KeyValueCache,
+  keys: Iterable<string>,
+  owners: Set<string>,
+): MaybePromise<void> {
+  const subJobs: PromiseLike<unknown>[] = [];
+  const useOwnership = owners.size > 0;
+
+  for (const key of keys) {
+    const job = useOwnership
+      ? handleMaybePromise(
+          () => meshCache.get(key),
+          current => {
+            if (current === undefined) {
+              return undefined;
+            }
+            const owner = readIndexOwner(current);
+            if (owner !== undefined && !owners.has(owner)) {
+              return undefined;
+            }
+            return meshCache.delete(key);
+          },
+        )
+      : meshCache.delete(key);
+    if (isPromise(job)) {
+      subJobs.push(job);
+    }
+  }
+  return settleJobs(subJobs);
+}
+
 function cleanupResponseIndexEntries(
   meshCache: KeyValueCache,
   responseId: string,
   matchedForwardKeys: Set<string>,
+  owners: Set<string>,
 ): MaybePromise<void> {
   const reversePrefix = `response-cache:${responseId}:`;
   return handleMaybePromise(
@@ -53,21 +116,40 @@ function cleanupResponseIndexEntries(
           keysToDelete.add(`response-cache:${entryId}:${responseId}`);
         }
       }
-      const subJobs: PromiseLike<unknown>[] = [];
-      for (const key of keysToDelete) {
-        const delJob = meshCache.delete(key);
-        if (isPromise(delJob)) {
-          subJobs.push(delJob);
-        }
-      }
-      if (subJobs.length === 0) {
-        return undefined;
-      }
-      if (subJobs.length === 1) {
-        return subJobs[0].then(() => undefined);
-      }
-      return Promise.all(subJobs).then(() => undefined);
+      return deleteIndexKeysConditionally(meshCache, keysToDelete, owners);
     },
+  );
+}
+
+function collectOwnersForForwardKeys(
+  meshCache: KeyValueCache,
+  forwardKeysByResponseId: Map<string, Set<string>>,
+): MaybePromise<Map<string, Set<string>>> {
+  const ownersByResponseId = new Map<string, Set<string>>();
+  const jobs: PromiseLike<unknown>[] = [];
+
+  for (const [responseId, forwardKeys] of forwardKeysByResponseId) {
+    const owners = new Set<string>();
+    ownersByResponseId.set(responseId, owners);
+    for (const key of forwardKeys) {
+      const job = handleMaybePromise(
+        () => meshCache.get(key),
+        value => {
+          const owner = readIndexOwner(value);
+          if (owner !== undefined) {
+            owners.add(owner);
+          }
+        },
+      );
+      if (isPromise(job)) {
+        jobs.push(job);
+      }
+    }
+  }
+
+  return handleMaybePromise(
+    () => settleJobs(jobs),
+    () => ownersByResponseId,
   );
 }
 
@@ -76,7 +158,9 @@ function cleanupResponseIndexEntries(
  *
  * Empty tags are ignored (matching write-time indexing). Deletes each cached response payload
  * before removing its forward and reverse index entries so a failed payload deletion leaves
- * the forward index intact for a subsequent retry.
+ * the forward index intact for a subsequent retry. Index cleanup is ownership-aware: entries
+ * rewritten by a replacement response after the payload delete are left intact when the
+ * write-time ownership marker is present; legacy marker-less entries keep prior behavior.
  */
 export function invalidateResponseCacheByTags(
   meshCache: KeyValueCache,
@@ -127,51 +211,63 @@ export function invalidateResponseCacheByTags(
         ? tagLookupJobs[0]
         : Promise.all(tagLookupJobs);
 
-  // Phase 2: delete each response payload first, then remove its index entries.
+  // Phase 2: capture ownership markers, delete each payload, then remove matching index entries.
   return handleMaybePromise(
     () => waitTagLookups,
     () => {
       if (forwardKeysByResponseId.size === 0) {
         return undefined;
       }
-      const asyncJobs: Promise<void>[] = [];
-      let syncError: unknown;
-      let hasSyncError = false;
+      return handleMaybePromise(
+        () => collectOwnersForForwardKeys(meshCache, forwardKeysByResponseId),
+        ownersByResponseId => {
+          const asyncJobs: Promise<void>[] = [];
+          let syncError: unknown;
+          let hasSyncError = false;
 
-      for (const [responseId, matchedForwardKeys] of forwardKeysByResponseId) {
-        try {
-          const deleteJob = handleMaybePromise(
-            () => meshCache.delete(`response-cache:${responseId}`),
-            () => cleanupResponseIndexEntries(meshCache, responseId, matchedForwardKeys),
-          );
-          if (isPromise(deleteJob)) {
-            asyncJobs.push(Promise.resolve(deleteJob));
+          for (const [responseId, matchedForwardKeys] of forwardKeysByResponseId) {
+            try {
+              const owners = ownersByResponseId.get(responseId) ?? new Set<string>();
+              const deleteJob = handleMaybePromise(
+                () => meshCache.delete(`response-cache:${responseId}`),
+                () =>
+                  cleanupResponseIndexEntries(
+                    meshCache,
+                    responseId,
+                    matchedForwardKeys,
+                    owners,
+                  ),
+              );
+              if (isPromise(deleteJob)) {
+                asyncJobs.push(Promise.resolve(deleteJob));
+              }
+            } catch (err) {
+              if (!hasSyncError) {
+                hasSyncError = true;
+                syncError = err;
+              }
+            }
           }
-        } catch (err) {
-          if (!hasSyncError) {
-            hasSyncError = true;
-            syncError = err;
-          }
-        }
-      }
 
-      if (asyncJobs.length === 0) {
-        if (hasSyncError) {
-          throw syncError;
-        }
-        return undefined;
-      }
-
-      return Promise.allSettled(asyncJobs).then(results => {
-        if (hasSyncError) {
-          throw syncError;
-        }
-        for (const res of results) {
-          if (res.status === 'rejected') {
-            throw res.reason;
+          if (asyncJobs.length === 0) {
+            if (hasSyncError) {
+              throw syncError;
+            }
+            return undefined;
           }
-        }
-      });
+
+          return Promise.allSettled(asyncJobs).then(results => {
+            if (hasSyncError) {
+              throw syncError;
+            }
+            for (const res of results) {
+              if (res.status === 'rejected') {
+                throw res.reason;
+              }
+            }
+          });
+        },
+      );
     },
   );
 }

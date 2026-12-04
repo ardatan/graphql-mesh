@@ -269,4 +269,123 @@ describe('Federation @cacheTag edge cases', () => {
     expect(mut.data).toEqual({ updateItem: { title: 'v2' } });
     expect(loggedErrors.length).toBeGreaterThan(0);
   });
+
+  it('does not wipe index entries of a replacement response written during async invalidation', async () => {
+    const store = new Map<string, unknown>();
+    let afterPayloadDelete: (() => Promise<void>) | null = null;
+
+    const asyncCache: KeyValueCache = {
+      async get(key) {
+        return store.get(key) as any;
+      },
+      async set(key, value) {
+        store.set(key, value);
+      },
+      async delete(key) {
+        const removed = store.delete(key);
+        if (
+          afterPayloadDelete &&
+          key.startsWith('response-cache:') &&
+          !key.includes('$tag.') &&
+          key.split(':').length === 2
+        ) {
+          await afterPayloadDelete();
+        }
+        return removed;
+      },
+      async getKeysByPrefix(prefix) {
+        return [...store.keys()].filter(key => key.startsWith(prefix));
+      },
+    };
+
+    let currentTitle = 'v1';
+    const schema = createSchema({
+      typeDefs: /* GraphQL */ `
+        directive @cacheTag(format: String!) repeatable on FIELD_DEFINITION | OBJECT
+
+        type Item @cacheTag(format: "item-{$key.id}") {
+          id: String!
+          title: String!
+        }
+
+        type Query {
+          item(id: String!): Item!
+        }
+      `,
+      resolvers: {
+        Query: {
+          item: (_: unknown, { id }: { id: string }) => ({ id, title: currentTitle }),
+        },
+      },
+    });
+
+    const yoga = createYoga({
+      schema,
+      plugins: [
+        useMeshResponseCache({
+          cache: asyncCache,
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+        }),
+      ],
+    });
+
+    const exec = async (query: string, variables?: Record<string, unknown>) => {
+      const res = await yoga.fetch('http://localhost/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query, variables }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as ExecutionResult;
+    };
+
+    const query = 'query ($id: String!) { item(id: $id) { title } }';
+    const variables = { id: 'race' };
+
+    expect((await exec(query, variables)).extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+    });
+
+    const tagEntryId = '$tag.item-race';
+    const forwardKeysBefore = await asyncCache.getKeysByPrefix(
+      `response-cache:${tagEntryId}:`,
+    );
+    expect(forwardKeysBefore).toHaveLength(1);
+    const responseId = forwardKeysBefore[0].slice(`response-cache:${tagEntryId}:`.length);
+    const ownerBefore = (await asyncCache.get(forwardKeysBefore[0])) as { o?: string };
+    expect(typeof ownerBefore?.o).toBe('string');
+
+    // While invalidation has deleted the payload but not yet cleaned indexes, refill the same
+    // responseId so cleanup would otherwise wipe the replacement's indexes.
+    afterPayloadDelete = async () => {
+      currentTitle = 'v2';
+      expect((await exec(query, variables)).extensions?.responseCache).toMatchObject({
+        hit: false,
+        didCache: true,
+      });
+    };
+
+    await invalidateResponseCacheByTags(asyncCache, ['item-race']);
+    afterPayloadDelete = null;
+
+    const forwardKeysAfter = await asyncCache.getKeysByPrefix(`response-cache:${tagEntryId}:`);
+    expect(forwardKeysAfter).toEqual([`response-cache:${tagEntryId}:${responseId}`]);
+    const ownerAfter = (await asyncCache.get(forwardKeysAfter[0])) as { o?: string };
+    expect(typeof ownerAfter?.o).toBe('string');
+    expect(ownerAfter.o).not.toBe(ownerBefore.o);
+
+    expect((await exec(query, variables)).extensions?.responseCache).toMatchObject({
+      hit: true,
+    });
+    expect((await exec(query, variables)).data).toEqual({ item: { title: 'v2' } });
+
+    // Replacement remains discoverable for a subsequent tag invalidation
+    await invalidateResponseCacheByTags(asyncCache, ['item-race']);
+    expect((await exec(query, variables)).extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+    });
+  });
 });

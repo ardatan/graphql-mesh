@@ -32,6 +32,7 @@ import { useResponseCache } from '@graphql-yoga/plugin-response-cache';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import {
   applyCacheTagExecuteHooks,
+  createResponseIndexEntry,
   getCacheTagEntryId,
   invalidateResponseCacheByTags,
 } from './cache-tag/index.js';
@@ -618,10 +619,23 @@ function getCacheForResponseCache(
       if (isPromise(job)) {
         jobs.push(job);
       }
+      const owner =
+        typeof globalThis.crypto?.randomUUID === 'function'
+          ? globalThis.crypto.randomUUID()
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+      const indexEntry = createResponseIndexEntry(owner);
       for (const { typename, id } of entities) {
         const entryId = `${typename}.${id}`;
-        const job1 = meshCache.set(`response-cache:${entryId}:${responseId}`, {}, ttlConfig);
-        const job2 = meshCache.set(`response-cache:${responseId}:${entryId}`, {}, ttlConfig);
+        const job1 = meshCache.set(
+          `response-cache:${entryId}:${responseId}`,
+          indexEntry,
+          ttlConfig,
+        );
+        const job2 = meshCache.set(
+          `response-cache:${responseId}:${entryId}`,
+          indexEntry,
+          ttlConfig,
+        );
         if (isPromise(job1)) {
           jobs.push(job1);
         }
@@ -637,8 +651,16 @@ function getCacheForResponseCache(
             continue;
           }
           const entryId = getCacheTagEntryId(tag);
-          const job1 = meshCache.set(`response-cache:${entryId}:${responseId}`, {}, ttlConfig);
-          const job2 = meshCache.set(`response-cache:${responseId}:${entryId}`, {}, ttlConfig);
+          const job1 = meshCache.set(
+            `response-cache:${entryId}:${responseId}`,
+            indexEntry,
+            ttlConfig,
+          );
+          const job2 = meshCache.set(
+            `response-cache:${responseId}:${entryId}`,
+            indexEntry,
+            ttlConfig,
+          );
           if (isPromise(job1)) {
             jobs.push(job1);
           }
