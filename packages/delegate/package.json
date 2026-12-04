@@ -60,7 +60,7 @@
     "tslib": "^2.9.1"
   },
   "devDependencies": {
-    "@types/lodash": "4.17.27",
+    "@types/lodash": "4.17.28",
     "graphql": "17.1.0"
   },
   "publishConfig": {

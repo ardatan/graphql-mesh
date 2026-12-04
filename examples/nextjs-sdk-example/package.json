@@ -18,12 +18,12 @@
     "apollo-server-micro": "3.13.0",
     "graphql": "17.1.0",
     "micro": "10.0.2",
-    "next": "16.4.5",
+    "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "typescript": "^7.0.2"
   }
 }

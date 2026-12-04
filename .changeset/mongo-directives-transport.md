@@ -1,7 +1,6 @@
 ---
 '@omnigraph/mongo': minor
 '@graphql-mesh/transport-mongo': minor
-'@graphql-mesh/mongoose': minor
 '@graphql-mesh/fusion-composition': patch
 ---
 
@@ -11,9 +10,6 @@ New Mongo subgraph stack: `@omnigraph/mongo` + `@graphql-mesh/transport-mongo` w
 op-specific `@mongo__*` directives and transport `kind: "mongo"`.
 
 Mongoose is compose/bootstrap only. Runtime uses the native MongoDB driver.
-
-**Legacy v0 handler:** `@graphql-mesh/mongoose` keeps the same YAML entrypoint and shells into the
-new stack (like mysql/tuql -> SQL).
 
 ## Decisions
 
@@ -71,7 +67,7 @@ new stack (like mysql/tuql -> SQL).
 
 | Before (v0 mongoose) | After |
 | --- | --- |
-| Runtime `composeWithMongoose` | Same YAML handler or `loadMongoSubgraph` |
+| Runtime `composeWithMongoose` (v0 `@graphql-mesh/mongoose`) | `loadMongoSubgraph` |
 | `User_findById(_id)` / `User_findMany(filter)` | `findUserById(id)` / `findUsers(filter)` |
 | `User_createOne(record)` | `insertOneUser(document)` |
 | Opaque resolvers | `@mongo__find(query/sort/selection/…)` |
