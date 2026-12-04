@@ -1,4 +1,4 @@
-export * from './cache-tag.js';
+export * from './cache-tag/index.js';
 export * from './clamp-federation-link-version.js';
 export * from './compose.js';
 export * from './federation-utils.js';

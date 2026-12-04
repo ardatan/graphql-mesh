@@ -36,7 +36,7 @@ import {
 } from '@graphql-tools/utils';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 import { composeServices } from '@theguild/federation-composition';
-import { collectCacheTagsBeforeGuild, stampCacheTagsOnSupergraph } from './cache-tag.js';
+import { collectCacheTagsBeforeGuild, stampCacheTagsOnSupergraph } from './cache-tag/index.js';
 import { clampFederationLinkVersions } from './clamp-federation-link-version.js';
 import {
   ensureNonResolvableKeysForEntityStubs,

@@ -20,7 +20,6 @@ import {
   visit,
   visitWithTypeInfo,
 } from 'graphql';
-import { isAsyncIterable } from '@envelop/core';
 import { defaultBuildResponseCacheKey } from '@envelop/response-cache';
 import type { GatewayContext, GatewayPlugin } from '@graphql-hive/gateway-runtime';
 import { process } from '@graphql-mesh/cross-helpers';
@@ -32,13 +31,10 @@ import type { UseResponseCacheParameter } from '@graphql-yoga/plugin-response-ca
 import { useResponseCache } from '@graphql-yoga/plugin-response-cache';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import {
-  collectQueryFieldCacheTags,
-  extractEntityCacheTagsAndStripResult,
+  applyCacheTagExecuteHooks,
   getCacheTagEntryId,
-  getSchemaCacheTagHints,
-  injectCacheTagKeyFields,
   invalidateResponseCacheByTags,
-} from './cache-tag.js';
+} from './cache-tag/index.js';
 
 export { invalidateResponseCacheByTags };
 
@@ -951,97 +947,19 @@ export default function useMeshResponseCache(
         onTtl: ttl => takeMinTtl(directiveTtlByContext, context as object, ttl),
       });
     }
-    const cacheTagHints = getSchemaCacheTagHints(payload.args.schema);
-    if (
-      cacheTagHints.hasAnyTags &&
-      (!enabledFn || enabledFn((context as { request?: Request })?.request as Request, context))
-    ) {
-      const operation = getOperationAST(
-        payload.args.document,
-        payload.args.operationName ?? undefined,
-      );
-      if (operation?.operation === 'query') {
-        const queryTags = collectQueryFieldCacheTags({
-          schema: payload.args.schema,
-          document: payload.args.document,
-          operationName: payload.args.operationName,
-          variableValues: payload.args.variableValues as Record<string, unknown> | null | undefined,
-          hints: cacheTagHints,
-        });
-        if (context && typeof context === 'object' && queryTags.size > 0) {
-          operationTagsByContext.set(context as object, queryTags);
-        }
-        if (cacheTagHints.hasAnyObjectTags) {
-          const baseExecuteFn = payload.executeFn;
-          payload.setExecuteFn(execArgs => {
-            const augmentedDoc = injectCacheTagKeyFields(
-              execArgs.document,
-              execArgs.schema,
-              cacheTagHints,
-              execArgs.operationName,
-            );
-            return handleMaybePromise(
-              () => baseExecuteFn({ ...execArgs, document: augmentedDoc }),
-              execResult => {
-                if (!execResult || isAsyncIterable(execResult) || !execResult.data) {
-                  return execResult;
-                }
-                const { data, tags } = extractEntityCacheTagsAndStripResult(
-                  execResult.data,
-                  cacheTagHints,
-                );
-                if (context && typeof context === 'object' && tags.size > 0) {
-                  let existing = operationTagsByContext.get(context as object);
-                  if (!existing) {
-                    existing = new Set();
-                    operationTagsByContext.set(context as object, existing);
-                  }
-                  for (const tag of tags) {
-                    existing.add(tag);
-                  }
-                }
-                return { ...execResult, data };
-              },
-            );
-          });
-        }
-      } else if (
-        operation?.operation === 'mutation' &&
-        options.invalidateViaMutation !== false &&
-        cacheTagHints.hasAnyObjectTags &&
-        options.cache
-      ) {
-        const meshCache = options.cache;
-        const baseExecuteFn = payload.executeFn;
-        payload.setExecuteFn(execArgs => {
-          const augmentedDoc = injectCacheTagKeyFields(
-            execArgs.document,
-            execArgs.schema,
-            cacheTagHints,
-            execArgs.operationName,
-          );
-          return handleMaybePromise(
-            () => baseExecuteFn({ ...execArgs, document: augmentedDoc }),
-            execResult => {
-              if (!execResult || isAsyncIterable(execResult) || !execResult.data) {
-                return execResult;
-              }
-              const { data, tags } = extractEntityCacheTagsAndStripResult(
-                execResult.data,
-                cacheTagHints,
-              );
-              const cleanedResult = { ...execResult, data };
-              if (tags.size > 0) {
-                return handleMaybePromise(
-                  () => invalidateResponseCacheByTags(meshCache, tags),
-                  () => cleanedResult,
-                );
-              }
-              return cleanedResult;
-            },
-          );
-        });
-      }
+    if (!enabledFn || enabledFn((context as { request?: Request })?.request as Request, context)) {
+      applyCacheTagExecuteHooks({
+        schema: payload.args.schema,
+        document: payload.args.document,
+        operationName: payload.args.operationName,
+        variableValues: payload.args.variableValues as Record<string, unknown> | null | undefined,
+        context,
+        executeFn: payload.executeFn,
+        setExecuteFn: payload.setExecuteFn,
+        operationTagsByContext,
+        invalidateViaMutation: options.invalidateViaMutation,
+        meshCache: options.cache,
+      });
     }
     return envelopOnExecute?.call(this, payload);
   };
