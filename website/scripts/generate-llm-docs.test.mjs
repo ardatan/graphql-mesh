@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { compileMdx } from 'nextra/compile';
 import {
   buildPagePromptContext,
   buildPrompt,
@@ -15,6 +16,7 @@ import {
   PROTOCOLS,
 } from '../src/components/v2-directive-ref-terms.mjs';
 import { rewriteInternalLinks, rewriteInternalUrl } from './generate-llm-docs.mjs';
+import { remarkKeepFileLinks } from './remark-keep-file-links.mjs';
 
 const PROD_BASE = 'https://graphql-mesh.dev';
 const PREVIEW_BASE = 'https://pr-9905.graphql-mesh-ai3.pages.dev';
@@ -600,4 +602,35 @@ test('hover reference dictionary terms all have plain-ASCII descriptions and val
       }
     }
   }
+});
+
+test('Nextra strips .md from root-relative links, and the keep-file-links plugin restores it', async () => {
+  const source =
+    '[skill](/skills/mesh-v2-migration/SKILL.md) [twin](/v2/protocols/sql.md#top) [rel](./page.md#h) [page](/v2/guides/foo)';
+  const hrefsOf = out => [...out.matchAll(/href: "([^"]*)"/g)].map(m => m[1]);
+
+  const stripped = hrefsOf(await compileMdx(source, { mdxOptions: { remarkPlugins: [] } }));
+  assert.deepEqual(stripped, [
+    '/skills/mesh-v2-migration/SKILL',
+    '/v2/protocols/sql#top',
+    './page#h',
+    '/v2/guides/foo',
+  ]);
+
+  const kept = hrefsOf(
+    await compileMdx(source, { mdxOptions: { remarkPlugins: [remarkKeepFileLinks] } }),
+  );
+  assert.deepEqual(kept, [
+    '/skills/mesh-v2-migration/SKILL.md',
+    '/v2/protocols/sql.md#top',
+    './page#h',
+    '/v2/guides/foo',
+  ]);
+});
+
+test('next.config.js registers the keep-file-links remark plugin so .md hrefs keep their suffix', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const config = fs.readFileSync(path.resolve(__dirname, '../next.config.js'), 'utf8');
+  assert.match(config, /remarkKeepFileLinks/);
+  assert.match(config, /remarkPlugins:\s*\[remarkKeepFileLinks\]/);
 });

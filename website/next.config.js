@@ -1,10 +1,17 @@
 /* eslint sort-keys: error */
-import { withGuildDocs } from '@theguild/components/next.config';
+import { defaultNextraOptions, withGuildDocs } from '@theguild/components/next.config';
+import { remarkKeepFileLinks } from './scripts/remark-keep-file-links.mjs';
 
 export default withGuildDocs({
   basePath: '',
   env: {
     SITE_URL: process.env.SITE_URL || 'https://graphql-mesh.dev',
+  },
+  nextraConfig: {
+    mdxOptions: {
+      ...defaultNextraOptions.mdxOptions,
+      remarkPlugins: [remarkKeepFileLinks],
+    },
   },
   output: 'export',
   redirects: () =>
