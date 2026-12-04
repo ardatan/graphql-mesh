@@ -1245,6 +1245,35 @@ describe('Federation Connectors composition', () => {
     expect(aliasedComposeResult.supergraphSdl).toContain('name: "source"');
   });
 
+  it('preserves a custom unlinked @source SCHEMA directive instead of treating it as Connectors @source', () => {
+    const customSourceSdl = /* GraphQL */ `
+      schema @source(http: { foo: "bar" }) {
+        query: Query
+      }
+
+      input SomeInput {
+        foo: String
+      }
+
+      directive @source(http: SomeInput) on SCHEMA
+
+      type Query {
+        ok: Boolean
+      }
+    `;
+
+    const result = composeAnnotatedSubgraphs([
+      { name: 'custom', url: 'http://custom/graphql', typeDefs: parse(customSourceSdl) },
+    ]);
+    expect(result.errors).toBeUndefined();
+    const sdl = result.supergraphSdl!;
+    const sourceApps = getSchemaNodeDirectives(sdl, 'source');
+    expect(sourceApps).toHaveLength(1);
+    expect(printedArgs(sourceApps[0])).toEqual({ http: '{ foo: "bar" }' });
+    expect(sdl).toContain('directive @source(http: SomeInput) on SCHEMA');
+    expect(sdl).not.toContain('name: "source"');
+  });
+
   it('validates Federation @lookup and supergraph @merge/@resolveTo in composeAnnotatedSubgraphs', () => {
     const badLookup = composeAnnotatedSubgraphs([
       {

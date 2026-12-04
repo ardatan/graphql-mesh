@@ -8,6 +8,7 @@ import type {
   EnumTypeDefinitionNode,
   GraphQLInputType,
   StringValueNode,
+  TypeNode,
 } from 'graphql';
 import {
   buildASTSchema,
@@ -93,6 +94,7 @@ export function collectSchemaDirectivesBeforeGuild(annotatedSubgraphs: ServiceDe
     const directiveDefs = new Map<string, DirectiveDefinitionNode>();
     const connectSourceLocalNames = new Set<string>();
     const meshTransportLocalNames = new Set<string>();
+    let connectSourceWasAliased = false;
     let composeDirectiveLocalName = 'composeDirective';
 
     for (const def of doc.definitions) {
@@ -115,6 +117,9 @@ export function collectSchemaDirectivesBeforeGuild(annotatedSubgraphs: ServiceDe
           const importedSource = findImportedLocalName(dir, '@source');
           if (importedSource) {
             connectSourceLocalNames.add(importedSource);
+            if (importedSource !== 'source') {
+              connectSourceWasAliased = true;
+            }
           }
           const namespacePrefix = getStringArg(dir, 'as') || 'connect';
           connectSourceLocalNames.add(`${namespacePrefix}__source`);
@@ -153,10 +158,9 @@ export function collectSchemaDirectivesBeforeGuild(annotatedSubgraphs: ServiceDe
         const isSchemaDef = Boolean(defNode?.locations.some(loc => loc.value === 'SCHEMA'));
         const isConnectSource =
           connectSourceLocalNames.has(dir.name.value) ||
-          (dir.name.value === 'source' &&
-            args.http != null &&
-            typeof args.http === 'object' &&
-            !Array.isArray(args.http));
+          (!connectSourceWasAliased &&
+            dir.name.value === 'source' &&
+            isUnlinkedConnectSourceApplication(args, defNode));
         const isMeshTransport =
           meshTransportLocalNames.has(dir.name.value) ||
           (dir.name.value === 'transport' && isSchemaDef);
@@ -748,6 +752,52 @@ function getStringArg(directive: ConstDirectiveNode, name: string): string | und
     return (arg.value as StringValueNode).value;
   }
   return undefined;
+}
+
+function getNamedTypeName(typeNode: TypeNode): string {
+  let current = typeNode;
+  while (current.kind === Kind.NON_NULL_TYPE || current.kind === Kind.LIST_TYPE) {
+    current = current.type;
+  }
+  return current.name.value;
+}
+
+/**
+ * Unlinked fallback matcher for Connectors `@source(name: String!, http: SourceHTTP!)`.
+ * When a local `directive @source` definition is present, require the Connectors
+ * signature (`SCHEMA` location, `name: String`, `http: SourceHTTP | ObjMap`) so a
+ * custom user SCHEMA directive named `@source` is not misclassified as a Connector.
+ */
+function isUnlinkedConnectSourceApplication(
+  args: Record<string, unknown>,
+  defNode: DirectiveDefinitionNode | undefined,
+): boolean {
+  const http = args.http;
+  if (http == null || typeof http !== 'object' || Array.isArray(http)) {
+    return false;
+  }
+  if (
+    typeof args.name !== 'string' ||
+    typeof (http as Record<string, unknown>).baseURL !== 'string'
+  ) {
+    return false;
+  }
+  if (!defNode) {
+    return true;
+  }
+  if (!defNode.locations.some(loc => loc.value === 'SCHEMA')) {
+    return false;
+  }
+  const nameArg = defNode.arguments?.find(arg => arg.name.value === 'name');
+  const httpArg = defNode.arguments?.find(arg => arg.name.value === 'http');
+  if (!nameArg || !httpArg) {
+    return false;
+  }
+  const httpTypeName = getNamedTypeName(httpArg.type);
+  return (
+    getNamedTypeName(nameArg.type) === 'String' &&
+    (httpTypeName === 'SourceHTTP' || httpTypeName === 'ObjMap')
+  );
 }
 
 function constDirectiveArgsToJs(directive: ConstDirectiveNode): Record<string, unknown> {
