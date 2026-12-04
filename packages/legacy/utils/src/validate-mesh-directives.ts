@@ -3,6 +3,7 @@ import { getDirectiveExtensions, MapperKind, mapSchema } from '@graphql-tools/ut
 import {
   assertSupportedMeshSpec,
   MESH_SUPPORTED_SPEC_VERSIONS,
+  meshSpecUrl,
   parseMeshSpecUrl,
   type MeshSpecLinkArgs,
 } from './mesh-spec.js';
@@ -29,17 +30,24 @@ export interface MeshDirectiveValidationIssue {
   directive?: string;
 }
 
-/** Directives that are always Mesh (never Apollo Connectors). */
-const MESH_CORE_USAGE_NAMES = new Set([
-  'transport',
-  'merge',
-  'meshSource',
-  'resolveTo',
-  'pubsubOperation',
-  'pubsubPublish',
-  'hoist',
-  'extraSchemaDefinitionDirective',
-]);
+/** Directives that are always Mesh core (never Apollo Connectors). */
+const MESH_CORE_USAGE_NAMES = new Set(['transport', 'merge', 'meshSource', 'resolveTo', 'hoist']);
+
+/** Directives belonging to the Mesh `pubsub` spec (`https://specs.graphql-mesh.dev/pubsub/v0.1`). */
+const MESH_PUBSUB_USAGE_NAMES = new Set(['pubsubOperation', 'pubsubPublish']);
+
+function getImportedDirectiveName(entry: unknown): string | null {
+  if (typeof entry === 'string') {
+    return entry.startsWith('@') ? entry.slice(1) : entry;
+  }
+  if (entry && typeof entry === 'object' && 'name' in entry) {
+    const name = (entry as { name?: unknown }).name;
+    if (typeof name === 'string') {
+      return name.startsWith('@') ? name.slice(1) : name;
+    }
+  }
+  return null;
+}
 
 /** Mesh stitching `@source` has `subgraph:`; Apollo Connectors `@source` has `http:`. */
 function isMeshStitchingSourceArgs(value: unknown): boolean {
@@ -59,6 +67,9 @@ function isMeshStitchingSourceArgs(value: unknown): boolean {
  * - `@transport` shape: required non-empty `kind` string; `subgraph`/`location` strings when present
  * - `@hoist.pathConfig` must be an array when present
  * - If Mesh core dirs are used, a `core` (or legacy) Mesh `@link` should exist
+ * - If Mesh pubsub dirs (`@pubsubOperation`, `@pubsubPublish`) are used, a `pubsub`
+ *   Mesh `@link` (`https://specs.graphql-mesh.dev/pubsub/v0.1`) should exist, and
+ *   importing them from `core/v0.1` is rejected in both strict and soft mode
  *
  * Throws on the first hard error unless `soft: true` (returns issues).
  */
@@ -101,6 +112,19 @@ export function validateMeshDirectives(
     } catch (err) {
       fail((err as Error).message.replace(/^[^:]+:\s*/, ''), parsed.name);
     }
+    // PubSub directives belong to `pubsub/v0.1`, not `core/v0.1`.
+    // Reject in both strict and soft modes (handle both list and single-value `import`).
+    if (parsed.name === 'core' && !parsed.legacy && link.import != null) {
+      for (const entry of asArray(link.import)) {
+        const imported = getImportedDirectiveName(entry);
+        if (imported && MESH_PUBSUB_USAGE_NAMES.has(imported)) {
+          fail(
+            `@${imported} belongs to ${meshSpecUrl('pubsub')}, not ${parsed.name}/${parsed.version}`,
+            imported,
+          );
+        }
+      }
+    }
   }
 
   // @transport usages (schema extensions + SCHEMA directive apps via extensions).
@@ -111,12 +135,16 @@ export function validateMeshDirectives(
 
   // Also scan type/field extensions for mistakenly placed @transport (should be SCHEMA-only).
   let sawCoreUsage = transports.length > 0;
+  let sawPubSubUsage = false;
   mapSchema(schema, {
     [MapperKind.OBJECT_TYPE]: type => {
       const dirs = getDirectiveExtensions(type) || {};
       for (const name of Object.keys(dirs) as string[]) {
         if (MESH_CORE_USAGE_NAMES.has(name)) {
           sawCoreUsage = true;
+        }
+        if (MESH_PUBSUB_USAGE_NAMES.has(name)) {
+          sawPubSubUsage = true;
         }
         if (name === 'transport') {
           fail(`@transport is SCHEMA-only; found on type "${type.name}"`, 'transport');
@@ -134,6 +162,9 @@ export function validateMeshDirectives(
       for (const name of Object.keys(dirs) as string[]) {
         if (MESH_CORE_USAGE_NAMES.has(name)) {
           sawCoreUsage = true;
+        }
+        if (MESH_PUBSUB_USAGE_NAMES.has(name)) {
+          sawPubSubUsage = true;
         }
         if (name === 'transport') {
           fail(`@transport is SCHEMA-only; found on field "${typeName}.${fieldName}"`, 'transport');
@@ -161,6 +192,9 @@ export function validateMeshDirectives(
     if (MESH_CORE_USAGE_NAMES.has(name)) {
       sawCoreUsage = true;
     }
+    if (MESH_PUBSUB_USAGE_NAMES.has(name)) {
+      sawPubSubUsage = true;
+    }
   }
   for (const src of asArray(schemaDirs.source)) {
     if (isMeshStitchingSourceArgs(src)) {
@@ -184,6 +218,26 @@ export function validateMeshDirectives(
           (err as Error).message
         }`,
         'core',
+      );
+    }
+  }
+
+  if (requireCoreLinkForUsages && sawPubSubUsage) {
+    try {
+      assertSupportedMeshSpec({
+        name: 'pubsub',
+        supportedVersions: MESH_SUPPORTED_SPEC_VERSIONS,
+        links,
+        required: true,
+        consumer,
+        acceptLegacyCore: false,
+      });
+    } catch (err) {
+      fail(
+        `Mesh pubsub directives are used but no supported pubsub @link was found. ${
+          (err as Error).message
+        }`,
+        'pubsub',
       );
     }
   }

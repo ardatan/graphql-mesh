@@ -133,7 +133,6 @@ const STRIP_DIRECTIVE_DEFINITIONS = new Set([
   'transport',
   'link',
   'composeDirective',
-  'extraSchemaDefinitionDirective',
   'join__graph',
   'join__field',
   'join__type',
@@ -153,7 +152,6 @@ const STRIP_TYPE_NAMES = new Set([
   'join__FieldSet',
   'join__Graph',
   'join__DirectiveArguments',
-  '_DirectiveExtensions',
 ]);
 
 /**

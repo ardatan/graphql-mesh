@@ -1,5 +1,14 @@
-import { buildSchema, extendSchema, parse, print } from 'graphql';
 import {
+  buildSchema,
+  extendSchema,
+  Kind,
+  parse,
+  print,
+  type DirectiveNode,
+  type DocumentNode,
+} from 'graphql';
+import {
+  composeAnnotatedSubgraphs,
   composeSubgraphs,
   entityKeyFieldsFromHttpPath,
   finalizeConnectorsSupergraph,
@@ -10,13 +19,29 @@ import {
   isFederationConnectorsSubgraph,
   isMongoSubgraph,
   isSqlSubgraph,
-  liftExtraSchemaDefinitionDirectives,
   parseEntityStubTypesFromSelection,
   skipsMeshSourceAnnotations,
 } from '../src/index.js';
 import { createPrefixTransform } from '../src/transforms/prefix.js';
 import { createRenameTransform } from '../src/transforms/rename.js';
 import { compactGql } from './compactGql.js';
+
+function getSchemaNodeDirectives(sdl: string | DocumentNode, name: string): DirectiveNode[] {
+  const doc = typeof sdl === 'string' ? parse(sdl, { noLocation: true }) : sdl;
+  const found: DirectiveNode[] = [];
+  for (const def of doc.definitions) {
+    if (def.kind === Kind.SCHEMA_DEFINITION || def.kind === Kind.SCHEMA_EXTENSION) {
+      found.push(...(def.directives || []).filter(dir => dir.name.value === name));
+    }
+  }
+  return found;
+}
+
+function printedArgs(directive: DirectiveNode): Record<string, string> {
+  return Object.fromEntries(
+    (directive.arguments || []).map(arg => [arg.name.value, print(arg.value)]),
+  );
+}
 
 describe('Federation Connectors composition', () => {
   const connectorsSchema = buildSchema(/* GraphQL */ `
@@ -196,7 +221,7 @@ describe('Federation Connectors composition', () => {
     expect(sdl).not.toMatch(/name: "transport"/);
   });
 
-  it('keeps Apollo @source on schema extensions path', () => {
+  it('keeps Apollo @source directly on schema without @extraSchemaDefinitionDirective', () => {
     const annotated = getAnnotatedSubgraphs([
       {
         name: 'REST',
@@ -204,10 +229,12 @@ describe('Federation Connectors composition', () => {
       },
     ]);
     const sdl = print(annotated[0].typeDefs);
-    // Apollo `@source` is carried via Mesh `@extraSchemaDefinitionDirective` on Query
-    // until compose post-process lifts it onto `schema @source`.
-    expect(sdl).toContain('extraSchemaDefinitionDirective');
-    expect(sdl).toContain('https://api.example.com');
+    expect(sdl).not.toContain('extraSchemaDefinitionDirective');
+    expect(sdl).not.toContain('_DirectiveExtensions');
+    const sources = getSchemaNodeDirectives(sdl, 'source');
+    expect(sources).toHaveLength(1);
+    expect(printedArgs(sources[0])).toMatchObject({ name: '"rest"' });
+    expect(printedArgs(sources[0]).http).toContain('https://api.example.com');
   });
 
   it('rewrites @connect $args when rename transform renames arguments', () => {
@@ -719,65 +746,320 @@ describe('Federation Connectors composition', () => {
     }
   });
 
-  it('lifts transport/source from extras onto schema and drops the wrapper', () => {
-    const sdl = /* GraphQL */ `
-      schema
-        @link(url: "https://specs.apollo.dev/link/v1.0")
-        @link(url: "https://specs.apollo.dev/join/v0.3", for: EXECUTION)
-        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect"])
-        @link(
-          url: "https://specs.graphql-mesh.dev/core/v0.1"
-          import: ["@extraSchemaDefinitionDirective"]
-        ) {
+  it('preserves custom SCHEMA directives on the composed supergraph schema without @extraSchemaDefinitionDirective', () => {
+    const customSchemaDirSubgraph = buildSchema(/* GraphQL */ `
+      schema @customMeta(owner: "platform") {
         query: Query
       }
-
-      directive @link(
-        url: String
-        as: String
-        for: link__Purpose
-        import: [link__Import]
-      ) repeatable on SCHEMA
-      scalar link__Import
-      enum link__Purpose {
-        SECURITY
-        EXECUTION
+      directive @customMeta(owner: String!) repeatable on SCHEMA
+      type Query {
+        ok: Boolean
       }
+    `);
 
+    const result = composeSubgraphs([{ name: 'CUSTOM', schema: customSchemaDirSubgraph }]);
+    expect(result.errors).toBeUndefined();
+    const sdl = result.supergraphSdl!;
+    expect(sdl).not.toContain('extraSchemaDefinitionDirective');
+    expect(sdl).not.toContain('_DirectiveExtensions');
+    const customMeta = getSchemaNodeDirectives(sdl, 'customMeta');
+    expect(customMeta).toHaveLength(1);
+    expect(printedArgs(customMeta[0])).toEqual({ owner: '"platform"' });
+    expect(sdl).toContain('directive @customMeta(owner: String!) repeatable on SCHEMA');
+    expect(() => buildSchema(sdl, { assumeValidSDL: true })).not.toThrow();
+  });
+
+  it('keeps enum argument literals on stamped custom SCHEMA directives', () => {
+    const subgraph = buildSchema(/* GraphQL */ `
+      schema @customMeta(mode: FAST, tags: [A, B]) {
+        query: Query
+      }
+      enum Mode {
+        FAST
+        SLOW
+      }
+      enum Tag {
+        A
+        B
+      }
+      directive @customMeta(mode: Mode!, tags: [Tag!]) on SCHEMA
+      type Query {
+        ok: Boolean
+      }
+    `);
+    const result = composeSubgraphs([{ name: 'CUSTOM', schema: subgraph }]);
+    expect(result.errors).toBeUndefined();
+    const customMeta = getSchemaNodeDirectives(result.supergraphSdl!, 'customMeta');
+    expect(customMeta).toHaveLength(1);
+    expect(printedArgs(customMeta[0])).toEqual({ mode: 'FAST', tags: '[A, B]' });
+  });
+
+  it('rejects the removed packed @extraSchemaDefinitionDirective input with a migration error', () => {
+    const packed = /* GraphQL */ `
+      schema @link(url: "https://specs.apollo.dev/link/v1.0") {
+        query: Query
+      }
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
       directive @extraSchemaDefinitionDirective(
         directives: _DirectiveExtensions
       ) repeatable on OBJECT
       scalar _DirectiveExtensions
-
-      directive @connect(source: String, selection: String!) repeatable on FIELD_DEFINITION
-
-      input SourceHTTP {
-        baseURL: String!
-      }
-
       type Query
         @extraSchemaDefinitionDirective(
           directives: {
-            source: [{ name: "rest", http: { baseURL: "https://api.example.com" } }]
-            transport: [{ subgraph: "REST", kind: "connect", location: "https://api.example.com" }]
+            transport: [{ subgraph: "geo", kind: "http", location: "http://geo:4000/graphql" }]
           }
         ) {
-        user: String @connect(source: "rest", selection: "id")
+        city: String
       }
     `;
-
-    const lifted = liftExtraSchemaDefinitionDirectives(sdl);
-    expect(lifted).not.toContain('extraSchemaDefinitionDirective');
-    expect(lifted).not.toContain('_DirectiveExtensions');
-    expect(lifted).toMatch(/schema[\s\S]*@source\(name: "rest"/);
-    expect(lifted).toMatch(/schema[\s\S]*@transport\(subgraph: "REST"/);
-    expect(lifted).toContain('directive @source');
-    expect(lifted).toContain('directive @transport');
-    expect(compactGql(lifted)).toMatch(/connect\/v0\.4",import:\["@connect","@source"\]/);
-    expect(compactGql(lifted)).toMatch(
-      /specs\.graphql-mesh\.dev\/.*\/v0\.1".*import:\["@transport"\]/,
+    expect(() => composeAnnotatedSubgraphs([{ name: 'geo', typeDefs: parse(packed) }])).toThrow(
+      /Subgraph "geo" uses the removed @extraSchemaDefinitionDirective packing.*applied directly on "schema" \(the in-memory schema directive path\)/,
     );
-    expect(() => buildSchema(lifted, { assumeValidSDL: true })).not.toThrow();
+  });
+
+  it('rejects raw @transport with a non-string kind before it is stripped', () => {
+    const sdl = /* GraphQL */ `
+      schema
+        @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+        @transport(subgraph: "users", kind: 42, location: "http://localhost:4001/graphql") {
+        query: Query
+      }
+      directive @transport(subgraph: String!, kind: String!, location: String) repeatable on SCHEMA
+      type Query {
+        me: String
+      }
+    `;
+    expect(() =>
+      composeAnnotatedSubgraphs([
+        { name: 'users', typeDefs: parse(sdl), url: 'http://localhost:4001/graphql' },
+      ]),
+    ).toThrow(/@transport\.kind must be a string \(subgraph: users, directive: @transport\)/);
+  });
+
+  it('leaves a linked Federation @key applied to schema for composition to reject', () => {
+    const sdl = /* GraphQL */ `
+      schema
+        @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key"])
+        @key(fields: "id") {
+        query: Query
+      }
+      type Query {
+        me: String
+      }
+    `;
+    const result = composeAnnotatedSubgraphs([
+      { name: 'a', typeDefs: parse(sdl), url: 'http://a/graphql' },
+    ]);
+    expect(result.supergraphSdl).toBeUndefined();
+    expect(result.errors?.map(error => error.message)).toEqual([
+      '[a] Directive "@key" may not be used on SCHEMA.',
+    ]);
+  });
+
+  it('rejects a non-repeatable custom SCHEMA directive applied by two subgraphs', () => {
+    const subgraph = (owner: string) =>
+      parse(/* GraphQL */ `
+        schema @customMeta(owner: "${owner}") {
+          query: Query
+        }
+        directive @customMeta(owner: String!) on SCHEMA
+        type Query {
+          ${owner}Ok: Boolean
+        }
+      `);
+    expect(() =>
+      composeAnnotatedSubgraphs([
+        { name: 'a', typeDefs: subgraph('a'), url: 'http://a/graphql' },
+        { name: 'b', typeDefs: subgraph('b'), url: 'http://b/graphql' },
+      ]),
+    ).toThrow(/Directive "@customMeta" is not repeatable.*subgraphs: a, b/);
+  });
+
+  it('allows a repeatable custom SCHEMA directive applied by two subgraphs', () => {
+    const subgraph = (owner: string) =>
+      parse(/* GraphQL */ `
+        schema @customMeta(owner: "${owner}") {
+          query: Query
+        }
+        directive @customMeta(owner: String!) repeatable on SCHEMA
+        type Query {
+          ${owner}Ok: Boolean
+        }
+      `);
+    const result = composeAnnotatedSubgraphs([
+      { name: 'a', typeDefs: subgraph('a'), url: 'http://a/graphql' },
+      { name: 'b', typeDefs: subgraph('b'), url: 'http://b/graphql' },
+    ]);
+    expect(result.errors).toBeUndefined();
+    const applications = getSchemaNodeDirectives(result.supergraphSdl!, 'customMeta');
+    expect(applications.map(printedArgs)).toEqual([{ owner: '"a"' }, { owner: '"b"' }]);
+  });
+
+  it('rejects a custom SCHEMA directive application that violates the emitted definition', () => {
+    const result = () =>
+      composeAnnotatedSubgraphs([
+        {
+          name: 'a',
+          url: 'http://a/graphql',
+          typeDefs: parse(/* GraphQL */ `
+            schema @customMeta(owner: "platform") {
+              query: Query
+            }
+            directive @customMeta(owner: String!) repeatable on SCHEMA
+            type Query {
+              a: String
+            }
+          `),
+        },
+        {
+          name: 'b',
+          url: 'http://b/graphql',
+          typeDefs: parse(/* GraphQL */ `
+            schema @customMeta(owner: true) {
+              query: Query
+            }
+            directive @customMeta(owner: Boolean!) repeatable on SCHEMA
+            type Query {
+              b: String
+            }
+          `),
+        },
+      ]);
+    expect(result).toThrow(
+      /Argument "owner" of the stamped schema directive "@customMeta" \(subgraph: b, directive: @customMeta\) does not match the emitted definition \(String!\)/,
+    );
+  });
+
+  it('rejects duplicate argument names on a stamped custom SCHEMA directive', () => {
+    expect(() =>
+      composeAnnotatedSubgraphs([
+        {
+          name: 'a',
+          url: 'http://a/graphql',
+          typeDefs: parse(/* GraphQL */ `
+            schema @customMeta(owner: "a", owner: "b") {
+              query: Query
+            }
+            directive @customMeta(owner: String!) on SCHEMA
+            type Query {
+              a: String
+            }
+          `),
+        },
+      ]),
+    ).toThrow(
+      /Duplicate argument "owner" on the stamped schema directive "@customMeta" \(subgraph: a, directive: @customMeta\)/,
+    );
+  });
+
+  it('honors default values on required arguments of a stamped custom SCHEMA directive', () => {
+    const valid = composeAnnotatedSubgraphs([
+      {
+        name: 'a',
+        url: 'http://a/graphql',
+        typeDefs: parse(/* GraphQL */ `
+          schema @customMeta {
+            query: Query
+          }
+          directive @customMeta(owner: String! = "platform") on SCHEMA
+          type Query {
+            a: String
+          }
+        `),
+      },
+    ]);
+    expect(valid.errors).toBeUndefined();
+    expect(getSchemaNodeDirectives(valid.supergraphSdl!, 'customMeta')).toHaveLength(1);
+
+    expect(() =>
+      composeAnnotatedSubgraphs([
+        {
+          name: 'a',
+          url: 'http://a/graphql',
+          typeDefs: parse(/* GraphQL */ `
+            schema @customMeta {
+              query: Query
+            }
+            directive @customMeta(owner: String!) on SCHEMA
+            type Query {
+              a: String
+            }
+          `),
+        },
+      ]),
+    ).toThrow(/Missing required argument "owner"/);
+  });
+
+  it('honors default values on required fields inside input-object literals on stamped SCHEMA directives', () => {
+    const valid = composeAnnotatedSubgraphs([
+      {
+        name: 'a',
+        url: 'http://a/graphql',
+        typeDefs: parse(/* GraphQL */ `
+          schema @customMeta(config: {}) {
+            query: Query
+          }
+          input Config {
+            owner: String! = "platform"
+          }
+          directive @customMeta(config: Config!) on SCHEMA
+          type Query {
+            a: String
+          }
+        `),
+      },
+    ]);
+    expect(valid.errors).toBeUndefined();
+    const applications = getSchemaNodeDirectives(valid.supergraphSdl!, 'customMeta');
+    expect(applications).toHaveLength(1);
+    const configArg = applications[0].arguments?.find(arg => arg.name.value === 'config');
+    expect(configArg?.value.kind).toBe(Kind.OBJECT);
+    if (configArg?.value.kind === Kind.OBJECT) {
+      expect(configArg.value.fields).toEqual([]);
+    }
+
+    expect(() =>
+      composeAnnotatedSubgraphs([
+        {
+          name: 'a',
+          url: 'http://a/graphql',
+          typeDefs: parse(/* GraphQL */ `
+            schema @customMeta(config: {}) {
+              query: Query
+            }
+            input Config {
+              owner: String!
+            }
+            directive @customMeta(config: Config!) on SCHEMA
+            type Query {
+              a: String
+            }
+          `),
+        },
+      ]),
+    ).toThrow(/Argument "config" of the stamped schema directive "@customMeta".*does not match/);
+
+    expect(() =>
+      composeAnnotatedSubgraphs([
+        {
+          name: 'a',
+          url: 'http://a/graphql',
+          typeDefs: parse(/* GraphQL */ `
+            schema @customMeta(config: { owner: null }) {
+              query: Query
+            }
+            input Config {
+              owner: String! = "platform"
+            }
+            directive @customMeta(config: Config!) on SCHEMA
+            type Query {
+              a: String
+            }
+          `),
+        },
+      ]),
+    ).toThrow(/Argument "config" of the stamped schema directive "@customMeta".*does not match/);
   });
 
   it('composes connectors as Router-shaped @join__directive supergraph (no extras)', () => {

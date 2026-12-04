@@ -1,4 +1,5 @@
-import { buildSchema } from 'graphql';
+import { buildSchema, parse } from 'graphql';
+import { handleFederationSupergraph } from '../src/federation/supergraph.js';
 import { getTransportEntryMapUsingFusionAndFederationDirectives } from '../src/utils.js';
 
 describe('getTransportEntryMapUsingFusionAndFederationDirectives', () => {
@@ -79,6 +80,213 @@ describe('getTransportEntryMapUsingFusionAndFederationDirectives', () => {
 
     expect(() => getTransportEntryMapUsingFusionAndFederationDirectives(schema)).toThrow(
       /unsupported Mesh spec "core" version v9\.9/,
+    );
+  });
+
+  const buildPubSubSupergraph = (linkUrl: string) => {
+    const supergraphSdl = /* GraphQL */ `
+      schema
+        @link(url: "https://specs.apollo.dev/link/v1.0")
+        @link(url: "https://specs.apollo.dev/join/v0.5", for: EXECUTION)
+        @link(url: "${linkUrl}", import: ["@pubsubOperation", "@pubsubPublish"]) {
+        query: Query
+        mutation: Mutation
+        subscription: Subscription
+      }
+
+      directive @join__graph(name: String!, url: String!) on ENUM_VALUE
+      directive @join__type(
+        graph: join__Graph!
+        key: join__FieldSet
+        extension: Boolean! = false
+        resolvable: Boolean! = true
+        isInterfaceObject: Boolean! = false
+      ) repeatable on OBJECT | INTERFACE | UNION | ENUM | INPUT_OBJECT | SCALAR
+      directive @join__field(
+        graph: join__Graph
+        requires: join__FieldSet
+        provides: join__FieldSet
+        type: String
+        external: Boolean
+        override: String
+        usedOverridden: Boolean
+      ) repeatable on FIELD_DEFINITION | INPUT_FIELD_DEFINITION
+      directive @join__directive(
+        graphs: [join__Graph!]
+        name: String!
+        args: join__DirectiveArguments
+      ) repeatable on SCHEMA | OBJECT | INTERFACE | FIELD_DEFINITION | ARGUMENT_DEFINITION
+      directive @link(
+        url: String
+        as: String
+        for: link__Purpose
+        import: [link__Import]
+      ) repeatable on SCHEMA
+
+      scalar join__FieldSet
+      scalar join__DirectiveArguments
+      scalar link__Import
+      enum link__Purpose {
+        SECURITY
+        EXECUTION
+      }
+      enum join__Graph {
+        EVENTS @join__graph(name: "events", url: "http://localhost:4001/graphql")
+      }
+
+      type Query @join__type(graph: EVENTS) {
+        hello: String
+      }
+
+      type Mutation @join__type(graph: EVENTS) {
+        createItem(name: String!): Item
+          @join__directive(
+            graphs: [EVENTS]
+            name: "pubsubPublish"
+            args: { pubsubTopic: "item_created" }
+          )
+      }
+
+      type Subscription @join__type(graph: EVENTS) {
+        itemCreated: Item
+          @join__directive(
+            graphs: [EVENTS]
+            name: "pubsubOperation"
+            args: { pubsubTopic: "item_created" }
+          )
+      }
+
+      type Item @join__type(graph: EVENTS) {
+        id: ID!
+        name: String!
+      }
+    `;
+    return {
+      supergraphSdl,
+      unifiedGraph: buildSchema(supergraphSdl, { assumeValid: true, assumeValidSDL: true }),
+    };
+  };
+
+  it('accepts pubsub/v0.1 and wires @pubsubOperation / @pubsubPublish by name on supergraph runtime', async () => {
+    const { supergraphSdl, unifiedGraph } = buildPubSubSupergraph(
+      'https://specs.graphql-mesh.dev/pubsub/v0.1',
+    );
+
+    expect(() =>
+      getTransportEntryMapUsingFusionAndFederationDirectives(unifiedGraph),
+    ).not.toThrow();
+
+    const published: Array<{ topic: string; payload: unknown }> = [];
+    const subscribedTopics: string[] = [];
+    const pubsub = {
+      publish(topic: string, payload: unknown) {
+        published.push({ topic, payload });
+      },
+      subscribe(topic: string) {
+        subscribedTopics.push(topic);
+        return (async function* () {
+          yield { id: '1', name: 'Widget' };
+        })();
+      },
+    };
+
+    const { executor } = handleFederationSupergraph({
+      unifiedGraph,
+      getUnifiedGraphSDL: () => supergraphSdl,
+      onSubgraphExecute() {
+        return { data: { createItem: { id: '1', name: 'Widget' } } };
+      },
+    });
+
+    const mutRes = await executor({
+      document: parse(/* GraphQL */ `
+        mutation {
+          createItem(name: "Widget") {
+            id
+            name
+          }
+        }
+      `),
+      context: { pubsub },
+    });
+    expect(mutRes).toEqual({
+      data: { createItem: { id: '1', name: 'Widget' } },
+    });
+    expect(published).toEqual([{ topic: 'item_created', payload: { id: '1', name: 'Widget' } }]);
+
+    const subRes = await executor({
+      document: parse(/* GraphQL */ `
+        subscription {
+          itemCreated {
+            id
+            name
+          }
+        }
+      `),
+      context: { pubsub },
+    });
+    expect(Symbol.asyncIterator in Object(subRes)).toBe(true);
+    const events: unknown[] = [];
+    for await (const event of subRes as AsyncIterable<unknown>) {
+      events.push(event);
+    }
+    expect(subscribedTopics).toEqual(['item_created']);
+    expect(events).toEqual([{ data: { itemCreated: { id: '1', name: 'Widget' } } }]);
+  });
+
+  it('rejects older supergraphs importing pubsub directives from core/v0.1', () => {
+    const { supergraphSdl, unifiedGraph } = buildPubSubSupergraph(
+      'https://specs.graphql-mesh.dev/core/v0.1',
+    );
+
+    expect(() => getTransportEntryMapUsingFusionAndFederationDirectives(unifiedGraph)).toThrow(
+      /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
+    expect(() =>
+      handleFederationSupergraph({
+        unifiedGraph,
+        getUnifiedGraphSDL: () => supergraphSdl,
+        onSubgraphExecute() {
+          return { data: {} };
+        },
+      }),
+    ).toThrow(
+      /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
+
+    const singleImportGraph = buildSchema(/* GraphQL */ `
+      type Query {
+        hello: String
+      }
+    `);
+    (singleImportGraph.extensions as any) = {
+      directives: {
+        link: [{ url: 'https://specs.graphql-mesh.dev/core/v0.1', import: '@pubsubPublish' }],
+      },
+    };
+    expect(() => getTransportEntryMapUsingFusionAndFederationDirectives(singleImportGraph)).toThrow(
+      /@pubsubPublish belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
+
+    const aliasedImportGraph = buildSchema(/* GraphQL */ `
+      type Query {
+        hello: String
+      }
+    `);
+    (aliasedImportGraph.extensions as any) = {
+      directives: {
+        link: [
+          {
+            url: 'https://specs.graphql-mesh.dev/core/v0.1',
+            import: [{ name: '@pubsubOperation', as: '@mySub' }],
+          },
+        ],
+      },
+    };
+    expect(() =>
+      getTransportEntryMapUsingFusionAndFederationDirectives(aliasedImportGraph),
+    ).toThrow(
+      /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
     );
   });
 });

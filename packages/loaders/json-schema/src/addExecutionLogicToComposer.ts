@@ -24,6 +24,7 @@ import { process } from '@graphql-mesh/cross-helpers';
 import { entityKeyFieldsFromHttpPath } from '@graphql-mesh/fusion-composition';
 import {
   importMeshDirectives,
+  meshSpecUrl,
   preferMultilineDirectiveBlockStrings,
   TransportDirective,
 } from '@graphql-mesh/utils';
@@ -806,17 +807,22 @@ ${operationConfig.description || ''}
   });
   flushConnectSelectionPassthroughWarnings(selectionLimit);
   const schemaDirs = getDirectiveExtensions(schema);
-  const meshImports: string[] = [];
   if (schemaDirs?.transport?.length) {
-    meshImports.push('@transport');
+    schema = importMeshDirectives(schema, ['@transport']);
   }
-  // `@pubsubOperation` is Mesh-core (excluded from importCustomDirectivesForComposition).
-  // Stamp `@composeDirective` so lean join keeps it as `@join__directive` for Gateway.
+  // `@pubsubOperation` / `@pubsubPublish` live under `pubsub/v0.1` (not core).
+  // Stamp `@composeDirective` so lean join keeps them as `@join__directive` for Gateway.
+  const pubsubImports: string[] = [];
   if (schemaHasDirectiveUsage(schema, 'pubsubOperation')) {
-    meshImports.push('@pubsubOperation');
+    pubsubImports.push('@pubsubOperation');
   }
-  if (meshImports.length) {
-    schema = importMeshDirectives(schema, meshImports);
+  if (schemaHasDirectiveUsage(schema, 'pubsubPublish')) {
+    pubsubImports.push('@pubsubPublish');
+  }
+  if (pubsubImports.length) {
+    schema = importMeshDirectives(schema, pubsubImports, {
+      url: meshSpecUrl('pubsub'),
+    });
   }
   // Prefer `"""` for multiline / quote-heavy `@connect` selection/body/queryParams.
   return preferMultilineDirectiveBlockStrings(schema);
