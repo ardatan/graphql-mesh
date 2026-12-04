@@ -202,7 +202,7 @@ serve. For a Music Store graph that is SQL + protobuf (+ Connect Reviews); Thrif
 so it does not need `transport-thrift`. OpenAPI callback / JSON Schema webhook subscriptions need
 `webhooks: true` on a gateway config when fields use `@pubsubOperation` / `@resolveTo` with
 `webhook:...` topics. For multi-instance EDFS, pass a shared `pubsub` broker -- see
-[Subscriptions and pubsub](/v2/guides/subscriptions-pubsub).
+[Subscriptions](/v2/guides/subscriptions).
 
 Serverless / `gateway-runtime` still lists kinds explicitly:
 
@@ -239,7 +239,8 @@ For coding agents, open **For Agents -> Skills** in the header (or see
 
 Gateway-owned cross-cuts (configure on Hive Gateway; annotate SDL in Mesh when directives apply):
 [Authentication](/v2/guides/auth), [Rate limiting](/v2/guides/rate-limit),
-[Monitoring](/v2/guides/monitoring), [Subscriptions and pubsub](/v2/guides/subscriptions-pubsub).
+[Response caching](/v2/guides/response-caching), [Monitoring](/v2/guides/monitoring),
+[Subscriptions](/v2/guides/subscriptions).
 
 <Cards>
   <Cards.Card arrow title="Publish to Hive Console" href="/v2/registry/hive-console" />
@@ -261,7 +262,7 @@ Gateway-owned cross-cuts (configure on Hive Gateway; annotate SDL in Mesh when d
   <Cards.Card arrow title="Authentication" href="/v2/guides/auth" />
   <Cards.Card arrow title="Rate limiting" href="/v2/guides/rate-limit" />
   <Cards.Card arrow title="Monitoring" href="/v2/guides/monitoring" />
-  <Cards.Card arrow title="Subscriptions and pubsub" href="/v2/guides/subscriptions-pubsub" />
+  <Cards.Card arrow title="Subscriptions" href="/v2/guides/subscriptions" />
   <Cards.Card arrow title="Gateway (concept)" href="/v2/concepts/gateway" />
   <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
   <Cards.Card arrow title="Protocols" href="/v2/protocols" />

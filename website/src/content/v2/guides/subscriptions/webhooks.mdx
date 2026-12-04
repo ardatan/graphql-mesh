@@ -1,0 +1,410 @@
+---
+description:
+  Webhook subscriptions in GraphQL Mesh -- OpenAPI callbacks, a hand-written HTTP/REST Connector,
+  and the Hive Gateway webhooks option
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { ConceptRef, DirectiveRef } from '../../../../components/v2-directive-ref'
+
+# Webhooks
+
+A webhook subscription turns an HTTP call from an upstream service into a GraphQL subscription
+event. It is plain [EDFS](/v2/guides/subscriptions/edfs) with one special topic form:
+
+```text
+webhook:<method>:<path>
+```
+
+`<method>` is lowercase (`post`) and `<path>` is the path the **gateway** serves. A field with
+
+<DirectiveRef name="pubsubOperation" /> on such a topic listens for that route.
+
+## How the gateway handles a webhook
+
+Enable the route handling on Hive Gateway:
+
+```ts
+import { defineConfig } from '@graphql-hive/gateway'
+
+export const gatewayConfig = defineConfig({
+  webhooks: true
+})
+```
+
+| Behavior          | Detail                                                                                                     |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| Route match       | Request method (lowercase) and path must equal a topic that has an active subscriber                       |
+| No subscriber     | The request is not handled as a webhook; nothing is published                                              |
+| Body              | Parsed as JSON when `content-type` is exactly `application/json`; otherwise passed through as text         |
+| Publish           | Body is published on the matching topic through the gateway `pubsub`                                       |
+| Response          | `204` after the publish                                                                                    |
+| `pubsub` required | The Hive Gateway CLI defaults to an in-memory pubsub; embedding `gateway-runtime` must pass one explicitly |
+
+With the in-memory default, the subscriber and the webhook request must reach the same gateway
+process. Use a shared engine from [Pubsub engines](/v2/guides/subscriptions/pubsub-engines) when you
+run replicas.
+
+Topics may interpolate subscription arguments, for example
+`webhook:post:/api/{args.userName}/devices/{args.method}`. The subscriber's arguments fill the
+braces, so each distinct argument set listens on its own path.
+
+## Example 1: OpenAPI callbacks
+
+`@omnigraph/openapi` turns each OpenAPI **callback** into a subscription field. The callback URL
+expression becomes the topic, with the OpenAPI runtime expressions rewritten to `args`:
+
+| In the OpenAPI callback key | In the topic    |
+| --------------------------- | --------------- |
+| `$request.body#/userName`   | `args.userName` |
+| `$request.query`            | `args`          |
+| `$response.body#/id`        | `args.id`       |
+
+The callback operation's `operationId` becomes the field name and its request body schema becomes
+the event type. Callback keys that start with `$` are skipped.
+
+OpenAPI excerpt (a callback on `POST /devices`):
+
+```yaml
+paths:
+  /devices:
+    post:
+      operationId: createDevice
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Device'
+      responses:
+        '200':
+          description: Device instance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+      callbacks:
+        deviceCreated:
+          $ref: '#/components/callbacks/DevicesEvent'
+components:
+  callbacks:
+    DevicesEvent:
+      '/api/{$request.body#/userName}/devices/{$request.body#/method}':
+        post:
+          operationId: devicesEventListener
+          description: Listen all devices events owned by userName
+          requestBody:
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Device'
+```
+
+Compose it like any other OpenAPI subgraph:
+
+```ts
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+import { loadOpenAPISubgraph } from '@omnigraph/openapi'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadOpenAPISubgraph('devices', {
+        source: './openapi.json',
+        endpoint: 'http://localhost:3000/api'
+      })
+    }
+  ]
+})
+```
+
+Subgraph SDL for this API, with the pubsub import. Field descriptions and the Connect directive and
+input definitions that a loader also prints are omitted here:
+
+{/* prettier-ignore */}
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+  @link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubOperation"])
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+  @source(name: "devices", http: { baseURL: "http://127.0.0.1:3000/api" })
+  @composeDirective(name: "@pubsubOperation")
+
+directive @pubsubOperation(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+
+type Query {
+  user: User @connect(source: "devices", http: { GET: "/user" }, selection: "name")
+  findDevices: [Device]
+    @connect(
+      source: "devices"
+      http: { GET: "/devices" }
+      selection: """
+      name
+      userName
+      status
+      """
+    )
+  findDeviceByName(deviceName: String!): findDeviceByName_response
+    @connect(
+      source: "devices"
+      http: { GET: "/devices/{$args.deviceName}" }
+      selection: """
+      __typename: $status->match([200, "Device"], [@, "Error"])
+      name
+      userName
+      status
+      code
+      message
+      """
+      isSuccess: "$status->match([200, true], [@, true])"
+    )
+}
+
+type User {
+  name: String
+}
+
+type Device {
+  name: String!
+  userName: String!
+  status: Boolean
+}
+
+type Error {
+  code: String!
+  message: String!
+}
+
+union findDeviceByName_response = Device | Error
+union createDevice_response = Device | Error
+union replaceDeviceByName_response = Device | Error
+
+input Device_Input {
+  name: String!
+  userName: String!
+  status: Boolean
+}
+
+type Mutation {
+  createDevice(input: Device_Input): createDevice_response
+    @connect(
+      source: "devices"
+      http: { POST: "/devices", body: "$args.input" }
+      selection: """
+      __typename: $status->match([200, "Device"], [@, "Error"])
+      name
+      userName
+      status
+      code
+      message
+      """
+      isSuccess: "$status->match([200, true], [@, true])"
+    )
+  replaceDeviceByName(deviceName: String!, input: Device_Input): replaceDeviceByName_response
+    @connect(
+      source: "devices"
+      http: { PUT: "/devices/{$args.deviceName}", body: "$args.input" }
+      selection: """
+      __typename: $status->match([200, "Device"], [@, "Error"])
+      name
+      userName
+      status
+      code
+      message
+      """
+      isSuccess: "$status->match([200, true], [@, true])"
+    )
+}
+
+type Subscription {
+  # From the callback; userName and method come from the topic braces
+  devicesEventListener(userName: String, method: String): Device
+    @pubsubOperation(
+      subgraph: "devices"
+      pubsubTopic: "webhook:post:/api/{args.userName}/devices/{args.method}"
+    )
+}
+```
+
+Run it with `webhooks: true` on Hive Gateway. A client subscribes with the two arguments:
+
+```graphql
+subscription {
+  devicesEventListener(userName: "Carlos", method: "POST") {
+    name
+    status
+  }
+}
+```
+
+The upstream API (or any caller) then posts to the **gateway** path built from the same values:
+
+```sh
+curl -X POST http://localhost:4000/api/Carlos/devices/POST \
+  -H 'content-type: application/json' \
+  -d '{"name":"Bot","userName":"Carlos","status":false}'
+```
+
+The gateway answers `204` and the client receives `{ "name": "Bot", "status": false }`.
+
+## Example 2: hand-written Connector
+
+You do not need an OpenAPI document. Write the
+
+<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> subgraph by hand and add a
+`@pubsubOperation` field on a `webhook:` topic. The mutation registers the callback URL with the
+upstream; the subscription field receives what the upstream posts back.
+
+{/* prettier-ignore */}
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+  @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+  @link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubOperation"])
+  @source(name: "tickets", http: { baseURL: "https://tickets.example.com/api" })
+  @composeDirective(name: "@pubsubOperation")
+
+directive @pubsubOperation(
+  pubsubTopic: String!
+  filterBy: String
+  result: String
+  subgraph: String
+) on FIELD_DEFINITION
+
+type Ticket {
+  id: ID!
+  title: String
+  status: String
+}
+
+input WebhookInput {
+  url: String!
+  event: String!
+}
+
+type WebhookRegistration {
+  id: ID!
+}
+
+type Query {
+  ticket(id: ID!): Ticket
+    @connect(
+      source: "tickets"
+      http: { GET: "/tickets/{$args.id}" }
+      selection: """
+      id
+      title
+      status
+      """
+    )
+}
+
+type Mutation {
+  # Tell the upstream where to POST events; the URL is a gateway route
+  registerWebhook(input: WebhookInput!): WebhookRegistration
+    @connect(
+      source: "tickets"
+      http: { POST: "/webhooks", body: "$args.input" }
+      selection: "id"
+    )
+}
+
+type Subscription {
+  # The upstream POSTs to <gateway>/webhooks/tickets/<id>; the body is the event
+  ticketUpdated(id: ID!): Ticket
+    @pubsubOperation(pubsubTopic: "webhook:post:/webhooks/tickets/{args.id}")
+}
+```
+
+Compose it from the file, then serve the supergraph on Hive Gateway with `webhooks: true`:
+
+```ts
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [{ name: 'tickets', schema: './tickets.graphql' }]
+})
+```
+
+Register the callback, subscribe, then let the upstream post:
+
+```graphql
+mutation {
+  registerWebhook(
+    input: { url: "https://gateway.example.com/webhooks/tickets/42", event: "ticket.updated" }
+  ) {
+    id
+  }
+}
+```
+
+```graphql
+subscription {
+  ticketUpdated(id: "42") {
+    id
+    status
+  }
+}
+```
+
+```sh
+curl -X POST https://gateway.example.com/webhooks/tickets/42 \
+  -H 'content-type: application/json' \
+  -d '{"id":"42","title":"Printer jam","status":"CLOSED"}'
+```
+
+The event body supplies the `Ticket` fields. A field missing from the body resolves to `null`.
+
+## Variant: JSON Schema subscription operations
+
+`@omnigraph/json-schema` declares the webhook topic directly on an operation. The loader emits the
+same `@pubsubOperation`:
+
+```ts
+import { OperationTypeNode } from 'graphql'
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+import { loadJSONSchemaSubgraph } from '@omnigraph/json-schema'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadJSONSchemaSubgraph('API', {
+        endpoint: 'http://localhost:4001',
+        operations: [
+          {
+            type: OperationTypeNode.SUBSCRIPTION,
+            field: 'todoAdded',
+            pubsubTopic: 'webhook:post:/webhooks/todo_added',
+            responseSample: './todo.json',
+            responseTypeName: 'Todo'
+          }
+        ]
+      })
+    }
+  ]
+})
+```
+
+## Filter events per subscriber
+
+When many clients share one webhook route, narrow with `filterBy` so each subscription only sees
+matching payloads:
+
+```graphql
+type Subscription {
+  todoUpdated(id: ID!): Todo
+    @pubsubOperation(
+      pubsubTopic: "webhook:post:/webhooks/todo_updated"
+      filterBy: "root.id === args.id"
+    )
+}
+```
+
+## Related
+
+<Cards>
+  <Cards.Card arrow title="Subscriptions overview" href="/v2/guides/subscriptions" />
+  <Cards.Card arrow title="EDFS" href="/v2/guides/subscriptions/edfs" />
+  <Cards.Card arrow title="Pubsub engines" href="/v2/guides/subscriptions/pubsub-engines" />
+  <Cards.Card arrow title="HTTP / REST" href="/v2/protocols/http-rest" />
+  <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
+</Cards>

@@ -1,0 +1,187 @@
+---
+description:
+  Configure the pubsub engine for GraphQL Mesh subscriptions -- memory, Redis, NATS, and NATS
+  JetStream on Hive Gateway and buildSubgraphSchema
+---
+
+import { Callout, Cards } from '@theguild/components'
+
+# Pubsub engines
+
+[EDFS](/v2/guides/subscriptions/edfs) and [webhooks](/v2/guides/subscriptions/webhooks) both move
+events through a `pubsub` engine from `@graphql-hive/pubsub`. Pick the engine by how many processes
+must share events.
+
+| Engine         | Class                 | Import from                           | Needs                                         |
+| -------------- | --------------------- | ------------------------------------- | --------------------------------------------- |
+| Memory         | `MemPubSub`           | `@graphql-hive/pubsub`                | Nothing. One process only                     |
+| Redis          | `RedisPubSub`         | `@graphql-hive/pubsub/redis`          | `ioredis` 5 or 6 (two connections)            |
+| NATS           | `NATSPubSub`          | `@graphql-hive/pubsub/nats`           | `@nats-io/nats-core` 3 and a NATS connection  |
+| NATS JetStream | `NATSJetStreamPubSub` | `@graphql-hive/pubsub/nats-jetstream` | `@nats-io/jetstream` 3 and an existing stream |
+
+`@graphql-hive/gateway` re-exports all four classes. The package does not ship a Kafka or other
+adapter; implement the `PubSub` interface (`publish`, `subscribe`, `subscribedTopics`, `dispose`)
+from `@graphql-hive/pubsub` if you need another broker.
+
+```sh npm2yarn
+npm i @graphql-hive/pubsub ioredis
+npm i @graphql-hive/pubsub @nats-io/nats-core @nats-io/transport-node @nats-io/jetstream
+```
+
+## Names on the wire
+
+Redis and NATS engines name every message `<prefix>:<topic>` and encode the payload as JSON. The
+prefix is required and has no default, so unrelated services never share channels by accident.
+
+| Engine         | Option          | Wire name for topic `new_product` with prefix `shop` |
+| -------------- | --------------- | ---------------------------------------------------- |
+| Redis          | `channelPrefix` | channel `shop:new_product`                           |
+| NATS           | `subjectPrefix` | subject `shop:new_product`                           |
+| NATS JetStream | `subjectPrefix` | subject `shop:new_product` (captured by the stream)  |
+
+Every gateway and subgraph process that should see the same events must use the same broker and the
+same prefix.
+
+## Hive Gateway
+
+Set `pubsub` in the gateway config. Without it, the Hive Gateway CLI uses `MemPubSub`.
+
+Redis:
+
+```ts
+import { defineConfig } from '@graphql-hive/gateway'
+import { RedisPubSub } from '@graphql-hive/pubsub/redis'
+import { Redis } from 'ioredis'
+
+export const gatewayConfig = defineConfig({
+  pubsub: new RedisPubSub(
+    {
+      pub: new Redis(process.env.REDIS_URL!),
+      sub: new Redis(process.env.REDIS_URL!)
+    },
+    { channelPrefix: 'shop' }
+  ),
+  webhooks: true
+})
+```
+
+`RedisPubSub` needs two connections because a Redis connection in subscriber mode cannot publish. By
+default it quits both clients when the gateway disposes it; set `noQuitOnDispose: true` to manage
+them yourself.
+
+NATS:
+
+```ts
+import { defineConfig } from '@graphql-hive/gateway'
+import { NATSPubSub } from '@graphql-hive/pubsub/nats'
+import { connect } from '@nats-io/transport-node'
+
+export const gatewayConfig = defineConfig({
+  pubsub: new NATSPubSub(
+    await connect({ servers: [`nats://${process.env.NATS_HOST}:${process.env.NATS_PORT}`] }),
+    { subjectPrefix: 'shop' }
+  )
+})
+```
+
+By default the NATS connection is closed on dispose; set `noCloseOnDispose: true` to keep it.
+
+NATS JetStream:
+
+```ts
+import { defineConfig } from '@graphql-hive/gateway'
+import { NATSJetStreamPubSub } from '@graphql-hive/pubsub/nats-jetstream'
+import { jetstream } from '@nats-io/jetstream'
+import { connect } from '@nats-io/transport-node'
+
+const nc = await connect({ servers: [`nats://${process.env.NATS_HOST}:${process.env.NATS_PORT}`] })
+
+export const gatewayConfig = defineConfig({
+  pubsub: new NATSJetStreamPubSub(jetstream(nc), {
+    subjectPrefix: 'shop',
+    stream: 'SHOP_EVENTS'
+  })
+})
+```
+
+The stream is not created for you. It must already exist and list each subject the topics use, for
+example:
+
+```sh
+nats stream add SHOP_EVENTS --subjects "shop:new_product,shop:order_placed"
+```
+
+Mesh subscribes without a replay cursor, so subscribers receive only events published after they
+connect, as with plain NATS. JetStream adds persistence for other consumers of the stream.
+
+## buildSubgraphSchema
+
+Pass the same engine in the second argument. Without it, `@pubsubOperation` and `@pubsubPublish` are
+a clear no-op in the subgraph.
+
+```ts
+import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { createYoga } from 'graphql-yoga'
+import { buildSubgraphSchema } from '@graphql-mesh/subgraph'
+import { RedisPubSub } from '@graphql-hive/pubsub/redis'
+import { Redis } from 'ioredis'
+
+const pubsub = new RedisPubSub(
+  {
+    pub: new Redis(process.env.REDIS_URL!),
+    sub: new Redis(process.env.REDIS_URL!)
+  },
+  { channelPrefix: 'shop' }
+)
+
+const schema = await buildSubgraphSchema(
+  {
+    typeDefs: readFileSync('./orders.graphql', 'utf8'),
+    resolvers: {
+      Mutation: {
+        placeOrder: (_root, { total }) => ({ id: '1', status: 'PLACED', total })
+      }
+    }
+  },
+  { pubsub }
+)
+
+createServer(createYoga({ schema })).listen(4001)
+```
+
+The schema file is the orders subgraph from [EDFS](/v2/guides/subscriptions/edfs#pubsubpublish).
+After `placeOrder` resolves, the subgraph publishes the `Order` on `shop:order_placed`. A gateway
+configured with the same Redis and `channelPrefix: 'shop'` delivers it to subscribers of
+`orderPlaced`.
+
+<Callout type="warning">
+  Publish from one place. If the supergraph carries `@pubsubPublish`, Hive Gateway publishes the
+  mutation result too, so a subgraph that also has a `pubsub` publishes the same event twice.
+</Callout>
+
+## Publish from outside Mesh
+
+With a broker engine, any service can publish onto a topic. Use the wire name and a JSON body that
+contains at least the entity key:
+
+```sh
+redis-cli PUBLISH shop:new_product '{"id":"42"}'
+nats pub shop:new_product '{"id":"42"}'
+```
+
+Hive Gateway keeps the payload fields and fetches the rest from the subgraphs that own them.
+
+## Related
+
+<Cards>
+  <Cards.Card arrow title="Subscriptions overview" href="/v2/guides/subscriptions" />
+  <Cards.Card arrow title="EDFS" href="/v2/guides/subscriptions/edfs" />
+  <Cards.Card arrow title="Webhooks" href="/v2/guides/subscriptions/webhooks" />
+  <Cards.Card arrow title="buildSubgraphSchema" href="/v2/guides/build-subgraph-schema" />
+  <Cards.Card
+    arrow
+    title="Hive Gateway: Subscriptions"
+    href="https://the-guild.dev/graphql/hive/docs/gateway/subscriptions"
+  />
+</Cards>

@@ -525,8 +525,8 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
     }
   } else if (root === 'guides') {
     section = 'Guides';
-    if (leaf === 'subscriptions-pubsub') {
-      specs = [MESH_FAMILY_SPECS.pubsub, CORE_SPEC];
+    if (parts[1] === 'subscriptions') {
+      specs = [MESH_FAMILY_SPECS.pubsub];
       related = [docLink('/v2/directives', 'Directives')];
       focus =
         'Event-driven subscriptions and webhooks with @pubsubOperation / @pubsubPublish on Hive Gateway.';

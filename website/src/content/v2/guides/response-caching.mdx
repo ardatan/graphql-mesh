@@ -1,0 +1,107 @@
+---
+description:
+  Response caching on Hive Gateway for Mesh supergraphs -- the @cacheControl directive, where it
+  lives, and how to keep it through composition
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { ApiRef } from '../../../components/v2-directive-ref'
+
+# Response caching
+
+<ApiRef name="hive-gateway" /> can cache whole query responses. Turn it on in the gateway config and
+use `@cacheControl` in subgraph SDL to say how long each type or field may be cached.
+
+```ts
+import { defineConfig } from '@graphql-hive/gateway'
+
+export const gatewayConfig = defineConfig({
+  responseCaching: {
+    // Needed for scope: PRIVATE. Requests without a session skip private fields
+    session: request => request.headers.get('authorization')
+  }
+})
+```
+
+## `@cacheControl`
+
+`@cacheControl` is **not** a Mesh spec directive. It is not part of the Mesh core, pubsub, or any
+other `specs.graphql-mesh.dev` family. It comes from the Envelop / Yoga response-cache plugin that
+Hive Gateway uses for `responseCaching`, which exports this definition:
+
+```graphql
+enum CacheControlScope {
+  PUBLIC
+  PRIVATE
+}
+
+directive @cacheControl(maxAge: Int, scope: CacheControlScope) on FIELD_DEFINITION | OBJECT
+```
+
+| Argument | Meaning                                                                                    |
+| -------- | ------------------------------------------------------------------------------------------ |
+| `maxAge` | Time to live in **seconds** for the type or field. `0` turns caching off for it            |
+| `scope`  | `PUBLIC` (default) or `PRIVATE`. A `PRIVATE` type or field is cached only with a `session` |
+
+It applies on `OBJECT` types (every field of the type) and on `FIELD_DEFINITION`. A field setting
+overrides the type setting for that field.
+
+### Keep it in the supergraph
+
+Hive Gateway reads the directive from the supergraph, so each subgraph must define it, link it, and
+list it in `@composeDirective`. Federation needs a `@link` to carry a custom directive; the URL only
+has to be a stable identifier for the spec (it is not one of the Mesh spec URLs).
+
+{/* prettier-ignore */}
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key", "@composeDirective"])
+  @link(url: "https://the-guild.dev/mesh/v1.0", import: ["@cacheControl"])
+  @composeDirective(name: "@cacheControl")
+
+enum CacheControlScope {
+  PUBLIC
+  PRIVATE
+}
+
+directive @cacheControl(maxAge: Int, scope: CacheControlScope) on FIELD_DEFINITION | OBJECT
+
+# Every Product field is cached for 60 seconds unless a field says otherwise
+type Product @key(fields: "id") @cacheControl(maxAge: 60) {
+  id: ID!
+  name: String!
+  # Price changes often: shorter TTL on this one field
+  price: Float! @cacheControl(maxAge: 5)
+  # Only cached when the request has a session (see responseCaching.session)
+  margin: Float @cacheControl(maxAge: 120, scope: PRIVATE)
+}
+
+type Query {
+  product(id: ID!): Product
+  # maxAge: 0 turns caching off for this field
+  currentUser: String @cacheControl(maxAge: 0)
+}
+```
+
+Compose as usual; the directive and its applications stay on the supergraph.
+
+<Callout type="info">
+  Gateway config can also set TTLs without SDL (`ttl`, `ttlPerType`, `ttlPerSchemaCoordinate`).
+  Directive annotations are merged into those per-coordinate settings when the schema loads. See
+  [Hive Gateway: Response
+  caching](https://graphql-hive.com/docs/gateway/other-features/performance/response-caching) for
+  the full option list.
+</Callout>
+
+## Related
+
+<Cards>
+  <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
+  <Cards.Card arrow title="Rate limiting" href="/v2/guides/rate-limit" />
+  <Cards.Card arrow title="Directives" href="/v2/directives" />
+  <Cards.Card
+    arrow
+    title="Hive Gateway: Response caching"
+    href="https://graphql-hive.com/docs/gateway/other-features/performance/response-caching"
+  />
+</Cards>

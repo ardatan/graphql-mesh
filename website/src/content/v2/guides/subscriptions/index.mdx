@@ -1,0 +1,135 @@
+---
+description:
+  GraphQL Mesh subscriptions -- EDFS with @pubsubOperation and @pubsubPublish, webhooks, and pubsub
+  engines on Hive Gateway and buildSubgraphSchema
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { DirectiveRef } from '../../../../components/v2-directive-ref'
+
+# Subscriptions
+
+Mesh subscriptions are **event driven**. A field on `Subscription` listens on a named **topic**;
+something else (a mutation, an external service, or an HTTP webhook) publishes onto that topic;
+every active subscription on the topic receives the event. This is called event-driven federated
+subscriptions (EDFS).
+
+The same two directives work in two places, and both read a shared `pubsub` engine:
+
+| Where                 | Configure                                                | Page                                                      |
+| --------------------- | -------------------------------------------------------- | --------------------------------------------------------- |
+| Hive Gateway          | `defineConfig({ pubsub, webhooks })` in `gateway.config` | [Pubsub engines](/v2/guides/subscriptions/pubsub-engines) |
+| `buildSubgraphSchema` | `buildSubgraphSchema(schemaModule, { pubsub })`          | [Pubsub engines](/v2/guides/subscriptions/pubsub-engines) |
+
+## The pieces
+
+| Piece                                           | Role                                                                   |
+| ----------------------------------------------- | ---------------------------------------------------------------------- |
+| <DirectiveRef name="pubsubOperation" />         | Subscribe a `Subscription` field to a topic                            |
+| <DirectiveRef name="pubsubPublish" />           | Publish a field result to a topic after it resolves                    |
+| <DirectiveRef name="resolveTo" /> `pubsubTopic` | Compose-time subscribe on the gateway when no subgraph owns the field  |
+| Hive Gateway `webhooks: true`                   | Turn `webhook:<method>:<path>` topics into HTTP routes on the gateway  |
+| Hive Gateway / subgraph `pubsub`                | The engine that carries topics: memory, Redis, NATS, or NATS JetStream |
+
+## Choose a path
+
+| Goal                                                 | Read                                                                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Subgraph owns subscribe and publish                  | [EDFS](/v2/guides/subscriptions/edfs)                                                                  |
+| Mutation result should reach subscribers             | [EDFS: @pubsubPublish](/v2/guides/subscriptions/edfs#pubsubpublish)                                    |
+| Upstream REST API calls you back (OpenAPI callbacks) | [Webhooks: OpenAPI](/v2/guides/subscriptions/webhooks#example-1-openapi-callbacks)                     |
+| Hand-written Connect subgraph with a callback route  | [Webhooks: hand-written Connector](/v2/guides/subscriptions/webhooks#example-2-hand-written-connector) |
+| Scale across gateway or subgraph replicas            | [Pubsub engines](/v2/guides/subscriptions/pubsub-engines)                                              |
+
+## Directive reference
+
+Import both directives from the Mesh pubsub spec at `https://specs.graphql-mesh.dev/pubsub/v0.1`,
+list each in `@composeDirective` so the supergraph keeps it, and declare the directive definitions
+in the subgraph SDL. Both directives are valid on `FIELD_DEFINITION` only.
+
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+  @link(
+    url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+    import: ["@pubsubOperation", "@pubsubPublish"]
+  )
+  @composeDirective(name: "@pubsubOperation")
+  @composeDirective(name: "@pubsubPublish")
+
+directive @pubsubOperation(
+  pubsubTopic: String!
+  filterBy: String
+  result: String
+  subgraph: String
+) on FIELD_DEFINITION
+
+directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
+```
+
+| Argument      | On                 | Meaning                                                                                          |
+| ------------- | ------------------ | ------------------------------------------------------------------------------------------------ |
+| `pubsubTopic` | both               | Topic name. On `@pubsubOperation` it may interpolate `{args.*}`, `{context.*}`, `{env.*}`        |
+| `filterBy`    | `@pubsubOperation` | JavaScript expression over `root` (the event payload), `args`, `context`, `info`; must be `true` |
+| `result`      | `@pubsubOperation` | Path into the event payload to use as the field value (applied by Hive Gateway)                  |
+| `subgraph`    | `@pubsubOperation` | Subgraph name stamp that loaders add; hand-written SDL can omit it                               |
+
+Loaders emit the directive definition with only `subgraph` and `pubsubTopic`. `filterBy` and
+`result` are read by the runtime when you declare them in your own definition, as above.
+
+<Callout type="warning">
+  `filterBy` is compiled with `new Function`, so treat subgraph SDL as trusted code. A filter that
+  throws, rejects, or returns anything other than `true` skips the event.
+</Callout>
+
+## Compose-only subscriptions with `@resolveTo`
+
+When no subgraph owns the subscription field, extend the schema at compose time and let the gateway
+subscribe. Prefer `@pubsubOperation` on the subgraph when you own that SDL.
+
+```ts
+import {
+  defineConfig as defineComposeConfig,
+  loadGraphQLHTTPSubgraph
+} from '@graphql-mesh/compose-cli'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadGraphQLHTTPSubgraph('products', {
+        endpoint: 'http://localhost:3000/graphql'
+      })
+    }
+  ],
+  additionalTypeDefs: /* GraphQL */ `
+    extend schema {
+      subscription: Subscription
+    }
+    type Subscription {
+      newProduct: Product! @resolveTo(pubsubTopic: "new_product")
+      productUpdated(id: ID!): Product!
+        @resolveTo(pubsubTopic: "product_updated", filterBy: "root.id === args.id")
+    }
+  `
+})
+```
+
+## Related
+
+<Callout type="info">
+  Pubsub directives run on **Hive Gateway** and in subgraphs served with `buildSubgraphSchema`. They
+  are not an Apollo Router Connect surface.
+</Callout>
+
+<Cards>
+  <Cards.Card arrow title="EDFS" href="/v2/guides/subscriptions/edfs" />
+  <Cards.Card arrow title="Webhooks" href="/v2/guides/subscriptions/webhooks" />
+  <Cards.Card arrow title="Pubsub engines" href="/v2/guides/subscriptions/pubsub-engines" />
+  <Cards.Card arrow title="Directives: pubsub" href="/v2/directives#pubsub" />
+  <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
+  <Cards.Card
+    arrow
+    title="Hive Gateway: Subscriptions"
+    href="https://the-guild.dev/graphql/hive/docs/gateway/subscriptions"
+  />
+</Cards>

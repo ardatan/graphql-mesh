@@ -1,0 +1,273 @@
+---
+description:
+  EDFS in GraphQL Mesh -- how @pubsubOperation subscribes and @pubsubPublish publishes, with full
+  example schemas for Hive Gateway and buildSubgraphSchema
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { DirectiveRef } from '../../../../components/v2-directive-ref'
+
+# EDFS: @pubsubOperation and @pubsubPublish
+
+Event-driven federated subscriptions (EDFS) move events over a topic bus instead of holding a
+subscription connection open to every subgraph. Two directives describe the bus:
+
+<DirectiveRef name="pubsubOperation" /> subscribes a field to a topic and
+<DirectiveRef name="pubsubPublish" /> publishes a field result onto one.
+
+## How an event flows
+
+1. A client sends `subscription { newProduct { name price } }` to Hive Gateway.
+2. The gateway reads `@pubsubOperation(pubsubTopic: "new_product")` from the supergraph and
+   subscribes to that topic on its own `pubsub` engine. It does not open a subscription to the
+   subgraph.
+3. Something publishes onto the topic: a subgraph or gateway `@pubsubPublish`, an external service
+   writing to the broker, or an HTTP [webhook](/v2/guides/subscriptions/webhooks).
+4. For each event the gateway keeps the fields already in the payload, fetches the missing fields
+   from the subgraphs that own them (entity resolution), and sends the result to the client.
+
+For several gateway or subgraph processes to see the same events, they must use a shared broker with
+the same prefix. See [Pubsub engines](/v2/guides/subscriptions/pubsub-engines).
+
+<Callout type="info">
+  Subscribers must be connected **before** the event is published. Memory, Redis, and NATS core do
+  not replay missed events.
+</Callout>
+
+## @pubsubOperation
+
+`@pubsubOperation` goes on a field of the `Subscription` root type. Each time an event arrives on
+`pubsubTopic`, the field resolves to that event payload.
+
+| Argument      | Meaning                                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------------------- |
+| `pubsubTopic` | Topic to listen on. `{args.id}`, `{context.*}`, and `{env.*}` are interpolated per subscriber               |
+| `filterBy`    | JavaScript expression with `root` (the payload), `args`, `context`, `info`. Only `true` lets an event pass  |
+| `result`      | Path into the payload that becomes the field value. Hive Gateway applies it; `buildSubgraphSchema` does not |
+| `subgraph`    | Name stamp added by loaders; hand-written SDL can omit it                                                   |
+
+Example subgraph with three subscription shapes: a plain topic, a topic per id through
+interpolation, and one shared topic narrowed with `filterBy`:
+
+{/* prettier-ignore */}
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key", "@composeDirective"])
+  @link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubOperation"])
+  @composeDirective(name: "@pubsubOperation")
+
+directive @pubsubOperation(
+  pubsubTopic: String!
+  filterBy: String
+  result: String
+  subgraph: String
+) on FIELD_DEFINITION
+
+type Product @key(fields: "id") {
+  id: ID!
+  name: String!
+  price: Float!
+}
+
+type Query {
+  product(id: ID!): Product
+}
+
+type Subscription {
+  # Every event on "new_product" becomes one subscription event
+  newProduct: Product! @pubsubOperation(pubsubTopic: "new_product")
+
+  # {args.id} is interpolated, so each product id has its own topic
+  productUpdated(id: ID!): Product! @pubsubOperation(pubsubTopic: "product_updated:{args.id}")
+
+  # One shared topic; filterBy keeps only events for the requested id
+  priceChanged(id: ID!): Product!
+    @pubsubOperation(pubsubTopic: "price_changed", filterBy: "root.id === args.id")
+}
+```
+
+Clients subscribe as usual:
+
+```graphql
+subscription {
+  productUpdated(id: "42") {
+    id
+    name
+    price
+  }
+}
+```
+
+Anything that publishes `product_updated:42` reaches that client. With a broker, an external service
+can do it directly; the wire name is `<prefix>:<topic>` and the body is JSON (see
+[Pubsub engines](/v2/guides/subscriptions/pubsub-engines#publish-from-outside-mesh)):
+
+```sh
+nats pub shop:product_updated:42 '{"id":"42"}'
+```
+
+### Payload shape
+
+On Hive Gateway the payload only needs the fields that identify the entity. The gateway keeps the
+payload fields and fetches `name` and `price` from the subgraph that owns them, because `Product`
+has a `@key`. Inside a standalone subgraph served with `buildSubgraphSchema` there is no gateway
+hydration, so publish the full object (or add field resolvers for the missing fields).
+
+### Pick one field of the payload with `result`
+
+When the publisher wraps the entity, point `result` at it. The gateway reads the path from the
+payload before it resolves the selection:
+
+```graphql
+type Subscription {
+  # Payload: { "source": "erp", "product": { "id": "42" } }
+  newProduct: Product! @pubsubOperation(pubsubTopic: "new_product", result: "product")
+}
+```
+
+`result` is applied by Hive Gateway. A subgraph served with `buildSubgraphSchema` passes the payload
+through unchanged, so publish the entity itself there.
+
+## @pubsubPublish
+
+`@pubsubPublish` goes on a field (usually a `Mutation` field). After the field resolves, its result
+is published on `pubsubTopic`, then returned to the caller as usual.
+
+| Argument      | Meaning                                                                |
+| ------------- | ---------------------------------------------------------------------- |
+| `pubsubTopic` | Topic to publish on. It is a literal string; there is no interpolation |
+
+Where it runs changes what is published:
+
+| Runs in               | Fires on                              | Payload                                            | Publish failure                      |
+| --------------------- | ------------------------------------- | -------------------------------------------------- | ------------------------------------ |
+| Hive Gateway          | Mutation operations only              | The field value in the response (client selection) | Ignored; the response is not delayed |
+| `buildSubgraphSchema` | Any operation that resolves the field | The value the resolver returned                    | The field fails with the error       |
+
+On the gateway, select the entity key (`id`) in the mutation so the event can be hydrated for
+subscribers.
+
+Example subgraph that publishes from two mutations and subscribes to the same topics:
+
+{/* prettier-ignore */}
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key", "@composeDirective"])
+  @link(
+    url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+    import: ["@pubsubOperation", "@pubsubPublish"]
+  )
+  @composeDirective(name: "@pubsubOperation")
+  @composeDirective(name: "@pubsubPublish")
+
+directive @pubsubOperation(
+  pubsubTopic: String!
+  filterBy: String
+  result: String
+  subgraph: String
+) on FIELD_DEFINITION
+
+directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
+
+enum OrderStatus {
+  PLACED
+  SHIPPED
+}
+
+type Order @key(fields: "id") {
+  id: ID!
+  status: OrderStatus!
+  total: Float!
+}
+
+type Query {
+  order(id: ID!): Order
+}
+
+type Mutation {
+  # After placeOrder resolves, its Order is published on "order_placed"
+  placeOrder(total: Float!): Order! @pubsubPublish(pubsubTopic: "order_placed")
+
+  # After shipOrder resolves, its Order is published on "order_shipped"
+  shipOrder(id: ID!): Order! @pubsubPublish(pubsubTopic: "order_shipped")
+}
+
+type Subscription {
+  orderPlaced: Order! @pubsubOperation(pubsubTopic: "order_placed")
+
+  orderShipped(id: ID!): Order!
+    @pubsubOperation(pubsubTopic: "order_shipped", filterBy: "root.id === args.id")
+}
+```
+
+One client watches while another runs the mutation:
+
+```graphql
+subscription {
+  orderShipped(id: "7") {
+    id
+    status
+  }
+}
+```
+
+```graphql
+mutation {
+  shipOrder(id: "7") {
+    id
+    status
+  }
+}
+```
+
+<Callout type="warning">
+  **Publish from one place.** If the supergraph carries `@pubsubPublish` and the subgraph was also
+  built with a `pubsub`, the same mutation is published twice. Keep `pubsub` off
+  `buildSubgraphSchema` when the gateway publishes (the directives are then a clear no-op in the
+  subgraph), or pass it there and do not compose `@pubsubPublish` into the supergraph.
+</Callout>
+
+## Run it
+
+Serve the subgraph from a process that owns a `pubsub`. With `MemPubSub` the subgraph publishes and
+subscribes inside that one process, which is enough to try the schema with clients pointed straight
+at the subgraph:
+
+```ts
+import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { createYoga } from 'graphql-yoga'
+import { buildSubgraphSchema } from '@graphql-mesh/subgraph'
+import { MemPubSub } from '@graphql-hive/pubsub'
+
+const schema = await buildSubgraphSchema(
+  {
+    typeDefs: readFileSync('./orders.graphql', 'utf8'),
+    resolvers: {
+      Query: { order: (_root, { id }) => ({ id, status: 'PLACED', total: 10 }) },
+      Mutation: {
+        placeOrder: (_root, { total }) => ({ id: '1', status: 'PLACED', total }),
+        shipOrder: (_root, { id }) => ({ id, status: 'SHIPPED', total: 10 })
+      }
+    }
+  },
+  { pubsub: new MemPubSub() }
+)
+
+createServer(createYoga({ schema })).listen(4001)
+```
+
+Behind Hive Gateway, the gateway and every publishing process must share a broker and prefix, so
+swap `MemPubSub` for Redis or NATS on both sides. The gateway config, the subgraph config, and the
+external publish commands for each engine are on
+[Pubsub engines](/v2/guides/subscriptions/pubsub-engines).
+
+## Related
+
+<Cards>
+  <Cards.Card arrow title="Subscriptions overview" href="/v2/guides/subscriptions" />
+  <Cards.Card arrow title="Webhooks" href="/v2/guides/subscriptions/webhooks" />
+  <Cards.Card arrow title="Pubsub engines" href="/v2/guides/subscriptions/pubsub-engines" />
+  <Cards.Card arrow title="Directives: pubsub" href="/v2/directives#pubsub" />
+  <Cards.Card arrow title="buildSubgraphSchema" href="/v2/guides/build-subgraph-schema" />
+</Cards>

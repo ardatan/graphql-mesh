@@ -259,6 +259,10 @@ await buildSubgraphSchema(
 `GraphQLSchema` that already carries Mesh / Federation directives. Resolvers live on the schema
 module (first argument), not in Mesh options.
 
+Pass `pubsub` to wire `@pubsubOperation` and `@pubsubPublish` in the subgraph; omit it and those
+directives are a no-op. Engines and examples:
+[Subscriptions](/v2/guides/subscriptions/pubsub-engines).
+
 <a id="url-split" />
 
 **URL split:** `@transport(location:)` / Connect `@source` / protocol endpoints are the **upstream
