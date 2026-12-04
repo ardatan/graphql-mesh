@@ -13,3 +13,11 @@ if (whatwgFetch && whatwgFetch.crypto == null) {
     enumerable: true,
   });
 }
+
+// Opt-in test-level retries (set JEST_RETRY_TIMES in CI for unit and integration runs only).
+// jest-circus re-runs just the failed test; beforeAll state is not recreated on retry,
+// so e2e and leak runs must not set this variable.
+const retryTimes = Number.parseInt(process.env.JEST_RETRY_TIMES || '', 10);
+if (Number.isInteger(retryTimes) && retryTimes > 0) {
+  jest.retryTimes(retryTimes, { logErrorsBeforeRetry: true });
+}
