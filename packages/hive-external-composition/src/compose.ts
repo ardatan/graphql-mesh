@@ -264,14 +264,16 @@ export function extractPublicSdl(supergraphSdl: string): string {
   let publicDoc = transformSupergraphToPublicSchema(supergraphDoc);
 
   if (meshDirectiveNames.size > 0) {
-    // Any DirectiveDefinition retained on publicDoc that targets non-SCHEMA locations
-    // (for example `directive @transport(mode: String!) on FIELD` or `on FIELD_DEFINITION`)
-    // is a public user directive rather than Mesh's SCHEMA-only `@transport` metadata.
-    // Preserve both its definition and its field/type applications.
+    // Mesh's own `@transport` is SCHEMA-only, so a same-named definition that targets
+    // other locations (for example `on FIELD`) is a public user directive: keep its
+    // definition and applications. Every other Mesh directive (for example
+    // `@httpOperation`) is an internal execution mapping and is always stripped,
+    // whatever locations it targets.
     const preservedPublicDirectives = new Set<string>();
     for (const def of publicDoc.definitions) {
       if (
         def.kind === Kind.DIRECTIVE_DEFINITION &&
+        def.name.value === 'transport' &&
         meshDirectiveNames.has(def.name.value) &&
         def.locations.some(loc => loc.value !== 'SCHEMA')
       ) {

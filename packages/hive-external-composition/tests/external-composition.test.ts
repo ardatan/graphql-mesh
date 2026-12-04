@@ -916,6 +916,111 @@ describe('@graphql-mesh/hive-external-composition', () => {
       expect(validateSDL(parse(result.result.sdl))).toEqual([]);
     });
 
+    it('strips @httpOperation and its definition from the public SDL', () => {
+      const httpOperationSdl = /* GraphQL */ `
+        schema
+          @link(url: "https://specs.apollo.dev/link/v1.0")
+          @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+          @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@httpOperation"])
+          @composeDirective(name: "@httpOperation") {
+          query: Query
+        }
+
+        scalar ObjMap
+
+        enum HTTPMethod {
+          GET
+          POST
+        }
+
+        directive @httpOperation(
+          subgraph: String
+          path: String
+          httpMethod: HTTPMethod
+          operationSpecificHeaders: ObjMap
+        ) repeatable on FIELD_DEFINITION
+
+        type Query {
+          breweries: [String] @httpOperation(subgraph: "b", path: "/breweries", httpMethod: GET)
+        }
+      `;
+
+      const result = composeSubgraphsForHive([
+        { name: 'breweries', url: 'https://breweries.example.com/api', sdl: httpOperationSdl },
+      ]);
+
+      expect(result.type).toBe('success');
+      if (result.type !== 'success') {
+        return;
+      }
+      expect(result.result.sdl).not.toContain('httpOperation');
+      expect(result.result.sdl).toContain('breweries: [String]');
+      expect(validateSDL(parse(result.result.sdl))).toEqual([]);
+    });
+
+    it('rejects raw Mesh @transport with a non-string kind', () => {
+      const badKindSdl = /* GraphQL */ `
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+          @transport(subgraph: "users", kind: 42, location: "http://localhost:4001/graphql") {
+          query: Query
+        }
+
+        scalar TransportOptions
+
+        directive @transport(
+          subgraph: String!
+          kind: String!
+          location: String
+          options: TransportOptions
+        ) repeatable on SCHEMA
+
+        type Query {
+          me: String
+        }
+      `;
+
+      const result = composeSubgraphsForHive([
+        { name: 'users', url: 'http://localhost:4001/graphql', sdl: badKindSdl },
+      ]);
+
+      expect(result.type).toBe('failure');
+      if (result.type !== 'failure') {
+        return;
+      }
+      expect(result.result.errors).toHaveLength(1);
+      expect(result.result.errors[0].message).toContain(
+        '@transport.kind must be a string (subgraph: users, directive: @transport)',
+      );
+    });
+
+    it('rejects a non-repeatable custom SCHEMA directive applied by two subgraphs', () => {
+      const subgraphSdl = (owner: string) => /* GraphQL */ `
+        schema @customMeta(owner: "${owner}") {
+          query: Query
+        }
+
+        directive @customMeta(owner: String!) on SCHEMA
+
+        type Query {
+          ${owner}Ok: Boolean
+        }
+      `;
+
+      const result = composeSubgraphsForHive([
+        { name: 'a', url: 'http://a/graphql', sdl: subgraphSdl('a') },
+        { name: 'b', url: 'http://b/graphql', sdl: subgraphSdl('b') },
+      ]);
+
+      expect(result.type).toBe('failure');
+      if (result.type !== 'failure') {
+        return;
+      }
+      expect(result.result.errors[0].message).toContain(
+        'Directive "@customMeta" is not repeatable',
+      );
+    });
+
     it('preserves unrelated public executable @transport directives in public SDL', () => {
       const plainFedWithPublicTransport = /* GraphQL */ `
         extend schema @link(url: "https://specs.apollo.dev/federation/v2.0", import: ["@key"])
