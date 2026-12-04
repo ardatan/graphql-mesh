@@ -1164,14 +1164,19 @@ describe('@cacheControl scope and abstract type locations', () => {
     });
 
     // INTERFACE and UNION maxAge: 0 disables caching
-    await expect(exec('{ liveMedia { __typename id title } }')).resolves.toMatchObject({
-      extensions: { responseCache: { hit: false, didCache: false } },
+    const liveMediaRes = await exec('{ liveMedia { __typename id title } }');
+    expect(liveMediaRes.errors).toBeUndefined();
+    expect(liveMediaRes.data).toEqual({
+      liveMedia: { __typename: 'PlainBook', id: 'b1', title: 'Live' },
     });
-    await expect(
-      exec('{ liveSearch { __typename ... on PlainBook { id title } } }'),
-    ).resolves.toMatchObject({
-      extensions: { responseCache: { hit: false, didCache: false } },
+    expect(liveMediaRes.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
+
+    const liveSearchRes = await exec('{ liveSearch { __typename ... on PlainBook { id title } } }');
+    expect(liveSearchRes.errors).toBeUndefined();
+    expect(liveSearchRes.data).toEqual({
+      liveSearch: { __typename: 'PlainBook', id: 'b1', title: 'Live' },
     });
+    expect(liveSearchRes.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
   });
 
   it('protects aliased PRIVATE fields through Hive Gateway responseCaching config', async () => {
@@ -2401,5 +2406,253 @@ describe('@cacheControl scope and abstract type locations', () => {
       expect(dagRes.data).toEqual({ item: { __typename: 'Product', id: 'p1' } });
       expect(dagRes.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
     }
+  });
+
+  it('uses Envelop type TTL precedence consistently across direct and interface paths', async () => {
+    const schema = createSchema({
+      typeDefs: /* GraphQL */ `
+        interface Node {
+          id: ID!
+        }
+        type Product implements Node {
+          id: ID!
+        }
+        interface Container {
+          child: Node
+        }
+        type Impl implements Container {
+          child: Product
+        }
+        type Query {
+          directProduct: Product
+          container: Container
+        }
+      `,
+      resolvers: {
+        Query: {
+          directProduct: () => ({ id: 'p1' }),
+          container: () => ({ __typename: 'Impl', child: { __typename: 'Product', id: 'p1' } }),
+        },
+        Container: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        Node: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+      },
+    });
+
+    // ttlPerType (30s) overrides ttlPerSchemaCoordinate (0) on both direct and interface paths
+    await using yogaTypeWins = createYoga({
+      schema,
+      plugins: [
+        useMeshResponseCache({
+          cache: createMemoryCache(),
+          includeExtensionMetadata: true,
+          session: () => null,
+          ttlPerType: { Product: 30_000 },
+          ttlPerSchemaCoordinate: { Product: 0 },
+        }),
+      ],
+    });
+    const postTypeWins = async (query: string) => {
+      const res = await yogaTypeWins.fetch('http://localhost:4000/graphql', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as ExecutionResult;
+    };
+    const directTypeWins = await postTypeWins('{ directProduct { id } }');
+    expect(directTypeWins.errors).toBeUndefined();
+    expect(directTypeWins.data).toEqual({ directProduct: { id: 'p1' } });
+    expect(directTypeWins.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+      ttl: 30_000,
+    });
+    const ifaceTypeWins = await postTypeWins('{ container { child { id } } }');
+    expect(ifaceTypeWins.errors).toBeUndefined();
+    expect(ifaceTypeWins.data).toEqual({ container: { child: { id: 'p1' } } });
+    expect(ifaceTypeWins.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+      ttl: 30_000,
+    });
+
+    // Effective zero from ttlPerType disables caching on both direct and interface paths
+    await using yogaZeroWins = createYoga({
+      schema,
+      plugins: [
+        useMeshResponseCache({
+          cache: createMemoryCache(),
+          includeExtensionMetadata: true,
+          session: () => null,
+          ttlPerType: { Product: 0 },
+          ttlPerSchemaCoordinate: { Product: 30_000 },
+        }),
+      ],
+    });
+    const postZeroWins = async (query: string) => {
+      const res = await yogaZeroWins.fetch('http://localhost:4000/graphql', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as ExecutionResult;
+    };
+    const directZeroWins = await postZeroWins('{ directProduct { id } }');
+    expect(directZeroWins.errors).toBeUndefined();
+    expect(directZeroWins.data).toEqual({ directProduct: { id: 'p1' } });
+    expect(directZeroWins.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
+    const ifaceZeroWins = await postZeroWins('{ container { child { id } } }');
+    expect(ifaceZeroWins.errors).toBeUndefined();
+    expect(ifaceZeroWins.data).toEqual({ container: { child: { id: 'p1' } } });
+    expect(ifaceZeroWins.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
+  });
+
+  it('honors concrete PUBLIC and TTL overrides when selecting through a sub-interface', async () => {
+    const schema = createSchema({
+      typeDefs: /* GraphQL */ `
+        enum CacheControlScope {
+          PUBLIC
+          PRIVATE
+        }
+        directive @cacheControl(
+          maxAge: Int
+          scope: CacheControlScope
+          inheritMaxAge: Boolean
+        ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
+
+        interface Base {
+          privVal: String! @cacheControl(scope: PRIVATE)
+          ttlVal: String! @cacheControl(maxAge: 0)
+        }
+
+        interface Mid implements Base {
+          privVal: String!
+          ttlVal: String!
+          midPriv: String! @cacheControl(scope: PRIVATE)
+        }
+
+        type Product implements Base & Mid {
+          privVal: String! @cacheControl(scope: PUBLIC)
+          ttlVal: String! @cacheControl(maxAge: 20)
+          midPriv: String! @cacheControl(scope: PUBLIC)
+        }
+
+        type InheritingProduct implements Base & Mid {
+          privVal: String!
+          ttlVal: String!
+          midPriv: String!
+        }
+
+        type Query {
+          product: Product
+          inheriting: InheritingProduct
+        }
+      `,
+      resolvers: {
+        Query: {
+          product: () => ({ privVal: 'pub', ttlVal: '20s', midPriv: 'mp' }),
+          inheriting: () => ({ privVal: 'priv', ttlVal: '0s', midPriv: 'mp2' }),
+        },
+        Base: { __resolveType: () => 'Product' },
+        Mid: { __resolveType: () => 'Product' },
+      },
+    });
+    await using yoga = createYoga({
+      schema,
+      plugins: [
+        useMeshResponseCache({
+          cache: createMemoryCache(),
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+          session: req => req.headers.get('x-session'),
+        }),
+      ],
+    });
+    const exec = async (query: string, sessionHeader?: string) => {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (sessionHeader != null) {
+        headers['x-session'] = sessionHeader;
+      }
+      const res = await yoga.fetch('http://localhost:4000/graphql', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ query }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as ExecutionResult;
+    };
+
+    // Concrete PUBLIC override honored both directly and through ... on Mid
+    const directPub = await exec('{ product { privVal } }');
+    expect(directPub.errors).toBeUndefined();
+    expect(directPub.data).toEqual({ product: { privVal: 'pub' } });
+    expect(directPub.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+      ttl: 60_000,
+    });
+    const midPub = await exec('{ product { ... on Mid { privVal } } }');
+    expect(midPub.errors).toBeUndefined();
+    expect(midPub.data).toEqual({ product: { privVal: 'pub' } });
+    expect(midPub.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+      ttl: 60_000,
+    });
+
+    // Concrete type without override still inherits Base.privVal PRIVATE through ... on Mid
+    const midInheritPrivAnon = await exec('{ inheriting { ... on Mid { privVal } } }');
+    expect(midInheritPrivAnon.errors).toBeUndefined();
+    expect(midInheritPrivAnon.data).toEqual({ inheriting: { privVal: 'priv' } });
+    expect(midInheritPrivAnon.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: false,
+    });
+    const midInheritPrivSess = await exec('{ inheriting { ... on Mid { privVal } } }', 'user-1');
+    expect(midInheritPrivSess.errors).toBeUndefined();
+    expect(midInheritPrivSess.data).toEqual({ inheriting: { privVal: 'priv' } });
+    expect(midInheritPrivSess.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+      ttl: 60_000,
+    });
+
+    // Selected coordinate Mid.midPriv itself is PRIVATE, so it stays blocked anonymously
+    const directMidPriv = await exec('{ product { ... on Mid { midPriv } } }');
+    expect(directMidPriv.errors).toBeUndefined();
+    expect(directMidPriv.data).toEqual({ product: { midPriv: 'mp' } });
+    expect(directMidPriv.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: false,
+    });
+
+    // Concrete TTL override (20s) honored both directly and through ... on Mid
+    const directTtl = await exec('{ product { ttlVal } }');
+    expect(directTtl.errors).toBeUndefined();
+    expect(directTtl.data).toEqual({ product: { ttlVal: '20s' } });
+    expect(directTtl.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+      ttl: 20_000,
+    });
+    const midTtl = await exec('{ product { ... on Mid { ttlVal } } }');
+    expect(midTtl.errors).toBeUndefined();
+    expect(midTtl.data).toEqual({ product: { ttlVal: '20s' } });
+    expect(midTtl.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+      ttl: 20_000,
+    });
+
+    // Concrete type without TTL override still inherits Base.ttlVal maxAge: 0 through ... on Mid
+    const midInheritZero = await exec('{ inheriting { ... on Mid { ttlVal } } }');
+    expect(midInheritZero.errors).toBeUndefined();
+    expect(midInheritZero.data).toEqual({ inheriting: { ttlVal: '0s' } });
+    expect(midInheritZero.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: false,
+    });
   });
 });

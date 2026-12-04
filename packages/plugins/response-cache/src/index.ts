@@ -305,15 +305,17 @@ function applyCacheControlOperationHints(params: {
           isValidTtl(directFieldHint?.maxAgeMs) ||
           directFieldHint?.inheritMaxAge === true ||
           isValidTtl(configuredTtlPerCoordinate[coordinate]);
-        for (const iface of parentType.getInterfaces()) {
-          const ifaceCoordinate = `${iface.name}.${fieldName}`;
-          if (directFieldScope == null && getFieldScope(ifaceCoordinate) === 'PRIVATE') {
-            onPrivate();
-          }
-          if (!hasDirectFieldTtl) {
-            const ifaceFieldTtl = getFieldTtlMs(ifaceCoordinate);
-            if (ifaceFieldTtl != null) {
-              onTtl(ifaceFieldTtl);
+        if (isObjectType(parentType)) {
+          for (const iface of parentType.getInterfaces()) {
+            const ifaceCoordinate = `${iface.name}.${fieldName}`;
+            if (directFieldScope == null && getFieldScope(ifaceCoordinate) === 'PRIVATE') {
+              onPrivate();
+            }
+            if (!hasDirectFieldTtl) {
+              const ifaceFieldTtl = getFieldTtlMs(ifaceCoordinate);
+              if (ifaceFieldTtl != null) {
+                onTtl(ifaceFieldTtl);
+              }
             }
           }
         }
@@ -734,10 +736,11 @@ export default function useMeshResponseCache(
   const { exact: exactTtlPerSchemaCoordinate, selectors: meshSchemaSelectors } =
     partitionTtlCoordinates(ttlPerSchemaCoordinate);
 
-  // Snapshot programmatic coordinate TTLs before Envelop mutates its copies onSchemaChange.
+  // Normalize ttlPerType and ttlPerSchemaCoordinate with Envelop's precedence
+  // (ttlPerType overrides conflicting exact coordinates) before passing to either consumer.
   const configuredTtlPerCoordinate: Record<string, number> = {
-    ...ttlPerType,
     ...exactTtlPerSchemaCoordinate,
+    ...ttlPerType,
   };
 
   // Envelop default when `ttl` is omitted (see @envelop/response-cache).
@@ -820,8 +823,8 @@ export default function useMeshResponseCache(
       return !params.result.errors?.length;
     },
     cache: getCacheForResponseCache(options.cache),
-    ttlPerType: { ...ttlPerType },
-    ttlPerSchemaCoordinate: { ...exactTtlPerSchemaCoordinate },
+    ttlPerType: undefined,
+    ttlPerSchemaCoordinate: { ...configuredTtlPerCoordinate },
     scopePerSchemaCoordinate: { ...configuredScopePerCoordinate },
     // Pass Infinity so Envelop's `currentTtl ?? globalTtl` never folds the configured
     // global into `onTtl`'s value. That way `ttl === Infinity` means "no explicit
