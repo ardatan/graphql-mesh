@@ -8727,7 +8727,7 @@ __metadata:
     fets: "npm:^0.8.14"
     graphql: "npm:17.1.0"
   peerDependencies:
-    graphql: ^16.0.0 || ^17.0.0
+    graphql: ^16.12.0 || ^17.0.0
   bin:
     mesh-hive-external-composition: dist/esm/bin.js
   languageName: unknown

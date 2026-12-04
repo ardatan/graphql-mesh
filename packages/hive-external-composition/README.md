@@ -176,6 +176,20 @@ Deno.serve({ port: Number(Deno.env.get('PORT') ?? 3069) }, handler)
 
 ### Azure Functions (v4 HTTP Trigger)
 
+Azure Functions prefixes HTTP routes with `/api` by default. Set `extensions.http.routePrefix` to
+`""` in `host.json` so `/compose` and `/health` route directly to the handler:
+
+```json
+{
+  "version": "2.0",
+  "extensions": {
+    "http": {
+      "routePrefix": ""
+    }
+  }
+}
+```
+
 ```ts
 import { app } from '@azure/functions'
 import { createExternalCompositionHandler } from '@graphql-mesh/hive-external-composition'
@@ -194,7 +208,9 @@ app.http('hiveExternalComposition', {
 
 ### Google Cloud Functions and Cloud Run
 
-With `@google-cloud/functions-framework`:
+With `@google-cloud/functions-framework`, the framework pre-parses JSON bodies and stores the
+original bytes in `req.rawBody`. Forward `req.rawBody` directly to the Fetch handler instead of
+passing `handler` raw (do not re-serialize `req.body`, which can alter the signed bytes):
 
 ```ts
 import { http } from '@google-cloud/functions-framework'
@@ -204,7 +220,31 @@ const handler = createExternalCompositionHandler({
   secret: process.env.SECRET!
 })
 
-http('hiveExternalComposition', handler)
+http('hiveExternalComposition', async (req, res) => {
+  const url = new URL(req.originalUrl || req.url, `http://${req.headers.host || 'localhost'}`)
+  const headers = new Headers()
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        headers.append(key, item)
+      }
+    } else if (value !== undefined) {
+      headers.set(key, value)
+    }
+  }
+  const hasBody = req.method !== 'GET' && req.method !== 'HEAD'
+  const fetchRequest = new Request(url, {
+    method: req.method,
+    headers,
+    body: hasBody && req.rawBody ? new Uint8Array(req.rawBody) : undefined
+  })
+  const response = await handler.fetch(fetchRequest)
+  res.status(response.status)
+  response.headers.forEach((value, key) => {
+    res.setHeader(key, value)
+  })
+  res.send(Buffer.from(await response.arrayBuffer()))
+})
 ```
 
 For Cloud Run, deploy `ghcr.io/ardatan/mesh-hive-external-composition:latest` directly with `SECRET`

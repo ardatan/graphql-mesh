@@ -9,6 +9,11 @@ import {
 /**
  * Create a Node.js `http.Server` serving the feTS / `@whatwg-node/server`
  * external composition handler.
+ *
+ * `requestTimeoutMs` configures Node's `server.requestTimeout`, which bounds
+ * how long the server waits to receive the HTTP request headers and body
+ * (upload timeout); it does not abort synchronous composition once the body
+ * has been received.
  */
 export function createExternalCompositionServer(options: ExternalCompositionServerOptions): Server {
   const handler = createExternalCompositionHandler(options);

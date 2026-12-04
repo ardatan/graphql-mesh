@@ -694,15 +694,25 @@ function pruneUnusedTransportArtifacts(document: DocumentNode): DocumentNode {
     return document;
   }
 
+  const hasMeshTransportDef = document.definitions.some(
+    def =>
+      def.kind === Kind.DIRECTIVE_DEFINITION &&
+      def.name.value === 'transport' &&
+      def.locations.every(loc => loc.value === 'SCHEMA'),
+  );
   const transportOptionsReferenced = documentReferencesTypeName(document, 'TransportOptions', {
-    ignoreDirectiveDefs: ['transport'],
+    ignoreDirectiveDefs: hasMeshTransportDef ? ['transport'] : [],
   });
 
   return {
     ...document,
     definitions: document.definitions
       .filter(def => {
-        if (def.kind === Kind.DIRECTIVE_DEFINITION && def.name.value === 'transport') {
+        if (
+          def.kind === Kind.DIRECTIVE_DEFINITION &&
+          def.name.value === 'transport' &&
+          def.locations.every(loc => loc.value === 'SCHEMA')
+        ) {
           return false;
         }
         if (def.kind === Kind.SCALAR_TYPE_DEFINITION && def.name.value === 'TransportOptions') {

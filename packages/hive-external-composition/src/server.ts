@@ -34,7 +34,13 @@ export interface ExternalCompositionServerOptions extends ExternalCompositionHan
   port?: number;
   /** Host interface to bind. @default '0.0.0.0' */
   host?: string;
-  /** Per-request timeout in milliseconds. @default 60000 */
+  /**
+   * Maximum time in milliseconds Node's `server.requestTimeout` allows for
+   * receiving the incoming HTTP request (headers and body upload). Does not
+   * abort synchronous composition after the request body is received.
+   *
+   * @default 60000
+   */
   requestTimeoutMs?: number;
 }
 
@@ -246,6 +252,10 @@ export function createExternalCompositionHandler(
 
   if (!secret || secret.trim().length === 0) {
     throw new Error('External composition handler requires a non-empty secret.');
+  }
+
+  if (!Number.isInteger(maxBodyBytes) || maxBodyBytes <= 0) {
+    throw new Error(`Invalid maxBodyBytes "${maxBodyBytes}". Expected a positive finite integer.`);
   }
 
   const verifySignature = createSignatureVerifier(secret);

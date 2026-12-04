@@ -54,7 +54,7 @@
     "bundle": "node scripts/bundle.mjs"
   },
   "peerDependencies": {
-    "graphql": "^16.0.0 || ^17.0.0"
+    "graphql": "^16.12.0 || ^17.0.0"
   },
   "dependencies": {
     "@graphql-mesh/fusion-composition": "^0.11.4",

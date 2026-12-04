@@ -610,7 +610,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
       expect(syntaxRes.status).toBe(200);
       const syntaxJson = (await syntaxRes.json()) as CompositionFailure;
       expect(syntaxJson.type).toBe('failure');
-      expect(syntaxJson.result.errors[0].source).toBe('composition');
+      expect(syntaxJson.result.errors[0].source).toBe('graphql');
       expect(syntaxJson.result.errors[0].message).toContain('broken');
     });
 
@@ -681,6 +681,222 @@ describe('@graphql-mesh/hive-external-composition', () => {
       } finally {
         await stopServer(smallServer.server);
       }
+    });
+  });
+
+  describe('edge cases and review regressions', () => {
+    it('rejects invalid programmatic maxBodyBytes values', () => {
+      for (const bad of [
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+        Number.NEGATIVE_INFINITY,
+        0,
+        -1,
+        1.5,
+      ]) {
+        expect(() =>
+          createExternalCompositionHandler({ secret: TEST_SECRET, maxBodyBytes: bad }),
+        ).toThrow(/maxBodyBytes/);
+      }
+    });
+
+    it('handles schema directives named after Object.prototype keys without throwing', () => {
+      const result = composeSubgraphsForHive([
+        {
+          name: 'proto',
+          url: 'https://proto.example.com/graphql',
+          sdl: /* GraphQL */ `
+            extend schema @constructor(label: "test")
+            directive @constructor(label: String) on SCHEMA
+            type Query {
+              ok: Boolean
+            }
+          `,
+        },
+      ]);
+      expect(result.type === 'success' || result.type === 'failure').toBe(true);
+    });
+
+    it('resolves aliased Connectors @source imports into canonical join__directive source metadata', () => {
+      const aliasedConnectorsSdl = /* GraphQL */ `
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
+          @link(
+            url: "https://specs.apollo.dev/connect/v0.4"
+            import: ["@connect", { name: "@source", as: "@apiSource" }]
+          )
+          @apiSource(name: "usersApi", http: { baseURL: "https://users.example.com" })
+
+        type Query {
+          user(id: ID!): User
+            @connect(
+              source: "usersApi"
+              http: { GET: "/users/{$args.id}" }
+              selection: "id name"
+              entity: true
+            )
+        }
+
+        type User @key(fields: "id") {
+          id: ID!
+          name: String
+        }
+      `;
+
+      const result = composeSubgraphsForHive([
+        {
+          name: 'users',
+          url: null,
+          sdl: aliasedConnectorsSdl,
+        },
+      ]);
+
+      expect(result.type).toBe('success');
+      if (result.type !== 'success') {
+        return;
+      }
+      expect(result.result.supergraph).toContain('name: "source"');
+      expect(result.result.supergraph).toContain('https://users.example.com');
+      expect(result.result.supergraph).toContain('name: "connect"');
+      expect(result.result.supergraph).toContain(
+        '@join__graph(name: "users", url: "https://users.example.com")',
+      );
+      expect(validateSDL(parse(result.result.sdl))).toEqual([]);
+    });
+
+    it('infers join URL from packed @extraSchemaDefinitionDirective when Hive sends url: null', () => {
+      const connectorsSchema = buildSchema(/* GraphQL */ `
+        schema
+          @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
+          @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+          @source(name: "usersApi", http: { baseURL: "https://users.example.com" }) {
+          query: Query
+        }
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
+        directive @source(name: String!, http: SourceHTTP!) repeatable on SCHEMA
+        directive @connect(
+          source: String
+          http: ConnectHTTP
+          selection: String!
+          entity: Boolean
+        ) repeatable on FIELD_DEFINITION | OBJECT
+        input ConnectHTTP {
+          GET: String
+        }
+        input SourceHTTP {
+          baseURL: String!
+        }
+        type Query {
+          user(id: ID!): User
+            @connect(source: "usersApi", http: { GET: "/users/{$args.id}" }, selection: "id name")
+        }
+        type User {
+          id: ID!
+          name: String
+        }
+      `);
+
+      const [annotatedUsers] = getAnnotatedSubgraphs(
+        [{ name: 'users', schema: connectorsSchema }],
+        { alwaysAddTransportDirective: true },
+      );
+      const usersSubgraphSdl = print(annotatedUsers.typeDefs);
+
+      const withoutUrl = composeSubgraphsForHive([
+        { name: 'users', url: null, sdl: usersSubgraphSdl },
+      ]);
+      expect(withoutUrl.type).toBe('success');
+      if (withoutUrl.type !== 'success') {
+        return;
+      }
+      expect(withoutUrl.result.supergraph).toContain(
+        '@join__graph(name: "users", url: "https://users.example.com")',
+      );
+
+      // Explicit Hive URL still overrides the inferred fallback.
+      const withExplicitUrl = composeSubgraphsForHive([
+        { name: 'users', url: 'https://override.example.com', sdl: usersSubgraphSdl },
+      ]);
+      expect(withExplicitUrl.type).toBe('success');
+      if (withExplicitUrl.type !== 'success') {
+        return;
+      }
+      expect(withExplicitUrl.result.supergraph).toContain(
+        '@join__graph(name: "users", url: "https://override.example.com")',
+      );
+    });
+
+    it('emits @composeDirective under its aliased local name when imported with an alias', () => {
+      const aliasedComposeSdl = /* GraphQL */ `
+        extend schema
+          @link(
+            url: "https://specs.apollo.dev/federation/v2.6"
+            import: ["@key", { name: "@composeDirective", as: "@compose" }]
+          )
+          @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+          @transport(subgraph: "geo", kind: "sql", location: "postgres://localhost/db")
+
+        scalar TransportOptions
+        directive @transport(
+          subgraph: String!
+          kind: String!
+          location: String
+          headers: [[String]]
+          options: TransportOptions
+        ) repeatable on SCHEMA
+
+        type Query {
+          city(id: ID!): City
+        }
+
+        type City @key(fields: "id") {
+          id: ID!
+          name: String!
+        }
+      `;
+
+      const result = composeSubgraphsForHive([
+        { name: 'geo', url: 'postgres://localhost/db', sdl: aliasedComposeSdl },
+      ]);
+      expect(result.type).toBe('success');
+      if (result.type !== 'success') {
+        return;
+      }
+      expect(result.result.supergraph).toContain('name: "transport"');
+      expect(result.result.supergraph).toContain('kind: "sql"');
+      expect(validateSDL(parse(result.result.sdl))).toEqual([]);
+    });
+
+    it('preserves unrelated public executable @transport directives in public SDL', () => {
+      const plainFedWithPublicTransport = /* GraphQL */ `
+        extend schema @link(url: "https://specs.apollo.dev/federation/v2.0", import: ["@key"])
+
+        directive @transport(mode: String!) on FIELD
+
+        type Query {
+          shipment(id: ID!): Shipment
+        }
+
+        type Shipment @key(fields: "id") {
+          id: ID!
+          status: String!
+        }
+      `;
+
+      const result = composeSubgraphsForHive([
+        {
+          name: 'shipping',
+          url: 'https://shipping.example.com/graphql',
+          sdl: plainFedWithPublicTransport,
+        },
+      ]);
+
+      expect(result.type).toBe('success');
+      if (result.type !== 'success') {
+        return;
+      }
+      expect(result.result.sdl).toContain('directive @transport(mode: String!) on FIELD');
+      expect(validateSDL(parse(result.result.sdl))).toEqual([]);
     });
   });
 });

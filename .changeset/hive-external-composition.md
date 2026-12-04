@@ -19,7 +19,7 @@ docker run -p 3069:3069 -e SECRET="your-shared-secret" ghcr.io/ardatan/mesh-hive
 Run the npm CLI directly:
 
 ```sh
-SECRET="your-shared-secret" npx mesh-hive-external-composition
+SECRET="your-shared-secret" npx --package=@graphql-mesh/hive-external-composition mesh-hive-external-composition
 ```
 
 Or use the portable Fetch API handler (`createExternalCompositionHandler`, built on `fets`, `@whatwg-node/server`, and WebCrypto) on Cloudflare Workers, Bun, Deno, Azure Functions, Google Cloud Functions, or Node.js:

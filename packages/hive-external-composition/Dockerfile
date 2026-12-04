@@ -18,6 +18,6 @@ USER node
 EXPOSE 3069
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3069) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+  CMD ["node", "-e", "const raw = (process.env.HOST || '127.0.0.1').trim(); const host = raw === '0.0.0.0' || raw === '' ? '127.0.0.1' : raw === '::' ? '[::1]' : raw.includes(':') && !raw.startsWith('[') ? '[' + raw + ']' : raw; fetch('http://' + host + ':' + (process.env.PORT || 3069) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 CMD ["node", "index.mjs"]
