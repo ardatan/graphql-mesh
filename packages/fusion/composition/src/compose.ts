@@ -2,7 +2,6 @@ import {
   concatAST,
   getNamedType,
   getNullableType,
-  GraphQLError,
   GraphQLSchema,
   isListType,
   isNonNullType,
@@ -24,7 +23,6 @@ import {
   MESH_SUPPORTED_SPEC_VERSIONS,
   TRANSPORT_DIRECTIVE_SDL,
   validateMeshDirectives,
-  validateTransportArgs,
 } from '@graphql-mesh/utils';
 import { stitchingDirectives } from '@graphql-tools/stitching-directives';
 import {
@@ -58,6 +56,11 @@ import {
   stampSchemaDirectivesOnSupergraph,
 } from './schema-directives.js';
 import { validateFederationLookupDirectives } from './validate-federation-lookup.js';
+import {
+  assertValidTransportArgs,
+  validateAnnotatedSubgraphs,
+  validateSupergraphSdl,
+} from './validate.js';
 
 export interface SubgraphConfig {
   name: string;
@@ -804,11 +807,7 @@ export function getAnnotatedSubgraphs(
         ? schemaDirectiveExtensions.transport
         : [schemaDirectiveExtensions.transport];
       for (const transport of transports) {
-        validateTransportArgs(transport, (message, directive) => {
-          throw new GraphQLError(
-            `${message} (subgraph: ${subgraphName}${directive ? `, directive: @${directive}` : ''})`,
-          );
-        });
+        assertValidTransportArgs(transport, subgraphName);
       }
       importedCoreDirectives.push('@transport');
     }
@@ -1043,25 +1042,48 @@ export function composeSubgraphs(
 }
 
 export function composeAnnotatedSubgraphs(annotatedSubgraphs: ServiceDefinition[]) {
-  // Collect SCHEMA directives per subgraph before Guild composition (Guild's
-  // createSchemaNode only emits @link on the supergraph schema node), then stamp
+  // Run shared pre-composition validation (removed packed directives, Mesh @link
+  // and directive syntax checks, Federation @lookup/@is/@internal checks) before
+  // composition or join rewriting transforms the subgraphs.
+  const preCompositionErrors = validateAnnotatedSubgraphs(annotatedSubgraphs);
+  if (preCompositionErrors.length > 0) {
+    return {
+      errors: preCompositionErrors,
+      annotatedSubgraphs,
+    };
+  }
+  // Collect SCHEMA directives per subgraph before federation composition
+  // (createSchemaNode only emits @link on the supergraph schema node), then stamp
   // them back onto the composed supergraph schema node before finalization.
   const { subgraphs: strippedSubgraphs, collectedBySubgraph } =
     collectSchemaDirectivesBeforeGuild(annotatedSubgraphs);
-  // Guild needs `@composeDirective(name: "@connect")` (+ connect def if missing).
-  // Loaders already print connect defs; composeDirective is Guild-only.
+  // Federation composition needs `@composeDirective(name: "@connect")` (+ connect def if missing).
+  // Loaders already print connect defs; composeDirective is composition-input only.
   const guildSubgraphs = clampFederationLinkVersions(
     prepareConnectorsBeforeGuild(strippedSubgraphs),
   );
   const composedSupergraphSdl = composeServices(guildSubgraphs);
   const rawSupergraphSdl = composedSupergraphSdl.supergraphSdl?.trim();
-  const stamped = rawSupergraphSdl
-    ? stampSchemaDirectivesOnSupergraph(rawSupergraphSdl, collectedBySubgraph)
-    : rawSupergraphSdl;
-  const withConnectors = stamped ? finalizeConnectorsSupergraph(stamped) : stamped;
+  if (composedSupergraphSdl.errors?.length || !rawSupergraphSdl) {
+    return {
+      ...composedSupergraphSdl,
+      annotatedSubgraphs,
+    };
+  }
+  const stamped = stampSchemaDirectivesOnSupergraph(rawSupergraphSdl, collectedBySubgraph);
+  const withConnectors = finalizeConnectorsSupergraph(stamped);
+  const finalSupergraphSdl = finalizeMeshJoinDirectives(withConnectors);
+  // Run shared post-composition validation (@merge, @resolveTo, native @lookup/@is/@internal).
+  const supergraphValidationErrors = validateSupergraphSdl(finalSupergraphSdl, annotatedSubgraphs);
+  if (supergraphValidationErrors.length > 0) {
+    return {
+      errors: supergraphValidationErrors,
+      annotatedSubgraphs,
+    };
+  }
   return {
     ...composedSupergraphSdl,
-    supergraphSdl: withConnectors ? finalizeMeshJoinDirectives(withConnectors) : withConnectors,
+    supergraphSdl: finalSupergraphSdl,
     annotatedSubgraphs,
   };
 }

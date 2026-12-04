@@ -24,15 +24,11 @@ import {
   valueFromAST,
   visit,
 } from 'graphql';
-import {
-  isMeshSpecLinkUrl,
-  MESH_CORE_SPEC_URL,
-  parseMeshSpecUrl,
-  validateTransportArgs,
-} from '@graphql-mesh/utils';
+import { isMeshSpecLinkUrl, MESH_CORE_SPEC_URL, parseMeshSpecUrl } from '@graphql-mesh/utils';
 import { astFromValueUntyped } from '@graphql-tools/utils';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 import { prepareJoinDirectiveArgs } from './ast-from-value-block.js';
+import { assertValidTransportArgs } from './validate.js';
 
 export interface CollectedSchemaDirective {
   name: string;
@@ -93,8 +89,6 @@ export function collectSchemaDirectivesBeforeGuild(annotatedSubgraphs: ServiceDe
       typeof subgraph.typeDefs === 'string'
         ? parse(subgraph.typeDefs, { noLocation: true })
         : subgraph.typeDefs;
-
-    assertNoPackedSchemaDirectives(subgraph.name, doc);
 
     const directiveDefs = new Map<string, DirectiveDefinitionNode>();
     const connectSourceLocalNames = new Set<string>();
@@ -174,11 +168,7 @@ export function collectSchemaDirectivesBeforeGuild(annotatedSubgraphs: ServiceDe
         }
 
         if (isMeshTransport) {
-          validateTransportArgs(args, (message, directive) => {
-            throw new GraphQLError(
-              `${message} (subgraph: ${subgraph.name}${directive ? `, directive: @${directive}` : ''})`,
-            );
-          });
+          assertValidTransportArgs(args, subgraph.name);
         }
 
         strippedDirectives.add(dir);
@@ -220,21 +210,6 @@ export function collectSchemaDirectivesBeforeGuild(annotatedSubgraphs: ServiceDe
   });
 
   return { subgraphs, collectedBySubgraph };
-}
-
-const REMOVED_PACKED_DIRECTIVE_NAME = 'extraSchemaDefinitionDirective';
-
-function assertNoPackedSchemaDirectives(subgraphName: string, doc: DocumentNode): void {
-  visit(doc, {
-    Directive(node) {
-      if (node.name.value === REMOVED_PACKED_DIRECTIVE_NAME) {
-        throw new GraphQLError(
-          `Subgraph "${subgraphName}" uses the removed @${REMOVED_PACKED_DIRECTIVE_NAME} packing. Mesh no longer reads it. Re-compose the subgraph so SCHEMA directives such as @transport and @source are applied directly on "schema" (the in-memory schema directive path), and remove @${REMOVED_PACKED_DIRECTIVE_NAME} from the SDL.`,
-          { extensions: { code: 'REMOVED_PACKED_SCHEMA_DIRECTIVE' } },
-        );
-      }
-    },
-  });
 }
 
 /**
