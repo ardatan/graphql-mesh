@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createServer, type RequestListener, type Server } from 'node:http';
+import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { parse } from 'graphql';
@@ -21,9 +23,11 @@ const SUPERTOKENS_REFRESH_TOKEN_KEY =
 const SUPERTOKENS_ACCESS_TOKEN_KEY =
   's-aaa5da0d-8678-46ef-b56d-9cd19e1cdb5b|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';
 
+const requireFromHere = createRequire(__filename);
+
 function resolveHiveCliBin(): string {
-  const pkgJsonPath = require.resolve('@graphql-hive/cli/package.json');
-  const pkgJson = require(pkgJsonPath);
+  const pkgJsonPath = requireFromHere.resolve('@graphql-hive/cli/package.json');
+  const pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
   const binRel = typeof pkgJson.bin === 'string' ? pkgJson.bin : pkgJson.bin?.hive;
   if (!binRel) {
     throw new Error('Could not resolve hive binary from @graphql-hive/cli');
@@ -32,13 +36,13 @@ function resolveHiveCliBin(): string {
 }
 
 function startMockHttpServer(handler: RequestListener): Promise<{ server: Server; port: number }> {
-  return new Promise((resolvePromise, reject) => {
+  return new Promise((_resolve, reject) => {
     const server = createServer(handler);
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
       server.off('error', reject);
       const addr = server.address() as AddressInfo;
-      resolvePromise({ server, port: addr.port });
+      _resolve({ server, port: addr.port });
     });
   });
 }
@@ -48,8 +52,8 @@ function stopHttpServer(server: Server | undefined): Promise<void> {
     return Promise.resolve();
   }
   server.closeAllConnections?.();
-  return new Promise(resolvePromise => {
-    server.close(() => resolvePromise());
+  return new Promise(_resolve => {
+    server.close(() => _resolve());
   });
 }
 
@@ -648,17 +652,18 @@ describe('self-hosted Hive external composition e2e', () => {
 
     // Start Hive Gateway pointed directly at Hive's CDN endpoint via tenv.serve and execute
     // a cross-subgraph query spanning Connectors (`users`) and Federation (`reviews`).
+    // CDN endpoint and key are passed through the environment, not argv, since they come from Hive responses.
     const gw = await serve({
       args: [
         'supergraph',
         '--config-path',
         join(__dirname, 'gateway.config.mjs'),
-        '--hive-cdn-endpoint',
-        cdnUrl,
-        '--hive-cdn-key',
-        cdnToken,
         '--no-masked-errors',
       ],
+      env: {
+        HIVE_CDN_ENDPOINT: cdnUrl,
+        HIVE_CDN_KEY: cdnToken,
+      },
     });
 
     const queryResult = await gw.execute({
