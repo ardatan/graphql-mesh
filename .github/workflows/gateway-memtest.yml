@@ -91,6 +91,8 @@ jobs:
           const { createRequire } = require('node:module');
           const meshRoot = fs.realpathSync(path.resolve('..'));
           const gatewayRoot = fs.realpathSync(process.cwd());
+          const requireFromMesh = createRequire(path.join(meshRoot, 'package.json'));
+          const semver = requireFromMesh('semver');
           // Overlay both the runtime packages and the Mesh supergraph composition
           // toolchain (compose-cli, fusion-composition, openapi/json-schema loaders,
           // transport-connect, and their shared Mesh deps) so Gateway memtests compose
@@ -122,9 +124,6 @@ jobs:
             '@graphql-mesh/transport-http-callback': 'packages/transports/http-callback',
             '@graphql-mesh/transport-ws': 'packages/transports/ws',
           };
-          // Third-party deps required by newly overlaid packages (such as
-          // @graphql-mesh/transport-connect) that are not in Gateway's lockfile.
-          const extraNodeModuleDeps = ['http-string-parser'];
           // Fail early with every missing dist directory before mutating Gateway node_modules.
           const missingDists = [];
           for (const [name, rel] of Object.entries(packages)) {
@@ -144,12 +143,15 @@ jobs:
           function rmrf(p) {
             fs.rmSync(p, { recursive: true, force: true });
           }
-          function copyDir(src, dest) {
+          function copyDir(src, dest, opts = {}) {
+            const skipNodeModules = opts.skipNodeModules === true;
             fs.mkdirSync(dest, { recursive: true });
             for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
+              if (skipNodeModules && ent.name === 'node_modules') continue;
               const from = path.join(src, ent.name);
               const to = path.join(dest, ent.name);
-              if (ent.isDirectory()) copyDir(from, to);
+              const stat = fs.statSync(from);
+              if (stat.isDirectory()) copyDir(from, to, opts);
               else fs.copyFileSync(from, to);
             }
           }
@@ -213,7 +215,27 @@ jobs:
             }
             return [...targets];
           }
-          function overlayIntoTargets(name, src, label) {
+          function findDepDirWithinRoot(fromDir, depName, rootDir) {
+            const segs = depName.split('/');
+            let cur = fs.realpathSync(fromDir);
+            while (true) {
+              const candidate = path.join(cur, 'node_modules', ...segs);
+              if (fs.existsSync(path.join(candidate, 'package.json'))) {
+                return candidate;
+              }
+              if (cur === rootDir || !cur.startsWith(rootDir + path.sep)) {
+                return null;
+              }
+              const parent = path.dirname(cur);
+              if (parent === cur) return null;
+              cur = parent;
+            }
+          }
+          function readPkgJson(dir) {
+            return JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+          }
+          const overlaidTargets = [];
+          function overlayIntoTargets(name, src, meshPkgDir, label) {
             let targets = findInstalls(name);
             if (targets.length === 0) {
               const top = path.join(gatewayRoot, 'node_modules', ...name.split('/'));
@@ -225,8 +247,8 @@ jobs:
                 throw new Error(`Refusing to overlay ${name} outside Gateway root: ${target}`);
               }
               // Keep nested node_modules inside each target so Yarn's per-package
-              // version-conflict pins (e.g. commander@15, @theguild/federation-composition@0.27)
-              // stay intact; any nested copies of overlaid packages are overwritten by findInstalls.
+              // version-conflict pins stay intact; any nested copies of overlaid packages
+              // are overwritten by findInstalls, and mismatched runtime deps are synced below.
               for (const ent of fs.readdirSync(target)) {
                 if (ent === 'node_modules') continue;
                 rmrf(path.join(target, ent));
@@ -235,21 +257,71 @@ jobs:
               const pkgJsonPath = path.join(target, 'package.json');
               if (fs.existsSync(pkgJsonPath)) rewriteWorkspaceDeps(pkgJsonPath);
               console.log(`Overlaid ${name} <- ${label} -> ${path.relative(gatewayRoot, target)}`);
+              overlaidTargets.push({ target, meshPkgDir });
+            }
+          }
+          function syncDependencies(pkgDir, meshSourceDir, activeStack) {
+            const pkgJson = readPkgJson(pkgDir);
+            const deps = pkgJson.dependencies || {};
+            for (const [depName, range] of Object.entries(deps)) {
+              if (
+                depName === 'graphql' ||
+                depName in packages ||
+                typeof range !== 'string' ||
+                !range ||
+                range === '*' ||
+                range.startsWith('workspace:')
+              ) {
+                continue;
+              }
+              const gwDepDir = findDepDirWithinRoot(pkgDir, depName, gatewayRoot);
+              const gwVer = gwDepDir ? readPkgJson(gwDepDir).version : null;
+              if (gwVer && semver.valid(gwVer) && semver.satisfies(gwVer, range)) {
+                continue;
+              }
+              const meshDepDir = findDepDirWithinRoot(meshSourceDir, depName, meshRoot);
+              if (!meshDepDir) {
+                if (!gwDepDir) {
+                  throw new Error(
+                    `Missing dependency ${depName}@${range} for ${pkgJson.name} in both Gateway and Mesh node_modules`,
+                  );
+                }
+                continue;
+              }
+              const meshVer = readPkgJson(meshDepDir).version;
+              if (gwVer && gwVer === meshVer) {
+                continue;
+              }
+              if (gwVer && semver.valid(gwVer) && semver.valid(meshVer) && !semver.satisfies(meshVer, range)) {
+                continue;
+              }
+              const nestedDest = path.join(pkgDir, 'node_modules', ...depName.split('/'));
+              const resolvedParent = fs.realpathSync(pkgDir);
+              if (!resolvedParent.startsWith(gatewayRoot + path.sep)) {
+                throw new Error(`Refusing to nest ${depName} outside Gateway root: ${nestedDest}`);
+              }
+              const cycleKey = `${depName}@${meshVer}`;
+              if (activeStack.has(cycleKey)) {
+                continue;
+              }
+              rmrf(nestedDest);
+              copyDir(meshDepDir, nestedDest, { skipNodeModules: true });
+              console.log(
+                `Nested dep ${depName}@${meshVer} -> ${path.relative(gatewayRoot, nestedDest)} ` +
+                  `(for ${pkgJson.name} requiring ${range}; gateway had ${gwVer || 'missing'})`,
+              );
+              const nextStack = new Set(activeStack);
+              nextStack.add(cycleKey);
+              syncDependencies(nestedDest, meshDepDir, nextStack);
             }
           }
           for (const [name, rel] of Object.entries(packages)) {
-            const dist = path.join(meshRoot, rel, 'dist');
-            overlayIntoTargets(name, dist, `${rel}/dist`);
+            const meshPkgDir = path.join(meshRoot, rel);
+            const dist = path.join(meshPkgDir, 'dist');
+            overlayIntoTargets(name, dist, meshPkgDir, `${rel}/dist`);
           }
-          for (const dep of extraNodeModuleDeps) {
-            const dest = path.join(gatewayRoot, 'node_modules', ...dep.split('/'));
-            if (fs.existsSync(path.join(dest, 'package.json'))) continue;
-            const src = path.join(meshRoot, 'node_modules', ...dep.split('/'));
-            if (!fs.existsSync(path.join(src, 'package.json'))) {
-              throw new Error(`Missing Mesh node_modules dependency: ${src}`);
-            }
-            copyDir(src, dest);
-            console.log(`Copied extra dep ${dep} -> ${path.relative(gatewayRoot, dest)}`);
+          for (const { target, meshPkgDir } of overlaidTargets) {
+            syncDependencies(target, meshPkgDir, new Set());
           }
           NODE
       - name: Hash Docker Images
