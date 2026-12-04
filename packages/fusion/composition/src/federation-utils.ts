@@ -5,6 +5,7 @@ import {
   importFederationDirectives,
   importMeshDirectives,
   MESH_CORE_DIRECTIVES,
+  MESH_PUBSUB_DIRECTIVES,
   omitIntrospectionTypes,
 } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, MapperKind, mapSchema } from '@graphql-tools/utils';
@@ -27,6 +28,8 @@ export {
 const NEVER_AUTO_MESH_COMPOSE_DIRECTIVE = new Set<string>([
   ...FEDERATION_V1_DIRECTIVES,
   ...MESH_CORE_DIRECTIVES,
+  // Mesh pubsub family (not Mesh core; stamped under https://specs.graphql-mesh.dev/pubsub/v0.1)
+  ...MESH_PUBSUB_DIRECTIVES,
   // Federation Spec draft lookup family (not Mesh core; stamped via importFederationLookupDirectives)
   '@lookup',
   '@is',

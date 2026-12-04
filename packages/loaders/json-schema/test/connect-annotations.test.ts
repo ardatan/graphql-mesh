@@ -387,4 +387,62 @@ describe('Federation Connectors annotations', () => {
       },
     });
   });
+
+  it('stamps @pubsubOperation under https://specs.graphql-mesh.dev/pubsub/v0.1 (not core/v0.1)', async () => {
+    const schema = await loadGraphQLSchemaFromJSONSchemas('events', {
+      endpoint: 'http://localhost:3000',
+      operations: [
+        {
+          type: OperationTypeNode.QUERY,
+          field: 'ping',
+          path: '/ping',
+          method: 'GET',
+          responseSample: { ok: true },
+        },
+        {
+          type: OperationTypeNode.SUBSCRIPTION,
+          field: 'todoAdded',
+          pubsubTopic: 'webhook:post:/webhooks/todo_added',
+          responseSample: { id: '1', title: 'Buy milk' },
+        },
+      ],
+    });
+
+    const sdl = printSchemaWithDirectives(schema);
+    expect(sdl).toContain(
+      '@link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubOperation"])',
+    );
+    expect(sdl).not.toContain('https://specs.graphql-mesh.dev/core/v0.1');
+    expect(sdl).toContain('@composeDirective(name: "@pubsubOperation")');
+  });
+
+  it('stamps @transport under core/v0.1 and @pubsubOperation under pubsub/v0.1 separately', async () => {
+    const schema = await loadGraphQLSchemaFromJSONSchemas('events', {
+      endpoint: 'http://localhost:3000',
+      queryStringOptions: { arrayFormat: 'repeat' },
+      operations: [
+        {
+          type: OperationTypeNode.QUERY,
+          field: 'ping',
+          path: '/ping',
+          method: 'GET',
+          responseSample: { ok: true },
+        },
+        {
+          type: OperationTypeNode.SUBSCRIPTION,
+          field: 'todoAdded',
+          pubsubTopic: 'webhook:post:/webhooks/todo_added',
+          responseSample: { id: '1', title: 'Buy milk' },
+        },
+      ],
+    });
+
+    const sdl = printSchemaWithDirectives(schema);
+    expect(sdl).toContain(
+      '@link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])',
+    );
+    expect(sdl).toContain(
+      '@link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubOperation"])',
+    );
+  });
 });

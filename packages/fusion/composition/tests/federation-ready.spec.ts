@@ -16,6 +16,7 @@ import {
 } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, printSchemaWithDirectives } from '@graphql-tools/utils';
 import { composeSubgraphs } from '../src/compose.js';
+import { importCustomDirectivesForComposition } from '../src/federation-utils.js';
 
 describe('importMeshDirectives / Connectors compose', () => {
   it('meshSpecUrl trims slashes without regex ReDoS shape', () => {
@@ -159,5 +160,134 @@ describe('importMeshDirectives / Connectors compose', () => {
     expect(errors).toBeUndefined();
     expect(supergraphSdl).not.toMatch(/@composeDirective\(name:\s*"@connect"\)/);
     expect(supergraphSdl).toMatch(/@join__directive\([^)]*name:\s*"connect"/);
+  });
+
+  it('composes a pubsub/v0.1-only subgraph without requiring core/v0.1', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+          @link(
+            url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+            import: ["@pubsubOperation", "@pubsubPublish"]
+          )
+          @composeDirective(name: "@pubsubOperation")
+          @composeDirective(name: "@pubsubPublish")
+
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
+        directive @composeDirective(name: String!) repeatable on SCHEMA
+        directive @pubsubOperation(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+        directive @pubsubPublish(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+
+        type Query {
+          hello: String
+        }
+        type Mutation {
+          createItem: String @pubsubPublish(pubsubTopic: "item_created")
+        }
+        type Subscription {
+          itemCreated: String @pubsubOperation(pubsubTopic: "item_created")
+        }
+      `,
+      { assumeValid: true, assumeValidSDL: true },
+    );
+    const { supergraphSdl, errors } = composeSubgraphs([{ name: 'events', schema }]);
+    expect(errors).toBeUndefined();
+    expect(supergraphSdl).toContain('https://specs.graphql-mesh.dev/pubsub/v0.1');
+    expect(supergraphSdl).not.toContain('https://specs.graphql-mesh.dev/core/v0.1');
+    expect(supergraphSdl).toMatch(/@join__directive\([^)]*name:\s*"pubsubOperation"/);
+    expect(supergraphSdl).toMatch(/@join__directive\([^)]*name:\s*"pubsubPublish"/);
+  });
+
+  it('rejects a subgraph importing pubsub directives from core/v0.1', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+          @link(
+            url: "https://specs.graphql-mesh.dev/core/v0.1"
+            import: ["@pubsubOperation", "@pubsubPublish"]
+          )
+          @composeDirective(name: "@pubsubOperation")
+          @composeDirective(name: "@pubsubPublish")
+
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
+        directive @composeDirective(name: String!) repeatable on SCHEMA
+        directive @pubsubOperation(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+        directive @pubsubPublish(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+
+        type Query {
+          hello: String
+        }
+        type Subscription {
+          itemCreated: String @pubsubOperation(pubsubTopic: "item_created")
+        }
+      `,
+      { assumeValid: true, assumeValidSDL: true },
+    );
+    expect(() => composeSubgraphs([{ name: 'events', schema }])).toThrow(
+      /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
+  });
+
+  it('does not auto-import unlinked @pubsubOperation / @pubsubPublish under core/v0.1', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @pubsubOperation(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+        directive @pubsubPublish(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+
+        type Query {
+          hello: String
+        }
+        type Mutation {
+          createItem: String @pubsubPublish(pubsubTopic: "item_created")
+        }
+        type Subscription {
+          itemCreated: String @pubsubOperation(pubsubTopic: "item_created")
+        }
+      `,
+      { assumeValid: true, assumeValidSDL: true },
+    );
+    const result = importCustomDirectivesForComposition(schema);
+    const links = getDirectiveExtensions(result)?.link || [];
+    expect(links).toEqual([]);
+  });
+
+  it('keeps pubsub/v0.1 and core/v0.1 separate when composing with custom directives', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+          @link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubOperation"])
+          @composeDirective(name: "@pubsubOperation")
+
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
+        directive @composeDirective(name: String!) repeatable on SCHEMA
+        directive @pubsubOperation(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+        directive @example(subgraph: String, value: String) repeatable on OBJECT
+
+        type Query {
+          hello: String
+        }
+        type Item @example(subgraph: "API", value: "demo") {
+          id: ID!
+        }
+        type Subscription {
+          itemCreated: Item @pubsubOperation(pubsubTopic: "item_created")
+        }
+      `,
+      { assumeValid: true, assumeValidSDL: true },
+    );
+    const { supergraphSdl, errors } = composeSubgraphs([{ name: 'API', schema }]);
+    expect(errors).toBeUndefined();
+    expect(supergraphSdl).toMatch(
+      /@link\(url:\s*"https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1",\s*import:\s*\["@pubsubOperation"\]\)/,
+    );
+    expect(supergraphSdl).toMatch(
+      /@link\(url:\s*"https:\/\/specs\.graphql-mesh\.dev\/core\/v0\.1",\s*import:\s*\["@example"\]\)/,
+    );
+    expect(supergraphSdl!.indexOf('specs.graphql-mesh.dev/pubsub/v0.1')).toBeLessThan(
+      supergraphSdl!.indexOf('specs.graphql-mesh.dev/core/v0.1'),
+    );
   });
 });
