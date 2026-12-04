@@ -737,10 +737,14 @@ export default function useMeshResponseCache(
     partitionTtlCoordinates(ttlPerSchemaCoordinate);
 
   // Normalize ttlPerType and ttlPerSchemaCoordinate with Envelop's precedence
-  // (ttlPerType overrides conflicting exact coordinates) before passing to either consumer.
+  // (valid finite ttlPerType entries override conflicting exact coordinates)
+  // before passing to either consumer.
+  const validTtlPerType = Object.fromEntries(
+    Object.entries(ttlPerType).filter(([, ttl]) => typeof ttl === 'number' && Number.isFinite(ttl)),
+  );
   const configuredTtlPerCoordinate: Record<string, number> = {
     ...exactTtlPerSchemaCoordinate,
-    ...ttlPerType,
+    ...validTtlPerType,
   };
 
   // Envelop default when `ttl` is omitted (see @envelop/response-cache).
@@ -845,7 +849,7 @@ export default function useMeshResponseCache(
       if (selectorTtl != null) {
         resolved = resolved == null ? selectorTtl : Math.min(resolved, selectorTtl);
       }
-      if (directiveTtl != null) {
+      if (directiveTtl != null && directiveTtl !== Number.POSITIVE_INFINITY) {
         resolved = resolved == null ? directiveTtl : Math.min(resolved, directiveTtl);
       }
       if (resolved == null) {

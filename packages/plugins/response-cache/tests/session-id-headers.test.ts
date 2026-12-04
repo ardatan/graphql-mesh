@@ -2507,6 +2507,69 @@ describe('@cacheControl scope and abstract type locations', () => {
     expect(ifaceZeroWins.errors).toBeUndefined();
     expect(ifaceZeroWins.data).toEqual({ container: { child: { id: 'p1' } } });
     expect(ifaceZeroWins.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
+
+    // NaN in ttlPerType must not overwrite a valid ttlPerSchemaCoordinate 0
+    await using yogaNanType = createYoga({
+      schema,
+      plugins: [
+        useMeshResponseCache({
+          cache: createMemoryCache(),
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+          session: () => null,
+          ttlPerType: { Product: Number.NaN },
+          ttlPerSchemaCoordinate: { Product: 0 },
+        }),
+      ],
+    });
+    const postNanType = async (query: string) => {
+      const res = await yogaNanType.fetch('http://localhost:4000/graphql', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as ExecutionResult;
+    };
+    const directNanType = await postNanType('{ directProduct { id } }');
+    expect(directNanType.errors).toBeUndefined();
+    expect(directNanType.data).toEqual({ directProduct: { id: 'p1' } });
+    expect(directNanType.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
+    const ifaceNanType = await postNanType('{ container { child { id } } }');
+    expect(ifaceNanType.errors).toBeUndefined();
+    expect(ifaceNanType.data).toEqual({ container: { child: { id: 'p1' } } });
+    expect(ifaceNanType.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
+
+    // Infinity TTL is treated as no constraint on both direct and covariant paths (falls back to global 0)
+    await using yogaInfCoord = createYoga({
+      schema,
+      plugins: [
+        useMeshResponseCache({
+          cache: createMemoryCache(),
+          ttl: 0,
+          includeExtensionMetadata: true,
+          session: () => null,
+          ttlPerSchemaCoordinate: { Product: Number.POSITIVE_INFINITY },
+        }),
+      ],
+    });
+    const postInfCoord = async (query: string) => {
+      const res = await yogaInfCoord.fetch('http://localhost:4000/graphql', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as ExecutionResult;
+    };
+    const directInf = await postInfCoord('{ directProduct { id } }');
+    expect(directInf.errors).toBeUndefined();
+    expect(directInf.data).toEqual({ directProduct: { id: 'p1' } });
+    expect(directInf.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
+    const ifaceInf = await postInfCoord('{ container { child { id } } }');
+    expect(ifaceInf.errors).toBeUndefined();
+    expect(ifaceInf.data).toEqual({ container: { child: { id: 'p1' } } });
+    expect(ifaceInf.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
   });
 
   it('honors concrete PUBLIC and TTL overrides when selecting through a sub-interface', async () => {
