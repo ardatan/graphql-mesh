@@ -958,6 +958,40 @@ describe('@graphql-mesh/hive-external-composition', () => {
       expect(validateSDL(parse(result.result.sdl))).toEqual([]);
     });
 
+    it('rejects the removed packed @extraSchemaDefinitionDirective input instead of composing without a URL', () => {
+      const packedSdl = /* GraphQL */ `
+        schema @link(url: "https://specs.apollo.dev/link/v1.0") {
+          query: Query
+        }
+
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
+        directive @extraSchemaDefinitionDirective(
+          directives: _DirectiveExtensions
+        ) repeatable on OBJECT
+        scalar _DirectiveExtensions
+
+        type Query
+          @extraSchemaDefinitionDirective(
+            directives: {
+              transport: [{ subgraph: "geo", kind: "http", location: "http://geo:4000/graphql" }]
+            }
+          ) {
+          city: String
+        }
+      `;
+
+      const result = composeSubgraphsForHive([{ name: 'geo', sdl: packedSdl }]);
+
+      expect(result.type).toBe('failure');
+      if (result.type !== 'failure') {
+        return;
+      }
+      expect(result.result.errors).toHaveLength(1);
+      expect(result.result.errors[0].source).toBe('composition');
+      expect(result.result.errors[0].message).toContain('@extraSchemaDefinitionDirective');
+      expect(result.result.errors[0].message).toContain('in-memory schema directive path');
+    });
+
     it('rejects raw Mesh @transport with a non-string kind', () => {
       const badKindSdl = /* GraphQL */ `
         schema

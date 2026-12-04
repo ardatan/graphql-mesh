@@ -88,6 +88,8 @@ export function collectSchemaDirectivesBeforeGuild(annotatedSubgraphs: ServiceDe
         ? parse(subgraph.typeDefs, { noLocation: true })
         : subgraph.typeDefs;
 
+    assertNoPackedSchemaDirectives(subgraph.name, doc);
+
     const directiveDefs = new Map<string, DirectiveDefinitionNode>();
     const connectSourceLocalNames = new Set<string>();
     const meshTransportLocalNames = new Set<string>();
@@ -212,6 +214,21 @@ export function collectSchemaDirectivesBeforeGuild(annotatedSubgraphs: ServiceDe
   });
 
   return { subgraphs, collectedBySubgraph };
+}
+
+const REMOVED_PACKED_DIRECTIVE_NAME = 'extraSchemaDefinitionDirective';
+
+function assertNoPackedSchemaDirectives(subgraphName: string, doc: DocumentNode): void {
+  visit(doc, {
+    Directive(node) {
+      if (node.name.value === REMOVED_PACKED_DIRECTIVE_NAME) {
+        throw new GraphQLError(
+          `Subgraph "${subgraphName}" uses the removed @${REMOVED_PACKED_DIRECTIVE_NAME} packing. Mesh no longer reads it. Re-compose the subgraph so SCHEMA directives such as @transport and @source are applied directly on "schema" (the in-memory schema directive path), and remove @${REMOVED_PACKED_DIRECTIVE_NAME} from the SDL.`,
+          { extensions: { code: 'REMOVED_PACKED_SCHEMA_DIRECTIVE' } },
+        );
+      }
+    },
+  });
 }
 
 /**

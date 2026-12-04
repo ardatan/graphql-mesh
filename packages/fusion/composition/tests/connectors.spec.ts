@@ -794,6 +794,30 @@ describe('Federation Connectors composition', () => {
     expect(printedArgs(customMeta[0])).toEqual({ mode: 'FAST', tags: '[A, B]' });
   });
 
+  it('rejects the removed packed @extraSchemaDefinitionDirective input with a migration error', () => {
+    const packed = /* GraphQL */ `
+      schema @link(url: "https://specs.apollo.dev/link/v1.0") {
+        query: Query
+      }
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
+      directive @extraSchemaDefinitionDirective(
+        directives: _DirectiveExtensions
+      ) repeatable on OBJECT
+      scalar _DirectiveExtensions
+      type Query
+        @extraSchemaDefinitionDirective(
+          directives: {
+            transport: [{ subgraph: "geo", kind: "http", location: "http://geo:4000/graphql" }]
+          }
+        ) {
+        city: String
+      }
+    `;
+    expect(() => composeAnnotatedSubgraphs([{ name: 'geo', typeDefs: parse(packed) }])).toThrow(
+      /Subgraph "geo" uses the removed @extraSchemaDefinitionDirective packing.*applied directly on "schema" \(the in-memory schema directive path\)/,
+    );
+  });
+
   it('rejects raw @transport with a non-string kind before it is stripped', () => {
     const sdl = /* GraphQL */ `
       schema

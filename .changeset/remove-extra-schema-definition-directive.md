@@ -15,6 +15,7 @@ Previously, Mesh parked `SCHEMA`-level directives (such as `@transport` and Conn
 
 - Mesh composition (`@graphql-mesh/fusion-composition`) now collects defined/linked `SCHEMA` directives per subgraph into an in-memory map before calling Federation composition, then stamps them directly onto the composed supergraph `schema` node before finalization.
 - Removed `liftExtraSchemaDefinitionDirectives` from `@graphql-mesh/fusion-composition`, replaced `restoreExtraDirectives` in `@graphql-mesh/fusion-runtime` with a deprecated identity no-op (for compatibility with `@graphql-hive/gateway-runtime@3.0.0`), and removed `@extraSchemaDefinitionDirective` / `_DirectiveExtensions` from Mesh core spec/validation lists (`@graphql-mesh/utils`, `@graphql-mesh/transport-neo4j`).
+- Composition rejects subgraph SDL that still applies `@extraSchemaDefinitionDirective` with a migration error that names the directive and points to the in-memory schema directive path (`SCHEMA` directives applied directly on `schema`), instead of composing without the packed `@transport` or `@source`. This also applies to subgraphs received by external composition (for example from Hive Console).
 - Subgraph SDLs emitted by `mesh-compose --subgraph` / `--subgraph-all` now keep `@transport` and Connectors `@source` directly on `schema`. Final supergraphs continue to emit `@transport`, Connectors `@source`, and other `SCHEMA` directives on `schema`.
 
 ### Migration
