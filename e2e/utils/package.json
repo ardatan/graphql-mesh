@@ -11,7 +11,7 @@
     "@whatwg-node/promise-helpers": "^2.0.2",
     "dockerode": "^5.0.1",
     "glob": "^15.0.0",
-    "graphql": "^16.14.0",
+    "graphql": "^17.1.0",
     "tsx": "^4.23.15"
   }
 }

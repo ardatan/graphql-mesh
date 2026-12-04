@@ -7,7 +7,7 @@
     "@graphql-hive/pubsub": "^3.0.0",
     "@nats-io/transport-node": "^3.5.0",
     "@whatwg-node/fetch": "^0.12.1",
-    "graphql": "16.14.0",
+    "graphql": "17.1.0",
     "graphql-sse": "^2.6.4",
     "graphql-yoga": "^6.1.1"
   }
