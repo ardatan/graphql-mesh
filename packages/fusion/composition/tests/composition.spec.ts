@@ -1,9 +1,17 @@
-import { buildSchema, GraphQLEnumType, type GraphQLSchema } from 'graphql';
+import {
+  buildSchema,
+  GraphQLEnumType,
+  GraphQLObjectType,
+  GraphQLSchema,
+  GraphQLString,
+  print,
+} from 'graphql';
 import {
   composeSubgraphs,
   createPruneTransform,
   createRenameFieldTransform,
   createRenameTypeTransform,
+  getAnnotatedSubgraphs,
 } from '../src/index.js';
 
 describe('Composition', () => {
@@ -161,6 +169,28 @@ describe('Composition', () => {
     );
     expect(supergraphSdl).not.toMatch(/name:\s*"transport"/);
     expect(supergraphSdl).not.toMatch(/(?<!directive )@transport\s*\(/);
+  });
+  it('prints @composeDirective(name: "@transport") and defines @transport on the subgraph sent to Guild', () => {
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: { me: { type: GraphQLString } },
+      }),
+      extensions: {
+        directives: {
+          transport: [
+            { subgraph: 'users', kind: 'http', location: 'http://upstream:8080/graphql' },
+          ],
+        },
+      },
+    });
+    expect(schema.getDirective('transport')).toBeUndefined();
+    const annotated = getAnnotatedSubgraphs([
+      { name: 'users', url: 'http://router-facing:4001/graphql', schema },
+    ]);
+    const subgraphSdl = print(annotated[0].typeDefs);
+    expect(subgraphSdl).toMatch(/@composeDirective\(name:\s*"@transport"\)/);
+    expect(subgraphSdl).toMatch(/directive @transport\(/);
   });
   describe('Pruning', () => {
     it('keeps enums that are only used in directive args', () => {

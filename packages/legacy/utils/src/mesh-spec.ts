@@ -18,7 +18,6 @@ export const MESH_CORE_DIRECTIVES = [
   '@pubsubOperation',
   '@pubsubPublish',
   '@hoist',
-  '@extraSchemaDefinitionDirective',
 ] as const;
 
 /** Strip leading/trailing `/` without regex (avoids ReDoS on long `/` runs). */
@@ -45,9 +44,8 @@ export function meshSpecUrl(protocol: string, version = 'v0.1'): string {
 
 /**
  * Mesh **core** `@link` for shared directives (`@transport`, `@merge`, `@hoist`,
- * `@source`, `@resolveTo`, `@pubsubOperation`, `@pubsubPublish`,
- * `@extraSchemaDefinitionDirective`, …).
- * Protocol loaders use {@link meshSpecUrl} for protocol-only dirs (`sql`, `thrift`, …)
+ * `@source`, `@resolveTo`, `@pubsubOperation`, `@pubsubPublish`, ...).
+ * Protocol loaders use {@link meshSpecUrl} for protocol-only dirs (`sql`, `thrift`, ...)
  * and this URL for core dirs.
  */
 export const MESH_SPEC_URL = meshSpecUrl('core');
