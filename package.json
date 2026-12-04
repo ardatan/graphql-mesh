@@ -85,7 +85,7 @@
     "@eslint/eslintrc": "patch:@eslint/eslintrc@npm%3A3.3.3#~/.yarn/patches/@eslint-eslintrc-npm-3.3.3-8ccf6281a3.patch",
     "@graphql-hive/router-runtime": "2.0.0",
     "@graphql-mesh/config-schema": "workspace:*",
-    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/api": "^1.10.0",
     "@repeaterjs/repeater": "^3.1.0",
     "@theguild/prettier-config": "3.0.1",
     "@tsconfig/node24": "^24.0.5",
