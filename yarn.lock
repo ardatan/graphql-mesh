@@ -5232,6 +5232,10 @@ __metadata:
   resolution: "@e2e/hive-external-composition@workspace:e2e/hive-external-composition"
   dependencies:
     "@graphql-hive/cli": "npm:0.69.0"
+    "@graphql-hive/gateway": "npm:3.0.0"
+    "@graphql-mesh/transport-connect": "workspace:*"
+    "@graphql-mesh/transport-http": "workspace:*"
+    "@graphql-mesh/transport-protobuf": "workspace:*"
     graphql: "npm:17.1.0"
   languageName: unknown
   linkType: soft
@@ -9784,7 +9788,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@graphql-mesh/transport-connect@npm:^0.12.4, @graphql-mesh/transport-connect@workspace:packages/transports/connect":
+"@graphql-mesh/transport-connect@npm:^0.12.4, @graphql-mesh/transport-connect@workspace:*, @graphql-mesh/transport-connect@workspace:packages/transports/connect":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/transport-connect@workspace:packages/transports/connect"
   dependencies:

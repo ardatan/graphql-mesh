@@ -181,6 +181,12 @@ export interface ContainerOptions extends ProcOptions {
   healthcheck: string[];
   /** Docker CMD to pass to the container when running. */
   cmd?: (string | number | boolean)[];
+  /** Override Docker ENTRYPOINT for the container. */
+  entrypoint?: string[];
+  /** Extra /etc/hosts entries (for example `['host.docker.internal:host-gateway']`). */
+  extraHosts?: string[];
+  /** Wait for a one-shot container to exit with code 0 instead of waiting for health/port. */
+  waitForExit?: boolean;
   /** Volume bindings for the container relative to the cwd of Tenv. */
   volumes?: { host: string; container: string }[];
 }
@@ -436,6 +442,9 @@ export function createTenv(cwd: string): Tenv {
       healthcheck,
       pipeLogs = boolEnv('DEBUG'),
       cmd = [],
+      entrypoint,
+      extraHosts,
+      waitForExit = false,
       volumes = [],
       args = [],
     }) {
@@ -500,33 +509,43 @@ export function createTenv(cwd: string): Tenv {
         }
 
         try {
+          const exposedPorts =
+            containerPort > 0
+              ? {
+                  [containerPort + '/tcp']: {},
+                  ...Object.keys(additionalPorts).reduce(
+                    (acc, additionalPort) => ({
+                      ...acc,
+                      [additionalPort + '/tcp']: {},
+                    }),
+                    {},
+                  ),
+                }
+              : undefined;
+          const portBindings =
+            containerPort > 0
+              ? {
+                  [containerPort + '/tcp']: [{ HostPort: hostPort.toString() }],
+                  ...Object.entries(additionalPorts).reduce(
+                    (acc, [additionalPort, boundHostPort]) => ({
+                      ...acc,
+                      [additionalPort + '/tcp']: [{ HostPort: boundHostPort.toString() }],
+                    }),
+                    {},
+                  ),
+                }
+              : undefined;
           ctr = await docker.createContainer({
             name: containerName,
             Image: image,
             Env: Object.entries(env).map(([name, value]) => `${name}=${value}`),
-            ExposedPorts: {
-              [containerPort + '/tcp']: {},
-              ...Object.keys(additionalPorts).reduce(
-                (acc, containerPort) => ({
-                  ...acc,
-                  [containerPort + '/tcp']: {},
-                }),
-                {},
-              ),
-            },
+            ExposedPorts: exposedPorts,
+            Entrypoint: entrypoint,
             Cmd: [...cmd, ...args].filter(Boolean).map(String),
             HostConfig: {
               AutoRemove: true,
-              PortBindings: {
-                [containerPort + '/tcp']: [{ HostPort: hostPort.toString() }],
-                ...Object.entries(additionalPorts).reduce(
-                  (acc, [containerPort, hostPort]) => ({
-                    ...acc,
-                    [containerPort + '/tcp']: [{ HostPort: hostPort.toString() }],
-                  }),
-                  {},
-                ),
-              },
+              PortBindings: portBindings,
+              ExtraHosts: extraHosts,
               Binds: Object.values(volumes).map(
                 ({ host, container }) => `${path.resolve(cwd, host)}:${container}`,
               ),
@@ -609,6 +628,18 @@ export function createTenv(cwd: string): Tenv {
         },
       };
       leftoverStack.use(container);
+
+      if (waitForExit) {
+        const result = (await ctr.wait({ abortSignal: ctrl.signal })) as { StatusCode?: number };
+        ctrl.abort();
+        if (result?.StatusCode !== 0) {
+          throw new DockerError(
+            `Container "${name}" exited with code ${result?.StatusCode ?? 'unknown'}`,
+            container,
+          );
+        }
+        return container;
+      }
 
       // verify that the container has started
       const startTimeout = AbortSignal.timeout(interval * 2);

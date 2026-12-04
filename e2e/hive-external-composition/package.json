@@ -1,12 +1,12 @@
 {
   "name": "@e2e/hive-external-composition",
-  "type": "module",
   "private": true,
-  "scripts": {
-    "test": "node ./run.mjs"
-  },
-  "devDependencies": {
+  "dependencies": {
     "@graphql-hive/cli": "0.69.0",
+    "@graphql-hive/gateway": "3.0.0",
+    "@graphql-mesh/transport-connect": "workspace:*",
+    "@graphql-mesh/transport-http": "workspace:*",
+    "@graphql-mesh/transport-protobuf": "workspace:*",
     "graphql": "17.1.0"
   }
 }
