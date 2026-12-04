@@ -324,6 +324,112 @@ jobs:
             syncDependencies(target, meshPkgDir, new Set());
           }
           NODE
+      # Temporary compatibility patch: Hive Gateway's lockfile still pins published
+      # @graphql-mesh/cache-* and plugin/transport packages from before Mesh #9745
+      # (which removed toMeshPubSub from @graphql-mesh/types and DefaultLogger/PubSub
+      # from @graphql-mesh/utils in favor of @graphql-hive/logger and @graphql-hive/pubsub).
+      # Remove this step once Hive Gateway updates those Mesh packages past #9745.
+      - name: Temporary Gateway compatibility patch
+        working-directory: gateway
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const TO_MESH_PUBSUB_SHIM =
+            "const toMeshPubSub = (p) => (p && typeof p === 'object' && 'unsubscribe' in p ? p : undefined);";
+
+          function patchFile(relPath, replacements, { required = false } = {}) {
+            const fullPath = path.join(process.cwd(), relPath);
+            if (!fs.existsSync(fullPath)) {
+              if (required) {
+                throw new Error(
+                  `Temporary Gateway compatibility patch: required file not found: ${relPath}. ` +
+                    `Gateway may have upgraded its Mesh dependencies; remove or update this temporary step.`,
+                );
+              }
+              return;
+            }
+            let src = fs.readFileSync(fullPath, 'utf8');
+            let changed = false;
+            for (const { label, pattern, replace } of replacements) {
+              if (!pattern.test(src)) {
+                if (required) {
+                  throw new Error(
+                    `Temporary Gateway compatibility patch: pattern "${label}" not found in ${relPath}. ` +
+                      `Gateway may have upgraded past Mesh #9745; remove or update this temporary step.`,
+                  );
+                }
+                continue;
+              }
+              src = src.replace(pattern, replace);
+              changed = true;
+            }
+            if (changed) {
+              fs.writeFileSync(fullPath, src, 'utf8');
+              console.log(`Patched ${relPath}`);
+            }
+          }
+
+          const esmToMeshPubSubImport = {
+            label: 'ESM toMeshPubSub import from @graphql-mesh/types',
+            pattern: /import\s*\{\s*toMeshPubSub\s*,?\s*\}\s*from\s*['"]@graphql-mesh\/types['"];?/,
+            replace: TO_MESH_PUBSUB_SHIM,
+          };
+
+          const cjsToMeshPubSubCall = {
+            label: 'CJS types_1.toMeshPubSub call',
+            pattern: /\(0,\s*types_1\.toMeshPubSub\)/g,
+            replace: "((p) => (p && typeof p === 'object' && 'unsubscribe' in p ? p : undefined))",
+          };
+
+          // Required: eagerly loaded by Gateway startup (packages/gateway/src/index.ts)
+          patchFile('node_modules/@graphql-mesh/cache-redis/esm/index.js', [esmToMeshPubSubImport], {
+            required: true,
+          });
+          patchFile('node_modules/@graphql-mesh/cache-redis/cjs/index.js', [cjsToMeshPubSubCall]);
+
+          // Required: default in-memory LRU cache installed in Gateway
+          patchFile(
+            'node_modules/@graphql-mesh/cache-inmemory-lru/esm/index.js',
+            [esmToMeshPubSubImport],
+            { required: true },
+          );
+          patchFile('node_modules/@graphql-mesh/cache-inmemory-lru/cjs/index.js', [
+            cjsToMeshPubSubCall,
+          ]);
+
+          // Optional: live-query plugin and legacy rest/soap transports if loaded
+          patchFile('node_modules/@graphql-mesh/plugin-live-query/esm/index.js', [
+            esmToMeshPubSubImport,
+            {
+              label: 'ESM DefaultLogger/PubSub import from @graphql-mesh/utils',
+              pattern:
+                /import\s*\{\s*DefaultLogger\s*,\s*PubSub\s*,?\s*\}\s*from\s*['"]@graphql-mesh\/utils['"];?/,
+              replace:
+                "import { LegacyLogger as DefaultLogger } from '@graphql-hive/logger';\nimport { MemPubSub as PubSub } from '@graphql-hive/pubsub';",
+            },
+          ]);
+          patchFile('node_modules/@graphql-mesh/plugin-live-query/esm/useInvalidateByResult.js', [
+            esmToMeshPubSubImport,
+          ]);
+          patchFile('node_modules/@graphql-mesh/transport-rest/esm/directives/httpOperation.js', [
+            {
+              label: 'ESM DefaultLogger import from @graphql-mesh/utils in transport-rest',
+              pattern:
+                /import\s*\{\s*DefaultLogger\s*,\s*getHeadersObj\s*,?\s*\}\s*from\s*['"]@graphql-mesh\/utils['"];?/,
+              replace:
+                "import { LegacyLogger as DefaultLogger } from '@graphql-hive/logger';\nimport { getHeadersObj } from '@graphql-mesh/utils';",
+            },
+          ]);
+          patchFile('node_modules/@graphql-mesh/transport-soap/esm/executor.js', [
+            {
+              label: 'ESM DefaultLogger import from @graphql-mesh/utils in transport-soap',
+              pattern: /import\s*\{\s*DefaultLogger\s*,?\s*\}\s*from\s*['"]@graphql-mesh\/utils['"];?/,
+              replace: "import { LegacyLogger as DefaultLogger } from '@graphql-hive/logger';",
+            },
+          ]);
+          NODE
       - name: Hash Docker Images
         id: hash-docker-images
         working-directory: gateway
