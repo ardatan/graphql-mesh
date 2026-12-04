@@ -73,23 +73,25 @@ directive @cacheControl(
 ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
 ```
 
-| Argument        | Meaning                                                                                                                                                         | Gateway today |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| `maxAge`        | Time to live in **seconds**. `0` means a response that includes this type or field is never cached                                                              | Honored       |
-| `scope`         | `PUBLIC` (default) or `PRIVATE`. A `PRIVATE` type or field is cached only when the request has a session (field-level: see the aliased fields limitation below) | Honored       |
-| `inheritMaxAge` | Intended to inherit the parent TTL. Accepted so Apollo-style definitions validate and compose                                                                   | Not honored   |
+| Argument        | Meaning                                                                                                          | Gateway today |
+| --------------- | ---------------------------------------------------------------------------------------------------------------- | ------------- |
+| `maxAge`        | Time to live in **seconds**. `0` means a response that includes this type or field is never cached               | Honored       |
+| `scope`         | `PUBLIC` (default) or `PRIVATE`. A `PRIVATE` type, field, or abstract return type is cached only with a session  | Honored       |
+| `inheritMaxAge` | Accepted so Apollo-style definitions validate and compose. It does not make a type or field inherit a parent TTL | No effect     |
 
-| Location           | Effect                                                        | Gateway today |
-| ------------------ | ------------------------------------------------------------- | ------------- |
-| `OBJECT`           | Applies whenever a response contains an object of that type   | Honored       |
-| `FIELD_DEFINITION` | Applies whenever a response selects that field (`Type.field`) | Honored       |
-| `INTERFACE`        | Accepted by the spec                                          | Not honored   |
-| `UNION`            | Accepted by the spec                                          | Not honored   |
+| Location           | Effect                                                                                                                     | Gateway today |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `OBJECT`           | Applies whenever a response contains an object of that type                                                                | Honored       |
+| `FIELD_DEFINITION` | Applies whenever a response selects that field (`Type.field`). On an interface field it also applies to implementing types | Honored       |
+| `INTERFACE`        | Applies whenever a response returns that interface. Selections through it also use the applicable concrete types           | Honored       |
+| `UNION`            | Applies whenever a response returns that union                                                                             | Honored       |
 
-Hive Gateway runs the Envelop and Yoga response cache plugin, which currently reads only `maxAge`
-and `scope`, and only on `OBJECT` and `FIELD_DEFINITION`. `inheritMaxAge` and the `INTERFACE` and
-`UNION` locations are accepted by the spec: they validate and compose, but they have no effect on
-caching today, so do not rely on them. Other implementations of the spec may honor them.
+Hive Gateway runs the Mesh response cache plugin (`@graphql-mesh/plugin-response-cache`) on top of
+the Envelop and Yoga plugin for `responseCaching`. It reads `maxAge` and `scope` on all four
+locations. `inheritMaxAge` is accepted and has no effect on caching: with the current plugin, adding
+`inheritMaxAge: true` to a type or field changed no TTL in testing, so do not rely on it. A `maxAge`
+of `0` is kept and means never cache. A `NaN` TTL is ignored, and an infinite TTL counts as no
+constraint.
 
 ### What the gateway does with it
 
@@ -99,11 +101,15 @@ caching today, so do not rely on them. Other implementations of the spec may hon
    config value for the same coordinate.
 2. **Lookup.** For each query, the cache key is built from the operation text, operation name,
    variables, and the session id. A hit is returned straight away.
-3. **Miss.** The query runs normally. While the result is processed, the gateway collects the TTL of
-   every type and field it contains.
+3. **Miss.** Before the query runs, the plugin walks the operation by schema field name, so aliases,
+   named fragments, `@skip`, and `@include` do not hide a field. It collects the `PRIVATE` scopes
+   and the TTLs of interface and union return types, inherited interface fields, and the concrete
+   types that can apply. The query then runs normally, and while the result is processed the gateway
+   collects the TTL of every type and field it contains.
 4. **Store.** The **lowest** TTL found wins. If none of them sets a TTL, the global `ttl` option
-   applies, which by default never expires. A TTL of `0` skips caching. Results with errors are
-   never cached, and introspection is never cached.
+   applies, which by default never expires. A TTL of `0` skips caching. A `NaN` TTL is ignored and
+   an infinite one counts as no constraint. Results with errors are never cached, and introspection
+   is never cached.
 5. **Shorten by upstream header.** If a subgraph response carries `Cache-Control` with `max-age` or
    `s-maxage`, that value can only shorten the TTL, never extend it.
 6. **Invalidate.** A mutation result is scanned for entities (`__typename` plus the `id` field;
@@ -130,17 +136,26 @@ export const gatewayConfig = defineConfig({
 })
 ```
 
-The session id is part of the cache key. A response that contains a `PRIVATE` type, or a field
-marked `PRIVATE` that is selected under its own name, is cached only when `session` returns a value.
-With no session such a response is not cached at all.
+The session id is part of the cache key. The gateway decides `PRIVATE` by schema field name, so it
+holds for aliased fields, fields inside named fragments, and fields selected through an interface or
+union. `@skip` and `@include` are honored: a skipped `PRIVATE` field does not make the response
+private. Without a session, a response is not cached when it selects a `PRIVATE` type or field, a
+field that returns a `PRIVATE` type (including when the value is `null`), or a field that implements
+a `PRIVATE` interface field. With a session, the response is cached per session.
 
-**Known limitation: aliased fields.** Today the gateway's `PRIVATE` check for a field matches the
-response key, not the schema field name. A field-level `PRIVATE` is therefore not enforced when the
-field is selected with an alias. With no session, `{ product { id secret: costPrice } }` can be
-stored in the shared cache and served to other callers, while `{ product { id costPrice } }` is not
-cached. A `PRIVATE` on a type is matched by type name, so aliases do not affect it. This limit comes
-from the response cache plugin (checked with `@envelop/response-cache` 10.0.1) and stays until a
-gateway fix lands, so do not rely on field-level `PRIVATE` alone for data that must never be shared.
+**Standalone Envelop plugin.** This enforcement is in the Mesh response cache plugin that Hive
+Gateway runs. The standalone `@envelop/response-cache` plugin, used without the Mesh plugin (checked
+with 10.0.1), still checks response keys for `PRIVATE`. There, an aliased `PRIVATE` field such as
+`{ product { id secret: costPrice } }` can be cached with no session and served to other callers. If
+you use that plugin on its own, return a non-null `session` that is unique per viewer for
+viewer-dependent data, so entries are never shared.
+
+<Callout type="warning">
+  If you run a shared persistent cache such as Redis and upgraded from an older plugin version,
+  entries that older instances wrote for `PRIVATE` fields can still be served until they expire.
+  Stop the old instances and flush the `response-cache:*` entries before serving traffic with the
+  upgraded ones.
+</Callout>
 
 ## Keep it in the supergraph
 
@@ -156,8 +171,9 @@ extend schema
 ```
 
 `@cacheControl` is its own Mesh spec family, like pubsub and rate limit. It is not part of Mesh
-`core`, so import it from `cache/v0.1` and not from `core/v0.1`. The behavior comes from the Envelop
-and Yoga response cache plugin that Hive Gateway runs for `responseCaching`.
+`core`, so import it from `cache/v0.1` and not from `core/v0.1`. The behavior comes from the
+response cache plugin that Hive Gateway runs for `responseCaching`: the Mesh plugin on top of the
+Envelop and Yoga one.
 
 ### Full example
 
@@ -187,7 +203,7 @@ type Product @key(fields: "id") @cacheControl(maxAge: 60) {
   name: String!
   # Changes often: a response that selects price is cached for at most 5 seconds
   price: Float! @cacheControl(maxAge: 5)
-  # Not cached without a session when selected by its own name (see the aliased fields limitation)
+  # Not cached without a session, also when selected with an alias
   costPrice: Float @cacheControl(scope: PRIVATE)
 }
 
@@ -213,14 +229,15 @@ type Mutation {
 
 What this subgraph gives you on the gateway:
 
-| Query selects               | Cached for                       |
-| --------------------------- | -------------------------------- |
-| `product { id name }`       | 60 seconds                       |
-| `product { id name price }` | 5 seconds                        |
-| `topProducts { id name }`   | 30 seconds (lowest of 30 and 60) |
-| `product { costPrice }`     | Only with a session              |
-| `me { email }`              | Only with a session              |
-| `serverTime`                | Never                            |
+| Query selects                   | Cached for                       |
+| ------------------------------- | -------------------------------- |
+| `product { id name }`           | 60 seconds                       |
+| `product { id name price }`     | 5 seconds                        |
+| `topProducts { id name }`       | 30 seconds (lowest of 30 and 60) |
+| `product { costPrice }`         | Only with a session              |
+| `product { secret: costPrice }` | Only with a session              |
+| `me { email }`                  | Only with a session              |
+| `serverTime`                    | Never                            |
 
 After `renameProduct(id: "1", name: "New") { id name }`, every cached response that contains
 `Product` `1` is dropped.
@@ -228,11 +245,11 @@ After `renameProduct(id: "1", name: "New") { id name }`, every cached response t
 Compose it as usual. The directive and its applications stay on the supergraph, and Hive Gateway
 reads them when it loads that supergraph.
 
-### Accepted by the spec, not honored yet
+### Interfaces and unions
 
-These uses validate and compose, but the gateway ignores them today. `Product` still caches for 60
-seconds, the honored value. The `Node` interface hint, the `SearchResult` union hint, and
-`inheritMaxAge` change nothing:
+`@cacheControl` works on interfaces and unions too. A hint on the abstract type applies when a
+response returns it, and the TTLs and scopes of the concrete types that can apply are used as well.
+The same `catalog` pattern with a `Node` interface and a `SearchResult` union:
 
 {/* prettier-ignore */}
 ```graphql
@@ -252,6 +269,7 @@ directive @cacheControl(
   inheritMaxAge: Boolean
 ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
 
+# A response that returns a Node is cached for at most 30 seconds
 interface Node @cacheControl(maxAge: 30) {
   id: ID!
 }
@@ -259,6 +277,7 @@ interface Node @cacheControl(maxAge: 30) {
 type Product implements Node @key(fields: "id") @cacheControl(maxAge: 60) {
   id: ID!
   name: String!
+  # Accepted so Apollo-style schemas compose; it has no effect on caching today
   seller: Seller @cacheControl(inheritMaxAge: true)
 }
 
@@ -267,12 +286,24 @@ type Seller implements Node {
   name: String!
 }
 
+# A response that returns a SearchResult is cached for at most 10 seconds
 union SearchResult @cacheControl(maxAge: 10) = Product | Seller
 
 type Query {
   search(term: String!): [SearchResult!]!
+  node(id: ID!): Node
+  product: Product
 }
 ```
+
+What this gives you on the gateway:
+
+| Query selects                      | Cached for                                            |
+| ---------------------------------- | ----------------------------------------------------- |
+| `search(term: "a") { __typename }` | 10 seconds (the union hint)                           |
+| `node(id: "1") { id }`             | 30 seconds (lowest of the `Node` 30 and `Product` 60) |
+| `product { id name }`              | 60 seconds                                            |
+| `product { id seller { id } }`     | 60 seconds (`inheritMaxAge` changes nothing)          |
 
 <Callout type="info">
   Gateway-only setups can skip the directive and set TTLs and scopes with `ttlPerSchemaCoordinate`

@@ -1420,10 +1420,11 @@ type User @cacheControl(maxAge: 240) {
 | --------------- | --------------------------------------------------------------- | ------------- |
 | `maxAge`        | Seconds to cache a response that contains this type or field    | Honored       |
 | `scope`         | `PUBLIC` or `PRIVATE` (`PRIVATE` is cached only with a session) | Honored       |
-| `inheritMaxAge` | Accepted by the spec so Apollo-style definitions compose        | Not honored   |
+| `inheritMaxAge` | Accepted by the spec so Apollo-style definitions compose        | No effect     |
 
-The gateway acts on `OBJECT` and `FIELD_DEFINITION` today. `INTERFACE` and `UNION` are accepted by
-the spec and not yet honored.
+The gateway honors `maxAge` and `scope` on all four locations (`FIELD_DEFINITION`, `OBJECT`,
+`INTERFACE`, `UNION`), including aliased `PRIVATE` fields. `inheritMaxAge` is accepted and has no
+effect on caching.
 
 ---
 
