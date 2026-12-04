@@ -616,7 +616,7 @@ function applyQueryParams(
     let value = evalQueryParamExpr(expr, vars);
     if (value == null) continue;
     // Recover oneOf / sanitized input shapes before serializing
-    const argNameMatch = expr.match(/\$args\.(\w+)/);
+    const argNameMatch = expr.match(/(?:\$args|\{args)\.(\w+)/);
     if (argNameMatch && resolveArg) {
       value = resolveArg(argNameMatch[1], value);
     }
@@ -806,7 +806,7 @@ function applyHeaders(
       // Skip empty interpolations from missing context/env, but still send an
       // explicitly provided empty GraphQL argument (`$args.x` === '').
       if (resolved === '') {
-        const argMatch = String(mapping.value).match(/\$args\.(\w+)/);
+        const argMatch = String(mapping.value).match(/(?:\$args|\{args)\.(\w+)/);
         if (!argMatch) {
           continue;
         }

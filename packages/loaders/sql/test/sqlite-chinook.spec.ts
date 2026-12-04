@@ -78,4 +78,23 @@ describe('@omnigraph/sql sqlite chinook', () => {
     expect(sdl).toContain('type PlaylistTrack');
     expect(sdl).toContain('playlistTracks(');
   });
+
+  it('interpolates {env.*} and {$env.*} endpoints at introspect time while keeping template on @transport', async () => {
+    const prev = process.env.MESH_TEST_SQL_CHINOOK;
+    process.env.MESH_TEST_SQL_CHINOOK = chinookDb;
+    try {
+      for (const template of ['{$env.MESH_TEST_SQL_CHINOOK}', '{env.MESH_TEST_SQL_CHINOOK}']) {
+        const schema = await loadGraphQLSchemaFromSql('chinook', {
+          endpoint: template,
+          includeTables: ['artists'],
+        });
+        const sdl = printSchemaWithDirectives(schema);
+        expect(sdl).toContain(`location: "${template}"`);
+        expect(sdl).toContain('type Artist');
+      }
+    } finally {
+      if (prev === undefined) delete process.env.MESH_TEST_SQL_CHINOOK;
+      else process.env.MESH_TEST_SQL_CHINOOK = prev;
+    }
+  });
 });

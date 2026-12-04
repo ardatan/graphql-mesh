@@ -1,4 +1,5 @@
 import { Kind, parse, print } from 'graphql';
+import { getAuthFromOpts } from '../src/auth.js';
 import { extractNeo4jModelTypeDefs } from '../src/executor.js';
 
 describe('extractNeo4jModelTypeDefs', () => {
@@ -796,5 +797,30 @@ describe('extractNeo4jModelTypeDefs', () => {
     const orphanPointSdl = print(extractNeo4jModelTypeDefs(orphanedRelPropsPoint, 'Movies'));
     expect(orphanPointSdl).toMatch(/\btype Point\b/);
     expect(orphanPointSdl).toMatch(/pin:\s*Point/);
+  });
+
+  it('interpolates {env.*} and {$env.*} in Neo4j auth options', () => {
+    const prevUser = process.env.MESH_TEST_NEO4J_USER;
+    const prevPass = process.env.MESH_TEST_NEO4J_PASS;
+    process.env.MESH_TEST_NEO4J_USER = 'neo4j';
+    process.env.MESH_TEST_NEO4J_PASS = 's3cret';
+    try {
+      expect(
+        getAuthFromOpts({
+          type: 'basic',
+          username: '{env.MESH_TEST_NEO4J_USER}',
+          password: '{$env.MESH_TEST_NEO4J_PASS}',
+        }),
+      ).toMatchObject({
+        scheme: 'basic',
+        principal: 'neo4j',
+        credentials: 's3cret',
+      });
+    } finally {
+      if (prevUser === undefined) delete process.env.MESH_TEST_NEO4J_USER;
+      else process.env.MESH_TEST_NEO4J_USER = prevUser;
+      if (prevPass === undefined) delete process.env.MESH_TEST_NEO4J_PASS;
+      else process.env.MESH_TEST_NEO4J_PASS = prevPass;
+    }
   });
 });

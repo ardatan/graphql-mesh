@@ -529,7 +529,8 @@ function validateResolveToArgValue(
 ): void {
   if (typeof value === 'string') {
     for (const key of getInterpolationKeys(value)) {
-      const root = key.split(/[.#|[\]]/, 1)[0] ?? '';
+      const normalizedKey = /^\$(?:args|env)(?:[.#|[\]]|$)/.test(key) ? key.slice(1) : key;
+      const root = normalizedKey.split(/[.#|[\]]/, 1)[0] ?? '';
       if (!RESOLVE_TO_INTERPOLATION_ROOTS.has(root)) {
         errors.push(
           new GraphQLError(
@@ -546,7 +547,7 @@ function validateResolveToArgValue(
             { nodes: astNode || undefined },
           ),
         );
-      } else if (root === 'args' && !isValidPrefixedBracketKey(key, 'args')) {
+      } else if (root === 'args' && !isValidPrefixedBracketKey(normalizedKey, 'args')) {
         errors.push(
           new GraphQLError(
             `@resolveTo on ${locationLabel} has malformed args bracket expression "{${key}}" in ${argField}.${fullPath}`,

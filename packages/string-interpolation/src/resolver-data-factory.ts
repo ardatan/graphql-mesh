@@ -42,6 +42,7 @@ export function parseInterpolationStrings(
           : 'ID';
     switch (initialObject) {
       case 'args':
+      case '$args':
         args[varName] = {
           type: argType,
         };

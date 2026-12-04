@@ -33,13 +33,15 @@ const HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 /** Marker for Connectors entity-stub `__typename: $("…")` fragments (linear scan). */
 const ENTITY_STUB_TYPENAME_MARKER = '__typename: $("';
 
-/** Replace `$args.<keyArg>` with `$this.<keyField>` in Connectors path/body/header exprs. */
+/** Replace `$args.<keyArg>` or `{args.<keyArg>}` with `$this.<keyField>` in Connectors path/body/header exprs. */
 export function rewriteArgsToThis(value: string, keyArg: string, keyField: string): string {
   if (!value || !keyArg) {
     return value;
   }
-  // `$args.petId` and `{$args.petId}` (brace form is covered by the bare replace).
-  return value.replaceAll(`$args.${keyArg}`, `$this.${keyField}`);
+  const escaped = keyArg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return value
+    .replace(new RegExp(`\\$args\\.${escaped}(?![\\w])`, 'g'), `$this.${keyField}`)
+    .replace(new RegExp(`\\{args\\.${escaped}(?![\\w])`, 'g'), `{$this.${keyField}`);
 }
 
 /**

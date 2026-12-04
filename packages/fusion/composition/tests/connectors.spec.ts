@@ -20,6 +20,7 @@ import {
   isMongoSubgraph,
   isSqlSubgraph,
   parseEntityStubTypesFromSelection,
+  rewriteArgsToThis,
   skipsMeshSourceAnnotations,
 } from '../src/index.js';
 import { createPrefixTransform } from '../src/transforms/prefix.js';
@@ -1516,6 +1517,11 @@ describe('Federation Connectors composition', () => {
       'id name supplier: { __typename: $("Supplier") id: supplierId } price',
     );
     expect(Object.fromEntries(stubs)).toEqual({ Supplier: ['id'] });
+    expect(rewriteArgsToThis('/users/{$args.userId}', 'userId', 'id')).toBe('/users/{$this.id}');
+    expect(rewriteArgsToThis('/users/{args.userId}', 'userId', 'id')).toBe('/users/{$this.id}');
+    expect(rewriteArgsToThis('/users/{$args.id}/{$args.identifier}', 'id', 'key')).toBe(
+      '/users/{$this.key}/{$args.identifier}',
+    );
   });
 
   it('marks stub-only entity types with @key(resolvable: false)', () => {

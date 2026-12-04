@@ -9834,6 +9834,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/transport-mongo@workspace:packages/transports/mongo"
   dependencies:
+    "@graphql-mesh/string-interpolation": "npm:^0.5.18"
     "@graphql-mesh/transport-common": "npm:^2.0.0"
     "@graphql-mesh/utils": "npm:^0.107.3"
     "@graphql-tools/utils": "npm:^13.2.3"
@@ -9857,6 +9858,7 @@ __metadata:
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-hive/pubsub": "npm:^3.0.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.18"
+    "@graphql-mesh/string-interpolation": "npm:^0.5.18"
     "@graphql-mesh/transport-common": "npm:^2.0.0"
     "@graphql-mesh/types": "npm:^0.107.3"
     "@graphql-mesh/utils": "npm:^0.107.3"
@@ -9907,6 +9909,7 @@ __metadata:
   dependencies:
     "@apollo/subgraph": "npm:^2.17.0"
     "@dataplan/pg": "npm:^1.2.1"
+    "@graphql-mesh/string-interpolation": "npm:^0.5.18"
     "@graphql-mesh/transport-common": "npm:^2.0.0"
     "@graphql-mesh/utils": "npm:^0.107.3"
     "@graphql-tools/utils": "npm:^13.2.3"
@@ -13873,6 +13876,7 @@ __metadata:
   resolution: "@omnigraph/sql@workspace:packages/loaders/sql"
   dependencies:
     "@graphql-mesh/cross-helpers": "npm:^0.4.18"
+    "@graphql-mesh/string-interpolation": "npm:^0.5.18"
     "@graphql-mesh/transport-sql": "npm:0.1.0"
     "@graphql-mesh/types": "npm:^0.107.3"
     "@graphql-mesh/utils": "npm:^0.107.3"
@@ -13899,6 +13903,7 @@ __metadata:
     "@creditkarma/thrift-server-core": "npm:^1.0.4"
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.18"
+    "@graphql-mesh/string-interpolation": "npm:^0.5.18"
     "@graphql-mesh/transport-connect": "npm:^0.12.4"
     "@graphql-mesh/transport-thrift": "npm:^0.12.3"
     "@graphql-mesh/types": "npm:^0.107.3"

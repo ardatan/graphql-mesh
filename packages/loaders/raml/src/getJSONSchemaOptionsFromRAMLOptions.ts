@@ -4,7 +4,10 @@ import toJsonSchema from 'to-json-schema';
 import type { api10 } from '@ardatan/raml-1-parser';
 import { loadApi } from '@ardatan/raml-1-parser';
 import { process } from '@graphql-mesh/cross-helpers';
-import { getInterpolatedHeadersFactory } from '@graphql-mesh/string-interpolation';
+import {
+  getInterpolatedHeadersFactory,
+  stringInterpolator,
+} from '@graphql-mesh/string-interpolation';
 import type { MeshFetch } from '@graphql-mesh/types';
 import { sanitizeNameForGraphQL } from '@graphql-mesh/utils';
 import { asArray } from '@graphql-tools/utils';
@@ -53,7 +56,8 @@ export async function getJSONSchemaOptionsFromRAMLOptions({
     fieldTypeMap[fieldName] = type;
   }
   const operations = extraOperations || [];
-  const ramlAbsolutePath = getAbsolutePath(source, ramlFileCwd);
+  const resolvedSource = stringInterpolator.parse(source, { env: process.env }) ?? source;
+  const ramlAbsolutePath = getAbsolutePath(resolvedSource, ramlFileCwd);
   const schemaHeadersFactory = getInterpolatedHeadersFactory(schemaHeaders);
   const ramlAPI = (await loadApi(ramlAbsolutePath, [], {
     httpResolver: {

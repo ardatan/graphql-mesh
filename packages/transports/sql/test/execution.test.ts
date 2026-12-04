@@ -471,4 +471,99 @@ describe('getSqlExecutor postgres pgSettings fail-closed', () => {
       clientWithPool,
     );
   });
+
+  it('interpolates {env.*} and {$env.*} on @transport(location:) and resolves $env / {args.*} / {$args.*} in @sql', async () => {
+    const prevDb = process.env.MESH_TEST_SQL_DB_URL;
+    const prevArtistId = process.env.MESH_TEST_SQL_ARTIST_ID;
+    process.env.MESH_TEST_SQL_DB_URL = `file:${dbPath}`;
+    process.env.MESH_TEST_SQL_ARTIST_ID = '1';
+    try {
+      for (const locationTemplate of [
+        '{$env.MESH_TEST_SQL_DB_URL}',
+        '{env.MESH_TEST_SQL_DB_URL}',
+      ]) {
+        const schema = buildSchema(/* GraphQL */ `
+          directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
+          directive @sql(
+            table: String
+            kind: String
+            where: String
+            limit: String
+            selection: String
+          ) on FIELD_DEFINITION
+
+          schema @transport(kind: "sql", subgraph: "chinook", location: "${locationTemplate}") {
+            query: Query
+          }
+
+          type Query {
+            artistByBracedArg(id: Int!): Artist
+              @sql(
+                table: "artists"
+                kind: "ROW"
+                where: "ArtistId: {$args.id}"
+                selection: "id: ArtistId\\nname: Name"
+              )
+            artistByLegacyArg(id: Int!): Artist
+              @sql(
+                table: "artists"
+                kind: "ROW"
+                where: "ArtistId: {args.id}"
+                selection: "id: ArtistId\\nname: Name"
+              )
+            albumsByEnv(limit: Int): [Album!]!
+              @sql(
+                table: "albums"
+                kind: "ROWS"
+                where: "ArtistId: $env.MESH_TEST_SQL_ARTIST_ID"
+                limit: "{$args.limit}"
+                selection: "id: AlbumId\\ntitle: Title"
+              )
+          }
+
+          type Artist {
+            id: Int!
+            name: String!
+          }
+
+          type Album {
+            id: Int!
+            title: String!
+          }
+        `);
+        const executor = await getSqlExecutor({ subgraph: schema });
+        try {
+          const result = (await executor({
+            document: parse(/* GraphQL */ `
+              query {
+                artistByBracedArg(id: 1) {
+                  id
+                  name
+                }
+                artistByLegacyArg(id: 1) {
+                  id
+                  name
+                }
+                albumsByEnv(limit: 1) {
+                  id
+                  title
+                }
+              }
+            `),
+          })) as any;
+          expect(result.errors).toBeUndefined();
+          expect(result.data.artistByBracedArg.id).toBe(1);
+          expect(result.data.artistByLegacyArg.id).toBe(1);
+          expect(result.data.albumsByEnv).toHaveLength(1);
+        } finally {
+          await (executor as any)[Symbol.asyncDispose]?.();
+        }
+      }
+    } finally {
+      if (prevDb === undefined) delete process.env.MESH_TEST_SQL_DB_URL;
+      else process.env.MESH_TEST_SQL_DB_URL = prevDb;
+      if (prevArtistId === undefined) delete process.env.MESH_TEST_SQL_ARTIST_ID;
+      else process.env.MESH_TEST_SQL_ARTIST_ID = prevArtistId;
+    }
+  });
 });

@@ -1,4 +1,5 @@
 import { TType } from '@creditkarma/thrift-server-core';
+import { createGraphQLThriftClient } from '../src/client.js';
 import {
   applyCompactSelection,
   enumNameToWire,
@@ -77,5 +78,31 @@ describe('compact i32 ->match name↔i32', () => {
     expect(
       applyCompactSelection(parseCompactSelection(`$(list)->map(@${wireToName})`), [0, 2, 10]),
     ).toEqual(['TWEET', 'RETWEET', 'DM']);
+  });
+
+  it('interpolates {env.*} and {$env.*} on thrift transport location', () => {
+    const prev = process.env.MESH_TEST_THRIFT_URL;
+    process.env.MESH_TEST_THRIFT_URL = 'http://127.0.0.1:4123/thrift';
+    try {
+      expect(() =>
+        createGraphQLThriftClient({
+          kind: 'thrift',
+          subgraph: 'Calc',
+          location: '{$env.MESH_TEST_THRIFT_URL}',
+          headers: [],
+        }),
+      ).not.toThrow();
+      expect(() =>
+        createGraphQLThriftClient({
+          kind: 'thrift',
+          subgraph: 'Calc',
+          location: '{env.MESH_TEST_THRIFT_URL}',
+          headers: [],
+        }),
+      ).not.toThrow();
+    } finally {
+      if (prev === undefined) delete process.env.MESH_TEST_THRIFT_URL;
+      else process.env.MESH_TEST_THRIFT_URL = prev;
+    }
   });
 });

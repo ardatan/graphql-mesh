@@ -18,6 +18,10 @@ export const RESOLVE_TO_INTERPOLATION_ROOTS = new Set(['root', 'args', 'context'
 const GRAPHQL_NAME_RE = /^[_A-Za-z][_0-9A-Za-z]*$/;
 const ALLOWED_ROOTS_LABEL = 'root, args, context, env, info';
 
+function normalizeEnvOrArgsKey(key: string): string {
+  return /^\$(?:args|env)(?:[.#|[\]]|$)/.test(key) ? key.slice(1) : key;
+}
+
 /**
  * Parse a `@resolveTo` destination argument path into segments.
  * Supports dotted (`input.id`, `input.ids.0`) and bracketed (`input.ids[0]`,
@@ -113,12 +117,13 @@ export function parseResolveToArgPath(path: string): string[] | null {
  * backticks (unsupported by lodash.get).
  */
 export function normalizePrefixedBrackets(key: string, prefix: 'root' | 'args'): string | null {
-  if (key === prefix || !key.startsWith(prefix)) {
-    return key;
+  const normalizedKey = prefix === 'args' ? normalizeEnvOrArgsKey(key) : key;
+  if (normalizedKey === prefix || !normalizedKey.startsWith(prefix)) {
+    return normalizedKey;
   }
-  const rest = key.slice(prefix.length);
+  const rest = normalizedKey.slice(prefix.length);
   if (rest.startsWith('#') || rest.startsWith('|')) {
-    return key;
+    return normalizedKey;
   }
   if (!rest.startsWith('[') && !rest.startsWith('.')) {
     return null;
@@ -302,11 +307,12 @@ export function templatesNeedFieldArgs(
   }
   for (const expr of collectResolveToArgStrings(templates)) {
     for (const key of getInterpolationKeys(expr)) {
+      const normalized = normalizeEnvOrArgsKey(key);
       if (
-        key === 'args' ||
-        key.startsWith('args.') ||
-        key.startsWith('args[') ||
-        key.startsWith('args#')
+        normalized === 'args' ||
+        normalized.startsWith('args.') ||
+        normalized.startsWith('args[') ||
+        normalized.startsWith('args#')
       ) {
         return true;
       }
@@ -350,7 +356,8 @@ function validateInterpolationInString(
   errors: string[],
 ): void {
   for (const key of getInterpolationKeys(expr)) {
-    const root = key.split(/[.#|[\]]/, 1)[0] ?? '';
+    const normalized = normalizeEnvOrArgsKey(key);
+    const root = normalized.split(/[.#|[\]]/, 1)[0] ?? '';
     if (!RESOLVE_TO_INTERPOLATION_ROOTS.has(root)) {
       errors.push(
         `@resolveTo on ${locationLabel} uses unsupported interpolation root "${root}" in ${argField}.${fullPath} (allowed roots: ${ALLOWED_ROOTS_LABEL})`,

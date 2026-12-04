@@ -16,6 +16,7 @@ import {
 } from 'graphql-scalars';
 import type { Pool as PgPool } from 'pg';
 import { path as pathHelper } from '@graphql-mesh/cross-helpers';
+import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import {
   inferAdapterFromConnectionString,
   resolveConnectionStringFromEnv,
@@ -209,14 +210,24 @@ export interface LoadSqlSubgraphOpts extends Pick<
  */
 export async function loadGraphQLSchemaFromSql(subgraphName: string, opts: LoadSqlSubgraphOpts) {
   const naming: SqlNaming = { ...createDefaultNaming(), ...opts.naming };
-  const withEndpoint = resolveOptsEndpoint(opts);
+  const rawEndpoint = opts.endpoint;
+  const hasTemplateEndpoint = typeof rawEndpoint === 'string' && rawEndpoint.includes('{');
+  const introspectOpts = hasTemplateEndpoint
+    ? {
+        ...opts,
+        endpoint: stringInterpolator.parse(rawEndpoint, {
+          env: typeof process !== 'undefined' ? process.env : {},
+        }),
+      }
+    : opts;
+  const withEndpoint = resolveOptsEndpoint(introspectOpts);
   const adapter = resolveAdapter(withEndpoint);
   const resolved: LoadSqlSubgraphOpts & { adapter: SqlAdapter } = {
     ...withEndpoint,
     adapter,
   };
   const meta = applyTableFieldsFilter(await introspect(resolved), opts.tableFields);
-  const location = resolveLocation(resolved); // may be undefined for pgPool-only + injected client
+  const location = hasTemplateEndpoint ? rawEndpoint : resolveLocation(resolved); // may be undefined for pgPool-only + injected client
   const schemaComposer = new SchemaComposer();
 
   schemaComposer.add(GraphQLBigInt);

@@ -116,6 +116,7 @@ export type MongoMappingValue =
   | { kind: 'pseudo'; value: string }
   | { kind: 'args'; value: string; path?: string[] }
   | { kind: 'this'; value: string; path?: string[] }
+  | { kind: 'env'; value: string; path?: string[] }
   | { kind: 'literal'; value: string | number };
 
 /** Path / binder keys are always strings (non-literal kinds). */

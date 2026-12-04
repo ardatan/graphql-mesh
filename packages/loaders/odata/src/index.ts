@@ -24,7 +24,11 @@ import { joinUrlPreservingPathAmpersands } from 'json-machete';
 import { pascalCase } from 'pascal-case';
 import { type Logger } from '@graphql-hive/logger';
 import { process } from '@graphql-mesh/cross-helpers';
-import { parseInterpolationStrings, stringInterpolator } from '@graphql-mesh/string-interpolation';
+import {
+  getInterpolatedHeadersFactory,
+  parseInterpolationStrings,
+  stringInterpolator,
+} from '@graphql-mesh/string-interpolation';
 import type { TransportGetSubgraphExecutor } from '@graphql-mesh/transport-common';
 import transportConnect, { type ConnectTransportOptions } from '@graphql-mesh/transport-connect';
 import type { ImportFn, MeshFetch } from '@graphql-mesh/types';
@@ -157,10 +161,16 @@ export async function loadNonExecutableGraphQLSchemaFromOData(
   const aliasNamespaceMap = new Map<string, string>();
 
   const metadataUrl = joinUrlPreservingPathAmpersands(endpoint, '$metadata');
-  const metadataText = await readFileOrUrl<string>(source || metadataUrl, {
+  const resolvedSource = source
+    ? stringInterpolator.parse(source, { env: process.env })
+    : undefined;
+  const resolvedSchemaHeaders = schemaHeaders
+    ? getInterpolatedHeadersFactory(schemaHeaders)({ env: process.env })
+    : undefined;
+  const metadataText = await readFileOrUrl<string>(resolvedSource || metadataUrl, {
     allowUnknownExtensions: true,
     cwd: baseDir,
-    headers: schemaHeaders,
+    headers: resolvedSchemaHeaders,
     fetch: fetchFn,
     log,
     importFn,

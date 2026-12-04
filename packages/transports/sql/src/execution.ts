@@ -7,6 +7,7 @@ import {
   type GraphQLSchema,
   type GraphQLType,
 } from 'graphql';
+import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { createDefaultExecutor, type DisposableExecutor } from '@graphql-mesh/transport-common';
 import { getDefDirectives } from '@graphql-mesh/utils';
 import { getDirective, MapperKind, mapSchema } from '@graphql-tools/utils';
@@ -406,8 +407,13 @@ export async function getSqlExecutor({
     location?: string;
     options?: SqlTransportOptions;
   };
+  const interpolatedLocation = transport.location
+    ? stringInterpolator.parse(transport.location, {
+        env: typeof process !== 'undefined' ? process.env : {},
+      })
+    : undefined;
   const location =
-    transport.location ||
+    interpolatedLocation ||
     resolveConnectionStringFromEnv(undefined, { adapter: transport.options?.adapter });
   const adapter: SqlAdapter =
     transport.options?.adapter || inferAdapterFromLocation(location) || client?.adapter || 'sqlite';

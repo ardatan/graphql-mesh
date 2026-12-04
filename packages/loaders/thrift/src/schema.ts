@@ -33,6 +33,10 @@ import { TType } from '@creditkarma/thrift-server-core';
 import { Logger } from '@graphql-hive/logger';
 import { path } from '@graphql-mesh/cross-helpers';
 import {
+  getInterpolatedHeadersFactory,
+  stringInterpolator,
+} from '@graphql-mesh/string-interpolation';
+import {
   CONNECT_LINK_URL,
   ConnectDirective,
   LinkDirective,
@@ -362,17 +366,20 @@ export async function loadNonExecutableGraphQLSchemaFromIDL({
   log = new Logger({ prefix: 'Thrift' }),
   importFn = defaultImportFn,
 }: GraphQLThriftLoaderOptions) {
+  const env = globalThis.process?.env;
+  const resolvedSource = stringInterpolator.parse(source, { env }) ?? source;
+  const resolvedSchemaHeaders = getInterpolatedHeadersFactory(schemaHeaders)({ env });
   const namespaceASTMap: Record<string, ThriftDocument> = {};
   await parseWithIncludes({
-    idlFilePath: source,
+    idlFilePath: resolvedSource,
     includesMap: namespaceASTMap,
     baseDir,
-    schemaHeaders,
+    schemaHeaders: resolvedSchemaHeaders,
     fetchFn,
     log,
     importFn,
   });
-  const baseNamespace = path.basename(source, '.thrift');
+  const baseNamespace = path.basename(resolvedSource, '.thrift');
   return loadNonExecutableGraphQLSchemaFromThriftDocument({
     subgraphName,
     baseNamespace,

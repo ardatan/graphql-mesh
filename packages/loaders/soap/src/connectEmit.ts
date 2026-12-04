@@ -152,12 +152,19 @@ function literalExpr(value: unknown): string {
   return `$(${JSON.stringify(value)})`;
 }
 
-/** `{context.USER_NAME}` / `{env.FOO}` -> `$context.USER_NAME` / `$env.FOO` for Connectors. */
+/** `{context.USER_NAME}` / `{env.FOO}` / `{$env.FOO}` / `$env.FOO` -> `$context.USER_NAME` / `$env.FOO` for Connectors. */
 function meshInterpolatorToConnectExpr(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const match = value.trim().match(/^\{(context|env|args|this)\.([^}]+)\}$/);
-  if (!match) return null;
-  return `$${match[1]}.${match[2]}`;
+  const trimmed = value.trim();
+  const braced = trimmed.match(/^\{\$?(context|env|args|this)\.([^}]+)\}$/);
+  if (braced) {
+    return `$${braced[1]}.${braced[2]}`;
+  }
+  const bare = trimmed.match(/^\$(context|env|args|this)\.([^\s}]+)$/);
+  if (bare) {
+    return `$${bare[1]}.${bare[2]}`;
+  }
+  return null;
 }
 
 /**

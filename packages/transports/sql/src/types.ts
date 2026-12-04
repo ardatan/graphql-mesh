@@ -168,8 +168,8 @@ export interface SqlTransportOptions {
 }
 
 export interface SqlMappingValue {
-  kind: 'column' | 'pseudo' | 'args' | 'this' | 'literal' | 'fn';
-  /** SQL column name, pseudo token ($cursor), path after $args/$this, or function name for `$fn.` */
+  kind: 'column' | 'pseudo' | 'args' | 'this' | 'env' | 'literal' | 'fn';
+  /** SQL column name, pseudo token ($cursor), path after $args/$this/$env, or function name for `$fn.` */
   value: string;
   /** Nested path segments for $args.input.title -> ['input','title'] */
   path?: string[];

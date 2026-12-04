@@ -218,4 +218,40 @@ describe('parseMongoMapping', () => {
     expect(parsed.entries[0]?.value).toEqual({ kind: 'literal', value: 'north\n#2' });
     expect(parsed.entries[1]?.key).toBe('name');
   });
+
+  it('parses $env, {$env.*}, {env.*}, {$args.*}, and {args.*} binders', () => {
+    const parsed = parseMongoMapping(`
+      _id: {$args.id}
+      orgId: {args.orgId}
+      tenant: $env.TENANT_ID
+      region: {$env.REGION}
+      legacyRegion: {env.REGION}
+      ...{$args.filter}
+    `);
+    expect(parsed.entries[0]).toEqual({
+      key: '_id',
+      value: { kind: 'args', value: 'id', path: ['id'] },
+    });
+    expect(parsed.entries[1]).toEqual({
+      key: 'orgId',
+      value: { kind: 'args', value: 'orgId', path: ['orgId'] },
+    });
+    expect(parsed.entries[2]).toEqual({
+      key: 'tenant',
+      value: { kind: 'env', value: 'TENANT_ID', path: ['TENANT_ID'] },
+    });
+    expect(parsed.entries[3]).toEqual({
+      key: 'region',
+      value: { kind: 'env', value: 'REGION', path: ['REGION'] },
+    });
+    expect(parsed.entries[4]).toEqual({
+      key: 'legacyRegion',
+      value: { kind: 'env', value: 'REGION', path: ['REGION'] },
+    });
+    expect(parsed.entries[5]).toEqual({
+      key: '...$args.filter',
+      value: { kind: 'args', value: 'filter', path: ['filter'] },
+      spread: true,
+    });
+  });
 });

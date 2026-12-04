@@ -4,6 +4,7 @@ import {
   type GraphQLResolveInfo,
   type GraphQLSchema,
 } from 'graphql';
+import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { createDefaultExecutor, type DisposableExecutor } from '@graphql-mesh/transport-common';
 import { getDirective, MapperKind, mapSchema } from '@graphql-tools/utils';
 import { DisposableSymbols } from '@whatwg-node/disposablestack';
@@ -187,10 +188,17 @@ export function getMongoExecutor({
     ),
     stringIdCollections: new Set(transport?.options?.stringIdCollections || []),
   };
+  const rawLocation = location || transport!.location!;
+  const resolvedLocation =
+    rawLocation != null
+      ? (stringInterpolator.parse(rawLocation, {
+          env: globalThis.process?.env,
+        }) ?? rawLocation)
+      : rawLocation;
   const mongoClient =
     client ||
     createMongoClient({
-      location: location || transport!.location!,
+      location: resolvedLocation,
       ...(transport?.options || {}),
     });
 

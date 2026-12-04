@@ -161,7 +161,10 @@ export class Interpolator {
 
   applyData(key, data) {
     const [prop, ptr] = key.split('#');
-    const propData = lodashGet(data, prop);
+    let propData = lodashGet(data, prop);
+    if (propData === undefined && /^\$(?:env|args)(?:[.[]|$)/.test(prop)) {
+      propData = lodashGet(data, prop.slice(1));
+    }
     if (ptr) {
       try {
         return JsonPointer.get(propData, ptr);
