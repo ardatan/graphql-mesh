@@ -202,12 +202,23 @@ function removeCacheTagFromFederationLink(directive: ConstDirectiveNode): ConstD
   const values = importArg.value.kind === Kind.LIST ? importArg.value.values : [importArg.value];
   const filtered = values.filter(v => {
     if (v.kind === Kind.STRING) {
-      return v.value !== '@cacheTag' && v.value !== 'cacheTag';
+      return v.value !== '@cacheTag';
     }
     if (v.kind === Kind.OBJECT) {
       const nameField = v.fields.find(f => f.name.value === 'name');
-      const name = nameField?.value.kind === Kind.STRING ? nameField.value.value : undefined;
-      return name !== '@cacheTag' && name !== 'cacheTag';
+      if (nameField?.value.kind !== Kind.STRING || nameField.value.value !== '@cacheTag') {
+        return true;
+      }
+      const asField = v.fields.find(f => f.name.value === 'as');
+      if (
+        asField &&
+        (asField.value.kind !== Kind.STRING ||
+          !asField.value.value.startsWith('@') ||
+          asField.value.value.length === 1)
+      ) {
+        return true;
+      }
+      return false;
     }
     return true;
   });

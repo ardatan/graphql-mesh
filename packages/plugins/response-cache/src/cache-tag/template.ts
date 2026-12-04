@@ -85,6 +85,7 @@ export function readPathValue(
   path: string[],
   checkAlias: boolean,
   rootTypeName?: string,
+  keyAliasPrefix: string = CACHE_TAG_KEY_ALIAS_PREFIX,
 ): unknown {
   let current: unknown = source;
   for (let i = 0; i < path.length; i++) {
@@ -95,13 +96,13 @@ export function readPathValue(
     const obj = current as Record<string, unknown>;
     if (checkAlias) {
       if (i === 0 && rootTypeName) {
-        const scopedAliasKey = `${CACHE_TAG_KEY_ALIAS_PREFIX}${rootTypeName}__${seg}`;
+        const scopedAliasKey = `${keyAliasPrefix}${rootTypeName}__${seg}`;
         if (Object.prototype.hasOwnProperty.call(obj, scopedAliasKey)) {
           current = obj[scopedAliasKey];
           continue;
         }
       }
-      const aliasKey = `${CACHE_TAG_KEY_ALIAS_PREFIX}${seg}`;
+      const aliasKey = `${keyAliasPrefix}${seg}`;
       if (Object.prototype.hasOwnProperty.call(obj, aliasKey)) {
         current = obj[aliasKey];
         continue;
@@ -117,6 +118,7 @@ export function renderTemplate(
   source: Record<string, unknown>,
   checkAlias: boolean,
   rootTypeName?: string,
+  keyAliasPrefix: string = CACHE_TAG_KEY_ALIAS_PREFIX,
 ): string {
   if (!template.hasArgsPlaceholders && !template.hasKeyPlaceholders) {
     return template.format;
@@ -126,7 +128,7 @@ export function renderTemplate(
     if (part.kind === 'literal') {
       out += part.value;
     } else if (part.path) {
-      const value = readPathValue(source, part.path, checkAlias, rootTypeName);
+      const value = readPathValue(source, part.path, checkAlias, rootTypeName, keyAliasPrefix);
       out += value == null ? '' : String(value);
     }
   }

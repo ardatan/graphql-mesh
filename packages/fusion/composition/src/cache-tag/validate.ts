@@ -13,6 +13,7 @@ import {
   validateFieldArgPathIsLeaf,
   validateObjectFieldPathIsLeaf,
 } from './subgraph-index.js';
+import { reportDisallowedCacheTagLocations } from './validate-locations.js';
 
 function extractAndValidateFormatArg(
   directive: ConstDirectiveNode,
@@ -31,8 +32,8 @@ function extractAndValidateFormatArg(
       return undefined;
     }
   }
-  const formatArg = directive.arguments?.find(a => a.name.value === 'format');
-  if (!formatArg) {
+  const formatArgs = (directive.arguments || []).filter(a => a.name.value === 'format');
+  if (formatArgs.length === 0) {
     errors.push(
       cacheTagError(
         subgraphName,
@@ -41,6 +42,13 @@ function extractAndValidateFormatArg(
     );
     return undefined;
   }
+  if (formatArgs.length > 1) {
+    errors.push(
+      cacheTagError(subgraphName, `Duplicate argument "format" on @cacheTag at ${targetLabel}`),
+    );
+    return undefined;
+  }
+  const formatArg = formatArgs[0];
   if (formatArg.value.kind !== Kind.STRING) {
     errors.push(
       cacheTagError(
@@ -216,83 +224,13 @@ export function validateSubgraphCacheTags(
     }
   };
 
-  const reportInvalidLocation = (
-    locationLabel: string,
-    directives?: readonly ConstDirectiveNode[],
-  ) => {
-    for (const dir of directives || []) {
-      if (cacheTagLocalNames.has(dir.name.value)) {
-        errors.push(
-          cacheTagError(
-            subgraphName,
-            `@cacheTag on ${locationLabel} is not allowed; @cacheTag is only valid on root query fields and resolvable entity object types`,
-          ),
-        );
-      }
-    }
-  };
-
   for (const def of doc.definitions) {
-    switch (def.kind) {
-      case Kind.OBJECT_TYPE_DEFINITION:
-      case Kind.OBJECT_TYPE_EXTENSION:
-        validateObjectNode(def);
-        for (const field of def.fields || []) {
-          for (const arg of field.arguments || []) {
-            reportInvalidLocation(
-              `argument "${def.name.value}.${field.name.value}(${arg.name.value}:)"`,
-              arg.directives,
-            );
-          }
-        }
-        break;
-      case Kind.INTERFACE_TYPE_DEFINITION:
-      case Kind.INTERFACE_TYPE_EXTENSION:
-        reportInvalidLocation(`interface "${def.name.value}"`, def.directives);
-        for (const field of def.fields || []) {
-          reportInvalidLocation(
-            `interface field "${def.name.value}.${field.name.value}"`,
-            field.directives,
-          );
-          for (const arg of field.arguments || []) {
-            reportInvalidLocation(
-              `argument "${def.name.value}.${field.name.value}(${arg.name.value}:)"`,
-              arg.directives,
-            );
-          }
-        }
-        break;
-      case Kind.UNION_TYPE_DEFINITION:
-      case Kind.UNION_TYPE_EXTENSION:
-        reportInvalidLocation(`union "${def.name.value}"`, def.directives);
-        break;
-      case Kind.ENUM_TYPE_DEFINITION:
-      case Kind.ENUM_TYPE_EXTENSION:
-        reportInvalidLocation(`enum "${def.name.value}"`, def.directives);
-        for (const val of def.values || []) {
-          reportInvalidLocation(`enum value "${def.name.value}.${val.name.value}"`, val.directives);
-        }
-        break;
-      case Kind.SCALAR_TYPE_DEFINITION:
-      case Kind.SCALAR_TYPE_EXTENSION:
-        reportInvalidLocation(`scalar "${def.name.value}"`, def.directives);
-        break;
-      case Kind.INPUT_OBJECT_TYPE_DEFINITION:
-      case Kind.INPUT_OBJECT_TYPE_EXTENSION:
-        reportInvalidLocation(`input object "${def.name.value}"`, def.directives);
-        for (const field of def.fields || []) {
-          reportInvalidLocation(
-            `input field "${def.name.value}.${field.name.value}"`,
-            field.directives,
-          );
-        }
-        break;
-      case Kind.SCHEMA_DEFINITION:
-      case Kind.SCHEMA_EXTENSION:
-        reportInvalidLocation('schema', def.directives);
-        break;
+    if (def.kind === Kind.OBJECT_TYPE_DEFINITION || def.kind === Kind.OBJECT_TYPE_EXTENSION) {
+      validateObjectNode(def);
     }
   }
+
+  reportDisallowedCacheTagLocations(subgraphName, doc, cacheTagLocalNames, errors);
 
   return collected;
 }

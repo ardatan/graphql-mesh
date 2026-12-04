@@ -633,6 +633,9 @@ function getCacheForResponseCache(
       if (tags) {
         pendingTagsByCacheKey?.delete(responseId);
         for (const tag of tags) {
+          if (tag.length === 0) {
+            continue;
+          }
           const entryId = getCacheTagEntryId(tag);
           const job1 = meshCache.set(`response-cache:${entryId}:${responseId}`, {}, ttlConfig);
           const job2 = meshCache.set(`response-cache:${responseId}:${entryId}`, {}, ttlConfig);
@@ -959,6 +962,7 @@ export default function useMeshResponseCache(
         operationTagsByContext,
         invalidateViaMutation: options.invalidateViaMutation,
         meshCache: options.cache,
+        log: (options as ResponseCacheConfig).log,
       });
     }
     return envelopOnExecute?.call(this, payload);

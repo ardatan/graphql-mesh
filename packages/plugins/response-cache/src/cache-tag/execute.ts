@@ -1,11 +1,13 @@
 import type { DocumentNode, ExecutionArgs, ExecutionResult, GraphQLSchema } from 'graphql';
 import { getOperationAST } from 'graphql';
 import { isAsyncIterable } from '@envelop/core';
+import type { Logger } from '@graphql-hive/logger';
 import type { KeyValueCache } from '@graphql-mesh/types';
-import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { extractEntityCacheTagsAndStripResult } from './extract-tags.js';
 import { injectCacheTagKeyFields } from './inject-keys.js';
 import { collectQueryFieldCacheTags } from './query-tags.js';
+import { collectResponseKeyFieldNames } from './response-keys.js';
 import { getSchemaCacheTagHints } from './schema-hints.js';
 import { invalidateResponseCacheByTags } from './storage.js';
 
@@ -24,6 +26,7 @@ export function applyCacheTagExecuteHooks(params: {
   operationTagsByContext: WeakMap<object, Set<string>>;
   invalidateViaMutation?: boolean;
   meshCache?: KeyValueCache;
+  log?: Logger;
 }): void {
   const {
     schema,
@@ -36,6 +39,7 @@ export function applyCacheTagExecuteHooks(params: {
     operationTagsByContext,
     invalidateViaMutation,
     meshCache,
+    log,
   } = params;
 
   const cacheTagHints = getSchemaCacheTagHints(schema);
@@ -56,15 +60,16 @@ export function applyCacheTagExecuteHooks(params: {
       operationTagsByContext.set(context as object, queryTags);
     }
     if (cacheTagHints.hasAnyObjectTags) {
+      const responseKeyToFieldNames = collectResponseKeyFieldNames(document, schema, operationName);
       setExecuteFn(execArgs => {
-        const augmentedDoc = injectCacheTagKeyFields(
+        const injected = injectCacheTagKeyFields(
           execArgs.document,
           execArgs.schema,
           cacheTagHints,
           execArgs.operationName,
         );
         return handleMaybePromise(
-          () => executeFn({ ...execArgs, document: augmentedDoc }),
+          () => executeFn({ ...execArgs, document: injected.document }),
           execResult => {
             if (!execResult || isAsyncIterable(execResult) || !execResult.data) {
               return execResult;
@@ -72,6 +77,12 @@ export function applyCacheTagExecuteHooks(params: {
             const { data, tags } = extractEntityCacheTagsAndStripResult(
               execResult.data,
               cacheTagHints,
+              {
+                didInject: injected.didInject,
+                keyAliasPrefix: injected.keyAliasPrefix,
+                typenameAlias: injected.typenameAlias,
+                responseKeyToFieldNames,
+              },
             );
             if (context && typeof context === 'object' && tags.size > 0) {
               let existing = operationTagsByContext.get(context as object);
@@ -97,15 +108,24 @@ export function applyCacheTagExecuteHooks(params: {
     cacheTagHints.hasAnyObjectTags &&
     meshCache
   ) {
+    const responseKeyToFieldNames = collectResponseKeyFieldNames(document, schema, operationName);
+    const logInvalidationFailure = (err: unknown) => {
+      if (log?.error) {
+        log.error(
+          err,
+          '[useMeshResponseCache] Failed to invalidate @cacheTag entries after mutation',
+        );
+      }
+    };
     setExecuteFn(execArgs => {
-      const augmentedDoc = injectCacheTagKeyFields(
+      const injected = injectCacheTagKeyFields(
         execArgs.document,
         execArgs.schema,
         cacheTagHints,
         execArgs.operationName,
       );
       return handleMaybePromise(
-        () => executeFn({ ...execArgs, document: augmentedDoc }),
+        () => executeFn({ ...execArgs, document: injected.document }),
         execResult => {
           if (!execResult || isAsyncIterable(execResult) || !execResult.data) {
             return execResult;
@@ -113,13 +133,29 @@ export function applyCacheTagExecuteHooks(params: {
           const { data, tags } = extractEntityCacheTagsAndStripResult(
             execResult.data,
             cacheTagHints,
+            {
+              didInject: injected.didInject,
+              keyAliasPrefix: injected.keyAliasPrefix,
+              typenameAlias: injected.typenameAlias,
+              responseKeyToFieldNames,
+            },
           );
           const cleanedResult = { ...execResult, data };
           if (tags.size > 0) {
-            return handleMaybePromise(
-              () => invalidateResponseCacheByTags(meshCache, tags),
-              () => cleanedResult,
-            );
+            try {
+              const invalidation = invalidateResponseCacheByTags(meshCache, tags);
+              if (isPromise(invalidation)) {
+                return invalidation.then(
+                  () => cleanedResult,
+                  err => {
+                    logInvalidationFailure(err);
+                    return cleanedResult;
+                  },
+                );
+              }
+            } catch (err) {
+              logInvalidationFailure(err);
+            }
           }
           return cleanedResult;
         },

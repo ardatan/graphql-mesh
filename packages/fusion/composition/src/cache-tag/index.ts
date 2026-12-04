@@ -5,4 +5,8 @@ export {
   type CollectedSubgraphCacheTags,
   type ParseCacheTagFormatResult,
 } from './format.js';
-export { CACHE_TAG_SUPERGRAPH_SPEC, stampCacheTagsOnSupergraph } from './stamp.js';
+export {
+  CACHE_TAG_SUPERGRAPH_SPEC,
+  stampCacheTagsOnSupergraph,
+  type StampCacheTagsResult,
+} from './stamp.js';

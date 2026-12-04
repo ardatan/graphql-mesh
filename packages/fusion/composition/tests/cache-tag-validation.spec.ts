@@ -177,6 +177,34 @@ describe('Federation v2.12 @cacheTag validation', () => {
         `,
         pattern: /non-empty string/,
       },
+      {
+        name: 'duplicate format argument',
+        sdl: `
+          extend schema @link(url: "https://specs.apollo.dev/federation/v2.12", import: ["@cacheTag"])
+          type Query { hello: String @cacheTag(format: "first", format: "second") }
+        `,
+        pattern: /Duplicate argument "format"/,
+      },
+      {
+        name: 'directive definition argument location',
+        sdl: `
+          extend schema @link(url: "https://specs.apollo.dev/federation/v2.12", import: ["@cacheTag"])
+          directive @example(value: String @cacheTag(format: "bad")) on FIELD_DEFINITION
+          type Query { hello: String }
+        `,
+        pattern: /directive argument "@example\(value:\)"/,
+      },
+      {
+        name: 'schema location with local directive def on SCHEMA',
+        sdl: `
+          extend schema
+            @link(url: "https://specs.apollo.dev/federation/v2.12", import: ["@cacheTag"])
+            @cacheTag(format: "bad")
+          directive @cacheTag(format: String!) on SCHEMA
+          type Query { hello: String }
+        `,
+        pattern: /@cacheTag on schema is not allowed/,
+      },
     ];
 
     for (const testCase of invalidCases) {
@@ -189,5 +217,60 @@ describe('Federation v2.12 @cacheTag validation', () => {
       expect(result.errors?.length).toBeGreaterThan(0);
       expect(result.errors!.map(e => e.message).join('\n')).toMatch(testCase.pattern);
     }
+  });
+
+  it('keeps non-@-prefixed cacheTag imports and aliases unstripped so Guild rejects them', () => {
+    for (const importExpr of ['["cacheTag"]', '[{ name: "@cacheTag", as: "myTag" }]']) {
+      const result = composeAnnotatedSubgraphs([
+        {
+          name: 'badimport',
+          typeDefs: parse(/* GraphQL */ `
+            extend schema
+              @link(url: "https://specs.apollo.dev/federation/v2.12", import: ${importExpr})
+
+            type Query {
+              hello: String
+            }
+          `),
+        },
+      ]);
+      expect(result.errors?.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('rejects @cacheTag $args referencing an argument dropped from a shared Query field', () => {
+    const a = {
+      name: 'a',
+      typeDefs: parse(/* GraphQL */ `
+        extend schema
+          @link(
+            url: "https://specs.apollo.dev/federation/v2.12"
+            import: ["@shareable", "@cacheTag"]
+          )
+
+        type Query {
+          products(region: String): [String!]!
+            @shareable
+            @cacheTag(format: "products-{$args.region}")
+        }
+      `),
+    };
+    const b = {
+      name: 'b',
+      typeDefs: parse(/* GraphQL */ `
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.12", import: ["@shareable"])
+
+        type Query {
+          products: [String!]! @shareable
+        }
+      `),
+    };
+
+    const result = composeAnnotatedSubgraphs([a, b]);
+    expect(result.errors?.length).toBeGreaterThan(0);
+    expect(result.errors!.map(e => e.message).join('\n')).toMatch(
+      /composed field "Query\.products".*unknown argument "region"/,
+    );
   });
 });

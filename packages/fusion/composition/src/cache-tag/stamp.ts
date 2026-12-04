@@ -1,43 +1,48 @@
-import type {
-  ConstArgumentNode,
-  ConstDirectiveNode,
-  ConstValueNode,
-  DocumentNode,
-  EnumTypeDefinitionNode,
-} from 'graphql';
+import type { GraphQLError } from 'graphql';
 import { Kind, parse, print, visit } from 'graphql';
-import { astFromValueUntyped } from '@graphql-tools/utils';
-import { prepareJoinDirectiveArgs } from '../ast-from-value-block.js';
-import { getQueryTypeName, getStringArg, type CollectedSubgraphCacheTags } from './format.js';
+import {
+  cacheTagError,
+  getQueryTypeName,
+  parseCacheTagFormat,
+  type CollectedSubgraphCacheTags,
+} from './format.js';
+import {
+  buildCacheTagJoinDirective,
+  CACHE_TAG_SUPERGRAPH_SPEC,
+  ensureCacheTagSupergraphLinks,
+  JOIN_DIRECTIVE_DEFS,
+  readJoinGraphMaps,
+} from './stamp-ast.js';
+import { buildSubgraphIndex, validateFieldArgPathIsLeaf } from './subgraph-index.js';
 
-export const CACHE_TAG_SUPERGRAPH_SPEC = 'https://specs.apollo.dev/cacheTag/v0.1';
-const JOIN_V05 = 'https://specs.apollo.dev/join/v0.5';
+export { CACHE_TAG_SUPERGRAPH_SPEC };
 
-const JOIN_DIRECTIVE_DEFS = /* GraphQL */ `
-  directive @join__directive(
-    graphs: [join__Graph!]
-    name: String!
-    args: join__DirectiveArguments
-  ) repeatable on SCHEMA | OBJECT | INTERFACE | FIELD_DEFINITION
-  scalar join__DirectiveArguments
-`;
+export interface StampCacheTagsResult {
+  supergraphSdl: string;
+  errors: GraphQLError[];
+}
 
 /**
  * Stamp collected Federation v2.12 `@cacheTag` directives onto the composed
  * supergraph using the canonical `@join__directive(graphs:, name: "cacheTag", args: { format })`
  * form and `@link(url: "https://specs.apollo.dev/cacheTag/v0.1", for: EXECUTION)`.
+ *
+ * Validates that every `$args` placeholder on a merged Query field still resolves
+ * against the composed supergraph field arguments before stamping.
  */
 export function stampCacheTagsOnSupergraph(
   supergraphSdl: string,
   collectedBySubgraph: Map<string, CollectedSubgraphCacheTags>,
-): string {
+): StampCacheTagsResult {
   if (collectedBySubgraph.size === 0) {
-    return supergraphSdl;
+    return { supergraphSdl, errors: [] };
   }
 
   const document = parse(supergraphSdl, { noLocation: true });
-  const subgraphToGraphEnum = readJoinGraphNameToEnum(document);
+  const { subgraphToGraphEnum, graphEnumToSubgraph } = readJoinGraphMaps(document);
   const supergraphQueryTypeName = getQueryTypeName(document);
+  const supergraphIndex = buildSubgraphIndex(document, new Set());
+  const errors: GraphQLError[] = [];
 
   // Merge identical formats across subgraphs into one @join__directive with combined graphs list.
   const objectTags = new Map<string, Map<string, Set<string>>>();
@@ -81,7 +86,7 @@ export function stampCacheTagsOnSupergraph(
   }
 
   if (objectTags.size === 0 && queryFieldTags.size === 0) {
-    return supergraphSdl;
+    return { supergraphSdl, errors: [] };
   }
 
   let stampedAny = false;
@@ -109,6 +114,31 @@ export function stampCacheTagsOnSupergraph(
           }
           const fieldDirectives = field.directives ? [...field.directives] : [];
           for (const [format, graphs] of fieldFormats) {
+            const parsed = parseCacheTagFormat(format);
+            let missingArg = false;
+            if (parsed.ok) {
+              for (const placeholder of parsed.placeholders) {
+                if (placeholder.root !== '$args') {
+                  continue;
+                }
+                const issue = validateFieldArgPathIsLeaf(supergraphIndex, field, placeholder.path);
+                if (issue) {
+                  missingArg = true;
+                  const subgraphLabel = [...graphs]
+                    .map(g => graphEnumToSubgraph.get(g) ?? g)
+                    .join(', ');
+                  errors.push(
+                    cacheTagError(
+                      subgraphLabel,
+                      `Invalid @cacheTag(format: "${format}") on composed field "${supergraphQueryTypeName}.${field.name.value}": "{${placeholder.raw}}" ${issue}`,
+                    ),
+                  );
+                }
+              }
+            }
+            if (missingArg) {
+              continue;
+            }
             fieldDirectives.push(buildCacheTagJoinDirective([...graphs], format));
             fieldsChanged = true;
             stampedAny = true;
@@ -128,8 +158,12 @@ export function stampCacheTagsOnSupergraph(
     },
   });
 
+  if (errors.length > 0) {
+    return { supergraphSdl, errors };
+  }
+
   if (!stampedAny) {
-    return supergraphSdl;
+    return { supergraphSdl, errors: [] };
   }
 
   let schemaUpdated = false;
@@ -183,111 +217,5 @@ export function stampCacheTagsOnSupergraph(
     }
   }
 
-  return print(nextDoc).trim();
-}
-
-function buildCacheTagJoinDirective(graphs: string[], format: string): ConstDirectiveNode {
-  const argsNode = astFromValueUntyped(prepareJoinDirectiveArgs({ format })) as ConstValueNode;
-  return {
-    kind: Kind.DIRECTIVE,
-    name: { kind: Kind.NAME, value: 'join__directive' },
-    arguments: [
-      {
-        kind: Kind.ARGUMENT,
-        name: { kind: Kind.NAME, value: 'graphs' },
-        value: {
-          kind: Kind.LIST,
-          values: graphs.map(g => ({ kind: Kind.ENUM, value: g })),
-        },
-      },
-      {
-        kind: Kind.ARGUMENT,
-        name: { kind: Kind.NAME, value: 'name' },
-        value: { kind: Kind.STRING, value: 'cacheTag' },
-      },
-      {
-        kind: Kind.ARGUMENT,
-        name: { kind: Kind.NAME, value: 'args' },
-        value: argsNode,
-      },
-    ],
-  };
-}
-
-function ensureCacheTagSupergraphLinks(
-  directives: readonly ConstDirectiveNode[] | undefined,
-): ConstDirectiveNode[] {
-  let hasCacheTagLink = false;
-  const next = (directives || []).map(dir => {
-    if (dir.name.value !== 'link') {
-      return dir;
-    }
-    const url = getStringArg(dir, 'url');
-    if (
-      url === CACHE_TAG_SUPERGRAPH_SPEC ||
-      url?.startsWith('https://specs.apollo.dev/cacheTag/')
-    ) {
-      hasCacheTagLink = true;
-      return dir;
-    }
-    if (url?.startsWith('https://specs.apollo.dev/join/') && url !== JOIN_V05) {
-      const joinUrlArg: ConstArgumentNode = {
-        kind: Kind.ARGUMENT,
-        name: { kind: Kind.NAME, value: 'url' },
-        value: { kind: Kind.STRING, value: JOIN_V05 },
-      };
-      return {
-        ...dir,
-        arguments: (dir.arguments || []).map(arg => (arg.name.value === 'url' ? joinUrlArg : arg)),
-      };
-    }
-    return dir;
-  });
-
-  if (!hasCacheTagLink) {
-    const cacheTagLink: ConstDirectiveNode = {
-      kind: Kind.DIRECTIVE,
-      name: { kind: Kind.NAME, value: 'link' },
-      arguments: [
-        {
-          kind: Kind.ARGUMENT,
-          name: { kind: Kind.NAME, value: 'url' },
-          value: { kind: Kind.STRING, value: CACHE_TAG_SUPERGRAPH_SPEC },
-        },
-        {
-          kind: Kind.ARGUMENT,
-          name: { kind: Kind.NAME, value: 'for' },
-          value: { kind: Kind.ENUM, value: 'EXECUTION' },
-        },
-      ],
-    };
-    const lastLinkIndex = next.reduce(
-      (last, dir, idx) => (dir.name.value === 'link' ? idx : last),
-      -1,
-    );
-    if (lastLinkIndex >= 0) {
-      next.splice(lastLinkIndex + 1, 0, cacheTagLink);
-    } else {
-      next.push(cacheTagLink);
-    }
-  }
-
-  return next;
-}
-
-function readJoinGraphNameToEnum(document: DocumentNode): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const def of document.definitions) {
-    if (def.kind !== Kind.ENUM_TYPE_DEFINITION || def.name.value !== 'join__Graph') {
-      continue;
-    }
-    for (const value of (def as EnumTypeDefinitionNode).values || []) {
-      const graphDir = value.directives?.find(d => d.name.value === 'join__graph');
-      const name = graphDir ? getStringArg(graphDir, 'name') : value.name.value;
-      if (name) {
-        map.set(name, value.name.value);
-      }
-    }
-  }
-  return map;
+  return { supergraphSdl: print(nextDoc).trim(), errors: [] };
 }

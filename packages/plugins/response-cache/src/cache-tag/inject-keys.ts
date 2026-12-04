@@ -1,11 +1,9 @@
 import type {
   DocumentNode,
   FieldNode,
-  FragmentDefinitionNode,
   GraphQLSchema,
   InlineFragmentNode,
   SelectionNode,
-  SelectionSetNode,
 } from 'graphql';
 import {
   getOperationAST,
@@ -17,8 +15,16 @@ import {
   visit,
   visitWithTypeInfo,
 } from 'graphql';
+import { allocateNonConflictingAliases, inspectOperationDocument } from './response-keys.js';
 import type { SchemaCacheTagHints } from './schema-hints.js';
 import { CACHE_TAG_KEY_ALIAS_PREFIX, CACHE_TAG_TYPENAME_ALIAS } from './template.js';
+
+export interface InjectCacheTagKeysResult {
+  document: DocumentNode;
+  didInject: boolean;
+  keyAliasPrefix: string;
+  typenameAlias: string;
+}
 
 interface KeyPathNode {
   children: Map<string, KeyPathNode>;
@@ -27,6 +33,7 @@ interface KeyPathNode {
 function buildKeyPathFieldNodes(
   paths: string[][],
   typeName: string,
+  keyAliasPrefix: string,
   existingAliases?: Set<string>,
 ): FieldNode[] {
   const root: KeyPathNode = { children: new Map() };
@@ -48,8 +55,8 @@ function buildKeyPathFieldNodes(
       // Scope top-level injected aliases by concrete type name so union/interface
       // members with same-named key fields of different types never fail FieldsInSetCanMerge.
       const alias = isTopLevel
-        ? `${CACHE_TAG_KEY_ALIAS_PREFIX}${typeName}__${fieldName}`
-        : `${CACHE_TAG_KEY_ALIAS_PREFIX}${fieldName}`;
+        ? `${keyAliasPrefix}${typeName}__${fieldName}`
+        : `${keyAliasPrefix}${fieldName}`;
       if (isTopLevel && existingAliases?.has(alias)) {
         continue;
       }
@@ -73,46 +80,6 @@ function buildKeyPathFieldNodes(
   return toFieldNodes(root, true);
 }
 
-function collectReachableFragmentsAndIncremental(
-  document: DocumentNode,
-  operation: ReturnType<typeof getOperationAST>,
-): { reachableFragments: Set<string>; hasIncremental: boolean } {
-  const fragmentsByName = new Map<string, FragmentDefinitionNode>();
-  for (const def of document.definitions) {
-    if (def.kind === Kind.FRAGMENT_DEFINITION) {
-      fragmentsByName.set(def.name.value, def);
-    }
-  }
-  const reachableFragments = new Set<string>();
-  let hasIncremental = false;
-
-  const inspect = (node: SelectionSetNode) => {
-    visit(node, {
-      Directive(dir) {
-        if (dir.name.value === 'defer' || dir.name.value === 'stream') {
-          hasIncremental = true;
-        }
-      },
-      FragmentSpread(spread) {
-        const fragName = spread.name.value;
-        if (reachableFragments.has(fragName)) {
-          return;
-        }
-        const frag = fragmentsByName.get(fragName);
-        if (frag) {
-          reachableFragments.add(fragName);
-          inspect(frag.selectionSet);
-        }
-      },
-    });
-  };
-
-  if (operation) {
-    inspect(operation.selectionSet);
-  }
-  return { reachableFragments, hasIncremental };
-}
-
 function hasUnconditionalUnaliasedField(
   selections: readonly SelectionNode[],
   fieldName: string,
@@ -131,22 +98,30 @@ export function injectCacheTagKeyFields(
   schema: GraphQLSchema,
   hints: SchemaCacheTagHints,
   operationName?: string | null,
-): DocumentNode {
+): InjectCacheTagKeysResult {
+  const noop: InjectCacheTagKeysResult = {
+    document,
+    didInject: false,
+    keyAliasPrefix: CACHE_TAG_KEY_ALIAS_PREFIX,
+    typenameAlias: CACHE_TAG_TYPENAME_ALIAS,
+  };
   if (!hints.hasAnyObjectTags) {
-    return document;
+    return noop;
   }
   const operation = getOperationAST(document, operationName ?? undefined);
   if (!operation || operation.operation === 'subscription') {
-    return document;
+    return noop;
   }
 
-  const { reachableFragments, hasIncremental } = collectReachableFragmentsAndIncremental(
+  const { reachableFragments, hasIncremental, clientResponseKeys } = inspectOperationDocument(
     document,
     operation,
   );
   if (hasIncremental) {
-    return document;
+    return noop;
   }
+
+  const { keyAliasPrefix, typenameAlias } = allocateNonConflictingAliases(clientResponseKeys);
 
   const rootTypeNames = new Set<string>();
   const queryType = schema.getQueryType();
@@ -178,98 +153,108 @@ export function injectCacheTagKeyFields(
           return undefined;
         },
       },
-      SelectionSet(node) {
-        const parentType = typeInfo.getParentType();
-        if (!parentType || rootTypeNames.has(parentType.name)) {
-          return undefined;
-        }
+      // Append injected selections on `leave` so generated key-path selections are
+      // never revisited (prevents infinite recursion on cyclic tagged entity keys).
+      SelectionSet: {
+        leave(node) {
+          const parentType = typeInfo.getParentType();
+          if (!parentType || rootTypeNames.has(parentType.name)) {
+            return undefined;
+          }
 
-        if (isObjectType(parentType)) {
-          const templates = hints.objectTypes.get(parentType.name);
-          if (!templates?.length) {
-            return undefined;
-          }
-          const neededPaths: string[][] = [];
-          for (const template of templates) {
-            for (const path of template.keyPaths) {
-              if (path.length === 1 && hasUnconditionalUnaliasedField(node.selections, path[0])) {
-                continue;
-              }
-              neededPaths.push(path);
-            }
-          }
-          if (neededPaths.length === 0) {
-            return undefined;
-          }
-          const existingAliases = new Set<string>();
-          for (const sel of node.selections) {
-            if (sel.kind === Kind.FIELD && sel.alias) {
-              existingAliases.add(sel.alias.value);
-            }
-          }
-          const injectedFields = buildKeyPathFieldNodes(
-            neededPaths,
-            parentType.name,
-            existingAliases,
-          );
-          if (injectedFields.length === 0) {
-            return undefined;
-          }
-          changed = true;
-          return {
-            ...node,
-            selections: [...node.selections, ...injectedFields],
-          };
-        }
-
-        if (isInterfaceType(parentType) || isUnionType(parentType)) {
-          const possibleTypes = schema.getPossibleTypes(parentType);
-          const extraFragments: InlineFragmentNode[] = [];
-          for (const concrete of possibleTypes) {
-            const templates = hints.objectTypes.get(concrete.name);
+          if (isObjectType(parentType)) {
+            const templates = hints.objectTypes.get(parentType.name);
             if (!templates?.length) {
-              continue;
+              return undefined;
             }
-            const keyPaths: string[][] = [];
+            const neededPaths: string[][] = [];
             for (const template of templates) {
               for (const path of template.keyPaths) {
-                keyPaths.push(path);
+                if (path.length === 1 && hasUnconditionalUnaliasedField(node.selections, path[0])) {
+                  continue;
+                }
+                neededPaths.push(path);
               }
             }
-            const fragSelections: SelectionNode[] = [
-              {
-                kind: Kind.FIELD,
-                alias: { kind: Kind.NAME, value: CACHE_TAG_TYPENAME_ALIAS },
-                name: { kind: Kind.NAME, value: '__typename' },
-              },
-              ...buildKeyPathFieldNodes(keyPaths, concrete.name),
-            ];
-            extraFragments.push({
-              kind: Kind.INLINE_FRAGMENT,
-              typeCondition: {
-                kind: Kind.NAMED_TYPE,
-                name: { kind: Kind.NAME, value: concrete.name },
-              },
-              selectionSet: {
-                kind: Kind.SELECTION_SET,
-                selections: fragSelections,
-              },
-            });
+            if (neededPaths.length === 0) {
+              return undefined;
+            }
+            const existingAliases = new Set<string>();
+            for (const sel of node.selections) {
+              if (sel.kind === Kind.FIELD && sel.alias) {
+                existingAliases.add(sel.alias.value);
+              }
+            }
+            const injectedFields = buildKeyPathFieldNodes(
+              neededPaths,
+              parentType.name,
+              keyAliasPrefix,
+              existingAliases,
+            );
+            if (injectedFields.length === 0) {
+              return undefined;
+            }
+            changed = true;
+            return {
+              ...node,
+              selections: [...node.selections, ...injectedFields],
+            };
           }
-          if (extraFragments.length === 0) {
-            return undefined;
-          }
-          changed = true;
-          return {
-            ...node,
-            selections: [...node.selections, ...extraFragments],
-          };
-        }
 
-        return undefined;
+          if (isInterfaceType(parentType) || isUnionType(parentType)) {
+            const possibleTypes = schema.getPossibleTypes(parentType);
+            const extraFragments: InlineFragmentNode[] = [];
+            for (const concrete of possibleTypes) {
+              const templates = hints.objectTypes.get(concrete.name);
+              if (!templates?.length) {
+                continue;
+              }
+              const keyPaths: string[][] = [];
+              for (const template of templates) {
+                for (const path of template.keyPaths) {
+                  keyPaths.push(path);
+                }
+              }
+              const fragSelections: SelectionNode[] = [
+                {
+                  kind: Kind.FIELD,
+                  alias: { kind: Kind.NAME, value: typenameAlias },
+                  name: { kind: Kind.NAME, value: '__typename' },
+                },
+                ...buildKeyPathFieldNodes(keyPaths, concrete.name, keyAliasPrefix),
+              ];
+              extraFragments.push({
+                kind: Kind.INLINE_FRAGMENT,
+                typeCondition: {
+                  kind: Kind.NAMED_TYPE,
+                  name: { kind: Kind.NAME, value: concrete.name },
+                },
+                selectionSet: {
+                  kind: Kind.SELECTION_SET,
+                  selections: fragSelections,
+                },
+              });
+            }
+            if (extraFragments.length === 0) {
+              return undefined;
+            }
+            changed = true;
+            return {
+              ...node,
+              selections: [...node.selections, ...extraFragments],
+            };
+          }
+
+          return undefined;
+        },
       },
     }),
   );
 
-  return changed ? nextDoc : document;
+  return {
+    document: changed ? nextDoc : document,
+    didInject: changed,
+    keyAliasPrefix,
+    typenameAlias,
+  };
 }

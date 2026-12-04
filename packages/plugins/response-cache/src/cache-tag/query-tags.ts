@@ -6,9 +6,11 @@ import type {
   SelectionSetNode,
 } from 'graphql';
 import {
+  doTypesOverlap,
   getArgumentValues,
   getOperationAST,
   getVariableValues,
+  isCompositeType,
   Kind,
   valueFromASTUntyped,
 } from 'graphql';
@@ -149,11 +151,23 @@ export function collectQueryFieldCacheTags(params: {
           }
         }
         for (const template of templates) {
-          tags.add(renderTemplate(template, args, false));
+          const rendered = renderTemplate(template, args, false);
+          if (rendered.length > 0) {
+            tags.add(rendered);
+          }
         }
       } else if (selection.kind === Kind.INLINE_FRAGMENT) {
-        if (!selection.typeCondition || selection.typeCondition.name.value === queryType.name) {
+        if (!selection.typeCondition) {
           walkRootSelectionSet(selection.selectionSet);
+        } else {
+          const condType = schema.getType(selection.typeCondition.name.value);
+          if (
+            condType &&
+            isCompositeType(condType) &&
+            doTypesOverlap(schema, queryType, condType)
+          ) {
+            walkRootSelectionSet(selection.selectionSet);
+          }
         }
       } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
         const fragName = selection.name.value;
@@ -161,9 +175,16 @@ export function collectQueryFieldCacheTags(params: {
           continue;
         }
         const fragment = fragmentsByName.get(fragName);
-        if (fragment && fragment.typeCondition.name.value === queryType.name) {
-          visitedFragments.add(fragName);
-          walkRootSelectionSet(fragment.selectionSet);
+        if (fragment) {
+          const condType = schema.getType(fragment.typeCondition.name.value);
+          if (
+            condType &&
+            isCompositeType(condType) &&
+            doTypesOverlap(schema, queryType, condType)
+          ) {
+            visitedFragments.add(fragName);
+            walkRootSelectionSet(fragment.selectionSet);
+          }
         }
       }
     }

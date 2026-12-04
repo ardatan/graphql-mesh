@@ -122,27 +122,29 @@ export function findImportedLocalName(
     return undefined;
   }
   const values = importArg.value.kind === Kind.LIST ? importArg.value.values : [importArg.value];
-  const bareCanonical = canonicalName.startsWith('@') ? canonicalName.slice(1) : canonicalName;
+  const isDirective = canonicalName.startsWith('@');
+  const bareCanonical = isDirective ? canonicalName.slice(1) : canonicalName;
   for (const item of values) {
-    if (
-      item.kind === Kind.STRING &&
-      (item.value === canonicalName || item.value === bareCanonical)
-    ) {
+    if (item.kind === Kind.STRING && item.value === canonicalName) {
       return bareCanonical;
     }
     if (item.kind === Kind.OBJECT) {
       const nameField = item.fields.find(f => f.name.value === 'name');
-      if (
-        nameField?.value.kind !== Kind.STRING ||
-        (nameField.value.value !== canonicalName && nameField.value.value !== bareCanonical)
-      ) {
+      if (nameField?.value.kind !== Kind.STRING || nameField.value.value !== canonicalName) {
         continue;
       }
       const asField = item.fields.find(f => f.name.value === 'as');
-      if (asField?.value.kind === Kind.STRING && asField.value.value.length > 0) {
-        return asField.value.value.startsWith('@')
-          ? asField.value.value.slice(1)
-          : asField.value.value;
+      if (asField) {
+        if (asField.value.kind !== Kind.STRING || asField.value.value.length === 0) {
+          continue;
+        }
+        if (isDirective) {
+          if (!asField.value.value.startsWith('@') || asField.value.value.length === 1) {
+            continue;
+          }
+          return asField.value.value.slice(1);
+        }
+        return asField.value.value;
       }
       return bareCanonical;
     }

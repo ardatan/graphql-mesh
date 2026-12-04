@@ -1044,16 +1044,13 @@ export function composeSubgraphs(
 }
 
 export function composeAnnotatedSubgraphs(annotatedSubgraphs: ServiceDefinition[]) {
-  // Collect SCHEMA directives per subgraph before Guild composition (Guild's
-  // createSchemaNode only emits @link on the supergraph schema node), then stamp
-  // them back onto the composed supergraph schema node before finalization.
-  const { subgraphs: strippedSubgraphs, collectedBySubgraph } =
-    collectSchemaDirectivesBeforeGuild(annotatedSubgraphs);
+  // Validate and collect Federation v2.12+ @cacheTag before lifting SCHEMA directives
+  // so an invalid schema-level @cacheTag application cannot bypass validation.
   const {
     subgraphs: cacheTagPreparedSubgraphs,
     collectedBySubgraph: collectedCacheTags,
     errors: cacheTagErrors,
-  } = collectCacheTagsBeforeGuild(strippedSubgraphs);
+  } = collectCacheTagsBeforeGuild(annotatedSubgraphs);
   if (cacheTagErrors.length) {
     return {
       errors: cacheTagErrors,
@@ -1061,10 +1058,15 @@ export function composeAnnotatedSubgraphs(annotatedSubgraphs: ServiceDefinition[
       annotatedSubgraphs,
     };
   }
+  // Collect SCHEMA directives per subgraph before Guild composition (Guild's
+  // createSchemaNode only emits @link on the supergraph schema node), then stamp
+  // them back onto the composed supergraph schema node before finalization.
+  const { subgraphs: strippedSubgraphs, collectedBySubgraph } =
+    collectSchemaDirectivesBeforeGuild(cacheTagPreparedSubgraphs);
   // Guild needs `@composeDirective(name: "@connect")` (+ connect def if missing).
   // Loaders already print connect defs; composeDirective is Guild-only.
   const guildSubgraphs = clampFederationLinkVersions(
-    prepareConnectorsBeforeGuild(cacheTagPreparedSubgraphs),
+    prepareConnectorsBeforeGuild(strippedSubgraphs),
   );
   const composedSupergraphSdl = composeServices(guildSubgraphs);
   const rawSupergraphSdl = composedSupergraphSdl.supergraphSdl?.trim();
@@ -1075,11 +1077,24 @@ export function composeAnnotatedSubgraphs(annotatedSubgraphs: ServiceDefinition[
   const withMeshJoins = withConnectors
     ? finalizeMeshJoinDirectives(withConnectors)
     : withConnectors;
+  if (!withMeshJoins) {
+    return {
+      ...composedSupergraphSdl,
+      supergraphSdl: withMeshJoins,
+      annotatedSubgraphs,
+    };
+  }
+  const cacheTagStamped = stampCacheTagsOnSupergraph(withMeshJoins, collectedCacheTags);
+  if (cacheTagStamped.errors.length) {
+    return {
+      errors: cacheTagStamped.errors,
+      supergraphSdl: undefined,
+      annotatedSubgraphs,
+    };
+  }
   return {
     ...composedSupergraphSdl,
-    supergraphSdl: withMeshJoins
-      ? stampCacheTagsOnSupergraph(withMeshJoins, collectedCacheTags)
-      : withMeshJoins,
+    supergraphSdl: cacheTagStamped.supergraphSdl,
     annotatedSubgraphs,
   };
 }
