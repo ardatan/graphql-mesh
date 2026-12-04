@@ -4031,5 +4031,183 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         },
       });
     });
+
+    it('canonicalizes reordered object arguments without skipping list order during dependency checks', async () => {
+      const productLookups: Array<{ id: string; filter: unknown }> = [];
+      const productsSub = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          input ProfileItem {
+            k1: Int!
+            k2: Int!
+          }
+          input ProfileNested {
+            x: String!
+            y: String!
+          }
+          input ProfileFilter {
+            a: Int!
+            b: Int!
+            nested: ProfileNested!
+            items: [ProfileItem!]!
+          }
+          type Profile {
+            id: ID!
+            bio: String!
+          }
+          type Product {
+            id: ID!
+            profile(filter: ProfileFilter!): Profile
+          }
+          type Query {
+            productById(id: ID!): Product
+          }
+        `,
+        resolvers: {
+          Query: {
+            productById: (_: unknown, { id }: { id: string }) => ({ id }),
+          },
+          Product: {
+            profile: (parent: { id: string }, { filter }: { filter: unknown }) => {
+              productLookups.push({ id: parent.id, filter });
+              return { id: `fetched-${parent.id}`, bio: 'Fetched Bio' };
+            },
+          },
+        },
+      });
+      const summarySub = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            summarize(profileId: ID!): String!
+          }
+        `,
+        resolvers: {
+          Query: {
+            summarize: (_: unknown, { profileId }: { profileId: string }) =>
+              `Summary(${profileId})`,
+          },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: productsSub,
+            name: 'products',
+            merge: {
+              Product: {
+                selectionSet: '{ id }',
+                fieldName: 'productById',
+                args: ({ id }: { id: string }) => ({ id }),
+              },
+            },
+          },
+          { schema: summarySub, name: 'summary' },
+        ],
+        typeDefs: [
+          RESOLVE_TO_TYPEDEFS,
+          /* GraphQL */ `
+            extend schema {
+              subscription: Subscription
+            }
+            extend type Product {
+              summary: String!
+                @resolveTo(
+                  sourceName: "summary"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "summarize"
+                  requiredSelectionSet: """
+                  {
+                    profile(
+                      filter: {
+                        items: [{ k1: 1, k2: 2 }, { k1: 3, k2: 4 }]
+                        nested: { x: "1", y: "2" }
+                        b: 2
+                        a: 1
+                      }
+                    ) {
+                      id
+                    }
+                  }
+                  """
+                  sourceArgs: { profileId: "{root.profile.id}" }
+                )
+            }
+            type Subscription {
+              newProduct: Product! @resolveTo(pubsubTopic: "new_product")
+            }
+          `,
+        ],
+      });
+
+      // Same object fields in different order (top-level, nested, and inside list items):
+      // payload already satisfies profile { id bio }, so zero extra lookups happen.
+      productLookups.length = 0;
+      const reorderedObjects = await firstEvent(
+        schema,
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              profile(
+                filter: {
+                  a: 1
+                  b: 2
+                  nested: { y: "2", x: "1" }
+                  items: [{ k2: 2, k1: 1 }, { k2: 4, k1: 3 }]
+                }
+              ) {
+                bio
+              }
+              summary
+            }
+          }
+        `,
+        'new_product',
+        { id: '1', profile: { id: 'p-inline', bio: 'Inline Bio' } },
+      );
+      expect(reorderedObjects.errors).toBeUndefined();
+      expect(productLookups).toEqual([]);
+      expect(reorderedObjects.data).toEqual({
+        newProduct: {
+          id: '1',
+          profile: { bio: 'Inline Bio' },
+          summary: 'Summary(p-inline)',
+        },
+      });
+
+      // Swapped list order must NOT match: dependency hydrates separately.
+      productLookups.length = 0;
+      const reorderedList = await firstEvent(
+        schema,
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              profile(
+                filter: {
+                  a: 1
+                  b: 2
+                  nested: { x: "1", y: "2" }
+                  items: [{ k1: 3, k2: 4 }, { k1: 1, k2: 2 }]
+                }
+              ) {
+                bio
+              }
+              summary
+            }
+          }
+        `,
+        'new_product',
+        { id: '2', profile: { id: 'p-client', bio: 'Client Bio' } },
+      );
+      expect(reorderedList.errors).toBeUndefined();
+      expect(productLookups).toHaveLength(1);
+      expect(reorderedList.data).toEqual({
+        newProduct: {
+          id: '2',
+          profile: { bio: 'Client Bio' },
+          summary: 'Summary(fetched-2)',
+        },
+      });
+    });
   });
 });

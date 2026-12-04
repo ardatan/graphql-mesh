@@ -8,6 +8,7 @@ import {
   type GraphQLResolveInfo,
   type SelectionNode,
   type SelectionSetNode,
+  type ValueNode,
 } from 'graphql';
 import {
   getVariableValues,
@@ -112,13 +113,35 @@ function fragmentTypeApplies(
   return condType === targetType;
 }
 
+function compareName(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function canonicalizeValueNode(value: ValueNode): ValueNode {
+  if (value.kind === Kind.OBJECT) {
+    return {
+      ...value,
+      fields: [...value.fields]
+        .sort((a, b) => compareName(a.name.value, b.name.value))
+        .map(f => ({ ...f, value: canonicalizeValueNode(f.value) })),
+    };
+  }
+  if (value.kind === Kind.LIST) {
+    return {
+      ...value,
+      values: value.values.map(canonicalizeValueNode),
+    };
+  }
+  return value;
+}
+
 function fieldArgsSignature(field: FieldNode): string {
   if (!field.arguments?.length) {
     return '';
   }
   return [...field.arguments]
-    .sort((a, b) => a.name.value.localeCompare(b.name.value))
-    .map(a => `${a.name.value}:${print(a.value)}`)
+    .sort((a, b) => compareName(a.name.value, b.name.value))
+    .map(a => `${a.name.value}:${print(canonicalizeValueNode(a.value))}`)
     .join(',');
 }
 
