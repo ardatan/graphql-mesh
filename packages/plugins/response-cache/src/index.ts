@@ -4,6 +4,7 @@ import type {
   DocumentNode,
   FragmentDefinitionNode,
   GraphQLCompositeType,
+  GraphQLObjectType,
   GraphQLSchema,
   SelectionSetNode,
 } from 'graphql';
@@ -243,7 +244,32 @@ function applyCacheControlOperationHints(params: {
 
   const visitedFragments = new Set<string>();
 
-  function walkSelectionSet(selectionSet: SelectionSetNode, parentType: GraphQLCompositeType) {
+  function getConcreteObjectTypes(type: GraphQLCompositeType): readonly GraphQLObjectType[] {
+    if (isObjectType(type)) {
+      return [type];
+    }
+    return schema.getPossibleTypes(type);
+  }
+
+  function intersectConcreteTypes(
+    current: readonly GraphQLObjectType[],
+    next: readonly GraphQLObjectType[],
+  ): GraphQLObjectType[] {
+    if (current.length === 0 || next.length === 0) {
+      return [];
+    }
+    const nextSet = new Set(next);
+    return current.filter(type => nextSet.has(type));
+  }
+
+  function walkSelectionSet(
+    selectionSet: SelectionSetNode,
+    parentType: GraphQLCompositeType,
+    applicableTypes: readonly GraphQLObjectType[],
+  ) {
+    if (applicableTypes.length === 0) {
+      return;
+    }
     if (getTypeScope(parentType.name) === 'PRIVATE') {
       onPrivate();
     }
@@ -285,8 +311,11 @@ function applyCacheControlOperationHints(params: {
             }
           }
         }
+        const returnNamedType = getNamedType(fieldDef.type);
+        let childApplicableTypes: readonly GraphQLObjectType[] | undefined;
         if (isInterfaceType(parentType)) {
-          for (const possibleType of schema.getPossibleTypes(parentType)) {
+          const narrowedChildTypes = new Set<GraphQLObjectType>();
+          for (const possibleType of applicableTypes) {
             const concreteCoordinate = `${possibleType.name}.${fieldName}`;
             const concreteFieldScope = getFieldScope(concreteCoordinate);
             if (concreteFieldScope === 'PRIVATE') {
@@ -310,11 +339,14 @@ function applyCacheControlOperationHints(params: {
                 if (concreteReturnTtl != null) {
                   onTtl(concreteReturnTtl);
                 }
+                for (const childConcrete of getConcreteObjectTypes(concreteReturnType)) {
+                  narrowedChildTypes.add(childConcrete);
+                }
               }
             }
           }
+          childApplicableTypes = [...narrowedChildTypes];
         }
-        const returnNamedType = getNamedType(fieldDef.type);
         if (isCompositeType(returnNamedType)) {
           if (getTypeScope(returnNamedType.name) === 'PRIVATE') {
             onPrivate();
@@ -326,7 +358,11 @@ function applyCacheControlOperationHints(params: {
             }
           }
           if (selection.selectionSet) {
-            walkSelectionSet(selection.selectionSet, returnNamedType);
+            walkSelectionSet(
+              selection.selectionSet,
+              returnNamedType,
+              childApplicableTypes ?? getConcreteObjectTypes(returnNamedType),
+            );
           }
         }
       } else if (selection.kind === Kind.INLINE_FRAGMENT) {
@@ -334,27 +370,43 @@ function applyCacheControlOperationHints(params: {
           ? schema.getType(selection.typeCondition.name.value)
           : parentType;
         if (fragType && isCompositeType(fragType)) {
-          walkSelectionSet(selection.selectionSet, fragType);
+          const nextApplicable = selection.typeCondition
+            ? intersectConcreteTypes(applicableTypes, getConcreteObjectTypes(fragType))
+            : applicableTypes;
+          if (nextApplicable.length > 0) {
+            walkSelectionSet(selection.selectionSet, fragType, nextApplicable);
+          }
         }
       } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
         const fragName = selection.name.value;
-        if (visitedFragments.has(fragName)) {
-          continue;
-        }
         const fragment = fragmentsByName.get(fragName);
         if (!fragment) {
           continue;
         }
         const fragType = schema.getType(fragment.typeCondition.name.value);
         if (fragType && isCompositeType(fragType)) {
-          visitedFragments.add(fragName);
-          walkSelectionSet(fragment.selectionSet, fragType);
+          const nextApplicable = intersectConcreteTypes(
+            applicableTypes,
+            getConcreteObjectTypes(fragType),
+          );
+          if (nextApplicable.length === 0) {
+            continue;
+          }
+          const visitedKey = `${fragName}:${nextApplicable
+            .map(type => type.name)
+            .sort()
+            .join(',')}`;
+          if (visitedFragments.has(visitedKey)) {
+            continue;
+          }
+          visitedFragments.add(visitedKey);
+          walkSelectionSet(fragment.selectionSet, fragType, nextApplicable);
         }
       }
     }
   }
 
-  walkSelectionSet(operation.selectionSet, rootType);
+  walkSelectionSet(operation.selectionSet, rootType, [rootType]);
 }
 
 /** Glob patterns such as `Query.*` in TTL maps (Mesh schema selectors). */

@@ -1957,32 +1957,48 @@ describe('@cacheControl scope and abstract type locations', () => {
         expect(res.status).toBe(200);
         return (await res.json()) as ExecutionResult;
       };
-      const notCached = {
-        extensions: { responseCache: { hit: false, didCache: false } },
+      const expectNotCached = async (query: string, expectedData: Record<string, unknown>) => {
+        const result = await exec(query);
+        expect(result.errors).toBeUndefined();
+        expect(result.data).toEqual(expectedData);
+        expect(result.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
       };
 
       // Covariant OBJECT return type with maxAge 0, without __typename and null
-      await expect(exec('{ objContainer { child { value } } }')).resolves.toMatchObject(notCached);
-      await expect(exec('{ objContainer { child { value } } }')).resolves.toMatchObject(notCached);
-      await expect(exec('{ objContainerNull { child { value } } }')).resolves.toMatchObject(
-        notCached,
-      );
+      await expectNotCached('{ objContainer { child { value } } }', {
+        objContainer: { child: { value: 'v1' } },
+      });
+      await expectNotCached('{ objContainer { child { value } } }', {
+        objContainer: { child: { value: 'v1' } },
+      });
+      await expectNotCached('{ objContainerNull { child { value } } }', {
+        objContainerNull: { child: null },
+      });
 
       // Covariant sub-INTERFACE return type with maxAge 0, with and without __typename, and null
-      await expect(exec('{ ifaceContainer { child { value } } }')).resolves.toMatchObject(
-        notCached,
-      );
-      await expect(
-        exec('{ ifaceContainer { __typename child { __typename value } } }'),
-      ).resolves.toMatchObject(notCached);
-      await expect(exec('{ ifaceContainerNull { child { value } } }')).resolves.toMatchObject(
-        notCached,
-      );
+      await expectNotCached('{ ifaceContainer { child { value } } }', {
+        ifaceContainer: { child: { value: 'v2' } },
+      });
+      await expectNotCached('{ ifaceContainer { __typename child { __typename value } } }', {
+        ifaceContainer: {
+          __typename: 'IfaceImpl',
+          child: { __typename: 'PlainShortImpl', value: 'v2' },
+        },
+      });
+      await expectNotCached('{ ifaceContainerNull { child { value } } }', {
+        ifaceContainerNull: { child: null },
+      });
 
       // Positive covariant maxAge caps the global TTL (minimum), and a public return type keeps it
       await expect(
         exec('{ tenContainer { __typename child { __typename value } } }'),
       ).resolves.toMatchObject({
+        data: {
+          tenContainer: {
+            __typename: 'TenImpl',
+            child: { __typename: 'TenSecondNode', value: 'v3' },
+          },
+        },
         extensions: { responseCache: { hit: false, didCache: true, ttl: 10_000 } },
       });
       await expect(exec('{ plainContainer { child { value } } }')).resolves.toMatchObject({
@@ -1993,5 +2009,170 @@ describe('@cacheControl scope and abstract type locations', () => {
         extensions: { responseCache: { hit: true } },
       });
     }
+  });
+
+  it('ignores unreachable interface implementations when intersecting fragment type conditions', async () => {
+    const upstreamSchema = createSchema({
+      typeDefs: /* GraphQL */ `
+        scalar link__Import
+        directive @link(url: String!, import: [link__Import]) repeatable on SCHEMA
+        directive @composeDirective(name: String!) repeatable on SCHEMA
+
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.1", import: ["@composeDirective"])
+          @link(url: "https://specs.graphql-mesh.dev/cache/v0.1", import: ["@cacheControl"])
+          @composeDirective(name: "@cacheControl")
+
+        enum CacheControlScope {
+          PUBLIC
+          PRIVATE
+        }
+
+        directive @cacheControl(
+          maxAge: Int
+          scope: CacheControlScope
+          inheritMaxAge: Boolean
+        ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
+
+        interface Node {
+          id: ID!
+          value: String!
+        }
+
+        type PublicNode implements Node {
+          id: ID!
+          value: String!
+        }
+
+        type ShortNode implements Node @cacheControl(maxAge: 0) {
+          id: ID!
+          value: String!
+        }
+
+        type PrivateNode implements Node @cacheControl(scope: PRIVATE) {
+          id: ID!
+          value: String!
+        }
+
+        interface Container {
+          child: Node
+        }
+
+        type PublicContainer implements Container {
+          child: PublicNode
+        }
+
+        type ShortContainer implements Container {
+          child: ShortNode
+        }
+
+        type PrivateContainer implements Container {
+          child: PrivateNode
+        }
+
+        type Query {
+          publicContainer: PublicContainer
+          shortContainer: ShortContainer
+          anyContainer: Container
+        }
+      `,
+      resolvers: {
+        Query: {
+          publicContainer: () => ({
+            __typename: 'PublicContainer',
+            child: { __typename: 'PublicNode', id: 'n1', value: 'pub' },
+          }),
+          shortContainer: () => ({
+            __typename: 'ShortContainer',
+            child: { __typename: 'ShortNode', id: 'n2', value: 'short' },
+          }),
+          anyContainer: () => ({
+            __typename: 'ShortContainer',
+            child: { __typename: 'ShortNode', id: 'n2', value: 'short' },
+          }),
+        },
+        Container: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        Node: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+      },
+    });
+    const supergraph = getUnifiedGraphGracefully([
+      {
+        name: 'upstream',
+        schema: upstreamSchema,
+        url: 'http://localhost:4001/graphql',
+      },
+    ]);
+    await using upstreamServer = createYoga({ schema: upstreamSchema });
+    await using gw = createGatewayRuntime({
+      supergraph,
+      plugins: ctx => [
+        useCustomFetch((url, options) => upstreamServer.fetch(url, options)),
+        useMeshResponseCache({
+          ...ctx,
+          cache: createMemoryCache(),
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+          session: () => null,
+        }),
+      ],
+    });
+
+    const exec = async (query: string) => {
+      const res = await gw.fetch('http://localhost:4000/graphql', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as ExecutionResult;
+    };
+
+    // PublicContainer selecting via ... on Container must NOT inherit unreachable ShortContainer/PrivateContainer
+    const pubInline1 = await exec('{ publicContainer { ... on Container { child { value } } } }');
+    expect(pubInline1.errors).toBeUndefined();
+    expect(pubInline1.data).toEqual({ publicContainer: { child: { value: 'pub' } } });
+    expect(pubInline1.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+      ttl: 60_000,
+    });
+    const pubInline2 = await exec('{ publicContainer { ... on Container { child { value } } } }');
+    expect(pubInline2.extensions?.responseCache).toMatchObject({ hit: true });
+
+    // Same named fragment spread under both PublicContainer and ShortContainer must check both type sets
+    const sharedFragQuery = /* GraphQL */ `
+      query {
+        publicContainer {
+          ...ContainerChild
+        }
+        shortContainer {
+          ...ContainerChild
+        }
+      }
+      fragment ContainerChild on Container {
+        child {
+          value
+        }
+      }
+    `;
+    const sharedFragRes = await exec(sharedFragQuery);
+    expect(sharedFragRes.errors).toBeUndefined();
+    expect(sharedFragRes.data).toEqual({
+      publicContainer: { child: { value: 'pub' } },
+      shortContainer: { child: { value: 'short' } },
+    });
+    expect(sharedFragRes.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: false,
+    });
+
+    // Abstract Container field still honors reachable ShortContainer/PrivateContainer
+    const abstractRes = await exec('{ anyContainer { child { value } } }');
+    expect(abstractRes.errors).toBeUndefined();
+    expect(abstractRes.data).toEqual({ anyContainer: { child: { value: 'short' } } });
+    expect(abstractRes.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: false,
+    });
   });
 });
