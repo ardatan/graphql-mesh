@@ -148,7 +148,7 @@ export function parseMeshSpecUrl(url: string | null | undefined): ParsedMeshSpec
 
 export type MeshSpecLinkArgs = {
   url?: string;
-  import?: unknown[];
+  import?: unknown | unknown[];
 };
 
 export interface AssertSupportedMeshSpecOptions {

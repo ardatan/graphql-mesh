@@ -76,7 +76,7 @@ function isMeshStitchingSourceArgs(value: unknown): boolean {
  * - If Mesh core dirs are used, a `core` (or legacy) Mesh `@link` should exist
  * - If Mesh pubsub dirs (`@pubsubOperation`, `@pubsubPublish`) are used, a `pubsub`
  *   Mesh `@link` (`https://specs.graphql-mesh.dev/pubsub/v0.1`) should exist, and
- *   importing them from `core/v0.1` is rejected (unless `soft: true`)
+ *   importing them from `core/v0.1` is rejected in both strict and soft mode
  *
  * Throws on the first hard error unless `soft: true` (returns issues).
  */
@@ -120,9 +120,9 @@ export function validateMeshDirectives(
       fail((err as Error).message.replace(/^[^:]+:\s*/, ''), parsed.name);
     }
     // PubSub directives belong to `pubsub/v0.1`, not `core/v0.1`.
-    // Keep soft mode permissive so runtime transports still load older supergraphs.
-    if (!soft && parsed.name === 'core' && !parsed.legacy && Array.isArray(link.import)) {
-      for (const entry of link.import) {
+    // Reject in both strict and soft modes (handle both list and single-value `import`).
+    if (parsed.name === 'core' && !parsed.legacy && link.import != null) {
+      for (const entry of asArray(link.import)) {
         const imported = getImportedDirectiveName(entry);
         if (imported && MESH_PUBSUB_USAGE_NAMES.has(imported)) {
           fail(

@@ -166,7 +166,7 @@ describe('validateMeshDirectives (GM-37)', () => {
   });
 
   it('rejects core/v0.1 @link importing @pubsubOperation or @pubsubPublish', () => {
-    const makeSchema = (importList: unknown[]) => {
+    const makeSchema = (importValue: unknown) => {
       const schema = buildSchema(/* GraphQL */ `
         type Query {
           ok: String
@@ -174,7 +174,7 @@ describe('validateMeshDirectives (GM-37)', () => {
       `);
       (schema.extensions as any) = {
         directives: {
-          link: [{ url: 'https://specs.graphql-mesh.dev/core/v0.1', import: importList }],
+          link: [{ url: 'https://specs.graphql-mesh.dev/core/v0.1', import: importValue }],
         },
       };
       return schema;
@@ -189,6 +189,14 @@ describe('validateMeshDirectives (GM-37)', () => {
     expect(() =>
       validateMeshDirectives(makeSchema([{ name: '@pubsubOperation', as: '@myPubsub' }])),
     ).toThrow(/@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1/);
+    expect(() => validateMeshDirectives(makeSchema('@pubsubOperation'))).toThrow(
+      /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
+    expect(() =>
+      validateMeshDirectives(makeSchema({ name: '@pubsubPublish', as: '@myPublish' })),
+    ).toThrow(
+      /@pubsubPublish belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
   });
 
   it('rejects @pubsubOperation / @pubsubPublish usage without a pubsub @link', () => {
@@ -221,24 +229,40 @@ describe('validateMeshDirectives (GM-37)', () => {
     expect(() => validateMeshDirectives(schema)).toThrow(/unsupported Mesh spec "pubsub"/);
   });
 
-  it('allows legacy core/v0.1 pubsub imports in soft mode (runtime transports)', () => {
-    const schema = buildSchema(/* GraphQL */ `
-      type Query {
-        ok: String
-      }
-      type Subscription {
-        itemCreated: String
-      }
-    `);
-    (schema.extensions as any) = {
-      directives: {
-        link: [{ url: 'https://specs.graphql-mesh.dev/core/v0.1', import: ['@pubsubOperation'] }],
-      },
+  it('rejects core/v0.1 pubsub imports in soft mode (array and single string)', () => {
+    const makeSchema = (importValue: unknown) => {
+      const schema = buildSchema(/* GraphQL */ `
+        type Query {
+          ok: String
+        }
+        type Subscription {
+          itemCreated: String
+        }
+      `);
+      (schema.extensions as any) = {
+        directives: {
+          link: [{ url: 'https://specs.graphql-mesh.dev/core/v0.1', import: importValue }],
+        },
+      };
+      const subscription = schema.getType('Subscription') as any;
+      subscription.getFields().itemCreated.extensions = {
+        directives: { pubsubOperation: [{ pubsubTopic: 'item_created' }] },
+      };
+      return schema;
     };
-    const subscription = schema.getType('Subscription') as any;
-    subscription.getFields().itemCreated.extensions = {
-      directives: { pubsubOperation: [{ pubsubTopic: 'item_created' }] },
-    };
-    expect(() => validateMeshDirectives(schema, { soft: true })).not.toThrow();
+
+    expect(() => validateMeshDirectives(makeSchema(['@pubsubOperation']), { soft: true })).toThrow(
+      /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
+    expect(() => validateMeshDirectives(makeSchema('@pubsubOperation'), { soft: true })).toThrow(
+      /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
+    expect(() =>
+      validateMeshDirectives(makeSchema([{ name: '@pubsubPublish', as: '@myPublish' }]), {
+        soft: true,
+      }),
+    ).toThrow(
+      /@pubsubPublish belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
   });
 });

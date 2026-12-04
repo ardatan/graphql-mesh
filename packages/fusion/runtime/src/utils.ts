@@ -19,7 +19,7 @@ import {
   type TransportGetSubgraphExecutor,
   type TransportGetSubgraphExecutorOptions,
 } from '@graphql-mesh/transport-common';
-import { isDisposable, iterateAsync } from '@graphql-mesh/utils';
+import { isDisposable, iterateAsync, validateMeshDirectives } from '@graphql-mesh/utils';
 import { getBatchingExecutor } from '@graphql-tools/batch-execute';
 import {
   getDirectiveExtensions,
@@ -580,6 +580,10 @@ export function getTransportEntryMapUsingFusionAndFederationDirectives(
       }
     }
   }
+  validateMeshDirectives(unifiedGraph, {
+    consumer: '@graphql-mesh/fusion-runtime',
+    soft: true,
+  });
   const transportEntryMap: Record<string, TransportEntry> = {};
   const joinGraph = unifiedGraph.getType('join__Graph');
   const schemaDirectives = getDirectiveExtensions<{

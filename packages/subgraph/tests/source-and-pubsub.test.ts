@@ -361,57 +361,23 @@ describe('buildSubgraphSchema pubsub option', () => {
     });
   }, 15_000);
 
-  it('still wires @pubsubPublish and @pubsubOperation by name for legacy core/v0.1 links', async () => {
+  it('rejects core/v0.1 links importing @pubsubOperation or @pubsubPublish', async () => {
     await using pubsub = new MemPubSub();
-    const schema = await buildSubgraphSchema(
-      {
-        typeDefs: makePubSubTypeDefs('https://specs.graphql-mesh.dev/core/v0.1'),
-        resolvers: {
-          Query: { hello: () => 'world' },
-          Mutation: {
-            createProduct: (_r, { name }) => ({ id: '10', name }),
+    expect(() =>
+      buildSubgraphSchema(
+        {
+          typeDefs: makePubSubTypeDefs('https://specs.graphql-mesh.dev/core/v0.1'),
+          resolvers: {
+            Query: { hello: () => 'world' },
+            Mutation: {
+              createProduct: (_r, { name }) => ({ id: '10', name }),
+            },
           },
         },
-      },
-      { skipTransports: true, pubsub },
+        { skipTransports: true, pubsub },
+      ),
+    ).toThrow(
+      /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
     );
-
-    const subResult = await subscribe({
-      schema,
-      document: parse(/* GraphQL */ `
-        subscription {
-          newProduct {
-            id
-            name
-          }
-        }
-      `),
-    });
-    const iter = (subResult as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
-    const nextPromise = iter.next();
-
-    await new Promise(resolve => setTimeout(resolve, 20));
-
-    const mutation = await execute({
-      schema,
-      document: parse(/* GraphQL */ `
-        mutation {
-          createProduct(name: "Chair") {
-            id
-            name
-          }
-        }
-      `),
-    });
-    expect(mutation.errors).toBeUndefined();
-    expect(mutation.data).toEqual({
-      createProduct: { id: '10', name: 'Chair' },
-    });
-
-    const next = await nextPromise;
-    expect(next.done).toBe(false);
-    expect(next.value.data).toEqual({
-      newProduct: { id: '10', name: 'Chair' },
-    });
-  }, 15_000);
+  });
 });
