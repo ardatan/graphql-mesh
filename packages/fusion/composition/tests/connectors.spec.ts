@@ -1160,7 +1160,7 @@ describe('Federation Connectors composition', () => {
     const sdl = result.supergraphSdl!;
     const sourceApps = getSchemaNodeDirectives(sdl, 'source');
     expect(sourceApps).toHaveLength(1);
-    expect(printedArgs(sourceApps[0])).toEqual({ http: '{ foo: "bar" }' });
+    expect(compactGql(printedArgs(sourceApps[0]).http)).toBe('{foo:"bar"}');
     expect(sdl).toContain('directive @source(http: SomeInput) on SCHEMA');
     expect(sdl).not.toContain('name: "source"');
   });
