@@ -27,7 +27,7 @@
     "apollo-server-caching": "3.3.0",
     "concurrently": "10.0.7",
     "delay-cli": "3.0.0",
-    "graphql": "^16.14.0",
+    "graphql": "^17.1.0",
     "jest": "30.4.2",
     "ts-node": "^10.9.2",
     "typescript": "^7.0.2"

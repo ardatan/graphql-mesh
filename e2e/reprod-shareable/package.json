@@ -3,6 +3,6 @@
   "private": true,
   "dependencies": {
     "@graphql-mesh/compose-cli": "workspace:*",
-    "graphql": "^16.14.0"
+    "graphql": "^17.1.0"
   }
 }
