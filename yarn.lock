@@ -9928,7 +9928,7 @@ __metadata:
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     dataloader: "npm:^2.2.2"
     grafast: "npm:^1.2.0"
-    graphile-config: "npm:^0.0.1-beta.14"
+    graphile-config: "npm:^1.1.2"
     graphql: "npm:17.1.0"
     mysql2: "npm:^3.14.0"
     pg: "npm:^8.23.1"
@@ -19453,15 +19453,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/interpret@npm:^1.1.3":
-  version: 1.1.4
-  resolution: "@types/interpret@npm:1.1.4"
-  dependencies:
-    "@types/node": "npm:*"
-  checksum: 10c0/188354c0627fb3c60ca0e8bbebebd4553918a1175349f86cf3371062b711f68e90af9e8a9b2c87e26dfe99d9f6df69e1379879a771022806190a8adcc8c7f476
-  languageName: node
-  linkType: hard
-
 "@types/ioredis-mock@npm:8.2.8":
   version: 8.2.8
   resolution: "@types/ioredis-mock@npm:8.2.8"
@@ -19784,7 +19775,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/node@npm:^22.16.3, @types/node@npm:^22.19.1":
+"@types/node@npm:^22.19.1":
   version: 22.20.5
   resolution: "@types/node@npm:22.20.5"
   dependencies:
@@ -19987,13 +19978,6 @@ __metadata:
   version: 7.7.1
   resolution: "@types/semver@npm:7.7.1"
   checksum: 10c0/c938aef3bf79a73f0f3f6037c16e2e759ff40c54122ddf0b2583703393d8d3127130823facb880e694caa324eb6845628186aac1997ee8b31dc2d18fafe26268
-  languageName: node
-  linkType: hard
-
-"@types/semver@npm:^7.7.0":
-  version: 7.8.0
-  resolution: "@types/semver@npm:7.8.0"
-  checksum: 10c0/46a1f38e36013448b279798e8b134e7e8de3b3630b1f40683903b9d57d36dd1d70838515570ed9a149fa09e9c381b9e39319b58d7b9f3b929b42ae2becff7aa3
   languageName: node
   linkType: hard
 
@@ -28629,23 +28613,6 @@ __metadata:
   version: 1.4.0
   resolution: "graphemer@npm:1.4.0"
   checksum: 10c0/e951259d8cd2e0d196c72ec711add7115d42eb9a8146c8eeda5b8d3ac91e5dd816b9cd68920726d9fd4490368e7ed86e9c423f40db87e2d8dfafa00fa17c3a31
-  languageName: node
-  linkType: hard
-
-"graphile-config@npm:^0.0.1-beta.14":
-  version: 0.0.1-beta.18
-  resolution: "graphile-config@npm:0.0.1-beta.18"
-  dependencies:
-    "@types/interpret": "npm:^1.1.3"
-    "@types/node": "npm:^22.16.3"
-    "@types/semver": "npm:^7.7.0"
-    chalk: "npm:^4.1.2"
-    debug: "npm:^4.4.1"
-    interpret: "npm:^3.1.1"
-    semver: "npm:^7.7.2"
-    tslib: "npm:^2.8.1"
-    yargs: "npm:^17.7.2"
-  checksum: 10c0/73e0c9914af4290160b94e9f10ad7b0e9fd31bf643ba63c8f9b2c586695d92d969c1891823a777ae3e606248326c8103a377b1318abb22d30f66c5b96cc08aca
   languageName: node
   linkType: hard
 
