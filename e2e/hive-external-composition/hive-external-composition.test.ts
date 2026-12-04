@@ -10,6 +10,10 @@ import { createTenv, type Container } from '@e2e/tenv';
 
 jest.setTimeout(240_000);
 
+const BUNDLE_TIMEOUT_MS = 60_000;
+const DOCKER_BUILD_TIMEOUT_MS = 120_000;
+const PUBLISH_TIMEOUT_MS = 30_000;
+
 const { container, serve, fs: tenvFs } = createTenv(__dirname);
 const repoRoot = resolve(__dirname, '../..');
 
@@ -145,11 +149,12 @@ describe('self-hosted Hive external composition e2e', () => {
     execFileSync('yarn', ['workspace', '@graphql-mesh/hive-external-composition', 'bundle'], {
       cwd: repoRoot,
       stdio: 'inherit',
+      timeout: BUNDLE_TIMEOUT_MS,
     });
     execFileSync(
       'docker',
       ['build', '-t', MESH_EXT_COMP_IMAGE, join(repoRoot, 'packages/hive-external-composition')],
-      { cwd: repoRoot, stdio: 'inherit' },
+      { cwd: repoRoot, stdio: 'inherit', timeout: DOCKER_BUILD_TIMEOUT_MS },
     );
 
     // Start mock REST (Connectors `users`) and Federation GraphQL (`reviews`) upstreams.
@@ -602,7 +607,7 @@ describe('self-hosted Hive external composition e2e', () => {
           `e2e-${service}`,
           file,
         ],
-        { cwd: repoRoot, stdio: 'pipe' },
+        { cwd: repoRoot, stdio: 'pipe', timeout: PUBLISH_TIMEOUT_MS },
       );
     }
 
