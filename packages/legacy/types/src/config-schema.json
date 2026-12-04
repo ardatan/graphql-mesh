@@ -811,7 +811,7 @@
         },
         "merger": {
           "type": "string",
-          "description": "Merge method"
+          "description": "Merge method (defaults to \"federation\"; \"bare\", \"stitching\", and their package-name forms are accepted as aliases of \"federation\")"
         },
         "pubsub": {
           "description": "PubSub Implementation (Any of: String, PubSubConfig)",
@@ -4848,7 +4848,7 @@
     },
     "merger": {
       "type": "string",
-      "description": "Merge method"
+      "description": "Merge method (defaults to \"federation\"; \"bare\", \"stitching\", and their package-name forms are accepted as aliases of \"federation\")"
     },
     "pubsub": {
       "description": "PubSub Implementation (Any of: String, PubSubConfig)",

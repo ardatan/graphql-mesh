@@ -13,6 +13,12 @@ import { printSchemaWithDirectives } from '@graphql-tools/utils';
 import { fakePromise } from '@whatwg-node/promise-helpers';
 import { serveMesh } from './commands/serve/serve.js';
 import { generateTsArtifacts } from './commands/ts-artifacts.js';
+import {
+  injectSupergraphArtifactIntoMergerCode,
+  SUPERGRAPH_MODULE_IMPORT,
+  writeSupergraphArtifacts,
+  writeSupergraphThenGenerate,
+} from './commands/write-supergraph-artifacts.js';
 import { findAndParseConfig } from './config.js';
 import { handleFatalError } from './handleFatalError.js';
 import { include, registerTsconfigPaths } from './include.js';
@@ -134,36 +140,63 @@ export async function graphqlMesh(
                 printSchemaWithDirectives(meshInstance.schema),
               ).catch(e => log.error(`An error occured while writing the schema file: `, e));
 
-              generateTsArtifacts(
-                {
-                  unifiedSchema: meshInstance.schema,
-                  rawSources: meshInstance.rawSources,
-                  mergerType: meshConfig.merger.name,
-                  documents: meshConfig.documents,
-                  flattenTypes: false,
-                  importedModulesSet: new Set(),
-                  baseDir,
-                  pollingInterval: meshConfig.config.pollingInterval,
-                  meshConfigImportCodes: new Set([
-                    `import { findAndParseConfig } from '@graphql-mesh/cli';`,
-                    `import { createMeshHTTPHandler, MeshHTTPHandler } from '@graphql-mesh/http';`,
-                    ...(resolvePlaygroundConfig(meshConfig.config.serve?.playground, false).offline
-                      ? [`import { renderGraphiQL } from '@graphql-yoga/render-graphiql';`]
-                      : []),
-                  ]),
-                  meshConfigCodes: new Set([
-                    `
-export function getMeshOptions() {
+              const playgroundOffline = resolvePlaygroundConfig(
+                meshConfig.config.serve?.playground,
+                false,
+              ).offline;
+              writeSupergraphThenGenerate({
+                write: () =>
+                  writeSupergraphArtifacts({
+                    outputDir,
+                    schema: meshInstance.schema,
+                    log,
+                  }),
+                onWriteError: e =>
+                  log.error(`An error occured while writing the under-the-hood supergraph: `, e),
+                generate: wroteSupergraph => {
+                  // Do not pin the build-time supergraph artifact when polling is enabled so
+                  // polling callbacks recompose from updated source schemas.
+                  const usePrebuiltSupergraphArtifact =
+                    wroteSupergraph && !meshConfig.config.pollingInterval;
+                  return generateTsArtifacts(
+                    {
+                      unifiedSchema: meshInstance.schema,
+                      rawSources: meshInstance.rawSources,
+                      mergerType: meshConfig.merger.name,
+                      documents: meshConfig.documents,
+                      flattenTypes: false,
+                      importedModulesSet: new Set(),
+                      baseDir,
+                      pollingInterval: meshConfig.config.pollingInterval,
+                      meshConfigImportCodes: new Set([
+                        `import { findAndParseConfig } from '@graphql-mesh/cli';`,
+                        `import { createMeshHTTPHandler, MeshHTTPHandler } from '@graphql-mesh/http';`,
+                        ...(usePrebuiltSupergraphArtifact ? [SUPERGRAPH_MODULE_IMPORT] : []),
+                        ...(playgroundOffline
+                          ? [`import { renderGraphiQL } from '@graphql-yoga/render-graphiql';`]
+                          : []),
+                      ]),
+                      meshConfigCodes: new Set([
+                        `
+export async function getMeshOptions() {
   console.warn('WARNING: These artifacts are built for development mode. Please run "${
     cliParams.commandName
   } build" to build production artifacts');
-  return findAndParseConfig({
+  const options = await findAndParseConfig({
     dir: baseDir,
     artifactsDir: ${JSON.stringify(cliParams.artifactsDir)},
     configName: ${JSON.stringify(cliParams.configName)},
     additionalPackagePrefixes: ${JSON.stringify(cliParams.additionalPackagePrefixes)},
     initialLoggerPrefix: ${JSON.stringify(cliParams.initialLoggerPrefix)},
-  });
+  });${
+    usePrebuiltSupergraphArtifact
+      ? `
+  if (typeof supergraph === 'string' && supergraph.length > 0 && 'supergraphSdl' in options.merger) {
+    (options.merger as { supergraphSdl?: string }).supergraphSdl = supergraph;
+  }`
+      : ''
+  }
+  return options;
 }
 
 export function createBuiltMeshHTTPHandler<TServerContext = {}>(): MeshHTTPHandler<TServerContext> {
@@ -171,21 +204,21 @@ export function createBuiltMeshHTTPHandler<TServerContext = {}>(): MeshHTTPHandl
     baseDir,
     getBuiltMesh: ${cliParams.builtMeshFactoryName},
     rawServeConfig: ${JSON.stringify(meshConfig.config.serve)},${
-      resolvePlaygroundConfig(meshConfig.config.serve?.playground, false).offline
-        ? '\n    renderGraphiQL,'
-        : ''
+      playgroundOffline ? '\n    renderGraphiQL,' : ''
     }
   })
 }
               `.trim(),
-                  ]),
-                  log,
-                  sdkConfig: meshConfig.config.sdk,
-                  fileType: 'ts',
-                  codegenConfig: meshConfig.config.codegen,
+                      ]),
+                      log,
+                      sdkConfig: meshConfig.config.sdk,
+                      fileType: 'ts',
+                      codegenConfig: meshConfig.config.codegen,
+                    },
+                    cliParams,
+                  );
                 },
-                cliParams,
-              ).catch(e => {
+              }).catch(e => {
                 log.error(
                   `An error occurred while building the artifacts: ${e.stack || e.message}`,
                 );
@@ -401,17 +434,30 @@ export function createBuiltMeshHTTPHandler<TServerContext = {}>(): MeshHTTPHandl
             pathModule.join(outputDir, 'schema.graphql'),
             printSchemaWithDirectives(schema),
           );
+          const wroteSupergraph = await writeSupergraphArtifacts({
+            outputDir,
+            schema,
+            log,
+          });
 
           log.info(`Generating artifacts`);
           meshConfig.importCodes.add(
             `import { createMeshHTTPHandler, MeshHTTPHandler } from '@graphql-mesh/http';`,
           );
+          if (wroteSupergraph && !meshConfig.config.pollingInterval) {
+            // Loadable default-export SDL module (not plain .graphql - that fails under jiti/Node).
+            // Pass the artifact SDL directly into the federation merger so non-polling runtime
+            // startups skip re-composing sources from scratch; polling configs recompose on poll.
+            meshConfig.importCodes.add(SUPERGRAPH_MODULE_IMPORT);
+            injectSupergraphArtifactIntoMergerCode(meshConfig.codes);
+          }
           if (resolvePlaygroundConfig(meshConfig.config.serve?.playground, false).offline) {
             meshConfig.importCodes.add(
               `import { renderGraphiQL } from '@graphql-yoga/render-graphiql';`,
             );
           }
-          meshConfig.codes.add(`
+          meshConfig.codes.add(
+            `
 export function createBuiltMeshHTTPHandler<TServerContext = {}>(): MeshHTTPHandler<TServerContext> {
   return createMeshHTTPHandler<TServerContext>({
     baseDir,
@@ -423,7 +469,8 @@ export function createBuiltMeshHTTPHandler<TServerContext = {}>(): MeshHTTPHandl
     }
   })
 }
-`);
+`,
+          );
           await generateTsArtifacts(
             {
               unifiedSchema: schema,

@@ -92,6 +92,11 @@ export interface MeshMergerOptions {
   pubsub: PubSub;
   log: Logger;
   store: IMeshStore;
+  /**
+   * Optional pre-built Supergraph SDL from compile-time artifacts.
+   * When present, the federation merger uses it instead of composing at runtime.
+   */
+  supergraphSdl?: string;
 }
 
 export interface MeshMergerLibrary {

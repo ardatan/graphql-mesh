@@ -35,8 +35,10 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
+    "@graphql-hive/gateway-runtime": "^3.0.0",
     "@graphql-hive/logger": "^2.0.0",
     "@graphql-mesh/cross-helpers": "^0.4.18",
+    "@graphql-mesh/fusion-runtime": "workspace:*",
     "@graphql-mesh/runtime": "^0.109.3",
     "@graphql-mesh/types": "^0.107.3",
     "@graphql-mesh/utils": "^0.107.3",

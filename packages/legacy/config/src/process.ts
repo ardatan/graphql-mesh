@@ -18,9 +18,11 @@ import type {
 } from '@graphql-mesh/types';
 import {
   defaultImportFn,
-  getAdditionalResolversFromTypeDefs,
+  hasResolveToDirective,
+  hasResolveToDirectiveDefinition,
   parseWithCache,
   printWithCache,
+  RESOLVE_TO_DIRECTIVE_DEFINITION,
   resolveAdditionalResolvers,
 } from '@graphql-mesh/utils';
 import { usePersistedOperations } from '@graphql-yoga/plugin-persisted-operations';
@@ -33,6 +35,7 @@ import {
   resolveCache,
   resolveCustomFetch,
   resolveDocuments,
+  resolveLegacyMergerName,
   resolveLogger,
   resolvePubSub,
 } from './utils.js';
@@ -466,83 +469,28 @@ export async function processConfig(
     }
   }
 
-  if (additionalTypeDefs?.length) {
-    const additionalResolversConfigFromTypeDefs =
-      getAdditionalResolversFromTypeDefs(additionalTypeDefs);
-    if (additionalResolversConfigFromTypeDefs?.length) {
-      const resolveToDirectiveDefinition = /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        directive @resolveTo(
-          requiredSelectionSet: String
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          sourceSelectionSet: String
-          sourceArgs: ResolveToSourceArgs
-          keyField: String
-          keysArg: String
-          valueKeyField: String
-          pubsubTopic: String
-          filterBy: String
-          additionalArgs: ResolveToSourceArgs
-          result: String
-          resultType: String
-        ) on FIELD_DEFINITION
-      `;
-      const resolvedAdditionalResolvers = await resolveAdditionalResolvers(
-        dir,
-        additionalResolversConfigFromTypeDefs,
-        importFn,
-        pubsub,
+  if (
+    additionalTypeDefs?.length &&
+    hasResolveToDirective(additionalTypeDefs) &&
+    !hasResolveToDirectiveDefinition(additionalTypeDefs)
+  ) {
+    additionalTypeDefs.unshift(parse(RESOLVE_TO_DIRECTIVE_DEFINITION));
+    if (options.generateCode) {
+      importCodes.add(`import { parse } from 'graphql';`);
+      codes.add(
+        `additionalTypeDefs.unshift(parse(/* GraphQL */\`${RESOLVE_TO_DIRECTIVE_DEFINITION}\`))`,
       );
-      additionalTypeDefs.unshift(parse(resolveToDirectiveDefinition));
-      additionalResolvers.push(...resolvedAdditionalResolvers);
-      if (options.generateCode && resolvedAdditionalResolvers.length) {
-        importCodes.add(`import { resolveAdditionalResolvers } from '@graphql-mesh/utils';`);
-        codes.add(
-          `additionalTypeDefs.unshift(parse(/* GraphQL */\`${resolveToDirectiveDefinition}\`))`,
-        );
-        codes.add(`const additionalResolversFromTypeDefs = await resolveAdditionalResolvers(
-          baseDir,
-          ${JSON.stringify(additionalResolversConfigFromTypeDefs)},
-          importFn,
-          pubsub
-        );`);
-        codes.add(`additionalResolvers.push(...additionalResolversFromTypeDefs)`);
-      }
     }
   }
 
-  let mergerName = config.merger;
+  const configuredMergerName = config.merger || 'federation';
+  const mergerName = resolveLegacyMergerName(configuredMergerName);
 
-  // Decide what is the default merger
-  if (!mergerName) {
-    if (config.sources.length > 1) {
-      mergerName = 'stitching';
-    } else {
-      // eslint-disable-next-line no-labels
-      resolversLoop: for (const resolversObj of additionalResolvers || []) {
-        for (const typeName in resolversObj || {}) {
-          const fieldResolvers = resolversObj[typeName];
-          if (typeof fieldResolvers === 'object') {
-            for (const fieldName in fieldResolvers) {
-              const fieldResolveObj = fieldResolvers[fieldName];
-              if (typeof fieldResolveObj === 'object') {
-                // selectionSet needs stitching merger even if there is a single source
-                if (fieldResolveObj.selectionSet != null) {
-                  mergerName = 'stitching';
-                  // eslint-disable-next-line no-labels
-                  break resolversLoop;
-                }
-              }
-            }
-          }
-        }
-      }
-      if (!mergerName) {
-        mergerName = 'bare';
-      }
-    }
+  // `merger-bare` and `merger-stitching` packages were removed; keep their names as aliases of `federation`.
+  if (mergerName !== configuredMergerName) {
+    log.warn(
+      `merger: "${configuredMergerName}" is aliased to "federation" (under-the-hood Supergraph).`,
+    );
   }
 
   const { resolved: Merger, moduleName: mergerModuleName } = await getPackage<MeshMergerLibrary>({
