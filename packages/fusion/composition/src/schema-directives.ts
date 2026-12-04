@@ -6,12 +6,18 @@ import type {
   DirectiveDefinitionNode,
   DocumentNode,
   EnumTypeDefinitionNode,
+  GraphQLInputType,
   StringValueNode,
 } from 'graphql';
 import {
   buildASTSchema,
   GraphQLError,
+  isInputObjectType,
+  isLeafType,
+  isListType,
   isNonNullType,
+  isRequiredArgument,
+  isRequiredInputField,
   Kind,
   parse,
   print,
@@ -445,7 +451,15 @@ function validateNativeSchemaApplications(
       continue;
     }
     const where = `(subgraph: ${subgraphName}, directive: @${directive.name})`;
-    const provided = new Map((node.arguments || []).map(arg => [arg.name.value, arg]));
+    const provided = new Map<string, ConstArgumentNode>();
+    for (const arg of node.arguments || []) {
+      if (provided.has(arg.name.value)) {
+        throw new GraphQLError(
+          `Duplicate argument "${arg.name.value}" on the stamped schema directive "@${directive.name}" ${where}.`,
+        );
+      }
+      provided.set(arg.name.value, arg);
+    }
     for (const argName of provided.keys()) {
       if (!directive.args.some(arg => arg.name === argName)) {
         throw new GraphQLError(
@@ -456,20 +470,77 @@ function validateNativeSchemaApplications(
     for (const argDef of directive.args) {
       const argNode = provided.get(argDef.name);
       if (!argNode) {
-        if (isNonNullType(argDef.type) && argDef.defaultValue === undefined) {
+        if (isRequiredArgument(argDef)) {
           throw new GraphQLError(
             `Missing required argument "${argDef.name}" on the stamped schema directive "@${directive.name}" ${where}.`,
           );
         }
         continue;
       }
-      if (valueFromAST(argNode.value, argDef.type) === undefined) {
+      if (!isValidConstValueForInputType(argNode.value, argDef.type)) {
         throw new GraphQLError(
           `Argument "${argDef.name}" of the stamped schema directive "@${directive.name}" ${where} does not match the emitted definition (${argDef.type.toString()}).`,
         );
       }
     }
   }
+}
+
+function isValidConstValueForInputType(valueNode: ConstValueNode, type: GraphQLInputType): boolean {
+  if (isNonNullType(type)) {
+    if (valueNode.kind === Kind.NULL) {
+      return false;
+    }
+    return isValidConstValueForInputType(valueNode, type.ofType);
+  }
+  if (valueNode.kind === Kind.NULL) {
+    return true;
+  }
+  if (isListType(type)) {
+    if (valueNode.kind === Kind.LIST) {
+      return valueNode.values.every(item => isValidConstValueForInputType(item, type.ofType));
+    }
+    return isValidConstValueForInputType(valueNode, type.ofType);
+  }
+  if (isInputObjectType(type)) {
+    if (valueNode.kind !== Kind.OBJECT) {
+      return false;
+    }
+    const fieldDefs = type.getFields();
+    const fieldNodes = new Map<string, ConstValueNode>();
+    for (const field of valueNode.fields) {
+      if (!Object.hasOwn(fieldDefs, field.name.value) || fieldNodes.has(field.name.value)) {
+        return false;
+      }
+      fieldNodes.set(field.name.value, field.value);
+    }
+    for (const field of Object.values(fieldDefs)) {
+      const fieldValueNode = fieldNodes.get(field.name);
+      if (!fieldValueNode) {
+        if (isRequiredInputField(field)) {
+          return false;
+        }
+        continue;
+      }
+      if (!isValidConstValueForInputType(fieldValueNode, field.type)) {
+        return false;
+      }
+    }
+    if ((type as { isOneOf?: boolean }).isOneOf) {
+      if (fieldNodes.size !== 1) {
+        return false;
+      }
+      const onlyValue = [...fieldNodes.values()][0];
+      if (!onlyValue || onlyValue.kind === Kind.NULL) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (isLeafType(type)) {
+    return valueFromAST(valueNode, type) !== undefined;
+  }
+  return false;
 }
 
 function buildDirectiveFromArgumentNodes(

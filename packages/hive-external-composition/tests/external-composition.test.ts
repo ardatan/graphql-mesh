@@ -1264,5 +1264,62 @@ describe('@graphql-mesh/hive-external-composition', () => {
       expect(publicSdl).toContain('ok: Boolean @transport(mode: "fast")');
       expect(validateSDL(parse(publicSdl))).toEqual([]);
     });
+
+    it('preserves a public directive matching an aliased Mesh @transport import while stripping @httpOperation', () => {
+      const aliasedMixedSupergraph = /* GraphQL */ `
+        schema
+          @link(url: "https://specs.apollo.dev/link/v1.0")
+          @link(url: "https://specs.apollo.dev/join/v0.5", for: EXECUTION)
+          @link(
+            url: "https://specs.graphql-mesh.dev/core/v0.1"
+            import: [{ name: "@transport", as: "@meshTransport" }, "@httpOperation"]
+          )
+          @join__directive(
+            graphs: [GEO]
+            name: "transport"
+            args: { kind: "sql", location: "postgres://localhost/db" }
+          ) {
+          query: Query
+        }
+
+        directive @join__graph(name: String!, url: String!) on ENUM_VALUE
+        directive @join__type(graph: join__Graph!) repeatable on OBJECT
+        directive @join__directive(
+          graphs: [join__Graph!]
+          name: String!
+          args: join__DirectiveArguments
+        ) repeatable on SCHEMA
+        scalar join__DirectiveArguments
+        directive @link(
+          url: String
+          for: link__Purpose
+          import: [link__Import]
+        ) repeatable on SCHEMA
+        scalar link__Import
+        enum link__Purpose {
+          SECURITY
+          EXECUTION
+        }
+        enum join__Graph {
+          GEO @join__graph(name: "geo", url: "postgres://localhost/db")
+          SHIPPING @join__graph(name: "shipping", url: "https://shipping.example.com/graphql")
+        }
+
+        directive @meshTransport(mode: String!) on FIELD_DEFINITION
+        directive @httpOperation(path: String) on FIELD_DEFINITION
+
+        type Query @join__type(graph: GEO) @join__type(graph: SHIPPING) {
+          ok: Boolean @meshTransport(mode: "fast")
+          legacy: String @httpOperation(path: "/legacy")
+        }
+      `;
+
+      const publicSdl = extractPublicSdl(aliasedMixedSupergraph);
+      expect(publicSdl).toContain('directive @meshTransport(mode: String!) on FIELD_DEFINITION');
+      expect(publicSdl).toContain('ok: Boolean @meshTransport(mode: "fast")');
+      expect(publicSdl).not.toContain('httpOperation');
+      expect(publicSdl).toContain('legacy: String');
+      expect(validateSDL(parse(publicSdl))).toEqual([]);
+    });
   });
 });

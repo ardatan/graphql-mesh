@@ -931,6 +931,137 @@ describe('Federation Connectors composition', () => {
     );
   });
 
+  it('rejects duplicate argument names on a stamped custom SCHEMA directive', () => {
+    expect(() =>
+      composeAnnotatedSubgraphs([
+        {
+          name: 'a',
+          url: 'http://a/graphql',
+          typeDefs: parse(/* GraphQL */ `
+            schema @customMeta(owner: "a", owner: "b") {
+              query: Query
+            }
+            directive @customMeta(owner: String!) on SCHEMA
+            type Query {
+              a: String
+            }
+          `),
+        },
+      ]),
+    ).toThrow(
+      /Duplicate argument "owner" on the stamped schema directive "@customMeta" \(subgraph: a, directive: @customMeta\)/,
+    );
+  });
+
+  it('honors default values on required arguments of a stamped custom SCHEMA directive', () => {
+    const valid = composeAnnotatedSubgraphs([
+      {
+        name: 'a',
+        url: 'http://a/graphql',
+        typeDefs: parse(/* GraphQL */ `
+          schema @customMeta {
+            query: Query
+          }
+          directive @customMeta(owner: String! = "platform") on SCHEMA
+          type Query {
+            a: String
+          }
+        `),
+      },
+    ]);
+    expect(valid.errors).toBeUndefined();
+    expect(getSchemaNodeDirectives(valid.supergraphSdl!, 'customMeta')).toHaveLength(1);
+
+    expect(() =>
+      composeAnnotatedSubgraphs([
+        {
+          name: 'a',
+          url: 'http://a/graphql',
+          typeDefs: parse(/* GraphQL */ `
+            schema @customMeta {
+              query: Query
+            }
+            directive @customMeta(owner: String!) on SCHEMA
+            type Query {
+              a: String
+            }
+          `),
+        },
+      ]),
+    ).toThrow(/Missing required argument "owner"/);
+  });
+
+  it('honors default values on required fields inside input-object literals on stamped SCHEMA directives', () => {
+    const valid = composeAnnotatedSubgraphs([
+      {
+        name: 'a',
+        url: 'http://a/graphql',
+        typeDefs: parse(/* GraphQL */ `
+          schema @customMeta(config: {}) {
+            query: Query
+          }
+          input Config {
+            owner: String! = "platform"
+          }
+          directive @customMeta(config: Config!) on SCHEMA
+          type Query {
+            a: String
+          }
+        `),
+      },
+    ]);
+    expect(valid.errors).toBeUndefined();
+    const applications = getSchemaNodeDirectives(valid.supergraphSdl!, 'customMeta');
+    expect(applications).toHaveLength(1);
+    const configArg = applications[0].arguments?.find(arg => arg.name.value === 'config');
+    expect(configArg?.value.kind).toBe(Kind.OBJECT);
+    if (configArg?.value.kind === Kind.OBJECT) {
+      expect(configArg.value.fields).toEqual([]);
+    }
+
+    expect(() =>
+      composeAnnotatedSubgraphs([
+        {
+          name: 'a',
+          url: 'http://a/graphql',
+          typeDefs: parse(/* GraphQL */ `
+            schema @customMeta(config: {}) {
+              query: Query
+            }
+            input Config {
+              owner: String!
+            }
+            directive @customMeta(config: Config!) on SCHEMA
+            type Query {
+              a: String
+            }
+          `),
+        },
+      ]),
+    ).toThrow(/Argument "config" of the stamped schema directive "@customMeta".*does not match/);
+
+    expect(() =>
+      composeAnnotatedSubgraphs([
+        {
+          name: 'a',
+          url: 'http://a/graphql',
+          typeDefs: parse(/* GraphQL */ `
+            schema @customMeta(config: { owner: null }) {
+              query: Query
+            }
+            input Config {
+              owner: String! = "platform"
+            }
+            directive @customMeta(config: Config!) on SCHEMA
+            type Query {
+              a: String
+            }
+          `),
+        },
+      ]),
+    ).toThrow(/Argument "config" of the stamped schema directive "@customMeta".*does not match/);
+  });
+
   it('composes connectors as Router-shaped @join__directive supergraph (no extras)', () => {
     const result = composeSubgraphs([{ name: 'REST', schema: connectorsSchema }]);
     expect(result.errors).toBeUndefined();

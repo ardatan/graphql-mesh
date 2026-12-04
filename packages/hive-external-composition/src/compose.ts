@@ -260,21 +260,22 @@ function inferFallbackJoinUrl(document: DocumentNode): string | undefined {
  */
 export function extractPublicSdl(supergraphSdl: string): string {
   const supergraphDoc = parse(supergraphSdl, { noLocation: true });
-  const meshDirectiveNames = collectMeshAndNonApolloSpecDirectives(supergraphDoc);
+  const { meshDirectiveNames, meshTransportLocalNames } =
+    collectMeshAndNonApolloSpecDirectives(supergraphDoc);
   let publicDoc = transformSupergraphToPublicSchema(supergraphDoc);
 
   if (meshDirectiveNames.size > 0) {
-    // Mesh's own `@transport` is SCHEMA-only, so a same-named definition that targets
-    // other locations (for example `on FIELD`) is a public user directive: keep its
-    // definition and applications. Every other Mesh directive (for example
-    // `@httpOperation`) is an internal execution mapping and is always stripped,
-    // whatever locations it targets.
+    // Mesh's own `@transport` is SCHEMA-only, so a definition matching its local
+    // name (default `transport` or an aliased import) that targets non-SCHEMA
+    // locations (for example `on FIELD` or `on FIELD_DEFINITION`) is a public user
+    // directive: keep its definition and applications. Every other Mesh directive
+    // (for example `@httpOperation`) is an internal execution mapping and is always
+    // stripped, whatever locations it targets.
     const preservedPublicDirectives = new Set<string>();
     for (const def of publicDoc.definitions) {
       if (
         def.kind === Kind.DIRECTIVE_DEFINITION &&
-        def.name.value === 'transport' &&
-        meshDirectiveNames.has(def.name.value) &&
+        meshTransportLocalNames.has(def.name.value) &&
         def.locations.some(loc => loc.value !== 'SCHEMA')
       ) {
         preservedPublicDirectives.add(def.name.value);
@@ -307,8 +308,12 @@ export function extractPublicSdl(supergraphSdl: string): string {
   return print(publicDoc).trim();
 }
 
-function collectMeshAndNonApolloSpecDirectives(document: DocumentNode): Set<string> {
-  const names = new Set<string>();
+function collectMeshAndNonApolloSpecDirectives(document: DocumentNode): {
+  meshDirectiveNames: Set<string>;
+  meshTransportLocalNames: Set<string>;
+} {
+  const meshDirectiveNames = new Set<string>();
+  const meshTransportLocalNames = new Set<string>();
   let hasMeshTransportMetadata = false;
   for (const def of document.definitions) {
     if (def.kind !== Kind.SCHEMA_DEFINITION && def.kind !== Kind.SCHEMA_EXTENSION) {
@@ -330,18 +335,25 @@ function collectMeshAndNonApolloSpecDirectives(document: DocumentNode): Set<stri
       if (!url) {
         continue;
       }
-      if (!isMeshSpecLinkUrl(url) && !url.startsWith(FEDERATION_LOOKUP_SPEC_PREFIX)) {
+      const isMeshLink = isMeshSpecLinkUrl(url);
+      if (!isMeshLink && !url.startsWith(FEDERATION_LOOKUP_SPEC_PREFIX)) {
         continue;
       }
       for (const name of collectImportedDirectiveNames(dir)) {
-        names.add(name);
+        meshDirectiveNames.add(name);
+      }
+      if (isMeshLink) {
+        for (const localName of collectImportedLocalNamesFor(dir, '@transport')) {
+          meshTransportLocalNames.add(localName);
+        }
       }
     }
   }
   if (hasMeshTransportMetadata) {
-    names.add('transport');
+    meshDirectiveNames.add('transport');
+    meshTransportLocalNames.add('transport');
   }
-  return names;
+  return { meshDirectiveNames, meshTransportLocalNames };
 }
 
 function pruneUnreferencedMeshCompanionTypes(document: DocumentNode): DocumentNode {
@@ -410,35 +422,43 @@ function collectImportedDirectiveNames(linkDirective: ConstDirectiveNode): strin
   return names;
 }
 
-function findImportedLocalName(
+function collectImportedLocalNamesFor(
   linkDirective: ConstDirectiveNode,
   canonicalName: string,
-): string | undefined {
+): string[] {
   const importArg = linkDirective.arguments?.find(arg => arg.name.value === 'import');
   if (!importArg) {
-    return undefined;
+    return [];
   }
   const values = importArg.value.kind === Kind.LIST ? importArg.value.values : [importArg.value];
   const bareCanonical = canonicalName.startsWith('@') ? canonicalName.slice(1) : canonicalName;
+  const localNames: string[] = [];
   for (const item of values) {
     if (item.kind === Kind.STRING && item.value === canonicalName) {
-      return bareCanonical;
-    }
-    if (item.kind === Kind.OBJECT) {
+      localNames.push(bareCanonical);
+    } else if (item.kind === Kind.OBJECT) {
       const nameField = item.fields.find(f => f.name.value === 'name');
       if (nameField?.value.kind !== Kind.STRING || nameField.value.value !== canonicalName) {
         continue;
       }
       const asField = item.fields.find(f => f.name.value === 'as');
       if (asField?.value.kind === Kind.STRING && asField.value.value.length > 0) {
-        return asField.value.value.startsWith('@')
-          ? asField.value.value.slice(1)
-          : asField.value.value;
+        localNames.push(
+          asField.value.value.startsWith('@') ? asField.value.value.slice(1) : asField.value.value,
+        );
+      } else {
+        localNames.push(bareCanonical);
       }
-      return bareCanonical;
     }
   }
-  return undefined;
+  return localNames;
+}
+
+function findImportedLocalName(
+  linkDirective: ConstDirectiveNode,
+  canonicalName: string,
+): string | undefined {
+  return collectImportedLocalNamesFor(linkDirective, canonicalName)[0];
 }
 
 function getStringArg(directive: ConstDirectiveNode, name: string): string | undefined {
