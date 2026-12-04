@@ -671,3 +671,557 @@ describe('response-cache Schema Coordinates', () => {
     });
   });
 });
+
+describe('@cacheControl scope and abstract type locations', () => {
+  function createCacheControlSubgraph() {
+    return createSchema({
+      typeDefs: /* GraphQL */ `
+        scalar link__Import
+
+        directive @link(url: String!, import: [link__Import]) repeatable on SCHEMA
+        directive @composeDirective(name: String!) repeatable on SCHEMA
+
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.1", import: ["@composeDirective"])
+          @link(url: "https://specs.graphql-mesh.dev/cache/v0.1", import: ["@cacheControl"])
+          @composeDirective(name: "@cacheControl")
+
+        enum CacheControlScope {
+          PUBLIC
+          PRIVATE
+        }
+
+        directive @cacheControl(
+          maxAge: Int
+          scope: CacheControlScope
+          inheritMaxAge: Boolean
+        ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
+
+        interface Media @cacheControl(maxAge: 15) {
+          id: ID!
+          title: String!
+          internalNote: String @cacheControl(maxAge: 7, scope: PRIVATE)
+        }
+
+        interface PrivateMedia @cacheControl(scope: PRIVATE) {
+          id: ID!
+          title: String!
+        }
+
+        interface LiveMedia @cacheControl(maxAge: 0) {
+          id: ID!
+          title: String!
+        }
+
+        union SearchResult @cacheControl(maxAge: 25) = PlainBook | Author
+        union PrivateResult @cacheControl(scope: PRIVATE) = PlainBook | Author
+        union LiveResult @cacheControl(maxAge: 0) = PlainBook | Author
+
+        type PlainBook implements Media & PrivateMedia & LiveMedia {
+          id: ID!
+          title: String!
+          internalNote: String
+        }
+
+        type ShortTtlBook implements Media @cacheControl(maxAge: 5) {
+          id: ID!
+          title: String!
+          internalNote: String
+        }
+
+        type Author @cacheControl(maxAge: 40) {
+          id: ID!
+          name: String!
+        }
+
+        type Product {
+          id: ID!
+          name: String!
+          costPrice: Int! @cacheControl(scope: PRIVATE)
+          secretBox: SecretBox
+        }
+
+        type SecretBox @cacheControl(scope: PRIVATE) {
+          id: ID!
+          code: String!
+        }
+
+        type Query {
+          product: Product
+          nullSecretProduct: Product
+          privateField: String @cacheControl(scope: PRIVATE)
+          mediaPlain: Media
+          mediaShort: Media
+          privateMedia: PrivateMedia
+          liveMedia: LiveMedia
+          search: SearchResult
+          nullSearch: SearchResult
+          privateSearch: PrivateResult
+          liveSearch: LiveResult
+        }
+      `,
+      resolvers: {
+        Query: {
+          product: () => ({
+            id: 'p1',
+            name: 'Widget',
+            costPrice: 99,
+            secretBox: { id: 's1', code: 'XYZ' },
+          }),
+          nullSecretProduct: () => ({
+            id: 'p2',
+            name: 'EmptyBox',
+            costPrice: 10,
+            secretBox: null,
+          }),
+          privateField: () => 'shh',
+          mediaPlain: () => ({
+            __typename: 'PlainBook',
+            id: 'b1',
+            title: 'Plain',
+            internalNote: 'confidential',
+          }),
+          mediaShort: () => ({
+            __typename: 'ShortTtlBook',
+            id: 'b2',
+            title: 'Short',
+            internalNote: 'confidential',
+          }),
+          privateMedia: () => ({
+            __typename: 'PlainBook',
+            id: 'b1',
+            title: 'Plain',
+            internalNote: 'confidential',
+          }),
+          liveMedia: () => ({
+            __typename: 'PlainBook',
+            id: 'b1',
+            title: 'Live',
+            internalNote: 'confidential',
+          }),
+          search: () => ({
+            __typename: 'PlainBook',
+            id: 'b1',
+            title: 'Plain',
+            internalNote: 'confidential',
+          }),
+          nullSearch: () => null,
+          privateSearch: () => ({
+            __typename: 'PlainBook',
+            id: 'b1',
+            title: 'Plain',
+            internalNote: 'confidential',
+          }),
+          liveSearch: () => ({
+            __typename: 'PlainBook',
+            id: 'b1',
+            title: 'Live',
+            internalNote: 'confidential',
+          }),
+        },
+        Media: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        PrivateMedia: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        LiveMedia: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        SearchResult: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        PrivateResult: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+        LiveResult: { __resolveType: (obj: { __typename: string }) => obj.__typename },
+      },
+    });
+  }
+
+  it('does not cache aliased PRIVATE fields without a session, but caches per session when present', async () => {
+    const upstreamSchema = createCacheControlSubgraph();
+    const supergraph = getUnifiedGraphGracefully([
+      {
+        name: 'upstream',
+        schema: upstreamSchema,
+        url: 'http://localhost:4001/graphql',
+      },
+    ]);
+    await using upstreamServer = createYoga({ schema: upstreamSchema });
+    const cache = createMemoryCache();
+    await using gw = createGatewayRuntime({
+      supergraph,
+      plugins: ctx => [
+        useCustomFetch(function (url, options) {
+          if (String(url) === 'http://localhost:4001/graphql') {
+            return upstreamServer.fetch(url, options);
+          }
+          return Response.error();
+        }),
+        useMeshResponseCache({
+          ...ctx,
+          cache,
+          ttl: 120_000,
+          includeExtensionMetadata: true,
+          session: req => req.headers.get('x-session'),
+        }),
+      ],
+    });
+
+    async function exec(
+      body: { query: string; operationName?: string; variables?: Record<string, unknown> },
+      sessionHeader?: string,
+    ) {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (sessionHeader != null) {
+        headers['x-session'] = sessionHeader;
+      }
+      const res = await gw.fetch('http://localhost:4000/graphql', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(200);
+      return {
+        res,
+        json: (await res.json()) as ExecutionResult,
+      };
+    }
+
+    // Unaliased PRIVATE field without session: never cached
+    const unaliased1 = await exec({ query: '{ product { id costPrice } }' });
+    expect(unaliased1.json).toMatchObject({
+      data: { product: { id: 'p1', costPrice: 99 } },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    const unaliased2 = await exec({ query: '{ product { id costPrice } }' });
+    expect(unaliased2.json).toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+
+    // Aliased PRIVATE field without session: must NOT be cached or served as a hit
+    const aliased1 = await exec({ query: '{ product { id secret: costPrice } }' });
+    expect(aliased1.res.headers.get('etag')).toBeNull();
+    expect(aliased1.json).toMatchObject({
+      data: { product: { id: 'p1', secret: 99 } },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    const aliased2 = await exec({ query: '{ product { id secret: costPrice } }' });
+    expect(aliased2.json).toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+
+    // Aliased root PRIVATE field without session
+    const rootAliased1 = await exec({ query: '{ s: privateField }' });
+    expect(rootAliased1.json).toMatchObject({
+      data: { s: 'shh' },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    const rootAliased2 = await exec({ query: '{ s: privateField }' });
+    expect(rootAliased2.json).toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+
+    // Named fragment containing an aliased PRIVATE field: blocked in PrivateOp, allowed in PublicOp
+    const multiOpDoc = /* GraphQL */ `
+      fragment SecretCost on Product {
+        hidden: costPrice
+      }
+      query PublicOp {
+        product {
+          id
+          name
+        }
+      }
+      query PrivateOp {
+        product {
+          id
+          ...SecretCost
+        }
+      }
+    `;
+    const privOp = await exec({ query: multiOpDoc, operationName: 'PrivateOp' });
+    expect(privOp.json).toMatchObject({
+      data: { product: { id: 'p1', hidden: 99 } },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    const pubOp1 = await exec({ query: multiOpDoc, operationName: 'PublicOp' });
+    expect(pubOp1.json).toMatchObject({
+      data: { product: { id: 'p1', name: 'Widget' } },
+      extensions: { responseCache: { hit: false, didCache: true, ttl: 120_000 } },
+    });
+    const pubOp2 = await exec({ query: multiOpDoc, operationName: 'PublicOp' });
+    expect(pubOp2.json).toMatchObject({
+      extensions: { responseCache: { hit: true } },
+    });
+
+    // @skip(if: true) on a PRIVATE field allows caching without session
+    const skipped = await exec({
+      query: 'query ($hide: Boolean!) { product { id secret: costPrice @skip(if: $hide) } }',
+      variables: { hide: true },
+    });
+    expect(skipped.json).toMatchObject({
+      data: { product: { id: 'p1' } },
+      extensions: { responseCache: { hit: false, didCache: true } },
+    });
+
+    // PRIVATE object type returning null without session: must NOT be cached
+    const nullSecret = await exec({ query: '{ nullSecretProduct { id secretBox { id code } } }' });
+    expect(nullSecret.json).toMatchObject({
+      data: { nullSecretProduct: { id: 'p2', secretBox: null } },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+
+    // With a session, aliased PRIVATE fields cache per session and never leak across sessions
+    const sessA1 = await exec({ query: '{ product { id secret: costPrice } }' }, 'user-a');
+    expect(sessA1.json).toMatchObject({
+      data: { product: { id: 'p1', secret: 99 } },
+      extensions: { responseCache: { hit: false, didCache: true, ttl: 120_000 } },
+    });
+    const sessA2 = await exec({ query: '{ product { id secret: costPrice } }' }, 'user-a');
+    expect(sessA2.json).toMatchObject({
+      extensions: { responseCache: { hit: true } },
+    });
+    const sessB1 = await exec({ query: '{ product { id secret: costPrice } }' }, 'user-b');
+    expect(sessB1.json).toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: true } },
+    });
+    const anonAfterSess = await exec({ query: '{ product { id secret: costPrice } }' });
+    expect(anonAfterSess.json).toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+  });
+
+  it('honors programmatic scopePerSchemaCoordinate on aliased fields without a session', async () => {
+    const upstreamSchema = createSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          costPrice: Int!
+        }
+        type Query {
+          product: Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          product: () => ({ id: 'p1', costPrice: 42 }),
+        },
+      },
+    });
+    await using upstreamServer = createYoga({ schema: upstreamSchema });
+    const cache = createMemoryCache();
+    await using gw = createGatewayRuntime({
+      supergraph: () =>
+        getUnifiedGraphGracefully([
+          {
+            name: 'upstream',
+            schema: upstreamSchema,
+            url: 'http://localhost:4001/graphql',
+          },
+        ]),
+      plugins: ctx => [
+        useCustomFetch(function (url, options) {
+          if (String(url) === 'http://localhost:4001/graphql') {
+            return upstreamServer.fetch(url, options);
+          }
+          return Response.error();
+        }),
+        useMeshResponseCache({
+          ...ctx,
+          cache,
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+          scopePerSchemaCoordinate: {
+            'Product.costPrice': 'PRIVATE',
+          },
+        }),
+      ],
+    });
+
+    const query = '{ product { id secret: costPrice } }';
+    const res1 = await gw.fetch('http://localhost:4000/graphql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query }),
+    });
+    expect(await res1.json()).toMatchObject({
+      data: { product: { id: 'p1', secret: 42 } },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    const res2 = await gw.fetch('http://localhost:4000/graphql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query }),
+    });
+    expect(await res2.json()).toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+  });
+
+  it('honors @cacheControl maxAge and scope on INTERFACE and UNION locations', async () => {
+    const upstreamSchema = createCacheControlSubgraph();
+    const supergraph = getUnifiedGraphGracefully([
+      {
+        name: 'upstream',
+        schema: upstreamSchema,
+        url: 'http://localhost:4001/graphql',
+      },
+    ]);
+    await using upstreamServer = createYoga({ schema: upstreamSchema });
+    const cache = createMemoryCache();
+    await using gw = createGatewayRuntime({
+      supergraph,
+      plugins: ctx => [
+        useCustomFetch(function (url, options) {
+          if (String(url) === 'http://localhost:4001/graphql') {
+            return upstreamServer.fetch(url, options);
+          }
+          return Response.error();
+        }),
+        useMeshResponseCache({
+          ...ctx,
+          cache,
+          ttl: 120_000,
+          includeExtensionMetadata: true,
+          session: req => req.headers.get('x-session'),
+        }),
+      ],
+    });
+
+    async function exec(query: string, sessionHeader?: string) {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (sessionHeader != null) {
+        headers['x-session'] = sessionHeader;
+      }
+      const res = await gw.fetch('http://localhost:4000/graphql', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ query }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as ExecutionResult;
+    }
+
+    // INTERFACE maxAge with __typename selected (concrete type PlainBook has no @cacheControl)
+    await expect(exec('{ mediaPlain { __typename id title } }')).resolves.toMatchObject({
+      data: { mediaPlain: { __typename: 'PlainBook', id: 'b1', title: 'Plain' } },
+      extensions: { responseCache: { hit: false, didCache: true, ttl: 15_000 } },
+    });
+
+    // INTERFACE maxAge combined with shorter concrete OBJECT maxAge: lowest wins
+    await expect(exec('{ mediaShort { __typename id title } }')).resolves.toMatchObject({
+      data: { mediaShort: { __typename: 'ShortTtlBook', id: 'b2', title: 'Short' } },
+      extensions: { responseCache: { hit: false, didCache: true, ttl: 5_000 } },
+    });
+
+    // INTERFACE scope: PRIVATE with __typename selected
+    await expect(exec('{ privateMedia { __typename id title } }')).resolves.toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    await expect(exec('{ privateMedia { __typename id title } }', 'user-1')).resolves.toMatchObject(
+      {
+        extensions: { responseCache: { hit: false, didCache: true, ttl: 120_000 } },
+      },
+    );
+
+    // INTERFACE field maxAge + scope: PRIVATE (direct, aliased, and via concrete inline fragment)
+    await expect(exec('{ mediaPlain { __typename id internalNote } }')).resolves.toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    await expect(exec('{ mediaPlain { __typename id n: internalNote } }')).resolves.toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    await expect(
+      exec('{ mediaPlain { __typename id ... on PlainBook { internalNote } } }'),
+    ).resolves.toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    await expect(
+      exec('{ mediaPlain { __typename id ... on PlainBook { internalNote } } }', 'user-1'),
+    ).resolves.toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: true, ttl: 7_000 } },
+    });
+
+    // UNION maxAge with __typename selected (concrete member has no @cacheControl)
+    await expect(
+      exec('{ search { __typename ... on PlainBook { id title } } }'),
+    ).resolves.toMatchObject({
+      data: { search: { __typename: 'PlainBook', id: 'b1', title: 'Plain' } },
+      extensions: { responseCache: { hit: false, didCache: true, ttl: 25_000 } },
+    });
+
+    // UNION maxAge when returning null (must still cap at union's 25s, not member Author's 40s)
+    await expect(
+      exec('{ nullSearch { __typename ... on Author { id name } } }'),
+    ).resolves.toMatchObject({
+      data: { nullSearch: null },
+      extensions: { responseCache: { hit: false, didCache: true, ttl: 25_000 } },
+    });
+
+    // UNION scope: PRIVATE with __typename selected
+    await expect(
+      exec('{ privateSearch { __typename ... on PlainBook { id title } } }'),
+    ).resolves.toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    await expect(
+      exec('{ privateSearch { __typename ... on PlainBook { id title } } }', 'user-1'),
+    ).resolves.toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: true, ttl: 120_000 } },
+    });
+
+    // INTERFACE and UNION maxAge: 0 disables caching
+    await expect(exec('{ liveMedia { __typename id title } }')).resolves.toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+    await expect(
+      exec('{ liveSearch { __typename ... on PlainBook { id title } } }'),
+    ).resolves.toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+  });
+
+  it('protects aliased PRIVATE fields through Hive Gateway responseCaching config', async () => {
+    const upstreamSchema = createCacheControlSubgraph();
+    const supergraph = getUnifiedGraphGracefully([
+      {
+        name: 'upstream',
+        schema: upstreamSchema,
+        url: 'http://localhost:4001/graphql',
+      },
+    ]);
+    await using upstreamServer = createYoga({ schema: upstreamSchema });
+    const cache = createMemoryCache();
+    await using gw = createGatewayRuntime({
+      supergraph,
+      cache,
+      responseCaching: {
+        ttl: 120_000,
+        includeExtensionMetadata: true,
+        session: () => null,
+      },
+      plugins: () => [
+        useCustomFetch(function (url, options) {
+          if (String(url) === 'http://localhost:4001/graphql') {
+            return upstreamServer.fetch(url, options);
+          }
+          return Response.error();
+        }),
+      ],
+    });
+
+    const query = '{ product { id secret: costPrice } }';
+    const res1 = await gw.fetch('http://localhost:4000/graphql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query }),
+    });
+    expect(res1.status).toBe(200);
+    expect(await res1.json()).toMatchObject({
+      data: { product: { id: 'p1', secret: 99 } },
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+
+    const res2 = await gw.fetch('http://localhost:4000/graphql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query }),
+    });
+    expect(res2.status).toBe(200);
+    expect(await res2.json()).toMatchObject({
+      extensions: { responseCache: { hit: false, didCache: false } },
+    });
+  });
+});
