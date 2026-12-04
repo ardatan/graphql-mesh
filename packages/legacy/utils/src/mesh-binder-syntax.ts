@@ -528,7 +528,7 @@ function parseThriftArgBlock(lines: string[], start: number, expectClosing: bool
       }
       return i + 1;
     }
-    const m = line.match(/^(-?\d+)\(([^)]+)\):\s*(.+?)(?:\s*\{)?\s*$/);
+    const m = line.match(/^(-?\d+)\(([^)]+)\):(.*)$/);
     if (!m) {
       throw new Error(`invalid Thrift args line "${line}"`);
     }
@@ -537,6 +537,9 @@ function parseThriftArgBlock(lines: string[], start: number, expectClosing: bool
       throw new Error(`${wireErr} in "${line}"`);
     }
     let valuePath = m[3]!.trim();
+    if (!valuePath) {
+      throw new Error(`missing value path in "${line}"`);
+    }
     const opensBlock = line.trimEnd().endsWith('{') || valuePath.endsWith('{');
     if (valuePath.endsWith('{')) {
       valuePath = valuePath.slice(0, -1).trim();
@@ -559,6 +562,27 @@ function parseThriftArgBlock(lines: string[], start: number, expectClosing: bool
   return i;
 }
 
+/** Linear-time split of `name: <id>(<wire>)? <rest>` (avoids backtracking-prone regex). */
+function parseThriftSelectionHead(line: string): { wire: string | undefined; rest: string } | null {
+  const colon = line.indexOf(':');
+  if (colon <= 0) return null;
+  const graphqlName = line.slice(0, colon).trim();
+  if (!/^[A-Za-z_]\w*$/.test(graphqlName)) return null;
+  const afterColon = line.slice(colon + 1).trimStart();
+  const idMatch = /^-?\d+/.exec(afterColon);
+  if (!idMatch) return null;
+  let cursor = afterColon.slice(idMatch[0].length);
+  let wire: string | undefined;
+  if (cursor.startsWith('(')) {
+    const close = cursor.indexOf(')');
+    if (close < 0) return null;
+    wire = cursor.slice(1, close).trim();
+    if (!wire) return null;
+    cursor = cursor.slice(close + 1);
+  }
+  return { wire, rest: cursor.trim() };
+}
+
 function parseThriftSelectionBlock(lines: string[], start: number, expectClosing: boolean): number {
   let i = start;
   while (i < lines.length) {
@@ -569,17 +593,17 @@ function parseThriftSelectionBlock(lines: string[], start: number, expectClosing
       }
       return i + 1;
     }
-    const m = line.match(/^([A-Za-z_][\w]*)\s*:\s*(-?\d+)(?:\(([^)]+)\))?(.*)$/);
-    if (!m) {
+    const head = parseThriftSelectionHead(line);
+    if (!head) {
       throw new Error(`invalid Thrift selection line "${line}"`);
     }
-    if (m[3] != null) {
-      const wireErr = validateThriftWireType(m[3]);
+    if (head.wire != null) {
+      const wireErr = validateThriftWireType(head.wire);
       if (wireErr) {
         throw new Error(`${wireErr} in "${line}"`);
       }
     }
-    let rest = (m[4] || '').trim();
+    let rest = head.rest;
     const opensBlock = rest.endsWith('{');
     if (opensBlock) {
       rest = rest.slice(0, -1).trim();
