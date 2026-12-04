@@ -69,7 +69,7 @@
     "typecheck": "yarn generate-config-schema && tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
-    "@apollo/gateway": "2.14.4",
+    "@apollo/gateway": "2.14.5",
     "@apollo/subgraph": "2.17.0",
     "@babel/core": "7.29.7",
     "@babel/parser": "8.0.4",

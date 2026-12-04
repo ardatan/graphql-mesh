@@ -214,15 +214,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@apollo/composition@npm:2.14.4":
-  version: 2.14.4
-  resolution: "@apollo/composition@npm:2.14.4"
+"@apollo/composition@npm:2.14.5":
+  version: 2.14.5
+  resolution: "@apollo/composition@npm:2.14.5"
   dependencies:
-    "@apollo/federation-internals": "npm:2.14.4"
-    "@apollo/query-graphs": "npm:2.14.4"
+    "@apollo/federation-internals": "npm:2.14.5"
+    "@apollo/query-graphs": "npm:2.14.5"
   peerDependencies:
-    graphql: ^16.5.0
-  checksum: 10c0/79c5ed9813daaaf6d89da991bf7aa4a1bc037fd3aa1bcdb71addf916758d0f28235687726197ed91dbc47db06acea951c38bd16ad9319b629fc633a2e9de3b63
+    graphql: ^16.5.0 || ^17.0.0
+  checksum: 10c0/42ea3cd95cb64a4382b35a3927d7d81cffceebcddf5827604bf7dfc65d9aefd03f165aa3e1d609e2d9973dcf128ea69482f5b5de7747848b550e23840db3dfb4
   languageName: node
   linkType: hard
 
@@ -240,28 +240,28 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@apollo/federation-internals@npm:2.14.4":
-  version: 2.14.4
-  resolution: "@apollo/federation-internals@npm:2.14.4"
+"@apollo/federation-internals@npm:2.14.5":
+  version: 2.14.5
+  resolution: "@apollo/federation-internals@npm:2.14.5"
   dependencies:
     "@types/uuid": "npm:^9.0.0"
     chalk: "npm:^4.1.0"
     js-levenshtein: "npm:^1.1.6"
     uuid: "npm:^9.0.0"
   peerDependencies:
-    graphql: ^16.5.0
-  checksum: 10c0/97851373758559aa7739e9871271c034aec5b0a39d6a2572b51bc17eafeebb64bd93e975c5e1d9d4a8b30adbe41be6d41ae42bfcd1ebfcb2595c41b13a67ad23
+    graphql: ^16.5.0 || ^17.0.0
+  checksum: 10c0/34148653ddbda79d6fda70e7af23fd56ebff19a4fb43c473b264d4b991abe5f7a6ec7e27f27cf2451a6ed5f62da3451fd959a1bc1fd667d57dfb439c5bcd151b
   languageName: node
   linkType: hard
 
-"@apollo/gateway@npm:2.14.4, @apollo/gateway@npm:^2.14.4":
-  version: 2.14.4
-  resolution: "@apollo/gateway@npm:2.14.4"
+"@apollo/gateway@npm:2.14.5, @apollo/gateway@npm:^2.14.5":
+  version: 2.14.5
+  resolution: "@apollo/gateway@npm:2.14.5"
   dependencies:
-    "@apollo/composition": "npm:2.14.4"
-    "@apollo/federation-internals": "npm:2.14.4"
-    "@apollo/query-planner": "npm:2.14.4"
-    "@apollo/server-gateway-interface": "npm:^1.1.0"
+    "@apollo/composition": "npm:2.14.5"
+    "@apollo/federation-internals": "npm:2.14.5"
+    "@apollo/query-planner": "npm:2.14.5"
+    "@apollo/server-gateway-interface": "npm:^2.2.0"
     "@apollo/usage-reporting-protobuf": "npm:^4.1.0"
     "@apollo/utils.createhash": "npm:^2.0.0"
     "@apollo/utils.fetcher": "npm:^2.0.0"
@@ -287,8 +287,8 @@ __metadata:
     node-cpu-count: "npm:^0.1.1"
     node-fetch: "npm:^2.6.7"
   peerDependencies:
-    graphql: ^16.5.0
-  checksum: 10c0/d94cd2de7a366d14350f6272e4450627c40b6dbb7f0e33fd122a909efdaa09b35f9432d5bce6a94e739cc31d680a9910f9d6c00e37aba2a50acd8fbef4c94321
+    graphql: ^16.5.0 || ^17.0.0
+  checksum: 10c0/6f9aadf6d6ed355744b426fbdf746ef0bd40eedd7891c977512625fc907996312b0037eab663c1af46c2be70f17f652e21c8bf8cb50fc9b98edac6cc70d8185e
   languageName: node
   linkType: hard
 
@@ -353,47 +353,33 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@apollo/query-graphs@npm:2.14.4":
-  version: 2.14.4
-  resolution: "@apollo/query-graphs@npm:2.14.4"
+"@apollo/query-graphs@npm:2.14.5":
+  version: 2.14.5
+  resolution: "@apollo/query-graphs@npm:2.14.5"
   dependencies:
-    "@apollo/federation-internals": "npm:2.14.4"
+    "@apollo/federation-internals": "npm:2.14.5"
     deep-equal: "npm:^2.0.5"
     ts-graphviz: "npm:^1.5.4"
     uuid: "npm:^9.0.0"
   peerDependencies:
-    graphql: ^16.5.0
-  checksum: 10c0/f0a9778b004c213cf365aeb808d832ff95b24362528f76836c077f35cd81e47fd851cb0afe1a0d34e4196e8310a1a71ff8f2f910cb9549108cadb70d07b49622
+    graphql: ^16.5.0 || ^17.0.0
+  checksum: 10c0/5cdae69208e6d0f43b1affa7296a96fc74b4e9fa8ed535f274775fca20eb3a6bf699f3cc252a08f1ba7b7dcea2157beca2f514339964877dafb0c756ca415982
   languageName: node
   linkType: hard
 
-"@apollo/query-planner@npm:2.14.4":
-  version: 2.14.4
-  resolution: "@apollo/query-planner@npm:2.14.4"
+"@apollo/query-planner@npm:2.14.5":
+  version: 2.14.5
+  resolution: "@apollo/query-planner@npm:2.14.5"
   dependencies:
-    "@apollo/federation-internals": "npm:2.14.4"
-    "@apollo/query-graphs": "npm:2.14.4"
+    "@apollo/federation-internals": "npm:2.14.5"
+    "@apollo/query-graphs": "npm:2.14.5"
     "@apollo/utils.keyvaluecache": "npm:^2.1.0"
     chalk: "npm:^4.1.0"
     deep-equal: "npm:^2.0.5"
     pretty-format: "npm:^29.0.0"
   peerDependencies:
-    graphql: ^16.5.0
-  checksum: 10c0/72ba7037c76c612d3f3cbfcdb9bba65853814468da50a3880917f9f8f0f9a590b08aa2591d2b6cd4fbee3bbdcb37b3e71fc2d9d765e1a906d60c68a953af160b
-  languageName: node
-  linkType: hard
-
-"@apollo/server-gateway-interface@npm:^1.1.0":
-  version: 1.1.1
-  resolution: "@apollo/server-gateway-interface@npm:1.1.1"
-  dependencies:
-    "@apollo/usage-reporting-protobuf": "npm:^4.1.1"
-    "@apollo/utils.fetcher": "npm:^2.0.0"
-    "@apollo/utils.keyvaluecache": "npm:^2.1.0"
-    "@apollo/utils.logger": "npm:^2.0.0"
-  peerDependencies:
-    graphql: 14.x || 15.x || 16.x
-  checksum: 10c0/2787b2954028f5aff55846df98b3967f38f40df4c5e4c9df0da56ac16d4323ba0aeabd76d4b134fedc9f6fe7d63e6fd9e9a133eb5d209408eac34c0e25cbe7dd
+    graphql: ^16.5.0 || ^17.0.0
+  checksum: 10c0/1bcc8fd3cc366fe7d62f6a0808552e815acc1710ccab0545b0a0d3fbe5191035e442ee568140aabf384d468ab3b0f6ff66ece24a69f58265b6ff12339bdbbd67
   languageName: node
   linkType: hard
 
@@ -5758,7 +5744,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/utils@workspace:e2e/utils"
   dependencies:
-    "@apollo/gateway": "npm:^2.14.4"
+    "@apollo/gateway": "npm:^2.14.5"
     "@graphql-hive/gateway": "npm:^3.0.0"
     "@types/dockerode": "npm:^4.0.2"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
@@ -10281,7 +10267,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-tools/federation@workspace:packages/federation"
   dependencies:
-    "@apollo/gateway": "npm:^2.14.4"
+    "@apollo/gateway": "npm:^2.14.5"
     "@apollo/server": "npm:^5.5.2"
     "@apollo/server-gateway-interface": "npm:^2.2.0"
     "@apollo/subgraph": "npm:^2.17.0"
@@ -28772,7 +28758,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "graphql-mesh@workspace:."
   dependencies:
-    "@apollo/gateway": "npm:2.14.4"
+    "@apollo/gateway": "npm:2.14.5"
     "@apollo/subgraph": "npm:2.17.0"
     "@babel/core": "npm:7.29.7"
     "@babel/parser": "npm:8.0.4"
