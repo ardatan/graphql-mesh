@@ -69,7 +69,7 @@
     "typecheck": "yarn generate-config-schema && tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
-    "@apollo/gateway": "2.14.4",
+    "@apollo/gateway": "2.14.5",
     "@apollo/subgraph": "2.17.0",
     "@babel/core": "7.29.7",
     "@babel/parser": "8.0.4",
@@ -92,7 +92,7 @@
     "@tsconfig/recommended": "^1.0.5",
     "@types/jest": "30.0.0",
     "@types/node": "26.6.11",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@typescript-eslint/eslint-plugin": "8.74.0",
     "@typescript-eslint/parser": "8.74.0",
@@ -222,7 +222,7 @@
     "sequelize": "6.37.8",
     "serialize-javascript": "7.0.5",
     "sha.js": "2.4.12",
-    "sharp": "0.35.5",
+    "sharp": "0.35.6",
     "shell-quote": "1.12.0",
     "sqlite3": "^5.1.7",
     "svgo": "2.8.4",

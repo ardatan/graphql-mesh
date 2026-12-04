@@ -20,6 +20,13 @@ updates:
     # in one ~55m Actions job, which always hit the runner timeout before
     # opening a PR. Without that group, Dependabot can open PRs incrementally.
     open-pull-requests-limit: 10
+    # Jest and Babel packages are ignored on purpose.
+    ignore:
+      - dependency-name: '@jest/*'
+      - dependency-name: 'jest'
+      - dependency-name: 'ts-jest'
+      - dependency-name: 'babel-jest'
+      - dependency-name: '@babel/*'
     groups:
       hive:
         patterns:
@@ -37,17 +44,6 @@ updates:
       neo4j:
         patterns:
           - '@neo4j/*'
-        update-types:
-          - 'major'
-          - 'minor'
-          - 'patch'
-      jest-babel:
-        patterns:
-          - '@jest/*'
-          - 'jest'
-          - 'ts-jest'
-          - 'babel-jest'
-          - '@babel/*'
         update-types:
           - 'major'
           - 'minor'

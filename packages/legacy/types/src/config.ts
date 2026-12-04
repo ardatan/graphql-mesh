@@ -903,39 +903,49 @@ export interface OpenapiHandler {
   timeout?: number;
 }
 /**
- * Handler for Postgres databases. Under the hood uses `@omnigraph/sql` + `transport-sql`
- * (not the PostGraphile runtime). Emitted schema is `@sql`-based CRUD/relay surface.
+ * Handler for Postgres database, based on `postgraphile`
  */
 export interface PostGraphileHandler {
   /**
-   * A connection string to your Postgres database (`postgres://…` / `postgresql://…`).
-   * Supports Mesh env interpolation (e.g. `postgres://{env.PGUSER}:…`).
-   * Optional when `pool` is an existing `pg.Pool` (or module export).
+   * A connection string to your Postgres database
    */
   connectionString?: string;
   /**
-   * PostgreSQL schema(s) to introspect (default: public). Only the first entry is used —
-   * multi-schema PostGraphile setups are not supported on this path.
+   * An array of strings which specifies the PostgreSQL schemas that PostGraphile will use to create a GraphQL schema. The default schema is the public schema.
    */
   schemaName?: string[];
   /**
-   * Existing `pg.Pool` instance, or a module path that exports one (`modulePath#exportName`).
-   * Plain pool *settings* objects are ignored. When set, introspection and execution reuse
-   * this pool (including TLS); `connectionString` may be omitted.
+   * Connection Pool instance or settings or you can provide the path of a code file that exports any of those
    */
   pool?: any;
   /**
-   * Use specific tables for your schema
+   * Extra Postgraphile Plugins to append
    */
-  tables?: string[];
+  appendPlugins?: string[];
   /**
-   * Use specific fields of specific tables
+   * Postgraphile Plugins to skip (e.g. "graphile-build#NodePlugin")
    */
-  tableFields?: PostGraphileTableField[];
-}
-export interface PostGraphileTableField {
-  table: string;
-  fields: string[];
+  skipPlugins?: string[];
+  /**
+   * Extra Postgraphile options that will be added to the postgraphile constructor. It can either be an object or a string pointing to the object's path (e.g. "./my-config#options"). See the [postgraphile docs](https://www.graphile.org/postgraphile/usage-library/) for more information. (Any of: JSON, String)
+   */
+  options?:
+    | {
+        [k: string]: any;
+      }
+    | string;
+  /**
+   * Enable GraphQL websocket transport support for subscriptions (default: true)
+   */
+  subscriptions?: boolean;
+  /**
+   * Enables live-query support via GraphQL subscriptions (sends updated payload any time nested collections/records change) (default: true)
+   */
+  live?: boolean;
+  /**
+   * A file that exports a function which takes context as a paramter and returns postgraphile context options (e.g. "./my-function#pgSettings"). See the [postgraphile docs](https://www.graphile.org/postgraphile/usage-schema/) for more information.
+   */
+  contextOptions?: any;
 }
 export interface RAMLHandler {
   source: string;
