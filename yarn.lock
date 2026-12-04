@@ -6752,7 +6752,7 @@ __metadata:
     "@types/apollo-upload-client": "npm:19.0.0"
     "@types/jest": "npm:30.0.0"
     "@types/node": "npm:^26.6.11"
-    "@types/react": "npm:19.3.0"
+    "@types/react": "npm:19.3.3"
     "@types/react-dom": "npm:19.3.0"
     apollo-upload-client: "npm:20.0.0"
     graphql: "npm:17.1.0"
@@ -7043,7 +7043,7 @@ __metadata:
     "@graphql-mesh/config": "npm:0.111.3"
     "@graphql-mesh/openapi": "npm:0.112.7"
     "@graphql-mesh/runtime": "npm:0.109.3"
-    "@types/react": "npm:19.3.0"
+    "@types/react": "npm:19.3.3"
     graphql: "npm:17.1.0"
     next: "npm:16.4.6"
     react: "npm:19.3.1"
@@ -7060,7 +7060,7 @@ __metadata:
     "@graphql-mesh/config": "npm:0.111.3"
     "@graphql-mesh/openapi": "npm:0.112.7"
     "@graphql-mesh/runtime": "npm:0.109.3"
-    "@types/react": "npm:19.3.0"
+    "@types/react": "npm:19.3.3"
     apollo-server-micro: "npm:3.13.0"
     graphql: "npm:17.1.0"
     micro: "npm:10.0.2"
@@ -7175,7 +7175,7 @@ __metadata:
   resolution: "@examples/openapi-react-weatherbit@workspace:examples/openapi-react-weatherbit"
   dependencies:
     "@graphql-mesh/cli": "npm:0.103.4"
-    "@types/react": "npm:19.3.0"
+    "@types/react": "npm:19.3.3"
     "@types/react-dom": "npm:19.3.0"
     "@vitejs/plugin-react": "npm:6.2.1"
     graphql: "npm:17.1.0"
@@ -19935,12 +19935,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/react@npm:19.3.0":
-  version: 19.3.0
-  resolution: "@types/react@npm:19.3.0"
+"@types/react@npm:19.3.3":
+  version: 19.3.3
+  resolution: "@types/react@npm:19.3.3"
   dependencies:
     csstype: "npm:^3.2.2"
-  checksum: 10c0/fbcabf303f935ca9f36ed2dcf81751cf84744098c5a683c8a62a0fa7edd31714b48d5c46b12fd0014f7f2dfe4d9ec6de428a850748eec719a70294e51029551b
+  checksum: 10c0/b435951e715578f769df747431bcdd95e07b93238008365622b76d46e3ec76235c869d3007b2ea9063c30f05c35dc3baa2d9833bf09c3faf1e548f0e028f79ec
   languageName: node
   linkType: hard
 
@@ -29040,7 +29040,7 @@ __metadata:
     "@tsconfig/recommended": "npm:^1.0.5"
     "@types/jest": "npm:30.0.0"
     "@types/node": "npm:26.6.11"
-    "@types/react": "npm:19.3.0"
+    "@types/react": "npm:19.3.3"
     "@types/react-dom": "npm:19.3.0"
     "@typescript-eslint/eslint-plugin": "npm:8.74.0"
     "@typescript-eslint/parser": "npm:8.74.0"
@@ -44460,7 +44460,7 @@ __metadata:
     "@theguild/components": "npm:9.11.3"
     "@theguild/tailwind-config": "npm:0.6.4"
     "@types/node": "npm:^26.6.11"
-    "@types/react": "npm:19.3.0"
+    "@types/react": "npm:19.3.3"
     cross-env: "npm:10.1.0"
     eslint: "npm:10.16.0"
     eslint-config-next: "npm:16.4.5"
