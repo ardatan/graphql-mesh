@@ -242,6 +242,16 @@ export function validateMeshDirectives(
     }
   }
 
+  for (const directive of schema.getDirectives()) {
+    for (const arg of directive.args) {
+      inspectDirectives(
+        getDirectiveExtensions(arg, schema),
+        'ARGUMENT_DEFINITION',
+        `argument "@${directive.name}(${arg.name}:)"`,
+      );
+    }
+  }
+
   validateRequiredMeshLinks({
     links,
     consumer,

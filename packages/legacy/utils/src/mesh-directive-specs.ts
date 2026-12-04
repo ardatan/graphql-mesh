@@ -102,6 +102,16 @@ export const MESH_DEDICATED_FAMILY_DIRECTIVES: ReadonlyMap<string, string> = new
   ['cacheControl', 'cache'],
 ]);
 
+/**
+ * Family directives that composition also imports under `core/v0.1` when a subgraph declares
+ * them without a `@link`, so a core import of these names is not a wrong-family import.
+ */
+export const MESH_CORE_IMPORTABLE_DIRECTIVES: ReadonlySet<string> = new Set([
+  'skipAuth',
+  'rateLimit',
+  'cacheControl',
+]);
+
 export const MESH_SQL_KINDS: ReadonlySet<string> = new Set([
   'ROW',
   'ROWS',

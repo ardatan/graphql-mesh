@@ -375,4 +375,17 @@ describe('importMeshDirectives / Connectors compose', () => {
       /@hoist is only allowed on FIELD_DEFINITION; found on type "Item" \(OBJECT\)/,
     );
   });
+
+  it.each([
+    ['cacheControl', 'directive @cacheControl(maxAge: Int) on FIELD_DEFINITION', '(maxAge: 5)'],
+    ['rateLimit', 'directive @rateLimit(max: Int) on FIELD_DEFINITION', '(max: 2)'],
+    ['skipAuth', 'directive @skipAuth on FIELD_DEFINITION', ''],
+  ])('composes a subgraph declaring an unlinked custom @%s', (name, definition, args) => {
+    const schema = buildSchema(`${definition}\ntype Query { hello: String @${name}${args} }`, {
+      assumeValid: true,
+      assumeValidSDL: true,
+    });
+    const { errors } = composeSubgraphs([{ name: 'api', schema }]);
+    expect(errors).toBeUndefined();
+  });
 });

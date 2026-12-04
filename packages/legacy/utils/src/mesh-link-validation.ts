@@ -1,5 +1,6 @@
 import type { MeshProtocolFamily } from './mesh-directive-specs.js';
 import {
+  MESH_CORE_IMPORTABLE_DIRECTIVES,
   MESH_DEDICATED_FAMILY_DIRECTIVES,
   MESH_NEO4J_DIRECTIVE_NAMES,
 } from './mesh-directive-specs.js';
@@ -24,6 +25,17 @@ export function getImportedDirectiveName(entry: unknown): string | null {
     }
   }
   return null;
+}
+
+/** `@link` import entries that name a directive (`@sql`), as opposed to a type (`SqlKind`). */
+export function isDirectiveImport(entry: unknown): boolean {
+  const raw =
+    typeof entry === 'string'
+      ? entry
+      : entry && typeof entry === 'object'
+        ? (entry as { name?: unknown }).name
+        : undefined;
+  return typeof raw === 'string' && raw.startsWith('@');
 }
 
 export function asArray<T>(value: T | T[] | null | undefined): T[] {
@@ -72,7 +84,9 @@ export function validateMeshSpecLinks(
         const dedicatedFamily =
           MESH_DEDICATED_FAMILY_DIRECTIVES.get(imported) ??
           (isNeo4jSubgraph && MESH_NEO4J_DIRECTIVE_NAMES.has(imported) ? 'neo4j' : undefined);
-        if (dedicatedFamily && parsed.name !== dedicatedFamily) {
+        const importedFromCore =
+          parsed.name === 'core' && MESH_CORE_IMPORTABLE_DIRECTIVES.has(imported);
+        if (dedicatedFamily && parsed.name !== dedicatedFamily && !importedFromCore) {
           fail(
             `@${imported} belongs to ${meshSpecUrl(dedicatedFamily)}, not ${parsed.name}/${parsed.version}`,
             imported,
@@ -175,7 +189,7 @@ export function getCoreSourceLocalNames(links: MeshSpecLinkArgs[]): Set<string> 
     const parsed = parseMeshSpecUrl(link?.url);
     if (!parsed || parsed.name !== 'core' || link.import == null) continue;
     for (const entry of asArray(link.import)) {
-      if (getImportedDirectiveName(entry) !== 'source') continue;
+      if (!isDirectiveImport(entry) || getImportedDirectiveName(entry) !== 'source') continue;
       const alias = entry && typeof entry === 'object' ? (entry as { as?: unknown }).as : undefined;
       names.add(typeof alias === 'string' ? alias.replace(/^@/, '') : 'source');
     }
@@ -189,6 +203,7 @@ export function getMeshDirectiveAliases(links: MeshSpecLinkArgs[]): Map<string, 
   for (const link of links) {
     if (!parseMeshSpecUrl(link?.url) || link.import == null) continue;
     for (const entry of asArray(link.import)) {
+      if (!isDirectiveImport(entry)) continue;
       const original = getImportedDirectiveName(entry);
       const alias = entry && typeof entry === 'object' ? (entry as { as?: unknown }).as : undefined;
       if (!original || typeof alias !== 'string') continue;
