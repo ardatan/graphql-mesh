@@ -253,5 +253,40 @@ describe('getTransportEntryMapUsingFusionAndFederationDirectives', () => {
     ).toThrow(
       /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
     );
+
+    const singleImportGraph = buildSchema(/* GraphQL */ `
+      type Query {
+        hello: String
+      }
+    `);
+    (singleImportGraph.extensions as any) = {
+      directives: {
+        link: [{ url: 'https://specs.graphql-mesh.dev/core/v0.1', import: '@pubsubPublish' }],
+      },
+    };
+    expect(() => getTransportEntryMapUsingFusionAndFederationDirectives(singleImportGraph)).toThrow(
+      /@pubsubPublish belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
+
+    const aliasedImportGraph = buildSchema(/* GraphQL */ `
+      type Query {
+        hello: String
+      }
+    `);
+    (aliasedImportGraph.extensions as any) = {
+      directives: {
+        link: [
+          {
+            url: 'https://specs.graphql-mesh.dev/core/v0.1',
+            import: [{ name: '@pubsubOperation', as: '@mySub' }],
+          },
+        ],
+      },
+    };
+    expect(() =>
+      getTransportEntryMapUsingFusionAndFederationDirectives(aliasedImportGraph),
+    ).toThrow(
+      /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
   });
 });

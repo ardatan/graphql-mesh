@@ -19,7 +19,7 @@ import {
   type TransportGetSubgraphExecutor,
   type TransportGetSubgraphExecutorOptions,
 } from '@graphql-mesh/transport-common';
-import { isDisposable, iterateAsync, validateMeshDirectives } from '@graphql-mesh/utils';
+import { isDisposable, iterateAsync } from '@graphql-mesh/utils';
 import { getBatchingExecutor } from '@graphql-tools/batch-execute';
 import {
   getDirectiveExtensions,
@@ -552,38 +552,69 @@ type JoinDirective = {
   args?: Record<string, unknown>;
 };
 
+const MESH_PUBSUB_DIRECTIVE_NAMES = new Set(['pubsubOperation', 'pubsubPublish']);
+
+function getImportedMeshDirectiveName(entry: unknown): string | null {
+  if (typeof entry === 'string') {
+    return entry.startsWith('@') ? entry.slice(1) : entry;
+  }
+  if (entry && typeof entry === 'object' && 'name' in entry) {
+    const name = (entry as { name?: unknown }).name;
+    if (typeof name === 'string') {
+      return name.startsWith('@') ? name.slice(1) : name;
+    }
+  }
+  return null;
+}
+
+/**
+ * Validate Mesh `@link` spec URLs and imports on a unified graph.
+ * Inlined so `@graphql-mesh/fusion-runtime` can overlay into Hive Gateway
+ * without depending on unreleased `@graphql-mesh/utils` exports.
+ */
+export function assertValidMeshSpecLinks(unifiedGraph: GraphQLSchema) {
+  const links =
+    getDirectiveExtensions<{
+      link: { url?: string; import?: unknown | unknown[] };
+    }>(unifiedGraph)?.link || [];
+  for (const link of links) {
+    const url = link?.url;
+    if (typeof url !== 'string' || !url.startsWith('https://specs.graphql-mesh.dev/')) {
+      continue;
+    }
+    // Compose stamps specs.graphql-mesh.dev (not .com).
+    const mm = url.match(/^https:\/\/specs\.graphql-mesh\.dev\/([^/]+)\/(v\d+(?:\.\d+)*)\/?$/);
+    if (!mm) {
+      throw new Error(`@graphql-mesh/fusion-runtime: unrecognized Mesh @link URL: ${url}`);
+    }
+    const [, specName, specVersion] = mm;
+    if (specVersion !== 'v0.1') {
+      throw new Error(
+        `@graphql-mesh/fusion-runtime: unsupported Mesh spec "${specName}" version ${specVersion} (supported: v0.1). Found: ${url}`,
+      );
+    }
+    if (specName === 'core' && link.import != null) {
+      const imports = Array.isArray(link.import) ? link.import : [link.import];
+      for (const entry of imports) {
+        const imported = getImportedMeshDirectiveName(entry);
+        if (imported && MESH_PUBSUB_DIRECTIVE_NAMES.has(imported)) {
+          throw new Error(
+            `@graphql-mesh/fusion-runtime: @${imported} belongs to https://specs.graphql-mesh.dev/pubsub/v0.1, not ${specName}/${specVersion}`,
+          );
+        }
+      }
+    }
+  }
+}
+
 export function getTransportEntryMapUsingFusionAndFederationDirectives(
   unifiedGraph: GraphQLSchema,
   transportEntryAdditions?: TransportEntryAdditions,
 ) {
   unifiedGraph = restoreExtraDirectives(unifiedGraph);
-  // Mesh spec contract: reject unsupported specs.graphql-mesh.dev versions on @link.
-  {
-    const links =
-      getDirectiveExtensions<{
-        link: { url?: string };
-      }>(unifiedGraph)?.link || [];
-    for (const link of links) {
-      const url = link?.url;
-      if (typeof url !== 'string' || !url.startsWith('https://specs.graphql-mesh.dev/')) {
-        continue;
-      }
-      // Compose stamps specs.graphql-mesh.dev (not .com).
-      const mm = url.match(/^https:\/\/specs\.graphql-mesh\.dev\/([^/]+)\/(v\d+(?:\.\d+)*)\/?$/);
-      if (!mm) {
-        throw new Error(`@graphql-mesh/fusion-runtime: unrecognized Mesh @link URL: ${url}`);
-      }
-      if (mm[2] !== 'v0.1') {
-        throw new Error(
-          `@graphql-mesh/fusion-runtime: unsupported Mesh spec "${mm[1]}" version ${mm[2]} (supported: v0.1). Found: ${url}`,
-        );
-      }
-    }
-  }
-  validateMeshDirectives(unifiedGraph, {
-    consumer: '@graphql-mesh/fusion-runtime',
-    soft: true,
-  });
+  // Mesh spec contract: reject unsupported specs.graphql-mesh.dev versions and
+  // core/v0.1 pubsub imports on @link.
+  assertValidMeshSpecLinks(unifiedGraph);
   const transportEntryMap: Record<string, TransportEntry> = {};
   const joinGraph = unifiedGraph.getType('join__Graph');
   const schemaDirectives = getDirectiveExtensions<{

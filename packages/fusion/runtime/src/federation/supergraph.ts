@@ -1,7 +1,7 @@
 import { Kind, parse, visit, type DocumentNode, type GraphQLSchema } from 'graphql';
 import { LegacyLogger, Logger } from '@graphql-hive/logger';
 import { type YamlConfig } from '@graphql-mesh/types';
-import { getInContextSDK, validateMeshDirectives } from '@graphql-mesh/utils';
+import { getInContextSDK } from '@graphql-mesh/utils';
 import { createDefaultExecutor, type SubschemaConfig } from '@graphql-tools/delegate';
 import { getStitchedSchemaFromSupergraphSdl } from '@graphql-tools/federation';
 import { mergeTypeDefs } from '@graphql-tools/merge';
@@ -19,7 +19,7 @@ import {
 import { wrapExecutorWithPubsubPublish } from '../pubsubPublish.js';
 import { getRealSubgraphNameMap } from '../realSubgraphNameMap.js';
 import type { UnifiedGraphHandlerOpts, UnifiedGraphHandlerResult } from '../unifiedGraphManager.js';
-import { compareSubgraphNames } from '../utils.js';
+import { assertValidMeshSpecLinks, compareSubgraphNames } from '../utils.js';
 import { handleFederationSubschema } from './subgraph.js';
 
 // Memoize to avoid re-parsing the same schema AST
@@ -187,10 +187,7 @@ export const handleFederationSupergraph = function ({
   // no logger was provided, use a muted logger for consistency across plugin hooks
   log: rootLog = new Logger({ level: false }),
 }: UnifiedGraphHandlerOpts): HandleFederationSupergraphResult {
-  validateMeshDirectives(unifiedGraph, {
-    consumer: '@graphql-mesh/fusion-runtime',
-    soft: true,
-  });
+  assertValidMeshSpecLinks(unifiedGraph);
   const additionalTypeDefs = [...asArray(additionalTypeDefsFromConfig)];
   const additionalResolvers = [...asArray(additionalResolversFromConfig)];
   let subschemas: SubschemaConfig[] = [];

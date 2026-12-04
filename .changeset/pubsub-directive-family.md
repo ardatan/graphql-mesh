@@ -12,7 +12,7 @@ Move `@pubsubOperation` and `@pubsubPublish` from `core/v0.1` to their published
 - `@omnigraph/json-schema`: Stamp `@pubsubOperation` (and `@pubsubPublish` when present) under `https://specs.graphql-mesh.dev/pubsub/v0.1` instead of `core/v0.1`. OpenAPI and RAML loaders emit through this loader and pick up the same link automatically.
 - `@graphql-mesh/fusion-composition`: Exclude `MESH_PUBSUB_DIRECTIVES` from `importCustomDirectivesForComposition` auto-imports so unlinked pubsub directives are never folded into `core/v0.1`.
 - `@graphql-mesh/subgraph`: Run `validateMeshDirectives` in soft mode in `buildSubgraphSchema` so `core/v0.1` pubsub imports fail with a clear migration error while `pubsub/v0.1` keeps wiring by directive name.
-- `@graphql-mesh/fusion-runtime`: Run `validateMeshDirectives` in soft mode when loading supergraphs (`getTransportEntryMapUsingFusionAndFederationDirectives` and `handleFederationSupergraph`) so older supergraphs importing pubsub directives from `core/v0.1` fail with a clear migration error; wire `@pubsubPublish` from field directive metadata in `wrapExecutorWithPubsubPublish` even when lean join supergraphs omit the native `directive @pubsubPublish` definition.
+- `@graphql-mesh/fusion-runtime`: Validate Mesh `@link` URLs and reject `core/v0.1` pubsub imports in `getTransportEntryMapUsingFusionAndFederationDirectives` and `handleFederationSupergraph` (inlined via `assertValidMeshSpecLinks` so the package stays decoupled from unreleased `@graphql-mesh/utils` exports); wire `@pubsubPublish` from field directive metadata in `wrapExecutorWithPubsubPublish` even when lean join supergraphs omit the native `directive @pubsubPublish` definition.
 
 ### Migration
 
