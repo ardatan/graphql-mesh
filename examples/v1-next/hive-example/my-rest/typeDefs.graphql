@@ -1,71 +1,73 @@
 schema
+  @source(name: "myrest", http: { baseURL: "http://localhost:4002" })
+  @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
   @link(url: "https://specs.apollo.dev/link/v1.0")
-  @link(
-    url: "https://specs.apollo.dev/federation/v2.6"
-    import: [
-      "@key"
-      "@provides"
-      "@requires"
-      "@external"
-      "@inaccessible"
-      "@shareable"
-      "@extends"
-      "@tag"
-      "@composeDirective"
-    ]
-  )
-  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@httpOperation", "@transport"])
-  @composeDirective(name: "@httpOperation")
-  @composeDirective(name: "@transport")
-  @transport(subgraph: "myrest", kind: "connect", location: "http://localhost:4002") {
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@shareable"]) {
   query: Query
 }
 
-directive @httpOperation(
-  subgraph: String
-  path: String
-  operationSpecificHeaders: ObjMap
-  httpMethod: HTTPMethod
-  isBinary: Boolean
-  requestBaseBody: ObjMap
-  queryParamArgMap: ObjMap
-  queryStringOptionsByParam: ObjMap
-  jsonApiFields: Boolean
-) repeatable on FIELD_DEFINITION
+directive @connect(
+  source: String
+  http: ConnectHTTP
+  selection: JSONSelection!
+  entity: Boolean
+  errors: ConnectorErrors
+  isSuccess: JSONSelection
+) repeatable on FIELD_DEFINITION | OBJECT
 
-directive @transport(
-  subgraph: String
-  kind: String
-  location: String
-  headers: ObjMap
-  queryStringOptions: ObjMap
-  queryParams: ObjMap
+directive @source(
+  name: String!
+  http: SourceHTTP!
+  errors: ConnectorErrors
+  isSuccess: JSONSelection
 ) repeatable on SCHEMA
+
+directive @link(url: String!, import: [String]) repeatable on SCHEMA
 
 type Query @shareable {
   greetingsFromREST(name: String!): greetingsFromREST_200_response
-    @httpOperation(
-      subgraph: "myrest"
-      path: "/greetings/{args.name}"
-      operationSpecificHeaders: "\"{\\\"accept\\\":\\\"application/json\\\"}\""
-      httpMethod: GET
-    )
+    @connect(source: "myrest", http: { GET: "/greetings/{$args.name}" }, selection: "message")
 }
 
 type greetingsFromREST_200_response @shareable {
   message: String!
 }
 
-scalar ObjMap
+input ConnectHTTP {
+  GET: URLPathTemplate
+  HEAD: URLPathTemplate
+  POST: URLPathTemplate
+  PUT: URLPathTemplate
+  PATCH: URLPathTemplate
+  DELETE: URLPathTemplate
+  headers: [HTTPHeaderMapping!]
+  body: JSONSelection
+  queryParams: JSONSelection
+}
 
-enum HTTPMethod {
-  GET
-  HEAD
-  POST
-  PUT
-  DELETE
-  CONNECT
-  OPTIONS
-  TRACE
-  PATCH
+"""
+A URL path with optional parameters, mapping to GraphQL fields or arguments
+"""
+scalar URLPathTemplate
+
+input HTTPHeaderMapping {
+  name: String!
+  value: String
+  from: String
+}
+
+"""
+A custom syntax for mapping JSON data to GraphQL schema
+"""
+scalar JSONSelection
+
+input ConnectorErrors {
+  message: JSONSelection
+  extensions: JSONSelection
+}
+
+input SourceHTTP {
+  baseURL: String!
+  headers: [HTTPHeaderMapping!]
+  queryParams: JSONSelection
 }

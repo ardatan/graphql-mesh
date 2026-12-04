@@ -866,10 +866,6 @@ export function getAnnotatedSubgraphs(
         ) repeatable on SCALAR | OBJECT | FIELD_DEFINITION | ARGUMENT_DEFINITION | INTERFACE | UNION | ENUM | ENUM_VALUE | INPUT_OBJECT | INPUT_FIELD_DEFINITION
       `);
     }
-    const composeDirectiveNames = (
-      getDirectiveExtensions(transformedSubgraph)?.composeDirective || []
-    ).map((d: { name?: string }) => d?.name);
-
     if (sourceImport) {
       // Mesh stitching `@source` / `@meshSource` under core/v0.1 (same link as
       // `@merge` / `@transport`). Gateway still accepts older Mesh `@link` prefixes.
@@ -884,6 +880,9 @@ export function getAnnotatedSubgraphs(
         consumer: '@graphql-mesh/fusion-composition',
       });
     }
+    const composeDirectiveNames = (
+      getDirectiveExtensions(transformedSubgraph)?.composeDirective || []
+    ).map((d: { name?: string }) => d?.name);
     // GM-37: after Mesh `@link` stamps - syntax + spec contract.
     validateMeshDirectives(transformedSubgraph, {
       consumer: `@graphql-mesh/fusion-composition(subgraph: ${subgraphName})`,
