@@ -153,8 +153,12 @@ export async function graphqlMesh(
                   }),
                 onWriteError: e =>
                   log.error(`An error occured while writing the under-the-hood supergraph: `, e),
-                generate: wroteSupergraph =>
-                  generateTsArtifacts(
+                generate: wroteSupergraph => {
+                  // Do not pin the build-time supergraph artifact when polling is enabled so
+                  // polling callbacks recompose from updated source schemas.
+                  const usePrebuiltSupergraphArtifact =
+                    wroteSupergraph && !meshConfig.config.pollingInterval;
+                  return generateTsArtifacts(
                     {
                       unifiedSchema: meshInstance.schema,
                       rawSources: meshInstance.rawSources,
@@ -167,7 +171,7 @@ export async function graphqlMesh(
                       meshConfigImportCodes: new Set([
                         `import { findAndParseConfig } from '@graphql-mesh/cli';`,
                         `import { createMeshHTTPHandler, MeshHTTPHandler } from '@graphql-mesh/http';`,
-                        ...(wroteSupergraph ? [SUPERGRAPH_MODULE_IMPORT] : []),
+                        ...(usePrebuiltSupergraphArtifact ? [SUPERGRAPH_MODULE_IMPORT] : []),
                         ...(playgroundOffline
                           ? [`import { renderGraphiQL } from '@graphql-yoga/render-graphiql';`]
                           : []),
@@ -185,7 +189,7 @@ export async function getMeshOptions() {
     additionalPackagePrefixes: ${JSON.stringify(cliParams.additionalPackagePrefixes)},
     initialLoggerPrefix: ${JSON.stringify(cliParams.initialLoggerPrefix)},
   });${
-    wroteSupergraph
+    usePrebuiltSupergraphArtifact
       ? `
   if (typeof supergraph === 'string' && supergraph.length > 0 && 'supergraphSdl' in options.merger) {
     (options.merger as { supergraphSdl?: string }).supergraphSdl = supergraph;
@@ -212,7 +216,8 @@ export function createBuiltMeshHTTPHandler<TServerContext = {}>(): MeshHTTPHandl
                       codegenConfig: meshConfig.config.codegen,
                     },
                     cliParams,
-                  ),
+                  );
+                },
               }).catch(e => {
                 log.error(
                   `An error occurred while building the artifacts: ${e.stack || e.message}`,
@@ -439,10 +444,10 @@ export function createBuiltMeshHTTPHandler<TServerContext = {}>(): MeshHTTPHandl
           meshConfig.importCodes.add(
             `import { createMeshHTTPHandler, MeshHTTPHandler } from '@graphql-mesh/http';`,
           );
-          if (wroteSupergraph) {
+          if (wroteSupergraph && !meshConfig.config.pollingInterval) {
             // Loadable default-export SDL module (not plain .graphql - that fails under jiti/Node).
-            // Pass the artifact SDL directly into the federation merger so runtime startups skip
-            // re-composing sources from scratch.
+            // Pass the artifact SDL directly into the federation merger so non-polling runtime
+            // startups skip re-composing sources from scratch; polling configs recompose on poll.
             meshConfig.importCodes.add(SUPERGRAPH_MODULE_IMPORT);
             injectSupergraphArtifactIntoMergerCode(meshConfig.codes);
           }

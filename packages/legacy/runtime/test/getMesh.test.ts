@@ -8,8 +8,9 @@ import FederationMerger from '@graphql-mesh/merger-federation';
 import { InMemoryStoreStorageAdapter, MeshStore } from '@graphql-mesh/store';
 import { defaultImportFn } from '@graphql-mesh/utils';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { MapperKind, mapSchema, printSchemaWithDirectives } from '@graphql-tools/utils';
+import { MapperKind, mapSchema, printSchemaWithDirectives, renameType } from '@graphql-tools/utils';
 import { RenameRootFields } from '@graphql-tools/wrap';
+import { DisposableSymbols } from '@whatwg-node/disposablestack';
 import { dummyLogger as log } from '../../../testing/dummyLogger';
 import { processConfig } from '../../config/src/process.js';
 import { getMesh } from '../src/get-mesh.js';
@@ -2040,6 +2041,386 @@ type Subscription {waveLarge:String wave0:String wave1:String}
         data: { renamedAlpha: 'from-alpha', beta: 'from-beta', extra: 'from-extra' },
       });
       await augmented.destroy();
+    });
+
+    it('disposes initialized handlers when getMesh fails on an invalid artifact and keeps them alive on success', async () => {
+      let failedDisposed = false;
+      const failingHandler = {
+        getMeshSource: async () => ({
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                a: String
+              }
+            `,
+            resolvers: { Query: { a: () => 'a' } },
+          }),
+        }),
+        [DisposableSymbols.asyncDispose]: async () => {
+          failedDisposed = true;
+        },
+      } as unknown as MeshResolvedSource['handler'];
+
+      const badArtifactMerger = new FederationMerger({
+        cache,
+        pubsub,
+        log,
+        store: store.child('BadArtifact'),
+        supergraphSdl: 'not valid graphql {',
+      });
+
+      await expect(
+        getMesh({
+          cache,
+          pubsub,
+          log,
+          merger: badArtifactMerger,
+          sources: [
+            { name: 'a', handler: failingHandler, transforms: [] },
+            {
+              name: 'b',
+              handler: {
+                getMeshSource: async () => ({
+                  schema: makeExecutableSchema({
+                    typeDefs: /* GraphQL */ `
+                      type Query {
+                        b: String
+                      }
+                    `,
+                    resolvers: { Query: { b: () => 'b' } },
+                  }),
+                }),
+              } as MeshResolvedSource['handler'],
+              transforms: [],
+            },
+          ],
+        }),
+      ).rejects.toThrow();
+      expect(failedDisposed).toBe(true);
+
+      let okDisposed = false;
+      const okHandler = {
+        getMeshSource: async () => ({
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ok: String
+              }
+            `,
+            resolvers: { Query: { ok: () => 'ok' } },
+          }),
+        }),
+        [DisposableSymbols.asyncDispose]: async () => {
+          okDisposed = true;
+        },
+      } as unknown as MeshResolvedSource['handler'];
+
+      const okMesh = await getMesh({
+        cache,
+        pubsub,
+        log,
+        merger,
+        sources: [{ name: 'ok', handler: okHandler, transforms: [] }],
+      });
+      expect(okDisposed).toBe(false);
+      await okMesh.destroy();
+      expect(okDisposed).toBe(true);
+    });
+
+    it('does not stamp a merge key on a source whose matching field takes arguments', async () => {
+      const catalogSchema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            products: [Product!]!
+          }
+          type Product {
+            sku: String!
+            name: String!
+          }
+        `,
+        resolvers: { Query: { products: () => [{ sku: 's1', name: 'Hammer' }] } },
+      });
+      const pricingSchema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            pricesBySkus(skus: [String!]!): [Product]
+          }
+          type Product {
+            sku: String!
+            price: Int
+          }
+        `,
+        resolvers: {
+          Query: {
+            pricesBySkus: (_: unknown, { skus }: { skus: string[] }) =>
+              skus.map(sku => ({ sku, price: 42 })),
+          },
+        },
+      });
+      // `Product.sku` takes an argument here: Federation forbids `@key` on fields with arguments.
+      const auditSchema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            auditPing: String
+          }
+          type Product {
+            sku(format: String): String!
+          }
+        `,
+        resolvers: { Query: { auditPing: () => 'ok' } },
+      });
+
+      const mesh = await getMesh({
+        cache,
+        pubsub,
+        log,
+        merger,
+        sources: [
+          {
+            name: 'catalog',
+            handler: {
+              getMeshSource: async () => ({ schema: catalogSchema }),
+            } as MeshResolvedSource['handler'],
+            transforms: [],
+          },
+          {
+            name: 'pricing',
+            handler: {
+              getMeshSource: async () => ({
+                schema: pricingSchema,
+                merge: {
+                  Product: {
+                    selectionSet: '{ sku }',
+                    fieldName: 'pricesBySkus',
+                    key: ({ sku }: { sku: string }) => sku,
+                    argsFromKeys: (skus: string[]) => ({ skus }),
+                  },
+                } as any,
+              }),
+            } as MeshResolvedSource['handler'],
+            transforms: [],
+          },
+          {
+            name: 'audit',
+            handler: {
+              getMeshSource: async () => ({ schema: auditSchema }),
+            } as MeshResolvedSource['handler'],
+            transforms: [],
+          },
+        ],
+      });
+
+      const supergraphSdl = mesh.schema.extensions?.supergraphSdl as string;
+      expect(supergraphSdl).toContain('@join__type(graph: CATALOG, key: "sku")');
+      expect(supergraphSdl).toContain('@join__type(graph: PRICING, key: "sku")');
+      expect(supergraphSdl).not.toMatch(/@join__type\(graph: AUDIT, key:/);
+      expect(
+        await mesh.execute(
+          /* GraphQL */ `
+            {
+              products {
+                sku
+                name
+                price
+              }
+            }
+          `,
+          {},
+        ),
+      ).toEqual({
+        data: { products: [{ sku: 's1', name: 'Hammer', price: 42 }] },
+      });
+      await mesh.destroy();
+    });
+
+    it('translates renamed root Subscription type conditions in inline and named fragments for backbone subscriptions', async () => {
+      const productsSchema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            product(id: ID!): Product
+          }
+          type Subscription {
+            ping: String
+          }
+          type Product {
+            id: ID!
+            name: String!
+          }
+        `,
+        resolvers: {
+          Query: { product: (_: unknown, { id }: { id: string }) => ({ id, name: id }) },
+        },
+      });
+      const bareRenameSubscriptionType = {
+        noWrap: true,
+        transformSchema: (schema: any) =>
+          mapSchema(schema, {
+            [MapperKind.SUBSCRIPTION]: type => renameType(type, 'RootSubscription'),
+          }),
+      } as any;
+      const identityWrap = { transformSchema: (schema: any) => schema } as any;
+
+      for (const [label, transforms] of [
+        ['bare-only', [bareRenameSubscriptionType]],
+        ['bare-and-wrap', [bareRenameSubscriptionType, identityWrap]],
+      ] as const) {
+        const localPubsub = new MemPubSub();
+        const topic = `renamed_root_type_${label}`;
+        const mesh = await getMesh({
+          cache,
+          pubsub: localPubsub,
+          log,
+          merger,
+          sources: [
+            {
+              name: 'products',
+              handler: {
+                getMeshSource: async () => ({ schema: productsSchema }),
+              } as MeshResolvedSource['handler'],
+              transforms: [],
+            },
+          ],
+          transforms: [...transforms],
+          additionalTypeDefs: [
+            parse(/* GraphQL */ `
+              extend type Subscription {
+                resolveToProduct: Product @resolveTo(pubsubTopic: "${topic}")
+              }
+            `),
+          ],
+        });
+        expect(mesh.schema.getSubscriptionType()?.name).toBe('RootSubscription');
+
+        const inlineIter = (await mesh.subscribe(
+          /* GraphQL */ `
+            subscription {
+              ... on RootSubscription {
+                resolveToProduct {
+                  id
+                  name
+                }
+              }
+            }
+          `,
+          {},
+        )) as AsyncIterableIterator<any>;
+        const inlineNext = inlineIter.next();
+        localPubsub.publish(topic, { id: 'p1', name: 'Inline' });
+        expect((await inlineNext).value).toEqual({
+          data: { resolveToProduct: { id: 'p1', name: 'Inline' } },
+        });
+        await inlineIter.return?.();
+
+        const fragIter = (await mesh.subscribe(
+          /* GraphQL */ `
+            subscription {
+              ...SubFields
+            }
+            fragment SubFields on RootSubscription {
+              resolveToProduct {
+                id
+                name
+              }
+            }
+          `,
+          {},
+        )) as AsyncIterableIterator<any>;
+        const fragNext = fragIter.next();
+        localPubsub.publish(topic, { id: 'p2', name: 'Named' });
+        expect((await fragNext).value).toEqual({
+          data: { resolveToProduct: { id: 'p2', name: 'Named' } },
+        });
+        await fragIter.return?.();
+
+        await mesh.destroy();
+      }
+    });
+
+    it('routes swapped bare-renamed @resolveTo(pubsubTopic) subscription fields to the right backbone topics', async () => {
+      const baseSchema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            ok: String
+          }
+          type Subscription {
+            ping: String
+          }
+          type EventItem {
+            id: ID!
+          }
+        `,
+        resolvers: { Query: { ok: () => 'ok' } },
+      });
+      const swapTransform = {
+        noWrap: true,
+        transformSchema: (schema: any) =>
+          mapSchema(schema, {
+            [MapperKind.SUBSCRIPTION_ROOT_FIELD]: (fieldConfig, fieldName) => {
+              if (fieldName === 'subA') return ['subB', fieldConfig];
+              if (fieldName === 'subB') return ['subA', fieldConfig];
+              return undefined;
+            },
+          }),
+      } as any;
+
+      const mesh = await getMesh({
+        cache,
+        pubsub,
+        log,
+        merger,
+        sources: [
+          {
+            name: 'events',
+            handler: {
+              getMeshSource: async () => ({ schema: baseSchema }),
+            } as MeshResolvedSource['handler'],
+            transforms: [],
+          },
+        ],
+        transforms: [swapTransform],
+        additionalTypeDefs: [
+          parse(/* GraphQL */ `
+            extend type Subscription {
+              subA: EventItem @resolveTo(pubsubTopic: "swap_topic_a")
+              subB: EventItem @resolveTo(pubsubTopic: "swap_topic_b")
+            }
+          `),
+        ],
+      });
+
+      const subAIter = (await mesh.subscribe(
+        /* GraphQL */ `
+          subscription {
+            subA {
+              id
+            }
+          }
+        `,
+        {},
+      )) as AsyncIterableIterator<any>;
+      const subANext = subAIter.next();
+      // `subA` in the renamed schema came from `subB` (swap_topic_b) in the backbone.
+      pubsub.publish('swap_topic_b', { id: 'from-b' });
+      expect((await subANext).value).toEqual({ data: { subA: { id: 'from-b' } } });
+      await subAIter.return?.();
+
+      const subBIter = (await mesh.subscribe(
+        /* GraphQL */ `
+          subscription {
+            subB {
+              id
+            }
+          }
+        `,
+        {},
+      )) as AsyncIterableIterator<any>;
+      const subBNext = subBIter.next();
+      // `subB` in the renamed schema came from `subA` (swap_topic_a) in the backbone.
+      pubsub.publish('swap_topic_a', { id: 'from-a' });
+      expect((await subBNext).value).toEqual({ data: { subB: { id: 'from-a' } } });
+      await subBIter.return?.();
+
+      await mesh.destroy();
     });
   });
 });

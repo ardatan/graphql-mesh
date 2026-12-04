@@ -484,7 +484,7 @@ function keyResolvesOnType(keyFields: string, type: GraphQLObjectType): boolean 
         return false;
       }
       const field = parentType.getFields()[selection.name.value];
-      if (!field) {
+      if (!field || field.args.length > 0) {
         return false;
       }
       const fieldType = getNamedType(field.type);

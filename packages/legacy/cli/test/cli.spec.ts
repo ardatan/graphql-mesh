@@ -312,5 +312,43 @@ describe('runtime', () => {
       );
       expect(stdout).toContain('ESM_ARTIFACT_OK');
     });
+
+    it('skips injecting the fixed build-time supergraph artifact when pollingInterval is enabled', async () => {
+      const pollingDir = await fs.promises.mkdtemp(
+        pathModule.join(__dirname, 'polling-multi-source-'),
+      );
+      try {
+        const fixtureA = pathModule
+          .relative(pollingDir, pathModule.resolve(__dirname, 'fixtures/dummy-schema.graphql'))
+          .split('\\')
+          .join('/');
+        const fixtureB = pathModule
+          .relative(pollingDir, pathModule.resolve(__dirname, 'fixtures/dummy-schema-b.graphql'))
+          .split('\\')
+          .join('/');
+        await fs.promises.writeFile(
+          pathModule.join(pollingDir, '.meshrc.ts'),
+          `export default {
+  pollingInterval: 1000,
+  sources: [
+    { name: 'DummyA', handler: { graphql: { source: ${JSON.stringify(fixtureA)} } } },
+    { name: 'DummyB', handler: { graphql: { source: ${JSON.stringify(fixtureB)} } } },
+  ],
+};\n`,
+        );
+
+        await graphqlMesh(DEFAULT_CLI_PARAMS, ['build', `--dir=${pollingDir}`]);
+
+        const builtMesh = await fs.promises.readFile(
+          pathModule.join(pollingDir, generatedMeshConfiguration, 'index.ts'),
+          'utf8',
+        );
+        expect(builtMesh).toContain('export const pollingInterval = 1000;');
+        expect(builtMesh).not.toContain(`import supergraph from './supergraph.graphql.js'`);
+        expect(builtMesh).not.toContain('supergraphSdl:');
+      } finally {
+        await fs.promises.rm(pollingDir, { recursive: true, force: true });
+      }
+    });
   });
 });
