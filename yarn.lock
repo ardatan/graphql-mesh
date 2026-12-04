@@ -13861,7 +13861,7 @@ __metadata:
     graphql: "npm:17.1.0"
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
-    soap: "npm:1.10.0"
+    soap: "npm:1.14.2"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
   languageName: unknown
@@ -41005,11 +41005,11 @@ __metadata:
   languageName: node
   linkType: hard
 
-"soap@npm:1.10.0":
-  version: 1.10.0
-  resolution: "soap@npm:1.10.0"
+"soap@npm:1.14.2":
+  version: 1.14.2
+  resolution: "soap@npm:1.14.2"
   dependencies:
-    axios: "npm:^1.16.0"
+    axios: "npm:^1.18.1"
     axios-ntlm: "npm:^1.4.6"
     debug: "npm:^4.4.3"
     follow-redirects: "npm:^1.15.11"
@@ -41017,7 +41017,7 @@ __metadata:
     sax: "npm:^1.6.0"
     whatwg-mimetype: "npm:5.0.0"
     xml-crypto: "npm:^6.1.2"
-  checksum: 10c0/2b5db7b72353a9e30de330532c72e9913ab0b47d8482841665fc5f615e89794fe438a383d921fc76d7827c47e96c7baa034abcb40a4cec4ac4f79eaf997eddf1
+  checksum: 10c0/8190c4ebd6d9e114b630b89ec6ba1063cfdc1dd527f52a6cf812f4d71c6042a3841d0e20c6632bd7b4d6a792e74ec4ca9e0d9effa64ac5f8e6ade06399a06a3d
   languageName: node
   linkType: hard
 
