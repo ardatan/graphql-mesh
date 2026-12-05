@@ -90,7 +90,7 @@ Mesh still had its own logging, pubsub, and teardown model next to Yoga 6 / Hive
 - Shutdown via `pubsub.publish('destroy')`, with handlers and caches subscribing to that topic (easy to miss, leaks pools/clients/timers)
 - Node 18/20 engines and loose `graphql` peers that drift from Yoga 6 / GraphQL Tools
 
-This major aligns Mesh with that shared platform in one release.
+This release aligns Mesh with that shared platform in one release.
 
 ## Design decisions
 

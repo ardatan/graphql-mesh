@@ -35,7 +35,7 @@ The old surface stamped opaque `@fieldTypeMap` bags and a large `@transport.opti
 - `function` is always the IDL name. Single-service generate **omits** `service:` (path is on `@transport`).
 - `messageType: ONEWAY` does not wait for / decode a reply.
 - `entity: true` only via loader `entityMethods` (Federation entity Query fields).
-- Transport executes `@thrift__rpc` by field id (no `topTypeMap`). Compact parse keeps `map<*, struct>` as MAP (`keyType` + `valType.fields`), not STRUCT, and `list/set<map<*, struct>>` as LIST/SET → MAP → STRUCT so value field ids (e.g. `7: value`) survive.
+- Transport executes `@thrift__rpc` by field id (no `topTypeMap`). Compact parse keeps `map<*, struct>` as MAP (`keyType` + `valType.fields`), not STRUCT, and `list/set<map<*, struct>>` as LIST/SET -> MAP -> STRUCT so value field ids (e.g. `7: value`) survive.
 - Example/e2e calculator codegen runs `scripts/patch-thrift-oneway-zip.mjs` after `@creditkarma/thrift-typescript` so oneway `process_zip` keeps an empty body (upstream 3.7.6 still emits REPLY/EXCEPTION).
 - Service mappings and typedef aliases resolve only after every named type is registered (forward refs resolve correctly).
 - GraphQL enum members always use **names**. Binary uses plain `i32` leaves with Connectors-style `->match` on `@thrift__rpc` args/selection (same shape as TJSON `@connect`); no Mesh `@enum` on thrift. Recursive struct **arguments** fail at generate (no silent empty truncation).
@@ -48,9 +48,9 @@ Emits `@source` + `@connect` (TJSON) instead of thrift `@transport`:
 - Path `/`, or `/<service>` when `serviceName` is set
 - Body message types CALL=`1`, ONEWAY=`4`
 - `isSuccess` / `errors` so declared throws and `TApplicationException` are not silent nulls; ONEWAY omits `isSuccess`
-- Bool scalars encode as TJSON integers `0`/`1` (`->match`). Enum args/selections bake name <-> i32 `->match` (root scalars, root list/set, and list/set enum fields inside structs, including union `$({ … })` selections).
+- Bool scalars encode as TJSON integers `0`/`1` (`->match`). Enum args/selections bake name <-> i32 `->match` (root scalars, root list/set, and list/set enum fields inside structs, including union `$({ ... })` selections).
 - **Fail at generate** (prefer scalar/struct args, binary, or hand-author `@connect`; Hive Mesh supports `->concat`): `map<*, bool>`, **list/set args**, and maps whose values are struct/list/set/map (Connectors cannot rewrite map values / LitArray has no element spread).
-- Void/ONEWAY `@connect(selection:)` uses `$(null)` (bare `null` is a field path). `ignoreErrorResponses: false` unions emit a single `$({ … })` selection; void success is `ok: $->get(4)->size->eq(0)`; struct success stamps `field0: $->get(4)->get("0")->ne(null)` and both the loader and REST `processDirectives` resolveType treat that stamp as authoritative when present (Hive may keep `value: { left: undefined }` / `message: undefined` on replies). Declared throws also stamp `__throw_<TypeName>` from the reply field id; shared exception field projections gate on throw-field presence then coalesce with `$(a ?? b)` so an absent throw’s empty `$({…})` projection cannot hide the active exception’s struct/scalar value. Binary still uses `__typename`. Nested enum containers (e.g. `list<list<State>>`) fail at generate on the binary path (same spirit as nested struct containers) until name↔i32 `->match` can be preserved.
+- Void/ONEWAY `@connect(selection:)` uses `$(null)` (bare `null` is a field path). `ignoreErrorResponses: false` unions emit a single `$({ ... })` selection; void success is `ok: $->get(4)->size->eq(0)`; struct success stamps `field0: $->get(4)->get("0")->ne(null)` and both the loader and REST `processDirectives` resolveType treat that stamp as authoritative when present (Hive may keep `value: { left: undefined }` / `message: undefined` on replies). Declared throws also stamp `__throw_<TypeName>` from the reply field id; shared exception field projections gate on throw-field presence then coalesce with `$(a ?? b)` so an absent throw's empty `$({...})` projection cannot hide the active exception's struct/scalar value. Binary still uses `__typename`. Nested enum containers (e.g. `list<list<State>>`) fail at generate on the binary path (same spirit as nested struct containers) until name<->i32 `->match` can be preserved.
 
 #### Exceptions
 
@@ -59,7 +59,7 @@ Emits `@source` + `@connect` (TJSON) instead of thrift `@transport`:
 
 #### Transforms / Connectors eval
 
-- Mesh rename / naming-convention rewrite `$args…` inside `@thrift__rpc(args/selection/throws)` the same way as `@connect`. HTTP path templates still rename `$args` when the literal path contains apostrophes. No `@merge` / `@meshSource` for thrift.
+- Mesh rename / naming-convention rewrite `$args...` inside `@thrift__rpc(args/selection/throws)` the same way as `@connect`. HTTP path templates still rename `$args` when the literal path contains apostrophes. No `@merge` / `@meshSource` for thrift.
 - Mesh Connectors eval: trailing NamedSelection after `$()` stays on the subselection path; `->map` / `->filter` preserve bare `@` match-arm wildcards (`[@, "other"]`).
 
 ### Migration
@@ -74,7 +74,7 @@ Emits `@source` + `@connect` (TJSON) instead of thrift `@transport`:
 **Before** (old composed field):
 
 ```graphql
-add(request: AddRequestInput): Int @fieldTypeMap(…)
+add(request: AddRequestInput): Int @fieldTypeMap(...)
 # wire layout lived in @transport(options: { topTypeMap, clientAnnotations })
 ```
 

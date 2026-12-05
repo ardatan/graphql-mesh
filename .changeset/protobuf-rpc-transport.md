@@ -6,7 +6,7 @@
 '@graphql-mesh/utils': patch
 ---
 
-Breaking cutover: gRPC author/loader/transport surface replaced by a generic protobuf RPC stack that matches Mesh’s other typed-RPC author surfaces.
+Breaking cutover: gRPC author/loader/transport surface replaced by a generic protobuf RPC stack that matches Mesh's other typed-RPC author surfaces.
 
 ### Why
 

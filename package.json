@@ -127,7 +127,6 @@
   "resolutions": {
     "@babel/core": "7.29.7",
     "@babel/preset-typescript": "7.29.7",
-    "@changesets/assemble-release-plan": "patch:@changesets/assemble-release-plan@npm%3A5.2.3#~/.yarn/patches/@changesets-assemble-release-plan-npm-5.2.3-296454a28f.patch",
     "@changesets/get-github-info@npm:^0.8.0": "patch:@changesets/get-github-info@npm%3A0.8.0#~/.yarn/patches/@changesets-get-github-info-npm-0.8.0-cf3918dc5a.patch",
     "@changesets/parse/js-yaml": "^4.3.2",
     "@graphql-hive/gateway": "3.0.0",
