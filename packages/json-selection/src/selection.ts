@@ -14,30 +14,35 @@ export function evalConnectorsVarExpr(expr: string, vars: JSONSelectionVars): an
       return trimmed.slice(2, -1);
     }
   }
-  const methodMatch = trimmed.match(/^(.*?)->([A-Za-z_][\w]*)\((.*)\)$/);
-  if (methodMatch) {
-    const left = evalConnectorsVarExpr(methodMatch[1].trim(), vars);
-    const method = methodMatch[2];
-    const rawArgs = methodMatch[3].trim();
-    if (method === 'match') {
-      // Prefer `$args`/`$this` lookup for match-arm values (e.g. `[@, $args.agent]`).
-      // Do not use `thisValue || args` - an empty `{}` thisValue is truthy and hides args.
-      return evalMatchMethod(left, rawArgs, vars.thisValue ?? {}, {}, vars);
-    }
-    if (method === 'get') {
-      return evalGetMethod(left, rawArgs);
-    }
-    if (method === 'joinNotNull') {
-      if (!Array.isArray(left)) return left;
-      const sepMatch = rawArgs.match(/^["'](.*)["']$/);
-      const sep = sepMatch ? sepMatch[1] : ',';
-      return left.filter(v => v != null).join(sep);
-    }
-    if (method === 'jsonStringify') {
-      return JSON.stringify(left);
-    }
-    if (method === 'toString') {
-      return left == null ? '' : String(left);
+  // Linear method split (not nested-quantifier regex) - CodeQL js/polynomial-redos.
+  // Only `->method(...)` with parentheses (same as the previous regex).
+  const methodCall = splitConnectorsMethodCall(trimmed);
+  if (methodCall) {
+    const afterMethod = trimmed.slice(methodCall.left.length + 2 + methodCall.method.length);
+    if (afterMethod.startsWith('(') && afterMethod.endsWith(')')) {
+      const left = evalConnectorsVarExpr(methodCall.left.trim(), vars);
+      const method = methodCall.method;
+      const rawArgs = methodCall.args.trim();
+      if (method === 'match') {
+        // Prefer `$args`/`$this` lookup for match-arm values (e.g. `[@, $args.agent]`).
+        // Do not use `thisValue || args` - an empty `{}` thisValue is truthy and hides args.
+        return evalMatchMethod(left, rawArgs, vars.thisValue ?? {}, {}, vars);
+      }
+      if (method === 'get') {
+        return evalGetMethod(left, rawArgs);
+      }
+      if (method === 'joinNotNull') {
+        if (!Array.isArray(left)) return left;
+        const sepMatch = rawArgs.match(/^["'](.*)["']$/);
+        const sep = sepMatch ? sepMatch[1] : ',';
+        return left.filter(v => v != null).join(sep);
+      }
+      if (method === 'jsonStringify') {
+        return JSON.stringify(left);
+      }
+      if (method === 'toString') {
+        return left == null ? '' : String(left);
+      }
     }
   }
   if (trimmed.startsWith('$')) {
@@ -184,11 +189,21 @@ export function applySelection(selection: string, root: any, extras: JSONSelecti
     trimmed.startsWith('$') &&
     !trimmed.includes('\n') &&
     !/^[A-Za-z_][\w]*\s*:/.test(trimmed) &&
-    !/\{\s*[\s\S]+\}/.test(trimmed)
+    !hasNonEmptyBraceBlock(trimmed)
   ) {
     return evalPath(trimmed, root, extras);
   }
   return evalSubSelection(trimmed, root, extras);
+}
+
+/** True when `s` contains `{` … `}` with at least one character between (linear scan). */
+function hasNonEmptyBraceBlock(s: string): boolean {
+  const open = s.indexOf('{');
+  if (open < 0) {
+    return false;
+  }
+  const close = s.indexOf('}', open + 1);
+  return close > open + 1;
 }
 
 export function evalPath(path: string, root: any, extras: JSONSelectionExtras): any {
