@@ -412,6 +412,7 @@ Dependency updates consolidated for release. Future dependabot or changeset-bot 
 `@graphql-mesh/transport-sql`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
 `@graphql-mesh/transport-sql`: updated `graphile-config` from `^0.0.1-beta.14` to `^1.1.2` (in `dependencies`)
 `@graphql-mesh/transport-sql`: added `@graphql-mesh/string-interpolation` at `^0.5.18` (in `dependencies`)
+`@graphql-mesh/transport-sql`: updated `mysql2` from `^3.14.0` to `^3.26.0` (in `dependencies`)
 
 `@graphql-mesh/transport-thrift`: updated `@graphql-mesh/transport-common` from `^1.1.3` to `^2.0.0` (in `dependencies`)
 `@graphql-mesh/transport-thrift`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
@@ -538,6 +539,7 @@ Dependency updates consolidated for release. Future dependabot or changeset-bot 
 `@omnigraph/sql`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
 `@omnigraph/sql`: updated `graphql-compose` from `^9.3.0` to `^9.3.1` (in `dependencies`)
 `@omnigraph/sql`: added `@graphql-mesh/string-interpolation` at `^0.5.18` (in `dependencies`)
+`@omnigraph/sql`: updated `mysql2` from `^3.14.0` to `^3.26.0` (in `dependencies`)
 
 `@omnigraph/thrift`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
 `@omnigraph/thrift`: updated `@whatwg-node/fetch` from `^0.10.6` to `^0.12.1` (in `dependencies`)
