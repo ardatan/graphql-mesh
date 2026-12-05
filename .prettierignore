@@ -13,3 +13,8 @@ CHANGELOG.md
 Dockerfile
 bundle/
 examples/v1-next/integrations/fastify/supergraph.graphql
+website/public/favicon.svg
+website/public/logo.svg
+website/public/logo-dark.svg
+website/public/mark.svg
+website/public/mark-dark.svg

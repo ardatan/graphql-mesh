@@ -1,9 +1,17 @@
 /* eslint sort-keys: error */
-import { withGuildDocs } from '@theguild/components/next.config';
+import { defaultNextraOptions, withGuildDocs } from '@theguild/components/next.config';
+import { remarkKeepFileLinks } from './scripts/remark-keep-file-links.mjs';
 
 export default withGuildDocs({
+  basePath: '',
   env: {
-    SITE_URL: process.env.SITE_URL || 'https://the-guild.dev/graphql/mesh',
+    SITE_URL: process.env.SITE_URL || 'https://graphql-mesh.dev',
+  },
+  nextraConfig: {
+    mdxOptions: {
+      ...defaultNextraOptions.mdxOptions,
+      remarkPlugins: [remarkKeepFileLinks],
+    },
   },
   output: 'export',
   redirects: () =>
@@ -43,6 +51,16 @@ export default withGuildDocs({
       '/v1/serve': 'https://the-guild.dev/graphql/hive/docs/gateway',
       '/v1/serve/:path*': 'https://the-guild.dev/graphql/hive/docs/gateway/:path*',
       '/v1/introduction': '/v1',
+      '/v2/tutorials': '/v2/examples',
+      '/v2/tutorials/music-store': '/v2/examples/music-store',
+      '/v2/reference': '/v2/directives',
+      '/v2/reference/directives': '/v2/directives',
+      '/v2/guides/mesh-journey': '/v2/guides/migration',
+      '/v2/guides/migrate-from-stitching': '/v2/guides/migration/from-stitching',
+      '/v2/guides/subscriptions-pubsub': '/v2/guides/subscriptions',
+      '/v2/guides/agent-skills': '/v2/ai/agent-skills',
+      '/v2/guides/agent-flow': '/v2/ai/agent-flow',
+      '/v2/guides/ai-assisted-authoring': '/v2/ai/ai-assisted-authoring',
     }).map(([from, to]) => ({
       destination: to,
       permanent: true,

@@ -1,0 +1,154 @@
+---
+description: GraphQL Mesh documentation -- GraphQL SDL, Composition, Hive Gateway, and Apollo Router
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { ApiRef, ConceptRef, ProtocolRef } from '../../components/v2-directive-ref'
+import { V2FlowDiagram } from '../../components/v2-flow-diagram'
+import { V2JourneyCards } from '../../components/v2-journey-cards'
+
+# GraphQL Mesh
+
+<Callout type="info">
+  Mesh v2 docs are actively expanding. Prefer [Mesh v1](/v1) for production runbooks that still use
+  the v1 Compose + Hive Gateway path. Coming from an older Mesh? Start at the [Mesh
+  Migration](/v2/guides/migration) hub (v0 -> v1 -> v2 and cutover paths). Agents: use [Agent &
+  AI](/v2/ai) (skills + page-scoped copy prompts; not only `llms.txt`).
+</Callout>
+
+{/* prettier-ignore-start */}
+
+<ConceptRef name="mesh">Mesh</ConceptRef> turns GraphQL and non-GraphQL sources into
+<ConceptRef name="federation">Federation</ConceptRef>-ready
+<ConceptRef name="subgraph">subgraphs</ConceptRef> (and optionally a composed
+<ConceptRef name="supergraph">supergraph</ConceptRef>). Authors work in GraphQL SDL with Mesh
+<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> and Mesh protocol directives. New to
+Federation? See [Federation terms](/v2/concepts/federation/terms).
+
+{/* prettier-ignore-end */}
+
+- **Already on Federation?** Extend the graph with <ProtocolRef name="http-rest">REST</ProtocolRef>,
+  <ProtocolRef name="sql">SQL</ProtocolRef>, and <ProtocolRef name="protobuf">gRPC</ProtocolRef>
+  subgraphs and transforms -- keep <ApiRef name="apollo-router">Apollo Router</ApiRef>,
+  <ApiRef name="hive-gateway">Hive Gateway</ApiRef>, or your registry ([why
+  Mesh](/v2/faq#already-have-federation-why-mesh) / [enhance](#enhance-an-existing-federation)).
+- **New to Federation?** Generate Federation-ready SDL from OpenAPI, SQL, and more, then
+  <ConceptRef name="composition">compose</ConceptRef> and serve on any Federation-compatible gateway
+  ([why Mesh](/v2/faq#new-to-federation-why-mesh)).
+- Platform / registry / gateway **independent**: Compose with <ApiRef name="compose">Mesh
+  Compose</ApiRef>,
+  <ApiRef name="hive-console">Hive Console</ApiRef>, <ApiRef name="rover">Rover</ApiRef>, or another
+  composer; publish to <ApiRef name="apollo-graphos">Apollo GraphOS</ApiRef>, Hive Console, or any
+  <ConceptRef name="schema-registry">schema registry</ConceptRef> (or none); run on any
+  Federation-compatible <ConceptRef name="gateway">gateway</ConceptRef>.
+- **Gateways:** **Hive Gateway** (JavaScript / TypeScript) is the preferred runtime for the full
+  Mesh transport surface; **Apollo Router** is a first-class peer for **Connect-compatible**
+  supergraphs.
+
+## Enhance an existing Federation
+
+{/* prettier-ignore-start */}
+
+Already on <ApiRef name="apollo-graphos">Apollo GraphOS</ApiRef> +
+<ApiRef name="apollo-router">Router</ApiRef>, <ApiRef name="hive-gateway">Hive Gateway</ApiRef> +
+<ApiRef name="hive-console">Hive Console</ApiRef>, or another Federation stack? Mesh **extends**
+that graph -- it does not replace it.
+
+{/* prettier-ignore-end */}
+
+Typical pattern:
+
+1. Keep your current <ConceptRef name="subgraph">subgraphs</ConceptRef>, composer,
+   <ConceptRef name="schema-registry">registry</ConceptRef>, and
+   <ConceptRef name="gateway">gateway</ConceptRef>.
+2. [Build your Subgraph](/v2/paths/generate) for the new surface
+   (<ProtocolRef name="http-rest">REST</ProtocolRef>, <ProtocolRef name="sql">SQL</ProtocolRef>,
+   <ProtocolRef name="protobuf">gRPC</ProtocolRef>, ...) as Federation SDL -- Generate, Hand-write,
+   or Generate-then-edit.
+3. Publish that SDL to the same registry, **or** [Serve Subgraph](/v2/serve-subgraph) so the
+   existing gateway can call a Mesh-backed Federation URL (`buildSubgraphSchema` / Hive subgraph
+   mode).
+4. Recompose (<ApiRef name="rover">Rover</ApiRef>, Hive
+   <ConceptRef name="composition">composition</ConceptRef>, or
+   <ApiRef name="compose">Mesh Compose</ApiRef>) into your
+   <ConceptRef name="supergraph">supergraph</ConceptRef> and keep [Serve Supergraph](/v2/serve) on
+   the gateway you already run.
+
+<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@connect` / `@source`) are native
+in both Hive Gateway and Apollo Router. Non-Connect protocols (SQL, gRPC, ...) still work with
+Apollo Router when you [Serve Subgraph](/v2/serve-subgraph) separately --
+[`buildSubgraphSchema`](/v2/guides/build-subgraph-schema) or Hive Gateway in subgraph mode. Short
+answers: [FAQ: existing Federation](/v2/faq#can-mesh-drop-into-an-existing-federation-setup).
+
+<V2FlowDiagram
+  ariaLabel="GraphQL Mesh stack from sources through Composition to gateway transports"
+  caption="Same path for generated or authored SDL."
+  footnote={{ label: 'Registry / publish / pull', fromStep: 2, toStep: 3 }}
+  steps={[
+    { title: 'Sources', lines: ['REST / SQL / gRPC...'] },
+    { title: 'SDL', lines: ['Loader or authored'], accent: true },
+    { title: 'Composition', lines: ['Subgraph / supergraph'], accent: true },
+    { title: 'Gateway', lines: ['Hive / Apollo Router'], accent: true },
+    { title: 'Transports', lines: ['Execute directives'] }
+  ]}
+/>
+
+## Build your Subgraph
+
+{/* prettier-ignore-start */}
+
+Start with [**Generate**](/v2/paths/generate) for a fast first
+<ConceptRef name="subgraph">subgraph</ConceptRef>, move to
+[**Generate-then-edit**](/v2/paths/generate-then-edit) when you want to trim and own the SDL, or use
+[**Hand-write**](/v2/paths/hand-write) as the advanced, selective, directive-first and
+agent-friendly path.
+
+{/* prettier-ignore-end */}
+
+<V2JourneyCards />
+
+## Transform Subgraph
+
+Optional reshape after you have SDL -- [Automatic](/v2/transforms/automatic) (Compose
+`transforms: []`) or [Manual](/v2/transforms/by-hand) (edit the `.graphql`). Overview:
+[Transform Subgraph](/v2/transforms).
+
+## Serve Subgraph
+
+{/* prettier-ignore-start */}
+
+Run <ConceptRef name="subgraph">subgraph</ConceptRef> SDL as its own
+<ConceptRef name="federation">Federation</ConceptRef> endpoint -- [Hive Gateway
+subgraph](/v2/serve-subgraph#hive-gateway-as-a-subgraph) or
+[`buildSubgraphSchema`](/v2/serve-subgraph#buildsubgraphschema-with-other-graphql-servers) on Yoga
+(or any GraphQL server). That lets the subgraph work with any Federation-compatible
+<ConceptRef name="gateway">gateway</ConceptRef> (<ApiRef name="apollo-router">Apollo Router</ApiRef>
+,<ApiRef name="hive-gateway">Hive Gateway</ApiRef>, and others). Overview: [Serve
+Subgraph](/v2/serve-subgraph). For the composed
+<ConceptRef name="supergraph">supergraph</ConceptRef>, see [Serve Supergraph](/v2/serve).
+
+{/* prettier-ignore-end */}
+
+## Where to go next
+
+<Cards>
+  <Cards.Card arrow title="Build your Subgraph" href="/v2/paths/generate" />
+  <Cards.Card arrow title="Federation terms" href="/v2/concepts/federation/terms" />
+  <Cards.Card arrow title="Publish to a registry" href="/v2/registry" />
+  <Cards.Card arrow title="Agent & AI" href="/v2/ai" />
+  <Cards.Card arrow title="Agent flow" href="/v2/ai/agent-flow" />
+  <Cards.Card arrow title="Transform Subgraph" href="/v2/transforms" />
+  <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />
+  <Cards.Card arrow title="Composition" href="/v2/compose" />
+  <Cards.Card arrow title="Serve Supergraph: Hive Gateway" href="/v2/serve/hive-gateway" />
+  <Cards.Card arrow title="Serve Supergraph: Apollo Router" href="/v2/serve/apollo-router" />
+  <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
+  <Cards.Card arrow title="v0 docs style First Gateway" href="/v2/examples/first-gateway" />
+  <Cards.Card arrow title="Protocols" href="/v2/protocols" />
+  <Cards.Card arrow title="Directives" href="/v2/directives" />
+  <Cards.Card arrow title="Migration" href="/v2/guides/migration" />
+  <Cards.Card arrow title="Reading generated SDL" href="/v2/guides/reading-generated-sdl" />
+  <Cards.Card arrow title="Concepts" href="/v2/concepts" />
+  <Cards.Card arrow title="Architecture" href="/v2/architecture" />
+  <Cards.Card arrow title="FAQ" href="/v2/faq" />
+</Cards>

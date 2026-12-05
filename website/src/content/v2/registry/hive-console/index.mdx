@@ -1,0 +1,133 @@
+---
+description:
+  Publish GraphQL Mesh subgraph SDL to Hive Console, know when external composition is required for
+  Connectors, and continue to Serve Supergraph
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { ApiRef, ConceptRef } from '../../../../components/v2-directive-ref'
+
+# Publish to Hive Console
+
+{/* prettier-ignore-start */}
+
+Publish <ConceptRef name="mesh">Mesh</ConceptRef> <ConceptRef name="subgraph">subgraph</ConceptRef>
+SDL to <ApiRef name="hive-console" /> with `@graphql-hive/cli` so Hive runs
+<ConceptRef name="composition">composition</ConceptRef>, schema
+<ConceptRef name="validation">validation</ConceptRef>, and distributes the
+<ConceptRef name="supergraph">supergraph</ConceptRef> over Hive CDN. Previous step:
+[Composition](/v2/compose) (or [Publish overview](/v2/registry)). Federation terms: [Federation terms](/v2/concepts/federation/terms).
+
+{/* prettier-ignore-end */}
+
+## When external composition is needed
+
+Standard <ConceptRef name="federation">Federation</ConceptRef> v1 and v2 (v2.0 to v2.9) subgraphs
+without <ConceptRef name="connectors">Connectors</ConceptRef> -- including GraphQL subgraphs and
+non-Connect Mesh subgraphs (with `@composeDirective` and matching `directive` definitions) --
+compose natively in Hive Console with no extra setup.
+
+If any subgraph uses **Connectors** (`@source` and `@connect`, which use Federation v2.14), Hive
+Console needs external composition because its built-in composer does not support Connectors yet
+(see [Hive Federation support](https://the-guild.dev/graphql/hive/federation-support)).
+
+<Callout type="warning">
+  **Temporary workaround for Connectors:** External composition is a temporary workaround needed
+  only until Hive Console supports Connectors natively (including newer Federation versions). Once
+  that native support lands, the external composition service is no longer needed and Hive Console
+  will compose Mesh supergraphs directly. Follow [External composition for Hive
+  Console](/v2/registry/hive-console/external-composition) to deploy and register the service before
+  publishing Connectors subgraphs.
+</Callout>
+
+## Install and configure the Hive CLI
+
+Install `@graphql-hive/cli`:
+
+```sh npm2yarn
+npm i -D @graphql-hive/cli
+```
+
+Set your Hive registry access token and target (`<org>/<project>/<target>` for org-scoped tokens;
+omit `--target` when using a target-scoped token):
+
+```bash
+export HIVE_TOKEN="your-hive-registry-token"
+export HIVE_TARGET="my-org/my-project/production"
+```
+
+## Subgraph URLs when using Apollo Router
+
+When [Apollo Router](/v2/serve/apollo-router#with-hive-console) serves the supergraph from Hive
+Console, the `--url` passed to `hive schema:publish` must match how each subgraph is served at
+runtime:
+
+- **GraphQL subgraphs and non-Connect Mesh subgraphs:** Publish the live GraphQL endpoint URL where
+  the service (or [Serve Subgraph](/v2/serve-subgraph) process) listens. For example, if a SQL
+  subgraph runs via `hive-gateway subgraph catalog-subgraph.graphql` behind
+  `https://catalog-subgraph.example.com/graphql`, publish it with
+  `--url "https://catalog-subgraph.example.com/graphql"`.
+- **Connect-only subgraphs:** Apollo Router calls the REST URL in `@source(http: { baseURL: ... })`
+  directly. Pass the backing GraphQL URL if the subgraph also serves GraphQL fields, or a
+  placeholder service URL (such as `https://catalog.invalid/graphql`) if it is pure Connect.
+- **Hive Gateway in-process Mesh subgraphs:** When [Hive Gateway](/v2/serve/hive-gateway) executes
+  non-Connect Mesh directives in-process, upstream connections come from `@transport(location: ...)`
+  in the composed supergraph while `--url` registers the subgraph in Hive Console.
+
+See
+[Apollo Router: Serving subgraphs and matching URLs](/v2/serve/apollo-router#serving-subgraphs-and-matching-urls)
+for the full topology breakdown.
+
+## Check and publish subgraphs
+
+Emit subgraph SDL from `mesh.config.ts` with `mesh-compose --subgraph <name> -o <file>` or
+`mesh-compose --subgraph-all -o subgraphs` ([Composition](/v2/compose)), or use your hand-written
+`.graphql` file:
+
+```bash
+pnpm exec hive schema:check \
+  --registry.accessToken "$HIVE_TOKEN" \
+  --target "$HIVE_TARGET" \
+  --service catalog \
+  catalog-subgraph.graphql
+
+pnpm exec hive schema:publish \
+  --registry.accessToken "$HIVE_TOKEN" \
+  --target "$HIVE_TARGET" \
+  --service catalog \
+  --url "https://catalog-subgraph.example.com/graphql" \
+  --author "$(git log -1 --format=%an)" \
+  --commit "$(git rev-parse HEAD)" \
+  catalog-subgraph.graphql
+```
+
+## Next: Serve Supergraph
+
+Create a Hive CDN access token (`HIVE_CDN_ENDPOINT` and `HIVE_CDN_KEY`), then continue to the
+matching gateway guide:
+
+- [Serve Supergraph: Hive Gateway (with Hive Console)](/v2/serve/hive-gateway#with-hive-console) --
+  run the full Mesh transport surface against Hive CDN.
+- [Serve Supergraph: Apollo Router (with Hive Console)](/v2/serve/apollo-router#with-hive-console)
+  -- serve the Hive CDN supergraph on Apollo Router.
+
+<Cards>
+  <Cards.Card
+    arrow
+    title="Hive Gateway (with Hive Console)"
+    href="/v2/serve/hive-gateway#with-hive-console"
+  />
+  <Cards.Card
+    arrow
+    title="Apollo Router (with Hive Console)"
+    href="/v2/serve/apollo-router#with-hive-console"
+  />
+  <Cards.Card
+    arrow
+    title="Hive Console external composition"
+    href="/v2/registry/hive-console/external-composition"
+  />
+  <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />
+  <Cards.Card arrow title="Publish overview" href="/v2/registry" />
+  <Cards.Card arrow title="Composition" href="/v2/compose" />
+</Cards>

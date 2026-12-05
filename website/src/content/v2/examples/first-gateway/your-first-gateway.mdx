@@ -1,0 +1,356 @@
+---
+description:
+  Build your first GraphQL Mesh gateway with the Books OpenAPI source -- Compose config, Connect
+  emit, and Automatic transforms step by step (v0 docs style First Gateway chapter 1)
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { ConceptRef } from '../../../../components/v2-directive-ref'
+import { V2FlowDiagram } from '../../../../components/v2-flow-diagram'
+
+# Your First Gateway
+
+Skill: [Generate](/v2/paths/generate) | Protocol: [HTTP / REST](/v2/protocols/http-rest)
+
+Mesh Compose installed (see [Overview](/v2/examples/first-gateway) packages), we can build the first
+gateway slice.
+
+All First Gateway chapters rely on the Books, Authors, and Stores example APIs in
+[`graphql-mesh-docs-first-gateway`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway):
+
+- Books API (REST / OpenAPI)
+  - `GET /books`
+  - `GET /books/:id`
+  - `GET /categories`
+- Authors API (gRPC)
+  - `GetAuthor`
+  - `ListAuthors`
+- Stores (GraphQL HTTP)
+  - `stores` Query
+  - `bookSells(storeId: ID!)` Query
+
+The end goal is one unified GraphQL schema through Mesh that incorporates all three:
+
+<V2FlowDiagram
+  ariaLabel="Clients through Mesh gateway to Books, Authors, and Stores"
+  caption="Full First Gateway: clients hit Hive Gateway; Mesh reaches Books, Authors, and Stores."
+  steps={[
+    { title: 'Clients', lines: ['Web / Mobile / Node'] },
+    { title: 'Hive Gateway', lines: ['Supergraph'], accent: true },
+    { title: 'Books', lines: ['REST / OpenAPI'], accent: true },
+    { title: 'Authors', lines: ['gRPC'] },
+    { title: 'Stores', lines: ['GraphQL'] }
+  ]}
+/>
+
+In **this** chapter we start with Books alone:
+
+<V2FlowDiagram
+  ariaLabel="Clients through Mesh gateway to Books only"
+  caption="Chapter 1: only the Books OpenAPI source."
+  steps={[
+    { title: 'Clients', lines: ['Web / Mobile / Node'] },
+    { title: 'Hive Gateway', lines: ['Supergraph'], accent: true },
+    { title: 'Books', lines: ['REST / OpenAPI'], accent: true }
+  ]}
+/>
+
+Adding Authors and Stores is covered in
+[Combine Multiple Sources](/v2/examples/first-gateway/combine-sources).
+
+Runnable package for this chapter:
+[`packages/single-source`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/single-source).
+
+---
+
+## Add the Books REST API
+
+### 1. A closer look at the Books REST API
+
+To add Books as a Compose subgraph, you need the API definition.
+
+REST APIs are often described with OpenAPI / Swagger (JSON Schema based). Books serves an OpenAPI
+document at:
+
+`http://localhost:3002/openapi.json`
+
+That file lists endpoints, arguments, and response shapes under operation IDs:
+
+- `GET /books` (ID: `AppController_books`)
+- `GET /books/:id` (ID: `AppController_book`)
+- `GET /categories` (ID: `AppController_categories`)
+
+{/* prettier-ignore-start */}
+
+Mesh maps that document with `loadOpenAPISubgraph` (`@omnigraph/openapi`) and emits
+<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@connect` / `@source`) on subgraph
+SDL.
+
+{/* prettier-ignore-end */}
+
+### 2. Creating the Compose configuration
+
+In the companion
+[`packages/single-source/`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/single-source)
+folder you need:
+
+- `graphql` (peer)
+- `@graphql-mesh/compose-cli` (Compose config + helpers)
+- `@omnigraph/openapi` (Books loader)
+- `@graphql-hive/gateway` (serve the composed supergraph)
+- `@graphql-mesh/transport-connect` (dependency Hive Gateway CLI can auto-load for Connect `kind`;
+  or `transport-rest` when the loader still emits `@httpOperation` / `kind: rest`)
+
+`mesh.config.ts`:
+
+```ts filename="mesh.config.ts"
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+import { loadOpenAPISubgraph } from '@omnigraph/openapi'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadOpenAPISubgraph('Books', {
+        source: 'http://localhost:3002/openapi.json',
+        endpoint: 'http://localhost:3002'
+      })
+    }
+  ]
+})
+```
+
+Compose alone is enough for Node / Hive Gateway CLI: `hive-gateway supergraph` serves the printed
+file with no `gatewayConfig` / `gateway.config.ts`. Add a gateway config only when you need plugins,
+`additionalResolvers`, or an explicit `transports` map (bundled / serverless /
+`@graphql-hive/gateway-runtime`) -- see [Hive Gateway](/v2/serve/hive-gateway#transports). Keep
+`@graphql-mesh/transport-*` packages installed so kinds can auto-load.
+
+The configuration is straightforward: one subgraph named `Books`, loaded from the OpenAPI URL. Mesh
+translates the OpenAPI JSON into GraphQL subgraph SDL.
+
+**Start Books**, then **compose and serve**:
+
+```bash
+# From the sample monorepo root (or your app next to mesh.config.ts)
+# Start books-service, then:
+pnpm exec mesh-compose -o supergraph.graphql
+pnpm exec hive-gateway supergraph
+```
+
+Companion shortcut (when the example scripts are wired):
+
+```sh
+yarn start-single-source
+```
+
+Open Hive Gateway GraphiQL (default [http://0.0.0.0:4000](http://0.0.0.0:4000)).
+
+OpenAPI -> GraphQL mapping rules of thumb:
+
+- a `GET /api/helloWorld` endpoint becomes a Query similar to `helloWorld: String!`
+- a `POST /api/sayHelloAll` endpoint becomes a Mutation similar to
+  `sayHelloAll(input: [SayHelloAllInput]): String`
+- `PUT` and `DELETE` endpoints map to Mutations as well
+
+Raw emitted field names often keep the OpenAPI operation ID, so the first schema looks noisy:
+
+![Books GraphQL Schema](/assets/docs/getting-started/your-first-mesh-gateway/mesh-books-graphql.png)
+
+Try:
+
+```graphql
+{
+  AppController_books {
+    authorId
+    categoryId
+    id
+    title
+  }
+}
+```
+
+Emitted SDL stamps `@transport` / `@connect` / `@source` (or transitional `@httpOperation`). Read it
+with [Reading generated SDL](/v2/guides/reading-generated-sdl).
+
+---
+
+### 3. Shaping the schema with Automatic transforms
+
+You might not want every Query on the public surface. In particular, fields are prefixed with
+`AppController_`, which is not client-friendly.
+
+Goals for this chapter (same as the classic tutorial):
+
+1. **Remove** the `AppController_` prefix on each Query
+2. **Remove** the `book(id:)` Query
+3. **Rename** `categories` -> `booksCategories`
+
+That is what [Automatic transforms](/v2/transforms/automatic) are for. Prefer
+[Generate-then-edit](/v2/paths/generate-then-edit) when you want to own the `.graphql` file itself.
+
+#### Remove the `AppController_` prefix
+
+Use `createRenameTransform` with a `fieldRenamer` (or the legacy `renames` array style the companion
+repo still demonstrates).
+
+```ts filename="mesh.config.ts" {6-20}
+import {
+  createRenameTransform,
+  defineConfig as defineComposeConfig
+} from '@graphql-mesh/compose-cli'
+import { loadOpenAPISubgraph } from '@omnigraph/openapi'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadOpenAPISubgraph('Books', {
+        source: 'http://localhost:3002/openapi.json',
+        endpoint: 'http://localhost:3002'
+      }),
+      transforms: [
+        createRenameTransform({
+          fieldRenamer: ({ typeName, fieldName }) => {
+            if (typeName !== 'Query') return fieldName
+            if (fieldName.startsWith('AppController_')) {
+              return fieldName.slice('AppController_'.length)
+            }
+            return fieldName
+          }
+        })
+      ]
+    }
+  ]
+})
+```
+
+Transforms rewrite GraphQL names and keep `$args` / `$this` binders aligned. Details:
+[Rename](/v2/transforms/automatic#rename).
+
+#### Remove the `book(id:)` Query
+
+Add `createFilterTransform`, then `createPruneTransform` so orphaned types drop:
+
+```ts filename="mesh.config.ts" {18-24}
+import {
+  createFilterTransform,
+  createPruneTransform,
+  createRenameTransform,
+  defineConfig as defineComposeConfig
+} from '@graphql-mesh/compose-cli'
+import { loadOpenAPISubgraph } from '@omnigraph/openapi'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadOpenAPISubgraph('Books', {
+        source: 'http://localhost:3002/openapi.json',
+        endpoint: 'http://localhost:3002'
+      }),
+      transforms: [
+        createRenameTransform({
+          fieldRenamer: ({ typeName, fieldName }) => {
+            if (typeName !== 'Query') return fieldName
+            if (fieldName.startsWith('AppController_')) {
+              return fieldName.slice('AppController_'.length)
+            }
+            return fieldName
+          }
+        }),
+        createFilterTransform({
+          rootFieldFilter: (typeName, fieldName) => !(typeName === 'Query' && fieldName === 'book')
+        }),
+        createPruneTransform()
+      ]
+    }
+  ]
+})
+```
+
+`rootFieldFilter` returning `false` drops that root field. More:
+[Filter and prune](/v2/transforms/automatic#filter-and-prune).
+
+#### Rename `categories` -> `booksCategories`
+
+Extend the same renamer (or add a second `createRenameTransform`):
+
+```ts filename="mesh.config.ts" {7}
+createRenameTransform({
+  fieldRenamer: ({ typeName, fieldName }) => {
+    if (typeName !== 'Query') return fieldName
+    const name = fieldName.startsWith('AppController_')
+      ? fieldName.slice('AppController_'.length)
+      : fieldName
+    return name === 'categories' ? 'booksCategories' : name
+  }
+})
+```
+
+#### Final Books surface
+
+After rename -> filter -> prune, the public Books slice looks like:
+
+![Books GraphQL Unified Schema](/assets/docs/getting-started/your-first-mesh-gateway/mesh-books-graphql-unified-schema.png)
+
+Mesh's strength is not only the range of loaders: transforms let you design a schema clients want.
+
+A good GraphQL surface should:
+
+- expose useful queries (not every raw upstream operation)
+- simplify usage with clear naming and hierarchy
+- prefer specialized mutations over raw CRUD mirrors of an underlying data model
+
+---
+
+### Books gateway is ready
+
+Re-compose and query:
+
+```bash
+pnpm exec mesh-compose -o supergraph.graphql
+pnpm exec hive-gateway supergraph
+```
+
+```graphql
+{
+  books {
+    id
+    title
+    categoryId
+  }
+  booksCategories {
+    id
+    name
+  }
+}
+```
+
+Connectors are native in both Hive Gateway and Apollo Router for this OpenAPI / Connect slice. Full
+multi-protocol graphs (Books + Authors gRPC) prefer Hive Gateway for Serve Supergraph, or
+[Serve Subgraph](/v2/serve-subgraph) peers behind Apollo Router.
+
+---
+
+## Going further
+
+You now have Mesh's Generate path for one OpenAPI source: loaders, Automatic transforms, and a
+served supergraph.
+
+- No OpenAPI document? Continue with
+  [Sources with No Definition](/v2/examples/first-gateway/sources-no-definition).
+- Ready for Authors + Stores? Continue with
+  [Combine Multiple Sources](/v2/examples/first-gateway/combine-sources).
+
+<Cards>
+  <Cards.Card
+    arrow
+    title="Sources with No Definition"
+    href="/v2/examples/first-gateway/sources-no-definition"
+  />
+  <Cards.Card
+    arrow
+    title="Combine Multiple Sources"
+    href="/v2/examples/first-gateway/combine-sources"
+  />
+  <Cards.Card arrow title="Automatic transforms" href="/v2/transforms/automatic" />
+  <Cards.Card arrow title="Reading generated SDL" href="/v2/guides/reading-generated-sdl" />
+</Cards>

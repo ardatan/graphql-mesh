@@ -2,12 +2,25 @@ import { Anchor, Callout, type NextPageProps } from '@theguild/components';
 import { generateStaticParamsFor, importPage } from '@theguild/components/pages';
 import { useMDXComponents } from '../../mdx-components';
 import { Giscus } from '../giscus';
+import { websiteName } from '../metadata';
 
 export const generateStaticParams = generateStaticParamsFor('mdxPath');
+
+function pageTitleText(title: unknown): string | undefined {
+  if (typeof title === 'string') return title.trim();
+  if (!title || typeof title !== 'object') return undefined;
+  if ('absolute' in title && typeof title.absolute === 'string') return title.absolute.trim();
+  if ('default' in title && typeof title.default === 'string') return title.default.trim();
+  return undefined;
+}
 
 export async function generateMetadata(props: NextPageProps<'...mdxPath'>) {
   const params = await props.params;
   const { metadata } = await importPage(params.mdxPath);
+  // The site template is "%s | GraphQL Mesh". Skip it when the page title is already the site name.
+  if (pageTitleText(metadata?.title) === websiteName) {
+    return { ...metadata, title: { absolute: websiteName } };
+  }
   return metadata;
 }
 

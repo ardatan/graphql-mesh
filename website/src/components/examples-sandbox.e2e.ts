@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 const SELECTED_EXAMPLE = 'openapi-stackexchange';
-const PROD_EXAMPLES_URL = 'https://the-guild.dev/graphql/mesh/examples';
+const PROD_EXAMPLES_URL = 'https://graphql-mesh.dev/examples';
 const LOCAL_EXAMPLES_URL = '/examples';
 const EMBED_SRC_RE = new RegExp(
   `codesandbox\\.io/embed/github/ardatan/graphql-mesh/tree/master/examples/${SELECTED_EXAMPLE}(?:/|\\?|$)`,
@@ -34,9 +34,7 @@ test('switches and loads StackExchange example', async ({ page }) => {
   }
 
   await page.goto(url);
-  expect(new URL(page.url()).pathname).toMatch(
-    againstProd ? /^\/graphql\/mesh\/examples\/?$/ : /^\/examples\/?$/,
-  );
+  expect(new URL(page.url()).pathname).toMatch(/^\/examples\/?$/);
 
   // Prod (Astro/website-router) uses "Choose live example:"; local Next.js uses
   // "Choose Live Example". Match both.
@@ -55,11 +53,10 @@ test('switches and loads StackExchange example', async ({ page }) => {
     await page.waitForTimeout(500);
   }
 
-  // Local Next.js ExamplesSandbox updates iframe.title to the selected example dir.
-  // Prod Astro/website-router keeps title="GraphQL Mesh Example" and only postMessages set-dir.
-  const sandboxIframe = againstProd
-    ? page.locator('[data-examples-sandbox] iframe')
-    : page.locator(`iframe[title="${SELECTED_EXAMPLE}"]`);
+  // The Next.js ExamplesSandbox (served both locally and in prod, since this site is
+  // graphql-mesh.dev) updates iframe.title to the selected example dir before it postMessages
+  // set-dir, so the same selector works for both URLs.
+  const sandboxIframe = page.locator(`iframe[title="${SELECTED_EXAMPLE}"]`);
 
   // Retry the selection, since it can be dispatched before the page is hydrated
   // (or before the iframe is mounted), in which case it's silently ignored.

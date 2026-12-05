@@ -4,8 +4,11 @@ import { rootMetadata } from '../metadata';
 import MeshFAQ from './faq.mdx';
 
 export const metadata = {
-  title: 'GraphQL Mesh',
-  description: 'A fully-featured GraphQL gateway framework',
+  title: {
+    absolute: 'GraphQL Mesh',
+  },
+  description:
+    'Federate any API into a GraphQL Supergraph. Build Federated GraphQL subgraphs, compose, and run with any Federation Gateway and Router.',
   alternates: {
     canonical: '.',
   },
