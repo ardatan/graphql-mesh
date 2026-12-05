@@ -17,7 +17,7 @@ export const composeConfig = defineComposeConfig({
           {
             type: OperationTypeNode.QUERY,
             field: 'subreddit',
-            path: '/r/{args.subreddit}.json',
+            path: '/r/{$args.subreddit}.json',
             method: 'GET',
             responseSample: 'https://www.reddit.com/r/AskReddit.json',
             responseTypeName: 'Subreddit',

@@ -5,7 +5,7 @@ sources:
         endpoint: https://graph.microsoft.com/v1.0/
         batch: json
         operationHeaders:
-          Authorization: Bearer {context.accessToken}
+          Authorization: Bearer {$context.accessToken}
 
 documents:
   - './documents/*.graphql'

@@ -4,7 +4,7 @@ sources:
       jsonSchema:
         # Handler already emits Connectors `@connect` for operations (v0 default).
         # Follow-up fetch stays Mesh `@resolveTo` - no hand `@connect` in additionalTypeDefs.
-        endpoint: '{env.FHIR_BASE}'
+        endpoint: '{$env.FHIR_BASE}'
         # Title → GraphQL scalar by type name (YAML-friendly).
         scalarMap:
           id: ID
@@ -13,17 +13,17 @@ sources:
           - type: Query
             field: resourceById
             method: GET
-            path: /{args.resourceType}/{args.id}?_format=application/json
+            path: /{$args.resourceType}/{$args.id}?_format=application/json
             responseSchema: ./fhir.schema.json#/definitions/ResourceList
           - type: Query
             field: resourceByName
             method: GET
-            path: /{args.resourceType}/?name={args.name}?_format=application/json
+            path: /{$args.resourceType}/?name={$args.name}?_format=application/json
             responseSchema: ./fhir.schema.json#/definitions/Bundle
           - type: Query
             field: resourceByOtherResourceId
             method: GET
-            path: /{args.resourceType}?subject={args.otherResourceType}/{args.otherResourceId}
+            path: /{$args.resourceType}?subject={$args.otherResourceType}/{$args.otherResourceId}
             responseSchema: ./fhir.schema.json#/definitions/Bundle
 
 additionalTypeDefs: |

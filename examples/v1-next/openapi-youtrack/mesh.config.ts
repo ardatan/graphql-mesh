@@ -5,11 +5,11 @@ export const composeConfig = defineConfig({
   subgraphs: [
     {
       sourceHandler: loadOpenAPISubgraph('YouTrack', {
-        source: '{env.YOUTRACK_SERVICE_URL}/api/openapi.json',
-        endpoint: '{env.YOUTRACK_SERVICE_URL}/api',
+        source: '{$env.YOUTRACK_SERVICE_URL}/api/openapi.json',
+        endpoint: '{$env.YOUTRACK_SERVICE_URL}/api',
         jsonApi: true,
         operationHeaders: {
-          Authorization: 'Bearer {env.YOUTRACK_TOKEN}',
+          Authorization: 'Bearer {$env.YOUTRACK_TOKEN}',
         },
       }),
     },

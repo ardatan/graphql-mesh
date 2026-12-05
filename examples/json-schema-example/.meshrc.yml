@@ -11,7 +11,7 @@ sources:
             responseSchema: ./json-schemas/user.json#/definitions/User
           - type: Query
             field: company
-            path: /company/{args.id}
+            path: /company/{$args.id}
             method: GET
             responseSchema: ./json-schemas/company.json#/definitions/Company
             argTypeMap:
@@ -27,7 +27,7 @@ sources:
             responseSchema: ./json-schemas/user.json#/definitions/User
           - type: Mutation
             field: updateUser
-            path: /user/{args.id}
+            path: /user/{$args.id}
             argTypeMap:
               id:
                 type: string
@@ -38,7 +38,7 @@ sources:
             responseSchema: ./json-schemas/user.json#/definitions/User # This can be `responseSample` with a sample JSON file
           - type: Mutation
             field: deleteUser
-            path: /user/{args.id}
+            path: /user/{$args.id}
             argTypeMap:
               id:
                 type: string

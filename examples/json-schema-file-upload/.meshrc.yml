@@ -14,6 +14,6 @@ sources:
               Content-Type: multipart/form-data
           - type: Query
             field: readFileAsText
-            path: /read-file-as-text/{args.fileName}
+            path: /read-file-as-text/{$args.fileName}
             method: GET
             responseSchema: ./json-schemas/read-file-as-text.response.json
