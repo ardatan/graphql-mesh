@@ -305,4 +305,29 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
       message: 'x',
     });
   });
+
+  it('quoted "(" in a key does not hide ->get', () => {
+    expect(
+      applySelection(
+        '$args.records["("]->get("id")',
+        {},
+        extrasWithArgs({ records: { '(': { id: 7 } } }),
+      ),
+    ).toBe(7);
+  });
+
+  it('filter and projection still run when a quoted "{}" appears earlier', () => {
+    expect(
+      applySelection(
+        '$.items->filter(@.value->eq("{}")) { id }',
+        {
+          items: [
+            { id: 1, value: '{}' },
+            { id: 2, value: 'x' },
+          ],
+        },
+        extras,
+      ),
+    ).toEqual([{ id: 1 }]);
+  });
 });

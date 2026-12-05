@@ -202,7 +202,8 @@ function hasNonEmptyBraceBlock(s: string): boolean {
   if (open < 0) {
     return false;
   }
-  const close = s.indexOf('}', open + 1);
+  // Use the last `}` so a quoted `"{}"` earlier in the path does not fake an empty block.
+  const close = s.lastIndexOf('}');
   return close > open + 1;
 }
 
@@ -675,15 +676,31 @@ function findTopLevelColon(item: string): number {
 }
 
 /**
- * Split `left->method` / `left->method(args)` on the last `->` outside parentheses.
+ * Split `left->method` / `left->method(args)` on the last `->` outside parentheses
+ * and outside single/double-quoted string literals (so `records["("]->get("id")` works).
  */
 export function splitConnectorsMethodCall(
   path: string,
 ): { left: string; method: string; args: string } | null {
   let depth = 0;
   let lastArrow = -1;
+  let inQuote: '"' | "'" | null = null;
   for (let i = 0; i < path.length; i++) {
     const c = path[i];
+    if (inQuote) {
+      if (c === '\\' && i + 1 < path.length) {
+        i++;
+        continue;
+      }
+      if (c === inQuote) {
+        inQuote = null;
+      }
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      inQuote = c;
+      continue;
+    }
     if (c === '(') depth++;
     else if (c === ')') depth--;
     else if (depth === 0 && c === '-' && path[i + 1] === '>') {

@@ -5,15 +5,17 @@
 
 Add `@graphql-mesh/json-selection` with the shared JSONSelection evaluator (`applySelection`, `$args` / `$this` / `$env` / `$batch` vars, and `->` methods).
 
-`@graphql-mesh/transport-connect` depends on the shared package and re-exports `applySelection` / `ConnectSelectionExtras` (including `@graphql-mesh/transport-connect/selection`) so existing Connect imports keep working.
+`@graphql-mesh/transport-connect` depends on the shared package and adds `@graphql-mesh/transport-connect/selection` re-exporting `applySelection` / `ConnectSelectionExtras`. Deep directive imports of those names also keep working. The package root does not export `applySelection`.
 
 ### Before
+
+Deep / relative import from the Connect directives module (not a package export):
 
 ```ts
 import {
   applySelection,
   type ConnectSelectionExtras,
-} from '@graphql-mesh/transport-connect'; // or a deep directives import
+} from '../directives/connect.js';
 ```
 
 ### After
@@ -22,7 +24,16 @@ import {
 import { applySelection, type JSONSelectionExtras } from '@graphql-mesh/json-selection';
 ```
 
-Connect re-exports remain supported. For string-interpolation `->first` / `->last` / `->size` without the full evaluator:
+Or via the Connect selection entry:
+
+```ts
+import {
+  applySelection,
+  type ConnectSelectionExtras,
+} from '@graphql-mesh/transport-connect/selection';
+```
+
+For string-interpolation `->first` / `->last` / `->size` without the full evaluator:
 
 ```ts
 import { splitArrowMethods, applyArrowMethods } from '@graphql-mesh/json-selection';
