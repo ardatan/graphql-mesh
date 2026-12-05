@@ -62,12 +62,34 @@ function parseBlock(
       return { entries, next: i + 1 };
     }
     if (expectClosing === false && text[i] === '{') {
-      throw new Error(`Unexpected "{" in SQL mapping at ${i}`);
+      const braced = readBracedBinder(text, i);
+      if (!braced) {
+        throw new Error(`Unexpected "{" in SQL mapping at ${i}`);
+      }
+      entries.push({
+        key: braced.raw,
+        value: braced.value,
+      });
+      i = skipWs(text, braced.next);
+      continue;
     }
 
-    // Connectors-style spread: `...$args.where` / `...$this.filters`
+    // Connectors-style spread: `...$args.where` / `...$this.filters` / `...{$args.where}` / `...{args.where}`
     if (text.startsWith('...', i)) {
       const afterDots = skipWs(text, i + 3);
+      if (afterDots < text.length && text[afterDots] === '{') {
+        const rhs = readBracedBinder(text, afterDots);
+        if (!rhs || rhs.value.kind !== 'args') {
+          throw new Error(`Spread target must be $args / $this path at ${i}`);
+        }
+        entries.push({
+          key: `...${rhs.raw}`,
+          value: rhs.value,
+          spread: true,
+        });
+        i = skipWs(text, rhs.next);
+        continue;
+      }
       if (afterDots >= text.length || text[afterDots] !== '$') {
         throw new Error(`Expected "$" after "..." in SQL mapping at ${i}`);
       }
@@ -116,6 +138,12 @@ function parseBlock(
     }
     i = skipWs(text, i + 1);
     if (i < text.length && text[i] === '{') {
+      const braced = readBracedBinder(text, i);
+      if (braced) {
+        entries.push({ key: key.value, value: braced.value });
+        i = skipWs(text, braced.next);
+        continue;
+      }
       const nested = parseBlock(text, i + 1, true);
       entries.push({ key: key.value, children: nested.entries });
       i = skipWs(text, nested.next);
@@ -149,6 +177,26 @@ function parseBlock(
   return { entries, next: i };
 }
 
+function readBracedBinder(
+  text: string,
+  start: number,
+): { raw: string; value: SqlMappingValue; next: number } | null {
+  if (text[start] !== '{') return null;
+  const m = /^\{\s*\$?(args|env)((?:\.[A-Za-z_][A-Za-z0-9_]*)+)\s*\}/.exec(text.slice(start));
+  if (!m) return null;
+  const head = m[1] as 'args' | 'env';
+  const path = m[2].slice(1).split('.');
+  return {
+    raw: `$${head}.${path.join('.')}`,
+    value: {
+      kind: head,
+      value: path[0] ?? '',
+      path,
+    },
+    next: start + m[0].length,
+  };
+}
+
 function readPseudoOrPath(
   text: string,
   start: number,
@@ -167,7 +215,12 @@ function readPseudoOrPath(
   let i = start + 1;
   const head = readIdent(text, i);
   i = head.next;
-  if (head.value === 'args' || head.value === 'this' || head.value === 'fn') {
+  if (
+    head.value === 'args' ||
+    head.value === 'this' ||
+    head.value === 'env' ||
+    head.value === 'fn'
+  ) {
     const path: string[] = [];
     while (i < text.length && text[i] === '.') {
       i++;
@@ -187,7 +240,7 @@ function readPseudoOrPath(
     return {
       raw: `$${head.value}${path.length ? '.' + path.join('.') : ''}`,
       value: {
-        kind: head.value === 'args' ? 'args' : 'this',
+        kind: head.value,
         value: path[0] ?? '',
         path,
       },
@@ -265,10 +318,14 @@ export function columnMapFromSelection(selection: ParsedSqlMapping): Map<string,
   return map;
 }
 
-/** Resolve `$args.path` / `$this.path` / literal against runtime. */
+/** Resolve `$args.path` / `$this.path` / `$env.path` / literal against runtime. */
 export function resolveMappingValue(
   value: SqlMappingValue | undefined,
-  ctx: { args?: Record<string, any>; parent?: Record<string, any> },
+  ctx: {
+    args?: Record<string, any>;
+    parent?: Record<string, any>;
+    env?: Record<string, string | undefined>;
+  },
 ): unknown {
   if (!value) return undefined;
   switch (value.kind) {
@@ -284,6 +341,14 @@ export function resolveMappingValue(
     }
     case 'this': {
       let cur: any = ctx.parent;
+      for (const seg of value.path || []) {
+        if (cur == null) return undefined;
+        cur = cur[seg];
+      }
+      return cur;
+    }
+    case 'env': {
+      let cur: any = ctx.env ?? (typeof process !== 'undefined' ? process.env : undefined);
       for (const seg of value.path || []) {
         if (cur == null) return undefined;
         cur = cur[seg];

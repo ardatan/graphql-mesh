@@ -35,6 +35,7 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
+    "@graphql-mesh/string-interpolation": "^0.5.18",
     "@graphql-mesh/transport-common": "^2.0.0",
     "@graphql-mesh/utils": "^0.107.3",
     "@graphql-tools/utils": "^13.2.3",

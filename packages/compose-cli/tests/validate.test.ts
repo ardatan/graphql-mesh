@@ -551,6 +551,47 @@ describe('validateSupergraphSdl', () => {
       );
     });
 
+    it('accepts {$args.*} and {$env.*} in @resolveTo sourceArgs and rejects malformed {$args[...}', () => {
+      const subgraph = makeSubgraph(
+        'Products',
+        /* GraphQL */ `
+          type Query {
+            product(id: ID!, region: String): Product
+          }
+          type Product {
+            id: ID!
+          }
+        `,
+      );
+      const validSdl = /* GraphQL */ `
+        scalar ResolveToSourceArgs
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          sourceArgs: ResolveToSourceArgs
+        ) on FIELD_DEFINITION
+        type Product {
+          id: ID!
+        }
+        type Query {
+          lookup(productId: ID!): Product
+            @resolveTo(
+              sourceName: "Products"
+              sourceTypeName: "Query"
+              sourceFieldName: "product"
+              sourceArgs: { id: "{$args.productId}", region: "{$env.REGION}" }
+            )
+        }
+      `;
+      expect(validateSupergraphSdl(validSdl, [subgraph])).toEqual([]);
+
+      const malformedSdl = validSdl.replace('{$args.productId}', '{$args[bad}');
+      const errors = validateSupergraphSdl(malformedSdl, [subgraph]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0].message).toContain('malformed args bracket expression "{$args[bad}"');
+    });
+
     it('accepts quoted-bracket args, arrays, numbers, booleans, and null in @resolveTo sourceArgs', () => {
       const subgraph = makeSubgraph(
         'Weather',

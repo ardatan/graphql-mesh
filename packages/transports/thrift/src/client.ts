@@ -16,6 +16,7 @@ import {
   ThriftClient,
   TType,
 } from '@creditkarma/thrift-server-core';
+import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import {
   applyCompactSelection,
   enumNameToWire,
@@ -362,7 +363,9 @@ export function createGraphQLThriftClient<Context = any>({
     }
   }
 
-  const locationUrl = new URL(location);
+  const resolvedLocation =
+    stringInterpolator.parse(location, { env: globalThis.process?.env }) ?? location;
+  const locationUrl = new URL(resolvedLocation);
 
   return createHttpClient(GraphQLThriftClient, {
     hostName: locationUrl.hostname,

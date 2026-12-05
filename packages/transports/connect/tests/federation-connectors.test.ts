@@ -1619,4 +1619,115 @@ describe('Federation Connectors HTTP / templates', () => {
       }),
     ).not.toThrow();
   });
+
+  it('sends explicitly empty string args in both {args.*} and {$args.*} connect headers', async () => {
+    const seenHeaders: Array<Record<string, string>> = [];
+    const schema = buildSchema(/* GraphQL */ `
+      directive @source(name: String!, http: SourceHTTP!) repeatable on SCHEMA
+      directive @connect(
+        source: String
+        http: ConnectHTTP
+        selection: String!
+      ) repeatable on FIELD_DEFINITION
+      input SourceHTTP {
+        baseURL: String!
+      }
+      input HTTPHeaderMapping {
+        name: String!
+        value: String
+        from: String
+      }
+      input ConnectHTTP {
+        GET: String
+        headers: [HTTPHeaderMapping!]
+      }
+      extend schema @source(name: "api", http: { baseURL: "https://api.example.test" })
+      type Query {
+        ping(legacyToken: String, dollarToken: String): String
+          @connect(
+            source: "api"
+            http: {
+              GET: "/ping"
+              headers: [
+                { name: "x-legacy", value: "{args.legacyToken}" }
+                { name: "x-dollar", value: "{$args.dollarToken}" }
+              ]
+            }
+            selection: "$.ok"
+          )
+      }
+    `);
+    const executable = processDirectives(schema, {
+      globalFetch: async (_url, init) => {
+        seenHeaders.push(Object.fromEntries(new Headers(init?.headers).entries()));
+        return Response.json({ ok: 'yes' });
+      },
+    });
+    const res = await execute({
+      schema: executable,
+      document: parse('{ ping(legacyToken: "", dollarToken: "") }'),
+    });
+    expect(res.errors).toBeUndefined();
+    expect(res.data).toEqual({ ping: 'yes' });
+    expect(seenHeaders[0]).toMatchObject({ 'x-legacy': '', 'x-dollar': '' });
+  });
+
+  it('skips empty nested-arg headers when the leaf path is missing', async () => {
+    const seenHeaders: Array<Record<string, string>> = [];
+    const schema = buildSchema(/* GraphQL */ `
+      directive @source(name: String!, http: SourceHTTP!) repeatable on SCHEMA
+      directive @connect(
+        source: String
+        http: ConnectHTTP
+        selection: String!
+      ) repeatable on FIELD_DEFINITION
+      input SourceHTTP {
+        baseURL: String!
+      }
+      input HTTPHeaderMapping {
+        name: String!
+        value: String
+        from: String
+      }
+      input ConnectHTTP {
+        GET: String
+        headers: [HTTPHeaderMapping!]
+      }
+      input AuthInput {
+        token: String
+      }
+      extend schema @source(name: "api", http: { baseURL: "https://api.example.test" })
+      type Query {
+        ping(input: AuthInput): String
+          @connect(
+            source: "api"
+            http: {
+              GET: "/ping"
+              headers: [{ name: "authorization", value: "{args.input.token}" }]
+            }
+            selection: "$.ok"
+          )
+      }
+    `);
+    const executable = processDirectives(schema, {
+      globalFetch: async (_url, init) => {
+        seenHeaders.push(Object.fromEntries(new Headers(init?.headers).entries()));
+        return Response.json({ ok: 'yes' });
+      },
+    });
+    const missing = await execute({
+      schema: executable,
+      document: parse('{ ping(input: {}) }'),
+    });
+    expect(missing.errors).toBeUndefined();
+    expect(seenHeaders[0]?.authorization).toBeUndefined();
+
+    seenHeaders.length = 0;
+    const empty = await execute({
+      schema: executable,
+      document: parse('{ ping(input: { token: "" }) }'),
+    });
+    expect(empty.errors).toBeUndefined();
+    expect(seenHeaders[0]).toMatchObject({ authorization: '' });
+  });
 });

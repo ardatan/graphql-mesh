@@ -108,7 +108,12 @@ export function filterFromMapping(
     if (entry.children || !entry.value) continue;
 
     const resolved = resolveMappingValue(entry.value, ctx);
-    if (resolved === undefined) continue;
+    if (resolved === undefined) {
+      if (entry.value.kind === 'env') {
+        return { ...MATCH_NOTHING_FILTER };
+      }
+      continue;
+    }
     const asObjectId = isObjectIdFieldKey(entry.key, collection);
     // `_id: $args.ids` (array) => `{ _id: { $in: [...] } }`
     if (Array.isArray(resolved)) {

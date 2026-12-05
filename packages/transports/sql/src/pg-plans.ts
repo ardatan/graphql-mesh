@@ -232,7 +232,14 @@ function collectTypesWithGenericRootParents(schema: GraphQLSchema): Set<string> 
 
 function relationHasClientPlanners(args: Record<string, unknown>): boolean {
   const where = String(args.where || '');
-  if (where.includes('$args')) return true;
+  if (
+    where.includes('$args') ||
+    where.includes('{args.') ||
+    where.includes('$env') ||
+    where.includes('{env.')
+  ) {
+    return true;
+  }
   for (const key of ['orderBy', 'limit', 'offset', 'first', 'after', 'filter'] as const) {
     if (args[key]) return true;
   }
@@ -282,11 +289,14 @@ function whereHasClientFilter(where: ReturnType<typeof parseSqlMapping>): boolea
   );
 }
 
-/** `$args.take` → `take`; exact `$args.<name>` only (null = unsupported form). */
+/** `$args.take` / `{$args.take}` / `{args.take}` -> `take` (null = unsupported form). */
 function argsBinderName(raw: unknown): string | null {
   if (raw == null || raw === '') return null;
-  const m = /^\$args\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(String(raw).trim());
-  return m ? m[1] : null;
+  const s = String(raw).trim();
+  const bare = /^\$args\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(s);
+  if (bare) return bare[1];
+  const braced = /^\{\s*\$?args\.([A-Za-z_][A-Za-z0-9_]*)\s*\}$/.exec(s);
+  return braced ? braced[1] : null;
 }
 
 /**
@@ -334,11 +344,11 @@ function rootWhereNeedsGenericResolver(
     if (raw == null || raw === '') continue;
     if (!argsBinderName(raw)) return true;
   }
-  // Fixed literals (`active: true`) and column `$args` binders are not applied by find().
+  // Fixed literals (`active: true`) and column `$args`/`$env` binders are not applied by find().
   for (const entry of where.entries) {
     if (entry.spread || entry.children || entry.key.startsWith('$')) continue;
     if (entry.value?.kind === 'literal') return true;
-    if (entry.value?.kind === 'args') return true;
+    if (entry.value?.kind === 'args' || entry.value?.kind === 'env') return true;
   }
   return false;
 }
@@ -351,7 +361,10 @@ function rowWhereTooComplexForGet(where: ReturnType<typeof parseSqlMapping>): bo
       !e.children &&
       !e.key.startsWith('$') &&
       e.value &&
-      (e.value.kind === 'args' || e.value.kind === 'literal' || e.value.kind === 'this'),
+      (e.value.kind === 'args' ||
+        e.value.kind === 'literal' ||
+        e.value.kind === 'this' ||
+        e.value.kind === 'env'),
   );
   // resource.get handles a single args equality only.
   if (equality.length !== 1) return true;

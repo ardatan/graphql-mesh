@@ -1572,9 +1572,12 @@ export function rewriteConnectArgReferences(
     // compact map lookups like `->get("$args.request")` keep the literal key.
     if (argRenameMap.size) {
       const names = [...argRenameMap.keys()].map(escapeRegExp).join('|');
-      const re = new RegExp(`\\$args\\.(${names})(?![\\w])`, 'g');
+      const re = new RegExp(`(\\$args|\\{args)\\.(${names})(?![\\w])`, 'g');
       out = rewriteOutsideQuotes(out, segment =>
-        segment.replace(re, (_m, name: string) => `$args.${argRenameMap.get(name) ?? name}`),
+        segment.replace(
+          re,
+          (_m, prefix: string, name: string) => `${prefix}.${argRenameMap.get(name) ?? name}`,
+        ),
       );
     }
     if (fieldRenameMap?.size) {
@@ -1699,8 +1702,11 @@ export function rewriteConnectArgReferences(
       return value;
     }
     const names = [...argRenameMap.keys()].map(escapeRegExp).join('|');
-    const re = new RegExp(`\\$args\\.(${names})(?![\\w])`, 'g');
-    return value.replace(re, (_m, name: string) => `$args.${argRenameMap.get(name) ?? name}`);
+    const re = new RegExp(`(\\$args|\\{args)\\.(${names})(?![\\w])`, 'g');
+    return value.replace(
+      re,
+      (_m, prefix: string, name: string) => `${prefix}.${argRenameMap.get(name) ?? name}`,
+    );
   };
   const rewriteHttp = (http: Record<string, any> | undefined) => {
     if (!http || typeof http !== 'object') {

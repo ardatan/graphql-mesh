@@ -14,7 +14,10 @@ import {
   type IntrospectionOptions,
   type IntrospectionQuery,
 } from 'graphql';
-import { stringInterpolator } from '@graphql-mesh/string-interpolation';
+import {
+  getInterpolatedHeadersFactory,
+  stringInterpolator,
+} from '@graphql-mesh/string-interpolation';
 import { isUrl, readFile, TransportDirective as transportDirective } from '@graphql-mesh/utils';
 import { isValidPath, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
@@ -259,6 +262,9 @@ export function loadGraphQLHTTPSubgraph(
     };
     const interpolatedEndpoint = stringInterpolator.parse(endpoint, interpolationData);
     const interpolatedSource = stringInterpolator.parse(source, interpolationData);
+    const interpolatedSchemaHeaders = schemaHeaders
+      ? getInterpolatedHeadersFactory(schemaHeaders)(interpolationData)
+      : undefined;
     function handleFetchedSchema(schema: GraphQLSchema) {
       return addAnnotations(
         {
@@ -285,7 +291,7 @@ export function loadGraphQLHTTPSubgraph(
             source$ = handleMaybePromise(
               () =>
                 ctx.fetch(interpolatedSource, {
-                  headers: schemaHeaders,
+                  headers: interpolatedSchemaHeaders,
                 }),
               res => res.text(),
             );
@@ -314,7 +320,7 @@ export function loadGraphQLHTTPSubgraph(
               method: method || (useGETForQueries ? 'GET' : 'POST'),
               headers: {
                 'Content-Type': 'application/json',
-                ...schemaHeaders,
+                ...interpolatedSchemaHeaders,
               },
               body: JSON.stringify({
                 query: getIntrospectionQuery(introspectionOptions),
@@ -357,7 +363,7 @@ export function loadGraphQLHTTPSubgraph(
               method: method || (useGETForQueries ? 'GET' : 'POST'),
               headers: {
                 'Content-Type': 'application/json',
-                ...schemaHeaders,
+                ...interpolatedSchemaHeaders,
               },
               body: JSON.stringify({
                 query: federationIntrospectionQuery,

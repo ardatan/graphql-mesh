@@ -170,7 +170,7 @@ export function canBatchByEqualityColumn(
 
 function parsePlannerBinderValue(binder: string): SqlMappingValue | undefined {
   const trimmed = binder.trim();
-  if (trimmed.startsWith('$')) {
+  if (trimmed.startsWith('$') || trimmed.startsWith('{')) {
     return parseSqlMapping(`_: ${trimmed}`).entries[0]?.value;
   }
   return parseSqlMapping(trimmed).entries[0]?.value;

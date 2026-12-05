@@ -59,6 +59,30 @@ describe('buildSelect', () => {
     expect(params).toContain(2);
   });
 
+  it('fails closed for unset whole-value $env / {$env.*} where binders', () => {
+    const prev = process.env.MESH_TEST_SQL_MISSING_SCOPE;
+    delete process.env.MESH_TEST_SQL_MISSING_SCOPE;
+    try {
+      for (const where of [
+        '$env.MESH_TEST_SQL_MISSING_SCOPE',
+        '{$env.MESH_TEST_SQL_MISSING_SCOPE}',
+      ]) {
+        const { sql } = buildSelect('sqlite', {
+          table: 'albums',
+          kind: 'COUNT',
+          selection,
+          whereMapping: parseSqlMapping(where),
+          graphqlArgs: {},
+        });
+        expect(sql).toContain('SELECT COUNT(*)');
+        expect(sql).toContain('WHERE 0');
+      }
+    } finally {
+      if (prev === undefined) delete process.env.MESH_TEST_SQL_MISSING_SCOPE;
+      else process.env.MESH_TEST_SQL_MISSING_SCOPE = prev;
+    }
+  });
+
   it('merges join equality with ...$args.where spread', () => {
     const { sql, params } = buildSelect('sqlite', {
       table: 'albums',

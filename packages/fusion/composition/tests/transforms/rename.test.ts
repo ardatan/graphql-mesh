@@ -1070,7 +1070,10 @@ describe('rewriteConnectArgReferences @thrift__rpc', () => {
       {
         connect: [
           {
-            http: { GET: "/authors/O'Reilly/{$args.request}" },
+            http: {
+              GET: "/authors/O'Reilly/{$args.request}",
+              headers: [{ name: 'x-req', value: '{args.request}' }],
+            },
             selection: 'id',
           },
         ],
@@ -1078,6 +1081,20 @@ describe('rewriteConnectArgReferences @thrift__rpc', () => {
       new Map([['request', 'input']]),
     );
     expect(rewritten!.connect[0].http.GET).toBe("/authors/O'Reilly/{$args.input}");
+    expect(rewritten!.connect[0].http.headers[0].value).toBe('{args.input}');
+
+    const legacyPath = rewriteConnectArgReferences(
+      {
+        connect: [
+          {
+            http: { GET: '/authors/{args.request}' },
+            selection: 'id',
+          },
+        ],
+      },
+      new Map([['request', 'input']]),
+    );
+    expect(legacyPath!.connect[0].http.GET).toBe('/authors/{args.input}');
   });
 });
 
