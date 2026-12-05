@@ -592,6 +592,51 @@ describe('validateSupergraphSdl', () => {
       expect(errors[0].message).toContain('malformed args bracket expression "{$args[bad}"');
     });
 
+    it('accepts {$this.*} and {$context.*} in @resolveTo sourceArgs and rejects malformed {$this[...}', () => {
+      const subgraph = makeSubgraph(
+        'Authors',
+        /* GraphQL */ `
+          type Query {
+            author(id: ID!, locale: String): Author
+          }
+          type Author {
+            id: ID!
+          }
+        `,
+      );
+      const validSdl = /* GraphQL */ `
+        scalar ResolveToSourceArgs
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          sourceArgs: ResolveToSourceArgs
+        ) on FIELD_DEFINITION
+        type Book {
+          authorId: ID!
+          author: Author
+            @resolveTo(
+              sourceName: "Authors"
+              sourceTypeName: "Query"
+              sourceFieldName: "author"
+              sourceArgs: { id: "{$this.authorId}", locale: "{$context.locale}" }
+            )
+        }
+        type Author {
+          id: ID!
+        }
+        type Query {
+          books: [Book]
+        }
+      `;
+      expect(validateSupergraphSdl(validSdl, [subgraph])).toEqual([]);
+
+      const malformedSdl = validSdl.replace('{$this.authorId}', '{$this[bad}');
+      const errors = validateSupergraphSdl(malformedSdl, [subgraph]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0].message).toContain('malformed root bracket expression "{$this[bad}"');
+    });
+
     it('accepts quoted-bracket args, arrays, numbers, booleans, and null in @resolveTo sourceArgs', () => {
       const subgraph = makeSubgraph(
         'Weather',

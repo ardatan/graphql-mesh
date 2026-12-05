@@ -162,8 +162,14 @@ export class Interpolator {
   applyData(key, data) {
     const [prop, ptr] = key.split('#');
     let propData = lodashGet(data, prop);
-    if (propData === undefined && /^\$(?:env|args)(?:[.[]|$)/.test(prop)) {
-      propData = lodashGet(data, prop.slice(1));
+    if (propData === undefined) {
+      // `$env` / `$args` / `$context` fall back to the unprefixed resolver-data root.
+      // `$this` is an alias of `root` (the parent object), not a `this` property.
+      if (/^\$this(?:[.[]|$)/.test(prop)) {
+        propData = lodashGet(data, 'root' + prop.slice(5));
+      } else if (/^\$(?:env|args|context)(?:[.[]|$)/.test(prop)) {
+        propData = lodashGet(data, prop.slice(1));
+      }
     }
     if (ptr) {
       try {
