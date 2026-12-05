@@ -10734,6 +10734,7 @@ __metadata:
     "@apollo/client": "npm:^4.3.8"
     "@graphql-hive/pubsub": "npm:^3.0.0"
     "@graphql-mesh/string-interpolation": "workspace:*"
+    "@graphql-mesh/transport-connect": "workspace:*"
     "@graphql-tools/batch-delegate": "workspace:*"
     "@graphql-tools/delegate": "workspace:*"
     "@graphql-tools/executor": "npm:^4.1.10"

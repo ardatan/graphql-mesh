@@ -70,6 +70,13 @@ import {
   resolveToRssRemapsForField,
   type PlanCtx,
 } from './plan/resolveTo/deps.js';
+import {
+  argsFromParentFromJsonSelection,
+  isResolveToJsonSourceArgs,
+  joinKeyFieldFromBatchSourceArgs,
+  resolveToJsonSourceArgsUsesBatch,
+  subgraphArgNamesFromJsonSelection,
+} from './plan/resolveTo/jsonSelection.js';
 import { readPubSubTopicConfig } from './plan/resolveTo/pubsubTopic.js';
 import {
   ancestorTypeGuardsCanOverlap,
@@ -3442,22 +3449,32 @@ function planLocalFieldIsland(
         ? validateResolveToConfig(resolveTo, `field ${parentTypeName}.${fieldNode.name.value}`)
         : [];
 
-    if (
-      subschema &&
-      remoteHasField &&
-      !configErrors.length &&
-      resolveTo.keysArg &&
-      resolveTo.keyField
-    ) {
+    const sourceArgsJsonSelection = isResolveToJsonSourceArgs(resolveTo.sourceArgs)
+      ? resolveTo.sourceArgs.trim()
+      : undefined;
+    const sourceArgsJsonBatch = Boolean(
+      sourceArgsJsonSelection && resolveToJsonSourceArgsUsesBatch(sourceArgsJsonSelection),
+    );
+    const additionalArgsJsonSelection = isResolveToJsonSourceArgs(resolveTo.additionalArgs)
+      ? resolveTo.additionalArgs.trim()
+      : undefined;
+    const isResolveToBatch = Boolean(
+      sourceArgsJsonBatch || (resolveTo.keysArg && resolveTo.keyField),
+    );
+
+    if (subschema && remoteHasField && !configErrors.length && isResolveToBatch) {
       // Inject valueKeyField into the client subtree first, then wrap under
       // `result` (`{ items { name id } }`, not `{ items { name } id }`), unless
       // `sourceSelectionSet` supplies the full remote selection. Prefer the
       // abstract-result wrapper when schemas are available.
       const sourceSelection = resolveTo.sourceSelectionSet
-        ? resolveToSourceSelection(fieldNode.selectionSet, resolveTo)
+        ? resolveToSourceSelection(
+            fieldNode.selectionSet,
+            resolveTo.resultSelection ? { ...resolveTo, result: undefined } : resolveTo,
+          )
         : resolveToBatchSourceSelection(
             fieldNode.selectionSet,
-            resolveTo.result,
+            resolveTo.resultSelection ? undefined : resolveTo.result,
             resolveTo.valueKeyField,
             {
               schema,
@@ -3469,17 +3486,29 @@ function planLocalFieldIsland(
               resultType: resolveTo.resultType,
             },
           );
-      const keysArgTop = parseResolveToArgPath(resolveTo.keysArg)![0]!;
+      const keysArgTop = resolveTo.keysArg
+        ? parseResolveToArgPath(resolveTo.keysArg)![0]!
+        : undefined;
       // Flatten then merge so nested leaves under a shared top-level key compose
       // (shallow `{...sourceArgs,...additionalArgs}` would drop sourceArgs leaves).
       const rssRemaps = resolveToRssRemapsForField(planCtx, parentTypeName, fieldNode.name.value);
-      const mergedArgTemplates = remapRootPathsInResolveToTemplates(
-        mergeFlattenedResolveToArgTemplates(resolveTo.sourceArgs, resolveTo.additionalArgs),
-        rssRemaps,
-      );
+      const mergedArgTemplates =
+        sourceArgsJsonBatch || additionalArgsJsonSelection
+          ? undefined
+          : remapRootPathsInResolveToTemplates(
+              mergeFlattenedResolveToArgTemplates(
+                typeof resolveTo.sourceArgs === 'object' ? resolveTo.sourceArgs : undefined,
+                typeof resolveTo.additionalArgs === 'object' ? resolveTo.additionalArgs : undefined,
+              ),
+              rssRemaps,
+            );
       // Remap keyField head when requiredSelectionSet isolation aliased it
       // (profile.id → __mesh_rss_profile.id after client arg conflict).
-      let keyField = resolveTo.keyField;
+      let keyField =
+        resolveTo.keyField ??
+        (sourceArgsJsonBatch
+          ? joinKeyFieldFromBatchSourceArgs(sourceArgsJsonSelection)
+          : undefined);
       if (keyField && SIMPLE_RESOLVE_TO_PARENT_PATH.test(keyField)) {
         const parts = keyField.split('.');
         const head = parts[0]!;
@@ -3488,9 +3517,24 @@ function planLocalFieldIsland(
           keyField = parts.join('.');
         }
       }
-      const argNames = new Set<string>([keysArgTop]);
-      for (const name of Object.keys(mergedArgTemplates)) {
-        argNames.add(parseResolveToArgPath(name)?.[0] ?? name.split('.', 1)[0]!);
+      const argNames = new Set<string>();
+      if (keysArgTop && !sourceArgsJsonBatch) {
+        argNames.add(keysArgTop);
+      }
+      if (mergedArgTemplates) {
+        for (const name of Object.keys(mergedArgTemplates)) {
+          argNames.add(parseResolveToArgPath(name)?.[0] ?? name.split('.', 1)[0]!);
+        }
+      }
+      if (sourceArgsJsonBatch && sourceArgsJsonSelection) {
+        for (const name of subgraphArgNamesFromJsonSelection(sourceArgsJsonSelection)) {
+          argNames.add(name);
+        }
+      }
+      if (additionalArgsJsonSelection) {
+        for (const name of subgraphArgNamesFromJsonSelection(additionalArgsJsonSelection)) {
+          argNames.add(name);
+        }
       }
       const argNodes: ArgumentNode[] = [...argNames].map(argName => ({
         kind: Kind.ARGUMENT,
@@ -3534,15 +3578,19 @@ function planLocalFieldIsland(
         resolveToBatch: {
           responseKey,
           keyField,
-          keysArg: resolveTo.keysArg,
+          keysArg: sourceArgsJsonBatch ? undefined : resolveTo.keysArg,
           valueKeyField: resolveTo.valueKeyField,
           listReturnType: isGatewayListField(field?.type),
-          resultPath: resolveTo.result,
+          resultPath: resolveTo.resultSelection ? undefined : resolveTo.result,
+          resultSelection: resolveTo.resultSelection,
           rootField: sourceFieldNode,
           operation: sourceOperation,
-          additionalArgTemplates: Object.keys(mergedArgTemplates).length
-            ? mergedArgTemplates
-            : undefined,
+          additionalArgTemplates:
+            mergedArgTemplates && Object.keys(mergedArgTemplates).length
+              ? mergedArgTemplates
+              : undefined,
+          additionalArgsJsonSelection,
+          sourceArgsJsonSelection: sourceArgsJsonBatch ? sourceArgsJsonSelection : undefined,
           clientFieldNode: fieldNode,
           parentTypeName,
           sourceTypeName: resolveTo.sourceTypeName,
@@ -3555,36 +3603,44 @@ function planLocalFieldIsland(
       return gate.clauses.length ? stampRunIf(batch, gate.clauses) : batch;
     }
 
-    if (
-      subschema &&
-      remoteHasField &&
-      !configErrors.length &&
-      !resolveTo.keysArg &&
-      !resolveTo.keyField &&
-      !resolveTo.valueKeyField
-    ) {
+    if (subschema && remoteHasField && !configErrors.length && !isResolveToBatch) {
       const rssRemaps = resolveToRssRemapsForField(planCtx, parentTypeName, fieldNode.name.value);
-      const flatTemplates = remapRootPathsInResolveToTemplates(
-        flattenSourceArgTemplates(resolveTo.sourceArgs),
-        rssRemaps,
-      );
+      const sourceArgsJsonFetch = sourceArgsJsonSelection && !sourceArgsJsonBatch;
+      const flatTemplates = sourceArgsJsonFetch
+        ? undefined
+        : remapRootPathsInResolveToTemplates(
+            flattenSourceArgTemplates(
+              typeof resolveTo.sourceArgs === 'object' ? resolveTo.sourceArgs : undefined,
+            ),
+            rssRemaps,
+          );
       const argNodes: ArgumentNode[] = [];
       const seenArgNames = new Set<string>();
-      for (const argPath of Object.keys(flatTemplates)) {
-        const argName = parseResolveToArgPath(argPath)?.[0] ?? argPath.split('.', 1)[0]!;
+      const registerArgName = (argName: string) => {
         if (seenArgNames.has(argName)) {
-          continue;
+          return;
         }
         seenArgNames.add(argName);
-        // Values filled at execute from parent / variables; AST placeholders
-        // keep the field name for buildRootDocument / delegate.
         argNodes.push({
           kind: Kind.ARGUMENT,
           name: { kind: Kind.NAME, value: argName },
           value: { kind: Kind.STRING, value: '' },
         });
+      };
+      if (flatTemplates) {
+        for (const argPath of Object.keys(flatTemplates)) {
+          registerArgName(parseResolveToArgPath(argPath)?.[0] ?? argPath.split('.', 1)[0]!);
+        }
       }
-      const sourceSelection = resolveToSourceSelection(fieldNode.selectionSet, resolveTo);
+      if (sourceArgsJsonFetch && sourceArgsJsonSelection) {
+        for (const argName of subgraphArgNamesFromJsonSelection(sourceArgsJsonSelection)) {
+          registerArgName(argName);
+        }
+      }
+      const sourceSelection = resolveToSourceSelection(
+        fieldNode.selectionSet,
+        resolveTo.resultSelection ? { ...resolveTo, result: undefined } : resolveTo,
+      );
       const sourceFieldNode: FieldNode = {
         kind: Kind.FIELD,
         name: { kind: Kind.NAME, value: remoteFieldName },
@@ -3609,11 +3665,8 @@ function planLocalFieldIsland(
         : undefined;
       // Remapped flat templates drive execute interpolation; argsFromParent
       // still derives join paths from the remapped `{root.*}` strings.
-      const remappedSourceArgs: Record<string, ResolveToArgValue> | undefined = Object.keys(
-        flatTemplates,
-      ).length
-        ? flatTemplates
-        : undefined;
+      const remappedSourceArgs: Record<string, ResolveToArgValue> | undefined =
+        flatTemplates && Object.keys(flatTemplates).length ? flatTemplates : undefined;
       const fetch: StitchPlanNode = {
         kind: 'Fetch',
         subschema,
@@ -3624,11 +3677,19 @@ function planLocalFieldIsland(
         ...hopTypeGuards,
         resolveToWrite: {
           responseKey,
-          argsFromParent: argsFromParentTemplates(remappedSourceArgs, schema, parentTypeName),
-          argsFromFieldArgs: argsFromFieldArgTemplates(resolveTo.sourceArgs),
+          argsFromParent: remappedSourceArgs
+            ? argsFromParentTemplates(remappedSourceArgs, schema, parentTypeName)
+            : argsFromParentFromJsonSelection(
+                sourceArgsJsonFetch ? sourceArgsJsonSelection : undefined,
+              ),
+          argsFromFieldArgs: argsFromFieldArgTemplates(
+            typeof resolveTo.sourceArgs === 'object' ? resolveTo.sourceArgs : undefined,
+          ),
           sourceArgTemplates: remappedSourceArgs,
+          sourceArgsJsonSelection: sourceArgsJsonFetch ? sourceArgsJsonSelection : undefined,
           clientFieldNode: fieldNode,
-          resultPath: resolveTo.result,
+          resultPath: resolveTo.resultSelection ? undefined : resolveTo.result,
+          resultSelection: resolveTo.resultSelection,
           sourceSelectionSet: resolveTo.sourceSelectionSet,
           resultType: resolveTo.resultType,
           valueKeyField: resolveTo.valueKeyField,

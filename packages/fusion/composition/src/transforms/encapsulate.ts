@@ -2,6 +2,7 @@ import type { GraphQLFieldConfigMap, OperationTypeNode } from 'graphql';
 import {
   DirectiveLocation,
   GraphQLDirective,
+  GraphQLInputObjectType,
   GraphQLNonNull,
   GraphQLObjectType,
   GraphQLScalarType,
@@ -233,6 +234,10 @@ export const resolveToSourceArgsScalar = new GraphQLScalarType({
   name: 'ResolveToSourceArgs',
 });
 
+export const jsonSelectionScalar = new GraphQLScalarType({
+  name: 'JSONSelection',
+});
+
 export const resolveToDirective = new GraphQLDirective({
   name: 'resolveTo',
   locations: [DirectiveLocation.FIELD_DEFINITION],
@@ -244,6 +249,7 @@ export const resolveToDirective = new GraphQLDirective({
     pubsubTopic: { type: GraphQLString },
     requiredSelectionSet: { type: GraphQLString },
     result: { type: GraphQLString },
+    resultSelection: { type: jsonSelectionScalar },
     resultType: { type: GraphQLString },
     sourceArgs: { type: resolveToSourceArgsScalar },
     sourceFieldName: { type: GraphQLString },

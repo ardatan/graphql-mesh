@@ -146,7 +146,7 @@ describe('shared supergraph validation', () => {
     );
   });
 
-  it('rejects non-object sourceArgs on both direct and join__directive @resolveTo paths', () => {
+  it('allows string sourceArgs JSONSelection and rejects non-plain-object legacy sourceArgs', () => {
     const direct = composeAnnotatedSubgraphs([
       {
         name: 'books',
@@ -173,16 +173,14 @@ describe('shared supergraph validation', () => {
                 sourceName: "books"
                 sourceTypeName: "Query"
                 sourceFieldName: "author"
-                sourceArgs: "invalid"
+                sourceArgs: "id: $this.authorId"
               )
           }
         `),
       },
     ]);
-    expect(direct.supergraphSdl).toBeUndefined();
-    expect(
-      direct.errors?.some(e => e.message.includes('sourceArgs that is not a plain object')),
-    ).toBe(true);
+    expect(direct.supergraphSdl).toBeDefined();
+    expect(direct.errors).toBeUndefined();
 
     const errors: GraphQLError[] = [];
     validateResolveToDirectives({
@@ -196,7 +194,7 @@ describe('shared supergraph validation', () => {
               sourceName: 'books',
               sourceTypeName: 'Query',
               sourceFieldName: 'author',
-              sourceArgs: 'invalid',
+              sourceArgs: ['invalid'],
             },
           },
         ],

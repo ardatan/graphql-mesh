@@ -34,6 +34,7 @@ import {
   type ResolveToArgPrimitive,
   type ResolveToArgValue,
 } from './args.js';
+import { argsFromParentFromJsonSelection, parentPathsFromJsonSelection } from './jsonSelection.js';
 
 export {
   collectResolveToArgStrings,
@@ -64,10 +65,13 @@ export interface ResolveToPlanConfig {
   sourceName: string;
   sourceTypeName: string;
   sourceFieldName: string;
-  sourceArgs?: ResolveToArgMap;
-  /** Batch join: extra args merged beside the packed `keysArg` list. */
-  additionalArgs?: ResolveToArgMap;
+  /** Nested map (`{root.*}`) or string JSONSelection (`$this` / `$batch`). */
+  sourceArgs?: ResolveToArgMap | string;
+  /** Batch join: extra args (map or JSONSelection) merged beside packed keys / `$batch`. */
+  additionalArgs?: ResolveToArgMap | string;
   result?: string;
+  /** Connectors-style JSONSelection on the subgraph payload before write-back. */
+  resultSelection?: string;
   /** Classic selection override used instead of the client field selection. */
   sourceSelectionSet?: string;
   /**
@@ -399,6 +403,11 @@ export function resolveToWriteNeededParentPaths(
           add(parts);
         }
       }
+    }
+  }
+  if (write.sourceArgsJsonSelection) {
+    for (const parts of parentPathsFromJsonSelection(write.sourceArgsJsonSelection)) {
+      add(parts);
     }
   }
   return out;

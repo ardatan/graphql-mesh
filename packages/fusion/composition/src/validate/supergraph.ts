@@ -19,6 +19,24 @@ import {
 import { collectMergeLike, validateMergeDirectives } from './merge.js';
 import { collectResolveToLike, validateResolveToDirectives } from './resolve-to.js';
 
+/** Ensures Mesh `@resolveTo` companion scalars exist when the SG references them. */
+export function ensureMeshDirectiveCompanionScalars(supergraphSdl: string): string {
+  let prefix = '';
+  if (
+    /\bJSONSelection\b/.test(supergraphSdl) &&
+    !/\bscalar\s+JSONSelection\b/.test(supergraphSdl)
+  ) {
+    prefix += 'scalar JSONSelection\n';
+  }
+  if (
+    /\bResolveToSourceArgs\b/.test(supergraphSdl) &&
+    !/\bscalar\s+ResolveToSourceArgs\b/.test(supergraphSdl)
+  ) {
+    prefix += 'scalar ResolveToSourceArgs\n';
+  }
+  return prefix ? `${prefix}${supergraphSdl}` : supergraphSdl;
+}
+
 /**
  * Compose-time DX checks so bad `@merge` / `@resolveTo` fail before Gateway
  * runtime. Understands both native Mesh apps and finalized
@@ -28,7 +46,7 @@ export function validateSupergraphSdl(
   supergraphSdl: string,
   subgraphs: ServiceDefinition[],
 ): GraphQLError[] {
-  const schema = buildSchema(supergraphSdl, {
+  const schema = buildSchema(ensureMeshDirectiveCompanionScalars(supergraphSdl), {
     assumeValid: true,
     assumeValidSDL: true,
     noLocation: true,
