@@ -1,25 +1,7 @@
 import type { ExecutionResult } from 'graphql';
 import { createSchema, createYoga } from 'graphql-yoga';
-import type { KeyValueCache } from '@graphql-mesh/types';
-import useMeshResponseCache, { invalidateResponseCacheByTags } from '../src/index';
-
-function createMemoryCache(): KeyValueCache {
-  const map = new Map<string, unknown>();
-  return {
-    get(key) {
-      return map.get(key) as any;
-    },
-    set(key, value) {
-      map.set(key, value);
-    },
-    delete(key) {
-      return map.delete(key);
-    },
-    getKeysByPrefix(prefix) {
-      return [...map.keys()].filter(key => key.startsWith(prefix));
-    },
-  };
-}
+import useMeshResponseCache, { invalidateResponseCacheByTags } from '../../src/index';
+import { createMemoryCache } from '../helpers/memory-cache';
 
 describe('Federation @cacheTag indexing and invalidation', () => {
   it('indexes static, $args, and $key tags (including unselected nested keys and abstract types) and invalidates by tag', async () => {

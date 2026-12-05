@@ -1,28 +1,11 @@
 import type { ExecutionResult } from 'graphql';
 import { createSchema, createYoga } from 'graphql-yoga';
 import type { KeyValueCache } from '@graphql-mesh/types';
-import { invalidateResponseCacheByEntities } from '../src/cache-tag/invalidate';
-import { getCacheTagEntryId } from '../src/cache-tag/storage';
-import { writeResponseCacheEntry } from '../src/cache-tag/write';
-import useMeshResponseCache, { invalidateResponseCacheByTags } from '../src/index';
-
-function createMemoryCache(): KeyValueCache {
-  const map = new Map<string, unknown>();
-  return {
-    get(key) {
-      return map.get(key) as any;
-    },
-    set(key, value) {
-      map.set(key, value);
-    },
-    delete(key) {
-      return map.delete(key);
-    },
-    getKeysByPrefix(prefix) {
-      return [...map.keys()].filter(key => key.startsWith(prefix));
-    },
-  };
-}
+import { invalidateResponseCacheByEntities } from '../../src/cache-tag/invalidate';
+import { getCacheTagEntryId } from '../../src/cache-tag/storage';
+import { writeResponseCacheEntry } from '../../src/cache-tag/write';
+import useMeshResponseCache, { invalidateResponseCacheByTags } from '../../src/index';
+import { createMemoryCache } from '../helpers/memory-cache';
 
 describe('Federation @cacheTag edge cases', () => {
   it('handles cyclic entity keys, client __cacheTagKey_ aliases, __proto__ aliases, aliased empty lists, and Query interface fragments', async () => {
