@@ -6,9 +6,14 @@ import {
   assertValidTransportArgs,
   validateMeshDirectivesOnDocument,
 } from './subgraph-directives.js';
-import { validateSupergraphSdl } from './supergraph.js';
+import { ensureMeshDirectiveCompanionScalars, validateSupergraphSdl } from './supergraph.js';
 
-export { assertNoPackedSchemaDirectives, assertValidTransportArgs, validateSupergraphSdl };
+export {
+  assertNoPackedSchemaDirectives,
+  assertValidTransportArgs,
+  ensureMeshDirectiveCompanionScalars,
+  validateSupergraphSdl,
+};
 
 /**
  * Shared pre-composition validation for annotated subgraphs used by both

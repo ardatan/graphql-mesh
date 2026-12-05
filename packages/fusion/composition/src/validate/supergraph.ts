@@ -19,7 +19,8 @@ import {
 import { collectMergeLike, validateMergeDirectives } from './merge.js';
 import { collectResolveToLike, validateResolveToDirectives } from './resolve-to.js';
 
-function supergraphSdlForDirectiveValidation(supergraphSdl: string): string {
+/** Ensures Mesh `@resolveTo` companion scalars exist when the SG references them. */
+export function ensureMeshDirectiveCompanionScalars(supergraphSdl: string): string {
   let prefix = '';
   if (
     /\bJSONSelection\b/.test(supergraphSdl) &&
@@ -45,7 +46,7 @@ export function validateSupergraphSdl(
   supergraphSdl: string,
   subgraphs: ServiceDefinition[],
 ): GraphQLError[] {
-  const schema = buildSchema(supergraphSdlForDirectiveValidation(supergraphSdl), {
+  const schema = buildSchema(ensureMeshDirectiveCompanionScalars(supergraphSdl), {
     assumeValid: true,
     assumeValidSDL: true,
     noLocation: true,
