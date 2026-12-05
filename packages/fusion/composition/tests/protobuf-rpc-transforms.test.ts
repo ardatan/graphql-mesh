@@ -2145,6 +2145,7 @@ describe('protobuf GraphQL-field-first selection and $args.input.* rewrites', ()
   it('rewrites GraphQL-field-first selection (inline, enum, comments, hoisted @Name) with type scoping', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -2161,7 +2162,9 @@ describe('protobuf GraphQL-field-first selection and $args.input.* rewrites', ()
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "movies", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "movies", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -2258,6 +2261,7 @@ describe('protobuf GraphQL-field-first selection and $args.input.* rewrites', ()
   it('rewrites GraphQL-field-first selection under naming-convention transform', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -2272,7 +2276,9 @@ describe('protobuf GraphQL-field-first selection and $args.input.* rewrites', ()
           selection: String!
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "org", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "org", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 

@@ -38,7 +38,8 @@ Legacy Mesh handler package `@graphql-mesh/grpc` still exists but depends on the
 Rename / naming-convention rewrite `@protobuf__rpc(args|selection)` binds (both GraphQL-field-first and wire-id-first) to the public GraphQL names (no Mesh `@source` / `@meshSource`). ById semantic conventions stamp `@key` + `entity: true` instead of Mesh `@merge`.
 
 - Field renames are **type-scoped** (e.g. `Review.year` does not rewrite `Movie.year`; a root field rename does not rewrite the same name on an unrelated input/object type)
-- `#` comments are ignored while rewriting binds, including in the same gaps the mapping parser's `skipWs` accepts (after `:` and before the wire id in GraphQL-field-first form, and matching wire-id-first separators). That skip rule lives in `@graphql-mesh/utils` (`skipProtobufMappingWs` / `PROTOBUF_MAPPING_SKIP_WS`) so the parser and composition bind matchers stay aligned.
+- `#` comments are ignored while rewriting binds, including in the same gaps the mapping parser's `skipWs` accepts (after `:` and before the wire id in GraphQL-field-first form, and matching wire-id-first separators). That skip rule lives in `@graphql-mesh/utils` (`skipProtobufMappingWs` / `PROTOBUF_MAPPING_SKIP_WS`) so the parser and composition bind matchers stay aligned
+- Compose-time `validateMeshDirectives` protobuf binder syntax accepts the same GraphQL-field-first and wire-id-first shapes as the transport `parseMapping` (including `#` trivia via the shared skip helper)
 - When a parent field rename and an argument rename diverge, the transform emits dual `$this.<parentPath>|$args.<argsPath>`. Runtime prefers a present parent key, then the explicit args path. Single-form `$this.path` still means parent-or-args with the same path
 - `createNamingConventionTransform({ fieldArgumentNames })` feeds arg renames into that protobuf pass even when no fields are renamed
 

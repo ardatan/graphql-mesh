@@ -64,6 +64,19 @@ describe('protobuf named definitions resolve ancestors in their reference contex
       validateProtobufCompactMappingSyntax('@Unused {\n  1(message&9): x\n}\n1(string): id'),
     ).toBeNull();
   });
+
+  it('accepts GraphQL-field-first selection alongside wire-id-first args', () => {
+    expect(
+      validateProtobufCompactMappingSyntax(
+        '@Movie {\n  name: 1(string)\n  year: 2(int64)\n}\nresult: 1(repeated message@Movie)',
+      ),
+    ).toBeNull();
+    expect(
+      validateProtobufCompactMappingSyntax(
+        'title# before colon\n:# after colon\n1# before paren\n(string)\nyear: # mid\n2(int64)',
+      ),
+    ).toBeNull();
+  });
 });
 
 describe('mongo binder scanning matches the transport', () => {
