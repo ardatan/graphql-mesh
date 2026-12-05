@@ -276,9 +276,9 @@ Use `@resolveTo` when you still need an explicit field-level delegation (gateway
 | `schema` / subschema config                           | `sourceName` (Compose subgraph name)                             |
 | `operation: 'query'` + parent type                    | `sourceTypeName` (usually `Query`)                               |
 | `fieldName`                                           | `sourceFieldName`                                                |
-| `args: { id: parent.authorId }`                       | `sourceArgsSelection: "id: $this.authorId"`                      |
-| `selectionSet: '{ authorId }'` on the stitching field | `requiredSelectionSet: "{ authorId }"`                           |
-| Batch `argsFromKeys` / list arg + DataLoader          | `batch: { keys: "$this.<fk>", arg: "<listArg>", value: "<key>" }` |
+| `args: { id: parent.authorId }`                       | `sourceArgs: "id: $this.authorId"`                                 |
+| `selectionSet: '{ authorId }'` on the stitching field | `requiredSelectionSet: "{ authorId }"`                             |
+| Batch `argsFromKeys` / list arg + DataLoader          | `sourceArgs` with `$batch.<fk>` plus optional `valueKeyField`    |
 
 ### Single-id hop
 
@@ -319,7 +319,7 @@ extend type Book {
       sourceName: "authors"
       sourceTypeName: "Query"
       sourceFieldName: "authorById"
-      sourceArgsSelection: "id: $this.authorId"
+      sourceArgs: "id: $this.authorId"
       requiredSelectionSet: "{ authorId }"
     )
 }
@@ -341,7 +341,7 @@ delegateToSchema({
 })
 ```
 
-After -- `batch` (Compose validates subgraph / field / arg names at compose time):
+After -- `$batch` in `sourceArgs` (Compose validates subgraph / field / arg names at compose time):
 
 {/* prettier-ignore */}
 ```graphql
@@ -351,13 +351,16 @@ extend type Book {
       sourceName: "authors"
       sourceTypeName: "Query"
       sourceFieldName: "authors"
-      batch: { keys: "$this.authorId", arg: "ids", value: "id" }
+      sourceArgs: """
+      ids: $batch.authorId
+      """
+      valueKeyField: "id"
     )
 }
 ```
 
-When the upstream returns rows out of key order (or keyed by a different field), set `batch.value`
-to that field -- see [Directives: @resolveTo](/v2/directives#resolveTo).
+When the upstream returns rows out of key order (or keyed by a different field), set `valueKeyField`
+-- see [Directives: @resolveTo](/v2/directives#resolveTo).
 
 {/* prettier-ignore */}
 ```diff
@@ -371,7 +374,7 @@ to that field -- see [Directives: @resolveTo](/v2/directives#resolveTo).
 +   sourceName: "authors"
 +   sourceTypeName: "Query"
 +   sourceFieldName: "authorById"
-+   sourceArgsSelection: "id: $this.authorId"
++   sourceArgs: "id: $this.authorId"
 +   requiredSelectionSet: "{ authorId }"
 + )
 ```

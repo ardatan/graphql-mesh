@@ -421,37 +421,40 @@ Guide: [Schema extensions](/v2/guides/schema-extensions).
 extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
 ```
 
-| Arg                        | Meaning                                                                                          |
-| -------------------------- | ------------------------------------------------------------------------------------------------ |
-| `sourceName`               | Target subgraph name                                                                             |
-| `sourceTypeName`           | Usually `Query`                                                                                  |
-| `sourceFieldName`          | Field to call on that type                                                                       |
-| `sourceArgsSelection`      | [JSONSelection](#resolveTo-jsonSelection) mapping `$this` / `$args` into source field arguments  |
-| `additionalArgsSelection`  | Extra JSONSelection merged beside `batch.keys` on the batch delegation path                    |
-| `resultSelection`          | JSONSelection mapping the subgraph response onto this field (Connectors-style response `selection`) |
-| `batch`                    | Batch join: `keys`, `arg`, and `value` (see below)                                               |
-| `requiredSelectionSet`     | Parent fields Mesh must select before delegation                                                 |
-| `pubsubTopic`              | Subscription / webhook wiring without a subgraph target                                          |
-| `filterBy`                 | Optional JS expression for pubsub payloads (`root`, `args`, `context`, `info`; must be `true`)   |
+| Arg                    | Meaning                                                                                         |
+| ---------------------- | ----------------------------------------------------------------------------------------------- |
+| `sourceName`           | Target subgraph name                                                                            |
+| `sourceTypeName`       | Usually `Query`                                                                                 |
+| `sourceFieldName`      | Field to call on that type                                                                      |
+| `sourceArgs`           | String [JSONSelection](#resolveTo-jsonSelection) mapping into source field arguments            |
+| `valueKeyField`        | Batch hops: field on each returned row used to match parents (order match when omitted)         |
+| `resultSelection`      | JSONSelection mapping the subgraph response onto this field (Connectors-style response `selection`) |
+| `requiredSelectionSet` | Parent fields Mesh must select before delegation                                                |
+| `pubsubTopic`          | Subscription / webhook wiring without a subgraph target                                         |
+| `filterBy`             | Optional JS expression for pubsub payloads (`root`, `args`, `context`, `info`; must be `true`)  |
 
 <a id="resolveTo-jsonSelection" />
 
 ### JSONSelection on `@resolveTo`
 
-`sourceArgsSelection`, `additionalArgsSelection`, and `resultSelection` use the same
-[Connectors JSONSelection](https://www.apollographql.com/docs/graphos/connectors/mapping) dialect as
-<DirectiveRef name="connect" /> `selection`, with these runtime binders:
+`sourceArgs` and `resultSelection` are **string** values written in
+[Connectors JSONSelection](https://www.apollographql.com/docs/graphos/connectors/mapping) (same
+dialect as <DirectiveRef name="connect" /> `selection`). Runtime binders:
 
-| Binder     | Meaning on `@resolveTo`                                              |
-| ---------- | -------------------------------------------------------------------- |
-| `$this`    | Parent object (the GraphQL object that owns the field)               |
-| `$args`    | Arguments on the field annotated with `@resolveTo`                   |
-| `$context` | Mesh GraphQL **execution** context (not Connectors `@context`)     |
-| `$env`     | Environment map                                                      |
+| Binder     | Meaning on `@resolveTo`                                                          |
+| ---------- | -------------------------------------------------------------------------------- |
+| `$this`    | Parent object (single-parent hop only)                                           |
+| `$args`    | Arguments on the field annotated with `@resolveTo`                               |
+| `$context` | Mesh GraphQL **execution** context (not Connectors `@context`)                   |
+| `$env`     | Environment map                                                                  |
+| `$batch`   | Batch hop: list of parent objects in this batch (deduped by key)                 |
+
+When the `sourceArgs` string references `$batch`, Mesh plans a **batch hop** (one subgraph call for
+all parents). Using `$this` and `$batch` in the same `sourceArgs` selection is a plan-time error.
 
 For `resultSelection`, the root value is the subgraph delegation payload before GraphQL field
-projection. Deeper JSONSelection operators (`->match`, nested objects, lists) follow the Connectors
-mapping guide: [Selection mapping](/v2/guides/selection-mapping).
+projection. Deeper JSONSelection operators (`->first`, `->match`, nested objects, lists) follow the
+Connectors mapping guide: [Selection mapping](/v2/guides/selection-mapping).
 
 Mesh also interpolates `{$env}`, `{$args}`, `{$context}`, and `{$this}` inside string args such as
 `pubsubTopic` and HTTP headers -- see
@@ -468,7 +471,7 @@ extend type Book {
       sourceName: "authors"
       sourceTypeName: "Query"
       sourceFieldName: "authorById"
-      sourceArgsSelection: "id: $this.authorId"
+      sourceArgs: "id: $this.authorId"
       requiredSelectionSet: "{ authorId }"
     )
 }
@@ -477,16 +480,16 @@ extend type Book {
 Nested input objects use the same JSONSelection object syntax:
 
 ```graphql
-sourceArgsSelection: """
+sourceArgs: """
 input: { id: $this.authorId }
 """
 ```
 
 ### Scenario: batch join by foreign key
 
-Books carry `authorId`; Authors expose `authors(ids:)`. `batch.keys` collects each parent's foreign
-key; `batch.arg` names the list argument on the source field; `batch.value` names the field on each
-returned row used to match parents (defaults to the entity key when omitted).
+Books carry `authorId`; Authors expose `authors(ids:)`. Reference `$batch` in `sourceArgs` to fan
+parent keys into one list arg; set `valueKeyField` when returned rows must be matched by a field
+other than list order.
 
 ```graphql
 extend type Book {
@@ -495,7 +498,10 @@ extend type Book {
       sourceName: "authors"
       sourceTypeName: "Query"
       sourceFieldName: "authors"
-      batch: { keys: "$this.authorId", arg: "ids", value: "id" }
+      sourceArgs: """
+      ids: $batch.authorId
+      """
+      valueKeyField: "id"
     )
 }
 ```
@@ -512,7 +518,10 @@ extend type SearchResult {
       sourceName: "strapi"
       sourceTypeName: "Query"
       sourceFieldName: "products"
-      batch: { keys: "$this.sku", arg: "filters.SKU.in", value: "SKU" }
+      sourceArgs: """
+      filters: { SKU: { in: $batch.sku } }
+      """
+      valueKeyField: "SKU"
     )
 }
 ```
@@ -528,7 +537,7 @@ extend type Book {
       sourceName: "authors"
       sourceTypeName: "Query"
       sourceFieldName: "authorSearch"
-      sourceArgsSelection: "id: $this.authorId"
+      sourceArgs: "id: $this.authorId"
       resultSelection: "items { id name }"
       requiredSelectionSet: "{ authorId }"
     )

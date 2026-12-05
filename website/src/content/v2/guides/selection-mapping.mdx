@@ -56,7 +56,7 @@ Some Mesh core directives interpolate **string** arguments at runtime (for examp
 `$context` here is the Mesh gateway execution context -- not Apollo Connectors
 [`@context`](https://www.apollographql.com/docs/graphos/connectors/context) variables. For mapping
 subgraph calls on `@resolveTo`, prefer JSONSelection binders (`$this`, `$args`, `$context`, `$env`)
-on `sourceArgsSelection` / `resultSelection` instead of braced strings; see
+on string `sourceArgs` / `resultSelection` instead of braced strings; see
 [Directives: `@resolveTo`](/v2/directives#resolveTo).
 
 ## Connect HTTP (`selection` + URL / body)

@@ -333,7 +333,7 @@ additionalTypeDefs: /* GraphQL */ `
         sourceTypeName: "Query"
         sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
         requiredSelectionSet: "{ authorId }"
-        sourceArgsSelection: """
+        sourceArgs: """
         input: { id: $this.authorId }
         """
       )
@@ -341,7 +341,7 @@ additionalTypeDefs: /* GraphQL */ `
 `
 ```
 
-`requiredSelectionSet` ensures `authorId` is selected on `Book` so it can feed `sourceArgsSelection`.
+`requiredSelectionSet` ensures `authorId` is selected on `Book` so it can feed `sourceArgs`.
 `sourceName` / `sourceTypeName` / `sourceFieldName` point at the upstream root Mesh should call.
 
 Apply the same idea to `Store.bookSells` and `Sells.book`:
@@ -359,7 +359,7 @@ export const composeConfig = defineComposeConfig({
           sourceTypeName: "Query"
           sourceFieldName: "bookSells"
           requiredSelectionSet: "{ id }"
-          sourceArgsSelection: "storeId: $this.id"
+          sourceArgs: "storeId: $this.id"
         )
     }
 
@@ -370,7 +370,7 @@ export const composeConfig = defineComposeConfig({
           sourceTypeName: "Query"
           sourceFieldName: "AppController_book"
           requiredSelectionSet: "{ bookId }"
-          sourceArgsSelection: "id: $this.bookId"
+          sourceArgs: "id: $this.bookId"
         )
     }
 
@@ -381,7 +381,7 @@ export const composeConfig = defineComposeConfig({
           sourceTypeName: "Query"
           sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
           requiredSelectionSet: "{ authorId }"
-          sourceArgsSelection: """
+          sourceArgs: """
           input: { id: $this.authorId }
           """
         )
@@ -414,7 +414,7 @@ extend type Store {
       sourceTypeName: "Query"
       sourceFieldName: "bookSells"
       requiredSelectionSet: "{ id }"
-      sourceArgsSelection: "storeId: $this.id"
+      sourceArgs: "storeId: $this.id"
     )
 }
 
@@ -425,7 +425,7 @@ extend type Sells {
       sourceTypeName: "Query"
       sourceFieldName: "AppController_book"
       requiredSelectionSet: "{ bookId }"
-      sourceArgsSelection: "id: $this.bookId"
+      sourceArgs: "id: $this.bookId"
     )
 }
 
@@ -436,7 +436,7 @@ extend type Book {
       sourceTypeName: "Query"
       sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
       requiredSelectionSet: "{ authorId }"
-      sourceArgsSelection: """
+      sourceArgs: """
       input: { id: $this.authorId }
       """
     )
