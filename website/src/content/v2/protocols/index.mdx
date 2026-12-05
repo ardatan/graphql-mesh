@@ -25,7 +25,7 @@ and Protobuf are separate families. **SOAP / WSDL** lives under HTTP/REST (same 
 | Mongo                                       | Collections, find/filter/CRUD, ObjectId entities                      | `transport-mongo`                    | No -- [Serve Subgraph](/v2/serve-subgraph)                                          |
 | Neo4j                                       | Nodes / relationships via Neo4j GraphQL natives                       | `transport-neo4j`                    | No -- [Serve Subgraph](/v2/serve-subgraph)                                          |
 | Thrift                                      | `.thrift` IDL -- binary RPC or TJSON Connect                          | `transport-thrift` / Connect (TJSON) | TJSON `@connect` only; binary via [Serve Subgraph](/v2/serve-subgraph)              |
-| Protobuf / gRPC                             | RPC field-number maps (`@protobuf__rpc`)                              | `transport-protobuf`                 | No -- [Serve Subgraph](/v2/serve-subgraph) (Hive subgraph or `buildSubgraphSchema`) |
+| Protobuf / gRPC                             | RPC maps (`@protobuf__rpc`, GraphQL-field-first `selection`)          | `transport-protobuf`                 | No -- [Serve Subgraph](/v2/serve-subgraph) (Hive subgraph or `buildSubgraphSchema`) |
 
 Shared skills: [Selection mapping](/v2/guides/selection-mapping),
 [Entity resolution](/v2/concepts/federation/entity-resolution), [Directives](/v2/directives).

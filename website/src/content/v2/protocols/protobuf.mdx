@@ -6,10 +6,12 @@ import { Cards } from '@theguild/components'
 
 # Protobuf / gRPC
 
-Use Protobuf / gRPC when RPCs should become GraphQL fields with **field-number** `args` /
-`selection` maps (encode request, decode response). This is a **Mesh protocol** (not HTTP/REST
+Use Protobuf / gRPC when RPCs should become GraphQL fields with typed `args` / `selection` maps
+(encode request, decode response). `args` is wire-id-first (`N(type): binder`). `selection` is
+GraphQL-field-first (`graphqlField: N(type)`), aligned with Thrift, SQL, Mongo, and Connect; the
+older wire-id-first `selection` form is still accepted. This is a **Mesh protocol** (not HTTP/REST
 Connectors). Hand-author or loader-emit `@protobuf__rpc`; Hive Gateway runs `transport-protobuf`.
-Apollo Router does **not** execute `@protobuf__rpc`.
+Apollo Router does **not** execute `@protobuf__rpc`. `method` and `selection` are required.
 
 | Piece         | Detail                                                                          |
 | ------------- | ------------------------------------------------------------------------------- |
@@ -80,7 +82,7 @@ export const gatewayConfig = defineGatewayConfig({
 })
 ```
 
-Compact field-number mapping:
+Compact mapping (wire-id-first `args`, GraphQL-field-first `selection`):
 
 {/* prettier-ignore */}
 ```graphql
@@ -103,12 +105,12 @@ type Query {
         }
       """
       selection: """
-        1(repeated message): result {
-          1(string): name
-          2(int64): year
-          3(float): rating
-          4(repeated string): cast
-          6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2}): genre
+        result: 1(repeated message) {
+          name: 1(string)
+          year: 2(int64)
+          rating: 3(float)
+          cast: 4(repeated string)
+          genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
         }
       """
     )
@@ -153,8 +155,8 @@ type Query {
 +        1(int32): $args.releaseYear
        """
        selection: """
-         1(string): name
-         2(int64): year
+         name: 1(string)
+         year: 2(int64)
        """
      )
 }
@@ -163,7 +165,8 @@ type Query {
 ### Server streaming
 
 `SearchMoviesByCast` is a server-streaming RPC. Emit sets `stream: true` and binds through an Input
-type (`input.castName`), not flat `$args.*`:
+type (`$args.input.castName`). Relative `input.castName` still works; prefer the explicit `$args`
+form:
 
 {/* prettier-ignore */}
 ```graphql
@@ -174,13 +177,13 @@ type Query {
       method: "SearchMoviesByCast"
       args: """
         # Field 1 of the request message = castName on the Input type
-        1(string): input.castName
+        1(string): $args.input.castName
       """
       selection: """
-        1(string): name
-        2(int64): year
+        name: 1(string)
+        year: 2(int64)
         # Enum wire values stay in the selection map
-        6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2}): genre
+        genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
       """
       stream: true # server streaming -- list of Movie messages
     )
@@ -218,12 +221,12 @@ type Query {
         }
       """
       selection: """
-        1(repeated message): result {
-          1(string): name
-          2(int64): year
-          3(float): rating
-          4(repeated string): cast
-          6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2}): genre
+        result: 1(repeated message) {
+          name: 1(string)
+          year: 2(int64)
+          rating: 3(float)
+          cast: 4(repeated string)
+          genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
         }
       """
     )
@@ -279,12 +282,12 @@ type Query {
         }
       """
       selection: """
-        1(repeated message): result {
-          1(string): name
-          2(int64): year
-          3(float): rating
-          4(repeated string): cast
-          6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2}): genre
+        result: 1(repeated message) {
+          name: 1(string)
+          year: 2(int64)
+          rating: 3(float)
+          cast: 4(repeated string)
+          genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
         }
       """
     )
@@ -311,8 +314,8 @@ enum Genre {
 
 ### Nested message / timestamp / enum maps
 
-Nested messages and well-known types are not flat scalars. Field-number maps nest inside `args` /
-`selection` (e.g. `@Movie` blocks, `@google_protobuf_Timestamp`):
+Nested messages and well-known types are not flat scalars. Mapping blocks nest inside `args` /
+`selection` (for example `@Movie` blocks, `@google_protobuf_Timestamp`):
 
 {/* prettier-ignore */}
 ```graphql
@@ -322,17 +325,17 @@ type Query {
       service: "Example"
       method: "GetMovie"
       args: """
-        1(string): input.name
+        1(string): $args.input.name
       """
       selection: """
-        1(string): name
-        2(int64): year
+        name: 1(string)
+        year: 2(int64)
         # Nested message: field 3 is a Timestamp
-        3(message): released {
-          1(int64): seconds
-          2(int32): nanos
+        released: 3(message) {
+          seconds: 1(int64)
+          nanos: 2(int32)
         }
-        6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2}): genre
+        genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
       """
     )
 }

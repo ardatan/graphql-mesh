@@ -166,7 +166,8 @@ Hive Gateway only -- Apollo Router does not execute `@sql`. Protocol: [SQL](/v2/
 ## Protobuf / gRPC (`args` + `selection`)
 
 <DirectiveRef name="protobuf__rpc" /> uses a **compact field-number** dialect (not JSONSelection).
-Protobuf field-number map:
+`args` is wire-id-first; `selection` is GraphQL-field-first (legacy wire-id-first `selection` still
+works):
 
 {/* prettier-ignore */}
 ```graphql
@@ -181,18 +182,20 @@ type Query {
         }
       """
       selection: """
-        1(repeated message): result {
-          1(string): name
-          2(int64): year
+        result: 1(repeated message) {
+          name: 1(string)
+          year: 2(int64)
         }
       """
     )
 }
 ```
 
-- `args`: GraphQL -> protobuf request (`N(type): binder`).
-- `selection`: protobuf response -> GraphQL fields.
-- Nested messages use `{ ... }` blocks; repeated fields use `repeated` in the type slot.
+- `args`: GraphQL -> protobuf request (`N(type): binder`). Prefer `$args.<name>` (and
+  `$args.input.<field>` for loader Input RPCs); relative `input.<field>` still works.
+- `selection`: protobuf response -> GraphQL fields (`graphqlField: N(type)`).
+- Nested messages use `{ ... }` blocks; repeated fields use `repeated` in the type slot. `#`
+  comments are allowed in the mapping strings.
 - Rename transforms rewrite `$args.<name>` inside these strings (same `mesh.config.ts` as emit).
 
 Thrift binary (`@thrift__rpc`) follows the same **args / selection / throws** idea with Thrift

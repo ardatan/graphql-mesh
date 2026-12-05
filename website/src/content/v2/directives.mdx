@@ -940,18 +940,19 @@ extend schema
   @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
 ```
 
-| Arg         | Meaning                                         |
-| ----------- | ----------------------------------------------- |
-| `service`   | Protobuf service name                           |
-| `method`    | RPC method                                      |
-| `args`      | Field-number encode of GraphQL args             |
-| `selection` | Field-number decode into GraphQL fields         |
-| `stream`    | Server-streaming when true                      |
-| `entity`    | Wire `_entities` / `resolveReference` when true |
+| Arg         | Meaning                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `service`   | Protobuf service name                                                                            |
+| `method`    | RPC method (required)                                                                            |
+| `args`      | Wire-id-first encode of GraphQL args (`N(type): binder`); omit when the request message is empty |
+| `selection` | GraphQL-field-first decode into GraphQL fields (`graphqlField: N(type)`; required)               |
+| `stream`    | Server-streaming when true                                                                       |
+| `entity`    | Wire `_entities` / `resolveReference` when true                                                  |
 
 ### Scenario: unary hand SDL
 
-Flat `$args.*`; rename transforms rewrite binders the same way as `@connect`:
+Flat `$args.*`; rename transforms rewrite binders the same way as `@connect`. Prefer
+GraphQL-field-first `selection` (wire-id-first `selection` is still accepted):
 
 {/* prettier-ignore */}
 ```graphql
@@ -966,12 +967,12 @@ type Query {
         }
       """
       selection: """
-        1(repeated message): result {
-          1(string): name
-          2(int64): year
-          3(float): rating
-          4(repeated string): cast
-          6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2}): genre
+        result: 1(repeated message) {
+          name: 1(string)
+          year: 2(int64)
+          rating: 3(float)
+          cast: 4(repeated string)
+          genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
         }
       """
     )
@@ -980,8 +981,8 @@ type Query {
 
 ### Scenario: server streaming
 
-Loader emit for `SearchMoviesByCast` sets `stream: true` and uses `input.*` paths against an Input
-type:
+Loader emit for `SearchMoviesByCast` sets `stream: true` and uses `$args.input.*` paths against an
+Input type (relative `input.*` still works):
 
 {/* prettier-ignore */}
 ```graphql
@@ -991,14 +992,14 @@ type Query {
       service: "Example"
       method: "SearchMoviesByCast"
       args: """
-        1(string): input.castName
+        1(string): $args.input.castName
       """
       selection: """
-        1(string): name
-        2(int64): year
-        3(float): rating
-        4(repeated string): cast
-        6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2}): genre
+        name: 1(string)
+        year: 2(int64)
+        rating: 3(float)
+        cast: 4(repeated string)
+        genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
       """
       stream: true
     )

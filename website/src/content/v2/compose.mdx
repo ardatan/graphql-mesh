@@ -133,6 +133,36 @@ not replace `routingUrl` when you compose with Mesh; pick one place to own the j
 Use this for join-only subgraphs, fully authored Connect SDL, and edited loader output. FHIR's
 `reference-resource.graphql` is the canonical join-only example.
 
+<a id="mesh-directive-validation" />
+
+## Mesh directive validation
+
+Mesh Compose validates Mesh directives when it ingests each subgraph and again on the composed
+supergraph (the same checks run for Hive external composition). Invalid subgraphs fail composition
+with an error that names the directive and the GraphQL coordinate, instead of producing a broken
+supergraph.
+
+Compose rejects, among other cases:
+
+- A Mesh `@link` URL that is malformed or that imports a directive from the wrong family (for
+  example `@sql` from `core/v0.1`, or `@pubsubOperation` from `core/v0.1`).
+- Protocol directives used without their owning family `@link` (`sql`, `mongo`, `thrift`,
+  `protobuf`, and `neo4j` for Neo4j subgraphs).
+- Missing required arguments (`@sql(table:, kind:)`, `@thrift__rpc(function:, selection:)`,
+  `@protobuf__rpc(method:, selection!)`, `@mongo__*(collection:)`,
+  `@pubsubOperation(pubsubTopic:)`).
+- Malformed binder strings for SQL, Mongo, Thrift, and Protobuf (including `#` comments in protobuf
+  maps). Protobuf `selection` accepts GraphQL-field-first and legacy wire-id-first forms.
+- `@transport` on a non-`SCHEMA` location, an unknown `kind` (for example `"postgress"`), an empty
+  `subgraph` value, or `headers` entries that are not `[name, value]` string pairs.
+- Invalid `@merge` / `@resolveTo` shapes (including a non-PubSub `@resolveTo` without
+  `sourceFieldName` or `sourceTypeName`), and conflicting or wrongly typed custom `SCHEMA`
+  directives.
+
+Hand-written SDL must import each Mesh directive from its owning family and supply the required
+arguments. Loader-generated subgraphs already carry those `@link` and `@composeDirective` stamps.
+See [Directives](/v2/directives) for the per-family import table.
+
 <a id="semantic-conventions" />
 
 ## Semantic conventions (ById / ByIds)

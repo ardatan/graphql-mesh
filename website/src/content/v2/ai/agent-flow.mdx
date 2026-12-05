@@ -231,9 +231,9 @@ directive @transport(
 
 directive @protobuf__rpc(
   service: String
-  method: String
+  method: String!
   args: String
-  selection: String
+  selection: String!
   stream: Boolean
   entity: Boolean
 ) on FIELD_DEFINITION
@@ -254,8 +254,8 @@ type Query {
         1(string): $args.trackId
       """
       selection: """
-        1(string): id
-        2(string): trackId
+        id: 1(string)
+        trackId: 2(string)
       """
     )
 }

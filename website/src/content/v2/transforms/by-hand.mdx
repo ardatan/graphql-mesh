@@ -40,9 +40,9 @@ type Query {
          }
        """
        selection: """
-         1(repeated message): result {
-           1(string): name
-           2(int64): year
+         result: 1(repeated message) {
+           name: 1(string)
+           year: 2(int64)
          }
        """
      )
