@@ -7,7 +7,6 @@ import { parentFieldPathFromRootInterpolationKey } from './config.js';
 
 const TOP_LEVEL_ARG_KEY = /(?:^|[\n\r])\s*([_A-Za-z][_0-9A-Za-z]*)\s*:/g;
 const THIS_DOT_PATH = /\$this\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
-const THIS_INLINE_FIELDS = /\$this\s*\{([^}]*)\}/g;
 const ARG_FROM_THIS_DOT =
   /([_A-Za-z][_0-9A-Za-z]*)\s*:\s*\$this\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
 const BATCH_SIMPLE_PATH = /\$batch\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/;
@@ -31,6 +30,44 @@ export function joinKeyFieldFromBatchSourceArgs(selection: string | undefined): 
   }
   const m = selection.trim().match(BATCH_SIMPLE_PATH);
   return m ? m[1] : undefined;
+}
+
+/** Bodies of `$this { … }` inline selections (brace-balanced scan; avoids ReDoS-prone regex). */
+function thisInlineSelectionBodies(selection: string): string[] {
+  const bodies: string[] = [];
+  const needle = '$this';
+  let i = 0;
+  while (i < selection.length) {
+    const idx = selection.indexOf(needle, i);
+    if (idx < 0) {
+      break;
+    }
+    let j = idx + needle.length;
+    while (j < selection.length && /\s/.test(selection[j]!)) {
+      j++;
+    }
+    if (selection[j] !== '{') {
+      i = idx + needle.length;
+      continue;
+    }
+    j++;
+    let depth = 1;
+    const bodyStart = j;
+    while (j < selection.length && depth > 0) {
+      const ch = selection[j]!;
+      if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+      }
+      j++;
+    }
+    if (depth === 0) {
+      bodies.push(selection.slice(bodyStart, j - 1));
+    }
+    i = j;
+  }
+  return bodies;
 }
 
 export function validateResolveToJsonSourceArgsMix(
@@ -142,8 +179,7 @@ export function parentPathsFromJsonSelection(
   for (const m of selection.matchAll(THIS_DOT_PATH)) {
     addPath(m[1]!);
   }
-  for (const m of selection.matchAll(THIS_INLINE_FIELDS)) {
-    const inner = m[1] ?? '';
+  for (const inner of thisInlineSelectionBodies(selection)) {
     for (const field of inner.split(/\s+/).filter(Boolean)) {
       const fieldPath = parentFieldPathFromRootInterpolationKey(
         `root.${field}`,
