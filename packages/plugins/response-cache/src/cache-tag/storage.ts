@@ -38,7 +38,7 @@ export function getCacheTagEntryId(tag: string): string {
 
 /**
  * Per-write ownership marker stored on response-cache index entries so invalidation
- * cleanup can skip entries rewritten by a replacement response after payload delete.
+ * cleanup can skip entries rewritten by a replacement response after the payload delete.
  */
 export function createResponseIndexEntry(owner: string): { o: string } {
   return { o: owner };
