@@ -3,6 +3,55 @@ import lodashGet from 'lodash.get';
 import { defaultModifiers } from './modifiers/index.js';
 import { defaultOptions } from './statics/DefaultOptions.js';
 
+const ARROW_METHODS = new Set(['first', 'last', 'size']);
+
+/**
+ * Peel trailing Connectors-style `->first` / `->last` / `->size` (no args) from a key.
+ * Kept local to string-interpolation: transport-connect already depends on this package,
+ * so sharing applySelection would create a circular dependency.
+ */
+function splitArrowMethods(rawKey) {
+  const methods = [];
+  let key = rawKey;
+  while (true) {
+    const idx = key.lastIndexOf('->');
+    if (idx < 0) {
+      break;
+    }
+    const method = key.slice(idx + 2);
+    if (!ARROW_METHODS.has(method)) {
+      break;
+    }
+    methods.unshift(method);
+    key = key.slice(0, idx);
+  }
+  return { key, arrowMethods: methods };
+}
+
+function applyArrowMethods(methods, value) {
+  return methods.reduce((val, method) => {
+    if (method === 'first') {
+      return Array.isArray(val) ? val[0] : val;
+    }
+    if (method === 'last') {
+      return Array.isArray(val) ? (val.length ? val[val.length - 1] : undefined) : val;
+    }
+    if (method === 'size') {
+      if (Array.isArray(val)) {
+        return val.length;
+      }
+      if (val && typeof val === 'object') {
+        return Object.keys(val).length;
+      }
+      if (typeof val === 'string') {
+        return val.length;
+      }
+      return 0;
+    }
+    return val;
+  }, value);
+}
+
 /**
  * Match `$request.headers.<name>` / `$request.headers['name']` and return the header name.
  * Other `$request…` shapes are out of scope for Mesh string interpolation.
@@ -15,66 +64,71 @@ function matchRequestHeaderName(prop) {
   return match[1] ?? match[3];
 }
 
-/** Apollo `$request.headers.x` is a list; Mesh braced form returns the first value. */
-function firstHeaderValue(value) {
+function isRequestHeadersKey(key) {
+  return /^\$request\.headers(?:\.|\[|$)/.test(key);
+}
+
+/** Normalize a header value into an Apollo-style multi-value array (`[]` when missing). */
+function asHeaderValueList(value) {
   if (value == null) {
-    return undefined;
+    return [];
   }
   if (Array.isArray(value)) {
-    return value.length ? value[0] : undefined;
+    return value;
   }
-  return value;
+  return [value];
 }
 
 /**
  * Case-insensitive header lookup from Fetch `Headers` (`context.request.headers`)
- * or a legacy plain-object `context.headers`.
+ * or a legacy plain-object `context.headers`. Always returns an array of values.
  */
-function getRequestHeaderValue(data, name) {
+function getRequestHeaderValues(data, name) {
   // Exact `$request…` on resolver data wins (same as `$env` / `$context` overrides).
   const explicit = lodashGet(data, `$request.headers`);
   if (explicit != null) {
     if (typeof explicit.get === 'function') {
-      const fromHeaders = explicit.get(name);
-      return fromHeaders == null ? undefined : firstHeaderValue(fromHeaders);
+      return headerValuesFromFetchHeaders(explicit, name);
     }
     if (typeof explicit === 'object') {
-      const fromExplicit = getHeaderFromPlainObject(explicit, name);
-      if (fromExplicit !== undefined) {
-        return fromExplicit;
-      }
+      return headerValuesFromPlainObject(explicit, name);
     }
   }
 
   const context = data.context ?? data.$context;
   if (context == null || typeof context !== 'object') {
-    return undefined;
+    return [];
   }
 
   const requestHeaders = context.request?.headers;
   if (requestHeaders != null && typeof requestHeaders.get === 'function') {
-    const fromRequest = requestHeaders.get(name);
-    return fromRequest == null ? undefined : firstHeaderValue(fromRequest);
+    return headerValuesFromFetchHeaders(requestHeaders, name);
   }
 
   if (context.headers != null && typeof context.headers === 'object') {
-    return getHeaderFromPlainObject(context.headers, name);
+    return headerValuesFromPlainObject(context.headers, name);
   }
 
-  return undefined;
+  return [];
 }
 
-function getHeaderFromPlainObject(headers, name) {
+/** Fetch `Headers.get()` is case-insensitive; wrap the joined string as a one-element list. */
+function headerValuesFromFetchHeaders(headers, name) {
+  const value = headers.get(name);
+  return value == null ? [] : [value];
+}
+
+function headerValuesFromPlainObject(headers, name) {
   if (Object.prototype.hasOwnProperty.call(headers, name)) {
-    return firstHeaderValue(headers[name]);
+    return asHeaderValueList(headers[name]);
   }
   const lower = name.toLowerCase();
   for (const key of Object.keys(headers)) {
     if (key.toLowerCase() === lower) {
-      return firstHeaderValue(headers[key]);
+      return asHeaderValueList(headers[key]);
     }
   }
-  return undefined;
+  return [];
 }
 
 export class Interpolator {
@@ -130,11 +184,13 @@ export class Interpolator {
     return matches.map(match => {
       const alternativeText = this.getAlternativeText(match);
       const modifiers = this.getModifiers(match);
+      const { key, arrowMethods } = splitArrowMethods(this.getKeyFromMatch(match));
       return {
-        key: this.getKeyFromMatch(match),
+        key,
         replace: match,
         modifiers,
         alternativeText,
+        arrowMethods,
       };
     });
   }
@@ -200,7 +256,10 @@ export class Interpolator {
   }
 
   applyRule(str, rule, data = {}) {
-    const dataToReplace = this.applyData(rule.key, data);
+    const dataToReplace = applyArrowMethods(
+      rule.arrowMethods || [],
+      this.applyData(rule.key, data),
+    );
     if (dataToReplace == null && str === rule.replace) {
       return dataToReplace;
     }
@@ -209,6 +268,10 @@ export class Interpolator {
       // If the entire string is just the placeholder, return the value
       if (str === rule.replace) {
         return modifiedData;
+      }
+      // `$request.headers.x` arrays embed with HTTP list semantics (", " join).
+      if (Array.isArray(modifiedData) && isRequestHeadersKey(rule.key)) {
+        return str.replace(rule.replace, modifiedData.join(', '));
       }
       // For objects embedded in a larger string, JSON stringify them
       if (typeof modifiedData === 'object' && modifiedData !== null) {
@@ -237,13 +300,13 @@ export class Interpolator {
     const [prop, ptr] = key.split('#');
     // `$request.headers.<name>` reads the incoming client request headers
     // (Apollo Connectors `$request.headers`). Prefer Fetch `Headers.get()`
-    // over lodash paths; Mesh returns the first value when a header is a list.
+    // over lodash paths; always returns a value list (`[]` when missing).
     const requestHeaderName = matchRequestHeaderName(prop);
     if (requestHeaderName != null) {
-      const headerValue = getRequestHeaderValue(data, requestHeaderName);
+      const headerValues = getRequestHeaderValues(data, requestHeaderName);
       if (ptr) {
         try {
-          return JsonPointer.get(headerValue, ptr);
+          return JsonPointer.get(headerValues, ptr);
         } catch (e) {
           if (e.message.startsWith('Invalid reference')) {
             return undefined;
@@ -251,7 +314,7 @@ export class Interpolator {
           throw e;
         }
       }
-      return headerValue;
+      return headerValues;
     }
     let propData = lodashGet(data, prop);
     if (propData === undefined) {
