@@ -73,11 +73,11 @@ directive @cacheControl(
 ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
 ```
 
-| Argument        | Meaning                                                                                                                                                     | Gateway today |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| `maxAge`        | Time to live in **seconds**. `0` means a response that includes this type or field is never cached                                                          | Honored       |
-| `scope`         | `PUBLIC` (default) or `PRIVATE`. A `PRIVATE` type, field, or abstract return type is cached only with a session                                             | Honored       |
-| `inheritMaxAge` | Drops `maxAge` on the same coordinate; skips that coordinate's TTL and interface-field TTL inheritance. It does not implement Apollo parent-TTL inheritance | Honored       |
+| Argument        | Meaning                                                                                                                                                                                                                                          | Gateway today |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
+| `maxAge`        | Time to live in **seconds**. `0` means a response that includes this type or field is never cached                                                                                                                                               | Honored       |
+| `scope`         | `PUBLIC` (default) or `PRIVATE`. A `PRIVATE` type, field, or abstract return type is cached only with a session                                                                                                                                  | Honored       |
+| `inheritMaxAge` | Mesh prepass skips that coordinate's directive TTL and interface-field TTL inheritance (and does not take a configured TTL for it). Envelop still reads the original `maxAge` and keeps exact configured TTLs. Not Apollo parent-TTL inheritance | Honored       |
 
 | Location           | Effect                                                                                                                     | Gateway today |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------- | ------------- |
@@ -88,11 +88,13 @@ directive @cacheControl(
 
 Hive Gateway runs the Mesh response cache plugin (`@graphql-mesh/plugin-response-cache`) on top of
 the Envelop and Yoga plugin for `responseCaching`. It reads `maxAge` and `scope` on all four
-locations. `inheritMaxAge: true` clears `maxAge` on that same coordinate (so `maxAge: 0` with
-`inheritMaxAge: true` does not keep "never cache"), ignores a configured TTL for that coordinate,
-and on a field stops inheriting an interface field's `maxAge`. It does not implement Apollo's
-parent-TTL inheritance. A bare `maxAge` of `0` is kept and means never cache. A `NaN` TTL is
-ignored, and an infinite TTL counts as no constraint.
+locations. `inheritMaxAge: true` affects Mesh's prepass only: Mesh skips that coordinate's directive
+TTL and interface-field TTL inheritance, and does not take a configured TTL for that coordinate.
+Envelop 10.0.1 does not understand `inheritMaxAge`; it still reads the original directive `maxAge`
+(so `maxAge: 0` with `inheritMaxAge: true` still sets the coordinate TTL to zero and the response is
+not cached) and keeps any exact configured TTL in its map. Mesh does not implement Apollo's
+parent-TTL inheritance. A bare `maxAge` of `0` means never cache. A `NaN` TTL is ignored, and an
+infinite TTL counts as no constraint.
 
 ### What the gateway does with it
 
