@@ -80,4 +80,32 @@ describe('parseInterpolationStrings', () => {
       stringInterpolator.parse('{root.reference|path_rest}', { root: { reference: 'Device' } }),
     ).toBe('');
   });
+
+  it('supports $env and $args aliases alongside env and args', () => {
+    const data = {
+      env: { API_HOST: 'api.example.com', TOKEN: 'secret' },
+      args: { id: '42', count: 0, nested: { key: 'val' }, 'a.b': 'bracketed' },
+    };
+    expect(stringInterpolator.parse('https://{$env.API_HOST}/users/{$args.id}', data)).toBe(
+      'https://api.example.com/users/42',
+    );
+    expect(stringInterpolator.parse('https://{env.API_HOST}/users/{args.id}', data)).toBe(
+      'https://api.example.com/users/42',
+    );
+    expect(stringInterpolator.parse('http://{$env.MISSING:localhost}:4000', data)).toBe(
+      'http://localhost:4000',
+    );
+    expect(stringInterpolator.parse('http://{env.MISSING:localhost}:4000', data)).toBe(
+      'http://localhost:4000',
+    );
+    expect(stringInterpolator.parse('{$env.TOKEN|uppercase}', data)).toBe('SECRET');
+    expect(stringInterpolator.parse('{$args.count}', data)).toBe(0);
+    expect(stringInterpolator.parse('{$args.nested.key}', data)).toBe('val');
+    expect(stringInterpolator.parse("{$args['a.b']}", data)).toBe('bracketed');
+    expect(stringInterpolator.parse('{$args}', data)).toEqual(data.args);
+    expect(stringInterpolator.parse('{$env.MISSING}', data)).toBeUndefined();
+    expect(
+      stringInterpolator.parse('{$env.X}', { $env: { X: 'explicit' }, env: { X: 'fallback' } }),
+    ).toBe('explicit');
+  });
 });

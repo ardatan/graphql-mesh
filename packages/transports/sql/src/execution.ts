@@ -406,9 +406,33 @@ export async function getSqlExecutor({
     location?: string;
     options?: SqlTransportOptions;
   };
+  const hasExplicitLocation = transport.location != null && String(transport.location).length > 0;
+  // Only expand `{env.*}` / `{$env.*}` so literal braces in paths (e.g. `archive{x}.db`)
+  // stay intact.
+  const envInterp = hasExplicitLocation
+    ? interpolateEnvPlaceholders(transport.location!)
+    : undefined;
+  // Fail closed only when Mesh will open the location. A supplied client does not
+  // use `@transport(location)`, so unset templates must not block construction.
+  // Any missing env reference (whole-value or embedded) must reject before createSqlClient.
+  if (!client && hasExplicitLocation && envInterp) {
+    if (envInterp.missing.length) {
+      throw new Error(
+        `@transport(kind: "sql") location "${transport.location}" references unset environment variable(s): ${envInterp.missing.join(', ')}`,
+      );
+    }
+    if (!envInterp.value) {
+      throw new Error(
+        `@transport(kind: "sql") location "${transport.location}" resolved to an empty value`,
+      );
+    }
+  }
+  const interpolatedLocation = envInterp?.missing.length ? undefined : envInterp?.value;
   const location =
-    transport.location ||
-    resolveConnectionStringFromEnv(undefined, { adapter: transport.options?.adapter });
+    interpolatedLocation ||
+    (hasExplicitLocation
+      ? undefined
+      : resolveConnectionStringFromEnv(undefined, { adapter: transport.options?.adapter }));
   const adapter: SqlAdapter =
     transport.options?.adapter || inferAdapterFromLocation(location) || client?.adapter || 'sqlite';
   // Injected clients (pool-only handlers) may omit `@transport(location)`.
@@ -419,13 +443,15 @@ export async function getSqlExecutor({
   }
 
   const softDelete = transport.options?.softDelete;
+  // Prefer loader-stamped cwd for templated sqlite locations; Mesh runtime cwd is fallback.
+  const resolvedCwd = transport.options?.cwd ?? cwd;
 
   const sqlClient =
     client ||
     createSqlClient({
       adapter,
       location: location!,
-      cwd,
+      cwd: resolvedCwd,
       max: transport.options?.max,
       idleTimeout: transport.options?.idleTimeout,
       connectionTimeout: transport.options?.connectionTimeout,
@@ -641,4 +667,21 @@ export async function getSqlExecutor({
   executor[DisposableSymbols.dispose] = () => sqlClient.dispose();
   executor[DisposableSymbols.asyncDispose] = async () => sqlClient.dispose();
   return executor;
+}
+
+/** Expand `{env.NAME}` / `{$env.NAME}` only; leave other `{…}` text unchanged. */
+function interpolateEnvPlaceholders(value: string): { value: string; missing: string[] } {
+  const missing: string[] = [];
+  const resolved = value.replace(
+    /\{\s*\$?env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}/g,
+    (_match, name: string) => {
+      const envVal = typeof process !== 'undefined' ? process.env?.[name] : undefined;
+      if (envVal == null) {
+        missing.push(name);
+        return '';
+      }
+      return String(envVal);
+    },
+  );
+  return { value: resolved, missing };
 }

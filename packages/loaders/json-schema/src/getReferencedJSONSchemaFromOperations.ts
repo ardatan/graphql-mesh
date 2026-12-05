@@ -2,7 +2,11 @@ import type { JSONSchemaObject } from 'json-machete';
 import { AnySchema } from 'json-machete';
 import toJsonSchema from 'to-json-schema';
 import { Logger } from '@graphql-hive/logger';
-import { getInterpolationKeys } from '@graphql-mesh/string-interpolation';
+import { process } from '@graphql-mesh/cross-helpers';
+import {
+  getInterpolatedHeadersFactory,
+  getInterpolationKeys,
+} from '@graphql-mesh/string-interpolation';
 import type { MeshFetch } from '@graphql-mesh/types';
 import { defaultImportFn, readFileOrUrl, sanitizeNameForGraphQL } from '@graphql-mesh/utils';
 import type { JSONSchemaOperationConfig, JSONSchemaOperationResponseConfig } from './types.js';
@@ -88,6 +92,9 @@ export async function getReferencedJSONSchemaFromOperations({
   operationHeaders: Record<string, string>;
   queryParams: Record<string, string | number | boolean>;
 }) {
+  const resolvedSchemaHeaders = schemaHeaders
+    ? getInterpolatedHeadersFactory(schemaHeaders)({ env: process.env })
+    : undefined;
   const finalJsonSchema: JSONSchemaObject = {
     type: 'object',
     title: '_schema',
@@ -136,7 +143,7 @@ export async function getReferencedJSONSchemaFromOperations({
           responseOperationConfig,
           {
             cwd,
-            schemaHeaders,
+            schemaHeaders: resolvedSchemaHeaders,
             fetchFn,
             log,
           },
@@ -162,7 +169,7 @@ export async function getReferencedJSONSchemaFromOperations({
         operationConfig as JSONSchemaOperationResponseConfig,
         {
           cwd,
-          schemaHeaders,
+          schemaHeaders: resolvedSchemaHeaders,
           fetchFn,
           log,
         },
@@ -222,7 +229,7 @@ export async function getReferencedJSONSchemaFromOperations({
     for (const interpolationKey of interpolationKeys) {
       const [initialObjectName, varName] = interpolationKey.split('.');
 
-      if (initialObjectName === 'args') {
+      if (initialObjectName === 'args' || initialObjectName === '$args') {
         rootTypeInputTypeDefinition.properties[fieldName] = rootTypeInputTypeDefinition.properties[
           fieldName
         ] || {
@@ -287,7 +294,7 @@ export async function getReferencedJSONSchemaFromOperations({
           ? operationConfig.requestSample
           : await readFileOrUrl(operationConfig.requestSample, {
               cwd,
-              headers: schemaHeaders,
+              headers: resolvedSchemaHeaders,
               fetch: fetchFn,
               log,
               importFn: defaultImportFn,

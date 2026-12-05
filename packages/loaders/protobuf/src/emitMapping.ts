@@ -143,6 +143,22 @@ function scalarOrEnumOrMessage(
   return 'message';
 }
 
+type EmitStyle = 'id-first' | 'bind-first';
+
+function formatFieldLine(
+  indent: string,
+  id: number,
+  token: string,
+  bind: string,
+  style: EmitStyle,
+  openBlock = false,
+): string {
+  const brace = openBlock ? ' {' : '';
+  return style === 'bind-first'
+    ? `${indent}${bind}: ${id}(${token})${brace}`
+    : `${indent}${id}(${token}): ${bind}${brace}`;
+}
+
 type EmitSharedState = {
   /**
    * Ancestor message type keys on the current emit stack. Used for cycle-aware
@@ -150,12 +166,14 @@ type EmitSharedState = {
    */
   visited: string[];
   /**
-   * Indices below this in `visited` are prefix-mode ancestors (`input.*` binds).
-   * `message&N` must not reuse those lists from a relative nested context (A→B→A).
+   * Indices below this in `visited` are prefix-mode ancestors (`$args.input.*` binds).
+   * `message&N` must not reuse those lists from a relative nested context (A->B->A).
    */
   relativeFromDepth: number;
   /** Completed relative bodies for shared acyclic reuse via `@Name` / `message@Name`. */
   completed: Map<string, { name: string; body: string }>;
+  /** Output field order (`id-first` for args, `bind-first` for selection). */
+  style: EmitStyle;
 };
 
 function defNameForTypeKey(typeKey: string): string {
@@ -188,6 +206,7 @@ function ensureNamedDef(
     visited: state.visited,
     relativeFromDepth: nestedRelativeFrom,
     completed: state.completed,
+    style: state.style,
   });
   state.completed.set(nestedKey, { name, body });
   return name;
@@ -203,11 +222,13 @@ export function emitFieldsMapping(
   visited: string[] = [],
   relativeFromDepth = 0,
   shared?: EmitSharedState,
+  style: EmitStyle = 'id-first',
 ): string {
   const state: EmitSharedState = shared ?? {
     visited,
     relativeFromDepth,
     completed: new Map(),
+    style,
   };
   // Keep caller-provided visited/relativeFromDepth in sync when creating the root state.
   if (!shared) {
@@ -289,12 +310,12 @@ function emitFieldsMappingInner(
         const cycleIdx = state.visited.indexOf(nestedKey);
         if (cycleIdx >= 0) {
           // Cycle-aware ref: `&` / `&N` = N message levels up (0 = enclosing).
-          // Never share a prefix-bound (`input.*`) field list via message& — open a relative
-          // block so nested reuse (self-recursion and A→B→A) keeps relative binds.
+          // Never share a prefix-bound (`$args.input.*`) field list via message& - open a relative
+          // block so nested reuse (self-recursion and A->B->A) keeps relative binds.
           const wouldReusePrefixList =
             (bindMode === 'prefix' && !!bindPrefix) || cycleIdx < state.relativeFromDepth;
           if (wouldReusePrefixList) {
-            lines.push(`${indent}${id}(${token}): ${bind} {`);
+            lines.push(formatFieldLine(indent, id, token, bind, state.style, true));
             const relative = emitFieldsMappingInner(
               rootJson,
               nestedScope,
@@ -306,6 +327,7 @@ function emitFieldsMappingInner(
                 visited: [],
                 relativeFromDepth: 0,
                 completed: state.completed,
+                style: state.style,
               },
             );
             if (relative) {
@@ -317,10 +339,10 @@ function emitFieldsMappingInner(
           const levelsUp = state.visited.length - 1 - cycleIdx;
           const refTok = levelsUp === 0 ? 'message&' : `message&${levelsUp}`;
           const tokenWithRef = token.replace(/\bmessage\b/, refTok);
-          lines.push(`${indent}${id}(${tokenWithRef}): ${bind}`);
+          lines.push(formatFieldLine(indent, id, tokenWithRef, bind, state.style));
           continue;
         }
-        // Shared / first use: emit `message@Name` and hoist one relative `@Name { … }` def
+        // Shared / first use: emit `message@Name` and hoist one relative `@Name { ... }` def
         // so sibling fields stay O(types) instead of re-inlining the same DAG.
         const nestedRelativeFrom =
           bindMode === 'prefix' && bindPrefix ? state.visited.length : state.relativeFromDepth;
@@ -333,9 +355,9 @@ function emitFieldsMappingInner(
           state,
         );
         const tokenWithRef = token.replace(/\bmessage\b/, `message@${defName}`);
-        lines.push(`${indent}${id}(${tokenWithRef}): ${bind}`);
+        lines.push(formatFieldLine(indent, id, tokenWithRef, bind, state.style));
       } else {
-        lines.push(`${indent}${id}(${token}): ${bind}`);
+        lines.push(formatFieldLine(indent, id, token, bind, state.style));
       }
     }
     return lines.join('\n');
@@ -344,16 +366,27 @@ function emitFieldsMappingInner(
   }
 }
 
-/** Request: GraphQL args use `input` wrapping the request message fields. */
+/** Request: GraphQL args use `$args.input` wrapping the request message fields. */
 export function emitRequestBody(
   rootJson: INamespace,
   pathWithName: string[],
   requestType: string,
 ): string {
-  const inner = emitFieldsMapping(rootJson, pathWithName, requestType, 'prefix', 'input', '  ');
+  const inner = emitFieldsMapping(
+    rootJson,
+    pathWithName,
+    requestType,
+    'prefix',
+    '$args.input',
+    '  ',
+    [],
+    0,
+    undefined,
+    'id-first',
+  );
   const header = [
     '# Encode GraphQL field arguments into the protobuf request message.',
-    '# Each line is fieldId(protoType): graphqlPath (relative to this field args).',
+    '# Each line is fieldId(protoType): graphqlPath ($args.<arg> at the root; relative inside nested messages).',
   ].join('\n');
   if (!inner.trim()) {
     return `${header}\n`;
@@ -366,10 +399,21 @@ export function emitResponseSelection(
   pathWithName: string[],
   responseType: string,
 ): string {
-  const inner = emitFieldsMapping(rootJson, pathWithName, responseType, 'relative', '', '  ');
+  const inner = emitFieldsMapping(
+    rootJson,
+    pathWithName,
+    responseType,
+    'relative',
+    '',
+    '  ',
+    [],
+    0,
+    undefined,
+    'bind-first',
+  );
   const header = [
     '# Decode the protobuf response message into GraphQL fields.',
-    '# Each line is fieldId(protoType): graphqlFieldName.',
+    '# Each line is graphqlFieldName: fieldId(protoType).',
   ].join('\n');
   if (!inner.trim()) {
     return `${header}\n`;

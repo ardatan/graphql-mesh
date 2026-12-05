@@ -25,9 +25,9 @@ import {
  *         }
  *       """
  *       selection: """
- *         1(repeated message): result {
- *           1(string): name
- *           2(int64): year
+ *         result: 1(repeated message) {
+ *           name: 1(string)
+ *           year: 2(int64)
  *         }
  *       """
  *     )
@@ -43,8 +43,8 @@ import {
  *     1(string): $this.name
  *   """
  *   selection: """
- *     1(string): name
- *     2(int64): year
+ *     name: 1(string)
+ *     year: 2(int64)
  *   """
  * ) {
  *   name: String!
@@ -79,9 +79,10 @@ export interface ProtobufRpcDirectiveArgs {
    */
   args?: string;
   /**
-   * Compact protobuf response → GraphQL field mapping.
+   * Compact protobuf response -> GraphQL field mapping (`graphqlField: fieldId(protoType)`).
+   * Legacy wire-id-first (`fieldId(protoType): graphqlField`) is also accepted by the runtime.
    *
-   * @example '1(string): name\n2(int64): year'
+   * @example 'name: 1(string)\nyear: 2(int64)'
    */
   selection: string;
   /**

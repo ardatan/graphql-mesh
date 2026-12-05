@@ -174,7 +174,7 @@ export function isLegacyPlannerEntry(
   if (entry.spread || entry.children || entry.key.startsWith('$')) return false;
   if (!PLANNER_KEYS.has(entry.key)) return false;
   const v = entry.value;
-  if (!v || (v.kind !== 'args' && v.kind !== 'this')) return false;
+  if (!v || (v.kind !== 'args' && v.kind !== 'this' && v.kind !== 'env')) return false;
   if (catalogHasPhysicalColumn(columnCatalog, entry.key)) return false;
   if (columnCatalog?.size) {
     // Catalog known and key is not a physical column → stuffed planner.
@@ -225,8 +225,8 @@ export function buildSelect(adapter: SqlAdapter, plan: SelectPlan): BuiltQuery {
       parent: plan.parent,
     });
     if (resolved === undefined) {
-      // Unresolved `$this` / parent binder must not drop relation scope (would return other parents' rows).
-      if (entry.value?.kind === 'this') {
+      // Unresolved `$this` / `$env` binder must not drop filter scope (would return unscoped rows).
+      if (entry.value?.kind === 'this' || entry.value?.kind === 'env') {
         whereParts.push(adapter === 'sqlite' ? '0' : 'FALSE');
       }
       continue;
@@ -571,7 +571,7 @@ export function buildSelectByColumnIn(
       parent: plan.parent,
     });
     if (resolved === undefined) {
-      if (entry.value?.kind === 'this') {
+      if (entry.value?.kind === 'this' || entry.value?.kind === 'env') {
         whereParts.push(adapter === 'sqlite' ? '0' : 'FALSE');
       }
       continue;
@@ -855,7 +855,7 @@ function resolvePlannerBinder(
 ): unknown {
   const trimmed = binder.trim();
   if (!trimmed) return undefined;
-  if (trimmed.startsWith('$')) {
+  if (trimmed.startsWith('$') || trimmed.startsWith('{')) {
     const mapping = parseSqlMapping(`_: ${trimmed}`);
     return resolveMappingValue(mapping.entries[0]?.value, ctx);
   }
@@ -866,12 +866,12 @@ function resolvePlannerBinder(
   return undefined;
 }
 
-/** Bare `$args.where` / `$this.x` path entry (whole-value binder, not `col: $args.x`). */
+/** Bare `$args.where` / `$this.x` / `$env.x` path entry (whole-value binder, not `col: $args.x`). */
 function isBareVarPath(entry: SqlMappingEntry): boolean {
   return Boolean(
     entry.key.startsWith('$') &&
     entry.value &&
-    (entry.value.kind === 'args' || entry.value.kind === 'this'),
+    (entry.value.kind === 'args' || entry.value.kind === 'this' || entry.value.kind === 'env'),
   );
 }
 
@@ -916,9 +916,9 @@ function appendStructuredFilters(
         params,
         filterOpts,
       );
-    } else if (entry.value?.kind === 'this') {
-      // Structured `$this` binder with missing parent → fail closed (no rows).
-      // Omitted client `$args.where` stays valid for unfiltered lists.
+    } else if (entry.value?.kind === 'this' || entry.value?.kind === 'env') {
+      // Structured `$this` / `$env` binder with missing parent/env → fail closed
+      // (no rows). Omitted client `$args.where` stays valid for unfiltered lists.
       whereParts.push(sqlFalse(adapter));
     }
   }

@@ -1,4 +1,6 @@
 import { type Logger } from '@graphql-hive/logger';
+import { process } from '@graphql-mesh/cross-helpers';
+import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import type { MeshFetch } from '@graphql-mesh/types';
 import { defaultImportFn, readFileOrUrl } from '@graphql-mesh/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
@@ -125,11 +127,13 @@ export function loadSOAPSubgraph(subgraphName: string, options: SOAPSubgraphLoad
       bodyAlias: options.bodyAlias,
       soapHeaders: options.soapHeaders,
     });
+    const resolvedSource =
+      stringInterpolator.parse(options.source, { env: process.env }) ?? options.source;
     return {
       name: subgraphName,
       schema$: handleMaybePromise(
         () =>
-          readFileOrUrl<string>(options.source, {
+          readFileOrUrl<string>(resolvedSource, {
             allowUnknownExtensions: true,
             cwd,
             fetch,
@@ -140,7 +144,7 @@ export function loadSOAPSubgraph(subgraphName: string, options: SOAPSubgraphLoad
         // locations resolve relative to the importing document.
         wsdl =>
           handleMaybePromise(
-            () => soapLoader.loadWSDL(wsdl, options.source),
+            () => soapLoader.loadWSDL(wsdl, resolvedSource),
             () => soapLoader.buildSchema(),
           ),
       ),

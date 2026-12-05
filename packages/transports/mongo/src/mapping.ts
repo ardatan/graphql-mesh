@@ -19,7 +19,12 @@ export function parseMongoMapping(source: string | null | undefined): ParsedMong
 
 export function resolveMappingValue(
   value: MongoMappingValue | undefined,
-  ctx: { args?: Record<string, unknown>; parent?: unknown; literals?: Record<string, unknown> },
+  ctx: {
+    args?: Record<string, unknown>;
+    parent?: unknown;
+    literals?: Record<string, unknown>;
+    env?: Record<string, string | undefined>;
+  },
 ): unknown {
   if (!value) return undefined;
   switch (value.kind) {
@@ -35,6 +40,13 @@ export function resolveMappingValue(
     case 'this': {
       return getPath(
         ctx.parent as Record<string, unknown> | undefined,
+        value.path || [mappingStringValue(value)],
+      );
+    }
+    case 'env': {
+      const env = ctx.env ?? (typeof process !== 'undefined' ? process.env : undefined);
+      return getPath(
+        env as Record<string, unknown> | undefined,
         value.path || [mappingStringValue(value)],
       );
     }
@@ -224,8 +236,33 @@ function parseBlock(
       return { entries, next: i + 1 };
     }
 
+    if (expectClosing === false && text[i] === '{') {
+      const braced = readBracedBinder(text, i);
+      if (braced) {
+        entries.push({
+          key: braced.raw,
+          value: braced.value,
+        });
+        i = skipWs(text, braced.next);
+        continue;
+      }
+    }
+
     if (text.startsWith('...', i)) {
       const afterDots = skipWs(text, i + 3);
+      if (afterDots < text.length && text[afterDots] === '{') {
+        const rhs = readBracedBinder(text, afterDots);
+        if (!rhs || rhs.value.kind !== 'args') {
+          throw new Error(`Spread target must be $args / $this path at ${i}`);
+        }
+        entries.push({
+          key: `...${rhs.raw}`,
+          value: rhs.value,
+          spread: true,
+        });
+        i = skipWs(text, rhs.next);
+        continue;
+      }
       if (afterDots >= text.length || text[afterDots] !== '$') {
         throw new Error(`Expected "$" after "..." in Mongo mapping at ${i}`);
       }
@@ -316,6 +353,12 @@ function parseBlock(
     }
     i = skipWs(text, i + 1);
     if (i < text.length && text[i] === '{') {
+      const braced = readBracedBinder(text, i);
+      if (braced) {
+        entries.push({ key: key.value, value: braced.value });
+        i = skipWs(text, braced.next);
+        continue;
+      }
       const nested = parseBlock(text, i + 1, true);
       entries.push({ key: key.value, children: nested.entries });
       i = skipWs(text, nested.next);
@@ -369,6 +412,26 @@ function parseBlock(
   return { entries, next: i };
 }
 
+function readBracedBinder(
+  text: string,
+  start: number,
+): { raw: string; value: MongoMappingValue; next: number } | null {
+  if (text[start] !== '{') return null;
+  const m = /^\{\s*\$?(args|env)((?:\.[A-Za-z_][A-Za-z0-9_]*)+)\s*\}/.exec(text.slice(start));
+  if (!m) return null;
+  const head = m[1] as 'args' | 'env';
+  const segments = m[2].slice(1).split('.');
+  return {
+    raw: `$${head}.${segments.join('.')}`,
+    value: {
+      kind: head,
+      value: segments.join('.'),
+      path: segments,
+    },
+    next: start + m[0].length,
+  };
+}
+
 function readPseudoOrPath(
   text: string,
   start: number,
@@ -405,6 +468,17 @@ function readPseudoOrPath(
       value: {
         kind: 'this',
         value: segments.slice(1).join('.') || 'this',
+        path: segments.slice(1),
+      },
+      next: path.next,
+    };
+  }
+  if (head === 'env') {
+    return {
+      raw,
+      value: {
+        kind: 'env',
+        value: segments.slice(1).join('.') || 'env',
         path: segments.slice(1),
       },
       next: path.next,

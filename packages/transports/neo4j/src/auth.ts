@@ -166,6 +166,18 @@ export interface Neo4JCustomAuth {
   parameters?: any;
 }
 
+function interpolateEnv(value: string): string;
+function interpolateEnv(value: string | undefined): string | undefined;
+function interpolateEnv(value: string | undefined): string | undefined {
+  if (value == null) return value;
+  // Only replace `{env.NAME}` / `{$env.NAME}`. The general interpolator strips
+  // unknown `{…}` placeholders, which would corrupt literal passwords like `pa{ss}word`.
+  return value.replace(/\{\s*\$?env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}/g, (_match, name: string) => {
+    const envVal = globalThis.process?.env?.[name];
+    return envVal == null ? '' : String(envVal);
+  });
+}
+
 /**
  * Convert Mesh {@link Neo4JAuthOpts} into a `neo4j-driver` {@link AuthToken}.
  * Missing opts become an unauthenticated token (`scheme: "none"`).
@@ -176,17 +188,21 @@ export function getAuthFromOpts(authOpts: Neo4JAuthOpts | null | undefined): Aut
   }
   switch (authOpts.type) {
     case 'basic':
-      return neo4j.auth.basic(authOpts.username, authOpts.password, authOpts.realm);
+      return neo4j.auth.basic(
+        interpolateEnv(authOpts.username),
+        interpolateEnv(authOpts.password),
+        interpolateEnv(authOpts.realm),
+      );
     case 'kerberos':
-      return neo4j.auth.kerberos(authOpts.base64EncodedTicket);
+      return neo4j.auth.kerberos(interpolateEnv(authOpts.base64EncodedTicket));
     case 'bearer':
-      return neo4j.auth.bearer(authOpts.base64EncodedToken);
+      return neo4j.auth.bearer(interpolateEnv(authOpts.base64EncodedToken));
     case 'custom':
       return neo4j.auth.custom(
-        authOpts.principal,
-        authOpts.credentials,
-        authOpts.realm,
-        authOpts.scheme,
+        interpolateEnv(authOpts.principal),
+        interpolateEnv(authOpts.credentials),
+        interpolateEnv(authOpts.realm),
+        interpolateEnv(authOpts.scheme),
         authOpts.parameters,
       );
   }

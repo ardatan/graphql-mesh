@@ -290,7 +290,12 @@ export function argsFromFieldArgTemplates(
     for (const expr of collectResolveToArgStrings(value)) {
       for (const key of getInterpolationKeys(expr)) {
         const normalized =
-          key === 'args' || key.startsWith('args.') || key.startsWith('args[')
+          key === 'args' ||
+          key.startsWith('args.') ||
+          key.startsWith('args[') ||
+          key === '$args' ||
+          key.startsWith('$args.') ||
+          key.startsWith('$args[')
             ? normalizePrefixedBrackets(key, 'args')
             : key;
         if (!normalized || normalized === 'args' || !normalized.startsWith('args.')) {

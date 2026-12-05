@@ -16,6 +16,7 @@ import {
 } from 'graphql-scalars';
 import type { Pool as PgPool } from 'pg';
 import { path as pathHelper } from '@graphql-mesh/cross-helpers';
+import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import {
   inferAdapterFromConnectionString,
   resolveConnectionStringFromEnv,
@@ -209,14 +210,28 @@ export interface LoadSqlSubgraphOpts extends Pick<
  */
 export async function loadGraphQLSchemaFromSql(subgraphName: string, opts: LoadSqlSubgraphOpts) {
   const naming: SqlNaming = { ...createDefaultNaming(), ...opts.naming };
-  const withEndpoint = resolveOptsEndpoint(opts);
+  const rawEndpoint = opts.endpoint;
+  const hasTemplateEndpoint = typeof rawEndpoint === 'string' && rawEndpoint.includes('{');
+  let introspectOpts = opts;
+  if (hasTemplateEndpoint) {
+    const parsedEndpoint = stringInterpolator.parse(rawEndpoint, {
+      env: typeof process !== 'undefined' ? process.env : {},
+    });
+    // Fail closed: an unset whole-value `$env`/`{env}` must not fall back to
+    // `DATABASE_URL` / pool URI and introspect a different database.
+    if (!parsedEndpoint) {
+      throw new Error(`loadSqlSubgraph endpoint "${rawEndpoint}" resolved to an empty value`);
+    }
+    introspectOpts = { ...opts, endpoint: parsedEndpoint };
+  }
+  const withEndpoint = resolveOptsEndpoint(introspectOpts);
   const adapter = resolveAdapter(withEndpoint);
   const resolved: LoadSqlSubgraphOpts & { adapter: SqlAdapter } = {
     ...withEndpoint,
     adapter,
   };
   const meta = applyTableFieldsFilter(await introspect(resolved), opts.tableFields);
-  const location = resolveLocation(resolved); // may be undefined for pgPool-only + injected client
+  const location = hasTemplateEndpoint ? rawEndpoint : resolveLocation(resolved); // may be undefined for pgPool-only + injected client
   const schemaComposer = new SchemaComposer();
 
   schemaComposer.add(GraphQLBigInt);
@@ -635,7 +650,9 @@ export async function loadGraphQLSchemaFromSql(subgraphName: string, opts: LoadS
   extensions.directives ||= {};
   // Use caller opts (not `resolved`) so inferred adapter is not stamped into
   // `@transport(options)` when `location` already implies the dialect.
-  const transportOptions = buildTransportOptions(withEndpoint, adapter);
+  const transportOptions = buildTransportOptions(withEndpoint, adapter, {
+    preserveSqliteCwd: hasTemplateEndpoint,
+  });
   extensions.directives.transport = {
     subgraph: subgraphName,
     kind: 'sql',
@@ -753,6 +770,7 @@ export function resolveAdapter(opts: LoadSqlSubgraphOpts): SqlAdapter {
 function buildTransportOptions(
   opts: LoadSqlSubgraphOpts,
   adapter: SqlAdapter,
+  flags?: { preserveSqliteCwd?: boolean },
 ): SqlTransportOptions {
   // Only stamp `adapter` when the caller set it explicitly. Runtime already
   // infers from `@transport(location)` (`postgres://`, `mysql://`, `file:…`, …).
@@ -765,6 +783,14 @@ function buildTransportOptions(
   if (opts.ssl) options.ssl = opts.ssl;
   if (opts.schema) options.schema = opts.schema;
   if (opts.softDelete?.column) options.softDelete = opts.softDelete;
+  // Templated sqlite locations stay relative until runtime; carry the loader
+  // cwd so resolveSqlitePath matches introspection (non-templates are absolutized
+  // in resolveLocation before emit). `opts.endpoint` here is already interpolated,
+  // so use the compose-time template flag instead of looking for `{`.
+  if (flags?.preserveSqliteCwd && adapter === 'sqlite') {
+    const cwd = opts.cwd || (typeof process !== 'undefined' ? process.cwd() : undefined);
+    if (cwd) options.cwd = cwd;
+  }
   return options;
 }
 

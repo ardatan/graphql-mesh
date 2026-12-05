@@ -1,5 +1,6 @@
 import neo4j from 'neo4j-driver';
 import { type Logger } from '@graphql-hive/logger';
+import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import type { Neo4JAuthOpts } from './auth.js';
 import { getAuthFromOpts } from './auth.js';
 
@@ -44,7 +45,9 @@ export interface Neo4JDriverOpts {
  * Uses `useBigInt: true` so integer properties survive GraphQL coercion.
  */
 export function getDriverFromOpts(opts: Neo4JDriverOpts) {
-  return neo4j.driver(opts.endpoint, getAuthFromOpts(opts.auth), {
+  const endpoint =
+    stringInterpolator.parse(opts.endpoint, { env: globalThis.process?.env }) ?? opts.endpoint;
+  return neo4j.driver(endpoint, getAuthFromOpts(opts.auth), {
     useBigInt: true,
     logging: opts.log && {
       logger: (level, message) => opts.log[level](message),
