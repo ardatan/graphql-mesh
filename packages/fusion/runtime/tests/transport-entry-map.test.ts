@@ -234,6 +234,53 @@ describe('getTransportEntryMapUsingFusionAndFederationDirectives', () => {
     expect(events).toEqual([{ data: { itemCreated: { id: '1', name: 'Widget' } } }]);
   });
 
+  it.each([
+    {
+      name: 'a synchronous throw',
+      publish: () => {
+        throw new Error('publish failed');
+      },
+    },
+    { name: 'a rejected promise', publish: () => Promise.reject(new Error('publish failed')) },
+  ])(
+    'ignores @pubsubPublish failures from $name without failing the mutation',
+    async ({ publish }) => {
+      const { supergraphSdl, unifiedGraph } = buildPubSubSupergraph(
+        'https://specs.graphql-mesh.dev/pubsub/v0.1',
+      );
+      const publishCalls: unknown[] = [];
+      const pubsub = {
+        publish(topic: string, payload: unknown) {
+          publishCalls.push({ topic, payload });
+          return publish();
+        },
+        subscribe: () => (async function* () {})(),
+      };
+      const { executor } = handleFederationSupergraph({
+        unifiedGraph,
+        getUnifiedGraphSDL: () => supergraphSdl,
+        onSubgraphExecute() {
+          return { data: { createItem: { id: '1', name: 'Widget' } } };
+        },
+      });
+      const result = await executor({
+        document: parse(/* GraphQL */ `
+          mutation {
+            createItem(name: "Widget") {
+              id
+              name
+            }
+          }
+        `),
+        context: { pubsub },
+      });
+      expect(result).toEqual({ data: { createItem: { id: '1', name: 'Widget' } } });
+      expect(publishCalls).toEqual([
+        { topic: 'item_created', payload: { id: '1', name: 'Widget' } },
+      ]);
+    },
+  );
+
   it('rejects older supergraphs importing pubsub directives from core/v0.1', () => {
     const { supergraphSdl, unifiedGraph } = buildPubSubSupergraph(
       'https://specs.graphql-mesh.dev/core/v0.1',

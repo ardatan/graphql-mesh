@@ -1245,6 +1245,12 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     it.each([
       { name: 'an async predicate resolving to false', predicate: () => Promise.resolve(false) },
       { name: 'a rejecting predicate', predicate: () => Promise.reject(new Error('nope')) },
+      {
+        name: 'a predicate that throws synchronously',
+        predicate: (): boolean => {
+          throw new Error('nope');
+        },
+      },
       { name: 'a non-true truthy result', predicate: () => 'yes' },
     ])('skips events when filterBy yields $name', async ({ predicate }) => {
       const delivered: unknown[] = [];
