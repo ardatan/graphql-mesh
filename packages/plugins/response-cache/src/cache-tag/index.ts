@@ -4,6 +4,12 @@ export { applyCacheTagExecuteHooks } from './execute.js';
 export { collectQueryFieldCacheTags } from './query-tags.js';
 export { getSchemaCacheTagHints, type SchemaCacheTagHints } from './schema-hints.js';
 export {
+  buildResponseForwardIndexKey,
+  buildResponseReverseIndexKey,
+  parseResponseIdFromIndexSuffix,
+  RESPONSE_INDEX_OWNER_SEP,
+} from './index-keys.js';
+export {
   createResponseIndexEntry,
   getCacheTagEntryId,
   invalidateResponseCacheByTags,

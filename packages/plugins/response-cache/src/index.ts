@@ -32,9 +32,12 @@ import { useResponseCache } from '@graphql-yoga/plugin-response-cache';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import {
   applyCacheTagExecuteHooks,
+  buildResponseForwardIndexKey,
+  buildResponseReverseIndexKey,
   createResponseIndexEntry,
   getCacheTagEntryId,
   invalidateResponseCacheByTags,
+  parseResponseIdFromIndexSuffix,
 } from './cache-tag/index.js';
 
 export { invalidateResponseCacheByTags };
@@ -614,6 +617,12 @@ function getCacheForResponseCache(
     },
     set(responseId, data, entities, ttl) {
       const ttlConfig = Number.isFinite(ttl) ? { ttl: ttl / 1000 } : undefined;
+      // Consume pending tags before any backend write so a synchronous set() failure
+      // cannot leave orphaned Map entries for this responseId.
+      const tags = pendingTagsByCacheKey?.get(responseId);
+      if (tags) {
+        pendingTagsByCacheKey.delete(responseId);
+      }
       const jobs: PromiseLike<void>[] = [];
       const job = meshCache.set(`response-cache:${responseId}`, data, ttlConfig);
       if (isPromise(job)) {
@@ -627,12 +636,12 @@ function getCacheForResponseCache(
       for (const { typename, id } of entities) {
         const entryId = `${typename}.${id}`;
         const job1 = meshCache.set(
-          `response-cache:${entryId}:${responseId}`,
+          buildResponseForwardIndexKey(entryId, responseId, owner),
           indexEntry,
           ttlConfig,
         );
         const job2 = meshCache.set(
-          `response-cache:${responseId}:${entryId}`,
+          buildResponseReverseIndexKey(responseId, entryId, owner),
           indexEntry,
           ttlConfig,
         );
@@ -643,21 +652,19 @@ function getCacheForResponseCache(
           jobs.push(job2);
         }
       }
-      const tags = pendingTagsByCacheKey?.get(responseId);
       if (tags) {
-        pendingTagsByCacheKey?.delete(responseId);
         for (const tag of tags) {
           if (tag.length === 0) {
             continue;
           }
           const entryId = getCacheTagEntryId(tag);
           const job1 = meshCache.set(
-            `response-cache:${entryId}:${responseId}`,
+            buildResponseForwardIndexKey(entryId, responseId, owner),
             indexEntry,
             ttlConfig,
           );
           const job2 = meshCache.set(
-            `response-cache:${responseId}:${entryId}`,
+            buildResponseReverseIndexKey(responseId, entryId, owner),
             indexEntry,
             ttlConfig,
           );
@@ -688,7 +695,12 @@ function getCacheForResponseCache(
           cacheEntriesToDelete => {
             const jobs: PromiseLike<any>[] = [];
             for (const cacheEntryName of cacheEntriesToDelete) {
-              const responseId = cacheEntryName.slice(prefix.length);
+              const responseId = parseResponseIdFromIndexSuffix(
+                cacheEntryName.slice(prefix.length),
+              );
+              if (!responseId) {
+                continue;
+              }
               responseIdsToCheck.add(responseId);
               const job = meshCache.delete(cacheEntryName);
               if (isPromise(job)) {

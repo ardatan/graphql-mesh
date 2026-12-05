@@ -351,9 +351,12 @@ describe('Federation @cacheTag edge cases', () => {
     const tagEntryId = '$tag.item-race';
     const forwardKeysBefore = await asyncCache.getKeysByPrefix(`response-cache:${tagEntryId}:`);
     expect(forwardKeysBefore).toHaveLength(1);
-    const responseId = forwardKeysBefore[0].slice(`response-cache:${tagEntryId}:`.length);
-    const ownerBefore = (await asyncCache.get(forwardKeysBefore[0])) as { o?: string };
-    expect(typeof ownerBefore?.o).toBe('string');
+    const beforeKey = forwardKeysBefore[0];
+    const beforeSuffix = beforeKey.slice(`response-cache:${tagEntryId}:`.length);
+    expect(beforeSuffix.includes('::')).toBe(true);
+    const responseId = beforeSuffix.slice(0, beforeSuffix.indexOf('::'));
+    const ownerBefore = beforeSuffix.slice(beforeSuffix.indexOf('::') + 2);
+    expect(ownerBefore.length).toBeGreaterThan(0);
 
     // While invalidation has deleted the payload but not yet cleaned indexes, refill the same
     // responseId so cleanup would otherwise wipe the replacement's indexes.
@@ -369,10 +372,15 @@ describe('Federation @cacheTag edge cases', () => {
     afterPayloadDelete = null;
 
     const forwardKeysAfter = await asyncCache.getKeysByPrefix(`response-cache:${tagEntryId}:`);
-    expect(forwardKeysAfter).toEqual([`response-cache:${tagEntryId}:${responseId}`]);
-    const ownerAfter = (await asyncCache.get(forwardKeysAfter[0])) as { o?: string };
-    expect(typeof ownerAfter?.o).toBe('string');
-    expect(ownerAfter.o).not.toBe(ownerBefore.o);
+    expect(forwardKeysAfter).toHaveLength(1);
+    expect(forwardKeysAfter[0]).not.toBe(beforeKey);
+    expect(forwardKeysAfter[0].startsWith(`response-cache:${tagEntryId}:${responseId}::`)).toBe(
+      true,
+    );
+    const ownerAfter = forwardKeysAfter[0].slice(
+      `response-cache:${tagEntryId}:${responseId}::`.length,
+    );
+    expect(ownerAfter).not.toBe(ownerBefore);
 
     expect((await exec(query, variables)).extensions?.responseCache).toMatchObject({
       hit: true,
@@ -385,5 +393,81 @@ describe('Federation @cacheTag edge cases', () => {
       hit: false,
       didCache: true,
     });
+  });
+
+  it('still indexes tags on a later write after a synchronous payload set failure', async () => {
+    const store = new Map<string, unknown>();
+    let failPayloadOnce = true;
+
+    const flakyCache: KeyValueCache = {
+      get(key) {
+        return store.get(key) as any;
+      },
+      set(key, value) {
+        if (
+          failPayloadOnce &&
+          key.startsWith('response-cache:') &&
+          !key.includes('$tag.') &&
+          key.split(':').length === 2
+        ) {
+          failPayloadOnce = false;
+          throw new Error('sync payload write failure');
+        }
+        store.set(key, value);
+      },
+      delete(key) {
+        return store.delete(key);
+      },
+      getKeysByPrefix(prefix) {
+        return [...store.keys()].filter(key => key.startsWith(prefix));
+      },
+    };
+
+    const schema = createSchema({
+      typeDefs: /* GraphQL */ `
+        directive @cacheTag(format: String!) repeatable on FIELD_DEFINITION | OBJECT
+        type Query {
+          hello: String! @cacheTag(format: "hello")
+        }
+      `,
+      resolvers: {
+        Query: {
+          hello: () => 'hi',
+        },
+      },
+    });
+
+    const yoga = createYoga({
+      schema,
+      plugins: [
+        useMeshResponseCache({
+          cache: flakyCache,
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+        }),
+      ],
+    });
+
+    const exec = async () => {
+      const res = await yoga.fetch('http://localhost/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '{ hello }' }),
+      });
+      return { status: res.status, body: (await res.json()) as ExecutionResult };
+    };
+
+    const first = await exec();
+    expect(
+      first.status === 500 ||
+        first.body.errors?.some(e => String(e.message).includes('sync payload write failure')),
+    ).toBe(true);
+
+    const second = await exec();
+    expect(second.status).toBe(200);
+    expect(second.body.errors).toBeUndefined();
+    expect(second.body.extensions?.responseCache).toMatchObject({ hit: false, didCache: true });
+    const tagKeys = await flakyCache.getKeysByPrefix('response-cache:$tag.hello:');
+    expect(tagKeys.length).toBeGreaterThan(0);
   });
 });
