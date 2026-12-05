@@ -73,11 +73,11 @@ directive @cacheControl(
 ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
 ```
 
-| Argument        | Meaning                                                                                                          | Gateway today |
-| --------------- | ---------------------------------------------------------------------------------------------------------------- | ------------- |
-| `maxAge`        | Time to live in **seconds**. `0` means a response that includes this type or field is never cached               | Honored       |
-| `scope`         | `PUBLIC` (default) or `PRIVATE`. A `PRIVATE` type, field, or abstract return type is cached only with a session  | Honored       |
-| `inheritMaxAge` | Accepted so Apollo-style definitions validate and compose. It does not make a type or field inherit a parent TTL | No effect     |
+| Argument        | Meaning                                                                                                                                                     | Gateway today |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `maxAge`        | Time to live in **seconds**. `0` means a response that includes this type or field is never cached                                                          | Honored       |
+| `scope`         | `PUBLIC` (default) or `PRIVATE`. A `PRIVATE` type, field, or abstract return type is cached only with a session                                             | Honored       |
+| `inheritMaxAge` | Drops `maxAge` on the same coordinate; skips that coordinate's TTL and interface-field TTL inheritance. It does not implement Apollo parent-TTL inheritance | Honored       |
 
 | Location           | Effect                                                                                                                     | Gateway today |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------- | ------------- |
@@ -88,10 +88,11 @@ directive @cacheControl(
 
 Hive Gateway runs the Mesh response cache plugin (`@graphql-mesh/plugin-response-cache`) on top of
 the Envelop and Yoga plugin for `responseCaching`. It reads `maxAge` and `scope` on all four
-locations. `inheritMaxAge` is accepted and has no effect on caching: with the current plugin, adding
-`inheritMaxAge: true` to a type or field changed no TTL in testing, so do not rely on it. A `maxAge`
-of `0` is kept and means never cache. A `NaN` TTL is ignored, and an infinite TTL counts as no
-constraint.
+locations. `inheritMaxAge: true` clears `maxAge` on that same coordinate (so `maxAge: 0` with
+`inheritMaxAge: true` does not keep "never cache"), ignores a configured TTL for that coordinate,
+and on a field stops inheriting an interface field's `maxAge`. It does not implement Apollo's
+parent-TTL inheritance. A bare `maxAge` of `0` is kept and means never cache. A `NaN` TTL is
+ignored, and an infinite TTL counts as no constraint.
 
 ### What the gateway does with it
 
@@ -277,7 +278,7 @@ interface Node @cacheControl(maxAge: 30) {
 type Product implements Node @key(fields: "id") @cacheControl(maxAge: 60) {
   id: ID!
   name: String!
-  # Accepted so Apollo-style schemas compose; it has no effect on caching today
+  # Clears any maxAge on this field and skips interface-field TTL inheritance for it
   seller: Seller @cacheControl(inheritMaxAge: true)
 }
 
@@ -298,18 +299,19 @@ type Query {
 
 What this gives you on the gateway:
 
-| Query selects                      | Cached for                                            |
-| ---------------------------------- | ----------------------------------------------------- |
-| `search(term: "a") { __typename }` | 10 seconds (the union hint)                           |
-| `node(id: "1") { id }`             | 30 seconds (lowest of the `Node` 30 and `Product` 60) |
-| `product { id name }`              | 60 seconds                                            |
-| `product { id seller { id } }`     | 60 seconds (`inheritMaxAge` changes nothing)          |
+| Query selects                      | Cached for                                                  |
+| ---------------------------------- | ----------------------------------------------------------- |
+| `search(term: "a") { __typename }` | 10 seconds (the union hint)                                 |
+| `node(id: "1") { id }`             | 30 seconds (lowest of the `Node` 30 and `Product` 60)       |
+| `product { id name }`              | 60 seconds                                                  |
+| `product { id seller { id } }`     | 60 seconds (`Product` type TTL; `seller` adds no field TTL) |
 
 <Callout type="info">
   Gateway-only setups can skip the directive and set TTLs and scopes with `ttlPerSchemaCoordinate`
-  and `scopePerSchemaCoordinate`. Keys can be a type (`Product`), a field (`Query.topProducts`), or
-  a Mesh selector with `*` such as `Query.*`. Config TTLs are in milliseconds, directive `maxAge` is
-  in seconds.
+  and `scopePerSchemaCoordinate`. TTL keys can be a type (`Product`), a field (`Query.topProducts`),
+  or a Mesh selector with `*` such as `Query.*`. Scope keys must be exact types or fields (`Product`
+  or `Product.costPrice`); `Product.*` does not expand for scope. Config TTLs are in milliseconds,
+  directive `maxAge` is in seconds.
 </Callout>
 
 ## Related

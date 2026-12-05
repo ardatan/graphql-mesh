@@ -45,15 +45,15 @@ Apollo's [`@apollo/subgraph`](https://www.npmjs.com/package/@apollo/subgraph) al
 `buildSubgraphSchema` for Federation wiring, plus Mesh directive execution (protocol transports,
 Connect in-process, entity hops). The jobs differ in what each package executes:
 
-|                     | **`@apollo/subgraph`**                                                                                    | **`@graphql-mesh/subgraph`**                                                                                                                   |
-| ------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Job                 | Make a **hand-coded** GraphQL schema Federation-compatible                                                | Same Federation wiring job, **plus** execute Mesh directives / Mesh spec on **Mesh subgraph SDL**                                              |
-| Typical input       | `[{ typeDefs, resolvers }]` or SDL + your resolver map                                                    | Same module shape (`{ typeDefs, resolvers }` / array) **or** bare Mesh SDL (`string` / `DocumentNode` / `GraphQLSchema`); Mesh opts in 2nd arg |
-| What you write      | Field resolvers + `__resolveReference` for entities                                                       | Mostly directives on SDL; optional `resolvers` on the schema module for fields you own in code                                                 |
-| Federation plumbing | Adds Fed types / directives (`_Entity`, `_Any`, ...) and wires `_entities` from your `__resolveReference` | Wires entity entry from Fed `@lookup` / `@is` / `@internal` (one-object) and Type Merging `@merge` (list/batch)                                |
-| HTTP/REST Connect   | `@connect` / `@source` may appear in SDL; **Router executes** Connectors, not this library                | `@connect` / `@source` run via Mesh transports in **this** subgraph process; Connectors are also native on Apollo Router                       |
-| Mesh protocols      | Not in scope (`@sql`, `@protobuf__rpc`, `@transport`, ...)                                                | First-class: `@transport` + protocol / Connect directive executors                                                                             |
-| When to use         | Pure GraphQL subgraph with code resolvers                                                                 | Mesh Generate / Generate-then-edit / Hand-write SDL as a Yoga (or any) Federation subgraph                                                     |
+|                     | **`@apollo/subgraph`**                                                                                    | **`@graphql-mesh/subgraph`**                                                                                                                      |
+| ------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Job                 | Make a **hand-coded** GraphQL schema Federation-compatible                                                | Same Federation wiring job, **plus** execute Mesh directives / Mesh spec on **Mesh subgraph SDL**                                                 |
+| Typical input       | `[{ typeDefs, resolvers }]` or SDL + your resolver map                                                    | Same module shape (`{ typeDefs, resolvers }` / array) **or** bare Mesh SDL (`string` / `DocumentNode` / `GraphQLSchema`); Mesh opts in 2nd arg    |
+| What you write      | Field resolvers + `__resolveReference` for entities                                                       | Mostly directives on SDL; optional `resolvers` on the schema module for fields you own in code                                                    |
+| Federation plumbing | Adds Fed types / directives (`_Entity`, `_Any`, ...) and wires `_entities` from your `__resolveReference` | Wires `_entities` from Fed `@lookup` / `@is` / `@internal` and from `__resolveReference` you supply; Mesh `@merge` fields stay plain Query fields |
+| HTTP/REST Connect   | `@connect` / `@source` may appear in SDL; **Router executes** Connectors, not this library                | `@connect` / `@source` run via Mesh transports in **this** subgraph process; Connectors are also native on Apollo Router                          |
+| Mesh protocols      | Not in scope (`@sql`, `@protobuf__rpc`, `@transport`, ...)                                                | First-class: `@transport` + protocol / Connect directive executors                                                                                |
+| When to use         | Pure GraphQL subgraph with code resolvers                                                                 | Mesh Generate / Generate-then-edit / Hand-write SDL as a Yoga (or any) Federation subgraph                                                        |
 
 Use **`@apollo/subgraph`** when the subgraph is ordinary GraphQL you implement in resolvers. Use
 **`@graphql-mesh/subgraph`** when the subgraph SDL already carries Mesh / Connect / protocol
@@ -215,23 +215,30 @@ import { createYoga } from 'graphql-yoga'
 import { buildSubgraphSchema } from '@graphql-mesh/subgraph'
 import { readFileSync } from 'node:fs'
 
-const typeDefs = readFileSync('./subgraph.graphql', 'utf8')
+async function main() {
+  const typeDefs = readFileSync('./subgraph.graphql', 'utf8')
 
-// Prefer await: return is MaybePromise when transports wire async
-const schema = await buildSubgraphSchema(
-  {
-    typeDefs
-    // optional GraphQL resolvers for fields you own in code
-    // resolvers: { ... },
-  },
-  {
-    // Mesh runtime: fetch / transport context for @transport and protocol directives
-    // fetch: globalThis.fetch,
-  }
-)
+  // Prefer await: return is MaybePromise when transports wire async
+  const schema = await buildSubgraphSchema(
+    {
+      typeDefs
+      // optional GraphQL resolvers for fields you own in code
+      // resolvers: { ... },
+    },
+    {
+      // Mesh runtime: fetch / transport context for @transport and protocol directives
+      // fetch: globalThis.fetch,
+    }
+  )
 
-createServer(createYoga({ schema })).listen(4002)
-console.log('Subgraph ready on http://localhost:4002/graphql')
+  createServer(createYoga({ schema })).listen(4002)
+  console.log('Subgraph ready on http://localhost:4002/graphql')
+}
+
+main().catch(err => {
+  console.error(err)
+  process.exit(1)
+})
 ```
 
 ```bash
@@ -348,17 +355,19 @@ Details: [Serve Subgraph](/v2/serve-subgraph) / [Protobuf / gRPC](/v2/protocols/
 
 From the SDL directives, `buildSubgraphSchema` builds executable behavior:
 
-| SDL / directive family                                           | Runtime role                                                             |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| <DirectiveRef name="transport" />                                | Which Mesh transport runs for this subgraph                              |
-| <DirectiveRef name="connect" /> / <DirectiveRef name="source" /> | HTTP/REST Connectors mapping                                             |
-| Protocol directives (`@sql`, `@protobuf__rpc`, ...)              | Protocol transports                                                      |
-| Federation `@lookup` / `@is` / `@internal`                       | Entity entry fields that return **one object**                           |
-| Type Merging <DirectiveRef name="merge" />                       | **List / batch** entity entry fields (when `@lookup` is one-object only) |
-| Federation <DirectiveRef name="key" />                           | Entity keys for Federation                                               |
+| SDL / directive family                                           | Runtime role                                                      |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------- |
+| <DirectiveRef name="transport" />                                | Which Mesh transport runs for this subgraph                       |
+| <DirectiveRef name="connect" /> / <DirectiveRef name="source" /> | HTTP/REST Connectors mapping                                      |
+| Protocol directives (`@sql`, `@protobuf__rpc`, ...)              | Protocol transports                                               |
+| Federation `@lookup` / `@is` / `@internal`                       | Entity entry fields that wire `Query._entities` (one-object hops) |
+| Type Merging <DirectiveRef name="merge" />                       | Stays a plain Query field; does **not** wire `_entities`          |
+| Federation <DirectiveRef name="key" />                           | Entity keys for Federation                                        |
 
-Prefer Federation `@lookup` / `@is` / `@internal` for one-object entity entry fields. Use Mesh
-`@merge` only for list/batch hops -- [Directives: @lookup](/v2/directives#lookup) /
+Prefer Federation `@lookup` / `@is` / `@internal` for one-object entity entry fields that should
+feed `_entities`. Mesh `@merge` fields are ordinary Query fields here: supply `__resolveReference`
+on the entity type, or use `@lookup`, when a gateway must resolve representations through this
+process -- [Directives: @lookup](/v2/directives#lookup) /
 [Directives: @merge](/v2/directives#merge).
 
 <Callout type="info">
