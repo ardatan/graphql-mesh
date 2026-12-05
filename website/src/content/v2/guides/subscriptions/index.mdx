@@ -69,7 +69,7 @@ directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
 
 | Argument      | On                 | Meaning                                                                                          |
 | ------------- | ------------------ | ------------------------------------------------------------------------------------------------ |
-| `pubsubTopic` | both               | Topic name. On `@pubsubOperation` it may interpolate `{$args.*}`, `{context.*}`, `{$env.*}`      |
+| `pubsubTopic` | both               | Topic name. On `@pubsubOperation` it may interpolate `{$args.*}`, `{$context.*}`, `{$env.*}`       |
 | `filterBy`    | `@pubsubOperation` | JavaScript expression over `root` (the event payload), `args`, `context`, `info`; must be `true` |
 | `result`      | `@pubsubOperation` | Path into the event payload to use as the field value (applied by Hive Gateway)                  |
 | `subgraph`    | `@pubsubOperation` | Subgraph name stamp that loaders add; hand-written SDL can omit it                               |

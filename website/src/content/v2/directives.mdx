@@ -421,21 +421,72 @@ Guide: [Schema extensions](/v2/guides/schema-extensions).
 extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
 ```
 
-| Arg                    | Meaning                                                            |
-| ---------------------- | ------------------------------------------------------------------ |
-| `sourceName`           | Target subgraph name                                               |
-| `sourceTypeName`       | Usually `Query`                                                    |
-| `sourceFieldName`      | Field to call on that type                                         |
-| `sourceArgs`           | Map of source args (`{ id: "{root.id}" }`, ...)                    |
-| `keyField` / `keysArg` | Batch: take parent `keyField` values into a list arg on the source |
-| `valueKeyField`        | Batch: match returned objects by this field to parent keys         |
-| `requiredSelectionSet` | Parent fields needed before delegation                             |
-| `pubsubTopic`          | Subscription / webhook wiring without a subgraph target            |
-| `filterBy`             | Optional JS-ish filter for pubsub payloads                         |
+| Arg                        | Meaning                                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------ |
+| `sourceName`               | Target subgraph name                                                                             |
+| `sourceTypeName`           | Usually `Query`                                                                                  |
+| `sourceFieldName`          | Field to call on that type                                                                       |
+| `sourceArgsSelection`      | [JSONSelection](#resolveTo-jsonSelection) mapping `$this` / `$args` into source field arguments  |
+| `additionalArgsSelection`  | Extra JSONSelection merged beside `batch.keys` on the batch delegation path                    |
+| `resultSelection`          | JSONSelection mapping the subgraph response onto this field (Connectors-style response `selection`) |
+| `batch`                    | Batch join: `keys`, `arg`, and `value` (see below)                                               |
+| `requiredSelectionSet`     | Parent fields Mesh must select before delegation                                                 |
+| `pubsubTopic`              | Subscription / webhook wiring without a subgraph target                                          |
+| `filterBy`                 | Optional JS expression for pubsub payloads (`root`, `args`, `context`, `info`; must be `true`)   |
+
+<a id="resolveTo-jsonSelection" />
+
+### JSONSelection on `@resolveTo`
+
+`sourceArgsSelection`, `additionalArgsSelection`, and `resultSelection` use the same
+[Connectors JSONSelection](https://www.apollographql.com/docs/graphos/connectors/mapping) dialect as
+<DirectiveRef name="connect" /> `selection`, with these runtime binders:
+
+| Binder     | Meaning on `@resolveTo`                                              |
+| ---------- | -------------------------------------------------------------------- |
+| `$this`    | Parent object (the GraphQL object that owns the field)               |
+| `$args`    | Arguments on the field annotated with `@resolveTo`                   |
+| `$context` | Mesh GraphQL **execution** context (not Connectors `@context`)     |
+| `$env`     | Environment map                                                      |
+
+For `resultSelection`, the root value is the subgraph delegation payload before GraphQL field
+projection. Deeper JSONSelection operators (`->match`, nested objects, lists) follow the Connectors
+mapping guide: [Selection mapping](/v2/guides/selection-mapping).
+
+Mesh also interpolates `{$env}`, `{$args}`, `{$context}`, and `{$this}` inside string args such as
+`pubsubTopic` and HTTP headers -- see
+[Mesh string interpolation](/v2/guides/selection-mapping#mesh-string-interpolation).
+
+### Scenario: single-id delegation
+
+`Book.authorId` becomes `Query.authorById(id:)` on the Authors subgraph:
+
+```graphql
+extend type Book {
+  author: Author
+    @resolveTo(
+      sourceName: "authors"
+      sourceTypeName: "Query"
+      sourceFieldName: "authorById"
+      sourceArgsSelection: "id: $this.authorId"
+      requiredSelectionSet: "{ authorId }"
+    )
+}
+```
+
+Nested input objects use the same JSONSelection object syntax:
+
+```graphql
+sourceArgsSelection: """
+input: { id: $this.authorId }
+"""
+```
 
 ### Scenario: batch join by foreign key
 
-Books carry `authorId`; Authors expose `authors(ids:)`:
+Books carry `authorId`; Authors expose `authors(ids:)`. `batch.keys` collects each parent's foreign
+key; `batch.arg` names the list argument on the source field; `batch.value` names the field on each
+returned row used to match parents (defaults to the entity key when omitted).
 
 ```graphql
 extend type Book {
@@ -444,8 +495,7 @@ extend type Book {
       sourceName: "authors"
       sourceTypeName: "Query"
       sourceFieldName: "authors"
-      keyField: "authorId"
-      keysArg: "ids"
+      batch: { keys: "$this.authorId", arg: "ids", value: "id" }
     )
 }
 ```
@@ -462,9 +512,25 @@ extend type SearchResult {
       sourceName: "strapi"
       sourceTypeName: "Query"
       sourceFieldName: "products"
-      keyField: "sku"
-      keysArg: "filters.SKU.in"
-      valueKeyField: "SKU"
+      batch: { keys: "$this.sku", arg: "filters.SKU.in", value: "SKU" }
+    )
+}
+```
+
+### Scenario: shaping the subgraph response
+
+When the source field returns a wrapper object, map it with `resultSelection`:
+
+```graphql
+extend type Book {
+  author: Author
+    @resolveTo(
+      sourceName: "authors"
+      sourceTypeName: "Query"
+      sourceFieldName: "authorSearch"
+      sourceArgsSelection: "id: $this.authorId"
+      resultSelection: "items { id name }"
+      requiredSelectionSet: "{ authorId }"
     )
 }
 ```

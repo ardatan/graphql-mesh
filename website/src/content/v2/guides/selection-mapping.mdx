@@ -39,6 +39,26 @@ rename fields or rewrite a mapping.
 Exact operators (`->split`, `->match`, `->get`, ...) are part of **Connect JSONSelection**. SQL /
 Mongo / Protobuf dialects reuse `$args` / `$this` but not the full Apollo expression language.
 
+<a id="mesh-string-interpolation" />
+
+## Mesh string interpolation
+
+Some Mesh core directives interpolate **string** arguments at runtime (for example `@resolveTo`
+`pubsubTopic`, Connect `http` paths, and `operationHeaders`). v2 docs use only these forms:
+
+| Form           | Resolves to                                                          |
+| -------------- | -------------------------------------------------------------------- |
+| `{$env.NAME}`  | Value from the Mesh environment map                                  |
+| `{$args.name}` | Argument on the GraphQL field being resolved                         |
+| `{$context.x}` | Mesh GraphQL **execution** context (`context` in resolvers)          |
+| `{$this.field}`| Field on the parent object (`root` in resolvers)                     |
+
+`$context` here is the Mesh gateway execution context -- not Apollo Connectors
+[`@context`](https://www.apollographql.com/docs/graphos/connectors/context) variables. For mapping
+subgraph calls on `@resolveTo`, prefer JSONSelection binders (`$this`, `$args`, `$context`, `$env`)
+on `sourceArgsSelection` / `resultSelection` instead of braced strings; see
+[Directives: `@resolveTo`](/v2/directives#resolveTo).
+
 ## Connect HTTP (`selection` + URL / body)
 
 <DirectiveRef name="connect" /> maps HTTP responses with Connectors `selection`, and puts path /

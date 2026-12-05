@@ -41,7 +41,7 @@ the same prefix. See [PubSub Engines](/v2/guides/subscriptions/pubsub-engines).
 
 | Argument      | Meaning                                                                                                     |
 | ------------- | ----------------------------------------------------------------------------------------------------------- |
-| `pubsubTopic` | Topic to listen on. `{$args.id}`, `{context.*}`, and `{$env.*}` are interpolated                            |
+| `pubsubTopic` | Topic to listen on. `{$args.id}`, `{$context.*}`, and `{$env.*}` are interpolated                          |
 | `filterBy`    | JavaScript expression with `root` (the payload), `args`, `context`, `info`. Only `true` lets an event pass  |
 | `result`      | Path into the payload that becomes the field value. Hive Gateway applies it; `buildSubgraphSchema` does not |
 | `subgraph`    | Name stamp added by loaders; hand-written SDL can omit it                                                   |

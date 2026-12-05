@@ -283,7 +283,9 @@ extend type Book {
       sourceTypeName: "Query"
       sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
       requiredSelectionSet: "{ authorId }"
-      sourceArgs: { input: { id: "{root.authorId}" } }
+      sourceArgsSelection: """
+      input: { id: $this.authorId }
+      """
     )
 }
 ```
