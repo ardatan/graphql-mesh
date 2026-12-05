@@ -1,5 +1,5 @@
 ---
-'@graphql-mesh/json-selection': minor
+'@graphql-mesh/json-selection': patch
 '@graphql-mesh/transport-connect': patch
 ---
 
