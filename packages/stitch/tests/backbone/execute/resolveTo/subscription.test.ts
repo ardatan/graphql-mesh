@@ -4219,6 +4219,144 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       });
     });
 
+    it('hydrates when a repeated client selection has nested argument mismatches', async () => {
+      const profileLookups: Array<{ id: string; filter: unknown; limit?: number }> = [];
+      const productsSub = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          input ProfileFilter {
+            a: Int!
+            b: Int!
+          }
+          type Friend {
+            id: ID!
+          }
+          type Profile {
+            id: ID!
+            bio: String!
+            friends(limit: Int!): [Friend!]!
+          }
+          type Product {
+            id: ID!
+            profile(filter: ProfileFilter!): Profile
+          }
+          type Query {
+            productById(id: ID!): Product
+          }
+        `,
+        resolvers: {
+          Query: {
+            productById: (_: unknown, { id }: { id: string }) => ({ id }),
+          },
+          Product: {
+            profile: (parent: { id: string }, { filter }: { filter: unknown }) => {
+              profileLookups.push({ id: parent.id, filter });
+              return {
+                id: `fetched-${parent.id}`,
+                bio: 'Fetched Bio',
+                friends: Array.from({ length: 10 }, (_, i) => ({ id: `f${i + 1}` })),
+              };
+            },
+          },
+        },
+      });
+      const summarySub = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            summarize(profileId: ID!): String!
+          }
+        `,
+        resolvers: {
+          Query: {
+            summarize: (_: unknown, { profileId }: { profileId: string }) =>
+              `Summary(${profileId})`,
+          },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: productsSub,
+            name: 'products',
+            merge: {
+              Product: {
+                selectionSet: '{ id }',
+                fieldName: 'productById',
+                args: ({ id }: { id: string }) => ({ id }),
+              },
+            },
+          },
+          { schema: summarySub, name: 'summary' },
+        ],
+        typeDefs: [
+          RESOLVE_TO_TYPEDEFS,
+          /* GraphQL */ `
+            extend schema {
+              subscription: Subscription
+            }
+            extend type Product {
+              summary: String!
+                @resolveTo(
+                  sourceName: "summary"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "summarize"
+                  requiredSelectionSet: """
+                  {
+                    profile(filter: { b: 2, a: 1 }) {
+                      friends(limit: 10) {
+                        id
+                      }
+                    }
+                  }
+                  """
+                  sourceArgs: { profileId: "{root.profile.id}" }
+                )
+            }
+            type Subscription {
+              newProduct: Product! @resolveTo(pubsubTopic: "new_product")
+            }
+          `,
+        ],
+      });
+
+      profileLookups.length = 0;
+      const result = await firstEvent(
+        schema,
+        /* GraphQL */ `
+          subscription {
+            newProduct {
+              id
+              profile(filter: { a: 1, b: 2 }) {
+                bio
+              }
+              profile(filter: { a: 1, b: 2 }) {
+                friends(limit: 1) {
+                  id
+                }
+              }
+              summary
+            }
+          }
+        `,
+        'new_product',
+        {
+          id: '9',
+          profile: {
+            id: 'p-inline',
+            bio: 'Inline Bio',
+            friends: [{ id: 'f1' }],
+          },
+        },
+      );
+      expect(result.errors).toBeUndefined();
+      // First matching profile has only bio; second has friends(limit:1) while
+      // the dependency needs friends(limit:10). Must hydrate, not skip.
+      expect(profileLookups.length).toBeGreaterThanOrEqual(1);
+      expect(result.data?.newProduct).toMatchObject({
+        id: '9',
+        summary: expect.stringContaining('Summary('),
+      });
+    });
+
     it('preserves ancestor fragment type guards across nested non-merged, merged, abstract, and batched hops', async () => {
       const authorLookups: string[] = [];
       const batchAuthorLookups: string[][] = [];

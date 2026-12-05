@@ -65,6 +65,7 @@ import {
   stableStringifyContext,
 } from './contextArguments.js';
 import { defineDataProperty } from './execute/hydrateEventPayload.js';
+import { planHasActiveConcreteResolveToWrite } from './execute/resolveTo/activeConcreteHop.js';
 import { executeResolveToBatchFetch } from './execute/resolveTo/batch.js';
 import { executeSubscription, findRootSubscription } from './execute/resolveTo/subscription.js';
 import {
@@ -74,11 +75,7 @@ import {
   prepareResolveToWriteValue,
   resolveToHopReturnType,
 } from './execute/resolveTo/write.js';
-import {
-  ancestorsMatchTypeGuards,
-  parentAndAncestorsMatchTypeGuards,
-  parentMatchesTypeGuard,
-} from './execute/typeGuards.js';
+import { parentAndAncestorsMatchTypeGuards, parentMatchesTypeGuard } from './execute/typeGuards.js';
 import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
@@ -3336,7 +3333,14 @@ function executeFetchNode(
             node.subschema,
             node.resolveToWrite?.operation,
           ) &&
-          planHasActiveConcreteResolveToWrite(ctx, p.__typename, responseKey, path, ancestors)
+          planHasActiveConcreteResolveToWrite(
+            ctx,
+            p.__typename,
+            responseKey,
+            path,
+            ancestors,
+            clientFieldNode,
+          )
         ) {
           continue;
         }
@@ -5020,88 +5024,6 @@ export function parentMatchesIslandType(
   }
   const runtime = schema.getType(tn);
   return isObjectType(runtime) && isTypeSubTypeOf(schema, runtime, parentType);
-}
-
-/** Plan flattenPaths share the same parent location as `abstractPath`. */
-function resolveToWriteFlattenPathsOverlap(
-  concretePaths: PathSegment[][] | undefined,
-  abstractPath: PathSegment[],
-): boolean {
-  if (!concretePaths?.length) {
-    return abstractPath.length === 0;
-  }
-  for (const cp of concretePaths) {
-    if (cp.length === abstractPath.length && cp.every((seg, i) => seg === abstractPath[i])) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * True when the plan includes an *active* resolveToWrite hop for `responseKey`
- * whose parentTypeName is exactly `concreteTypeName`: runIf must pass and
- * flattenPaths must match the abstract hop's parent path. Skipped `@include` /
- * different-path concretes do not suppress the interface Fetch.
- */
-function planHasActiveConcreteResolveToWrite(
-  ctx: BackboneExecutionContext,
-  concreteTypeName: string | undefined,
-  responseKey: string,
-  abstractFlattenPath: PathSegment[],
-  ancestors?: readonly object[],
-): boolean {
-  const planRoot = ctx.planRoot;
-  if (!planRoot || !concreteTypeName) {
-    return false;
-  }
-  const stack: StitchPlanNode[] = [planRoot];
-  while (stack.length) {
-    const n = stack.pop()!;
-    if (
-      n.kind === 'Fetch' &&
-      n.resolveToWrite?.responseKey === responseKey &&
-      n.parentTypeName === concreteTypeName &&
-      parentMatchesTypeGuard({ __typename: concreteTypeName }, n.parentTypeGuard, ctx.schema) &&
-      (ancestors == null ||
-        ancestorsMatchTypeGuards(ancestors, n.ancestorTypeGuards, ctx.schema)) &&
-      evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
-      resolveToWriteFlattenPathsOverlap(n.flattenPaths, abstractFlattenPath)
-    ) {
-      return true;
-    }
-    // Concrete batch `@resolveTo` (keysArg) must also suppress the abstract hop.
-    if (
-      n.kind === 'BatchFetch' &&
-      n.resolveToBatch?.responseKey === responseKey &&
-      n.resolveToBatch.parentTypeName === concreteTypeName &&
-      parentMatchesTypeGuard({ __typename: concreteTypeName }, n.parentTypeGuard, ctx.schema) &&
-      (ancestors == null ||
-        ancestorsMatchTypeGuards(ancestors, n.ancestorTypeGuards, ctx.schema)) &&
-      evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
-      resolveToWriteFlattenPathsOverlap(
-        n.aliases.flatMap(a => a.flattenPaths),
-        abstractFlattenPath,
-      )
-    ) {
-      return true;
-    }
-    if (n.kind === 'Parallel' || n.kind === 'Sequence') {
-      for (const c of n.nodes) {
-        stack.push(c);
-      }
-    } else if (n.kind === 'Condition') {
-      // Same arm selection as collectExecutableHops / the scheduler.
-      const value = ensureVariableValue(ctx.variableValues, n.condition, ctx.variableDefaults);
-      const taken = value === true ? n.ifClause : n.elseClause;
-      if (taken) {
-        stack.push(taken);
-      }
-    } else if ('continue' in n && n.continue) {
-      stack.push(n.continue);
-    }
-  }
-  return false;
 }
 
 /**

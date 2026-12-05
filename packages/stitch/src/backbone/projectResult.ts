@@ -236,6 +236,8 @@ export function projectDataToOperation(
         field ?? null,
         contextValue,
         [responseKey],
+        operation,
+        rootType,
       );
     } catch (err) {
       projected[responseKey] = null;
@@ -279,6 +281,10 @@ function projectValue(
   contextValue?: any,
   /** Response path for function-throw errors. */
   responsePath: ReadonlyArray<string | number> = [],
+  /** Operation for complete resolver info during sync abstract fallback. */
+  operation?: OperationDefinitionNode,
+  /** Parent output type for complete resolver info during sync abstract fallback. */
+  parentType?: GraphQLNamedType,
 ): any {
   if (value == null) {
     return value;
@@ -307,6 +313,8 @@ function projectValue(
           itemFieldConfig,
           contextValue,
           itemPath,
+          operation,
+          parentType,
         );
       } catch (err) {
         if (!listItemTypeIsNullable(fieldConfig?.type)) {
@@ -455,11 +463,11 @@ function projectValue(
       variableValues,
       fieldNodes,
       fieldName: fieldNodes[0]?.name.value ?? '',
-      returnType: runtimeType,
-      parentType: runtimeType,
+      returnType: fieldConfig?.type ?? runtimeType,
+      parentType: parentType ?? runtimeType,
       path,
-      rootValue: undefined,
-      operation: undefined,
+      rootValue: parent,
+      operation,
     } as unknown as GraphQLResolveInfo);
   } else if (typeof value.__typename === 'string') {
     const t = schema.getType(value.__typename);
@@ -500,6 +508,8 @@ function projectValue(
         result,
         contextValue,
         responsePath,
+        operation,
+        parentType,
       );
     }
     throw new GraphQLError(
@@ -563,6 +573,8 @@ function projectValue(
         field ?? null,
         contextValue,
         nestedPath,
+        operation,
+        objectType,
       );
     } catch (err) {
       // Nullable nested field: null only this key so siblings (e.g. viewer.name)
@@ -628,6 +640,8 @@ function projectInterfaceObjectValue(
   result: ExecutionResult,
   contextValue?: any,
   responsePath: ReadonlyArray<string | number> = [],
+  operation?: OperationDefinitionNode,
+  parentType?: GraphQLNamedType,
 ): Record<string, any> {
   const projected = Object.create(null);
   const abstractFields =
@@ -665,6 +679,8 @@ function projectInterfaceObjectValue(
         field ?? null,
         contextValue,
         nestedPath,
+        operation,
+        parentType ?? abstractType,
       );
     } catch (err) {
       if (field?.type != null && isNonNullType(field.type as GraphQLOutputType)) {

@@ -149,17 +149,26 @@ function fieldArgsSignature(field: FieldNode): string {
  * True when `depSelections` includes an argued field whose response key matches
  * a client field with a different argument signature (recursively). Used so
  * canonical root args cannot hide nested arg mismatches after canonicalize.
+ *
+ * Repeated client selections that share a response key are all compared (for
+ * example two `profile(...)` fields under the same parent), not only the first.
  */
 function nestedSelectionArgsConflict(
   depSelections: readonly SelectionNode[],
   clientSelections: readonly SelectionNode[],
   fragments: Record<string, FragmentDefinitionNode> = {},
 ): boolean {
-  const clientFieldsByKey = new Map<string, FieldNode>();
+  const clientFieldsByKey = new Map<string, FieldNode[]>();
   const collectClientFields = (selections: readonly SelectionNode[]): void => {
     for (const selection of selections) {
       if (selection.kind === Kind.FIELD) {
-        clientFieldsByKey.set(selection.alias?.value ?? selection.name.value, selection);
+        const key = selection.alias?.value ?? selection.name.value;
+        const list = clientFieldsByKey.get(key);
+        if (list) {
+          list.push(selection);
+        } else {
+          clientFieldsByKey.set(key, [selection]);
+        }
       } else if (selection.kind === Kind.INLINE_FRAGMENT) {
         collectClientFields(selection.selectionSet.selections);
       } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
@@ -191,26 +200,28 @@ function nestedSelectionArgsConflict(
       continue;
     }
     const key = selection.alias?.value ?? selection.name.value;
-    const clientField = clientFieldsByKey.get(key);
-    if (clientField == null) {
+    const clientFields = clientFieldsByKey.get(key);
+    if (clientFields == null || !clientFields.length) {
       continue;
     }
-    if (
-      fieldArgsSignature(selection) &&
-      fieldArgsSignature(selection) !== fieldArgsSignature(clientField)
-    ) {
-      return true;
+    const depArgsSig = fieldArgsSignature(selection);
+    for (const clientField of clientFields) {
+      if (depArgsSig && depArgsSig !== fieldArgsSignature(clientField)) {
+        return true;
+      }
     }
-    if (
-      selection.selectionSet != null &&
-      clientField.selectionSet != null &&
-      nestedSelectionArgsConflict(
-        selection.selectionSet.selections,
-        clientField.selectionSet.selections,
-        fragments,
-      )
-    ) {
-      return true;
+    if (selection.selectionSet != null) {
+      const nestedClientSelections = clientFields.flatMap(cf => cf.selectionSet?.selections ?? []);
+      if (
+        nestedClientSelections.length &&
+        nestedSelectionArgsConflict(
+          selection.selectionSet.selections,
+          nestedClientSelections,
+          fragments,
+        )
+      ) {
+        return true;
+      }
     }
   }
   return false;
@@ -513,21 +524,26 @@ function resolveOne<TContext extends Record<string, any>>(
         }
       }
       // Root args can match after canonicalize while nested argued fields
-      // differ (friends(limit:10) vs friends(limit:1)). Treat that as missing.
-      const matchingClient = clientFields.find(
-        cf => (cf.alias?.value ?? cf.name.value) === depKey && cf.name.value === dep.name.value,
-      );
-      if (
-        matchingClient?.selectionSet != null &&
-        dep.selectionSet != null &&
-        nestedSelectionArgsConflict(
-          dep.selectionSet.selections,
-          matchingClient.selectionSet.selections,
-          info.fragments,
-        )
-      ) {
-        dependencyMissing.push(dep);
-        continue;
+      // differ (friends(limit:10) vs friends(limit:1)). Compare every repeated
+      // client selection that shares the dependency response key.
+      if (dep.selectionSet != null) {
+        const matchingClients = clientFields.filter(
+          cf => (cf.alias?.value ?? cf.name.value) === depKey && cf.name.value === dep.name.value,
+        );
+        const nestedClientSelections = matchingClients.flatMap(
+          cf => cf.selectionSet?.selections ?? [],
+        );
+        if (
+          nestedClientSelections.length &&
+          nestedSelectionArgsConflict(
+            dep.selectionSet.selections,
+            nestedClientSelections,
+            info.fragments,
+          )
+        ) {
+          dependencyMissing.push(dep);
+          continue;
+        }
       }
       // Skip only when the dependency selection is fully present at its
       // response key. Own properties set to undefined and partial nested

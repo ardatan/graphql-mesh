@@ -1,8 +1,12 @@
 import {
   getNamedType,
+  getNullableType,
+  GraphQLError,
   isAbstractType,
   isInterfaceType,
   isLeafType,
+  isListType,
+  isNonNullType,
   isObjectType,
   Kind,
   type FieldNode,
@@ -21,6 +25,16 @@ import { resolveLocalFieldResult } from '../../resolveLocalFieldResult.js';
 import { readResolveToConfig } from '../plan/resolveTo/config.js';
 import type { PathSegment, StitchPlanNode } from '../types.js';
 import { resolveAbstractObjectType } from './resolveAbstractType.js';
+
+function pathKeys(path: { prev?: any; key: string | number } | undefined): Array<string | number> {
+  const keys: Array<string | number> = [];
+  let current = path;
+  while (current) {
+    keys.unshift(current.key);
+    current = current.prev;
+  }
+  return keys;
+}
 
 /**
  * Shallow own-property copy that keeps prototype, symbols and non-enumerable
@@ -165,7 +179,12 @@ export function stampEventTypename(
   schema: GraphQLSchema,
   context: unknown,
   info: GraphQLResolveInfo,
-  opts?: { alwaysClone?: boolean; stampConcrete?: boolean },
+  opts?: {
+    alwaysClone?: boolean;
+    stampConcrete?: boolean;
+    /** Collect path-located errors for nullable list items that failed typing. */
+    onItemError?: (index: number, error: unknown) => void;
+  },
 ): MaybePromise<unknown> {
   if (payload == null || typeof payload !== 'object') {
     return payload;
@@ -177,15 +196,30 @@ export function stampEventTypename(
     return payload;
   }
   if (Array.isArray(payload)) {
+    const listType = fieldType != null ? getNullableType(fieldType) : undefined;
+    const itemType =
+      listType != null && isListType(listType) ? (listType.ofType as GraphQLOutputType) : fieldType;
+    const itemNonNull = itemType != null && isNonNullType(itemType);
     let changed = false;
     const mapped: unknown[] = [];
     try {
-      for (const item of payload) {
-        const next = stampEventTypename(item, fieldType, schema, context, info, opts);
-        if (next !== item) {
+      for (let index = 0; index < payload.length; index++) {
+        const item = payload[index];
+        try {
+          const next = stampEventTypename(item, itemType, schema, context, info, opts);
+          if (next !== item) {
+            changed = true;
+          }
+          mapped.push(next);
+        } catch (error) {
+          void Promise.allSettled(mapped.filter(isPromise));
+          if (itemNonNull) {
+            throw error;
+          }
+          opts?.onItemError?.(index, error);
           changed = true;
+          mapped.push(null);
         }
-        mapped.push(next);
       }
     } catch (error) {
       // Observe promises already produced so a later sync throw cannot leave
@@ -194,7 +228,24 @@ export function stampEventTypename(
       throw error;
     }
     if (mapped.some(isPromise)) {
-      return Promise.all(mapped);
+      return Promise.all(
+        mapped.map((entry, index) =>
+          isPromise(entry)
+            ? entry.then(undefined, error => {
+                if (itemNonNull) {
+                  throw error instanceof GraphQLError
+                    ? error
+                    : new GraphQLError(error instanceof Error ? error.message : String(error), {
+                        path: [...(info.path ? pathKeys(info.path) : []), index],
+                        originalError: error instanceof Error ? error : undefined,
+                      });
+                }
+                opts?.onItemError?.(index, error);
+                return null;
+              })
+            : entry,
+        ),
+      );
     }
     return changed || opts?.alwaysClone ? mapped : payload;
   }

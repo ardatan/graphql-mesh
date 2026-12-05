@@ -1,0 +1,84 @@
+import {
+  buildSchema,
+  GraphQLObjectType,
+  parse,
+  type FieldNode,
+  type SelectionSetNode,
+} from 'graphql';
+import {
+  fieldSelectionCovers,
+  selectionSetCovers,
+} from '../../../src/backbone/plan/selectionCovers';
+import {
+  ancestorTypeGuardsCanOverlap,
+  ancestorTypeGuardsImpliedBy,
+} from '../../../src/backbone/plan/typeGuards';
+
+describe('ancestor type guard overlap and selection coverage', () => {
+  const schema = buildSchema(/* GraphQL */ `
+    interface A {
+      id: ID!
+    }
+    interface B {
+      id: ID!
+    }
+    interface ExclusiveX {
+      id: ID!
+    }
+    interface ExclusiveY {
+      id: ID!
+    }
+    type Overlap implements A & B {
+      id: ID!
+    }
+    type OnlyX implements ExclusiveX {
+      id: ID!
+    }
+    type OnlyY implements ExclusiveY {
+      id: ID!
+    }
+    type Query {
+      _empty: String
+    }
+  `);
+
+  it('detects implication, partial overlap, and exclusive ancestor guards', () => {
+    const overlapA = [{ depth: 0, types: ['A'] }];
+    const overlapB = [{ depth: 0, types: ['B'] }];
+    const exclusiveX = [{ depth: 0, types: ['ExclusiveX'] }];
+    const exclusiveY = [{ depth: 0, types: ['ExclusiveY'] }];
+    const narrower = [{ depth: 0, types: ['Overlap'] }];
+
+    expect(ancestorTypeGuardsImpliedBy(schema, narrower, overlapA)).toBe(true);
+    expect(ancestorTypeGuardsImpliedBy(schema, overlapA, overlapB)).toBe(false);
+    expect(ancestorTypeGuardsImpliedBy(schema, overlapB, overlapA)).toBe(false);
+    expect(ancestorTypeGuardsCanOverlap(schema, overlapA, overlapB)).toBe(true);
+    expect(ancestorTypeGuardsCanOverlap(schema, exclusiveX, exclusiveY)).toBe(false);
+    expect(ancestorTypeGuardsImpliedBy(schema, exclusiveX, exclusiveY)).toBe(false);
+  });
+
+  it('requires concrete selection coverage before abstract suppression is safe', () => {
+    const abstractField = (parse('{ author { id } }').definitions[0] as any).selectionSet
+      .selections[0] as FieldNode;
+    const concretePartial = (parse('{ author { name } }').definitions[0] as any).selectionSet
+      .selections[0] as FieldNode;
+    const concreteFull = (parse('{ author { id name } }').definitions[0] as any).selectionSet
+      .selections[0] as FieldNode;
+
+    expect(fieldSelectionCovers(concretePartial, abstractField)).toBe(false);
+    expect(fieldSelectionCovers(concreteFull, abstractField)).toBe(true);
+    expect(
+      selectionSetCovers(
+        concreteFull.selectionSet as SelectionSetNode,
+        abstractField.selectionSet as SelectionSetNode,
+      ),
+    ).toBe(true);
+  });
+
+  it('treats Overlap as a concrete subtype of both A and B', () => {
+    const overlap = schema.getType('Overlap');
+    expect(overlap).toBeInstanceOf(GraphQLObjectType);
+    expect(schema.isSubType(schema.getType('A') as any, overlap as any)).toBe(true);
+    expect(schema.isSubType(schema.getType('B') as any, overlap as any)).toBe(true);
+  });
+});

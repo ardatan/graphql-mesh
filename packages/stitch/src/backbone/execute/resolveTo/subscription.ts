@@ -190,14 +190,27 @@ function eventTypeResolutionFailure(
   fieldType: GraphQLOutputType | undefined,
   err: unknown,
 ): ExecutionResult {
-  const error =
-    err instanceof GraphQLError
-      ? err
-      : new GraphQLError(err instanceof Error ? err.message : String(err), {
-          nodes: [node.fieldNode],
-          path: [node.responseKey],
-          originalError: err instanceof Error ? err : undefined,
-        });
+  const path = [node.responseKey];
+  let error: GraphQLError;
+  if (err instanceof GraphQLError) {
+    error =
+      err.path == null || err.path.length === 0
+        ? new GraphQLError(err.message, {
+            nodes: err.nodes ?? [node.fieldNode],
+            source: err.source,
+            positions: err.positions,
+            path,
+            originalError: err.originalError ?? err,
+            extensions: err.extensions,
+          })
+        : err;
+  } else {
+    error = new GraphQLError(err instanceof Error ? err.message : String(err), {
+      nodes: [node.fieldNode],
+      path,
+      originalError: err instanceof Error ? err : undefined,
+    });
+  }
   if (fieldType != null && isNonNullType(fieldType)) {
     return { data: null, errors: [error] };
   }
@@ -269,6 +282,7 @@ function applyEventAndContinue(
     ...info,
     rootValue: rawPayload,
   };
+  const stampItemErrors: GraphQLError[] = [];
   return handleMaybePromise(
     () =>
       stampEventTypename(
@@ -277,7 +291,28 @@ function applyEventAndContinue(
         baseCtx.schema,
         baseCtx.contextValue,
         eventInfo,
-        { alwaysClone: true, stampConcrete: true },
+        {
+          alwaysClone: true,
+          stampConcrete: true,
+          onItemError: (index, error) => {
+            stampItemErrors.push(
+              error instanceof GraphQLError
+                ? error.path == null || error.path.length === 0
+                  ? new GraphQLError(error.message, {
+                      nodes: error.nodes ?? [node.fieldNode],
+                      path: [node.responseKey, index],
+                      originalError: error.originalError ?? error,
+                      extensions: error.extensions,
+                    })
+                  : error
+                : new GraphQLError(error instanceof Error ? error.message : String(error), {
+                    nodes: [node.fieldNode],
+                    path: [node.responseKey, index],
+                    originalError: error instanceof Error ? error : undefined,
+                  }),
+            );
+          },
+        },
       ),
     payload => {
       if (isCancelled?.()) {
@@ -295,7 +330,7 @@ function applyEventAndContinue(
       const ctx: BackboneExecutionContext = {
         ...baseCtx,
         data: { [node.responseKey]: payload },
-        errors: [],
+        errors: [...stampItemErrors],
         entityByRepHash: new Map(),
         entityForks: undefined,
         abortRemainingHops: false,

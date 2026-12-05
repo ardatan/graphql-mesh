@@ -72,6 +72,7 @@ import {
 } from './plan/resolveTo/deps.js';
 import { readPubSubTopicConfig } from './plan/resolveTo/pubsubTopic.js';
 import {
+  ancestorTypeGuardsCanOverlap,
   ancestorTypeGuardsImpliedBy,
   concreteMatchesParentTypeGuard,
   descendGuardScope,
@@ -4584,19 +4585,25 @@ function unionAbstractResolveToSelectionsOntoConcrete(
       if (!concreteMatchesParentTypeGuard(schema, concreteType, abstract.parentTypeGuard)) {
         continue;
       }
-      // Absorb when concrete ancestor guards imply the abstract ones (narrower
-      // concrete covers the abstract selection). Strict key equality rejected
-      // ProductEvent+Book concretes absorbing unguarded / wider Event abstracts.
-      if (
-        !ancestorTypeGuardsImpliedBy(
-          schema,
+      // Absorb when concrete ancestor guards imply the abstract ones, or when
+      // the guards partially overlap (neither implies the other but some
+      // runtime parent can match both). Exclusive guards stay separate.
+      {
+        const concreteAncestorGuards =
           absorbed.kind === 'Fetch' || absorbed.kind === 'BatchFetch'
             ? absorbed.ancestorTypeGuards
-            : undefined,
+            : undefined;
+        const implies = ancestorTypeGuardsImpliedBy(
+          schema,
+          concreteAncestorGuards,
           abstract.ancestorTypeGuards,
-        )
-      ) {
-        continue;
+        );
+        const overlaps =
+          !implies &&
+          ancestorTypeGuardsCanOverlap(schema, concreteAncestorGuards, abstract.ancestorTypeGuards);
+        if (!implies && !overlaps) {
+          continue;
+        }
       }
       // Same contract already merged; only absorb across different sources.
       const aKey = localFieldHopContractKey(abstract);
@@ -5141,6 +5148,7 @@ function planMergedTypeFollowUps(
                 planCtx,
                 incompleteReasons,
                 concreteFragments,
+                opts,
               );
               if (childPlan) {
                 break;
@@ -5188,6 +5196,8 @@ function planMergedTypeFollowUps(
               childPath,
               planCtx,
               incompleteReasons,
+              undefined,
+              opts,
             );
             if (childPlan) {
               break;
@@ -5211,19 +5221,21 @@ function planMergedTypeFollowUps(
       // Non-merged nested type (Book under Author.books): still plan Islands
       // for gateway-local fields like Book.author @resolveTo.
       if (!stitchingInfo.mergedTypes[childTypeName]) {
-        const localIslands = planLocalFieldIslands(
-          schema,
-          stitchingInfo,
-          childTypeName,
-          nestedFieldNodes,
-          fragments,
-          variableValues,
-          childPath,
-          planCtx,
-          incompleteReasons,
-        );
-        for (const island of localIslands) {
-          stages.push(island);
+        if (!opts?.omitLocalFields) {
+          const localIslands = planLocalFieldIslands(
+            schema,
+            stitchingInfo,
+            childTypeName,
+            nestedFieldNodes,
+            fragments,
+            variableValues,
+            childPath,
+            planCtx,
+            incompleteReasons,
+          );
+          for (const island of localIslands) {
+            stages.push(island);
+          }
         }
         continue;
       }
@@ -5244,6 +5256,8 @@ function planMergedTypeFollowUps(
           childPath,
           planCtx,
           incompleteReasons,
+          undefined,
+          opts,
         );
         if (childPlan) {
           break;

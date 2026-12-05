@@ -218,7 +218,7 @@ export function ancestorTypeGuardsKey(guards: readonly AncestorTypeGuard[] | und
  * can absorb abstract selections whose wider ancestor guards it implies.
  *
  * Partial overlaps where neither implies the other return false (both hops
- * stay; runtime suppression keeps coverage without widening the concrete hop).
+ * stay; runtime suppression must check selection coverage separately).
  */
 export function ancestorTypeGuardsImpliedBy(
   schema: GraphQLSchema,
@@ -259,6 +259,38 @@ export function ancestorTypeGuardsImpliedBy(
       if (!covered) {
         return false;
       }
+    }
+  }
+  return true;
+}
+
+/**
+ * True when some runtime ancestor path can satisfy both guard sets at once
+ * (non-empty concrete intersection at every shared depth). Used so partially
+ * overlapping abstract/concrete hops still copy abstract selections onto the
+ * concrete hop for the overlap region.
+ */
+export function ancestorTypeGuardsCanOverlap(
+  schema: GraphQLSchema,
+  a: readonly AncestorTypeGuard[] | undefined,
+  b: readonly AncestorTypeGuard[] | undefined,
+): boolean {
+  if (!a?.length || !b?.length) {
+    return true;
+  }
+  const depths = new Set<number>();
+  for (const guard of a) {
+    depths.add(guard.depth);
+  }
+  for (const guard of b) {
+    depths.add(guard.depth);
+  }
+  for (const depth of depths) {
+    const aGuard = a.find(g => g.depth === depth);
+    const bGuard = b.find(g => g.depth === depth);
+    const typeNames = [...(aGuard?.types ?? []), ...(bGuard?.types ?? [])];
+    if (typeNames.length && !enclosingTypeConditionsIntersect(schema, typeNames)) {
+      return false;
     }
   }
   return true;
