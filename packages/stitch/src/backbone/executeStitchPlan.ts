@@ -3279,7 +3279,7 @@ function executeFetchNode(
       argsFromParent,
       argsFromFieldArgs,
       sourceArgTemplates,
-      sourceArgsSelection,
+      sourceArgsJsonSelection,
       clientFieldNode,
       resultPath,
       resultSelection,
@@ -3362,7 +3362,7 @@ function executeFetchNode(
     }
     const needsFieldArgs =
       templatesNeedFieldArgs(sourceArgTemplates) ||
-      Boolean(sourceArgsSelection?.includes('$args'));
+      Boolean(sourceArgsJsonSelection?.includes('$args'));
     let fieldArgs: Record<string, any> = {};
     if (
       clientFieldNode &&
@@ -3646,8 +3646,8 @@ function executeFetchNode(
               : fieldArgs[argsKey];
           }
         }
-        if (sourceArgsSelection?.trim()) {
-          const mapped = applyResolveToJsonSelection(sourceArgsSelection, resolverData);
+        if (sourceArgsJsonSelection?.trim()) {
+          const mapped = applyResolveToJsonSelection(sourceArgsJsonSelection, resolverData);
           if (mapped != null && typeof mapped === 'object' && !Array.isArray(mapped)) {
             Object.assign(args, mapped);
           } else if (mapped !== undefined) {

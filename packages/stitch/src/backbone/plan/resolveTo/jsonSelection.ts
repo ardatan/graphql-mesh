@@ -2,29 +2,81 @@ import type { GraphQLSchema } from 'graphql';
 import { applySelection, type ConnectSelectionExtras } from '@graphql-mesh/transport-connect/selection';
 import { parentFieldPathFromRootInterpolationKey } from './config.js';
 
-const BATCH_KEYS_SIMPLE =
-  /^(?:\$this\.)?([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)$/;
 const TOP_LEVEL_ARG_KEY = /(?:^|[\n\r])\s*([_A-Za-z][_0-9A-Za-z]*)\s*:/g;
 const THIS_DOT_PATH = /\$this\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
 const THIS_INLINE_FIELDS = /\$this\s*\{([^}]*)\}/g;
 const ARG_FROM_THIS_DOT =
   /([_A-Za-z][_0-9A-Za-z]*)\s*:\s*\$this\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
+const BATCH_SIMPLE_PATH = /\$batch\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/;
 
-export type ResolveToBatchJoinMapping = {
-  keys?: string;
-  arg?: string;
-  value?: string;
-};
+export function isResolveToJsonSourceArgs(sourceArgs: unknown): sourceArgs is string {
+  return typeof sourceArgs === 'string' && sourceArgs.trim().length > 0;
+}
 
-export function resolveToSelectionVars(resolverData: Record<string, any>): NonNullable<
-  ConnectSelectionExtras['vars']
-> {
-  return {
+export function resolveToJsonSourceArgsUsesBatch(selection: string): boolean {
+  return /\$batch\b/.test(selection);
+}
+
+export function resolveToJsonSourceArgsUsesThis(selection: string): boolean {
+  return /\$this\b/.test(selection);
+}
+
+/** Parent join-key path inferred from the first simple `$batch.path` reference. */
+export function joinKeyFieldFromBatchSourceArgs(selection: string | undefined): string | undefined {
+  if (!selection?.trim()) {
+    return undefined;
+  }
+  const m = selection.trim().match(BATCH_SIMPLE_PATH);
+  return m ? m[1] : undefined;
+}
+
+export function validateResolveToJsonSourceArgsMix(
+  selection: string,
+  locationLabel: string,
+  errors: string[],
+): void {
+  if (
+    resolveToJsonSourceArgsUsesBatch(selection) &&
+    resolveToJsonSourceArgsUsesThis(selection)
+  ) {
+    errors.push(
+      `@resolveTo on ${locationLabel} mixes $this and $batch in sourceArgs JSONSelection`,
+    );
+  }
+}
+
+/** When `$batch` is a parent list, `$batch.field` collects that field from each parent. */
+export function resolveToBatchVar(parents: Record<string, any>[]): Record<string, any> {
+  return new Proxy(parents, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && prop.length > 0 && !/^\d+$/.test(prop)) {
+        const out: any[] = [];
+        for (const item of target) {
+          out.push(item?.[prop]);
+        }
+        return out;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  }) as unknown as Record<string, any>;
+}
+
+export function resolveToSelectionVars(
+  resolverData: Record<string, any>,
+  batch?: unknown,
+): NonNullable<ConnectSelectionExtras['vars']> {
+  const vars: NonNullable<ConnectSelectionExtras['vars']> = {
     args: resolverData.args ?? Object.create(null),
     thisValue: resolverData.root,
     env: resolverData.env ?? Object.create(null),
     context: resolverData.context,
   };
+  if (batch !== undefined) {
+    vars.batch = Array.isArray(batch)
+      ? resolveToBatchVar(batch as Record<string, any>[])
+      : (batch as Record<string, any>);
+  }
+  return vars;
 }
 
 /** Evaluate a Connectors-style JSONSelection for `@resolveTo` (args or result mapping). */
@@ -32,29 +84,14 @@ export function applyResolveToJsonSelection(
   selection: string | undefined,
   resolverData: Record<string, any>,
   payloadRoot: unknown = Object.create(null),
+  batch?: unknown,
 ): unknown {
   if (selection == null || !String(selection).trim()) {
     return undefined;
   }
   return applySelection(String(selection).trim(), payloadRoot, {
-    vars: resolveToSelectionVars(resolverData),
+    vars: resolveToSelectionVars(resolverData, batch),
   });
-}
-
-/**
- * When `batch.keys` is a simple `$this.path` or dotted path, map to classic
- * `keyField`. Otherwise keep the full JSONSelection on `keyKeysSelection`.
- */
-export function simpleKeyFieldFromBatchKeys(keys: string | undefined): string | undefined {
-  if (keys == null || !keys.trim()) {
-    return undefined;
-  }
-  const trimmed = keys.trim();
-  if (/[\n{}]|->|\$\(/.test(trimmed)) {
-    return undefined;
-  }
-  const m = trimmed.match(BATCH_KEYS_SIMPLE);
-  return m ? m[1] : undefined;
 }
 
 /** Top-level subgraph argument names declared in a JSONSelection object body. */
@@ -117,36 +154,4 @@ export function parentPathsFromJsonSelection(
     }
   }
   return paths;
-}
-
-/** Merge `batch { keys, arg, value }` onto a classic resolveTo config shape. */
-export function expandResolveToBatchMapping<
-  T extends {
-    keyField?: string;
-    keysArg?: string;
-    valueKeyField?: string;
-    keyKeysSelection?: string;
-    batch?: ResolveToBatchJoinMapping;
-  },
->(config: T): T {
-  const batch = config.batch;
-  if (!batch || typeof batch !== 'object') {
-    return config;
-  }
-  const out = { ...config };
-  if (typeof batch.arg === 'string' && batch.arg.length) {
-    out.keysArg = out.keysArg ?? batch.arg;
-  }
-  if (typeof batch.value === 'string' && batch.value.length) {
-    out.valueKeyField = out.valueKeyField ?? batch.value;
-  }
-  if (typeof batch.keys === 'string' && batch.keys.length) {
-    const simple = simpleKeyFieldFromBatchKeys(batch.keys);
-    if (simple) {
-      out.keyField = out.keyField ?? simple;
-    } else {
-      out.keyKeysSelection = batch.keys;
-    }
-  }
-  return out;
 }

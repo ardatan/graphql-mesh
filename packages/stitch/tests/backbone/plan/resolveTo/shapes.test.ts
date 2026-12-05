@@ -472,7 +472,7 @@ describe('resolveTo arg shapes and validation', () => {
       const document = parse('{ targets { id complexDataItem { key } } }');
       const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
       expect(plan.incompleteReasons).toEqual([
-        '@resolveTo on field Target.complexDataItem specifies keysArg without keyField or batch.keys; batch @resolveTo requires a join key',
+        '@resolveTo on field Target.complexDataItem specifies keysArg without keyField; batch @resolveTo requires a join key',
       ]);
     });
 
@@ -486,7 +486,7 @@ describe('resolveTo arg shapes and validation', () => {
       const document = parse('{ targets { id complexDataItem { key } } }');
       const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
       expect(plan.incompleteReasons).toEqual([
-        '@resolveTo on field Target.complexDataItem specifies valueKeyField without keyField and keysArg; valueKeyField requires a batch @resolveTo',
+        '@resolveTo on field Target.complexDataItem specifies valueKeyField without a batch @resolveTo configuration',
       ]);
     });
 
@@ -1006,6 +1006,16 @@ describe('resolveTo arg shapes and validation', () => {
     ).toEqual({ id: 'p9', displayName: 'name-p9' });
   });
 
+  it('applyResolveToJsonSelection maps $batch field lists from parent objects', () => {
+    const mapped = applyResolveToJsonSelection(
+      'ids: $batch.authorId',
+      { root: { authorId: 'a1' }, args: {}, context: {}, env: {} },
+      Object.create(null),
+      [{ authorId: 'a1' }, { authorId: 'a2' }],
+    );
+    expect(mapped).toEqual({ ids: ['a1', 'a2'] });
+  });
+
   it('applyResolveToJsonSelection maps $this and $context into arg objects', () => {
     const mapped = applyResolveToJsonSelection(
       '{ id: $this.authorId locale: $context.locale }',
@@ -1014,7 +1024,7 @@ describe('resolveTo arg shapes and validation', () => {
     expect(mapped).toEqual({ id: 'p9', locale: 'de' });
   });
 
-  it('plans and executes @resolveTo sourceArgsSelection', async () => {
+  it('plans and executes @resolveTo string sourceArgs JSONSelection', async () => {
     const receivedArgs: Array<Record<string, any>> = [];
     const itemsSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
@@ -1072,11 +1082,12 @@ describe('resolveTo arg shapes and validation', () => {
       ],
       typeDefs: /* GraphQL */ `
         scalar JSONSelection
+        scalar ResolveToSourceArgs
         directive @resolveTo(
           sourceName: String
           sourceTypeName: String
           sourceFieldName: String
-          sourceArgsSelection: JSONSelection
+          sourceArgs: ResolveToSourceArgs
           result: String
         ) on FIELD_DEFINITION
         extend type Book {
@@ -1085,7 +1096,7 @@ describe('resolveTo arg shapes and validation', () => {
               sourceName: "Profiles"
               sourceTypeName: "Query"
               sourceFieldName: "profile"
-              sourceArgsSelection: """
+              sourceArgs: """
               {
                 id: $this.authorId
                 locale: $context.locale
@@ -1116,12 +1127,12 @@ describe('resolveTo arg shapes and validation', () => {
     const hop = findResolveToHop(plan.root, 'author');
     expect(hop?.kind).toBe('Fetch');
     if (hop?.kind === 'Fetch') {
-      expect(hop.resolveToWrite?.sourceArgsSelection).toMatch(/id:\s*\$this\.authorId/);
+      expect(hop.resolveToWrite?.sourceArgsJsonSelection).toMatch(/id:\s*\$this\.authorId/);
       expect(hop.resolveToWrite?.sourceArgTemplates).toBeUndefined();
       expect(hop.resolveToWrite?.resultPath).toBe('items.0');
       expect(hop.resolveToWrite?.argsFromParent).toEqual({ id: 'authorId' });
       expect(
-        applyResolveToJsonSelection(hop.resolveToWrite!.sourceArgsSelection!, {
+        applyResolveToJsonSelection(hop.resolveToWrite!.sourceArgsJsonSelection!, {
           root: { authorId: 'p9' },
           args: {},
           context: { locale: 'de' },
@@ -1141,7 +1152,7 @@ describe('resolveTo arg shapes and validation', () => {
     expect(receivedArgs).toEqual([{ id: 'p9', locale: 'de' }]);
   });
 
-  it('plans and executes @resolveTo batch join mapping block', async () => {
+  it('plans and executes @resolveTo $batch in sourceArgs', async () => {
     const received: Array<Record<string, any>> = [];
     const authorsSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
@@ -1195,17 +1206,13 @@ describe('resolveTo arg shapes and validation', () => {
         },
       ],
       typeDefs: /* GraphQL */ `
-        scalar JSONSelection
-        input ResolveToBatchJoinMapping {
-          keys: JSONSelection!
-          arg: String!
-          value: JSONSelection
-        }
+        scalar ResolveToSourceArgs
         directive @resolveTo(
           sourceName: String
           sourceTypeName: String
           sourceFieldName: String
-          batch: ResolveToBatchJoinMapping
+          sourceArgs: ResolveToSourceArgs
+          valueKeyField: String
         ) on FIELD_DEFINITION
         extend type Book {
           author: Author
@@ -1213,7 +1220,8 @@ describe('resolveTo arg shapes and validation', () => {
               sourceName: "Authors"
               sourceTypeName: "Query"
               sourceFieldName: "authors"
-              batch: { keys: "$this.authorId", arg: "ids", value: "id" }
+              sourceArgs: "ids: $batch.authorId"
+              valueKeyField: "id"
             )
         }
         type Author {
@@ -1226,6 +1234,7 @@ describe('resolveTo arg shapes and validation', () => {
       query {
         books {
           id
+          authorId
           author {
             id
             name
@@ -1237,8 +1246,9 @@ describe('resolveTo arg shapes and validation', () => {
     const hop = findResolveToHop(plan.root, 'author');
     expect(hop?.kind).toBe('BatchFetch');
     if (hop?.kind === 'BatchFetch') {
+      expect(hop.resolveToBatch?.sourceArgsJsonSelection).toMatch(/\$batch\.authorId/);
       expect(hop.resolveToBatch?.keyField).toBe('authorId');
-      expect(hop.resolveToBatch?.keysArg).toBe('ids');
+      expect(hop.resolveToBatch?.keysArg).toBeUndefined();
       expect(hop.resolveToBatch?.valueKeyField).toBe('id');
     }
     const executor = getBackboneExecutorBySchema(stitched);
@@ -1246,8 +1256,8 @@ describe('resolveTo arg shapes and validation', () => {
     expect(res.errors).toBeUndefined();
     expect(res.data).toEqual({
       books: [
-        { id: 'b1', author: { id: 'a1', name: 'A1' } },
-        { id: 'b2', author: { id: 'a2', name: 'A2' } },
+        { id: 'b1', authorId: 'a1', author: { id: 'a1', name: 'A1' } },
+        { id: 'b2', authorId: 'a2', author: { id: 'a2', name: 'A2' } },
       ],
     });
     expect(received.length).toBe(1);

@@ -204,8 +204,8 @@ export type StitchPlanNode =
          * dotted or bracketed destinations (`input.id`, `input.ids[0]`).
          */
         sourceArgTemplates?: Record<string, ResolveToArgValue>;
-        /** Connectors JSONSelection for subgraph args (execute via applySelection). */
-        sourceArgsSelection?: string;
+        /** String `sourceArgs` JSONSelection (execute via applySelection). */
+        sourceArgsJsonSelection?: string;
         /** Gateway field node (for `{args.*}` via getArgumentValues). */
         clientFieldNode?: FieldNode;
         resultPath?: string;
@@ -269,10 +269,8 @@ export type StitchPlanNode =
         responseKey: string;
         /** Parent property path for the join key (`authorId`, `sku`). */
         keyField?: string;
-        /** JSONSelection extracting each parent join key when `keyField` is absent. */
-        keyKeysSelection?: string;
-        /** Subgraph arg path for the packed keys (`ids`, `filters.SKU.in`). */
-        keysArg: string;
+        /** Subgraph arg path for packed keys (`ids`, `filters.SKU.in`); omitted when `sourceArgsJsonSelection` uses `$batch`. */
+        keysArg?: string;
         /** Optional result property used to re-associate rows to keys. */
         valueKeyField?: string;
         /** Gateway field returns a list (valueKeyField buckets stay arrays). */
@@ -286,8 +284,10 @@ export type StitchPlanNode =
          * evaluated per batch group.
          */
         additionalArgTemplates?: Record<string, ResolveToArgValue>;
-        /** JSONSelection for extra batch args beside packed keys. */
-        additionalArgsSelection?: string;
+        /** String `additionalArgs` JSONSelection beside packed keys / `$batch` sourceArgs. */
+        additionalArgsJsonSelection?: string;
+        /** String `sourceArgs` with `$batch` — full subgraph args via applySelection. */
+        sourceArgsJsonSelection?: string;
         resultSelection?: string;
         clientFieldNode?: FieldNode;
         /**

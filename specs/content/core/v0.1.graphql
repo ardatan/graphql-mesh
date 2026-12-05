@@ -6,12 +6,6 @@ scalar _HoistConfig
 scalar ResolveToSourceArgs
 scalar JSONSelection
 
-input ResolveToBatchJoinMapping {
-  keys: JSONSelection!
-  arg: String!
-  value: JSONSelection
-}
-
 directive @transport(
   subgraph: String!
   kind: String!
@@ -42,18 +36,15 @@ directive @resolveTo(
   sourceFieldName: String
   sourceSelectionSet: String
   sourceArgs: ResolveToSourceArgs
-  sourceArgsSelection: JSONSelection
   keyField: String
   keysArg: String
   valueKeyField: String
   pubsubTopic: String
   filterBy: String
   additionalArgs: ResolveToSourceArgs
-  additionalArgsSelection: JSONSelection
   result: String
   resultSelection: JSONSelection
   resultType: String
-  batch: ResolveToBatchJoinMapping
 ) on FIELD_DEFINITION
 
 directive @hoist(subgraph: String, pathConfig: _HoistConfig) repeatable on FIELD_DEFINITION

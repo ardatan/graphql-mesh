@@ -10,16 +10,12 @@ export type ResolveToLike = {
   sourceFieldName?: string;
   /** Kept as unknown so join__directive and direct paths share the same shape checks. */
   sourceArgs?: unknown;
-  sourceArgsSelection?: string;
   additionalArgs?: unknown;
-  additionalArgsSelection?: string;
   resultSelection?: string;
   result?: string;
   keyField?: string;
-  keyKeysSelection?: string;
   keysArg?: string;
   valueKeyField?: string;
-  batch?: { keys?: string; arg?: string; value?: string };
   /** PubSub / webhook subscription wiring - no subgraph sourceName required. */
   pubsubTopic?: string;
 };
@@ -172,13 +168,43 @@ export function validateResolveToDirectives(opts: {
         'arguments' in fieldDef && fieldDef.arguments
           ? fieldDef.arguments.map(arg => arg.name.value)
           : [];
-      if (resolveToDirective.sourceArgs && typeof resolveToDirective.sourceArgs === 'object') {
+      if (
+        resolveToDirective.sourceArgs &&
+        typeof resolveToDirective.sourceArgs === 'object' &&
+        !Array.isArray(resolveToDirective.sourceArgs)
+      ) {
         for (const argName in resolveToDirective.sourceArgs as Record<string, unknown>) {
           const parsedPath = parseResolveToArgPath(argName);
           if (!parsedPath) {
             continue;
           }
           const topArgName = parsedPath[0]!;
+          if (!argOfFields.includes(topArgName)) {
+            const suggestions = suggestionList(topArgName, argOfFields);
+            const suggestionStr = suggestions.length
+              ? ` Did you mean "${suggestions.join(' or ')}"?`
+              : '';
+            errors.push(
+              new GraphQLError(
+                `@resolveTo on ${locationLabel} references unknown argument ${topArgName} in field ${fieldName} of subgraph ${subgraphName}${suggestionStr}`,
+                {
+                  nodes: astNode || undefined,
+                  extensions: { code: 'INVALID_RESOLVE_TO_DIRECTIVE' },
+                },
+              ),
+            );
+          }
+        }
+      }
+      if (typeof resolveToDirective.sourceArgs === 'string' && resolveToDirective.sourceArgs.trim()) {
+        const topLevelArgKey = /(?:^|[\n\r])\s*([_A-Za-z][_0-9A-Za-z]*)\s*:/g;
+        const jsonArgNames = new Set<string>();
+        topLevelArgKey.lastIndex = 0;
+        let jm: RegExpExecArray | null;
+        while ((jm = topLevelArgKey.exec(resolveToDirective.sourceArgs.trim()))) {
+          jsonArgNames.add(jm[1]!);
+        }
+        for (const topArgName of jsonArgNames) {
           if (!argOfFields.includes(topArgName)) {
             const suggestions = suggestionList(topArgName, argOfFields);
             const suggestionStr = suggestions.length

@@ -22,7 +22,6 @@ import { getDirectiveExtensions, parseSelectionSet } from '@graphql-tools/utils'
 import type { StitchPlanNode } from '../../types.js';
 import {
   argsFromParentFromJsonSelection,
-  expandResolveToBatchMapping,
   parentPathsFromJsonSelection,
 } from './jsonSelection.js';
 import {
@@ -69,13 +68,10 @@ export interface ResolveToPlanConfig {
   sourceName: string;
   sourceTypeName: string;
   sourceFieldName: string;
-  sourceArgs?: ResolveToArgMap;
-  /** Connectors-style JSONSelection for subgraph args (replaces documented `sourceArgs`). */
-  sourceArgsSelection?: string;
-  /** Batch join: extra args merged beside the packed `keysArg` list. */
-  additionalArgs?: ResolveToArgMap;
-  /** JSONSelection merged beside batch keys (`additionalArgs` role). */
-  additionalArgsSelection?: string;
+  /** Nested map (`{root.*}`) or string JSONSelection (`$this` / `$batch`). */
+  sourceArgs?: ResolveToArgMap | string;
+  /** Batch join: extra args (map or JSONSelection) merged beside packed keys / `$batch`. */
+  additionalArgs?: ResolveToArgMap | string;
   result?: string;
   /** Connectors-style JSONSelection on the subgraph payload before write-back. */
   resultSelection?: string;
@@ -90,12 +86,8 @@ export interface ResolveToPlanConfig {
   resultType?: string;
   /** Batch join: pack parent `keyField` values under `keysArg`. */
   keyField?: string;
-  /** JSONSelection extracting each parent join key when `keyField` is insufficient. */
-  keyKeysSelection?: string;
   keysArg?: string;
   valueKeyField?: string;
-  /** Documented batch block (`keys` / `arg` / `value`); expanded to classic fields at read time. */
-  batch?: { keys?: string; arg?: string; value?: string };
 }
 
 export function readResolveToConfig(
@@ -107,7 +99,7 @@ export function readResolveToConfig(
   const dirs = getDirectiveExtensions<{ resolveTo: ResolveToPlanConfig }>(field as any);
   const first = dirs?.resolveTo?.[0];
   if (first?.sourceName && first?.sourceTypeName && first?.sourceFieldName) {
-    return expandResolveToBatchMapping(first);
+    return first;
   }
   return undefined;
 }
@@ -416,8 +408,8 @@ export function resolveToWriteNeededParentPaths(
       }
     }
   }
-  if (write.sourceArgsSelection) {
-    for (const parts of parentPathsFromJsonSelection(write.sourceArgsSelection)) {
+  if (write.sourceArgsJsonSelection) {
+    for (const parts of parentPathsFromJsonSelection(write.sourceArgsJsonSelection)) {
       add(parts);
     }
   }

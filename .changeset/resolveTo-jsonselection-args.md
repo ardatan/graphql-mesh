@@ -5,8 +5,8 @@
 '@graphql-mesh/transport-connect': patch
 ---
 
-`@resolveTo` supports Connectors-style JSONSelection args on the stitch backbone: `sourceArgsSelection`, `additionalArgsSelection`, `resultSelection`, and documented `batch: { keys, arg, value }`.
+`@resolveTo` on the stitch backbone accepts Connectors-style JSONSelection on the existing `sourceArgs` and `additionalArgs` scalars: a string value is evaluated with `applySelection` from `@graphql-mesh/transport-connect/selection`; an object value keeps the classic nested `{root.*}` map.
 
-Legacy `sourceArgs`, `additionalArgs`, `result`, `resultType`, `keyField`, `keysArg`, and `valueKeyField` continue to plan and execute on the same Fetch / BatchFetch hops. `filterBy` is unchanged.
+Batch hops use `$batch` inside a string `sourceArgs` selection (parent objects are passed as `$batch` at execute time). `valueKeyField` and the separate `resultSelection` arg are unchanged. Classic `keyField`, `keysArg`, `additionalArgs`, `result`, and `resultType` continue to work.
 
-JSONSelection evaluation reuses `applySelection` from `@graphql-mesh/transport-connect/selection`.
+JSONSelection evaluation is shared with Connectors via the connect transport `selection` export.
