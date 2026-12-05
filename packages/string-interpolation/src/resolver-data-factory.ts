@@ -33,7 +33,7 @@ export function parseInterpolationStrings(
   for (const interpolationKey of interpolationKeys) {
     // Bracket-form `$args["tenantId"]` / `args['a.b']` must not split on `.`
     // inside the quoted key (would drop the argument definition).
-    const bracketArgMatch = /^\$?args\[(["'])([^"'\[\]]+)\1\]$/.exec(interpolationKey);
+    const bracketArgMatch = /^\$?args\[(["'])([^"'[\]]+)\1\]$/.exec(interpolationKey);
     const interpolationKeyParts = bracketArgMatch
       ? [interpolationKey.startsWith('$') ? '$args' : 'args', bracketArgMatch[2]]
       : interpolationKey.split('.');
