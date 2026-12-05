@@ -27,10 +27,10 @@ export default defineConfig({
     server: { deps: { inline } },
     hookTimeout: 120_000,
     testTimeout: 120_000,
+    // Vitest 5: benchmark reporters/outputJson were removed; use top-level reporters.
+    reporters: ['default', ['json', { outputFile: 'bench/results.json' }]],
     benchmark: {
       include: ['bench/**/*.bench.ts'],
-      reporters: ['verbose'],
-      outputJson: 'bench/results.json',
     },
   },
 });

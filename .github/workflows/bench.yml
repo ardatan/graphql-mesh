@@ -233,24 +233,52 @@ jobs:
             function isFiniteNumber(n) {
               return typeof n === 'number' && Number.isFinite(n);
             }
+            function suiteFromPath(p) {
+              return String(p || '')
+                .split('/')
+                .slice(-2)
+                .join('/')
+                .replace(/\.bench\.ts$/, '');
+            }
             function rows(data) {
               const out = [];
-              if (!data?.files) return out;
-              for (const file of data.files) {
-                const suite = (file.filepath || file.name || '')
-                  .split('/')
-                  .slice(-2)
-                  .join('/')
-                  .replace(/\.bench\.ts$/, '');
-                for (const group of file.groups || []) {
-                  for (const b of group.benchmarks || []) {
-                    out.push({
-                      suite,
-                      name: b.name,
-                      hz: b.hz,
-                      rme: b.rme,
-                      complete: isFiniteNumber(b.hz) && isFiniteNumber(b.rme),
-                    });
+              // Vitest 4 bench JSON: files[].groups[].benchmarks[].{name,hz,rme}
+              if (data?.files) {
+                for (const file of data.files) {
+                  const suite = suiteFromPath(file.filepath || file.name);
+                  for (const group of file.groups || []) {
+                    for (const b of group.benchmarks || []) {
+                      out.push({
+                        suite,
+                        name: b.name,
+                        hz: b.hz,
+                        rme: b.rme,
+                        complete: isFiniteNumber(b.hz) && isFiniteNumber(b.rme),
+                      });
+                    }
+                  }
+                }
+                return out;
+              }
+              // Vitest 5 json reporter: testResults[].assertionResults[].benchmarks[].tasks[]
+              // with throughput.mean (ops/sec) and throughput.rme.
+              if (data?.testResults) {
+                for (const file of data.testResults) {
+                  const suite = suiteFromPath(file.name);
+                  for (const assertion of file.assertionResults || []) {
+                    for (const group of assertion.benchmarks || []) {
+                      for (const task of group.tasks || []) {
+                        const hz = task.throughput?.mean;
+                        const rme = task.throughput?.rme;
+                        out.push({
+                          suite,
+                          name: task.name,
+                          hz,
+                          rme,
+                          complete: isFiniteNumber(hz) && isFiniteNumber(rme),
+                        });
+                      }
+                    }
                   }
                 }
               }

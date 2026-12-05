@@ -4,7 +4,7 @@
  * Package-level Stitching vs Apollo Gateway: `bench/federation/federation.bench.ts`.
  */
 import path from 'node:path';
-import { bench, describe, expect } from 'vitest';
+import { beforeAll, describe, expect, test } from 'vitest';
 import { fetch } from '@whatwg-node/fetch';
 import { createTenv } from '../../e2e/utils/tenv';
 import { benchConfig } from '../benchConfig';
@@ -12,35 +12,41 @@ import { exampleOperation } from '../federation/fixtures/exampleOperation';
 
 const suiteDir = path.join(process.cwd(), 'bench/federation-example');
 
-describe('Gateway', async () => {
+describe('Gateway', () => {
   const { service, serve, composeWithApollo } = createTenv(suiteDir);
 
-  const accounts = await service('accounts');
-  const inventory = await service('inventory');
-  const products = await service('products');
-  const reviews = await service('reviews');
-  const { output } = await composeWithApollo({
-    services: [accounts, inventory, products, reviews],
-  });
+  let toolsGw: Awaited<ReturnType<typeof serve>>;
+  let routerGw: Awaited<ReturnType<typeof serve>>;
+  let body: string;
 
-  const toolsGw = await serve({
-    supergraph: output,
-    env: {
-      FORK: 1,
-      NODE_ENV: 'production',
-    },
-  });
+  beforeAll(async () => {
+    const accounts = await service('accounts');
+    const inventory = await service('inventory');
+    const products = await service('products');
+    const reviews = await service('reviews');
+    const { output } = await composeWithApollo({
+      services: [accounts, inventory, products, reviews],
+    });
 
-  const routerGw = await serve({
-    supergraph: output,
-    env: {
-      FORK: 1,
-      NODE_ENV: 'production',
-      HIVE_ROUTER_RUNTIME: 1,
-    },
-  });
+    toolsGw = await serve({
+      supergraph: output,
+      env: {
+        FORK: 1,
+        NODE_ENV: 'production',
+      },
+    });
 
-  const body = JSON.stringify({ query: exampleOperation.query });
+    routerGw = await serve({
+      supergraph: output,
+      env: {
+        FORK: 1,
+        NODE_ENV: 'production',
+        HIVE_ROUTER_RUNTIME: 1,
+      },
+    });
+
+    body = JSON.stringify({ query: exampleOperation.query });
+  });
 
   async function hit(port: number, hostname: string) {
     const response = await fetch(`http://${hostname || 'localhost'}:${port}/graphql`, {
@@ -52,7 +58,11 @@ describe('Gateway', async () => {
     expect(data).toEqual(exampleOperation.result);
   }
 
-  bench('Hive GW w/ Stitching', () => hit(toolsGw.port, toolsGw.hostname), benchConfig);
-
-  bench('Hive GW w/ Router QP', () => hit(routerGw.port, routerGw.hostname), benchConfig);
+  test('Hive GW Stitching vs Router QP', async ({ bench }) => {
+    await bench.compare(
+      bench('Hive GW w/ Stitching', () => hit(toolsGw.port, toolsGw.hostname)),
+      bench('Hive GW w/ Router QP', () => hit(routerGw.port, routerGw.hostname)),
+      benchConfig,
+    );
+  });
 });
