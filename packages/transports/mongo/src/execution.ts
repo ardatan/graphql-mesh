@@ -188,19 +188,26 @@ export function getMongoExecutor({
     ),
     stringIdCollections: new Set(transport?.options?.stringIdCollections || []),
   };
-  const rawLocation = location || transport!.location!;
-  const resolvedLocation =
-    rawLocation != null
-      ? (stringInterpolator.parse(rawLocation, {
-          env: globalThis.process?.env,
-        }) ?? rawLocation)
-      : rawLocation;
   const mongoClient =
     client ||
-    createMongoClient({
-      location: resolvedLocation,
-      ...(transport?.options || {}),
-    });
+    (() => {
+      // Keep location access inside the create-client branch so callers can
+      // inject `client` without `@transport` / `location`.
+      const rawLocation = location || transport?.location;
+      if (rawLocation == null) {
+        throw new Error(
+          'No mongo location provided; pass client or @transport(location) / location option',
+        );
+      }
+      const resolvedLocation =
+        stringInterpolator.parse(rawLocation, {
+          env: globalThis.process?.env,
+        }) ?? rawLocation;
+      return createMongoClient({
+        location: resolvedLocation,
+        ...(transport?.options || {}),
+      });
+    })();
 
   const executable = mapSchema(subgraph, {
     [MapperKind.OBJECT_FIELD](fieldConfig) {
@@ -883,22 +890,36 @@ function resolvePipeline(
   return pipeline;
 }
 
+function isWholePipelineBinder(pipelineSource: string | undefined): boolean {
+  const trimmed = pipelineSource?.trim();
+  if (!trimmed) return false;
+  if (trimmed === '$args.pipeline' || trimmed === '$pipeline') return true;
+  return /^\{\s*\$?args\.pipeline\s*\}$/.test(trimmed);
+}
+
+function pipelineFromArgs(
+  ctx: { args?: Record<string, unknown>; parent?: unknown },
+  filter: Record<string, unknown>,
+): Record<string, unknown>[] {
+  const fromArgs = ctx.args?.pipeline;
+  if (Array.isArray(fromArgs) && fromArgs.length) {
+    return withEnforcedMatch(
+      fromArgs.map(stage => rewritePipelineStage(stage, filter)) as Record<string, unknown>[],
+      filter,
+    );
+  }
+  return Object.keys(filter).length ? [{ $match: filter }] : [];
+}
+
 function buildPipelineStages(
   pipelineSource: string | undefined,
   ctx: { args?: Record<string, unknown>; parent?: unknown },
   filter: Record<string, unknown>,
   collection?: string,
 ): Record<string, unknown>[] {
-  // Client-supplied stages: `@mongo(pipeline: "$args.pipeline")`
-  if (pipelineSource?.trim() === '$args.pipeline' || pipelineSource?.trim() === '$pipeline') {
-    const fromArgs = ctx.args?.pipeline;
-    if (Array.isArray(fromArgs) && fromArgs.length) {
-      return withEnforcedMatch(
-        fromArgs.map(stage => rewritePipelineStage(stage, filter)) as Record<string, unknown>[],
-        filter,
-      );
-    }
-    return Object.keys(filter).length ? [{ $match: filter }] : [];
+  // Client-supplied stages: `$args.pipeline` / `{$args.pipeline}` / `{args.pipeline}`
+  if (isWholePipelineBinder(pipelineSource)) {
+    return pipelineFromArgs(ctx, filter);
   }
 
   if (!pipelineSource || !pipelineSource.trim()) {
@@ -919,7 +940,25 @@ function buildPipelineStages(
   }
 
   const parsed = parseMongoMapping(pipelineSource);
-  const stageEntries = parsed.entries.filter(e => e.key.startsWith('$') && !e.spread);
+  // `{$args.pipeline}` parses as a whole-value binder entry (key `$args.pipeline`);
+  // handle it before `$`-prefixed stage dispatch would treat it as `$args.pipeline: …`.
+  if (
+    parsed.entries.length === 1 &&
+    !parsed.entries[0].spread &&
+    parsed.entries[0].value?.kind === 'args' &&
+    (parsed.entries[0].value.path?.[0] === 'pipeline' ||
+      parsed.entries[0].value.value === 'pipeline')
+  ) {
+    return pipelineFromArgs(ctx, filter);
+  }
+  const stageEntries = parsed.entries.filter(
+    e =>
+      e.key.startsWith('$') &&
+      !e.spread &&
+      e.value?.kind !== 'args' &&
+      e.value?.kind !== 'env' &&
+      e.value?.kind !== 'this',
+  );
   if (stageEntries.length) {
     return withEnforcedMatch(
       stageEntries.map(entry => mappingEntryToStage(entry, ctx, filter, collection)),

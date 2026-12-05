@@ -566,4 +566,37 @@ describe('getSqlExecutor postgres pgSettings fail-closed', () => {
       else process.env.MESH_TEST_SQL_ARTIST_ID = prevArtistId;
     }
   });
+
+  it('fails closed when an explicit templated location does not resolve', async () => {
+    const prevMissing = process.env.MESH_TEST_SQL_PRIMARY_MISSING;
+    const prevDbUrl = process.env.DATABASE_URL;
+    delete process.env.MESH_TEST_SQL_PRIMARY_MISSING;
+    process.env.DATABASE_URL = `file:${dbPath}`;
+    const schema = buildSchema(/* GraphQL */ `
+      directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
+
+      schema
+        @transport(
+          kind: "sql"
+          subgraph: "chinook"
+          location: "{$env.MESH_TEST_SQL_PRIMARY_MISSING}"
+        ) {
+        query: Query
+      }
+
+      type Query {
+        ping: String
+      }
+    `);
+    try {
+      await expect(getSqlExecutor({ subgraph: schema })).rejects.toThrow(
+        /resolved to an empty value/,
+      );
+    } finally {
+      if (prevMissing === undefined) delete process.env.MESH_TEST_SQL_PRIMARY_MISSING;
+      else process.env.MESH_TEST_SQL_PRIMARY_MISSING = prevMissing;
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDbUrl;
+    }
+  });
 });

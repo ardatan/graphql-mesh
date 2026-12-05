@@ -1,5 +1,4 @@
 import neo4j, { type AuthToken } from 'neo4j-driver';
-import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 
 /**
  * Neo4j driver authentication for Mesh loaders and the Neo4j transport.
@@ -171,8 +170,12 @@ function interpolateEnv(value: string): string;
 function interpolateEnv(value: string | undefined): string | undefined;
 function interpolateEnv(value: string | undefined): string | undefined {
   if (value == null) return value;
-  const parsed = stringInterpolator.parse(value, { env: globalThis.process?.env });
-  return parsed == null ? '' : String(parsed);
+  // Only replace `{env.NAME}` / `{$env.NAME}`. The general interpolator strips
+  // unknown `{…}` placeholders, which would corrupt literal passwords like `pa{ss}word`.
+  return value.replace(/\{\s*\$?env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}/g, (_match, name: string) => {
+    const envVal = globalThis.process?.env?.[name];
+    return envVal == null ? '' : String(envVal);
+  });
 }
 
 /**

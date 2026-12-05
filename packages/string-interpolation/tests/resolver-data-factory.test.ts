@@ -37,4 +37,15 @@ describe('getInterpolatedHeadersFactory', () => {
       tenantId: { type: 'ID' },
     });
   });
+
+  it('extracts bracket-form $args["x"] / args[\'a.b\'] argument names', () => {
+    const parsed = parseInterpolationStrings([
+      '/tenants/{$args["tenantId"]}',
+      "/items/{args['a.b']}",
+    ]);
+    expect(parsed.args).toEqual({
+      tenantId: { type: 'ID' },
+      'a.b': { type: 'ID' },
+    });
+  });
 });

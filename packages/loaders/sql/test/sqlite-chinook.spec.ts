@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { printSchemaWithDirectives } from '@graphql-tools/utils';
 import { graphqlFieldNameForColumn } from '../src/field-names.js';
 import { loadGraphQLSchemaFromSql } from '../src/index.js';
@@ -87,14 +87,36 @@ describe('@omnigraph/sql sqlite chinook', () => {
         const schema = await loadGraphQLSchemaFromSql('chinook', {
           endpoint: template,
           includeTables: ['artists'],
+          cwd: dirname(chinookDb),
         });
         const sdl = printSchemaWithDirectives(schema);
         expect(sdl).toContain(`location: "${template}"`);
         expect(sdl).toContain('type Artist');
+        expect(sdl).toContain(`cwd: "${dirname(chinookDb)}"`);
       }
     } finally {
       if (prev === undefined) delete process.env.MESH_TEST_SQL_CHINOOK;
       else process.env.MESH_TEST_SQL_CHINOOK = prev;
+    }
+  });
+
+  it('fails closed when a whole-value $env endpoint is unset', async () => {
+    const prevChinook = process.env.MESH_TEST_SQL_CHINOOK_MISSING;
+    const prevDbUrl = process.env.DATABASE_URL;
+    delete process.env.MESH_TEST_SQL_CHINOOK_MISSING;
+    process.env.DATABASE_URL = `file:${chinookDb}`;
+    try {
+      await expect(
+        loadGraphQLSchemaFromSql('chinook', {
+          endpoint: '{$env.MESH_TEST_SQL_CHINOOK_MISSING}',
+          includeTables: ['artists'],
+        }),
+      ).rejects.toThrow(/resolved to an empty value/);
+    } finally {
+      if (prevChinook === undefined) delete process.env.MESH_TEST_SQL_CHINOOK_MISSING;
+      else process.env.MESH_TEST_SQL_CHINOOK_MISSING = prevChinook;
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDbUrl;
     }
   });
 });

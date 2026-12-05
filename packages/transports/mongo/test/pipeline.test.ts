@@ -1,4 +1,4 @@
-import { parse, type ExecutionResult } from 'graphql';
+import { buildSchema, parse, type ExecutionResult } from 'graphql';
 import { Schema } from 'mongoose';
 import { loadGraphQLSchemaFromMongo } from '@omnigraph/mongo';
 import { getMongoExecutor } from '../src/execution.js';
@@ -56,6 +56,48 @@ function stubClient(overrides: Partial<MongoClientLike> = {}): MongoClientLike {
 }
 
 describe('AGGREGATE pipeline', () => {
+  it('treats {$args.pipeline} as a whole-pipeline binder, not a stage key', async () => {
+    const schema = buildSchema(/* GraphQL */ `
+      directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
+      directive @mongo__aggregate(
+        collection: String
+        pipeline: String
+        selection: String
+      ) on FIELD_DEFINITION
+      scalar JSON
+
+      schema @transport(kind: "mongo", subgraph: "users", location: "mongodb://localhost/test") {
+        query: Query
+      }
+
+      type Query {
+        aggregateUsers(pipeline: JSON, filter: JSON): [JSON!]!
+          @mongo__aggregate(collection: "user_users", pipeline: "{$args.pipeline}", selection: "$")
+      }
+    `);
+
+    let lastPipeline: Record<string, unknown>[] = [];
+    const client = stubClient({
+      async aggregate(_c, pipeline) {
+        lastPipeline = pipeline;
+        return [{ ok: 1 }];
+      },
+    });
+    const executor = getMongoExecutor({ subgraph: schema, client });
+    const result = await execResult(executor, {
+      document: parse(`
+        query Agg($pipeline: JSON) {
+          aggregateUsers(pipeline: $pipeline)
+        }
+      `),
+      variables: {
+        pipeline: [{ $group: { _id: '$gender', count: { $sum: 1 } } }],
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(lastPipeline).toEqual([{ $group: { _id: '$gender', count: { $sum: 1 } } }]);
+  });
+
   it('runs client pipeline stages and $match: $args.filter rewrite', async () => {
     const userSchema = new Schema(
       {

@@ -823,4 +823,18 @@ describe('extractNeo4jModelTypeDefs', () => {
       else process.env.MESH_TEST_NEO4J_PASS = prevPass;
     }
   });
+
+  it('preserves literal braces in Neo4j passwords', () => {
+    expect(
+      getAuthFromOpts({
+        type: 'basic',
+        username: 'neo4j',
+        password: 'pa{ss}word',
+      }),
+    ).toMatchObject({
+      scheme: 'basic',
+      principal: 'neo4j',
+      credentials: 'pa{ss}word',
+    });
+  });
 });

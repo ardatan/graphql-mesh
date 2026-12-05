@@ -804,13 +804,19 @@ function applyHeaders(
         continue;
       }
       // Skip empty interpolations from missing context/env, but still send an
-      // explicitly provided empty GraphQL argument (`$args.x` === '').
+      // explicitly provided empty GraphQL argument (`$args.x` / `{args.input.token}` === '').
       if (resolved === '') {
-        const argMatch = String(mapping.value).match(/(?:\$args|\{args)\.(\w+)/);
-        if (!argMatch) {
+        const raw = String(mapping.value).trim();
+        const unwrapped = raw.replace(/^\{/, '').replace(/\}$/, '').trim();
+        if (!(
+          unwrapped.startsWith('$args') ||
+          unwrapped.startsWith('args.') ||
+          unwrapped.startsWith('args[')
+        )) {
           continue;
         }
-        const argVal = vars.args?.[argMatch[1]];
+        const path = unwrapped.startsWith('$') ? unwrapped : `$${unwrapped}`;
+        const argVal = lookupVar(path, vars);
         if (argVal === undefined || argVal === null) {
           continue;
         }

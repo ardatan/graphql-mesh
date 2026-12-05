@@ -407,14 +407,24 @@ export async function getSqlExecutor({
     location?: string;
     options?: SqlTransportOptions;
   };
-  const interpolatedLocation = transport.location
-    ? stringInterpolator.parse(transport.location, {
+  const hasExplicitLocation = transport.location != null && String(transport.location).length > 0;
+  const interpolatedLocation = hasExplicitLocation
+    ? stringInterpolator.parse(transport.location!, {
         env: typeof process !== 'undefined' ? process.env : {},
       })
     : undefined;
+  // Fail closed: an explicit templated location that does not resolve must not
+  // silently fall back to DATABASE_URL / another generic env URL.
+  if (hasExplicitLocation && !interpolatedLocation) {
+    throw new Error(
+      `@transport(kind: "sql") location "${transport.location}" resolved to an empty value`,
+    );
+  }
   const location =
     interpolatedLocation ||
-    resolveConnectionStringFromEnv(undefined, { adapter: transport.options?.adapter });
+    (hasExplicitLocation
+      ? undefined
+      : resolveConnectionStringFromEnv(undefined, { adapter: transport.options?.adapter }));
   const adapter: SqlAdapter =
     transport.options?.adapter || inferAdapterFromLocation(location) || client?.adapter || 'sqlite';
   // Injected clients (pool-only handlers) may omit `@transport(location)`.
@@ -425,13 +435,15 @@ export async function getSqlExecutor({
   }
 
   const softDelete = transport.options?.softDelete;
+  // Prefer loader-stamped cwd for templated sqlite locations; Mesh runtime cwd is fallback.
+  const resolvedCwd = transport.options?.cwd ?? cwd;
 
   const sqlClient =
     client ||
     createSqlClient({
       adapter,
       location: location!,
-      cwd,
+      cwd: resolvedCwd,
       max: transport.options?.max,
       idleTimeout: transport.options?.idleTimeout,
       connectionTimeout: transport.options?.connectionTimeout,

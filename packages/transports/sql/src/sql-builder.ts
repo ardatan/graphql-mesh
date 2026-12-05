@@ -916,9 +916,9 @@ function appendStructuredFilters(
         params,
         filterOpts,
       );
-    } else if (entry.value?.kind === 'this') {
-      // Structured `$this` binder with missing parent → fail closed (no rows).
-      // Omitted client `$args.where` stays valid for unfiltered lists.
+    } else if (entry.value?.kind === 'this' || entry.value?.kind === 'env') {
+      // Structured `$this` / `$env` binder with missing parent/env → fail closed
+      // (no rows). Omitted client `$args.where` stays valid for unfiltered lists.
       whereParts.push(sqlFalse(adapter));
     }
   }
