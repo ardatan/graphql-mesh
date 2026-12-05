@@ -488,7 +488,7 @@ describe('resolveTo arg shapes and validation', () => {
       ]);
     });
 
-    it('reports interpolation roots outside root, args, context, env, info', () => {
+    it('reports interpolation roots outside root, args, context, env, info, request', () => {
       const schema = makeTargetSchema({
         sourceName: 'Subgraph1',
         sourceTypeName: 'Query',
@@ -501,8 +501,8 @@ describe('resolveTo arg shapes and validation', () => {
       const document = parse('{ targets { id complexDataItem { key } } }');
       const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
       expect(plan.incompleteReasons).toEqual([
-        '@resolveTo on field Target.complexDataItem uses unsupported interpolation root "parent" in sourceArgs.id (allowed roots: root, args, context, env, info)',
-        '@resolveTo on field Target.complexDataItem uses unsupported interpolation root "headers" in sourceArgs.tags[0] (allowed roots: root, args, context, env, info)',
+        '@resolveTo on field Target.complexDataItem uses unsupported interpolation root "parent" in sourceArgs.id (allowed roots: root, args, context, env, info, request)',
+        '@resolveTo on field Target.complexDataItem uses unsupported interpolation root "headers" in sourceArgs.tags[0] (allowed roots: root, args, context, env, info, request)',
       ]);
     });
 
@@ -871,6 +871,103 @@ describe('resolveTo arg shapes and validation', () => {
         process.env.MESH_TEST_RESOLVETO_REGION = prevRegion;
       }
     }
+  });
+
+  it('plans and executes @resolveTo sourceArgs using {$request.headers.*}', async () => {
+    const receivedArgs: Array<Record<string, any>> = [];
+    const authorsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          author(id: ID!, tenant: String): Author
+        }
+        type Author {
+          id: ID!
+          name: String!
+        }
+      `,
+      resolvers: {
+        Query: {
+          author: (_root, args) => {
+            receivedArgs.push(args);
+            return { id: args.id, name: `${args.id}@${args.tenant}` };
+          },
+        },
+      },
+    });
+    const booksSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          book(id: ID!): Book
+        }
+        type Book {
+          id: ID!
+          authorId: ID!
+        }
+      `,
+      resolvers: {
+        Query: {
+          book: () => ({ id: 'b1', authorId: 'a9' }),
+        },
+      },
+    });
+    const stitched = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Books',
+          schema: booksSchema,
+          executor: createDefaultExecutor(booksSchema),
+        },
+        {
+          name: 'Authors',
+          schema: authorsSchema,
+          executor: createDefaultExecutor(authorsSchema),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        scalar ResolveToSourceArgs
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          sourceArgs: ResolveToSourceArgs
+        ) on FIELD_DEFINITION
+        extend type Book {
+          author: Author
+            @resolveTo(
+              sourceName: "Authors"
+              sourceTypeName: "Query"
+              sourceFieldName: "author"
+              sourceArgs: { id: "{$this.authorId}", tenant: "{$request.headers.x-tenant}" }
+            )
+        }
+      `,
+    });
+    const document = parse(/* GraphQL */ `
+      query {
+        book(id: "b1") {
+          id
+          author {
+            id
+            name
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
+    expect(plan.incompleteReasons ?? []).toEqual([]);
+    const hop = findResolveToHop(plan.root, 'author');
+    expect(hop?.kind).toBe('Fetch');
+    const executor = getBackboneExecutorBySchema(stitched);
+    const headers = new Headers({ 'x-tenant': 'acme' });
+    const res = await exec(executor, {
+      document,
+      context: { request: { headers } },
+    });
+    expect(res.errors).toBeUndefined();
+    expect(res.data).toEqual({
+      book: { id: 'b1', author: { id: 'a9', name: 'a9@acme' } },
+    });
+    expect(receivedArgs).toEqual([{ id: 'a9', tenant: 'acme' }]);
   });
 
   it('plans and executes @resolveTo sourceArgs using {$this.*} and {$context.*}', async () => {

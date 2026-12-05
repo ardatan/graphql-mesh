@@ -71,4 +71,16 @@ describe('getInterpolatedHeadersFactory', () => {
     expect(parsed.args).toEqual({});
     expect(parsed.contextVariables).toEqual({});
   });
+
+  it('does not treat $request.headers as GraphQL args or context variables', () => {
+    const parsed = parseInterpolationStrings([
+      'auth={$request.headers.authorization}',
+      "tenant={$request.headers['x-tenant']}",
+      'id={$args.id}',
+    ]);
+    expect(parsed.args).toEqual({
+      id: { type: 'ID' },
+    });
+    expect(parsed.contextVariables).toEqual({});
+  });
 });
