@@ -20,10 +20,14 @@ describe('loadSubgraphFromSDL', () => {
 
         directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @composeDirective(name: String!) repeatable on SCHEMA
-        directive @sql(table: String) repeatable on FIELD_DEFINITION
+        enum SqlKind {
+          ROW
+          ROWS
+        }
+        directive @sql(table: String!, kind: SqlKind!) repeatable on FIELD_DEFINITION
         directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
         type Query {
-          albums: String @sql(table: "albums")
+          albums: String @sql(table: "albums", kind: ROWS)
         }
       `,
       {
@@ -69,9 +73,9 @@ describe('loadSubgraphFromSDL', () => {
 
         directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @composeDirective(name: String!) repeatable on SCHEMA
-        directive @protobuf__rpc(method: String!) on FIELD_DEFINITION
+        directive @protobuf__rpc(method: String!, selection: String!) on FIELD_DEFINITION
         type Query {
-          movies: String @protobuf__rpc(method: "List")
+          movies: String @protobuf__rpc(method: "List", selection: "1(string): movies")
         }
       `,
       'utf8',
@@ -119,5 +123,57 @@ describe('loadSubgraphFromSDL', () => {
     expect(
       dirs?.composeDirective?.some((d: { name?: string }) => d.name === '@connect'),
     ).toBeFalsy();
+  });
+
+  it('rejects hand-written SDL with missing protocol @link, unknown transport kind, or invalid binder syntax', () => {
+    const ctx = { cwd: process.cwd(), fetch: globalThis.fetch, log };
+
+    expect(() =>
+      loadSubgraphFromSDL(
+        'shop',
+        /* GraphQL */ `
+          enum SqlKind {
+            ROWS
+          }
+          directive @sql(table: String!, kind: SqlKind!) on FIELD_DEFINITION
+          type Query {
+            albums: String @sql(table: "albums", kind: ROWS)
+          }
+        `,
+        { transport: { kind: 'sql', location: 'file:chinook.db' } },
+      )(ctx),
+    ).toThrow(/no supported sql @link was found/);
+
+    expect(() =>
+      loadSubgraphFromSDL(
+        'shop',
+        /* GraphQL */ `
+          type Query {
+            ok: String
+          }
+        `,
+        { transport: { kind: 'unknownkind', location: 'http://localhost:4000' } },
+      )(ctx),
+    ).toThrow(/@transport\.kind "unknownkind" on schema is not a recognized Mesh transport kind/);
+
+    expect(() =>
+      loadSubgraphFromSDL(
+        'shop',
+        /* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.graphql-mesh.dev/sql/v0.1", import: ["@sql"])
+            @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+          directive @link(url: String!, import: [String]) repeatable on SCHEMA
+          enum SqlKind {
+            ROWS
+          }
+          directive @sql(table: String!, kind: SqlKind!, where: String) on FIELD_DEFINITION
+          type Query {
+            albums: String @sql(table: "albums", kind: ROWS, where: "id: {")
+          }
+        `,
+        { transport: { kind: 'sql', location: 'file:chinook.db' } },
+      )(ctx),
+    ).toThrow(/@sql\.where has invalid SQL mapping syntax on field "Query\.albums": unclosed "\{"/);
   });
 });

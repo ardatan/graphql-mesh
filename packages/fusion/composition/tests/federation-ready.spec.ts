@@ -342,4 +342,102 @@ describe('importMeshDirectives / Connectors compose', () => {
     const links = getDirectiveExtensions(result)?.link || [];
     expect(links).toEqual([]);
   });
+
+  it('does not auto-import unlinked protocol directives under core/v0.1', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        enum SqlKind {
+          ROWS
+        }
+        directive @sql(table: String!, kind: SqlKind!) on FIELD_DEFINITION
+        directive @thrift__rpc(function: String!, selection: String!) on FIELD_DEFINITION
+        directive @protobuf__rpc(method: String!, selection: String!) on FIELD_DEFINITION
+        directive @mongo__find(collection: String!) on FIELD_DEFINITION
+
+        type Query {
+          a: String @sql(table: "a", kind: ROWS)
+          b: String @thrift__rpc(function: "b", selection: "$(string)")
+          c: String @protobuf__rpc(method: "C", selection: "1(string): c")
+          d: String @mongo__find(collection: "d")
+        }
+      `,
+      { assumeValid: true, assumeValidSDL: true },
+    );
+    const result = importCustomDirectivesForComposition(schema);
+    const links = getDirectiveExtensions(result)?.link || [];
+    expect(links).toEqual([]);
+  });
+
+  it('rejects protocol directives without matching protocol @link, misplaced locations, and invalid binders during composeSubgraphs', () => {
+    const missingSqlLink = buildSchema(
+      /* GraphQL */ `
+        enum SqlKind {
+          ROWS
+        }
+        directive @sql(table: String!, kind: SqlKind!) on FIELD_DEFINITION
+        type Query {
+          albums: String @sql(table: "albums", kind: ROWS)
+        }
+      `,
+      { assumeValid: true, assumeValidSDL: true },
+    );
+    expect(() => composeSubgraphs([{ name: 'shop', schema: missingSqlLink }])).toThrow(
+      /no supported sql @link was found/,
+    );
+
+    const badProtobufBinder = buildSchema(
+      /* GraphQL */ `
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @composeDirective(name: "@protobuf__rpc")
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
+        directive @composeDirective(name: String!) repeatable on SCHEMA
+        directive @protobuf__rpc(method: String!, selection: String!) on FIELD_DEFINITION
+        type Query {
+          movies: String @protobuf__rpc(method: "List", selection: "1(varchar): movies")
+        }
+      `,
+      { assumeValid: true, assumeValidSDL: true },
+    );
+    expect(() => composeSubgraphs([{ name: 'movies', schema: badProtobufBinder }])).toThrow(
+      /@protobuf__rpc\.selection has invalid compact syntax on field "Query\.movies": unknown protobuf type "varchar"/,
+    );
+
+    const misplacedHoist = buildSchema(
+      /* GraphQL */ `
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+          @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@hoist"])
+          @composeDirective(name: "@hoist")
+        scalar _HoistConfig
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
+        directive @composeDirective(name: String!) repeatable on SCHEMA
+        directive @hoist(pathConfig: _HoistConfig) on OBJECT
+        type Query {
+          ok: Item
+        }
+        type Item @hoist(pathConfig: ["id"]) {
+          id: ID!
+        }
+      `,
+      { assumeValid: true, assumeValidSDL: true },
+    );
+    expect(() => composeSubgraphs([{ name: 'api', schema: misplacedHoist }])).toThrow(
+      /@hoist is only allowed on FIELD_DEFINITION; found on type "Item" \(OBJECT\)/,
+    );
+  });
+
+  it.each([
+    ['cacheControl', 'directive @cacheControl(maxAge: Int) on FIELD_DEFINITION', '(maxAge: 5)'],
+    ['rateLimit', 'directive @rateLimit(max: Int) on FIELD_DEFINITION', '(max: 2)'],
+    ['skipAuth', 'directive @skipAuth on FIELD_DEFINITION', ''],
+  ])('composes a subgraph declaring an unlinked custom @%s', (name, definition, args) => {
+    const schema = buildSchema(`${definition}\ntype Query { hello: String @${name}${args} }`, {
+      assumeValid: true,
+      assumeValidSDL: true,
+    });
+    const { errors } = composeSubgraphs([{ name: 'api', schema }]);
+    expect(errors).toBeUndefined();
+  });
 });

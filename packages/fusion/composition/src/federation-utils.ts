@@ -5,6 +5,8 @@ import {
   importFederationDirectives,
   importMeshDirectives,
   MESH_CORE_DIRECTIVES,
+  MESH_MONGO_DIRECTIVE_NAMES,
+  MESH_NEO4J_DIRECTIVE_NAMES,
   MESH_PUBSUB_DIRECTIVES,
   omitIntrospectionTypes,
 } from '@graphql-mesh/utils';
@@ -30,6 +32,11 @@ const NEVER_AUTO_MESH_COMPOSE_DIRECTIVE = new Set<string>([
   ...MESH_CORE_DIRECTIVES,
   // Mesh pubsub family (not Mesh core; stamped under https://specs.graphql-mesh.dev/pubsub/v0.1)
   ...MESH_PUBSUB_DIRECTIVES,
+  // Mesh protocol families (stamped under their protocol spec URLs, not core/v0.1)
+  '@sql',
+  '@thrift__rpc',
+  '@protobuf__rpc',
+  ...[...MESH_MONGO_DIRECTIVE_NAMES].map(name => `@${name}`),
   // Federation Spec draft lookup family (not Mesh core; stamped via importFederationLookupDirectives)
   '@lookup',
   '@is',
@@ -168,6 +175,18 @@ export function importCustomDirectivesForComposition(subgraph: GraphQLSchema) {
   const federationNamespacePrefixes = (schemaDirectives.link || [])
     .filter(link => link?.url?.startsWith('https://specs.apollo.dev/federation/'))
     .map(link => `@${link.as || 'federation'}__`);
+  const transports = Array.isArray(schemaDirectives.transport)
+    ? schemaDirectives.transport
+    : schemaDirectives.transport
+      ? [schemaDirectives.transport]
+      : [];
+  const isNeo4jSubgraph =
+    transports.some((t: { kind?: unknown }) => t?.kind === 'neo4j') ||
+    (schemaDirectives.link || []).some(
+      (link: { url?: string }) =>
+        typeof link?.url === 'string' &&
+        link.url.startsWith('https://specs.graphql-mesh.dev/neo4j/'),
+    );
   const toImport: string[] = [];
   for (const directive of subgraph.getDirectives()) {
     if (isSpecifiedDirective(directive)) {
@@ -176,6 +195,7 @@ export function importCustomDirectivesForComposition(subgraph: GraphQLSchema) {
     const name = `@${directive.name}`;
     if (
       NEVER_AUTO_MESH_COMPOSE_DIRECTIVE.has(name) ||
+      (isNeo4jSubgraph && MESH_NEO4J_DIRECTIVE_NAMES.has(directive.name)) ||
       name.startsWith('@federation__') ||
       federationNamespacePrefixes.some(prefix => name.startsWith(prefix)) ||
       name.startsWith('@join__') ||

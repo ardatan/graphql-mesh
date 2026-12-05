@@ -16,7 +16,7 @@
     "@graphql-mesh/compose-cli": "workspace:^",
     "@omnigraph/json-schema": "workspace:^",
     "@types/node": "^26.6.11",
-    "graphql": "^16.14.0",
+    "graphql": "^17.1.0",
     "typescript": "^7.0.2"
   }
 }
