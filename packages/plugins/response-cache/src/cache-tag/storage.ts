@@ -231,12 +231,7 @@ export function invalidateResponseCacheByTags(
               const deleteJob = handleMaybePromise(
                 () => meshCache.delete(`response-cache:${responseId}`),
                 () =>
-                  cleanupResponseIndexEntries(
-                    meshCache,
-                    responseId,
-                    matchedForwardKeys,
-                    owners,
-                  ),
+                  cleanupResponseIndexEntries(meshCache, responseId, matchedForwardKeys, owners),
               );
               if (isPromise(deleteJob)) {
                 asyncJobs.push(Promise.resolve(deleteJob));

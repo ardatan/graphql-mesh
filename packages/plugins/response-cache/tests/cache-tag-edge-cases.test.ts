@@ -349,9 +349,7 @@ describe('Federation @cacheTag edge cases', () => {
     });
 
     const tagEntryId = '$tag.item-race';
-    const forwardKeysBefore = await asyncCache.getKeysByPrefix(
-      `response-cache:${tagEntryId}:`,
-    );
+    const forwardKeysBefore = await asyncCache.getKeysByPrefix(`response-cache:${tagEntryId}:`);
     expect(forwardKeysBefore).toHaveLength(1);
     const responseId = forwardKeysBefore[0].slice(`response-cache:${tagEntryId}:`.length);
     const ownerBefore = (await asyncCache.get(forwardKeysBefore[0])) as { o?: string };
