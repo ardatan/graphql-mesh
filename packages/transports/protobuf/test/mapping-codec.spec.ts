@@ -38,6 +38,21 @@ describe('protobuf mapping + codec', () => {
     expect(fields[0].fields?.[0].bind).toBe('name');
   });
 
+  it('parses GraphQL-field-first binds with # comments in skipWs gaps', () => {
+    const fields = parseMapping(`
+      title# before colon
+      :# after colon
+      1# before paren
+      (string)
+      year: # mid
+      2(int64)
+    `);
+    expect(fields.map(f => ({ bind: f.bind, id: f.id }))).toEqual([
+      { bind: 'title', id: 1 },
+      { bind: 'year', id: 2 },
+    ]);
+  });
+
   it('skips # documentation comments', () => {
     const fields = parseMapping(`
       # Encode GraphQL field arguments into the protobuf request message.

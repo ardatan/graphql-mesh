@@ -1,8 +1,12 @@
+import { skipWs } from './skip-ws.js';
+
 /**
  * Compact protobuf mapping dialect (see Mesh protobuf RPC spec).
  * args: `fieldId(type): bind` with nested `{ }`
  * selection: `bind: fieldId(type)` with nested `{ }` (legacy `fieldId(type): bind` also accepted)
  */
+
+export { PROTOBUF_MAPPING_SKIP_WS, skipWs } from './skip-ws.js';
 
 export type ProtoScalar =
   | 'bool'
@@ -480,22 +484,6 @@ function parseType(source: string, start: number): { type: ProtoType; end: numbe
   while (i < source.length && /[a-z0-9]/.test(source[i])) i++;
   const name = source.slice(nameStart, i) as ProtoScalar;
   return { type: { kind: 'scalar', name }, end: i };
-}
-
-function skipWs(source: string, i: number): number {
-  while (i < source.length) {
-    if (/\s/.test(source[i])) {
-      i++;
-      continue;
-    }
-    // `#` comments are documentation-only (loader emit / hand SDL); skip to EOL
-    if (source[i] === '#') {
-      while (i < source.length && source[i] !== '\n') i++;
-      continue;
-    }
-    break;
-  }
-  return i;
 }
 
 function snippet(source: string, i: number): string {

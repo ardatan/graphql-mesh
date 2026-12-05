@@ -492,6 +492,21 @@ describe('rewriteProtobufMappingBinds', () => {
     expect(out).toMatch(/2\(string\):\s*fullName/);
   });
 
+  it('rewrites GraphQL-field-first binds when # comments sit in skipWs gaps', async () => {
+    const { rewriteProtobufMappingBinds } = await import('../src/transforms/utils.js');
+    const out = rewriteProtobufMappingBinds(
+      'title# before colon\n:# after colon\n1# before paren\n(string)\nyear: # mid\n2(int64)',
+      new Map([
+        ['title', 'movieTitle'],
+        ['year', 'releaseYear'],
+      ]),
+    );
+    expect(out).toMatch(/^movieTitle# before colon\n:# after colon\n1# before paren\n\(string\)/m);
+    expect(out).toContain('releaseYear: # mid\n2(int64)');
+    expect(out).not.toMatch(/(^|[\s{}])title(?:\s|#[^\n]*)*:/);
+    expect(out).not.toMatch(/(^|[\s{}])year(?:\s|#[^\n]*)*:/);
+  });
+
   it('collapses dual binds during type-level entity conversion', async () => {
     const { toTypeLevelEntityProtobufRpc } = await import('../src/connect-entity.js');
     const out = toTypeLevelEntityProtobufRpc(

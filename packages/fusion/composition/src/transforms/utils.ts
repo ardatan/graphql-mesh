@@ -9,6 +9,10 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
+import {
+  createProtobufFlatBindRe,
+  createProtobufTypeScopedBindRe,
+} from './protobuf-mapping-binds.js';
 
 export class TransformValidationError extends Error {
   constructor(message: string) {
@@ -268,9 +272,9 @@ export function rewriteProtobufMappingBinds(
   }
 
   // Path binds: wire-id-first (`1(string): name`) and GraphQL-field-first (`name: 1(string)`).
-  // Delimiters match parseMapping (`\s`, `}`, `{`, `#`, EOS), including compact one-liners.
+  // Separators match parseMapping skipWs (whitespace or `#` comments), including compact one-liners.
   out = out.replace(
-    /(\)\s*:\s*)([\w$]+(?:\.[\w$]+)*)(?=[\s{}#]|$)|(^|[\s{}])([A-Za-z_$][\w$]*(?:\.[\w$]+)*)(\s*:\s*\d+\s*\()/g,
+    createProtobufFlatBindRe(),
     (
       match,
       idPre: string | undefined,
@@ -771,14 +775,6 @@ function messageAtNameFromOpenParen(source: string, openParenOffset: number): st
   if (closeParenOffset < 0) return undefined;
   const inside = source.slice(openParenOffset + 1, closeParenOffset);
   return /message@([A-Za-z0-9_]+)/.exec(inside)?.[1];
-}
-
-/**
- * Matches both wire-id-first (`1(type): path`) and GraphQL-field-first (`path: 1(type)`)
- * protobuf mapping binds, including dual `$this.x|$args.y` and relative `a|b`.
- */
-function createProtobufTypeScopedBindRe(): RegExp {
-  return /(\)\s*:\s*)(\$this(?:\.[\w$]+)*(?:\|\$args(?:\.[\w$]+)*)?|\$args(?:\.[\w$]+)*|[\w$]+(?:\.[\w$]+)*(?:\|[\w$]+(?:\.[\w$]+)*)?)(?=[\s{}#]|$)|(^|[\s{}])(\$this(?:\.[\w$]+)*(?:\|\$args(?:\.[\w$]+)*)?|\$args(?:\.[\w$]+)*|[A-Za-z_$][\w$]*(?:\.[\w$]+)*(?:\|[A-Za-z_$][\w$]*(?:\.[\w$]+)*)?)(\s*:\s*\d+\s*\()/g;
 }
 
 /**
