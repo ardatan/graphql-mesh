@@ -1,5 +1,8 @@
 import type { GraphQLSchema } from 'graphql';
-import { applySelection, type ConnectSelectionExtras } from '@graphql-mesh/transport-connect/selection';
+import {
+  applySelection,
+  type ConnectSelectionExtras,
+} from '@graphql-mesh/transport-connect/selection';
 import { parentFieldPathFromRootInterpolationKey } from './config.js';
 
 const TOP_LEVEL_ARG_KEY = /(?:^|[\n\r])\s*([_A-Za-z][_0-9A-Za-z]*)\s*:/g;
@@ -35,10 +38,7 @@ export function validateResolveToJsonSourceArgsMix(
   locationLabel: string,
   errors: string[],
 ): void {
-  if (
-    resolveToJsonSourceArgsUsesBatch(selection) &&
-    resolveToJsonSourceArgsUsesThis(selection)
-  ) {
+  if (resolveToJsonSourceArgsUsesBatch(selection) && resolveToJsonSourceArgsUsesThis(selection)) {
     errors.push(
       `@resolveTo on ${locationLabel} mixes $this and $batch in sourceArgs JSONSelection`,
     );
@@ -145,7 +145,11 @@ export function parentPathsFromJsonSelection(
   for (const m of selection.matchAll(THIS_INLINE_FIELDS)) {
     const inner = m[1] ?? '';
     for (const field of inner.split(/\s+/).filter(Boolean)) {
-      const fieldPath = parentFieldPathFromRootInterpolationKey(`root.${field}`, schema, parentTypeName);
+      const fieldPath = parentFieldPathFromRootInterpolationKey(
+        `root.${field}`,
+        schema,
+        parentTypeName,
+      );
       if (fieldPath?.length) {
         paths.push(fieldPath);
       } else {

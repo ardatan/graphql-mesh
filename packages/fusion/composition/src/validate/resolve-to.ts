@@ -196,7 +196,10 @@ export function validateResolveToDirectives(opts: {
           }
         }
       }
-      if (typeof resolveToDirective.sourceArgs === 'string' && resolveToDirective.sourceArgs.trim()) {
+      if (
+        typeof resolveToDirective.sourceArgs === 'string' &&
+        resolveToDirective.sourceArgs.trim()
+      ) {
         const topLevelArgKey = /(?:^|[\n\r])\s*([_A-Za-z][_0-9A-Za-z]*)\s*:/g;
         const jsonArgNames = new Set<string>();
         topLevelArgKey.lastIndex = 0;

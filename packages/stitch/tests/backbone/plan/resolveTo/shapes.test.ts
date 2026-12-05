@@ -2,6 +2,7 @@ import { parse } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
+import { extractResolveToResultFromSelection } from '../../../../src/backbone/execute/resolveTo/write';
 import {
   buildStitchPlan,
   getBackboneExecutorBySchema,
@@ -13,7 +14,6 @@ import {
 } from '../../../../src/backbone/plan/resolveTo/args';
 import { remapRootPathsInResolveToTemplates } from '../../../../src/backbone/plan/resolveTo/deps';
 import { applyResolveToJsonSelection } from '../../../../src/backbone/plan/resolveTo/jsonSelection';
-import { extractResolveToResultFromSelection } from '../../../../src/backbone/execute/resolveTo/write';
 import { stitchSchemas } from '../../../../src/stitchSchemas';
 
 async function exec(
@@ -1017,10 +1017,12 @@ describe('resolveTo arg shapes and validation', () => {
   });
 
   it('applyResolveToJsonSelection maps $this and $context into arg objects', () => {
-    const mapped = applyResolveToJsonSelection(
-      '{ id: $this.authorId locale: $context.locale }',
-      { root: { authorId: 'p9' }, args: {}, context: { locale: 'de' }, env: {} },
-    );
+    const mapped = applyResolveToJsonSelection('{ id: $this.authorId locale: $context.locale }', {
+      root: { authorId: 'p9' },
+      args: {},
+      context: { locale: 'de' },
+      env: {},
+    });
     expect(mapped).toEqual({ id: 'p9', locale: 'de' });
   });
 

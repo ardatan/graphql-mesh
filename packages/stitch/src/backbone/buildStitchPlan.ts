@@ -3679,7 +3679,9 @@ function planLocalFieldIsland(
           responseKey,
           argsFromParent: remappedSourceArgs
             ? argsFromParentTemplates(remappedSourceArgs, schema, parentTypeName)
-            : argsFromParentFromJsonSelection(sourceArgsJsonFetch ? sourceArgsJsonSelection : undefined),
+            : argsFromParentFromJsonSelection(
+                sourceArgsJsonFetch ? sourceArgsJsonSelection : undefined,
+              ),
           argsFromFieldArgs: argsFromFieldArgTemplates(
             typeof resolveTo.sourceArgs === 'object' ? resolveTo.sourceArgs : undefined,
           ),

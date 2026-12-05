@@ -21,10 +21,6 @@ import type { Subschema } from '@graphql-tools/delegate';
 import { getDirectiveExtensions, parseSelectionSet } from '@graphql-tools/utils';
 import type { StitchPlanNode } from '../../types.js';
 import {
-  argsFromParentFromJsonSelection,
-  parentPathsFromJsonSelection,
-} from './jsonSelection.js';
-import {
   collectResolveToArgStrings,
   evaluateResolveToArgValue,
   flattenSourceArgTemplates,
@@ -38,6 +34,7 @@ import {
   type ResolveToArgPrimitive,
   type ResolveToArgValue,
 } from './args.js';
+import { argsFromParentFromJsonSelection, parentPathsFromJsonSelection } from './jsonSelection.js';
 
 export {
   collectResolveToArgStrings,

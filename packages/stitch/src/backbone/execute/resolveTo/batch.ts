@@ -303,8 +303,7 @@ export function executeResolveToBatchFetch(
   const templates = additionalArgTemplates ?? {};
   const templateEntries = Object.entries(templates);
   const needsFieldArgs =
-    templatesNeedFieldArgs(templates) ||
-    Boolean(additionalArgsJsonSelection?.includes('$args'));
+    templatesNeedFieldArgs(templates) || Boolean(additionalArgsJsonSelection?.includes('$args'));
   let fieldArgs: Record<string, any> = {};
   let gatewayFieldType: GraphQLOutputType | undefined;
   if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
@@ -512,7 +511,8 @@ export function executeResolveToBatchFetch(
         seenBatch.add(dedupeKey);
         batchParents.push(keySource);
       }
-      const firstParentIdx = parentIndices.find((_, gi) => parentKeyIndex[gi]! >= 0) ?? parentIndices[0]!;
+      const firstParentIdx =
+        parentIndices.find((_, gi) => parentKeyIndex[gi]! >= 0) ?? parentIndices[0]!;
       const { parent: firstParent, gatewayPaths: firstPaths } = parentsWithPaths[firstParentIdx]!;
       const isRootParent = firstParent === ctx.data && firstPaths.every(p => p.length === 0);
       const firstKeySource: Record<string, any> = isRootParent
