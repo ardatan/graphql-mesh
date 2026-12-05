@@ -32,10 +32,11 @@ export function parseInterpolationStrings(
 
   for (const interpolationKey of interpolationKeys) {
     // Bracket-form `$args["tenantId"]` / `$context['a.b']` / `$this["x"]` /
-    // `$request.headers["x-tenant"]` must not split on `.` inside the quoted key.
+    // `$request.headers["x-tenant"]` / `request.headers["x-tenant"]` must not
+    // split on `.` inside the quoted key.
     const bracketMatch =
       /^(\$?(?:args|context|this|root))\[(["'])([^"'[\]]+)\2\]$/.exec(interpolationKey) ||
-      /^(\$request\.headers)\[(["'])([^"'[\]]+)\2\]$/.exec(interpolationKey);
+      /^(\$?request\.headers)\[(["'])([^"'[\]]+)\2\]$/.exec(interpolationKey);
     const interpolationKeyParts = bracketMatch
       ? [bracketMatch[1], bracketMatch[3]]
       : interpolationKey.split('.');
@@ -60,7 +61,9 @@ export function parseInterpolationStrings(
         break;
       case 'root':
       case '$this':
+      case 'request':
       case '$request':
+      case 'request.headers':
       case '$request.headers':
         // Parent-object / incoming-request keys are not GraphQL field args or
         // Mesh context variables.

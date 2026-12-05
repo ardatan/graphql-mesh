@@ -200,5 +200,22 @@ describe('parseInterpolationStrings', () => {
         context: { request: { headers: fetchHeaders } },
       }),
     ).toEqual(['explicit']);
+
+    // Unprefixed `request.headers` matches `$request.headers` (validation + execution).
+    expect(stringInterpolator.parse('{request.headers.authorization->first}', data)).toBe(
+      'Bearer tok',
+    );
+    // Whole-string `:default` after `->first` on a missing header.
+    expect(stringInterpolator.parse('{$request.headers.missing->first:anon}', data)).toBe('anon');
+    // Adjacent placeholders: missing list clears to empty, remaining list still joins.
+    expect(
+      stringInterpolator.parse('{$request.headers.missing}{$request.headers.x-list}', legacy),
+    ).toBe('first, second');
+    // Replacement values with `$&` stay literal (callback replace).
+    expect(
+      stringInterpolator.parse('token={$request.headers.x-token}', {
+        context: { headers: { 'x-token': '$&' } },
+      }),
+    ).toBe('token=$&');
   });
 });

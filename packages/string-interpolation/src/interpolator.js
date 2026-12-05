@@ -53,11 +53,11 @@ function applyArrowMethods(methods, value) {
 }
 
 /**
- * Match `$request.headers.<name>` / `$request.headers['name']` and return the header name.
- * Other `$request…` shapes are out of scope for Mesh string interpolation.
+ * Match `$request.headers.<name>` / `request.headers.<name>` (and bracket form).
+ * Other `$request…` / `request…` shapes are out of scope for Mesh string interpolation.
  */
 function matchRequestHeaderName(prop) {
-  const match = /^\$request\.headers(?:\.([^.[\]]+)|\[(["'])([^"'[\]]+)\2\])$/.exec(prop);
+  const match = /^\$?request\.headers(?:\.([^.[\]]+)|\[(["'])([^"'[\]]+)\2\])$/.exec(prop);
   if (!match) {
     return null;
   }
@@ -65,7 +65,7 @@ function matchRequestHeaderName(prop) {
 }
 
 function isRequestHeadersKey(key) {
-  return /^\$request\.headers(?:\.|\[|$)/.test(key);
+  return /^\$?request\.headers(?:\.|\[|$)/.test(key);
 }
 
 /** Normalize a header value into an Apollo-style multi-value array (`[]` when missing). */
@@ -252,44 +252,51 @@ export class Interpolator {
   }
 
   parseFromRules(str, data, rules) {
-    return rules.reduce((reducedStr, rule) => this.applyRule(reducedStr, rule, data), str);
+    // Pass the original template so multi-placeholder reductions do not treat a
+    // leftover sole placeholder as a whole-string value return.
+    return rules.reduce((reducedStr, rule) => this.applyRule(reducedStr, rule, data, str), str);
   }
 
-  applyRule(str, rule, data = {}) {
+  applyRule(str, rule, data = {}, originalStr = str) {
     const dataToReplace = applyArrowMethods(
       rule.arrowMethods || [],
       this.applyData(rule.key, data),
     );
-    if (dataToReplace == null && str === rule.replace) {
+    const isSoleOriginalPlaceholder = originalStr === rule.replace;
+    if (dataToReplace == null && isSoleOriginalPlaceholder) {
+      // Whole-string missing selection: honor `:default` when present.
+      if (rule.alternativeText) {
+        return this.applyModifiers(rule.modifiers, rule.alternativeText, data);
+      }
       return dataToReplace;
     }
     if (dataToReplace !== undefined) {
       const modifiedData = this.applyModifiers(rule.modifiers, dataToReplace, data);
-      // If the entire string is just the placeholder, return the value
-      if (str === rule.replace) {
+      // If the original template was just this placeholder, return the value
+      if (isSoleOriginalPlaceholder) {
         return modifiedData;
       }
       // `$request.headers.x` arrays embed with HTTP list semantics (", " join).
+      // Use a replacement callback so values like `$&` stay literal.
       if (Array.isArray(modifiedData) && isRequestHeadersKey(rule.key)) {
-        return str.replace(rule.replace, modifiedData.join(', '));
+        return str.replace(rule.replace, () => modifiedData.join(', '));
       }
       // For objects embedded in a larger string, JSON stringify them
       if (typeof modifiedData === 'object' && modifiedData !== null) {
-        return str.replace(rule.replace, JSON.stringify(modifiedData));
+        return str.replace(rule.replace, () => JSON.stringify(modifiedData));
       }
-      return str.replace(rule.replace, modifiedData);
+      return str.replace(rule.replace, () => String(modifiedData));
     } else if (rule.alternativeText) {
-      return str.replace(
-        rule.replace,
+      return str.replace(rule.replace, () =>
         this.applyModifiers(rule.modifiers, rule.alternativeText, data),
       );
     }
 
     const defaultModifier = this.applyModifiers(rule.modifiers, rule.key, data);
     if (defaultModifier === rule.key) {
-      return str.replace(rule.replace, '');
+      return str.replace(rule.replace, () => '');
     }
-    return str.replace(rule.replace, defaultModifier);
+    return str.replace(rule.replace, () => defaultModifier);
   }
 
   getFromAlias(key) {
@@ -298,9 +305,9 @@ export class Interpolator {
 
   applyData(key, data) {
     const [prop, ptr] = key.split('#');
-    // `$request.headers.<name>` reads the incoming client request headers
-    // (Apollo Connectors `$request.headers`). Prefer Fetch `Headers.get()`
-    // over lodash paths; always returns a value list (`[]` when missing).
+    // `$request.headers.<name>` / `request.headers.<name>` reads the incoming
+    // client request headers (Apollo Connectors `$request.headers`). Prefer
+    // Fetch `Headers.get()` over lodash paths; always a value list (`[]` when missing).
     const requestHeaderName = matchRequestHeaderName(prop);
     if (requestHeaderName != null) {
       const headerValues = getRequestHeaderValues(data, requestHeaderName);
