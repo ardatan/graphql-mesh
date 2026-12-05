@@ -21,7 +21,10 @@ import { collectResolveToLike, validateResolveToDirectives } from './resolve-to.
 
 function supergraphSdlForDirectiveValidation(supergraphSdl: string): string {
   let prefix = '';
-  if (/\bJSONSelection\b/.test(supergraphSdl) && !/\bscalar\s+JSONSelection\b/.test(supergraphSdl)) {
+  if (
+    /\bJSONSelection\b/.test(supergraphSdl) &&
+    !/\bscalar\s+JSONSelection\b/.test(supergraphSdl)
+  ) {
     prefix += 'scalar JSONSelection\n';
   }
   if (
