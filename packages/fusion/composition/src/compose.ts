@@ -34,6 +34,7 @@ import {
 } from '@graphql-tools/utils';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 import { composeServices } from '@theguild/federation-composition';
+import { collectCacheTagsBeforeGuild, stampCacheTagsOnSupergraph } from './cache-tag/index.js';
 import { clampFederationLinkVersions } from './clamp-federation-link-version.js';
 import {
   ensureNonResolvableKeysForEntityStubs,
@@ -1067,11 +1068,25 @@ export function composeAnnotatedSubgraphs(
       annotatedSubgraphs,
     };
   }
+  // Validate and collect Federation v2.12+ @cacheTag before lifting SCHEMA directives
+  // so an invalid schema-level @cacheTag application cannot bypass validation.
+  const {
+    subgraphs: cacheTagPreparedSubgraphs,
+    collectedBySubgraph: collectedCacheTags,
+    errors: cacheTagErrors,
+  } = collectCacheTagsBeforeGuild(annotatedSubgraphs);
+  if (cacheTagErrors.length) {
+    return {
+      errors: cacheTagErrors,
+      supergraphSdl: undefined,
+      annotatedSubgraphs,
+    };
+  }
   // Collect SCHEMA directives per subgraph before federation composition
   // (createSchemaNode only emits @link on the supergraph schema node), then stamp
   // them back onto the composed supergraph schema node before finalization.
   const { subgraphs: strippedSubgraphs, collectedBySubgraph } =
-    collectSchemaDirectivesBeforeGuild(annotatedSubgraphs);
+    collectSchemaDirectivesBeforeGuild(cacheTagPreparedSubgraphs);
   // Federation composition needs `@composeDirective(name: "@connect")` (+ connect def if missing).
   // Loaders already print connect defs; composeDirective is composition-input only.
   const guildSubgraphs = clampFederationLinkVersions(
@@ -1087,7 +1102,16 @@ export function composeAnnotatedSubgraphs(
   }
   const stamped = stampSchemaDirectivesOnSupergraph(rawSupergraphSdl, collectedBySubgraph);
   const withConnectors = finalizeConnectorsSupergraph(stamped);
-  const finalSupergraphSdl = finalizeMeshJoinDirectives(withConnectors);
+  const withMeshJoins = finalizeMeshJoinDirectives(withConnectors);
+  const cacheTagStamped = stampCacheTagsOnSupergraph(withMeshJoins, collectedCacheTags);
+  if (cacheTagStamped.errors.length) {
+    return {
+      errors: cacheTagStamped.errors,
+      supergraphSdl: undefined,
+      annotatedSubgraphs,
+    };
+  }
+  const finalSupergraphSdl = cacheTagStamped.supergraphSdl;
   // Run shared post-composition validation (@merge, @resolveTo, native @lookup/@is/@internal).
   const supergraphValidationErrors = options.skipSupergraphValidation
     ? []

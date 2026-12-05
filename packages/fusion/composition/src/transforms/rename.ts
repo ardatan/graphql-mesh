@@ -20,6 +20,7 @@ import {
   type SchemaMapper,
 } from '@graphql-tools/utils';
 import { isNeo4jSubgraph, type SubgraphConfig, type SubgraphTransform } from '../compose.js';
+import { rewriteCacheTagDirectiveFormats } from './cache-tag-placeholders.js';
 import {
   ensureNeo4jFieldAlias,
   ensureNeo4jTypeIdentity,
@@ -331,6 +332,11 @@ export function createRenameTransform(opts: RenameTransformConfig) {
         typeRenameMap.size ? typeRenameMap : undefined,
         false,
       );
+      // Remap `{$args.*}` inside Federation `@cacheTag(format:)` when args are renamed.
+      rewrittenDirectives = rewriteCacheTagDirectiveFormats(
+        rewrittenDirectives,
+        argRenameMap.size ? argRenameMap : undefined,
+      );
       if (neo4j) {
         rewrittenDirectives = rewriteNeo4jCypherArgReferences(rewrittenDirectives, argRenameMap);
         rewrittenDirectives = rewriteNeo4jRelationshipPropertiesRefs(
@@ -449,6 +455,32 @@ export function createRenameTransform(opts: RenameTransformConfig) {
             applySqlTypeFieldRenames(type, fieldRenameMap.get(type.name), s),
         });
       }
+      // Remap `{$key.*}` on type-level `@cacheTag` after field renames (and type rekey).
+      nextSchema = mapSchema(nextSchema, {
+        [MapperKind.OBJECT_TYPE]: (type, s) => {
+          const keyFieldRenameMap = fieldRenameMap.get(type.name);
+          if (!keyFieldRenameMap?.size) {
+            return type;
+          }
+          const typeDirectives = getDirectiveExtensions(type, s);
+          const rewritten = rewriteCacheTagDirectiveFormats(
+            typeDirectives,
+            undefined,
+            keyFieldRenameMap,
+          );
+          if (rewritten === typeDirectives) {
+            return type;
+          }
+          return new GraphQLObjectType({
+            ...type.toConfig(),
+            extensions: {
+              ...(type.extensions || {}),
+              directives: rewritten,
+            },
+            astNode: undefined,
+          });
+        },
+      });
     }
     return nextSchema;
   };

@@ -43,6 +43,32 @@ export interface KeyValueCache<V = any> {
   getKeysByPrefix(prefix: string): MaybePromise<string[]>;
 }
 
+/**
+ * Optional Redis-style set operations for high-fanout indexes (for example `@cacheTag`
+ * forward membership). Backends that do not implement this interface keep using
+ * per-key writes plus {@link KeyValueCache.getKeysByPrefix}.
+ */
+export interface KeyValueCacheSets {
+  addSetMembers(
+    key: string,
+    members: Iterable<string>,
+    options?: KeyValueCacheSetOptions,
+  ): MaybePromise<void>;
+  getSetMembers(key: string): MaybePromise<string[]>;
+  removeSetMembers(key: string, members: Iterable<string>): MaybePromise<void>;
+}
+
+export function isKeyValueCacheSets(
+  cache: KeyValueCache,
+): cache is KeyValueCache & KeyValueCacheSets {
+  const candidate = cache as KeyValueCache & Partial<KeyValueCacheSets>;
+  return (
+    typeof candidate.addSetMembers === 'function' &&
+    typeof candidate.getSetMembers === 'function' &&
+    typeof candidate.removeSetMembers === 'function'
+  );
+}
+
 export type MeshHandlerOptions<THandlerConfig> = {
   name: string;
   config: THandlerConfig;
