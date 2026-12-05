@@ -503,8 +503,37 @@ describe('rewriteProtobufMappingBinds', () => {
     );
     expect(out).toMatch(/^movieTitle# before colon\n:# after colon\n1# before paren\n\(string\)/m);
     expect(out).toContain('releaseYear: # mid\n2(int64)');
-    expect(out).not.toMatch(/(^|[\s{}])title(?:\s|#[^\n]*)*:/);
-    expect(out).not.toMatch(/(^|[\s{}])year(?:\s|#[^\n]*)*:/);
+    // Linear scan (no regex): old field-first binds must not remain after rename.
+    const hasFieldFirstBind = (mapping: string, name: string): boolean => {
+      let from = 0;
+      while (from < mapping.length) {
+        const at = mapping.indexOf(name, from);
+        if (at < 0) return false;
+        const before = at === 0 ? '\n' : mapping[at - 1]!;
+        if (!(at === 0 || before === '{' || before === '}' || /\s/.test(before))) {
+          from = at + 1;
+          continue;
+        }
+        let j = at + name.length;
+        while (j < mapping.length) {
+          const ch = mapping[j]!;
+          if (/\s/.test(ch)) {
+            j++;
+            continue;
+          }
+          if (ch === '#') {
+            while (j < mapping.length && mapping[j] !== '\n') j++;
+            continue;
+          }
+          break;
+        }
+        if (mapping[j] === ':') return true;
+        from = at + 1;
+      }
+      return false;
+    };
+    expect(hasFieldFirstBind(out, 'title')).toBe(false);
+    expect(hasFieldFirstBind(out, 'year')).toBe(false);
   });
 
   it('collapses dual binds during type-level entity conversion', async () => {
@@ -1746,6 +1775,42 @@ describe('rewriteProtobufMappingBindsTypeScoped ownership', () => {
     expect(out).not.toMatch(/@Leaf\s*\{[\s\S]*2\(int64\):\s*branchYear/);
     expect(out).toMatch(/3\(int64\):\s*branchYear/);
     expect(out).toContain('1(message@Leaf): left');
+  });
+
+  it('ignores # comments inside field-first type clauses when resolving message@ owners', async () => {
+    const { rewriteProtobufMappingBindsTypeScoped } = await import('../src/transforms/utils.js');
+    const schema = buildSchema(
+      /* GraphQL */ `
+        type Leaf {
+          old_name: String!
+        }
+        type Branch {
+          leaf: Leaf
+          child: Leaf
+        }
+      `,
+      { assumeValid: true, assumeValidSDL: true },
+    );
+    const fieldRenameMap = new Map<string, Map<string, string>>([
+      ['Leaf', new Map([['old_name', 'newName']])],
+    ]);
+    const mapping = `@Leaf {
+  old_name: 1(string)
+}
+leaf: 1(# message@Bogus
+message@Leaf)
+child: 1(# )
+message) {
+  old_name: 1(string)
+}`;
+    const out = rewriteProtobufMappingBindsTypeScoped(mapping, fieldRenameMap, {
+      rootType: schema.getType('Branch')!,
+    });
+    expect(out).toMatch(/@Leaf\s*\{[\s\S]*newName:\s*1\(string\)/);
+    expect(out).toMatch(/child:[\s\S]*newName:\s*1\(string\)/);
+    expect(out).not.toMatch(/old_name:\s*1\(string\)/);
+    expect(out).toContain('message@Leaf');
+    expect(out).toContain('# message@Bogus');
   });
 
   it('skips loader # headers so emitResponseSelection @Name defs still rename', async () => {

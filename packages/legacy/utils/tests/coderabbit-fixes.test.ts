@@ -1,6 +1,7 @@
 import { buildSchema, type GraphQLSchema } from 'graphql';
 import { validateMongoMappingSyntax } from '../src/mongo-binder-syntax';
 import { validateProtobufCompactMappingSyntax } from '../src/protobuf-binder-syntax';
+import { PROTOBUF_MAPPING_SKIP_WS } from '../src/protobuf-mapping-skip-ws';
 import { validateThriftCompactSelectionSyntax } from '../src/thrift-binder-syntax';
 import { validateMeshDirectives } from '../src/validate-mesh-directives';
 
@@ -76,6 +77,18 @@ describe('protobuf named definitions resolve ancestors in their reference contex
         'title# before colon\n:# after colon\n1# before paren\n(string)\nyear: # mid\n2(int64)',
       ),
     ).toBeNull();
+  });
+
+  it('PROTOBUF_MAPPING_SKIP_WS finishes quickly on long # runs (no ReDoS)', () => {
+    const hashes = '#'.repeat(24_000);
+    // Comment to EOS (no newline): must not explode while still matching skipWs.
+    const re = new RegExp(`^name${PROTOBUF_MAPPING_SKIP_WS}$`);
+    const started = Date.now();
+    expect(re.test(`name${hashes}`)).toBe(true);
+    expect(Date.now() - started).toBeLessThan(500);
+    // Same span with a following bind colon on the next line (loader/hand form).
+    const withColon = new RegExp(`^name${PROTOBUF_MAPPING_SKIP_WS}:`);
+    expect(withColon.test(`name${hashes}\n:1(string)`)).toBe(true);
   });
 });
 

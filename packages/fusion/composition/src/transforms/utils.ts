@@ -13,6 +13,13 @@ import {
   createProtobufFlatBindRe,
   createProtobufTypeScopedBindRe,
 } from './protobuf-mapping-binds.js';
+import {
+  findMatchingCloseParen,
+  isInsideHashComment,
+  messageAtNameAtBind,
+  messageAtNameFromOpenParen,
+  skipsToOpenBrace,
+} from './protobuf-mapping-syntax.js';
 
 export class TransformValidationError extends Error {
   constructor(message: string) {
@@ -531,16 +538,6 @@ function braceDepthAt(source: string, index: number): number {
   return depth;
 }
 
-/** True when `index` sits on a `# …` comment line (parser-compatible). */
-function isInsideHashComment(source: string, index: number): boolean {
-  for (let i = index - 1; i >= 0; i--) {
-    const c = source[i];
-    if (c === '\n') return false;
-    if (c === '#') return true;
-  }
-  return false;
-}
-
 export interface RewriteProtobufMappingBindsTypeScopedOptions {
   /**
    * GraphQL type for relative binds at brace depth 0 (selection return type), or the
@@ -717,64 +714,6 @@ function typeAtBindPath(
     cur = renameFieldSegment(cur, seg, fieldRenameMap).type;
   }
   return cur;
-}
-
-/** Matching `)` for a `(` at `openParenOffset`, or -1 if unclosed. */
-function findMatchingCloseParen(source: string, openParenOffset: number): number {
-  let depth = 0;
-  for (let j = openParenOffset; j < source.length; j++) {
-    const c = source[j];
-    if (c === '(') depth++;
-    else if (c === ')') {
-      depth--;
-      if (depth === 0) {
-        return j;
-      }
-    }
-  }
-  return -1;
-}
-
-/** True when the next non-whitespace / non-comment token from `start` is `{`. */
-function skipsToOpenBrace(source: string, start: number): boolean {
-  let j = start;
-  while (j < source.length) {
-    if (/\s/.test(source[j])) {
-      j++;
-      continue;
-    }
-    if (source[j] === '#') {
-      while (j < source.length && source[j] !== '\n') j++;
-      continue;
-    }
-    break;
-  }
-  return source[j] === '{';
-}
-
-/** `message@Name` in the type clause that ends at the `)` of a `): path` bind. */
-function messageAtNameAtBind(source: string, closeParenOffset: number): string | undefined {
-  let depth = 0;
-  for (let j = closeParenOffset; j >= 0; j--) {
-    const c = source[j];
-    if (c === ')') depth++;
-    else if (c === '(') {
-      depth--;
-      if (depth === 0) {
-        const inside = source.slice(j + 1, closeParenOffset);
-        return /message@([A-Za-z0-9_]+)/.exec(inside)?.[1];
-      }
-    }
-  }
-  return undefined;
-}
-
-/** `message@Name` in a GraphQL-field-first type clause `name: 1(message@Name)`. */
-function messageAtNameFromOpenParen(source: string, openParenOffset: number): string | undefined {
-  const closeParenOffset = findMatchingCloseParen(source, openParenOffset);
-  if (closeParenOffset < 0) return undefined;
-  const inside = source.slice(openParenOffset + 1, closeParenOffset);
-  return /message@([A-Za-z0-9_]+)/.exec(inside)?.[1];
 }
 
 /**
