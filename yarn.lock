@@ -4900,9 +4900,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@dataplan/pg@npm:^1.2.1":
-  version: 1.2.1
-  resolution: "@dataplan/pg@npm:1.2.1"
+"@dataplan/pg@npm:^1.2.2":
+  version: 1.2.2
+  resolution: "@dataplan/pg@npm:1.2.2"
   dependencies:
     "@dataplan/json": "npm:^1.0.2"
     "@graphile/lru": "npm:^5.0.1"
@@ -4910,14 +4910,14 @@ __metadata:
     chalk: "npm:^4.1.2"
     debug: "npm:^4.4.3"
     eventemitter3: "npm:^5.0.1"
-    grafast: "npm:^1.2.0"
+    grafast: "npm:^1.2.2"
     pg-sql2: "npm:^5.0.2"
     postgres-array: "npm:~3.0.4"
     postgres-range: "npm:^1.1.4"
     tslib: "npm:^2.8.1"
   peerDependencies:
     "@dataplan/json": ^1.0.2
-    grafast: ^1.2.0
+    grafast: ^1.2.2
     graphile-config: ^1.0.0-rc.5
     graphql: ^16.9.0
     pg: ^8.7.1
@@ -4925,7 +4925,7 @@ __metadata:
   peerDependenciesMeta:
     pg:
       optional: true
-  checksum: 10c0/464efaa45a75a2072fff8c503b87ae295c2e22fb3032c67340492498b22cc39f1665ad02009aeeaa117f79e98ae813ba631d82b701c7f358cec8461cc18c9425
+  checksum: 10c0/fb1658fb99309cd36ebc042be260801d97453a1c03f56a033eba520b85404859f513468ebbb0740d7a0b4d932d96b958bb929abbf4af35213e1203707fdeabe4
   languageName: node
   linkType: hard
 
@@ -9909,7 +9909,7 @@ __metadata:
   resolution: "@graphql-mesh/transport-sql@workspace:packages/transports/sql"
   dependencies:
     "@apollo/subgraph": "npm:^2.17.0"
-    "@dataplan/pg": "npm:^1.2.1"
+    "@dataplan/pg": "npm:^1.2.2"
     "@graphql-mesh/string-interpolation": "npm:^0.5.18"
     "@graphql-mesh/transport-common": "npm:^2.0.0"
     "@graphql-mesh/utils": "npm:^0.107.3"
@@ -28727,6 +28727,28 @@ __metadata:
   languageName: node
   linkType: hard
 
+"grafast@npm:^1.2.2":
+  version: 1.2.2
+  resolution: "grafast@npm:1.2.2"
+  dependencies:
+    "@graphile/lru": "npm:^5.0.1"
+    chalk: "npm:^4.1.2"
+    debug: "npm:^4.4.3"
+    eventemitter3: "npm:^5.0.1"
+    graphile-config: "npm:^1.1.3"
+    graphql: "npm:^16.9.0"
+    iterall: "npm:^1.3.0"
+    tslib: "npm:^2.8.1"
+  peerDependencies:
+    "@envelop/core": ^5.0.0
+    graphql: ^16.9.0
+  peerDependenciesMeta:
+    "@envelop/core":
+      optional: true
+  checksum: 10c0/6f9075991c72df43cef858a8d5083049193d68bc4bd149ded1a61a6541bf58017ef0c1ff285e4dbf99091ec91e13341873d32bb809ec97cf7c26d060776b2d9b
+  languageName: node
+  linkType: hard
+
 "graphemer@npm:^1.4.0":
   version: 1.4.0
   resolution: "graphemer@npm:1.4.0"
@@ -28782,6 +28804,20 @@ __metadata:
     tslib: "npm:^2.8.1"
     yargs: "npm:^17.7.2"
   checksum: 10c0/3a0b97192c9d18d50e592d93fcd4bd4c46fd29de667a99cf52ce0d208845a073e7a44fe0a761b02a352f8d811355905ef459d5a38e024ae0ee1868ba674aa861
+  languageName: node
+  linkType: hard
+
+"graphile-config@npm:^1.1.3":
+  version: 1.1.3
+  resolution: "graphile-config@npm:1.1.3"
+  dependencies:
+    chalk: "npm:^4.1.2"
+    debug: "npm:^4.4.3"
+    interpret: "npm:^3.1.1"
+    semver: "npm:^7.7.3"
+    tslib: "npm:^2.8.1"
+    yargs: "npm:^17.7.2"
+  checksum: 10c0/5df5eee2656d82205b0c4534aa47aaefb4d8c0ac176341c5eecb4e63156b378ff06c8c561c080434033642a43e3140850a0ae05dae3a36653db276ecac603109
   languageName: node
   linkType: hard
 
