@@ -8597,6 +8597,7 @@ __metadata:
   dependencies:
     "@graphql-hive/gateway-runtime": "npm:^3.0.0"
     "@graphql-mesh/fusion-runtime": "workspace:*"
+    "@graphql-mesh/string-interpolation": "npm:^0.5.18"
     "@graphql-mesh/utils": "npm:^0.107.3"
     "@graphql-tools/delegate": "workspace:*"
     "@graphql-tools/executor": "npm:4.1.10"
