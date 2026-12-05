@@ -9869,7 +9869,7 @@ __metadata:
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     graphql: "npm:17.1.0"
-    neo4j-driver: "npm:^6.3.0"
+    neo4j-driver: "npm:^6.3.2"
     tslib: "npm:^2.4.0"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -13738,7 +13738,7 @@ __metadata:
     "@graphql-tools/schema": "npm:^11.0.10"
     "@neo4j/introspector": "npm:^5.0.0"
     graphql: "npm:17.1.0"
-    neo4j-driver: "npm:^6.3.0"
+    neo4j-driver: "npm:^6.3.2"
     tslib: "npm:^2.4.0"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -35170,32 +35170,32 @@ __metadata:
   languageName: node
   linkType: hard
 
-"neo4j-driver-bolt-connection@npm:6.3.0":
-  version: 6.3.0
-  resolution: "neo4j-driver-bolt-connection@npm:6.3.0"
+"neo4j-driver-bolt-connection@npm:6.3.2":
+  version: 6.3.2
+  resolution: "neo4j-driver-bolt-connection@npm:6.3.2"
   dependencies:
     buffer: "npm:^6.0.3"
-    neo4j-driver-core: "npm:6.3.0"
+    neo4j-driver-core: "npm:6.3.2"
     string_decoder: "npm:^1.3.0"
-  checksum: 10c0/ed6b37a2b5468e78669363f289ccdf1dcd473adca86403a82d8e2a421d8992da0c53763fa92c088344fcb5df2537222eb7d4248754b98e6bc61ebb32623e37b6
+  checksum: 10c0/c03ecdf580cae5bac8c2c3d140891d8565a977a1943e7d9188f83ccf494b477004abb7647b2513af10b7e1ee3a95b0ccc093fc2db24f44e3e23e1ba2de50a501
   languageName: node
   linkType: hard
 
-"neo4j-driver-core@npm:6.3.0":
-  version: 6.3.0
-  resolution: "neo4j-driver-core@npm:6.3.0"
-  checksum: 10c0/14425c0f2517d70cd955525574bc44c0efcda0ff088ce9c65271f31c1d3aa2c1223bce89adb31a3cc4af2ce95d506857b2322778845bcadefda0481a90cff21d
+"neo4j-driver-core@npm:6.3.2":
+  version: 6.3.2
+  resolution: "neo4j-driver-core@npm:6.3.2"
+  checksum: 10c0/3163669c8216f7c6d19f099473f4c581fc9677f933236637b78526bb88c32ee01e5d9888561225275a37ae7f25b4fb211571e37167abda91b405d9b2c591ef93
   languageName: node
   linkType: hard
 
-"neo4j-driver@npm:^6.3.0":
-  version: 6.3.0
-  resolution: "neo4j-driver@npm:6.3.0"
+"neo4j-driver@npm:^6.3.2":
+  version: 6.3.2
+  resolution: "neo4j-driver@npm:6.3.2"
   dependencies:
-    neo4j-driver-bolt-connection: "npm:6.3.0"
-    neo4j-driver-core: "npm:6.3.0"
+    neo4j-driver-bolt-connection: "npm:6.3.2"
+    neo4j-driver-core: "npm:6.3.2"
     rxjs: "npm:^7.8.2"
-  checksum: 10c0/bb5cb4a0e702a6dd364d67c5c7c793a9ff21a7030b96dbc3629ed6b32d55e70b23498b0c3f6b2af8f1f24bb41ddf39a3805692728ce37d7fe8dcca5627115eb2
+  checksum: 10c0/2af1882fc2f530fdc3a19e5d57bbbf64beaa8bb42ac9775bcc680ec818ed3586f0762d075adb2b0128c87a38077cd76a05dcbe6bdb6789cba6ea35a707707ff6
   languageName: node
   linkType: hard
 
