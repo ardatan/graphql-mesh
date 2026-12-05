@@ -20,18 +20,12 @@ import { collectMergeLike, validateMergeDirectives } from './merge.js';
 import { collectResolveToLike, validateResolveToDirectives } from './resolve-to.js';
 
 function supergraphSdlForDirectiveValidation(supergraphSdl: string): string {
-  if (!/\b@resolveTo\b/.test(supergraphSdl)) {
-    return supergraphSdl;
-  }
   let prefix = '';
-  if (
-    supergraphSdl.includes('resultSelection') &&
-    !/\bscalar\s+JSONSelection\b/.test(supergraphSdl)
-  ) {
+  if (/\bJSONSelection\b/.test(supergraphSdl) && !/\bscalar\s+JSONSelection\b/.test(supergraphSdl)) {
     prefix += 'scalar JSONSelection\n';
   }
   if (
-    (supergraphSdl.includes('ResolveToSourceArgs') || supergraphSdl.includes('sourceArgs')) &&
+    /\bResolveToSourceArgs\b/.test(supergraphSdl) &&
     !/\bscalar\s+ResolveToSourceArgs\b/.test(supergraphSdl)
   ) {
     prefix += 'scalar ResolveToSourceArgs\n';
