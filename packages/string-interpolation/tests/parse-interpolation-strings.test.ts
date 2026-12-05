@@ -139,4 +139,49 @@ describe('parseInterpolationStrings', () => {
       }),
     ).toBe('explicit');
   });
+
+  it('supports {$request.headers.*} from Fetch Headers and legacy context.headers', () => {
+    const fetchHeaders = new Headers();
+    fetchHeaders.set('Authorization', 'Bearer tok');
+    fetchHeaders.set('X-Tenant', 'acme');
+    const data = {
+      context: {
+        request: { headers: fetchHeaders },
+      },
+    };
+    expect(stringInterpolator.parse('auth={$request.headers.authorization}', data)).toBe(
+      'auth=Bearer tok',
+    );
+    expect(stringInterpolator.parse('tenant={$request.headers.X-Tenant}', data)).toBe(
+      'tenant=acme',
+    );
+    expect(stringInterpolator.parse("{$request.headers['x-tenant']}", data)).toBe('acme');
+    expect(stringInterpolator.parse('{$request.headers.missing}', data)).toBeUndefined();
+    expect(stringInterpolator.parse('tenant={$request.headers.missing:anon}', data)).toBe(
+      'tenant=anon',
+    );
+    expect(stringInterpolator.parse('{$request.headers.authorization|uppercase}', data)).toBe(
+      'BEARER TOK',
+    );
+
+    const legacy = {
+      context: {
+        headers: {
+          Authorization: 'legacy-tok',
+          'X-List': ['first', 'second'],
+        },
+      },
+    };
+    expect(stringInterpolator.parse('{$request.headers.authorization}', legacy)).toBe('legacy-tok');
+    // Apollo `$request.headers.x` is a list; Mesh braced form returns the first value.
+    expect(stringInterpolator.parse('{$request.headers.x-list}', legacy)).toBe('first');
+    expect(stringInterpolator.parse('{$request.headers.AUTHORIZATION}', legacy)).toBe('legacy-tok');
+
+    expect(
+      stringInterpolator.parse('{$request.headers.authorization}', {
+        $request: { headers: { authorization: 'explicit' } },
+        context: { request: { headers: fetchHeaders } },
+      }),
+    ).toBe('explicit');
+  });
 });

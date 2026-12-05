@@ -3,6 +3,80 @@ import lodashGet from 'lodash.get';
 import { defaultModifiers } from './modifiers/index.js';
 import { defaultOptions } from './statics/DefaultOptions.js';
 
+/**
+ * Match `$request.headers.<name>` / `$request.headers['name']` and return the header name.
+ * Other `$request…` shapes are out of scope for Mesh string interpolation.
+ */
+function matchRequestHeaderName(prop) {
+  const match = /^\$request\.headers(?:\.([^.[\]]+)|\[(["'])([^"'[\]]+)\2\])$/.exec(prop);
+  if (!match) {
+    return null;
+  }
+  return match[1] ?? match[3];
+}
+
+/** Apollo `$request.headers.x` is a list; Mesh braced form returns the first value. */
+function firstHeaderValue(value) {
+  if (value == null) {
+    return undefined;
+  }
+  if (Array.isArray(value)) {
+    return value.length ? value[0] : undefined;
+  }
+  return value;
+}
+
+/**
+ * Case-insensitive header lookup from Fetch `Headers` (`context.request.headers`)
+ * or a legacy plain-object `context.headers`.
+ */
+function getRequestHeaderValue(data, name) {
+  // Exact `$request…` on resolver data wins (same as `$env` / `$context` overrides).
+  const explicit = lodashGet(data, `$request.headers`);
+  if (explicit != null) {
+    if (typeof explicit.get === 'function') {
+      const fromHeaders = explicit.get(name);
+      return fromHeaders == null ? undefined : firstHeaderValue(fromHeaders);
+    }
+    if (typeof explicit === 'object') {
+      const fromExplicit = getHeaderFromPlainObject(explicit, name);
+      if (fromExplicit !== undefined) {
+        return fromExplicit;
+      }
+    }
+  }
+
+  const context = data.context ?? data.$context;
+  if (context == null || typeof context !== 'object') {
+    return undefined;
+  }
+
+  const requestHeaders = context.request?.headers;
+  if (requestHeaders != null && typeof requestHeaders.get === 'function') {
+    const fromRequest = requestHeaders.get(name);
+    return fromRequest == null ? undefined : firstHeaderValue(fromRequest);
+  }
+
+  if (context.headers != null && typeof context.headers === 'object') {
+    return getHeaderFromPlainObject(context.headers, name);
+  }
+
+  return undefined;
+}
+
+function getHeaderFromPlainObject(headers, name) {
+  if (Object.prototype.hasOwnProperty.call(headers, name)) {
+    return firstHeaderValue(headers[name]);
+  }
+  const lower = name.toLowerCase();
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === lower) {
+      return firstHeaderValue(headers[key]);
+    }
+  }
+  return undefined;
+}
+
 export class Interpolator {
   constructor(options = defaultOptions) {
     this.options = options;
@@ -161,6 +235,24 @@ export class Interpolator {
 
   applyData(key, data) {
     const [prop, ptr] = key.split('#');
+    // `$request.headers.<name>` reads the incoming client request headers
+    // (Apollo Connectors `$request.headers`). Prefer Fetch `Headers.get()`
+    // over lodash paths; Mesh returns the first value when a header is a list.
+    const requestHeaderName = matchRequestHeaderName(prop);
+    if (requestHeaderName != null) {
+      const headerValue = getRequestHeaderValue(data, requestHeaderName);
+      if (ptr) {
+        try {
+          return JsonPointer.get(headerValue, ptr);
+        } catch (e) {
+          if (e.message.startsWith('Invalid reference')) {
+            return undefined;
+          }
+          throw e;
+        }
+      }
+      return headerValue;
+    }
     let propData = lodashGet(data, prop);
     if (propData === undefined) {
       // `$env` / `$args` / `$context` fall back to the unprefixed resolver-data root.

@@ -13,20 +13,27 @@ export type ResolveToArgMap = { [key: string]: ResolveToArgValue };
  * Resolver-data namespaces the Mesh string interpolator evaluates for
  * first-class `@resolveTo` hops.
  */
-export const RESOLVE_TO_INTERPOLATION_ROOTS = new Set(['root', 'args', 'context', 'env', 'info']);
+export const RESOLVE_TO_INTERPOLATION_ROOTS = new Set([
+  'root',
+  'args',
+  'context',
+  'env',
+  'info',
+  'request',
+]);
 
 const GRAPHQL_NAME_RE = /^[_A-Za-z][_0-9A-Za-z]*$/;
-const ALLOWED_ROOTS_LABEL = 'root, args, context, env, info';
+const ALLOWED_ROOTS_LABEL = 'root, args, context, env, info, request';
 
 /**
  * Map Connectors-style `$` aliases onto Mesh resolver-data roots:
- * `$args`/`$env`/`$context` drop the `$`; `$this` becomes `root`.
+ * `$args`/`$env`/`$context`/`$request` drop the `$`; `$this` becomes `root`.
  */
 export function normalizeInterpolationAliasKey(key: string): string {
   if (/^\$this(?:[.#|[\]]|$)/.test(key)) {
     return 'root' + key.slice('$this'.length);
   }
-  if (/^\$(?:args|env|context)(?:[.#|[\]]|$)/.test(key)) {
+  if (/^\$(?:args|env|context|request)(?:[.#|[\]]|$)/.test(key)) {
     return key.slice(1);
   }
   return key;
@@ -492,7 +499,7 @@ export function validateResolveToConfig(
 /**
  * True when `sourceArgs` uses valid destination paths, serializable leaf values
  * (strings, finite numbers, booleans, null, arrays, nested objects), and
- * supported interpolation roots (`root`, `args`, `context`, `env`, `info`).
+ * supported interpolation roots (`root`, `args`, `context`, `env`, `info`, `request`).
  */
 export function sourceArgsSupportedByResolveToWrite(
   sourceArgs: ResolveToArgMap | undefined,
