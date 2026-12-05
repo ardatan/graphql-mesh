@@ -11,6 +11,7 @@ import { createRenameFieldTransform, createRenameTransform } from '../src/transf
 const protobufRpcSchema = () =>
   buildSchema(
     /* GraphQL */ `
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
       directive @transport(
         subgraph: String!
         kind: String!
@@ -28,7 +29,9 @@ const protobufRpcSchema = () =>
         entity: Boolean
       ) on FIELD_DEFINITION | OBJECT
 
-      schema @transport(subgraph: "movies", kind: "protobuf", location: "http://localhost:1") {
+      schema
+        @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+        @transport(subgraph: "movies", kind: "protobuf", location: "http://localhost:1") {
         query: Query
       }
 
@@ -92,6 +95,7 @@ describe('protobuf RPC semantic conventions (entity: true)', () => {
   it('stamps @key + entity: true instead of @merge for ById fields', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -108,7 +112,9 @@ describe('protobuf RPC semantic conventions (entity: true)', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -145,6 +151,7 @@ describe('protobuf RPC semantic conventions (entity: true)', () => {
   it('does not stamp entity: true or resolvable @key when another required arg cannot be filled', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -161,7 +168,9 @@ describe('protobuf RPC semantic conventions (entity: true)', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -198,6 +207,7 @@ describe('protobuf RPC semantic conventions (entity: true)', () => {
   it('does not rewrite batch ByIds list args to $this.id', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -214,7 +224,9 @@ describe('protobuf RPC semantic conventions (entity: true)', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -252,6 +264,7 @@ describe('protobuf RPC semantic conventions (entity: true)', () => {
   it('does not mark entity:true for equal-name list args (id: [ID!]!)', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -268,7 +281,9 @@ describe('protobuf RPC semantic conventions (entity: true)', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -362,6 +377,7 @@ describe('protobuf RPC semantic conventions (entity: true)', () => {
   ])('upgrades @key when singular ById exists ($name)', ({ queryFields }) => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -378,7 +394,9 @@ describe('protobuf RPC semantic conventions (entity: true)', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -629,6 +647,7 @@ describe('rewriteProtobufMappingBinds', () => {
   it('resolves argTypes via public head for chained renames with distinct inputs', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -645,7 +664,9 @@ describe('rewriteProtobufMappingBinds', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "movies", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "movies", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -826,6 +847,7 @@ describe('rewriteProtobufMappingBinds', () => {
   it('consecutive renames: dual $this|$args nested year keeps child owner', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -842,7 +864,9 @@ describe('rewriteProtobufMappingBinds', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "movies", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "movies", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -905,6 +929,7 @@ describe('rewriteProtobufMappingBinds', () => {
   it('object field: $this.input nested year dualizes when arg diverges', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -921,7 +946,9 @@ describe('rewriteProtobufMappingBinds', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "movies", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "movies", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -978,6 +1005,7 @@ describe('rewriteProtobufMappingBinds', () => {
   it('applies protobuf $args renames once (a→b, b→c does not chain)', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -994,7 +1022,9 @@ describe('rewriteProtobufMappingBinds', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -1043,6 +1073,7 @@ describe('$this parent vs args-fallback renames', () => {
   it('root field: dual $this.id|$args.requestId after arg rename', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -1059,7 +1090,9 @@ describe('$this parent vs args-fallback renames', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -1101,6 +1134,7 @@ describe('$this parent vs args-fallback renames', () => {
   it('object field: dual $this.petId|$args.friendId when renames diverge', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -1117,7 +1151,9 @@ describe('$this parent vs args-fallback renames', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -1169,6 +1205,7 @@ describe('$this parent vs args-fallback renames', () => {
   it('naming convention: dual $this.request_id|$args.requestId after fieldArgumentNames camelCase', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -1185,7 +1222,9 @@ describe('$this parent vs args-fallback renames', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -1230,6 +1269,7 @@ describe('type-scoped protobuf field renames (overlapping names)', () => {
   const schemaWithMovieAndReview = () =>
     buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -1246,7 +1286,9 @@ describe('type-scoped protobuf field renames (overlapping names)', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "media", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "media", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -1330,6 +1372,7 @@ describe('type-scoped $args.input nested renames', () => {
   const schemaWithArgsInput = () =>
     buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -1346,7 +1389,9 @@ describe('type-scoped $args.input nested renames', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "movies", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "movies", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -1419,6 +1464,7 @@ describe('object-level @protobuf__rpc rename', () => {
   it('rewrites type-level selection when Pet.name → fullName', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -1435,7 +1481,9 @@ describe('object-level @protobuf__rpc rename', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -1482,6 +1530,7 @@ describe('object-level @protobuf__rpc rename', () => {
   it('rekeys field renames once under chained type renames Pet→Animal, Animal→Creature', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -1498,7 +1547,9 @@ describe('object-level @protobuf__rpc rename', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -1573,6 +1624,7 @@ describe('object-level @protobuf__rpc rename', () => {
   it('rewrites $this and selection when Pet→Animal and name→fullName together', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -1589,7 +1641,9 @@ describe('object-level @protobuf__rpc rename', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "pets", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 
@@ -1906,6 +1960,7 @@ describe('rewriteProtobufMappingBindsTypeScoped ownership', () => {
   it('rename transform rewrites nested fields inside loader-emitted @Name defs', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -1922,7 +1977,9 @@ describe('rewriteProtobufMappingBindsTypeScoped ownership', () => {
           entity: Boolean
         ) on FIELD_DEFINITION | OBJECT
 
-        schema @transport(subgraph: "dag", kind: "protobuf", location: "http://localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "dag", kind: "protobuf", location: "http://localhost:1") {
           query: Query
         }
 
@@ -1984,6 +2041,7 @@ describe('naming-convention type-scoped protobuf field renames', () => {
   it('does not rewrite ConnectHTTP.GET when Movie.GET becomes get', () => {
     const schema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -2010,7 +2068,9 @@ describe('naming-convention type-scoped protobuf field renames', () => {
           Title: String
         }
 
-        schema @transport(subgraph: "movies", kind: "protobuf", location: "localhost:1") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+          @transport(subgraph: "movies", kind: "protobuf", location: "localhost:1") {
           query: Query
         }
 

@@ -260,6 +260,7 @@ describe('Federation Connectors composition', () => {
   it('detects mongo subgraphs and skips Mesh @source on rename', () => {
     const mongoSchema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -274,7 +275,9 @@ describe('Federation Connectors composition', () => {
           selection: String
         ) on FIELD_DEFINITION
 
-        schema @transport(subgraph: "users", kind: "mongo", location: "mongodb://localhost/test") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/mongo/v0.1", import: ["@mongo__findOne"])
+          @transport(subgraph: "users", kind: "mongo", location: "mongodb://localhost/test") {
           query: Query
         }
 
@@ -320,10 +323,13 @@ describe('Federation Connectors composition', () => {
 
   it('rewrites @thrift__rpc $args when rename transform renames arguments', () => {
     const thriftSchema = buildSchema(/* GraphQL */ `
-      schema @transport(subgraph: "Calc", kind: "thrift", location: "http://localhost/thrift") {
+      schema
+        @link(url: "https://specs.graphql-mesh.dev/thrift/v0.1", import: ["@thrift__rpc"])
+        @transport(subgraph: "Calc", kind: "thrift", location: "http://localhost/thrift") {
         query: Query
       }
 
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
       directive @transport(
         subgraph: String!
         kind: String!
@@ -380,6 +386,10 @@ describe('Federation Connectors composition', () => {
   it('Neo4j rename uses @node(labels:)/@plural/@alias without Mesh @source', () => {
     const neo4jSchema = buildSchema(/* GraphQL */ `
       schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/neo4j/v0.1"
+          import: ["@node", "@alias", "@relationship", "@cypher", "@plural"]
+        )
         @transport(
           subgraph: "Movies"
           kind: "neo4j"
@@ -389,6 +399,7 @@ describe('Federation Connectors composition', () => {
         query: Query
       }
 
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
       directive @transport(
         subgraph: String!
         kind: String!
@@ -479,6 +490,10 @@ describe('Federation Connectors composition', () => {
   it('Neo4j type rename rewrites @relationship(properties:)', () => {
     const neo4jSchema = buildSchema(/* GraphQL */ `
       schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/neo4j/v0.1"
+          import: ["@node", "@relationshipProperties", "@relationship", "@plural"]
+        )
         @transport(
           subgraph: "Movies"
           kind: "neo4j"
@@ -488,6 +503,7 @@ describe('Federation Connectors composition', () => {
         query: Query
       }
 
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
       directive @transport(
         subgraph: String!
         kind: String!
@@ -597,6 +613,7 @@ describe('Federation Connectors composition', () => {
   it('Neo4j type rename strips consumed @node from extensionASTNodes', () => {
     const base = buildSchema(/* GraphQL */ `
       schema
+        @link(url: "https://specs.graphql-mesh.dev/neo4j/v0.1", import: ["@node", "@plural"])
         @transport(
           subgraph: "Movies"
           kind: "neo4j"
@@ -606,6 +623,7 @@ describe('Federation Connectors composition', () => {
         query: Query
       }
 
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
       directive @transport(
         subgraph: String!
         kind: String!
@@ -663,6 +681,10 @@ describe('Federation Connectors composition', () => {
   it('Neo4j consecutive type renames keep a single @relationship(properties:)', () => {
     const neo4jSchema = buildSchema(/* GraphQL */ `
       schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/neo4j/v0.1"
+          import: ["@node", "@relationshipProperties", "@relationship", "@plural"]
+        )
         @transport(
           subgraph: "Movies"
           kind: "neo4j"
@@ -672,6 +694,7 @@ describe('Federation Connectors composition', () => {
         query: Query
       }
 
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
       directive @transport(
         subgraph: String!
         kind: String!
