@@ -1,5 +1,1192 @@
 # @graphql-mesh/compose-cli
 
+## 2.0.0
+
+### Major Changes
+
+- [#9745](https://github.com/ardatan/graphql-mesh/pull/9745)
+  [`080bc57`](https://github.com/ardatan/graphql-mesh/commit/080bc575d7f964fb219a797f903e77783f90966d)
+  Thanks [@ardatan](https://github.com/ardatan)! - ## Motivation
+
+  Mesh still had its own logging, pubsub, and teardown model next to Yoga 6 / Hive Gateway:
+
+  - Mesh `DefaultLogger` and Mesh PubSub / `HivePubSub` re-exports beside `@graphql-hive/logger` and
+    `@graphql-hive/pubsub`
+  - Shutdown via `pubsub.publish('destroy')`, with handlers and caches subscribing to that topic
+    (easy to miss, leaks pools/clients/timers)
+  - Node 18/20 engines and loose `graphql` peers that drift from Yoga 6 / GraphQL Tools
+
+  This release aligns Mesh with that shared platform in one release.
+
+  ## Design decisions
+  1. **Node `>=22.18.0`**: matches current Yoga / Hive / WHATWG engines.
+  2. **GraphQL peer `^16 || ^17`**: what Yoga 6 and `@graphql-tools/utils` / `schema` / `merge` /
+     `executor` support (not `*`).
+  3. **Request path prefers context**: use Yoga/Gateway `context.log` / `context.pubsub` when
+     present. Constructor `log` / `pubsub` stay only where init-time wiring is required (for example
+     live-query subscribe, New Relic agent missing).
+  4. **Teardown via Explicit Resource Management**: Mesh tore down with `destroy` pubsub. Now
+     components implement `[DisposableSymbols]` and `getMesh` registers them with
+     `disposables.use(...)`. Handler/transform/plugin/cache constructors never took a `disposables`
+     option; that is unchanged.
+  5. **No Mesh re-exports** for Logger, PubSub, or promise helpers; import Hive/WHATWG packages
+     directly.
+
+  ## Shared platform changes ()
+  - **Node.js `>=22.18.0`** (18/20 dropped).
+  - **`graphql` peer `^16.0.0 || ^17.0.0`**.
+  - **Logging**: Mesh `Logger` / `DefaultLogger` removed. Use `@graphql-hive/logger`. Prefer
+    `context.log` on the request path. Option fields renamed from `logger` to `log` where they
+    remain.
+  - **PubSub**: Mesh PubSub re-exports removed. Use `@graphql-hive/pubsub`. The **`destroy` pubsub
+    lifecycle event is removed**; tear down with the disposable stack / `mesh.destroy()` instead of
+    `pubsub.publish('destroy')`.
+  - **Lifecycle**: `getMesh` owns an `AsyncDisposableStack` and calls `disposables.use(...)` on
+    disposable cache/handler/transform/plugin/pubsub instances. the change is destroy-pubsub
+    subscribers replaced by `[DisposableSymbols]`, not "stop injecting disposables into options"
+    (those options did not exist ).
+  - **Promises**: `handleMaybePromise` / `fakePromise` / `fakeRejectPromise` /
+    `Promise.withResolvers` from `@whatwg-node/promise-helpers` (no Mesh re-exports).
+
+  ## Migration checklist
+
+  ```bash
+  node -v # >= 22.18.0
+  yarn add graphql@^16 @graphql-hive/logger @graphql-hive/pubsub
+  yarn add @whatwg-node/promise-helpers @whatwg-node/disposablestack
+  ```
+
+  ```ts
+  import { Logger } from '@graphql-hive/logger'
+  import { MemPubSub } from '@graphql-hive/pubsub'
+  import { AsyncDisposableStack } from '@whatwg-node/disposablestack'
+  import { fakePromise, handleMaybePromise } from '@whatwg-node/promise-helpers'
+
+  // Before on before:
+  // import { DefaultLogger, PubSub, handleMaybePromise } from '@graphql-mesh/utils'
+  // await pubsub.publish('destroy', undefined)
+
+  const log = new Logger()
+  const pubsub = new MemPubSub()
+  await using disposables = new AsyncDisposableStack()
+  disposables.use(cache)
+  disposables.use(handler)
+  ```
+
+  ### Import map (common breakages)
+
+  | Before                                                | After                                                        |
+  | ----------------------------------------------------- | ------------------------------------------------------------ |
+  | `DefaultLogger` / Mesh `Logger`                       | `Logger` from `@graphql-hive/logger`                         |
+  | Mesh `PubSub` / `MemPubSub` / `HivePubSub`            | `@graphql-hive/pubsub`                                       |
+  | `handleMaybePromise` / `MaybePromise` from Mesh utils | `@whatwg-node/promise-helpers`                               |
+  | `pubsub.publish('destroy')` + destroy subscribers     | `[DisposableSymbols]` + `disposables.use` / `mesh.destroy()` |
+  | cache ctor `pubsub` (destroy subscribe)               | removed; dispose the cache instead                           |
+  | option field `logger`                                 | `log`                                                        |
+
+  Package-specific breaks (filter globs, cache `pubsub`, http-cache logging, Hive/live-query
+  options, OpenAPI `futureLinks`, disposable handlers/transports, ...) are in each package's
+  `*-node22-yoga6.md`.
+
+### Minor Changes
+
+- [#9958](https://github.com/ardatan/graphql-mesh/pull/9958)
+  [`ca6cf4c`](https://github.com/ardatan/graphql-mesh/commit/ca6cf4c9688d990f666dc81f25a41b4282580527)
+  Thanks [@ardatan](https://github.com/ardatan)! - New `--subgraph-all` flag for `mesh-compose`
+  writes every subgraph in one run.
+
+  ### Why
+
+  Publishing to a schema registry needs one SDL per subgraph. `--subgraph <name>` only emits a
+  single subgraph, so a project with several subgraphs had to run Mesh Compose once per subgraph,
+  loading and introspecting every source again each time.
+
+  ### What changed
+  - **`--subgraph-all`** loads the config once and writes one `<subgraph name>.graphql` file per
+    subgraph into the directory given by `--output` (`-o`). The directory is created when it does
+    not exist. Each file is identical to what `--subgraph <name>` emits, including the `@transport`
+    annotations.
+  - `--subgraph-all` requires `--output` and cannot be combined with `--subgraph`.
+  - **`getSubgraphSdlsFromConfig`** is exported from `@graphql-mesh/compose-cli` for programmatic
+    use.
+
+  ### Migration
+
+  Optional. Existing `--subgraph <name>` usage is unchanged.
+
+  ```sh
+  # Before: one run per subgraph
+  npx mesh-compose --subgraph users -o subgraphs/users.graphql
+  npx mesh-compose --subgraph posts -o subgraphs/posts.graphql
+  
+  # After: one run for all subgraphs, -o is a directory
+  npx mesh-compose --subgraph-all -o subgraphs
+  ```
+
+- [#9893](https://github.com/ardatan/graphql-mesh/pull/9893)
+  [`eecdd2e`](https://github.com/ardatan/graphql-mesh/commit/eecdd2eae980480f7a49e02de8679eefb337897d)
+  Thanks [@ardatan](https://github.com/ardatan)! - Optional Compose `routingUrl` writes
+  `@join__graph(url:)` while `@transport(location:)` stays the upstream API.
+
+  ### Why
+
+  Gateways and routers often need a served / join graph URL that differs from the upstream API
+  endpoint stamped on `@transport(location:)`. Without a Mesh Compose option, that split had to be
+  applied outside Compose (for example Router `routing_url` overlays).
+
+  ### What changed
+  - **`subgraphs[].routingUrl`** on Mesh Compose config (`@graphql-mesh/compose-cli`): when set,
+    Compose writes it to `@join__graph(url:)` and leaves `@transport(location:)` as the upstream
+    endpoint from the loader or hand SDL.
+  - **`SubgraphConfig.url`** in `@graphql-mesh/fusion-composition` already carried the join URL;
+    Compose no longer overwrites it with `@transport(location:)` or Connectors
+    `@source(http.baseURL)`. Pure `http` transport is still dropped when the join URL matches
+    location.
+
+  ### Migration
+
+  Optional. Omit `routingUrl` for the previous behavior (join URL equals transport / source
+  location).
+
+  ```ts
+  // Before: join URL always followed @transport(location:)
+  subgraphs: [
+    {
+      sourceHandler: loadGraphQLHTTPSubgraph('users', {
+        endpoint: 'http://upstream:8080/graphql'
+      })
+    }
+  ]
+
+  // After: join URL for the served subgraph; transport location stays upstream
+  subgraphs: [
+    {
+      routingUrl: 'http://localhost:4001/graphql',
+      sourceHandler: loadGraphQLHTTPSubgraph('users', {
+        endpoint: 'http://upstream:8080/graphql'
+      })
+    }
+  ]
+  ```
+
+  Without Mesh Compose, keep using Router / overlay `routing_url` for the same split.
+
+- [#9993](https://github.com/ardatan/graphql-mesh/pull/9993)
+  [`ef3897f`](https://github.com/ardatan/graphql-mesh/commit/ef3897fd8ec24a04a5006a637546207f00ca2128)
+  Thanks [@ardatan](https://github.com/ardatan)! - Accept `$`-prefixed interpolation aliases
+  consistently across Mesh: `{$env.*}`, `{$args.*}`, `{$context.*}`, and `{$this.*}` (alias of
+  `{root.*}`), plus `$env.*` / `$args.*` in binder DSLs, without breaking legacy `{env.*}` /
+  `{args.*}` / `{context.*}` / `{root.*}` forms.
+
+  ### What changed
+  - **`@graphql-mesh/string-interpolation`**: `stringInterpolator` resolves `{$env.*}`, `{$args.*}`,
+    `{$context.*}`, and `{$this.*}` alongside `{env.*}`, `{args.*}`, `{context.*}`, and `{root.*}`
+    (while preserving exact property lookups if `$env`, `$args`, `$context`, or `$this` exist on
+    data). `$this` maps onto the Mesh `root` parent object. `parseInterpolationStrings` extracts
+    GraphQL arguments from `{args.*}` / `{$args.*}` and context variables from `{context.*}` /
+    `{$context.*}`, including bracket forms such as `{$args["x"]}`, `{$context["a.b"]}`, and
+    `{$this["x"]}`.
+  - **`@graphql-tools/stitch`, `@graphql-mesh/compose-cli`, and
+    `@graphql-mesh/fusion-composition`**: `@resolveTo` planning and compose-time validation accept
+    `{$args.*}`, `{$env.*}`, `{$context.*}`, and `{$this.*}` in `sourceArgs` and `additionalArgs`
+    alongside the legacy unprefixed forms. Parent-field dependency collection and required-selection
+    remaps treat `{$this…}` like `{root…}`. `loadGraphQLHTTPSubgraph` also interpolates `{env.*}`
+    and `{$env.*}` in `schemaHeaders`.
+  - **`@graphql-mesh/transport-connect` and `@graphql-mesh/fusion-composition`**: `@connect`
+    empty-string header checks, query-param union-input recovery, entity key rewrites
+    (`rewriteArgsToThis`), and rename transforms handle both `{args.*}` and `{$args.*}` / `$args.*`.
+  - **`@graphql-mesh/transport-sql`, `@omnigraph/sql`, `@graphql-mesh/transport-mongo`,
+    `@graphql-mesh/transport-neo4j`, and `@graphql-mesh/transport-thrift`**: `@transport(location:)`
+    (and Neo4j auth fields) interpolate `{env.*}` and `{$env.*}` at runtime while loaders preserve
+    templates on emitted SDL; `@sql` and `@mongo__*` binders also accept `$env.*`, `{$env.*}`,
+    `{env.*}`, `{$args.*}`, and `{args.*}` (failing closed on missing `$env` filter predicates).
+    Unset `$env` SQL endpoints/locations (whole-value or embedded) no longer fall back to another
+    database URL when Mesh opens the client; supplied clients still skip unused location templates;
+    templated sqlite locations carry the loader `cwd`; Neo4j auth and SQL locations only rewrite
+    `{env.*}` / `{$env.*}` so literal braces stay intact; mongo whole-pipeline binders are only the
+    bare `$args.pipeline` key, while keyed stages such as `$match: $args.pipeline` and
+    `$limit: $args.take` keep working. SQL/Mongo binder `$this` path semantics are unchanged.
+  - **`@omnigraph/json-schema`, `@omnigraph/odata`, `@omnigraph/raml`, `@omnigraph/soap`, and
+    `@omnigraph/thrift`**: JSON Schema operation paths/headers accept `{$args.*}` in addition to
+    `{args.*}`; `schemaHeaders` and `source` interpolate both `{env.*}` and `{$env.*}`; SOAP
+    `soapHeaders` accept `{env.*}`, `{$env.*}`, `$env.*`, `{args.*}`, `{$args.*}`, and `$args.*`.
+
+  ### Migration
+
+  No breaking changes. Existing `{env.*}`, `{args.*}`, `{context.*}`, `{root.*}`, `{$env.*}`,
+  `{$args.*}`, and binder `$args.*` / `$this.*` configurations continue to work as before. Preferred
+  Mesh string-interpolation spelling is the `$`-prefixed form:
+
+  ```graphql
+  # Before (still supported)
+  schema @transport(kind: "http", subgraph: "Users", location: "{env.USERS_URL}") {
+    query: Query
+  }
+
+  type Book {
+    author: Author
+      @resolveTo(
+        sourceName: "Authors"
+        sourceTypeName: "Query"
+        sourceFieldName: "author"
+        sourceArgs: { id: "{root.authorId}", locale: "{context.locale}" }
+      )
+  }
+
+  # After (preferred aliases; legacy forms still work)
+  schema @transport(kind: "http", subgraph: "Users", location: "{$env.USERS_URL}") {
+    query: Query
+  }
+
+  type Book {
+    author: Author
+      @resolveTo(
+        sourceName: "Authors"
+        sourceTypeName: "Query"
+        sourceFieldName: "author"
+        sourceArgs: { id: "{$this.authorId}", locale: "{$context.locale}" }
+      )
+  }
+  ```
+
+  `$context` is the Mesh GraphQL execution context (request headers, cookies, and any values you put
+  on the context object). It is not Apollo Connectors `@context` variables. `$request` is not
+  supported yet.
+
+- [#9847](https://github.com/ardatan/graphql-mesh/pull/9847)
+  [`f9b41bc`](https://github.com/ardatan/graphql-mesh/commit/f9b41bc23325f130e39244b1748ba4e7eecd2b4f)
+  Thanks [@ardatan](https://github.com/ardatan)! - Loader-generated subgraphs are federation-ready
+  at load time, and hand-written SDL gets a first-class Compose entry point.
+
+  ### Why
+
+  Mesh Compose previously had to invent Mesh-spec `@link` imports and `@composeDirective` for every
+  loader subgraph. That made loader/hand SDL incomplete for schema registries until after a Compose
+  pass, and forced hand-written flows to copy-paste `buildASTSchema(parse(readFileSync(...)))`.
+
+  ### What changed
+  - **`importMeshDirectives`** lives in **`@graphql-mesh/utils`** so protocol loaders do not depend
+    on `@graphql-mesh/fusion-composition`. Mesh composition re-exports it for Compose.
+  - Loaders stamp Mesh `@link` + `@composeDirective` via `importMeshDirectives([...])` (explicit
+    list). **Connectors loaders keep full `directive @connect` / `@source` defs** so printed
+    subgraph SDL is GraphQL.js-valid, but **do not stamp `@composeDirective(name: "@connect")`**.
+    Mesh Compose stamps composeDirective (+ any missing connect defs) **only on Guild input**
+    (`prepareConnectorsBeforeGuild`), then `finalizeConnectorsSupergraph` emits `@join__directive`
+    and drops composeDirective / native connect defs from the final supergraph.
+  - Mesh-spec `@link` URLs start at **`https://specs.graphql-mesh.dev/<name>/v0.1`**. Shared Mesh
+    **core** directives (`@transport`, `@merge`, `@hoist`, `@source`/`@meshSource`, `@resolveTo`,
+    `@pubsubOperation`, `@pubsubPublish`, `@extraSchemaDefinitionDirective`, …) use **`core/v0.1`**.
+    Protocol loaders use a separate protocol URL (e.g. `sql/v0.1` for `@sql` only) plus `core/v0.1`
+    for `@transport`. Older Mesh `@link` prefixes remain accepted when reading existing supergraphs;
+    Compose only stamps `specs.graphql-mesh.dev`.
+  - **Spec contract:** `parseMeshSpecUrl` / `assertSupportedMeshSpec` (/`OnSchema`) - transports
+    validate supported protocol/`core` versions when a matching `@link` is present; Compose asserts
+    after stamping. Hive Gateway can reuse the same helpers later.
+  - Hand-written SDL: prefer **`subgraphs: [{ name?, schema }]`** where `schema` is
+    `MaybePromise<GraphQLSchema | DocumentNode | string>` (inline SDL, path, or URL). **`name` is
+    optional** when the schema has `@transport(subgraph: ...)` (conflict if both differ; error if
+    neither). Or use **`loadSubgraphFromSDL(name?, schema, options?)`**. Mesh `@link` /
+    `@composeDirective` belong in that SDL (or come from a loader).
+  - **GM-41:** after Guild composition, **`finalizeMeshJoinDirectives`** rewrites schema
+    `@transport` to **`@join__directive(graphs:, name: "transport", args:)`** for protocol kinds
+    (sql/thrift/protobuf/neo4j/…), dropping `subgraph` when it matches `@join__graph`. Pure `http`
+    with matching location is dropped. **Connect:** bare connect omits transport (Gateway infers
+    `kind: "connect"` from join connect/source). Remaining connect options/headers stay a **native**
+    `@transport(kind: "connect", subgraph, location?, options/headers)` - Apollo Router Connectors
+    reject Mesh `@transport` reconstituted from `@join__directive`. Join-carried protocol transport
+    keeps `directive @transport` (+ `TransportOptions`) for Apollo reconstitution of non-connect
+    kinds. Unused orphan transport artifacts are pruned when nothing remains.
+  - **SDL print (loaders/compose):** subgraph `@connect` / selection use GraphQL `"""` only when the
+    value has newlines; omit empty thrift `args`; omit default `Accept` /
+    `Content-Type: application/json` from connect header mappings (runtime still defaults Accept
+    when unset). Supergraph join args stay dense (escaped `\n`, no prefer-`"""`).
+  - **GM-37 directive validation:** **`validateMeshDirectives`** (in `@graphql-mesh/utils`) runs at
+    Compose ingest, at subgraph annotation, and in soft mode on transports. It rejects malformed
+    Mesh `@link` URLs and directives imported from a spec family that does not own them (for example
+    `@sql` imported from `core/v0.1`). In strict mode it requires the matching protocol `@link`
+    (`sql`, `mongo`, `thrift`, `protobuf`, and `neo4j` for `kind: "neo4j"` subgraphs) whenever those
+    directives are used. It reports directives placed on unsupported GraphQL locations, checks
+    required and typed directive arguments (for example `@sql(table:, kind:)`,
+    `@thrift__rpc(function:, selection:)`, `@protobuf__rpc(method:, selection:)`,
+    `@mongo__*(collection:)`, and `@pubsubOperation(pubsubTopic:)`), and checks SQL, Mongo, Thrift,
+    and Protobuf binder string syntax. Aliased Mesh imports (for example
+    `import: [{ name: "@sql", as: "@db" }]`) are validated as the original directive, `@merge` is
+    field-only, and Mesh `@source` is validated whenever the core `@link` imports it. Every error
+    names the directive and the GraphQL coordinate. Protocol directives (`@sql`, `@thrift__rpc`,
+    `@protobuf__rpc`, `@mongo__*`, and Neo4j model directives on Neo4j subgraphs) are no longer
+    auto-imported into `core/v0.1`. Use `requireProtocolLinkForUsages: false` or `soft: true` to opt
+    out of the protocol `@link` requirement.
+  - **`convertSubgraphToFederationv2`:** skip type-level `@shareable` on `@key` entities; import
+    only used Fed directives (+ `@shareable`).
+  - Hive Gateway **`@graphql-mesh/fusion-runtime` yarn patch:** read
+    `join__directive(name: "transport")`, infer `kind: "connect"` from join connect/source
+    (including selection-only / virtual connectors with empty `join__graph(url:)` and no SCHEMA
+    `@source`), accept `@source` from core URL, reject unsupported Mesh `@link` versions.
+
+  Object-level `@shareable` / full Fed v2 conversion remains Compose-time
+  (`convertSubgraphToFederationv2`) - loaders do not blanket-stamp `@shareable`.
+
+  ### Migration
+
+  Printed loader SDL includes Mesh `@link` / `@composeDirective` for Mesh directives, plus full
+  Connectors `@connect` / `@source` defs - **not** `@composeDirective(name: "@connect")`. Supergraph
+  SDL carries protocol transports as `@join__directive(name: "transport")` (native `@transport` may
+  remain for connect options). Update snapshots. Hive Gateway must read join transport
+  (fusion-runtime yarn patch until upstreamed).
+
+  Hand-written SDL that uses Mesh protocol directives must import each one from its owning spec
+  family and supply the required arguments. Compose now fails on a missing protocol `@link`, a
+  missing required argument, or a malformed binder string:
+
+  ```graphql
+  # Before (no protocol @link, required kind is missing)
+  type Query {
+    albums: [Album!]! @sql(table: "albums")
+  }
+
+  # After
+  extend schema
+    @link(url: "https://specs.graphql-mesh.dev/sql/v0.1", import: ["@sql"])
+    @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+
+  type Query {
+    albums: [Album!]! @sql(table: "albums", kind: ROWS)
+  }
+  ```
+
+  Hand-written Compose configs can replace custom file loaders:
+
+  ```ts
+  // Before
+  sourceHandler: () => ({
+    name: 'movies',
+    schema$: buildASTSchema(parse(readFileSync('./movies.graphql', 'utf8')), {
+      assumeValidSDL: true,
+      assumeValid: true
+    })
+  })
+
+  // After
+  subgraphs: [
+    {
+      name: 'movies',
+      schema: './movies.graphql' // or inline SDL / DocumentNode / GraphQLSchema / Promise
+    }
+  ]
+  ```
+
+  For registry publish, prefer `mesh-compose --subgraph <name>` (still adds `@shareable` / full Fed
+  v2 object conversion) then Hive / GraphOS publish. Loader and hand-written SDL already carry Mesh
+  `@link` / `@composeDirective` so Compose does not invent them.
+
+  OpenAPI / RAML emit goes through `@omnigraph/json-schema`, so those subgraphs pick up the same
+  federation-ready behavior without separate package bumps in this changeset.
+
+  ### Follow-up (not in this PR)
+
+  **GM-41 remainder:** Mesh field/type dirs (`@hoist`, `@merge`, `@source`, …) → `@join__directive`.
+  Upstream Hive Gateway `fusion-runtime` should absorb the yarn patch (join transport read, connect
+  infer, `@source` from core URL, Mesh `@link` version assert).
+
+- [#9960](https://github.com/ardatan/graphql-mesh/pull/9960)
+  [`22d5374`](https://github.com/ardatan/graphql-mesh/commit/22d5374bb8f54dfff352d1875a3772c81226a0ec)
+  Thanks [@ardatan](https://github.com/ardatan)! - Handle previously unsupported `@resolveTo`
+  argument shapes as first-class backbone hops or reject invalid shapes at compose time with clear
+  diagnostics instead of failing operations with `INCOMPLETE_STITCH_PLAN`.
+
+  Planned as first-class `Fetch` / `BatchFetch` hops:
+
+  - Bracketed destination argument paths in `sourceArgs`, `additionalArgs`, and `keysArg` (such as
+    `input.ids[0]`, `ids[0]`, `filters[0].id`, and `payload['a.b']`).
+  - Quoted-bracket `args` interpolation keys (such as `{args['x']}`, `{args["x"]}`,
+    `{args['filter']['id']}`, and `{args.filter['id']}`).
+  - Number, boolean, null, and array leaf values in `sourceArgs` and `additionalArgs` (including
+    arrays containing interpolated strings and nested objects, with parent field dependency
+    inference).
+
+  Rejected at compose time in `validateSupergraphSdl` (and reported with specific diagnostics at
+  plan time):
+
+  - Partial batch configurations: `keyField` without `keysArg`, `keysArg` without `keyField`, or
+    `valueKeyField` without both `keyField` and `keysArg`.
+  - Interpolation roots outside `root`, `args`, `context`, `env`, and `info`.
+  - Malformed bracket argument paths or malformed `root[...]` / `args[...]` bracket expressions.
+
+  Migration:
+
+  No changes are needed for configs using bracketed argument paths, quoted-bracket `args['x']` keys,
+  or array, number, boolean, or null argument leaves; those now plan and execute directly.
+
+  If a schema previously defined a partial batch `@resolveTo` or an unknown interpolation root,
+  update the directive before composing:
+
+  Before:
+
+  ```graphql
+  extend type Book {
+    author: Author
+      @resolveTo(
+        sourceName: "Authors"
+        sourceTypeName: "Query"
+        sourceFieldName: "authors"
+        keyField: "authorId"
+      )
+    reviewer: Reviewer
+      @resolveTo(
+        sourceName: "Reviewers"
+        sourceTypeName: "Query"
+        sourceFieldName: "reviewer"
+        sourceArgs: { id: "{parent.reviewerId}" }
+      )
+  }
+  ```
+
+  After:
+
+  ```graphql
+  extend type Book {
+    author: Author
+      @resolveTo(
+        sourceName: "Authors"
+        sourceTypeName: "Query"
+        sourceFieldName: "authors"
+        keyField: "authorId"
+        keysArg: "ids"
+      )
+    reviewer: Reviewer
+      @resolveTo(
+        sourceName: "Reviewers"
+        sourceTypeName: "Query"
+        sourceFieldName: "reviewer"
+        sourceArgs: { id: "{root.reviewerId}" }
+      )
+  }
+  ```
+
+### Patch Changes
+
+- [#10017](https://github.com/ardatan/graphql-mesh/pull/10017)
+  [`ba37943`](https://github.com/ardatan/graphql-mesh/commit/ba379435f3d5cf5fcaacde4ff97eccedf31806bd)
+  Thanks [@ardatan](https://github.com/ardatan)! - Dependency updates consolidated for release.
+  Future dependabot or changeset-bot per-package `*-dependencies.md` files should be folded into
+  this file before the next release.
+
+  `@graphql-mesh/apollo-link`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`)
+
+  `@graphql-mesh/cache-file`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in `dependencies`)
+
+  `@graphql-mesh/cache-redis`: updated `@opentelemetry/api` from `^1.9.1` to `^1.10.0` (in
+  `dependencies`) `@graphql-mesh/cache-redis`: updated `ioredis` from `^5.11.1` to `^6.0.0` (in
+  `dependencies`) `@graphql-mesh/cache-redis`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`)
+
+  `@graphql-mesh/cache-upstash-redis`: updated `@upstash/redis` from `^1.41.0` to `^1.41.1` (in
+  `dependencies`) `@graphql-mesh/cache-upstash-redis`: added `@graphql-mesh/cross-helpers` at
+  `^0.4.18` (in `dependencies`)
+
+  `@graphql-mesh/cli`: updated `@graphql-codegen/core` from `^6.2.0` to `^7.0.0` (in `dependencies`)
+  `@graphql-mesh/cli`: updated `@graphql-codegen/typed-document-node` from `^6.1.8` to `^8.0.0` (in
+  `dependencies`) `@graphql-mesh/cli`: updated `@graphql-codegen/typescript` from `^7.0.0` to
+  `^7.0.1` (in `dependencies`) `@graphql-mesh/cli`: updated
+  `@graphql-codegen/typescript-generic-sdk` from `^5.0.1` to `^6.0.1` (in `dependencies`)
+  `@graphql-mesh/cli`: updated `@graphql-codegen/typescript-operations` from `^5.1.0` to `^7.0.3`
+  (in `dependencies`) `@graphql-mesh/cli`: updated `@graphql-codegen/typescript-resolvers` from
+  `^5.1.8` to `^7.0.1` (in `dependencies`) `@graphql-mesh/cli`: updated `@graphql-tools/utils` from
+  `^13.2.2` to `^13.2.3` (in `dependencies`) `@graphql-mesh/cli`: updated
+  `@graphql-yoga/render-graphiql` from `^6.1.0` to `^6.1.1` (in `dependencies`) `@graphql-mesh/cli`:
+  updated `cosmiconfig` from `^9.0.2` to `^10.0.1` (in `dependencies`) `@graphql-mesh/cli`: updated
+  `dotenv` from `^17.4.2` to `^18.0.10` (in `dependencies`) `@graphql-mesh/cli`: updated
+  `get-tsconfig` from `^4.14.1` to `^4.14.3` (in `dependencies`) `@graphql-mesh/cli`: updated
+  `graphql-ws` from `^6.2.1` to `^6.4.1` (in `dependencies`) `@graphql-mesh/cli`: updated
+  `graphql-yoga` from `^6.1.0` to `^6.1.1` (in `dependencies`) `@graphql-mesh/cli`: updated `open`
+  from `^7.4.2` to `^11.0.4` (in `dependencies`) `@graphql-mesh/cli`: updated `typescript` from
+  `^6.0.3` to `^7.0.2` (in `dependencies`) `@graphql-mesh/cli`: updated `ws` from `^8.23.0` to
+  `^8.23.1` (in `dependencies`) `@graphql-mesh/cli`: added `@graphql-mesh/cross-helpers` at
+  `^0.4.18` (in `dependencies`)
+
+  `@graphql-mesh/compose-cli`: updated `@commander-js/extra-typings` from `^15.0.0` to `^15.1.0` (in
+  `dependencies`) `@graphql-mesh/compose-cli`: updated `@graphql-hive/importer` from `^2.0.0` to
+  `^3.0.0` (in `dependencies`) `@graphql-mesh/compose-cli`: updated
+  `@graphql-tools/code-file-loader` from `^9.1.2` to `^9.1.3` (in `dependencies`)
+  `@graphql-mesh/compose-cli`: updated `@graphql-tools/graphql-file-loader` from `^9.1.2` to
+  `^9.1.3` (in `dependencies`) `@graphql-mesh/compose-cli`: updated `@graphql-tools/load` from
+  `^9.1.3` to `^9.1.4` (in `dependencies`) `@graphql-mesh/compose-cli`: updated
+  `@graphql-tools/schema` from `^11.0.9` to `^11.0.10` (in `dependencies`)
+  `@graphql-mesh/compose-cli`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`) `@graphql-mesh/compose-cli`: updated `@whatwg-node/fetch` from `^0.10.6` to
+  `^0.12.1` (in `dependencies`) `@graphql-mesh/compose-cli`: updated `commander` from `^15.0.0` to
+  `^15.1.0` (in `dependencies`) `@graphql-mesh/compose-cli`: updated `dotenv` from `^17.4.2` to
+  `^18.0.10` (in `dependencies`)
+
+  `@graphql-mesh/config`: updated `@envelop/core` from `^6.0.0` to `^6.0.1` (in `dependencies`)
+  `@graphql-mesh/config`: updated `@graphql-tools/code-file-loader` from `^9.1.2` to `^9.1.3` (in
+  `dependencies`) `@graphql-mesh/config`: updated `@graphql-tools/graphql-file-loader` from `^9.1.2`
+  to `^9.1.3` (in `dependencies`) `@graphql-mesh/config`: updated `@graphql-tools/load` from
+  `^9.1.3` to `^9.1.4` (in `dependencies`) `@graphql-mesh/config`: updated `@graphql-tools/utils`
+  from `^13.2.2` to `^13.2.3` (in `dependencies`) `@graphql-mesh/config`: updated
+  `@graphql-yoga/plugin-persisted-operations` from `^4.1.0` to `^4.1.1` (in `dependencies`)
+  `@graphql-mesh/config`: updated `@whatwg-node/fetch` from `^0.10.6` to `^0.12.1` (in
+  `dependencies`) `@graphql-mesh/config`: updated `graphql-yoga` from `^6.1.0` to `^6.1.1` (in
+  `dependencies`) `@graphql-mesh/config`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`)
+
+  `@graphql-mesh/cross-helpers`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`)
+
+  `@graphql-mesh/fusion-composition`: updated `@graphql-tools/schema` from `^11.0.9` to `^11.0.10`
+  (in `dependencies`) `@graphql-mesh/fusion-composition`: updated `@graphql-tools/utils` from
+  `^13.2.2` to `^13.2.3` (in `dependencies`) `@graphql-mesh/fusion-composition`: updated
+  `@theguild/federation-composition` from `^0.22.2` to `^0.27.0` (in `dependencies`)
+  `@graphql-mesh/fusion-composition`: updated `graphql-scalars` from `^1.23.0` to `^2.0.1` (in
+  `dependencies`) `@graphql-mesh/fusion-composition`: updated `minimatch` from `^11.0.8` to
+  `^11.0.10` (in `dependencies`) `@graphql-mesh/fusion-composition`: added
+  `@graphql-mesh/string-interpolation` at `^0.5.18` (in `dependencies`)
+
+  `@graphql-mesh/fusion-runtime`: updated `@graphql-tools/executor` from `^4.1.9` to `^4.1.10` (in
+  `dependencies`) `@graphql-mesh/fusion-runtime`: updated `@graphql-tools/merge` from `^10.0.9` to
+  `^10.0.10` (in `dependencies`) `@graphql-mesh/fusion-runtime`: updated `@graphql-tools/utils` from
+  `^13.2.2` to `^13.2.3` (in `dependencies`)
+
+  `@graphql-mesh/graphql`: updated `@graphql-tools/delegate` from `^12.3.3` to `^13.0.0` (in
+  `dependencies`) `@graphql-mesh/graphql`: updated `@graphql-tools/federation` from `^4.6.6` to
+  `^5.0.0` (in `dependencies`) `@graphql-mesh/graphql`: updated `@graphql-tools/merge` from
+  `^10.0.9` to `^10.0.10` (in `dependencies`) `@graphql-mesh/graphql`: updated
+  `@graphql-tools/url-loader` from `^10.0.9` to `^10.0.10` (in `dependencies`)
+  `@graphql-mesh/graphql`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`) `@graphql-mesh/graphql`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`)
+
+  `@graphql-mesh/grpc`: added `@graphql-mesh/transport-protobuf` at `^0.7.2` (in `dependencies`)
+  `@graphql-mesh/grpc`: added `@omnigraph/protobuf` at `^0.3.2` (in `dependencies`)
+  `@graphql-mesh/grpc`: removed `@graphql-mesh/transport-grpc` (was `^0.7.2`) (from `dependencies`)
+  `@graphql-mesh/grpc`: removed `@omnigraph/grpc` (was `^0.3.2`) (from `dependencies`)
+
+  `@graphql-mesh/http`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`) `@graphql-mesh/http`: updated `@whatwg-node/server` from `^0.13.2` to `^0.13.3`
+  (in `dependencies`) `@graphql-mesh/http`: updated `graphql-yoga` from `^6.1.0` to `^6.1.1` (in
+  `dependencies`) `@graphql-mesh/http`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`)
+
+  `@graphql-mesh/incontext-sdk-codegen`: updated `@graphql-codegen/core` from `^6.2.0` to `^7.0.0`
+  (in `dependencies`) `@graphql-mesh/incontext-sdk-codegen`: updated
+  `@graphql-codegen/plugin-helpers` from `^7.4.2` to `^8.0.0` (in `dependencies`)
+  `@graphql-mesh/incontext-sdk-codegen`: updated `@graphql-codegen/typescript` from `^7.0.0` to
+  `^7.0.1` (in `dependencies`) `@graphql-mesh/incontext-sdk-codegen`: updated `@graphql-tools/utils`
+  from `^13.2.2` to `^13.2.3` (in `dependencies`) `@graphql-mesh/incontext-sdk-codegen`: updated
+  `graphql-scalars` from `^1.25.0` to `^2.0.1` (in `dependencies`)
+  `@graphql-mesh/incontext-sdk-codegen`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`)
+
+  `@graphql-mesh/json-schema`: updated `@json-schema-tools/meta-schema` from `^1.7.5` to `^1.8.3`
+  (in `dependencies`) `@graphql-mesh/json-schema`: updated `graphql-compose` from `^9.3.0` to
+  `^9.3.1` (in `dependencies`) `@graphql-mesh/json-schema`: added `@graphql-mesh/cross-helpers` at
+  `^0.4.18` (in `dependencies`) `@graphql-mesh/json-schema`: added `graphql-scalars` at `^2.0.1` (in
+  `dependencies`)
+
+  `@graphql-mesh/merger-bare`: updated `@graphql-tools/schema` from `^11.0.9` to `^11.0.10` (in
+  `dependencies`) `@graphql-mesh/merger-bare`: updated `@graphql-tools/utils` from `^13.2.2` to
+  `^13.2.3` (in `dependencies`)
+
+  `@graphql-mesh/merger-stitching`: updated `@graphql-tools/delegate` from `^12.3.3` to `^13.0.0`
+  (in `dependencies`) `@graphql-mesh/merger-stitching`: updated `@graphql-tools/schema` from
+  `^11.0.9` to `^11.0.10` (in `dependencies`) `@graphql-mesh/merger-stitching`: updated
+  `@graphql-tools/stitch` from `^10.4.5` to `^11.0.0` (in `dependencies`)
+  `@graphql-mesh/merger-stitching`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`)
+
+  `@graphql-mesh/migrate-config-cli`: updated `prettier` from `^3.9.10` to `^3.10.1` (in
+  `dependencies`)
+
+  `@graphql-mesh/mongoose`: updated `@graphql-hive/logger` from `previous` to `^2.0.0` (in
+  `dependencies`) `@graphql-mesh/mongoose`: updated `@graphql-hive/pubsub` from `previous` to
+  `^3.0.0` (in `dependencies`)
+
+  `@graphql-mesh/mysql`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`) `@graphql-mesh/mysql`: added `@omnigraph/sql` at `0.1.0` (in `dependencies`)
+  `@graphql-mesh/mysql`: removed `@omnigraph/mysql` (was `^0.12.3`) (from `dependencies`)
+
+  `@graphql-mesh/plugin-deduplicate-request`: updated `@graphql-tools/utils` from `^13.2.2` to
+  `^13.2.3` (in `dependencies`)
+
+  `@graphql-mesh/plugin-hive`: updated `@graphql-hive/yoga` from `^0.50.2` to `^0.51.0` (in
+  `dependencies`) `@graphql-mesh/plugin-hive`: updated `graphql-yoga` from `^6.1.0` to `^6.1.1` (in
+  `dependencies`) `@graphql-mesh/plugin-hive`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`)
+
+  `@graphql-mesh/plugin-http-cache`: updated `@whatwg-node/fetch` from `^0.10.6` to `^0.12.1` (in
+  `dependencies`)
+
+  `@graphql-mesh/plugin-http-details-extensions`: updated `@envelop/core` from `^6.0.0` to `^6.0.1`
+  (in `dependencies`) `@graphql-mesh/plugin-http-details-extensions`: updated `@whatwg-node/fetch`
+  from `^0.10.6` to `^0.12.1` (in `dependencies`)
+
+  `@graphql-mesh/plugin-jit`: updated `@envelop/core` from `^6.0.0` to `^6.0.1` (in `dependencies`)
+  `@graphql-mesh/plugin-jit`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`)
+
+  `@graphql-mesh/plugin-live-query`: updated `@envelop/core` from `^6.0.0` to `^6.0.1` (in
+  `dependencies`) `@graphql-mesh/plugin-live-query`: updated `@envelop/live-query` from `^11.0.0` to
+  `^11.0.1` (in `dependencies`) `@graphql-mesh/plugin-live-query`: added
+  `@graphql-mesh/cross-helpers` at `^0.4.18` (in `dependencies`)
+
+  `@graphql-mesh/plugin-mock`: updated `@graphql-tools/executor` from `^4.1.9` to `^4.1.10` (in
+  `dependencies`) `@graphql-mesh/plugin-mock`: updated `@graphql-tools/mock` from `^10.1.4` to
+  `^10.1.5` (in `dependencies`) `@graphql-mesh/plugin-mock`: updated `@graphql-tools/schema` from
+  `^11.0.9` to `^11.0.10` (in `dependencies`) `@graphql-mesh/plugin-mock`: updated
+  `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+  `@graphql-mesh/plugin-mock`: updated `graphql-scalars` from `^1.22.4` to `^2.0.1` (in
+  `dependencies`) `@graphql-mesh/plugin-mock`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`)
+
+  `@graphql-mesh/plugin-newrelic`: updated `@envelop/core` from `^6.0.0` to `^6.0.1` (in
+  `dependencies`) `@graphql-mesh/plugin-newrelic`: updated `@envelop/newrelic` from `^11.0.0` to
+  `^11.0.1` (in `dependencies`) `@graphql-mesh/plugin-newrelic`: updated `graphql-yoga` from
+  `^6.1.0` to `^6.1.1` (in `dependencies`) `@graphql-mesh/plugin-newrelic`: added
+  `@graphql-mesh/cross-helpers` at `^0.4.18` (in `dependencies`)
+
+  `@graphql-mesh/plugin-operation-field-permissions`: updated `@envelop/core` from `^6.0.0` to
+  `^6.0.1` (in `dependencies`) `@graphql-mesh/plugin-operation-field-permissions`: updated
+  `@envelop/operation-field-permissions` from `^10.0.1` to `^10.0.2` (in `dependencies`)
+  `@graphql-mesh/plugin-operation-field-permissions`: added `@graphql-mesh/cross-helpers` at
+  `^0.4.18` (in `dependencies`)
+
+  `@graphql-mesh/plugin-rate-limit`: updated `@envelop/rate-limiter` from `^11.0.0` to `^11.0.1` (in
+  `dependencies`) `@graphql-mesh/plugin-rate-limit`: updated `@graphql-tools/utils` from `^13.2.2`
+  to `^13.2.3` (in `dependencies`) `@graphql-mesh/plugin-rate-limit`: added
+  `@graphql-mesh/cross-helpers` at `^0.4.18` (in `dependencies`)
+
+  `@graphql-mesh/plugin-response-cache`: updated `@envelop/core` from `^6.0.0` to `^6.0.1` (in
+  `dependencies`) `@graphql-mesh/plugin-response-cache`: updated `@envelop/response-cache` from
+  `^10.0.0` to `^10.0.1` (in `dependencies`) `@graphql-mesh/plugin-response-cache`: updated
+  `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+  `@graphql-mesh/plugin-response-cache`: updated `@graphql-yoga/plugin-response-cache` from `^4.1.0`
+  to `^4.1.1` (in `dependencies`) `@graphql-mesh/plugin-response-cache`: updated `graphql-yoga` from
+  `^6.1.0` to `^6.1.1` (in `dependencies`) `@graphql-mesh/plugin-response-cache`: added
+  `@graphql-mesh/cross-helpers` at `^0.4.18` (in `dependencies`)
+
+  `@graphql-mesh/plugin-snapshot`: updated `@whatwg-node/fetch` from `^0.10.6` to `^0.12.1` (in
+  `dependencies`) `@graphql-mesh/plugin-snapshot`: updated `minimatch` from `^11.0.8` to `^11.0.10`
+  (in `dependencies`) `@graphql-mesh/plugin-snapshot`: added `@graphql-mesh/cross-helpers` at
+  `^0.4.18` (in `dependencies`)
+
+  `@graphql-mesh/plugin-statsd`: updated `@envelop/core` from `^6.0.0` to `^6.0.1` (in
+  `dependencies`) `@graphql-mesh/plugin-statsd`: updated `@envelop/statsd` from `^9.0.0` to `^9.0.1`
+  (in `dependencies`) `@graphql-mesh/plugin-statsd`: updated `hot-shots` from `^17.1.1` to `^18.0.2`
+  (in `dependencies`)
+
+  `@graphql-mesh/postgraphile`: updated `@graphql-hive/logger` from `previous` to `^2.0.0` (in
+  `dependencies`) `@graphql-mesh/postgraphile`: updated `@graphql-hive/pubsub` from `previous` to
+  `^3.0.0` (in `dependencies`) `@graphql-mesh/postgraphile`: updated `@graphql-tools/delegate` from
+  `previous` to `^13.0.0` (in `dependencies`)
+
+  `@graphql-mesh/runtime`: updated `@envelop/core` from `^6.0.0` to `^6.0.1` (in `dependencies`)
+  `@graphql-mesh/runtime`: updated `@envelop/extended-validation` from `^8.0.1` to `^8.0.2` (in
+  `dependencies`) `@graphql-mesh/runtime`: updated `@graphql-tools/batch-delegate` from `^10.1.7` to
+  `^11.0.0` (in `dependencies`) `@graphql-mesh/runtime`: updated `@graphql-tools/delegate` from
+  `^12.3.3` to `^13.0.0` (in `dependencies`) `@graphql-mesh/runtime`: updated
+  `@graphql-tools/executor` from `^4.1.9` to `^4.1.10` (in `dependencies`) `@graphql-mesh/runtime`:
+  updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+  `@graphql-mesh/runtime`: updated `@graphql-tools/wrap` from `^11.2.5` to `^12.0.0` (in
+  `dependencies`) `@graphql-mesh/runtime`: updated `@whatwg-node/fetch` from `^0.10.6` to `^0.12.1`
+  (in `dependencies`) `@graphql-mesh/runtime`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`)
+
+  `@graphql-mesh/soap`: updated `@graphql-mesh/transport-common` from `^1.1.3` to `^2.0.0` (in
+  `dependencies`) `@graphql-mesh/soap`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3`
+  (in `dependencies`) `@graphql-mesh/soap`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`)
+
+  `@graphql-mesh/store`: updated `@graphql-inspector/core` from `^7.1.3` to `^8.1.5` (in
+  `dependencies`) `@graphql-mesh/store`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3`
+  (in `dependencies`) `@graphql-mesh/store`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`)
+
+  `@graphql-mesh/string-interpolation`: updated `dayjs` from `^1.11.21` to `^1.11.23` (in
+  `dependencies`)
+
+  `@graphql-mesh/subgraph`: updated `@apollo/subgraph` from `^2.16.0` to `^2.17.0` (in
+  `dependencies`) `@graphql-mesh/subgraph`: updated `@graphql-hive/pubsub` from `^2.2.1` to `^3.0.0`
+  (in `dependencies`) `@graphql-mesh/subgraph`: updated `@graphql-tools/schema` from `^11.0.9` to
+  `^11.0.10` (in `dependencies`)
+
+  `@graphql-mesh/supergraph`: updated `@graphql-tools/federation` from `^4.6.6` to `^5.0.0` (in
+  `dependencies`) `@graphql-mesh/supergraph`: updated `@graphql-tools/url-loader` from `^10.0.9` to
+  `^10.0.10` (in `dependencies`) `@graphql-mesh/supergraph`: updated `@graphql-tools/utils` from
+  `^13.2.2` to `^13.2.3` (in `dependencies`) `@graphql-mesh/supergraph`: added
+  `@graphql-mesh/cross-helpers` at `^0.4.18` (in `dependencies`)
+
+  `@graphql-mesh/thrift`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`) `@graphql-mesh/thrift`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`)
+
+  `@graphql-mesh/transform-cache`: updated `@graphql-tools/resolvers-composition` from `^8.0.10` to
+  `^8.0.11` (in `dependencies`) `@graphql-mesh/transform-cache`: updated `@graphql-tools/schema`
+  from `^11.0.9` to `^11.0.10` (in `dependencies`) `@graphql-mesh/transform-cache`: updated
+  `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+  `@graphql-mesh/transform-cache`: updated `dayjs` from `^1.11.21` to `^1.11.23` (in `dependencies`)
+  `@graphql-mesh/transform-cache`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`)
+
+  `@graphql-mesh/transform-encapsulate`: updated `@graphql-tools/delegate` from `^12.3.3` to
+  `^13.0.0` (in `dependencies`) `@graphql-mesh/transform-encapsulate`: updated
+  `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+  `@graphql-mesh/transform-encapsulate`: updated `@graphql-tools/wrap` from `^11.2.5` to `^12.0.0`
+  (in `dependencies`)
+
+  `@graphql-mesh/transform-extend`: updated `@graphql-tools/code-file-loader` from `^9.1.2` to
+  `^9.1.3` (in `dependencies`) `@graphql-mesh/transform-extend`: updated
+  `@graphql-tools/graphql-file-loader` from `^9.1.2` to `^9.1.3` (in `dependencies`)
+  `@graphql-mesh/transform-extend`: updated `@graphql-tools/load` from `^9.1.3` to `^9.1.4` (in
+  `dependencies`) `@graphql-mesh/transform-extend`: updated `@graphql-tools/schema` from `^11.0.9`
+  to `^11.0.10` (in `dependencies`) `@graphql-mesh/transform-extend`: updated `@graphql-tools/utils`
+  from `^13.2.2` to `^13.2.3` (in `dependencies`) `@graphql-mesh/transform-extend`: added
+  `@graphql-mesh/cross-helpers` at `^0.4.18` (in `dependencies`)
+
+  `@graphql-mesh/transform-federation`: updated `@apollo/subgraph` from `^2.16.0` to `^2.17.0` (in
+  `dependencies`) `@graphql-mesh/transform-federation`: updated `@graphql-tools/delegate` from
+  `^12.3.3` to `^13.0.0` (in `dependencies`) `@graphql-mesh/transform-federation`: updated
+  `@graphql-tools/stitching-directives` from `^4.1.7` to `^5.0.0` (in `dependencies`)
+  `@graphql-mesh/transform-federation`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3`
+  (in `dependencies`)
+
+  `@graphql-mesh/transform-filter-schema`: updated `@graphql-tools/delegate` from `^12.3.3` to
+  `^13.0.0` (in `dependencies`) `@graphql-mesh/transform-filter-schema`: updated
+  `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+  `@graphql-mesh/transform-filter-schema`: updated `@graphql-tools/wrap` from `^11.2.5` to `^12.0.0`
+  (in `dependencies`) `@graphql-mesh/transform-filter-schema`: updated `minimatch` from `^11.0.8` to
+  `^11.0.10` (in `dependencies`)
+
+  `@graphql-mesh/transform-hive`: updated `@graphql-hive/core` from `^0.24.0` to `^0.25.0` (in
+  `dependencies`) `@graphql-mesh/transform-hive`: updated `@graphql-tools/delegate` from `^12.3.3`
+  to `^13.0.0` (in `dependencies`) `@graphql-mesh/transform-hive`: updated `@graphql-tools/utils`
+  from `^13.2.2` to `^13.2.3` (in `dependencies`) `@graphql-mesh/transform-hive`: added
+  `@graphql-mesh/cross-helpers` at `^0.4.18` (in `dependencies`)
+
+  `@graphql-mesh/transform-hoist-field`: updated `@graphql-tools/delegate` from `^12.3.3` to
+  `^13.0.0` (in `dependencies`) `@graphql-mesh/transform-hoist-field`: updated
+  `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+  `@graphql-mesh/transform-hoist-field`: updated `@graphql-tools/wrap` from `^11.2.5` to `^12.0.0`
+  (in `dependencies`)
+
+  `@graphql-mesh/transform-naming-convention`: updated `@graphql-tools/delegate` from `^12.3.3` to
+  `^13.0.0` (in `dependencies`) `@graphql-mesh/transform-naming-convention`: updated
+  `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+  `@graphql-mesh/transform-naming-convention`: updated `@graphql-tools/wrap` from `^11.2.5` to
+  `^12.0.0` (in `dependencies`) `@graphql-mesh/transform-naming-convention`: updated
+  `graphql-scalars` from `^1.22.4` to `^2.0.1` (in `dependencies`)
+
+  `@graphql-mesh/transform-prefix`: updated `@graphql-tools/delegate` from `^12.3.3` to `^13.0.0`
+  (in `dependencies`) `@graphql-mesh/transform-prefix`: updated `@graphql-tools/utils` from
+  `^13.2.2` to `^13.2.3` (in `dependencies`) `@graphql-mesh/transform-prefix`: updated
+  `@graphql-tools/wrap` from `^11.2.5` to `^12.0.0` (in `dependencies`)
+  `@graphql-mesh/transform-prefix`: updated `graphql-scalars` from `^1.22.4` to `^2.0.1` (in
+  `dependencies`)
+
+  `@graphql-mesh/transform-prune`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`)
+
+  `@graphql-mesh/transform-rate-limit`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3`
+  (in `dependencies`) `@graphql-mesh/transform-rate-limit`: updated `minimatch` from `^11.0.8` to
+  `^11.0.10` (in `dependencies`) `@graphql-mesh/transform-rate-limit`: added
+  `@graphql-mesh/cross-helpers` at `^0.4.18` (in `dependencies`)
+
+  `@graphql-mesh/transform-rename`: updated `@graphql-tools/delegate` from `^12.3.3` to `^13.0.0`
+  (in `dependencies`) `@graphql-mesh/transform-rename`: updated `@graphql-tools/utils` from
+  `^13.2.2` to `^13.2.3` (in `dependencies`) `@graphql-mesh/transform-rename`: updated
+  `@graphql-tools/wrap` from `^11.2.5` to `^12.0.0` (in `dependencies`)
+  `@graphql-mesh/transform-rename`: updated `graphql-scalars` from `^1.22.4` to `^2.0.1` (in
+  `dependencies`)
+
+  `@graphql-mesh/transform-replace-field`: updated `@graphql-tools/code-file-loader` from `^9.1.2`
+  to `^9.1.3` (in `dependencies`) `@graphql-mesh/transform-replace-field`: updated
+  `@graphql-tools/graphql-file-loader` from `^9.1.2` to `^9.1.3` (in `dependencies`)
+  `@graphql-mesh/transform-replace-field`: updated `@graphql-tools/load` from `^9.1.3` to `^9.1.4`
+  (in `dependencies`) `@graphql-mesh/transform-replace-field`: updated `@graphql-tools/utils` from
+  `^13.2.2` to `^13.2.3` (in `dependencies`)
+
+  `@graphql-mesh/transform-resolvers-composition`: updated `@graphql-tools/resolvers-composition`
+  from `^8.0.10` to `^8.0.11` (in `dependencies`) `@graphql-mesh/transform-resolvers-composition`:
+  updated `@graphql-tools/schema` from `^11.0.9` to `^11.0.10` (in `dependencies`)
+
+  `@graphql-mesh/transform-transfer-schema`: updated `@graphql-tools/utils` from `^13.2.2` to
+  `^13.2.3` (in `dependencies`)
+
+  `@graphql-mesh/transform-type-merging`: updated `@graphql-tools/delegate` from `^12.3.3` to
+  `^13.0.0` (in `dependencies`) `@graphql-mesh/transform-type-merging`: updated
+  `@graphql-tools/stitching-directives` from `^4.1.7` to `^5.0.0` (in `dependencies`)
+
+  `@graphql-mesh/transport-common`: updated `@graphql-tools/executor` from `^4.1.9` to `^4.1.10` (in
+  `dependencies`) `@graphql-mesh/transport-common`: updated `@graphql-tools/utils` from `^13.2.2` to
+  `^13.2.3` (in `dependencies`)
+
+  `@graphql-mesh/transport-connect`: updated `@apollo/subgraph` from `^2.16.0` to `^2.17.0` (in
+  `dependencies`) `@graphql-mesh/transport-connect`: updated `@graphql-mesh/transport-common` from
+  `^1.1.3` to `^2.0.0` (in `dependencies`) `@graphql-mesh/transport-connect`: updated
+  `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+  `@graphql-mesh/transport-connect`: updated `@whatwg-node/fetch` from `^0.10.6` to `^0.12.1` (in
+  `dependencies`) `@graphql-mesh/transport-connect`: updated `fast-xml-parser` from `^5.10.1` to
+  `^5.12.1` (in `dependencies`) `@graphql-mesh/transport-connect`: updated `graphql-scalars` from
+  `^1.22.4` to `^2.0.1` (in `dependencies`) `@graphql-mesh/transport-connect`: updated `qs` from
+  `^6.16.1` to `^6.17.1` (in `dependencies`) `@graphql-mesh/transport-connect`: added
+  `@graphql-mesh/cross-helpers` at `^0.4.18` (in `dependencies`) `@graphql-mesh/transport-connect`:
+  added `dataloader` at `^2.2.2` (in `dependencies`) `@graphql-mesh/transport-connect`: added
+  `http-string-parser` at `^0.0.6` (in `dependencies`) `@graphql-mesh/transport-connect`: added
+  `json-machete` at `^0.97.8` (in `dependencies`) `@graphql-mesh/transport-connect`: added
+  `pascal-case` at `^3.1.2` (in `dependencies`) `@graphql-mesh/transport-connect`: removed
+  `url-join` (was `6.0.0`) (from `dependencies`)
+
+  `@graphql-mesh/transport-http`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`)
+
+  `@graphql-mesh/transport-http-callback`: updated `@graphql-tools/utils` from `^13.2.2` to
+  `^13.2.3` (in `dependencies`)
+
+  `@graphql-mesh/transport-mongo`: updated `@graphql-mesh/transport-common` from `^1.1.3` to
+  `^2.0.0` (in `dependencies`) `@graphql-mesh/transport-mongo`: updated `@graphql-tools/utils` from
+  `^13.2.2` to `^13.2.3` (in `dependencies`) `@graphql-mesh/transport-mongo`: updated `mongodb` from
+  `^7.0.0` to `^7.9.1` (in `dependencies`) `@graphql-mesh/transport-mongo`: added
+  `@graphql-mesh/string-interpolation` at `^0.5.18` (in `dependencies`)
+
+  `@graphql-mesh/transport-neo4j`: updated `@graphql-mesh/transport-common` from `^1.1.3` to
+  `^2.0.0` (in `dependencies`) `@graphql-mesh/transport-neo4j`: updated `@graphql-tools/delegate`
+  from `^12.3.3` to `^13.0.0` (in `dependencies`) `@graphql-mesh/transport-neo4j`: updated
+  `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+  `@graphql-mesh/transport-neo4j`: updated `@neo4j/graphql` from `^7.6.7` to `^7.6.8` (in
+  `dependencies`) `@graphql-mesh/transport-neo4j`: updated `neo4j-driver` from `^6.2.0` to `^6.3.0`
+  (in `dependencies`) `@graphql-mesh/transport-neo4j`: added `@graphql-mesh/cross-helpers` at
+  `^0.4.18` (in `dependencies`) `@graphql-mesh/transport-neo4j`: added
+  `@graphql-mesh/string-interpolation` at `^0.5.18` (in `dependencies`)
+  `@graphql-mesh/transport-neo4j`: added `@graphql-mesh/utils` at `^0.107.3` (in `dependencies`)
+
+  `@graphql-mesh/transport-protobuf`: updated `@apollo/subgraph` from `^2.16.0` to `^2.17.0` (in
+  `dependencies`) `@graphql-mesh/transport-protobuf`: updated `@graphql-mesh/transport-common` from
+  `^1.1.3` to `^2.0.0` (in `dependencies`) `@graphql-mesh/transport-protobuf`: updated
+  `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+  `@graphql-mesh/transport-protobuf`: updated `@grpc/grpc-js` from `^1.14.5` to `^1.14.7` (in
+  `dependencies`) `@graphql-mesh/transport-protobuf`: updated `graphql-scalars` from `^1.22.4` to
+  `^2.0.1` (in `dependencies`) `@graphql-mesh/transport-protobuf`: updated `protobufjs` from
+  `^7.6.5` to `^8.8.1` (in `dependencies`) `@graphql-mesh/transport-protobuf`: added
+  `@graphql-mesh/cross-helpers` at `^0.4.18` (in `dependencies`) `@graphql-mesh/transport-protobuf`:
+  added `@whatwg-node/fetch` at `^0.12.1` (in `dependencies`)
+
+  `@graphql-mesh/transport-sql`: updated `@apollo/subgraph` from `^2.16.0` to `^2.17.0` (in
+  `dependencies`) `@graphql-mesh/transport-sql`: updated `@graphql-mesh/transport-common` from
+  `^1.1.3` to `^2.0.0` (in `dependencies`) `@graphql-mesh/transport-sql`: updated
+  `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+  `@graphql-mesh/transport-sql`: updated `graphile-config` from `^0.0.1-beta.14` to `^1.1.2` (in
+  `dependencies`) `@graphql-mesh/transport-sql`: added `@graphql-mesh/string-interpolation` at
+  `^0.5.18` (in `dependencies`) `@graphql-mesh/transport-sql`: updated `mysql2` from `^3.14.0` to
+  `^3.26.0` (in `dependencies`)
+
+  `@graphql-mesh/transport-thrift`: updated `@graphql-mesh/transport-common` from `^1.1.3` to
+  `^2.0.0` (in `dependencies`) `@graphql-mesh/transport-thrift`: updated `@graphql-tools/utils` from
+  `^13.2.2` to `^13.2.3` (in `dependencies`)
+
+  `@graphql-mesh/transport-ws`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`)
+
+  `@graphql-mesh/tuql`: removed `@omnigraph/sqlite` (from `dependencies`) `@graphql-mesh/tuql`:
+  added `@graphql-mesh/cross-helpers` at `^0.4.18` (in `dependencies`) `@graphql-mesh/tuql`: added
+  `tuql` at `^1.7.0` (in `optionalDependencies`)
+
+  `@graphql-mesh/types`: updated `@graphql-tools/batch-delegate` from `^10.1.7` to `^11.0.0` (in
+  `dependencies`) `@graphql-mesh/types`: updated `@graphql-tools/delegate` from `^12.3.3` to
+  `^13.0.0` (in `dependencies`) `@graphql-mesh/types`: updated `@graphql-tools/utils` from `^13.2.2`
+  to `^13.2.3` (in `dependencies`)
+
+  `@graphql-mesh/urql-exchange`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`)
+
+  `@graphql-mesh/utils`: updated `@envelop/instrumentation` from `^2.0.0` to `^2.0.1` (in
+  `dependencies`) `@graphql-mesh/utils`: updated `@graphql-tools/batch-delegate` from `^10.1.7` to
+  `^11.0.0` (in `dependencies`) `@graphql-mesh/utils`: updated `@graphql-tools/delegate` from
+  `^12.3.3` to `^13.0.0` (in `dependencies`) `@graphql-mesh/utils`: updated `@graphql-tools/utils`
+  from `^13.2.2` to `^13.2.3` (in `dependencies`) `@graphql-mesh/utils`: updated
+  `@graphql-tools/wrap` from `^11.2.5` to `^12.0.0` (in `dependencies`) `@graphql-mesh/utils`:
+  updated `@whatwg-node/fetch` from `^0.10.6` to `^0.12.1` (in `dependencies`)
+  `@graphql-mesh/utils`: updated `js-yaml` from `^4.3.2` to `^5.2.3` (in `dependencies`)
+  `@graphql-mesh/utils`: updated `tiny-lru` from `^13.0.0` to `^13.1.1` (in `dependencies`)
+  `@graphql-mesh/utils`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in `dependencies`)
+
+  `@graphql-tools/batch-delegate`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`)
+
+  `@graphql-tools/batch-execute`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`)
+
+  `@graphql-tools/delegate`: updated `@graphql-tools/executor` from `^4.1.9` to `^4.1.10` (in
+  `dependencies`) `@graphql-tools/delegate`: updated `@graphql-tools/schema` from `^11.0.9` to
+  `^11.0.10` (in `dependencies`) `@graphql-tools/delegate`: updated `@graphql-tools/utils` from
+  `^13.2.2` to `^13.2.3` (in `dependencies`)
+
+  `@graphql-tools/executor-common`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`)
+
+  `@graphql-tools/executor-graphql-ws`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3`
+  (in `dependencies`)
+
+  `@graphql-tools/executor-http`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`)
+
+  `@graphql-tools/federation`: updated `@graphql-tools/executor` from `^4.1.9` to `^4.1.10` (in
+  `dependencies`) `@graphql-tools/federation`: updated `@graphql-tools/merge` from `^10.0.9` to
+  `^10.0.10` (in `dependencies`) `@graphql-tools/federation`: updated `@graphql-tools/schema` from
+  `^11.0.9` to `^11.0.10` (in `dependencies`) `@graphql-tools/federation`: updated
+  `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+
+  `@graphql-tools/stitch`: updated `@graphql-tools/executor` from `^4.1.9` to `^4.1.10` (in
+  `dependencies`) `@graphql-tools/stitch`: updated `@graphql-tools/merge` from `^10.0.9` to
+  `^10.0.10` (in `dependencies`) `@graphql-tools/stitch`: updated `@graphql-tools/schema` from
+  `^11.0.9` to `^11.0.10` (in `dependencies`) `@graphql-tools/stitch`: updated
+  `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+
+  `@graphql-tools/stitching-directives`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3`
+  (in `dependencies`)
+
+  `@graphql-tools/wrap`: updated `@graphql-tools/schema` from `^11.0.9` to `^11.0.10` (in
+  `dependencies`) `@graphql-tools/wrap`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3`
+  (in `dependencies`)
+
+  `@omnigraph/json-schema`: updated `@graphql-mesh/transport-common` from `^1.1.3` to `^2.0.0` (in
+  `dependencies`) `@omnigraph/json-schema`: updated `@graphql-tools/delegate` from `^12.3.3` to
+  `^13.0.0` (in `dependencies`) `@omnigraph/json-schema`: updated `@graphql-tools/utils` from
+  `^13.2.2` to `^13.2.3` (in `dependencies`) `@omnigraph/json-schema`: updated
+  `@json-schema-tools/meta-schema` from `^1.7.5` to `^1.8.3` (in `dependencies`)
+  `@omnigraph/json-schema`: updated `@whatwg-node/fetch` from `^0.10.6` to `^0.12.1` (in
+  `dependencies`) `@omnigraph/json-schema`: updated `graphql-compose` from `^9.3.0` to `^9.3.1` (in
+  `dependencies`) `@omnigraph/json-schema`: updated `graphql-scalars` from `^1.22.4` to `^2.0.1` (in
+  `dependencies`) `@omnigraph/json-schema`: updated `qs` from `^6.16.1` to `^6.17.1` (in
+  `dependencies`) `@omnigraph/json-schema`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`) `@omnigraph/json-schema`: added `@graphql-mesh/fusion-composition` at `^0.11.4`
+  (in `dependencies`) `@omnigraph/json-schema`: added `@graphql-mesh/transport-connect` at `^0.12.4`
+  (in `dependencies`) `@omnigraph/json-schema`: removed `@graphql-mesh/transport-rest` (was
+  `^0.12.4`) (from `dependencies`)
+
+  `@omnigraph/mongo`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+  `@omnigraph/mongo`: updated `graphql-compose` from `^9.3.0` to `^9.3.1` (in `dependencies`)
+  `@omnigraph/mongo`: updated `mongodb` from `^7.0.0` to `^7.9.1` (in `dependencies`)
+
+  `@omnigraph/neo4j`: updated `@graphql-tools/delegate` from `^12.3.3` to `^13.0.0` (in
+  `dependencies`) `@omnigraph/neo4j`: updated `@graphql-tools/schema` from `^11.0.9` to `^11.0.10`
+  (in `dependencies`) `@omnigraph/neo4j`: updated `neo4j-driver` from `^6.2.0` to `^6.3.0` (in
+  `dependencies`) `@omnigraph/neo4j`: added `@graphql-mesh/utils` at `^0.107.3` (in `dependencies`)
+
+  `@omnigraph/odata`: updated `@graphql-mesh/transport-common` from `^1.1.3` to `^2.0.0` (in
+  `dependencies`) `@omnigraph/odata`: updated `@graphql-tools/delegate` from `^12.3.3` to `^13.0.0`
+  (in `dependencies`) `@omnigraph/odata`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3`
+  (in `dependencies`) `@omnigraph/odata`: updated `@whatwg-node/fetch` from `^0.10.6` to `^0.12.1`
+  (in `dependencies`) `@omnigraph/odata`: updated `fast-xml-parser` from `^5.10.1` to `^5.12.1` (in
+  `dependencies`) `@omnigraph/odata`: updated `graphql-compose` from `^9.3.0` to `^9.3.1` (in
+  `dependencies`) `@omnigraph/odata`: updated `graphql-scalars` from `^1.22.4` to `^2.0.1` (in
+  `dependencies`) `@omnigraph/odata`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`) `@omnigraph/odata`: added `@graphql-mesh/transport-connect` at `^0.12.4` (in
+  `dependencies`) `@omnigraph/odata`: added `json-machete` at `^0.97.8` (in `dependencies`)
+  `@omnigraph/odata`: removed `@graphql-mesh/transport-rest` (was `^0.12.4`) (from `dependencies`)
+  `@omnigraph/odata`: removed `dataloader` (was `^2.2.2`) (from `dependencies`) `@omnigraph/odata`:
+  removed `graphql-parse-resolve-info` (was `^4.13.0`) (from `dependencies`) `@omnigraph/odata`:
+  removed `http-string-parser` (was `^0.0.6`) (from `dependencies`) `@omnigraph/odata`: removed
+  `url-join` (was `^6.0.0`) (from `dependencies`)
+
+  `@omnigraph/openapi`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`) `@omnigraph/openapi`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`)
+
+  `@omnigraph/protobuf`: updated `@graphql-mesh/transport-common` from `^1.1.3` to `^2.0.0` (in
+  `dependencies`) `@omnigraph/protobuf`: updated `@graphql-tools/load-files` from `^8.0.9` to
+  `^8.0.10` (in `dependencies`) `@omnigraph/protobuf`: updated `@graphql-tools/utils` from `^13.2.2`
+  to `^13.2.3` (in `dependencies`) `@omnigraph/protobuf`: updated `@grpc/grpc-js` from `^1.14.5` to
+  `^1.14.7` (in `dependencies`) `@omnigraph/protobuf`: updated `graphql-compose` from `^9.3.0` to
+  `^9.3.1` (in `dependencies`) `@omnigraph/protobuf`: updated `graphql-scalars` from `^1.23.0` to
+  `^2.0.1` (in `dependencies`) `@omnigraph/protobuf`: updated `protobufjs` from `^7.6.5` to `^8.8.1`
+  (in `dependencies`) `@omnigraph/protobuf`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`) `@omnigraph/protobuf`: added `@graphql-mesh/utils` at `^0.107.3` (in
+  `dependencies`) `@omnigraph/protobuf`: removed `globby` (was `^11.1.0`) (from `dependencies`)
+
+  `@omnigraph/raml`: updated `@graphql-tools/delegate` from `^12.3.3` to `^13.0.0` (in
+  `dependencies`) `@omnigraph/raml`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`) `@omnigraph/raml`: updated `@whatwg-node/fetch` from `^0.10.6` to `^0.12.1` (in
+  `dependencies`) `@omnigraph/raml`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`)
+
+  `@omnigraph/soap`: updated `@graphql-mesh/transport-common` from `^1.1.3` to `^2.0.0` (in
+  `dependencies`) `@omnigraph/soap`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`) `@omnigraph/soap`: updated `@whatwg-node/fetch` from `^0.10.6` to `^0.12.1` (in
+  `dependencies`) `@omnigraph/soap`: updated `fast-xml-parser` from `^5.10.1` to `^5.12.1` (in
+  `dependencies`) `@omnigraph/soap`: updated `graphql-compose` from `^9.3.0` to `^9.3.1` (in
+  `dependencies`) `@omnigraph/soap`: updated `graphql-scalars` from `^1.22.4` to `^2.0.1` (in
+  `dependencies`) `@omnigraph/soap`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`) `@omnigraph/soap`: added `@graphql-mesh/transport-connect` at `^0.12.4` (in
+  `dependencies`) `@omnigraph/soap`: removed `@graphql-mesh/transport-rest` (was `^0.12.4`) (from
+  `dependencies`) `@omnigraph/soap`: removed `@graphql-mesh/transport-soap` (was `^0.13.3`) (from
+  `dependencies`)
+
+  `@omnigraph/sql`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in `dependencies`)
+  `@omnigraph/sql`: updated `graphql-compose` from `^9.3.0` to `^9.3.1` (in `dependencies`)
+  `@omnigraph/sql`: added `@graphql-mesh/string-interpolation` at `^0.5.18` (in `dependencies`)
+  `@omnigraph/sql`: updated `mysql2` from `^3.14.0` to `^3.26.0` (in `dependencies`)
+
+  `@omnigraph/thrift`: updated `@graphql-tools/utils` from `^13.2.2` to `^13.2.3` (in
+  `dependencies`) `@omnigraph/thrift`: updated `@whatwg-node/fetch` from `^0.10.6` to `^0.12.1` (in
+  `dependencies`) `@omnigraph/thrift`: updated `graphql-scalars` from `^1.22.4` to `^2.0.1` (in
+  `dependencies`) `@omnigraph/thrift`: updated `thrift` from `^0.24.0` to `^0.25.0` (in
+  `dependencies`) `@omnigraph/thrift`: added `@graphql-mesh/cross-helpers` at `^0.4.18` (in
+  `dependencies`) `@omnigraph/thrift`: added `@graphql-mesh/string-interpolation` at `^0.5.18` (in
+  `dependencies`) `@omnigraph/thrift`: added `@graphql-mesh/transport-connect` at `^0.12.4` (in
+  `dependencies`) `@omnigraph/thrift`: removed `@graphql-mesh/transport-rest` (was `^0.12.4`) (from
+  `dependencies`)
+
+  `json-machete`: updated `@json-schema-tools/meta-schema` from `^1.7.5` to `^1.8.3` (in
+  `dependencies`) `json-machete`: updated `url-join` from `^4.0.1` to `^6.0.0` (in `dependencies`)
+
+- [#9877](https://github.com/ardatan/graphql-mesh/pull/9877)
+  [`61da679`](https://github.com/ardatan/graphql-mesh/commit/61da679fc946374cbb6e18c9de1f4b158df9cc88)
+  Thanks [@ardatan](https://github.com/ardatan)! - Prefer Federation Spec draft `@lookup` / `@is` /
+  `@internal` alongside Mesh `@merge`
+
+  Compose semantic conventions and the Federation transform stamp Federation Spec draft `@lookup`
+  (and `@is(field:)` when the argument name differs from the entity field) on **Query-reachable
+  single-argument entity entry fields that return one object (not a list)**. List/batch entry
+  fields, multi-argument hops (multi-field keys, `@requires` extras / defaults), nested `argsExpr`,
+  and Mutation/Subscription `resolveReference` keep Mesh `@merge`: the draft requires that `@lookup`
+  must not return a list and must be Query-reachable, and Mesh does not extend `@lookup` for batch.
+  `@merge` is kept (not deprecated); runtime still accepts hand-authored `@merge` and synthesizes
+  stitching hop config from `@lookup` / `@is` (including dotted `keyField` paths and graph-filtered
+  argument `@is` joins). `@internal` is also stamped as Federation `@inaccessible` so client/API
+  schemas hide internal members while entity recall still sees them.
+
+  Imports use the official Federation Spec `@link`:
+
+  ```graphql
+  extend schema
+    @link(
+      url: "https://graphql.github.io/graphql-federation-spec/v0.0"
+      import: ["@lookup", "@is", "@internal"]
+    )
+  ```
+
+  GraphQL.js directive defs are vendored from that draft (Apollo federation `@link` v2.6, which Mesh
+  still uses for `@key` / `@shareable`, does not expose these elements; Guild composition also
+  rejects Apollo federation `@link` v3.0 today). They are registered with `@composeDirective` under
+  that federation-spec URL, not under Mesh `core` / `specs.graphql-mesh.dev`. Supergraph apps are
+  carried as `@join__directive` like `@merge`.
+
+  **Migration:** new generated subgraphs use `@lookup` / `@is` for single-object entry and `@merge`
+  for list/batch. Existing schemas with `@merge` need no change. Prefer `@lookup` for new
+  hand-authored single-object SDL:
+
+  ```graphql
+  type Query {
+    userById(id: ID!): User @lookup
+    user(userId: ID! @is(field: "id")): User @lookup
+    users(ids: [ID!]!): [User!]! @merge(keyField: "id", keyArg: "ids")
+  }
+  type User @key(fields: "id") {
+    id: ID!
+  }
+  ```
+
+- [#9972](https://github.com/ardatan/graphql-mesh/pull/9972)
+  [`aed4169`](https://github.com/ardatan/graphql-mesh/commit/aed4169cbb9bcef41f4fbb17ecbc2530aa3ba6cc)
+  Thanks [@ardatan](https://github.com/ardatan)! - Unify subgraph and supergraph composition
+  validation inside `@graphql-mesh/fusion-composition` and validate `SCHEMA` directives that Mesh
+  composition collects before Federation composition and stamps back onto the supergraph `schema`
+  node.
+
+  - Export `validateAnnotatedSubgraphs` and `validateSupergraphSdl` from
+    `@graphql-mesh/fusion-composition`, and call both inside `composeAnnotatedSubgraphs` so Mesh
+    compose and Hive external composition run the same checks (Mesh `@link` spec versions, PubSub
+    link placement, `@hoist.pathConfig` shape, SCHEMA-only `@transport` placement, Federation
+    `@lookup`/`@is`/`@internal` rules, and supergraph `@merge`/`@resolveTo` checks).
+  - `@graphql-mesh/compose-cli` now re-exports `validateSupergraphSdl` from
+    `@graphql-mesh/fusion-composition` and re-runs it in `run` only when `additionalTypeDefs` are
+    merged after composition. `composeAnnotatedSubgraphs` accepts a `skipSupergraphValidation`
+    option for callers that change the composed supergraph afterwards, and
+    `@graphql-mesh/compose-cli` sets it when `additionalTypeDefs` are configured so a subgraph
+    `@resolveTo` that the merge replaces is not rejected before the merge.
+  - The `@merge` `keyArg` check compares the first segment of a dotted path such as `input.id` with
+    the field arguments, a non-PubSub `@resolveTo` without `sourceFieldName` or `sourceTypeName`
+    fails composition instead of silently losing its binding, `sourceArgs` / `additionalArgs` must
+    be plain objects on both the direct and finalized `join__directive` paths, batch `@resolveTo`
+    `keysArg` roots must name a source field argument, the SCHEMA-only `@transport` check covers
+    non-SCHEMA placements including scalars and interfaces, the `@hoist.pathConfig` array check
+    applies to `@hoist` imported from a Mesh core `@link` and to namespaced forms such as
+    `@mesh__hoist` from a core link `as` (non-core Mesh imports of `@hoist` are rejected), so a
+    subgraph-defined `@hoist` directive is left alone, and Mesh PubSub usage is detected by
+    directive identity (linked Mesh imports, including aliases, or legacy FIELD_DEFINITION-only bare
+    names that are not imported from a non-Mesh `@link`) so an unlinked user-defined
+    `@pubsubPublish` on `INTERFACE` or a non-Mesh `@pubsubPublish` import is not treated as Mesh
+    PubSub.
+  - Raw Mesh `@transport` applications are validated before they are stripped, so values such as
+    `@transport(kind: 42)` fail composition instead of being silently defaulted or dropped. This
+    also applies to subgraphs received by external composition (for example from Hive Console),
+    which never passed through `getAnnotatedSubgraphs`.
+  - Only Mesh `@transport`, Connectors `@source`, and directives whose own definition allows
+    `SCHEMA` are collected. Linked directives that are not valid on `schema` (for example Federation
+    `@key`) stay on the subgraph so composition reports them, instead of being stamped onto the
+    supergraph without a definition. The unlinked `@source` fallback is narrowed to match the
+    Connectors `@source(name: String!, http: SourceHTTP!)` signature so custom user `SCHEMA`
+    directives named `@source` stay native.
+  - A non-repeatable custom `SCHEMA` directive applied by more than one subgraph, and an application
+    whose arguments do not match the emitted definition (missing, unknown, duplicate, or wrongly
+    typed arguments), fail composition with an error that names the subgraph and directive. Argument
+    literals on custom `SCHEMA` directives are preserved as written, so an enum value such as `FAST`
+    is not turned into the string `"FAST"`.
+  - Raw Mesh `@transport` values are checked against the known Mesh transport kinds (`connect`,
+    `grpc`, `http`, `http-callback`, `mongo`, `neo4j`, `odata`, `protobuf`, `rest`, `soap`, `sql`,
+    `thrift`, `ws`), so a misspelled kind such as `"postgress"` fails composition and names the
+    subgraph and directive. `@transport(subgraph:)` must be a non-empty string and
+    `@transport(headers:)` entries must be `[name, value]` string pairs. Callers of
+    `validateMeshDirectives` that use custom transports can pass `allowedTransportKinds` to extend
+    the list or pass `false` to skip the check.
+  - Canonicalize `@composeDirective` references when Connectors `@connect` is imported under an
+    alias (including aliased `@composeDirective` imports).
+
+  ### Migration
+
+  No migration is required for consumers with valid subgraphs. Subgraphs published through
+  `composeAnnotatedSubgraphs` or external composition that carry invalid Mesh directives,
+  unsupported Mesh spec versions, invalid Federation `@lookup`/`@is`/`@internal` declarations,
+  invalid `@merge`/`@resolveTo` directives, or conflicting `SCHEMA` directives will now fail
+  composition with descriptive errors instead of producing an invalid supergraph.
+
+- Updated dependencies
+  [[`c472c2f`](https://github.com/ardatan/graphql-mesh/commit/c472c2f0f57655cefcafcd82ec448500895b982c),
+  [`eecdd2e`](https://github.com/ardatan/graphql-mesh/commit/eecdd2eae980480f7a49e02de8679eefb337897d),
+  [`9833ed1`](https://github.com/ardatan/graphql-mesh/commit/9833ed1059920f73ac76e9d9e28cfbc8b8016911),
+  [`ef3897f`](https://github.com/ardatan/graphql-mesh/commit/ef3897fd8ec24a04a5006a637546207f00ca2128),
+  [`ba37943`](https://github.com/ardatan/graphql-mesh/commit/ba379435f3d5cf5fcaacde4ff97eccedf31806bd),
+  [`105bac3`](https://github.com/ardatan/graphql-mesh/commit/105bac39fb28d52ea98a0f683d47b674149fdf5b),
+  [`61da679`](https://github.com/ardatan/graphql-mesh/commit/61da679fc946374cbb6e18c9de1f4b158df9cc88),
+  [`f9b41bc`](https://github.com/ardatan/graphql-mesh/commit/f9b41bc23325f130e39244b1748ba4e7eecd2b4f),
+  [`89668a4`](https://github.com/ardatan/graphql-mesh/commit/89668a42097950f88d6e5cc9e4f14d533a0d741b),
+  [`f9b41bc`](https://github.com/ardatan/graphql-mesh/commit/f9b41bc23325f130e39244b1748ba4e7eecd2b4f),
+  [`c1aa88e`](https://github.com/ardatan/graphql-mesh/commit/c1aa88eda5339764dbcc7a347ae6e459a61ff2ca),
+  [`080bc57`](https://github.com/ardatan/graphql-mesh/commit/080bc575d7f964fb219a797f903e77783f90966d),
+  [`080bc57`](https://github.com/ardatan/graphql-mesh/commit/080bc575d7f964fb219a797f903e77783f90966d),
+  [`080bc57`](https://github.com/ardatan/graphql-mesh/commit/080bc575d7f964fb219a797f903e77783f90966d),
+  [`5c9bcea`](https://github.com/ardatan/graphql-mesh/commit/5c9bceafc25f6a039b26323f64934f22a7cb88f4),
+  [`c1aa88e`](https://github.com/ardatan/graphql-mesh/commit/c1aa88eda5339764dbcc7a347ae6e459a61ff2ca),
+  [`f9e5ab0`](https://github.com/ardatan/graphql-mesh/commit/f9e5ab0ef31d21d8973b61e8f25417e763a1fca7),
+  [`080bc57`](https://github.com/ardatan/graphql-mesh/commit/080bc575d7f964fb219a797f903e77783f90966d),
+  [`dc79228`](https://github.com/ardatan/graphql-mesh/commit/dc792289aca741ff81449c996ea38d50a5cb22cf),
+  [`94be224`](https://github.com/ardatan/graphql-mesh/commit/94be224fac53773992df7984057545f3404979d9),
+  [`c1aa88e`](https://github.com/ardatan/graphql-mesh/commit/c1aa88eda5339764dbcc7a347ae6e459a61ff2ca),
+  [`d18f4c3`](https://github.com/ardatan/graphql-mesh/commit/d18f4c3a7ecb1c8f588d25919b8ecb4a8ce357f6),
+  [`bb7fdc4`](https://github.com/ardatan/graphql-mesh/commit/bb7fdc4d4a9dbd188dbb4e0b0a3d42e8b575288b),
+  [`a584bb7`](https://github.com/ardatan/graphql-mesh/commit/a584bb722b482e0cf71f2ef35f6c6c03166724d1),
+  [`aed4169`](https://github.com/ardatan/graphql-mesh/commit/aed4169cbb9bcef41f4fbb17ecbc2530aa3ba6cc),
+  [`aed4169`](https://github.com/ardatan/graphql-mesh/commit/aed4169cbb9bcef41f4fbb17ecbc2530aa3ba6cc),
+  [`5c0e5e3`](https://github.com/ardatan/graphql-mesh/commit/5c0e5e3406618eab41a0515d7f1d12837cca2c45),
+  [`c1aa88e`](https://github.com/ardatan/graphql-mesh/commit/c1aa88eda5339764dbcc7a347ae6e459a61ff2ca),
+  [`db730d1`](https://github.com/ardatan/graphql-mesh/commit/db730d1c9d3ecef18e47c879501eac242df486c6),
+  [`a86eacb`](https://github.com/ardatan/graphql-mesh/commit/a86eacb12e47e8d343a771d5d27fbcb452070ca1),
+  [`afe07c9`](https://github.com/ardatan/graphql-mesh/commit/afe07c9654cf75470d9acc594ccab28150d71e01)]:
+  - @graphql-mesh/fusion-composition@0.12.0
+  - @graphql-mesh/utils@0.108.0
+  - @graphql-mesh/string-interpolation@0.6.0
+  - @graphql-mesh/types@0.108.0
+
 ## 1.8.4
 
 ### Patch Changes
