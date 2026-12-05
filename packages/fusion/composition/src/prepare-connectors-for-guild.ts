@@ -57,7 +57,9 @@ export function prepareConnectorsBeforeGuild(
       return false;
     });
 
-    // Guild counts federation `@link` across all schema nodes - add it at most once.
+    // Composition counts federation `@link` across all schema nodes - add it at most once.
+    const { composeDirectiveLocalNames, preferredComposeDirectiveName } =
+      collectComposeDirectiveNames(doc);
     let documentHasFedLink = false;
     visit(doc, {
       SchemaDefinition(node) {
@@ -85,6 +87,8 @@ export function prepareConnectorsBeforeGuild(
           ...node,
           directives: ensureConnectComposeDirectives(node.directives, {
             addFederationLink: addFed,
+            composeDirectiveLocalNames,
+            preferredComposeDirectiveName,
           }),
         };
       },
@@ -98,6 +102,8 @@ export function prepareConnectorsBeforeGuild(
           ...node,
           directives: ensureConnectComposeDirectives(node.directives, {
             addFederationLink: addFed,
+            composeDirectiveLocalNames,
+            preferredComposeDirectiveName,
           }),
         };
       },
@@ -106,12 +112,14 @@ export function prepareConnectorsBeforeGuild(
     let definitions = [...nextDoc.definitions, ...extras];
     if (!schemaTouched) {
       // Prefer a schema *extension* so implicit Mutation/Subscription roots stay
-      // visible to Guild (an explicit `schema { query: Query }` would drop them).
+      // visible to federation composition (an explicit `schema { query: Query }` would drop them).
       definitions = [
         {
           kind: Kind.SCHEMA_EXTENSION,
           directives: ensureConnectComposeDirectives(undefined, {
             addFederationLink: !fedLinkAdded,
+            composeDirectiveLocalNames,
+            preferredComposeDirectiveName,
           }),
         },
         ...definitions,
@@ -224,16 +232,21 @@ function schemaNodeHasFederationLink(
 
 function ensureConnectComposeDirectives(
   directives: readonly ConstDirectiveNode[] | undefined,
-  opts: { addFederationLink: boolean },
+  opts: {
+    addFederationLink: boolean;
+    composeDirectiveLocalNames: ReadonlySet<string>;
+    preferredComposeDirectiveName: string;
+  },
 ): ConstDirectiveNode[] {
   const next = [...(directives || [])];
   const hasComposeConnect = next.some(
-    d => d.name.value === 'composeDirective' && getStringArg(d, 'name') === '@connect',
+    d =>
+      opts.composeDirectiveLocalNames.has(d.name.value) && getStringArg(d, 'name') === '@connect',
   );
   if (!hasComposeConnect) {
     next.push({
       kind: Kind.DIRECTIVE,
-      name: { kind: Kind.NAME, value: 'composeDirective' },
+      name: { kind: Kind.NAME, value: opts.preferredComposeDirectiveName },
       arguments: [
         {
           kind: Kind.ARGUMENT,
@@ -299,9 +312,16 @@ function ensureConnectComposeDirectives(
   // to a list so we append `@composeDirective` without dropping existing imports.
   const existingImportValues =
     importArg.value.kind === Kind.LIST ? [...importArg.value.values] : [importArg.value];
-  const already = existingImportValues.some(
-    v => v.kind === Kind.STRING && v.value === '@composeDirective',
-  );
+  const already = existingImportValues.some(v => {
+    if (v.kind === Kind.STRING) {
+      return v.value === '@composeDirective';
+    }
+    if (v.kind === Kind.OBJECT) {
+      const nameField = v.fields.find(f => f.name.value === 'name');
+      return nameField?.value.kind === Kind.STRING && nameField.value.value === '@composeDirective';
+    }
+    return false;
+  });
   if (!already) {
     next[fedIdx] = {
       ...fed,
@@ -337,6 +357,57 @@ function ensureConnectComposeDirectives(
   return next;
 }
 
+function collectComposeDirectiveNames(doc: DocumentNode): {
+  composeDirectiveLocalNames: Set<string>;
+  preferredComposeDirectiveName: string;
+} {
+  const composeDirectiveLocalNames = new Set<string>(['composeDirective']);
+  let preferredComposeDirectiveName = 'composeDirective';
+  for (const def of doc.definitions) {
+    if (def.kind !== Kind.SCHEMA_DEFINITION && def.kind !== Kind.SCHEMA_EXTENSION) {
+      continue;
+    }
+    for (const dir of def.directives || []) {
+      if (dir.name.value !== 'link') {
+        continue;
+      }
+      const url = getStringArg(dir, 'url');
+      if (!url?.startsWith('https://specs.apollo.dev/federation/')) {
+        continue;
+      }
+      const ns = getStringArg(dir, 'as') || 'federation';
+      composeDirectiveLocalNames.add(`${ns}__composeDirective`);
+      const importArg = dir.arguments?.find(a => a.name.value === 'import');
+      if (!importArg) {
+        continue;
+      }
+      const items = importArg.value.kind === Kind.LIST ? importArg.value.values : [importArg.value];
+      for (const item of items) {
+        if (item.kind !== Kind.OBJECT) {
+          continue;
+        }
+        const nameField = item.fields.find(f => f.name.value === 'name');
+        const asField = item.fields.find(f => f.name.value === 'as');
+        if (
+          nameField?.value.kind === Kind.STRING &&
+          nameField.value.value === '@composeDirective' &&
+          asField?.value.kind === Kind.STRING &&
+          asField.value.value.length > 0
+        ) {
+          const local = asField.value.value.startsWith('@')
+            ? asField.value.value.slice(1)
+            : asField.value.value;
+          if (local) {
+            composeDirectiveLocalNames.add(local);
+            preferredComposeDirectiveName = local;
+          }
+        }
+      }
+    }
+  }
+  return { composeDirectiveLocalNames, preferredComposeDirectiveName };
+}
+
 function getStringArg(directive: ConstDirectiveNode, name: string): string | undefined {
   const arg = directive.arguments?.find(a => a.name.value === name);
   if (arg?.value.kind === Kind.STRING) {
@@ -348,11 +419,12 @@ function getStringArg(directive: ConstDirectiveNode, name: string): string | und
 /**
  * Canonicalize an aliased or namespace-prefixed Connectors `@connect` import
  * (for example `{ name: "@connect", as: "@apiConnect" }` or `connect__connect`)
- * to bare `@connect` across directive applications, definitions, and `@link`
- * imports before Guild composition.
+ * to bare `@connect` across directive applications, definitions, `@composeDirective`
+ * references, and `@link` imports before federation composition.
  */
 function canonicalizeAliasedConnect(doc: DocumentNode): DocumentNode {
   const aliasedConnectNames = new Set<string>();
+  const { composeDirectiveLocalNames } = collectComposeDirectiveNames(doc);
   for (const def of doc.definitions) {
     if (def.kind !== Kind.SCHEMA_DEFINITION && def.kind !== Kind.SCHEMA_EXTENSION) {
       continue;
@@ -399,10 +471,25 @@ function canonicalizeAliasedConnect(doc: DocumentNode): DocumentNode {
     return doc;
   }
 
+  const isAliasedConnectComposeDirective = (dir: ConstDirectiveNode): boolean => {
+    if (!composeDirectiveLocalNames.has(dir.name.value)) {
+      return false;
+    }
+    const targetName = getStringArg(dir, 'name');
+    if (!targetName) {
+      return false;
+    }
+    const bareTarget = targetName.startsWith('@') ? targetName.slice(1) : targetName;
+    return aliasedConnectNames.has(bareTarget);
+  };
+
   let hasAliasedUsageOrDef = false;
   visit(doc, {
     Directive(node) {
-      if (aliasedConnectNames.has(node.name.value)) {
+      if (
+        aliasedConnectNames.has(node.name.value) ||
+        isAliasedConnectComposeDirective(node as ConstDirectiveNode)
+      ) {
         hasAliasedUsageOrDef = true;
       }
     },
@@ -416,7 +503,7 @@ function canonicalizeAliasedConnect(doc: DocumentNode): DocumentNode {
     return doc;
   }
 
-  return visit(doc, {
+  const rewritten = visit(doc, {
     Directive(node) {
       if (node.name.value === 'link') {
         const url = getStringArg(node as ConstDirectiveNode, 'url');
@@ -447,6 +534,16 @@ function canonicalizeAliasedConnect(doc: DocumentNode): DocumentNode {
           ),
         };
       }
+      if (isAliasedConnectComposeDirective(node as ConstDirectiveNode)) {
+        return {
+          ...node,
+          arguments: (node.arguments || []).map(arg =>
+            arg.name.value === 'name'
+              ? { ...arg, value: { kind: Kind.STRING, value: '@connect' } }
+              : arg,
+          ),
+        };
+      }
       if (aliasedConnectNames.has(node.name.value)) {
         return { ...node, name: { kind: Kind.NAME, value: 'connect' } };
       }
@@ -459,4 +556,38 @@ function canonicalizeAliasedConnect(doc: DocumentNode): DocumentNode {
       return undefined;
     },
   });
+
+  // Deduplicate `@composeDirective(name: "@connect")` if both an aliased and
+  // canonical `@composeDirective` were present on the same schema node.
+  return visit(rewritten, {
+    SchemaDefinition(node) {
+      return dedupeConnectComposeDirectives(node, composeDirectiveLocalNames);
+    },
+    SchemaExtension(node) {
+      return dedupeConnectComposeDirectives(node, composeDirectiveLocalNames);
+    },
+  });
+}
+
+function dedupeConnectComposeDirectives<T extends { directives?: readonly ConstDirectiveNode[] }>(
+  node: T,
+  composeDirectiveLocalNames: ReadonlySet<string>,
+): T {
+  if (!node.directives?.length) {
+    return node;
+  }
+  let seenConnect = false;
+  const next = node.directives.filter(dir => {
+    if (
+      composeDirectiveLocalNames.has(dir.name.value) &&
+      getStringArg(dir, 'name') === '@connect'
+    ) {
+      if (seenConnect) {
+        return false;
+      }
+      seenConnect = true;
+    }
+    return true;
+  });
+  return next.length === node.directives.length ? node : { ...node, directives: next };
 }

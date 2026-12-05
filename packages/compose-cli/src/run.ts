@@ -13,12 +13,12 @@ import { pathToFileURL } from 'node:url';
 import { parse } from 'graphql';
 import { Command, Option } from '@commander-js/extra-typings';
 import { ConsoleLogWriter, Logger } from '@graphql-hive/logger';
+import { validateSupergraphSdl } from '@graphql-mesh/fusion-composition';
 import {
   getComposedResultFromConfig,
   getSubgraphSdlsFromConfig,
 } from './getComposedSchemaFromConfig.js';
 import type { MeshComposeCLIConfig } from './types.js';
-import { validateSupergraphSdl } from './validate.js';
 import { writeSubgraphSdls } from './writeSubgraphSdls.js';
 
 /** Default config paths sorted by priority. */
@@ -160,7 +160,9 @@ export async function run({
   log.info('Composing');
 
   const { supergraphSdl, subgraphs } = await getComposedResultFromConfig(config, log);
-  if (!config.subgraph) {
+  // composeAnnotatedSubgraphs already validates the composed supergraph; re-run
+  // validation here only when additionalTypeDefs were merged post-composition.
+  if (!config.subgraph && config.additionalTypeDefs != null) {
     const errors = validateSupergraphSdl(supergraphSdl, subgraphs);
     if (errors.length) {
       log.error(`Composition validation failed with the following errors:`);

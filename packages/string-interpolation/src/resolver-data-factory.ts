@@ -31,7 +31,12 @@ export function parseInterpolationStrings(
   const contextVariables: Record<string, string> = {};
 
   for (const interpolationKey of interpolationKeys) {
-    const interpolationKeyParts = interpolationKey.split('.');
+    // Bracket-form `$args["tenantId"]` / `args['a.b']` must not split on `.`
+    // inside the quoted key (would drop the argument definition).
+    const bracketArgMatch = /^\$?args\[(["'])([^"'[\]]+)\1\]$/.exec(interpolationKey);
+    const interpolationKeyParts = bracketArgMatch
+      ? [interpolationKey.startsWith('$') ? '$args' : 'args', bracketArgMatch[2]]
+      : interpolationKey.split('.');
     const varName = interpolationKeyParts[interpolationKeyParts.length - 1];
     const initialObject = interpolationKeyParts[0];
     const argType =
@@ -42,6 +47,7 @@ export function parseInterpolationStrings(
           : 'ID';
     switch (initialObject) {
       case 'args':
+      case '$args':
         args[varName] = {
           type: argType,
         };

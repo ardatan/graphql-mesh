@@ -1,3 +1,4 @@
+import { existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildSchema, parse, type ExecutionResult } from 'graphql';
 import { loadGraphQLSchemaFromSql } from '@omnigraph/sql';
@@ -470,5 +471,235 @@ describe('getSqlExecutor postgres pgSettings fail-closed', () => {
       `),
       clientWithPool,
     );
+  });
+
+  it('interpolates {env.*} and {$env.*} on @transport(location:) and resolves $env / {args.*} / {$args.*} in @sql', async () => {
+    const prevDb = process.env.MESH_TEST_SQL_DB_URL;
+    const prevArtistId = process.env.MESH_TEST_SQL_ARTIST_ID;
+    process.env.MESH_TEST_SQL_DB_URL = `file:${dbPath}`;
+    process.env.MESH_TEST_SQL_ARTIST_ID = '1';
+    try {
+      for (const locationTemplate of [
+        '{$env.MESH_TEST_SQL_DB_URL}',
+        '{env.MESH_TEST_SQL_DB_URL}',
+      ]) {
+        const schema = buildSchema(/* GraphQL */ `
+          directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
+          directive @sql(
+            table: String
+            kind: String
+            where: String
+            limit: String
+            selection: String
+          ) on FIELD_DEFINITION
+
+          schema @transport(kind: "sql", subgraph: "chinook", location: "${locationTemplate}") {
+            query: Query
+          }
+
+          type Query {
+            artistByBracedArg(id: Int!): Artist
+              @sql(
+                table: "artists"
+                kind: "ROW"
+                where: "ArtistId: {$args.id}"
+                selection: "id: ArtistId\\nname: Name"
+              )
+            artistByLegacyArg(id: Int!): Artist
+              @sql(
+                table: "artists"
+                kind: "ROW"
+                where: "ArtistId: {args.id}"
+                selection: "id: ArtistId\\nname: Name"
+              )
+            albumsByEnv(limit: Int): [Album!]!
+              @sql(
+                table: "albums"
+                kind: "ROWS"
+                where: "ArtistId: $env.MESH_TEST_SQL_ARTIST_ID"
+                limit: "{$args.limit}"
+                selection: "id: AlbumId\\ntitle: Title"
+              )
+          }
+
+          type Artist {
+            id: Int!
+            name: String!
+          }
+
+          type Album {
+            id: Int!
+            title: String!
+          }
+        `);
+        const executor = await getSqlExecutor({ subgraph: schema });
+        try {
+          const result = (await executor({
+            document: parse(/* GraphQL */ `
+              query {
+                artistByBracedArg(id: 1) {
+                  id
+                  name
+                }
+                artistByLegacyArg(id: 1) {
+                  id
+                  name
+                }
+                albumsByEnv(limit: 1) {
+                  id
+                  title
+                }
+              }
+            `),
+          })) as any;
+          expect(result.errors).toBeUndefined();
+          expect(result.data.artistByBracedArg.id).toBe(1);
+          expect(result.data.artistByLegacyArg.id).toBe(1);
+          expect(result.data.albumsByEnv).toHaveLength(1);
+        } finally {
+          await (executor as any)[Symbol.asyncDispose]?.();
+        }
+      }
+    } finally {
+      if (prevDb === undefined) delete process.env.MESH_TEST_SQL_DB_URL;
+      else process.env.MESH_TEST_SQL_DB_URL = prevDb;
+      if (prevArtistId === undefined) delete process.env.MESH_TEST_SQL_ARTIST_ID;
+      else process.env.MESH_TEST_SQL_ARTIST_ID = prevArtistId;
+    }
+  });
+
+  it('fails closed when an explicit templated location does not resolve', async () => {
+    const prevMissing = process.env.MESH_TEST_SQL_PRIMARY_MISSING;
+    const prevDbUrl = process.env.DATABASE_URL;
+    delete process.env.MESH_TEST_SQL_PRIMARY_MISSING;
+    process.env.DATABASE_URL = `file:${dbPath}`;
+    const schema = buildSchema(/* GraphQL */ `
+      directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
+
+      schema
+        @transport(
+          kind: "sql"
+          subgraph: "chinook"
+          location: "{$env.MESH_TEST_SQL_PRIMARY_MISSING}"
+        ) {
+        query: Query
+      }
+
+      type Query {
+        ping: String
+      }
+    `);
+    try {
+      await expect(getSqlExecutor({ subgraph: schema })).rejects.toThrow(
+        /unset environment variable\(s\): MESH_TEST_SQL_PRIMARY_MISSING/,
+      );
+    } finally {
+      if (prevMissing === undefined) delete process.env.MESH_TEST_SQL_PRIMARY_MISSING;
+      else process.env.MESH_TEST_SQL_PRIMARY_MISSING = prevMissing;
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDbUrl;
+    }
+  });
+
+  it('fails closed when an embedded env placeholder in location is unset', async () => {
+    const prevMissing = process.env.MESH_TEST_SQL_EMBED_MISSING;
+    const prevDbUrl = process.env.DATABASE_URL;
+    delete process.env.MESH_TEST_SQL_EMBED_MISSING;
+    process.env.DATABASE_URL = `file:${dbPath}`;
+    const schema = buildSchema(/* GraphQL */ `
+      directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
+
+      schema
+        @transport(
+          kind: "sql"
+          subgraph: "chinook"
+          location: "/data/{env.MESH_TEST_SQL_EMBED_MISSING}.db"
+        ) {
+        query: Query
+      }
+
+      type Query {
+        ping: String
+      }
+    `);
+    try {
+      await expect(getSqlExecutor({ subgraph: schema })).rejects.toThrow(
+        /unset environment variable\(s\): MESH_TEST_SQL_EMBED_MISSING/,
+      );
+    } finally {
+      if (prevMissing === undefined) delete process.env.MESH_TEST_SQL_EMBED_MISSING;
+      else process.env.MESH_TEST_SQL_EMBED_MISSING = prevMissing;
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDbUrl;
+    }
+  });
+
+  it('allows a supplied client when location env templates are unset', async () => {
+    const prevMissing = process.env.MESH_TEST_SQL_CLIENT_MISSING;
+    delete process.env.MESH_TEST_SQL_CLIENT_MISSING;
+    const schema = buildSchema(/* GraphQL */ `
+      directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
+
+      schema
+        @transport(
+          kind: "sql"
+          subgraph: "chinook"
+          location: "{$env.MESH_TEST_SQL_CLIENT_MISSING}"
+        ) {
+        query: Query
+      }
+
+      type Query {
+        ping: String
+      }
+    `);
+    const client: SqlClient = {
+      adapter: 'sqlite',
+      async query() {
+        return { rows: [], rowCount: 0 };
+      },
+      dispose() {},
+    };
+    try {
+      await expect(getSqlExecutor({ subgraph: schema, client })).resolves.toBeDefined();
+    } finally {
+      if (prevMissing === undefined) delete process.env.MESH_TEST_SQL_CLIENT_MISSING;
+      else process.env.MESH_TEST_SQL_CLIENT_MISSING = prevMissing;
+    }
+  });
+
+  it('preserves literal braces in @transport(location:) paths', async () => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = `file:${dbPath}`;
+    const bracedPath = `/tmp/mesh-archive{x}-cr.db`;
+    const strippedPath = `/tmp/mesh-archive-cr.db`;
+    for (const p of [bracedPath, strippedPath]) {
+      if (existsSync(p)) unlinkSync(p);
+    }
+    const schema = buildSchema(/* GraphQL */ `
+      directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
+
+      schema @transport(kind: "sql", subgraph: "chinook", location: "${bracedPath}") {
+        query: Query
+      }
+
+      type Query {
+        ping: String
+      }
+    `);
+    let executor: Awaited<ReturnType<typeof getSqlExecutor>> | undefined;
+    try {
+      // Must keep `{x}` (open archive{x}.db, not strip to archive.db / DATABASE_URL).
+      executor = await getSqlExecutor({ subgraph: schema });
+      expect(existsSync(bracedPath)).toBe(true);
+      expect(existsSync(strippedPath)).toBe(false);
+    } finally {
+      await (executor as any)?.[Symbol.asyncDispose]?.();
+      for (const p of [bracedPath, strippedPath]) {
+        if (existsSync(p)) unlinkSync(p);
+      }
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDbUrl;
+    }
   });
 });

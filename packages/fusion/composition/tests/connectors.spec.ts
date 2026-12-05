@@ -20,6 +20,7 @@ import {
   isMongoSubgraph,
   isSqlSubgraph,
   parseEntityStubTypesFromSelection,
+  rewriteArgsToThis,
   skipsMeshSourceAnnotations,
 } from '../src/index.js';
 import { createPrefixTransform } from '../src/transforms/prefix.js';
@@ -260,6 +261,7 @@ describe('Federation Connectors composition', () => {
   it('detects mongo subgraphs and skips Mesh @source on rename', () => {
     const mongoSchema = buildSchema(
       /* GraphQL */ `
+        directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @transport(
           subgraph: String!
           kind: String!
@@ -274,7 +276,9 @@ describe('Federation Connectors composition', () => {
           selection: String
         ) on FIELD_DEFINITION
 
-        schema @transport(subgraph: "users", kind: "mongo", location: "mongodb://localhost/test") {
+        schema
+          @link(url: "https://specs.graphql-mesh.dev/mongo/v0.1", import: ["@mongo__findOne"])
+          @transport(subgraph: "users", kind: "mongo", location: "mongodb://localhost/test") {
           query: Query
         }
 
@@ -320,10 +324,13 @@ describe('Federation Connectors composition', () => {
 
   it('rewrites @thrift__rpc $args when rename transform renames arguments', () => {
     const thriftSchema = buildSchema(/* GraphQL */ `
-      schema @transport(subgraph: "Calc", kind: "thrift", location: "http://localhost/thrift") {
+      schema
+        @link(url: "https://specs.graphql-mesh.dev/thrift/v0.1", import: ["@thrift__rpc"])
+        @transport(subgraph: "Calc", kind: "thrift", location: "http://localhost/thrift") {
         query: Query
       }
 
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
       directive @transport(
         subgraph: String!
         kind: String!
@@ -380,6 +387,10 @@ describe('Federation Connectors composition', () => {
   it('Neo4j rename uses @node(labels:)/@plural/@alias without Mesh @source', () => {
     const neo4jSchema = buildSchema(/* GraphQL */ `
       schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/neo4j/v0.1"
+          import: ["@node", "@alias", "@relationship", "@cypher", "@plural"]
+        )
         @transport(
           subgraph: "Movies"
           kind: "neo4j"
@@ -389,6 +400,7 @@ describe('Federation Connectors composition', () => {
         query: Query
       }
 
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
       directive @transport(
         subgraph: String!
         kind: String!
@@ -479,6 +491,10 @@ describe('Federation Connectors composition', () => {
   it('Neo4j type rename rewrites @relationship(properties:)', () => {
     const neo4jSchema = buildSchema(/* GraphQL */ `
       schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/neo4j/v0.1"
+          import: ["@node", "@relationshipProperties", "@relationship", "@plural"]
+        )
         @transport(
           subgraph: "Movies"
           kind: "neo4j"
@@ -488,6 +504,7 @@ describe('Federation Connectors composition', () => {
         query: Query
       }
 
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
       directive @transport(
         subgraph: String!
         kind: String!
@@ -597,6 +614,7 @@ describe('Federation Connectors composition', () => {
   it('Neo4j type rename strips consumed @node from extensionASTNodes', () => {
     const base = buildSchema(/* GraphQL */ `
       schema
+        @link(url: "https://specs.graphql-mesh.dev/neo4j/v0.1", import: ["@node", "@plural"])
         @transport(
           subgraph: "Movies"
           kind: "neo4j"
@@ -606,6 +624,7 @@ describe('Federation Connectors composition', () => {
         query: Query
       }
 
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
       directive @transport(
         subgraph: String!
         kind: String!
@@ -663,6 +682,10 @@ describe('Federation Connectors composition', () => {
   it('Neo4j consecutive type renames keep a single @relationship(properties:)', () => {
     const neo4jSchema = buildSchema(/* GraphQL */ `
       schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/neo4j/v0.1"
+          import: ["@node", "@relationshipProperties", "@relationship", "@plural"]
+        )
         @transport(
           subgraph: "Movies"
           kind: "neo4j"
@@ -672,6 +695,7 @@ describe('Federation Connectors composition', () => {
         query: Query
       }
 
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
       directive @transport(
         subgraph: String!
         kind: String!
@@ -1060,6 +1084,109 @@ describe('Federation Connectors composition', () => {
         },
       ]),
     ).toThrow(/Argument "config" of the stamped schema directive "@customMeta".*does not match/);
+  });
+
+  it('canonicalizes explicit @composeDirective referencing an aliased @connect import', () => {
+    const sdl = /* GraphQL */ `
+      extend schema
+        @link(
+          url: "https://specs.apollo.dev/federation/v2.6"
+          import: ["@key", "@composeDirective"]
+        )
+        @link(
+          url: "https://specs.apollo.dev/connect/v0.4"
+          import: [{ name: "@connect", as: "@apiConnect" }, "@source"]
+        )
+        @composeDirective(name: "@apiConnect")
+        @source(name: "usersApi", http: { baseURL: "https://users.example.com" })
+
+      type Query {
+        user(id: ID!): User
+          @apiConnect(
+            source: "usersApi"
+            http: { GET: "/users/{$args.id}" }
+            selection: "id name"
+            entity: true
+          )
+      }
+
+      type User @key(fields: "id") {
+        id: ID!
+        name: String
+      }
+    `;
+
+    const result = composeAnnotatedSubgraphs([
+      { name: 'users', url: 'https://users.example.com', typeDefs: parse(sdl) },
+    ]);
+    expect(result.errors).toBeUndefined();
+    expect(result.supergraphSdl).toContain('name: "connect"');
+    expect(result.supergraphSdl).toContain('name: "source"');
+
+    const aliasedComposeSdl = /* GraphQL */ `
+      extend schema
+        @link(
+          url: "https://specs.apollo.dev/federation/v2.6"
+          import: ["@key", { name: "@composeDirective", as: "@compose" }]
+        )
+        @link(
+          url: "https://specs.apollo.dev/connect/v0.4"
+          import: [{ name: "@connect", as: "@apiConnect" }, "@source"]
+        )
+        @compose(name: "@apiConnect")
+        @source(name: "usersApi", http: { baseURL: "https://users.example.com" })
+
+      type Query {
+        user(id: ID!): User
+          @apiConnect(
+            source: "usersApi"
+            http: { GET: "/users/{$args.id}" }
+            selection: "id name"
+            entity: true
+          )
+      }
+
+      type User @key(fields: "id") {
+        id: ID!
+        name: String
+      }
+    `;
+
+    const aliasedComposeResult = composeAnnotatedSubgraphs([
+      { name: 'users', url: 'https://users.example.com', typeDefs: parse(aliasedComposeSdl) },
+    ]);
+    expect(aliasedComposeResult.errors).toBeUndefined();
+    expect(aliasedComposeResult.supergraphSdl).toContain('name: "connect"');
+    expect(aliasedComposeResult.supergraphSdl).toContain('name: "source"');
+  });
+
+  it('preserves a custom unlinked @source SCHEMA directive instead of treating it as Connectors @source', () => {
+    const customSourceSdl = /* GraphQL */ `
+      schema @source(http: { foo: "bar" }) {
+        query: Query
+      }
+
+      input SomeInput {
+        foo: String
+      }
+
+      directive @source(http: SomeInput) on SCHEMA
+
+      type Query {
+        ok: Boolean
+      }
+    `;
+
+    const result = composeAnnotatedSubgraphs([
+      { name: 'custom', url: 'http://custom/graphql', typeDefs: parse(customSourceSdl) },
+    ]);
+    expect(result.errors).toBeUndefined();
+    const sdl = result.supergraphSdl!;
+    const sourceApps = getSchemaNodeDirectives(sdl, 'source');
+    expect(sourceApps).toHaveLength(1);
+    expect(compactGql(printedArgs(sourceApps[0]).http)).toBe('{foo:"bar"}');
+    expect(sdl).toContain('directive @source(http: SomeInput) on SCHEMA');
+    expect(sdl).not.toContain('name: "source"');
   });
 
   it('composes connectors as Router-shaped @join__directive supergraph (no extras)', () => {
@@ -1493,6 +1620,11 @@ describe('Federation Connectors composition', () => {
       'id name supplier: { __typename: $("Supplier") id: supplierId } price',
     );
     expect(Object.fromEntries(stubs)).toEqual({ Supplier: ['id'] });
+    expect(rewriteArgsToThis('/users/{$args.userId}', 'userId', 'id')).toBe('/users/{$this.id}');
+    expect(rewriteArgsToThis('/users/{args.userId}', 'userId', 'id')).toBe('/users/{$this.id}');
+    expect(rewriteArgsToThis('/users/{$args.id}/{$args.identifier}', 'id', 'key')).toBe(
+      '/users/{$this.key}/{$args.identifier}',
+    );
   });
 
   it('marks stub-only entity types with @key(resolvable: false)', () => {

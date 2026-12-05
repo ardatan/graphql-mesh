@@ -4,6 +4,7 @@ import {
   type GraphQLResolveInfo,
   type GraphQLSchema,
 } from 'graphql';
+import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { createDefaultExecutor, type DisposableExecutor } from '@graphql-mesh/transport-common';
 import { getDirective, MapperKind, mapSchema } from '@graphql-tools/utils';
 import { DisposableSymbols } from '@whatwg-node/disposablestack';
@@ -189,10 +190,24 @@ export function getMongoExecutor({
   };
   const mongoClient =
     client ||
-    createMongoClient({
-      location: location || transport!.location!,
-      ...(transport?.options || {}),
-    });
+    (() => {
+      // Keep location access inside the create-client branch so callers can
+      // inject `client` without `@transport` / `location`.
+      const rawLocation = location || transport?.location;
+      if (rawLocation == null) {
+        throw new Error(
+          'No mongo location provided; pass client or @transport(location) / location option',
+        );
+      }
+      const resolvedLocation =
+        stringInterpolator.parse(rawLocation, {
+          env: globalThis.process?.env,
+        }) ?? rawLocation;
+      return createMongoClient({
+        location: resolvedLocation,
+        ...(transport?.options || {}),
+      });
+    })();
 
   const executable = mapSchema(subgraph, {
     [MapperKind.OBJECT_FIELD](fieldConfig) {
@@ -875,22 +890,57 @@ function resolvePipeline(
   return pipeline;
 }
 
+function isWholePipelineBinder(pipelineSource: string | undefined): boolean {
+  const trimmed = pipelineSource?.trim();
+  if (!trimmed) return false;
+  if (trimmed === '$args.pipeline' || trimmed === '$pipeline') return true;
+  return /^\{\s*\$?args\.pipeline\s*\}$/.test(trimmed);
+}
+
+/** Whole-value binder keys (`$args.pipeline`), not stage operators (`$match`, `$limit`). */
+function isWholeValueBinderKey(key: string): boolean {
+  return (
+    key === '$pipeline' ||
+    key.startsWith('$args') ||
+    key.startsWith('$env') ||
+    key.startsWith('$this')
+  );
+}
+
+function isWholePipelineBinderEntry(entry: MongoMappingEntry): boolean {
+  if (entry.spread || entry.value?.kind !== 'args') return false;
+  const binder = entry.value;
+  // Only the bare `$args.pipeline` binder (not `$args.pipeline.stages`, …).
+  const isBarePipeline =
+    binder.value === 'pipeline' &&
+    (binder.path == null || (binder.path.length === 1 && binder.path[0] === 'pipeline'));
+  if (!isBarePipeline) return false;
+  return entry.key === '$args.pipeline' || entry.key === '$pipeline';
+}
+
+function pipelineFromArgs(
+  ctx: { args?: Record<string, unknown>; parent?: unknown },
+  filter: Record<string, unknown>,
+): Record<string, unknown>[] {
+  const fromArgs = ctx.args?.pipeline;
+  if (Array.isArray(fromArgs) && fromArgs.length) {
+    return withEnforcedMatch(
+      fromArgs.map(stage => rewritePipelineStage(stage, filter)) as Record<string, unknown>[],
+      filter,
+    );
+  }
+  return Object.keys(filter).length ? [{ $match: filter }] : [];
+}
+
 function buildPipelineStages(
   pipelineSource: string | undefined,
   ctx: { args?: Record<string, unknown>; parent?: unknown },
   filter: Record<string, unknown>,
   collection?: string,
 ): Record<string, unknown>[] {
-  // Client-supplied stages: `@mongo(pipeline: "$args.pipeline")`
-  if (pipelineSource?.trim() === '$args.pipeline' || pipelineSource?.trim() === '$pipeline') {
-    const fromArgs = ctx.args?.pipeline;
-    if (Array.isArray(fromArgs) && fromArgs.length) {
-      return withEnforcedMatch(
-        fromArgs.map(stage => rewritePipelineStage(stage, filter)) as Record<string, unknown>[],
-        filter,
-      );
-    }
-    return Object.keys(filter).length ? [{ $match: filter }] : [];
+  // Client-supplied stages: `$args.pipeline` / `{$args.pipeline}` / `{args.pipeline}`
+  if (isWholePipelineBinder(pipelineSource)) {
+    return pipelineFromArgs(ctx, filter);
   }
 
   if (!pipelineSource || !pipelineSource.trim()) {
@@ -911,7 +961,17 @@ function buildPipelineStages(
   }
 
   const parsed = parseMongoMapping(pipelineSource);
-  const stageEntries = parsed.entries.filter(e => e.key.startsWith('$') && !e.spread);
+  // `{$args.pipeline}` parses as a whole-value binder entry (key `$args.pipeline`);
+  // handle it before `$`-prefixed stage dispatch would treat it as `$args.pipeline: …`.
+  // Do not treat keyed stages like `$match: $args.pipeline` as whole-pipeline binders.
+  if (parsed.entries.length === 1 && isWholePipelineBinderEntry(parsed.entries[0])) {
+    return pipelineFromArgs(ctx, filter);
+  }
+  // Stage keys (`$limit`, `$match`, …) stay even when the value is an args/env/this
+  // binder. Only exclude whole-value binder keys (`$args.pipeline`) from stage dispatch.
+  const stageEntries = parsed.entries.filter(
+    e => e.key.startsWith('$') && !e.spread && !isWholeValueBinderKey(e.key),
+  );
   if (stageEntries.length) {
     return withEnforcedMatch(
       stageEntries.map(entry => mappingEntryToStage(entry, ctx, filter, collection)),

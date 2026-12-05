@@ -10,6 +10,6 @@
     "@graphql-hive/gateway": "^3.0.0",
     "@graphql-mesh/compose-cli": "workspace:^",
     "@omnigraph/openapi": "workspace:^",
-    "graphql": "^16.14.0"
+    "graphql": "^17.1.0"
   }
 }

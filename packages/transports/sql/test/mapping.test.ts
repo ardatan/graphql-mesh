@@ -138,4 +138,51 @@ describe('parseSqlMapping', () => {
     expect(parsed.entries[1].value).toEqual({ kind: 'pseudo', value: 'totalCount' });
     expect(parsed.entries[2].value).toEqual({ kind: 'pseudo', value: '$' });
   });
+
+  it('parses and resolves $env, {$env.*}, {env.*}, {$args.*}, and {args.*} binders', () => {
+    const parsed = parseSqlMapping(`
+      AlbumId: {$args.id}
+      ArtistId: {args.artistId}
+      TenantId: $env.TENANT_ID
+      Region: {$env.REGION}
+      EnvLegacy: {env.REGION}
+      ...{$args.where}
+    `);
+    expect(parsed.entries[0]).toEqual({
+      key: 'AlbumId',
+      value: { kind: 'args', value: 'id', path: ['id'] },
+    });
+    expect(parsed.entries[1]).toEqual({
+      key: 'ArtistId',
+      value: { kind: 'args', value: 'artistId', path: ['artistId'] },
+    });
+    expect(parsed.entries[2]).toEqual({
+      key: 'TenantId',
+      value: { kind: 'env', value: 'TENANT_ID', path: ['TENANT_ID'] },
+    });
+    expect(parsed.entries[3]).toEqual({
+      key: 'Region',
+      value: { kind: 'env', value: 'REGION', path: ['REGION'] },
+    });
+    expect(parsed.entries[4]).toEqual({
+      key: 'EnvLegacy',
+      value: { kind: 'env', value: 'REGION', path: ['REGION'] },
+    });
+    expect(parsed.entries[5]).toEqual({
+      key: '...$args.where',
+      value: { kind: 'args', value: 'where', path: ['where'] },
+      spread: true,
+    });
+    expect(resolveMappingValue(parsed.entries[2].value, { env: { TENANT_ID: 't-1' } })).toBe('t-1');
+    expect(resolveMappingValue(parsed.entries[0].value, { args: { id: 7 } })).toBe(7);
+
+    const bareBraced = parseSqlMapping('{$args.where}');
+    expect(bareBraced.entries).toEqual([
+      { key: '$args.where', value: { kind: 'args', value: 'where', path: ['where'] } },
+    ]);
+    const bareLegacy = parseSqlMapping('{args.where}');
+    expect(bareLegacy.entries).toEqual([
+      { key: '$args.where', value: { kind: 'args', value: 'where', path: ['where'] } },
+    ]);
+  });
 });

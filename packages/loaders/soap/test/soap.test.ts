@@ -6,7 +6,7 @@ import { execute, parse } from 'graphql';
 import { printSchemaWithDirectives } from '@graphql-tools/utils';
 import { fetch } from '@whatwg-node/fetch';
 import { dummyLogger as log } from '../../../testing/dummyLogger';
-import { processDirectives, SOAPLoader } from '../src/index.js';
+import { buildSoapConnectBody, processDirectives, SOAPLoader } from '../src/index.js';
 
 describe('SOAP Loader', () => {
   afterEach(() => {
@@ -64,5 +64,29 @@ describe('SOAP Loader', () => {
     });
 
     expect(result.errors).toBeUndefined();
+  });
+
+  it('normalizes {env.*}, {$env.*}, and $env.* in soapHeaders to Connectors expressions', () => {
+    const body = buildSoapConnectBody({
+      sourceName: 'Test',
+      endpoint: 'https://example.com/soap',
+      soapNamespace: 'http://schemas.xmlsoap.org/soap/envelope/',
+      elementName: 'Ping',
+      argNames: [],
+      soapHeaders: {
+        namespace: 'http://example.com/auth',
+        alias: 'auth',
+        headers: {
+          LegacyToken: '{env.SOAP_TOKEN}',
+          BracedDollarToken: '{$env.SOAP_TOKEN}',
+          BareDollarToken: '$env.SOAP_TOKEN',
+          ArgVal: '{$args.id}',
+        },
+      },
+    });
+    expect(body).toContain('"auth:LegacyToken": $env.SOAP_TOKEN');
+    expect(body).toContain('"auth:BracedDollarToken": $env.SOAP_TOKEN');
+    expect(body).toContain('"auth:BareDollarToken": $env.SOAP_TOKEN');
+    expect(body).toContain('"auth:ArgVal": $args.id');
   });
 });

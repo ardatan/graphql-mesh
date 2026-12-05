@@ -1,4 +1,10 @@
-import type { ConstDirectiveNode, ConstValueNode, DocumentNode } from 'graphql';
+import type {
+  ConstDirectiveNode,
+  ConstValueNode,
+  DirectiveDefinitionNode,
+  DocumentNode,
+  TypeNode,
+} from 'graphql';
 import { GraphQLError, Kind, parse, print, visit } from 'graphql';
 import { composeAnnotatedSubgraphs } from '@graphql-mesh/fusion-composition';
 import { isMeshSpecLinkUrl } from '@graphql-mesh/utils';
@@ -168,21 +174,27 @@ function failureFromCaughtError(error: unknown): CompositionFailure {
 
 /**
  * Infer a fallback `@join__graph(url:)` when Hive omits `url` (`null` / `undefined`),
- * preferring Connectors `@source(http: { baseURL })` over `@transport(location:)`
- * regardless of declaration order. A non-empty Hive `url` always takes precedence.
+ * preferring linked Connectors `@source(http: { baseURL })` over unlinked `@source`
+ * fallback and `@transport(location:)` regardless of declaration order. A non-empty
+ * Hive `url` always takes precedence.
  */
 function inferFallbackJoinUrl(document: DocumentNode): string | undefined {
   const connectSourceLocalNames = new Set<string>();
   const meshTransportLocalNames = new Set<string>();
+  let connectSourceWasAliased = false;
+  let sourceDefNode: DirectiveDefinitionNode | undefined;
   let hasSchemaTransportDefinition = false;
 
   for (const def of document.definitions) {
-    if (
-      def.kind === Kind.DIRECTIVE_DEFINITION &&
-      def.name.value === 'transport' &&
-      def.locations.some(loc => loc.value === 'SCHEMA')
-    ) {
-      hasSchemaTransportDefinition = true;
+    if (def.kind === Kind.DIRECTIVE_DEFINITION) {
+      if (def.name.value === 'source') {
+        sourceDefNode = def;
+      } else if (
+        def.name.value === 'transport' &&
+        def.locations.some(loc => loc.value === 'SCHEMA')
+      ) {
+        hasSchemaTransportDefinition = true;
+      }
       continue;
     }
     if (def.kind !== Kind.SCHEMA_DEFINITION && def.kind !== Kind.SCHEMA_EXTENSION) {
@@ -200,6 +212,9 @@ function inferFallbackJoinUrl(document: DocumentNode): string | undefined {
         const importedSource = findImportedLocalName(dir, '@source');
         if (importedSource) {
           connectSourceLocalNames.add(importedSource);
+          if (importedSource !== 'source') {
+            connectSourceWasAliased = true;
+          }
         }
         const namespacePrefix = getStringArg(dir, 'as') || 'connect';
         connectSourceLocalNames.add(`${namespacePrefix}__source`);
@@ -212,8 +227,10 @@ function inferFallbackJoinUrl(document: DocumentNode): string | undefined {
     }
   }
 
-  let sourceUrl: string | undefined;
-  let transportUrl: string | undefined;
+  let linkedSourceUrl: string | undefined;
+  let fallbackSourceUrl: string | undefined;
+  let linkedTransportUrl: string | undefined;
+  let fallbackTransportUrl: string | undefined;
 
   for (const def of document.definitions) {
     if (def.kind !== Kind.SCHEMA_DEFINITION && def.kind !== Kind.SCHEMA_EXTENSION) {
@@ -221,35 +238,83 @@ function inferFallbackJoinUrl(document: DocumentNode): string | undefined {
     }
     for (const dir of def.directives || []) {
       const args = constDirectiveArgsToJs(dir);
-      const isConnectSource =
-        connectSourceLocalNames.has(dir.name.value) ||
-        (dir.name.value === 'source' &&
-          args.http != null &&
-          typeof args.http === 'object' &&
-          !Array.isArray(args.http));
-      if (isConnectSource) {
+      const isLinkedConnectSource = connectSourceLocalNames.has(dir.name.value);
+      const isFallbackConnectSource =
+        !isLinkedConnectSource &&
+        !connectSourceWasAliased &&
+        dir.name.value === 'source' &&
+        isUnlinkedConnectSourceApplication(args, sourceDefNode);
+      if (isLinkedConnectSource || isFallbackConnectSource) {
         const http = args.http;
         if (http && typeof http === 'object' && !Array.isArray(http)) {
           const baseURL = (http as Record<string, unknown>).baseURL;
-          if (!sourceUrl && typeof baseURL === 'string' && baseURL.length > 0) {
-            sourceUrl = baseURL;
+          if (typeof baseURL === 'string' && baseURL.length > 0) {
+            if (isLinkedConnectSource && !linkedSourceUrl) {
+              linkedSourceUrl = baseURL;
+            } else if (isFallbackConnectSource && !fallbackSourceUrl) {
+              fallbackSourceUrl = baseURL;
+            }
           }
         }
         continue;
       }
-      const isMeshTransport =
-        meshTransportLocalNames.has(dir.name.value) ||
-        (dir.name.value === 'transport' && hasSchemaTransportDefinition);
-      if (isMeshTransport) {
+      const isLinkedTransport = meshTransportLocalNames.has(dir.name.value);
+      const isFallbackTransport =
+        !isLinkedTransport && dir.name.value === 'transport' && hasSchemaTransportDefinition;
+      if (isLinkedTransport || isFallbackTransport) {
         const location = args.location;
-        if (!transportUrl && typeof location === 'string' && location.length > 0) {
-          transportUrl = location;
+        if (typeof location === 'string' && location.length > 0) {
+          if (isLinkedTransport && !linkedTransportUrl) {
+            linkedTransportUrl = location;
+          } else if (isFallbackTransport && !fallbackTransportUrl) {
+            fallbackTransportUrl = location;
+          }
         }
       }
     }
   }
 
-  return sourceUrl ?? transportUrl;
+  return linkedSourceUrl ?? fallbackSourceUrl ?? linkedTransportUrl ?? fallbackTransportUrl;
+}
+
+function getNamedTypeName(typeNode: TypeNode): string {
+  let current = typeNode;
+  while (current.kind === Kind.NON_NULL_TYPE || current.kind === Kind.LIST_TYPE) {
+    current = current.type;
+  }
+  return current.name.value;
+}
+
+function isUnlinkedConnectSourceApplication(
+  args: Record<string, unknown>,
+  defNode: DirectiveDefinitionNode | undefined,
+): boolean {
+  const http = args.http;
+  if (http == null || typeof http !== 'object' || Array.isArray(http)) {
+    return false;
+  }
+  if (
+    typeof args.name !== 'string' ||
+    typeof (http as Record<string, unknown>).baseURL !== 'string'
+  ) {
+    return false;
+  }
+  if (!defNode) {
+    return true;
+  }
+  if (!defNode.locations.some(loc => loc.value === 'SCHEMA')) {
+    return false;
+  }
+  const nameArg = defNode.arguments?.find(arg => arg.name.value === 'name');
+  const httpArg = defNode.arguments?.find(arg => arg.name.value === 'http');
+  if (!nameArg || !httpArg) {
+    return false;
+  }
+  const httpTypeName = getNamedTypeName(httpArg.type);
+  return (
+    getNamedTypeName(nameArg.type) === 'String' &&
+    (httpTypeName === 'SourceHTTP' || httpTypeName === 'ObjMap')
+  );
 }
 
 /**

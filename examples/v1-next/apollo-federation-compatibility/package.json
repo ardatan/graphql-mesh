@@ -17,7 +17,7 @@
   "dependencies": {
     "@graphql-hive/gateway": "^3.0.0",
     "@graphql-yoga/plugin-apollo-inline-trace": "4.1.1",
-    "concurrently": "10.0.6",
+    "concurrently": "10.0.7",
     "graphql": "17.1.0",
     "graphql-yoga": "^6.1.1",
     "tslib": "2.8.1",

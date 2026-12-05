@@ -618,4 +618,26 @@ describe('mongo filter mapping', () => {
     expect(typeof doc._id).toBe('string');
     expect(doc._id).not.toBeInstanceOf(ObjectId);
   });
+
+  it('builds filters with $env / {$env.*} / {env.*} and fails closed when env var is missing', () => {
+    const prev = process.env.MESH_TEST_MONGO_TENANT;
+    process.env.MESH_TEST_MONGO_TENANT = 'acme';
+    try {
+      expect(buildMongoFilter('tenant: $env.MESH_TEST_MONGO_TENANT', {})).toEqual({
+        tenant: 'acme',
+      });
+      expect(buildMongoFilter('tenant: {$env.MESH_TEST_MONGO_TENANT}', {})).toEqual({
+        tenant: 'acme',
+      });
+      expect(buildMongoFilter('tenant: {env.MESH_TEST_MONGO_TENANT}', {})).toEqual({
+        tenant: 'acme',
+      });
+      expect(buildMongoFilter('tenant: $env.MESH_TEST_MONGO_MISSING', {})).toEqual({
+        $nor: [{}],
+      });
+    } finally {
+      if (prev === undefined) delete process.env.MESH_TEST_MONGO_TENANT;
+      else process.env.MESH_TEST_MONGO_TENANT = prev;
+    }
+  });
 });

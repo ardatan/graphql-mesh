@@ -8,6 +8,7 @@ import {
   getComposedResultFromConfig,
   getSubgraphSdlsFromConfig,
 } from '../src/getComposedSchemaFromConfig.js';
+import { loadGraphQLHTTPSubgraph } from '../src/loadGraphQLHTTPSubgraph.js';
 import { resolveSubgraphName, resolveSubgraphSchema } from '../src/resolveSubgraphSchema.js';
 import { writeSubgraphSdls } from '../src/writeSubgraphSdls.js';
 
@@ -27,9 +28,13 @@ describe('subgraphs[].schema config', () => {
 
           directive @link(url: String!, import: [String]) repeatable on SCHEMA
           directive @composeDirective(name: String!) repeatable on SCHEMA
-          directive @sql(table: String) repeatable on FIELD_DEFINITION
+          enum SqlKind {
+            ROW
+            ROWS
+          }
+          directive @sql(table: String!, kind: SqlKind!) repeatable on FIELD_DEFINITION
           type Query {
-            albums: String @sql(table: "albums")
+            albums: String @sql(table: "albums", kind: ROWS)
           }
         `,
         transport: { kind: 'sql', location: 'file:chinook.db' },
@@ -142,6 +147,51 @@ describe('subgraphs[].schema config', () => {
     );
     expect(resolveSubgraphName(schema, 'shop')).toBe('shop');
     expect(() => resolveSubgraphName(schema, 'other')).toThrow(/conflict/i);
+  });
+
+  it('rejects misplaced directives and missing required protocol arguments on hand-written SDL', () => {
+    expect(() =>
+      resolveSubgraphSchema(
+        { cwd: process.cwd(), fetch: globalThis.fetch, log },
+        {
+          subgraphName: 'shop',
+          schema: /* GraphQL */ `
+            extend schema
+              @link(url: "https://specs.graphql-mesh.dev/mongo/v0.1", import: ["@mongo__find"])
+            directive @link(url: String!, import: [String]) repeatable on SCHEMA
+            directive @mongo__find(collection: String) on FIELD_DEFINITION
+            type Query {
+              users: String @mongo__find
+            }
+          `,
+        },
+      ),
+    ).toThrow(
+      /@mongo__find\.collection is required and must be a non-empty string on field "Query\.users"/,
+    );
+
+    expect(() =>
+      resolveSubgraphSchema(
+        { cwd: process.cwd(), fetch: globalThis.fetch, log },
+        {
+          subgraphName: 'calc',
+          schema: /* GraphQL */ `
+            extend schema
+              @link(url: "https://specs.graphql-mesh.dev/thrift/v0.1", import: ["@thrift__rpc"])
+            directive @link(url: String!, import: [String]) repeatable on SCHEMA
+            directive @thrift__rpc(function: String!, selection: String!) on OBJECT
+            type Result @thrift__rpc(function: "add", selection: "$(i32)") {
+              value: Int
+            }
+            type Query {
+              result: Result
+            }
+          `,
+        },
+      ),
+    ).toThrow(
+      /@thrift__rpc is only allowed on FIELD_DEFINITION; found on type "Result" \(OBJECT\)/,
+    );
   });
 
   it('composes a subgraph supplied via name + schema', async () => {
@@ -305,5 +355,49 @@ describe('subgraphs[].schema config', () => {
       ).rejects.toThrow(/path separators/);
       expect(readdirSync(outputDir)).toEqual([]);
     });
+  });
+
+  it('interpolates both {env.*} and {$env.*} in loadGraphQLHTTPSubgraph endpoint, source, and schemaHeaders', async () => {
+    const prevHost = process.env.MESH_TEST_GQL_HOST;
+    const prevToken = process.env.MESH_TEST_GQL_TOKEN;
+    process.env.MESH_TEST_GQL_HOST = 'graphql.internal';
+    process.env.MESH_TEST_GQL_TOKEN = 'secret-token';
+    try {
+      const seenRequests: Array<{ url: string; headers: Record<string, string> }> = [];
+      const mockFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = Object.fromEntries(new Headers(init?.headers).entries());
+        seenRequests.push({ url, headers });
+        return new Response('type Query { ping: String }', { status: 200 });
+      };
+      const handler = loadGraphQLHTTPSubgraph('api', {
+        endpoint: 'https://{$env.MESH_TEST_GQL_HOST}/graphql',
+        source: 'https://{$env.MESH_TEST_GQL_HOST}/schema.graphql',
+        schemaHeaders: {
+          authorization: 'Bearer {$env.MESH_TEST_GQL_TOKEN}',
+          'x-legacy-token': '{env.MESH_TEST_GQL_TOKEN}',
+        },
+      });
+      const result = await handler({
+        fetch: mockFetch as any,
+        cwd: process.cwd(),
+        log,
+      });
+      const schema = await result.schema$;
+      expect(schema.getQueryType()?.getFields().ping).toBeDefined();
+      expect(seenRequests).toHaveLength(1);
+      expect(seenRequests[0]).toEqual({
+        url: 'https://graphql.internal/schema.graphql',
+        headers: {
+          authorization: 'Bearer secret-token',
+          'x-legacy-token': 'secret-token',
+        },
+      });
+    } finally {
+      if (prevHost === undefined) delete process.env.MESH_TEST_GQL_HOST;
+      else process.env.MESH_TEST_GQL_HOST = prevHost;
+      if (prevToken === undefined) delete process.env.MESH_TEST_GQL_TOKEN;
+      else process.env.MESH_TEST_GQL_TOKEN = prevToken;
+    }
   });
 });
