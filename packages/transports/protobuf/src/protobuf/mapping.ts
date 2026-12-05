@@ -1,7 +1,12 @@
+import { skipWs } from './skip-ws.js';
+
 /**
  * Compact protobuf mapping dialect (see Mesh protobuf RPC spec).
- * body/selection: fieldId(type): bind  with nested { }
+ * args: `fieldId(type): bind` with nested `{ }`
+ * selection: `bind: fieldId(type)` with nested `{ }` (legacy `fieldId(type): bind` also accepted)
  */
+
+export { PROTOBUF_MAPPING_SKIP_WS, skipWs } from './skip-ws.js';
 
 export type ProtoScalar =
   | 'bool'
@@ -216,21 +221,23 @@ function parseFieldList(source: string, start: number): { fields: MappingField[]
 }
 
 function parseField(source: string, start: number): { field: MappingField; end: number } {
-  let i = skipWs(source, start);
-  const idStart = i;
-  while (i < source.length && /[0-9]/.test(source[i])) i++;
-  if (i === idStart) {
-    throw new Error(`Expected field id at ${snippet(source, start)}`);
+  const i = skipWs(source, start);
+  if (i >= source.length) {
+    throw new Error(`Expected field at ${snippet(source, start)}`);
   }
-  const id = Number(source.slice(idStart, i));
-  i = skipWs(source, i);
-  if (source[i] !== '(') {
-    throw new Error(`Expected '(' after field id ${id} at ${snippet(source, i)}`);
+  if (/[0-9]/.test(source[i])) {
+    return parseIdFirstField(source, i);
   }
-  i++;
-  i = skipWs(source, i);
+  return parseBindFirstField(source, i);
+}
+
+function parseTypeSpec(
+  source: string,
+  openParenIndex: number,
+): { type: ProtoType; presence?: 'implicit' | 'explicit'; end: number } {
+  let i = skipWs(source, openParenIndex + 1);
   let presence: 'implicit' | 'explicit' | undefined;
-  if (source.startsWith('optional', i)) {
+  if (source.startsWith('optional', i) && /\s/.test(source[i + 'optional'.length] ?? '')) {
     presence = 'explicit';
     i = skipWs(source, i + 'optional'.length);
   }
@@ -243,13 +250,99 @@ function parseField(source: string, start: number): { field: MappingField; end: 
   if (source[i] !== ')') {
     throw new Error(`Expected ')' after type at ${snippet(source, i)}`);
   }
-  i++;
+  return { type: typeParsed.type, presence, end: i + 1 };
+}
+
+function attachNestedFields(baseType: ProtoType, nestedFields: MappingField[]): ProtoType {
+  const messageType: ProtoType = { kind: 'message', fields: nestedFields };
+  if (baseType.kind === 'repeated') {
+    return { kind: 'repeated', element: messageType };
+  }
+  if (baseType.kind === 'map') {
+    return { kind: 'map', key: baseType.key, value: messageType };
+  }
+  return messageType;
+}
+
+/** GraphQL-field-first form: `bind: fieldId(protoType) [{ ... }]`. */
+function parseBindFirstField(source: string, start: number): { field: MappingField; end: number } {
+  let i = start;
+  if (!/[A-Za-z_$]/.test(source[i])) {
+    throw new Error(`Expected field id or name at ${snippet(source, start)}`);
+  }
+  const bindStart = i;
+  while (i < source.length && !/[\s:{}()#]/.test(source[i])) {
+    i++;
+  }
+  const bind = source.slice(bindStart, i).trim();
+  if (!bind) {
+    throw new Error(`Expected field name at ${snippet(source, start)}`);
+  }
   i = skipWs(source, i);
+  if (source[i] !== ':') {
+    throw new Error(`Expected ':' after field bind "${bind}" at ${snippet(source, i)}`);
+  }
+  i = skipWs(source, i + 1);
+  const idStart = i;
+  while (i < source.length && /[0-9]/.test(source[i])) i++;
+  if (i === idStart) {
+    throw new Error(`Expected field id after "${bind}:" at ${snippet(source, i)}`);
+  }
+  const id = Number(source.slice(idStart, i));
+  i = skipWs(source, i);
+  if (source[i] !== '(') {
+    throw new Error(`Expected '(' after field id ${id} at ${snippet(source, i)}`);
+  }
+  const typeSpec = parseTypeSpec(source, i);
+  i = skipWs(source, typeSpec.end);
+  if (source[i] === '{') {
+    i++;
+    const nested = parseFieldList(source, i);
+    i = skipWs(source, nested.end);
+    if (source[i] !== '}') {
+      throw new Error(`Expected '}' at ${snippet(source, i)}`);
+    }
+    i++;
+    return {
+      field: {
+        id,
+        type: attachNestedFields(typeSpec.type, nested.fields),
+        bind,
+        fields: nested.fields,
+      },
+      end: i,
+    };
+  }
+  return {
+    field: {
+      id,
+      type: typeSpec.type,
+      bind,
+      ...(typeSpec.presence ? { presence: typeSpec.presence } : {}),
+    },
+    end: i,
+  };
+}
+
+/** Wire-id-first form: `fieldId(protoType): bind [{ ... }]` (args and legacy selection). */
+function parseIdFirstField(source: string, start: number): { field: MappingField; end: number } {
+  let i = start;
+  const idStart = i;
+  while (i < source.length && /[0-9]/.test(source[i])) i++;
+  if (i === idStart) {
+    throw new Error(`Expected field id at ${snippet(source, start)}`);
+  }
+  const id = Number(source.slice(idStart, i));
+  i = skipWs(source, i);
+  if (source[i] !== '(') {
+    throw new Error(`Expected '(' after field id ${id} at ${snippet(source, i)}`);
+  }
+  const typeSpec = parseTypeSpec(source, i);
+  i = skipWs(source, typeSpec.end);
   if (source[i] !== ':') {
     throw new Error(`Expected ':' after type at ${snippet(source, i)}`);
   }
-  i++;
-  i = skipWs(source, i);
+  i = skipWs(source, i + 1);
 
   if (source[i] === '{') {
     i++;
@@ -259,21 +352,10 @@ function parseField(source: string, start: number): { field: MappingField; end: 
       throw new Error(`Expected '}' at ${snippet(source, i)}`);
     }
     i++;
-    // Unbound nested block: keep collection wrappers (`repeated` / `map`) like the bound branch.
-    const baseType = typeParsed.type;
-    const messageType: ProtoType = { kind: 'message', fields: nested.fields };
-    let type: ProtoType;
-    if (baseType.kind === 'repeated') {
-      type = { kind: 'repeated', element: messageType };
-    } else if (baseType.kind === 'map') {
-      type = { kind: 'map', key: baseType.key, value: messageType };
-    } else {
-      type = messageType;
-    }
     return {
       field: {
         id,
-        type,
+        type: attachNestedFields(typeSpec.type, nested.fields),
         fields: nested.fields,
       },
       end: i,
@@ -297,21 +379,10 @@ function parseField(source: string, start: number): { field: MappingField; end: 
       throw new Error(`Expected '}' at ${snippet(source, i)}`);
     }
     i++;
-    const baseType = typeParsed.type;
-    const messageType: ProtoType = { kind: 'message', fields: nested.fields };
-    let type: ProtoType;
-    if (baseType.kind === 'repeated') {
-      type = { kind: 'repeated', element: messageType };
-    } else if (baseType.kind === 'map') {
-      // `map<K,message>: bind { …fields }` — keep map wire type, attach value message fields.
-      type = { kind: 'map', key: baseType.key, value: messageType };
-    } else {
-      type = messageType;
-    }
     return {
       field: {
         id,
-        type,
+        type: attachNestedFields(typeSpec.type, nested.fields),
         bind: bind || undefined,
         fields: nested.fields,
       },
@@ -323,9 +394,9 @@ function parseField(source: string, start: number): { field: MappingField; end: 
   return {
     field: {
       id,
-      type: typeParsed.type,
+      type: typeSpec.type,
       bind: bind || undefined,
-      ...(presence ? { presence } : {}),
+      ...(typeSpec.presence ? { presence: typeSpec.presence } : {}),
     },
     end: i,
   };
@@ -413,22 +484,6 @@ function parseType(source: string, start: number): { type: ProtoType; end: numbe
   while (i < source.length && /[a-z0-9]/.test(source[i])) i++;
   const name = source.slice(nameStart, i) as ProtoScalar;
   return { type: { kind: 'scalar', name }, end: i };
-}
-
-function skipWs(source: string, i: number): number {
-  while (i < source.length) {
-    if (/\s/.test(source[i])) {
-      i++;
-      continue;
-    }
-    // `#` comments are documentation-only (loader emit / hand SDL); skip to EOL
-    if (source[i] === '#') {
-      while (i < source.length && source[i] !== '\n') i++;
-      continue;
-    }
-    break;
-  }
-  return i;
 }
 
 function snippet(source: string, i: number): string {

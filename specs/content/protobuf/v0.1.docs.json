@@ -4,7 +4,7 @@
       "summary": "Protobuf / gRPC RPC mapping for fields or entity object types.",
       "authors": {
         "intro": "Pair with `@transport` for the gRPC endpoint.",
-        "example": "type Query {\n  moviesByYear(year: Int!): MoviesResult!\n    @protobuf__rpc(\n      service: \"Example\"\n      method: \"GetMovies\"\n      args: \"\"\"\n        1(message): $args {\n          2(int64): $args.year\n        }\n      \"\"\"\n      selection: \"\"\"\n        1(repeated message): result {\n          1(string): name\n          2(int64): year\n        }\n      \"\"\"\n    )\n}"
+        "example": "type Query {\n  moviesByYear(year: Int!): MoviesResult!\n    @protobuf__rpc(\n      service: \"Example\"\n      method: \"GetMovies\"\n      args: \"\"\"\n        1(message): $args {\n          2(int64): $args.year\n        }\n      \"\"\"\n      selection: \"\"\"\n        result: 1(repeated message) {\n          name: 1(string)\n          year: 2(int64)\n        }\n      \"\"\"\n    )\n}"
       },
       "implementers": {
         "loaders": "Schemas that use `@protobuf__rpc` must `@link` this family and import the directive.",
@@ -44,7 +44,7 @@
           "defaults": "Required (`String!`).",
           "constraints": "Compact protobuf -> GraphQL field mapping.",
           "authors": "Describe how each protobuf response field becomes a GraphQL value. Use nested blocks for messages and `repeated` for lists.",
-          "implementers": "When it runs: After a successful RPC response (unary bytes, or each streamed chunk), before the GraphQL field value is returned.\n\nInput: Wire response bytes from the RPC, plus the parsed `selection` mapping (`fieldId(type): graphqlBind` with nested `{ ... }`; optional leading `@TypeName { ... }` reusable defs).\n\nOutput: A GraphQL-shaped value: scalars/enums/messages projected into objects/lists per the mapping. Absent implicit-presence fields materialize wire defaults; explicit/`optional` fields stay unset when absent.\n\nErrors: Malformed mapping text fails schema/resolver setup. Decode/wire errors become GraphQL field errors (do not return a partial object unless the mapping explicitly allows sparse binds).",
+          "implementers": "When it runs: After a successful RPC response (unary bytes, or each streamed chunk), before the GraphQL field value is returned.\n\nInput: Wire response bytes from the RPC, plus the parsed `selection` mapping (`graphqlField: fieldId(type)` with nested `{ ... }`; optional leading `@TypeName { ... }` reusable defs; legacy wire-id-first `fieldId(type): graphqlField` is also accepted).\n\nOutput: A GraphQL-shaped value: scalars/enums/messages projected into objects/lists per the mapping. Absent implicit-presence fields materialize wire defaults; explicit/`optional` fields stay unset when absent.\n\nErrors: Malformed mapping text fails schema/resolver setup. Decode/wire errors become GraphQL field errors (do not return a partial object unless the mapping explicitly allows sparse binds).",
           "validation": "Must be present (`String!`). Empty string is only valid for empty response messages."
         },
         "stream": {

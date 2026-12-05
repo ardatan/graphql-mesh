@@ -191,6 +191,17 @@ describe('validateMeshDirectives: protocol args', () => {
           }),
         ),
       ).not.toThrow();
+      // GraphQL-field-first selection (loader emit / hand SDL) matches the transport parser.
+      expect(() =>
+        validateMeshDirectives(
+          makeProto({
+            method: 'List',
+            args: '1(message): $args.input {\n  2(int64): year\n}',
+            selection:
+              '@Movie {\n  name: 1(string)\n  year: 2(int64)\n}\nresult: 1(repeated message@Movie)',
+          }),
+        ),
+      ).not.toThrow();
     });
 
     it('validates @mongo__* required collection and binder syntax', () => {
