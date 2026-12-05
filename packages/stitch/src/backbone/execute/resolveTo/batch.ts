@@ -26,6 +26,7 @@ import {
   responsePathFromSegments,
 } from '../../executeStitchPlan.js';
 import { evaluateResolveToArgValue, templatesNeedFieldArgs } from '../../plan/resolveTo/args.js';
+import { applyResolveToJsonSelection } from '../../plan/resolveTo/jsonSelection.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../../planResolvedFields.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../../types.js';
 import { defineDataProperty } from '../hydrateEventPayload.js';
@@ -33,6 +34,7 @@ import { parentAndAncestorsMatchTypeGuards } from '../typeGuards.js';
 import {
   coerceProjectedResolveToLeaf,
   extractResolveToResult,
+  extractResolveToResultFromSelection,
   parseResolveToResultSegments,
   prepareResolveToWriteValue,
   resolveToHopReturnType,
@@ -200,13 +202,16 @@ export function executeResolveToBatchFetch(
   const {
     responseKey,
     keyField,
+    keyKeysSelection,
     keysArg,
     valueKeyField,
     listReturnType,
     resultPath,
+    resultSelection,
     rootField: sourceField,
     operation: sourceOperation,
     additionalArgTemplates,
+    additionalArgsSelection,
     parentTypeName,
   } = batch;
   const declaringTypeName = parentTypeName ?? node.aliases[0]?.entityTypeName;
@@ -297,7 +302,8 @@ export function executeResolveToBatchFetch(
   const clientFieldNode = batch.clientFieldNode;
   const templates = additionalArgTemplates ?? {};
   const templateEntries = Object.entries(templates);
-  const needsFieldArgs = templatesNeedFieldArgs(templates);
+  const needsFieldArgs =
+    templatesNeedFieldArgs(templates) || Boolean(additionalArgsSelection?.includes('$args'));
   let fieldArgs: Record<string, any> = {};
   let gatewayFieldType: GraphQLOutputType | undefined;
   if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
@@ -347,6 +353,49 @@ export function executeResolveToBatchFetch(
         : Object.create(null)
       : parent;
     const extraArgs: Record<string, any> = {};
+    const selectionResolverData = () => {
+      const gatewayParentType =
+        declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
+          ? declaringType
+          : getDefinedRootType(ctx.schema, ctx.operation.operation);
+      const primaryPath = gatewayPaths[0] ?? [];
+      const infoPath = responsePathFromSegments(
+        [...primaryPath, responseKey],
+        gatewayParentType.name,
+      );
+      const clientFieldName = clientFieldNode?.name.value ?? responseKey;
+      return {
+        root: keySource,
+        args: fieldArgs,
+        context: ctx.contextValue,
+        info: {
+          schema: ctx.schema,
+          parentType: gatewayParentType,
+          fieldName: clientFieldName,
+          fieldNodes: clientFieldNode ? [clientFieldNode] : [sourceField],
+          fragments: ctx.fragments,
+          operation: ctx.operation,
+          variableValues: ctx.variableValues,
+          path: infoPath ?? {
+            typename: gatewayParentType.name,
+            key: responseKey,
+            prev: undefined,
+          },
+          rootValue: ctx.rootValue,
+          returnType: gatewayFieldType,
+        },
+        env: typeof process !== 'undefined' ? process.env : {},
+      };
+    };
+    if (additionalArgsSelection?.trim()) {
+      const mapped = applyResolveToJsonSelection(
+        additionalArgsSelection,
+        selectionResolverData(),
+      );
+      if (mapped != null && typeof mapped === 'object' && !Array.isArray(mapped)) {
+        Object.assign(extraArgs, mapped);
+      }
+    }
     if (templateEntries.length) {
       const gatewayParentType =
         declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
@@ -402,7 +451,9 @@ export function executeResolveToBatchFetch(
       groups.push(group);
     }
     group.parentIndices.push(i);
-    const key = deepGetPath(keySource, keyField);
+    const key = keyKeysSelection
+      ? applyResolveToJsonSelection(keyKeysSelection, selectionResolverData())
+      : deepGetPath(keySource, keyField!);
     if (key == null) {
       group.parentKeyIndex.push(-1);
       // Classic batchDelegate: null/undefined join key resolves to null (not []).
@@ -495,7 +546,15 @@ export function executeResolveToBatchFetch(
       // Delegation already handles generated overlap aliases; a second unwrap
       // can rename client `_nullable_*` response keys (parity with resolveToWrite).
       let payload = raw;
-      if (resultPath) {
+      if (resultSelection) {
+        payload = extractResolveToResultFromSelection(raw, resultSelection, {
+          root: Object.create(null),
+          args: fieldArgs,
+          context: ctx.contextValue,
+          info: { returnType: gatewayFieldType },
+          env: typeof process !== 'undefined' ? process.env : {},
+        });
+      } else if (resultPath) {
         // Same extraction as per-parent resolveToWrite, then list-wrap for key map.
         if (Array.isArray(payload)) {
           payload = payload.map(item => extractResolveToResult(item, resultPath));

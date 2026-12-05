@@ -65,6 +65,12 @@ export function isSubgraphDeferEnabled(
 // TODO: same definition is also present in mesh, deduplicate and use the one from mesh
 const RESOLVE_TO_DIRECTIVE_DEF: DocumentNode = parse(/* GraphQL */ `
   scalar ResolveToSourceArgs
+  scalar JSONSelection
+  input ResolveToBatchJoinMapping {
+    keys: JSONSelection!
+    arg: String!
+    value: JSONSelection
+  }
   directive @resolveTo(
     requiredSelectionSet: String
     sourceName: String
@@ -72,13 +78,17 @@ const RESOLVE_TO_DIRECTIVE_DEF: DocumentNode = parse(/* GraphQL */ `
     sourceFieldName: String
     sourceSelectionSet: String
     sourceArgs: ResolveToSourceArgs
+    sourceArgsSelection: JSONSelection
     keyField: String
     keysArg: String
     pubsubTopic: String
     filterBy: String
     additionalArgs: ResolveToSourceArgs
+    additionalArgsSelection: JSONSelection
     result: String
+    resultSelection: JSONSelection
     resultType: String
+    batch: ResolveToBatchJoinMapping
   ) on FIELD_DEFINITION
 `);
 

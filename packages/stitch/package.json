@@ -52,6 +52,7 @@
   },
   "dependencies": {
     "@graphql-mesh/string-interpolation": "workspace:*",
+    "@graphql-mesh/transport-connect": "workspace:*",
     "@graphql-tools/batch-delegate": "workspace:*",
     "@graphql-tools/delegate": "workspace:*",
     "@graphql-tools/executor": "^4.1.10",

@@ -10,37 +10,75 @@ import type { ResolveToLike } from './resolve-to.js';
 const RESOLVE_TO_INTERPOLATION_ROOTS = new Set(['root', 'args', 'context', 'env', 'info']);
 const ALLOWED_ROOTS_LABEL = 'root, args, context, env, info';
 
+function simpleKeyFieldFromBatchKeys(keys: string | undefined): string | undefined {
+  if (keys == null || !keys.trim()) {
+    return undefined;
+  }
+  const trimmed = keys.trim();
+  if (/[\n{}]|->|\$\(/.test(trimmed)) {
+    return undefined;
+  }
+  const m = trimmed.match(/^(?:\$this\.)?([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)$/);
+  return m ? m[1] : undefined;
+}
+
+function expandBatchOnResolveTo(directive: ResolveToLike): ResolveToLike {
+  const batch = directive.batch;
+  if (!batch || typeof batch !== 'object') {
+    return directive;
+  }
+  const out = { ...directive };
+  if (typeof batch.arg === 'string' && batch.arg.length) {
+    out.keysArg = out.keysArg ?? batch.arg;
+  }
+  if (typeof batch.value === 'string' && batch.value.length) {
+    out.valueKeyField = out.valueKeyField ?? batch.value;
+  }
+  if (typeof batch.keys === 'string' && batch.keys.length) {
+    const simple = simpleKeyFieldFromBatchKeys(batch.keys);
+    if (simple) {
+      out.keyField = out.keyField ?? simple;
+    } else {
+      out.keyKeysSelection = batch.keys;
+    }
+  }
+  return out;
+}
+
 export function validateResolveToShape(
   resolveToDirective: ResolveToLike,
   locationLabel: string,
   errors: GraphQLError[],
   astNode?: ASTNode | null,
 ): void {
-  const hasKeyField = Boolean(resolveToDirective.keyField);
-  const hasKeysArg = Boolean(resolveToDirective.keysArg);
-  const hasValueKeyField = Boolean(resolveToDirective.valueKeyField);
+  const resolveTo = expandBatchOnResolveTo(resolveToDirective);
+  const hasKeyField = Boolean(resolveTo.keyField);
+  const hasKeyKeysSelection = Boolean(resolveTo.keyKeysSelection);
+  const hasKeysArg = Boolean(resolveTo.keysArg);
+  const hasValueKeyField = Boolean(resolveTo.valueKeyField);
+  const hasJoinKey = hasKeyField || hasKeyKeysSelection;
 
-  if (hasKeyField && !hasKeysArg) {
+  if (hasJoinKey && !hasKeysArg) {
     errors.push(
       new GraphQLError(
-        `@resolveTo on ${locationLabel} specifies keyField without keysArg; batch @resolveTo requires both keyField and keysArg`,
+        `@resolveTo on ${locationLabel} specifies a batch join key without keysArg; batch @resolveTo requires keysArg`,
         {
           nodes: astNode || undefined,
           extensions: { code: 'INVALID_RESOLVE_TO_DIRECTIVE' },
         },
       ),
     );
-  } else if (hasKeysArg && !hasKeyField) {
+  } else if (hasKeysArg && !hasJoinKey) {
     errors.push(
       new GraphQLError(
-        `@resolveTo on ${locationLabel} specifies keysArg without keyField; batch @resolveTo requires both keyField and keysArg`,
+        `@resolveTo on ${locationLabel} specifies keysArg without keyField or batch.keys; batch @resolveTo requires a join key`,
         {
           nodes: astNode || undefined,
           extensions: { code: 'INVALID_RESOLVE_TO_DIRECTIVE' },
         },
       ),
     );
-  } else if (hasValueKeyField && !hasKeysArg && !hasKeyField) {
+  } else if (hasValueKeyField && !hasKeysArg && !hasJoinKey) {
     errors.push(
       new GraphQLError(
         `@resolveTo on ${locationLabel} specifies valueKeyField without keyField and keysArg; valueKeyField requires a batch @resolveTo`,
@@ -52,10 +90,10 @@ export function validateResolveToShape(
     );
   }
 
-  if (resolveToDirective.keysArg && !parseResolveToArgPath(resolveToDirective.keysArg)) {
+  if (resolveTo.keysArg && !parseResolveToArgPath(resolveTo.keysArg)) {
     errors.push(
       new GraphQLError(
-        `@resolveTo on ${locationLabel} has invalid keysArg path "${resolveToDirective.keysArg}"`,
+        `@resolveTo on ${locationLabel} has invalid keysArg path "${resolveTo.keysArg}"`,
         {
           nodes: astNode || undefined,
           extensions: { code: 'INVALID_RESOLVE_TO_DIRECTIVE' },
@@ -64,20 +102,38 @@ export function validateResolveToShape(
     );
   }
 
+  validateResolveToArgMap(resolveTo.sourceArgs, locationLabel, 'sourceArgs', errors, astNode);
   validateResolveToArgMap(
-    resolveToDirective.sourceArgs,
-    locationLabel,
-    'sourceArgs',
-    errors,
-    astNode,
-  );
-  validateResolveToArgMap(
-    resolveToDirective.additionalArgs,
+    resolveTo.additionalArgs,
     locationLabel,
     'additionalArgs',
     errors,
     astNode,
   );
+  if (resolveTo.sourceArgsSelection && resolveTo.sourceArgs != null) {
+    errors.push(
+      new GraphQLError(
+        `@resolveTo on ${locationLabel} sets both sourceArgsSelection and sourceArgs`,
+        { nodes: astNode || undefined, extensions: { code: 'INVALID_RESOLVE_TO_DIRECTIVE' } },
+      ),
+    );
+  }
+  if (resolveTo.additionalArgsSelection && resolveTo.additionalArgs != null) {
+    errors.push(
+      new GraphQLError(
+        `@resolveTo on ${locationLabel} sets both additionalArgsSelection and additionalArgs`,
+        { nodes: astNode || undefined, extensions: { code: 'INVALID_RESOLVE_TO_DIRECTIVE' } },
+      ),
+    );
+  }
+  if (resolveTo.resultSelection && resolveTo.result) {
+    errors.push(
+      new GraphQLError(`@resolveTo on ${locationLabel} sets both resultSelection and result`, {
+        nodes: astNode || undefined,
+        extensions: { code: 'INVALID_RESOLVE_TO_DIRECTIVE' },
+      }),
+    );
+  }
 }
 
 function validateResolveToArgMap(

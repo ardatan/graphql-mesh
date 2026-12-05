@@ -21,6 +21,11 @@ import type { Subschema } from '@graphql-tools/delegate';
 import { getDirectiveExtensions, parseSelectionSet } from '@graphql-tools/utils';
 import type { StitchPlanNode } from '../../types.js';
 import {
+  argsFromParentFromJsonSelection,
+  expandResolveToBatchMapping,
+  parentPathsFromJsonSelection,
+} from './jsonSelection.js';
+import {
   collectResolveToArgStrings,
   evaluateResolveToArgValue,
   flattenSourceArgTemplates,
@@ -65,9 +70,15 @@ export interface ResolveToPlanConfig {
   sourceTypeName: string;
   sourceFieldName: string;
   sourceArgs?: ResolveToArgMap;
+  /** Connectors-style JSONSelection for subgraph args (replaces documented `sourceArgs`). */
+  sourceArgsSelection?: string;
   /** Batch join: extra args merged beside the packed `keysArg` list. */
   additionalArgs?: ResolveToArgMap;
+  /** JSONSelection merged beside batch keys (`additionalArgs` role). */
+  additionalArgsSelection?: string;
   result?: string;
+  /** Connectors-style JSONSelection on the subgraph payload before write-back. */
+  resultSelection?: string;
   /** Classic selection override used instead of the client field selection. */
   sourceSelectionSet?: string;
   /**
@@ -79,8 +90,12 @@ export interface ResolveToPlanConfig {
   resultType?: string;
   /** Batch join: pack parent `keyField` values under `keysArg`. */
   keyField?: string;
+  /** JSONSelection extracting each parent join key when `keyField` is insufficient. */
+  keyKeysSelection?: string;
   keysArg?: string;
   valueKeyField?: string;
+  /** Documented batch block (`keys` / `arg` / `value`); expanded to classic fields at read time. */
+  batch?: { keys?: string; arg?: string; value?: string };
 }
 
 export function readResolveToConfig(
@@ -92,7 +107,7 @@ export function readResolveToConfig(
   const dirs = getDirectiveExtensions<{ resolveTo: ResolveToPlanConfig }>(field as any);
   const first = dirs?.resolveTo?.[0];
   if (first?.sourceName && first?.sourceTypeName && first?.sourceFieldName) {
-    return first;
+    return expandResolveToBatchMapping(first);
   }
   return undefined;
 }
@@ -399,6 +414,11 @@ export function resolveToWriteNeededParentPaths(
           add(parts);
         }
       }
+    }
+  }
+  if (write.sourceArgsSelection) {
+    for (const parts of parentPathsFromJsonSelection(write.sourceArgsSelection)) {
+      add(parts);
     }
   }
   return out;

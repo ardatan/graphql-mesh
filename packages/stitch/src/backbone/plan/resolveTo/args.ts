@@ -463,18 +463,20 @@ export function validateResolveToConfig(
 ): string[] {
   const errors: string[] = [];
   const hasKeyField = Boolean(resolveTo.keyField);
+  const hasKeyKeysSelection = Boolean(resolveTo.keyKeysSelection);
   const hasKeysArg = Boolean(resolveTo.keysArg);
   const hasValueKeyField = Boolean(resolveTo.valueKeyField);
+  const hasJoinKey = hasKeyField || hasKeyKeysSelection;
 
-  if (hasKeyField && !hasKeysArg) {
+  if (hasJoinKey && !hasKeysArg) {
     errors.push(
-      `@resolveTo on ${locationLabel} specifies keyField without keysArg; batch @resolveTo requires both keyField and keysArg`,
+      `@resolveTo on ${locationLabel} specifies a batch join key without keysArg; batch @resolveTo requires keysArg`,
     );
-  } else if (hasKeysArg && !hasKeyField) {
+  } else if (hasKeysArg && !hasJoinKey) {
     errors.push(
-      `@resolveTo on ${locationLabel} specifies keysArg without keyField; batch @resolveTo requires both keyField and keysArg`,
+      `@resolveTo on ${locationLabel} specifies keysArg without keyField or batch.keys; batch @resolveTo requires a join key`,
     );
-  } else if (hasValueKeyField && !hasKeysArg && !hasKeyField) {
+  } else if (hasValueKeyField && !hasKeysArg && !hasJoinKey) {
     errors.push(
       `@resolveTo on ${locationLabel} specifies valueKeyField without keyField and keysArg; valueKeyField requires a batch @resolveTo`,
     );
@@ -486,6 +488,21 @@ export function validateResolveToConfig(
 
   validateArgMap(resolveTo.sourceArgs, locationLabel, 'sourceArgs', errors);
   validateArgMap(resolveTo.additionalArgs, locationLabel, 'additionalArgs', errors);
+  if (resolveTo.sourceArgsSelection && resolveTo.sourceArgs) {
+    errors.push(
+      `@resolveTo on ${locationLabel} sets both sourceArgsSelection and sourceArgs; use one mapping form`,
+    );
+  }
+  if (resolveTo.additionalArgsSelection && resolveTo.additionalArgs) {
+    errors.push(
+      `@resolveTo on ${locationLabel} sets both additionalArgsSelection and additionalArgs; use one mapping form`,
+    );
+  }
+  if (resolveTo.resultSelection && resolveTo.result) {
+    errors.push(
+      `@resolveTo on ${locationLabel} sets both resultSelection and result; use one result mapping form`,
+    );
+  }
   return errors;
 }
 

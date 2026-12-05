@@ -132,6 +132,8 @@ const sharedProjectConfig = {
 
     '^graphql$': '<rootDir>/node_modules/graphql/index.js',
     '^lru-cache$': '<rootDir>/node_modules/lru-cache/dist/commonjs/index.js',
+    '^@graphql-mesh/transport-connect/selection$':
+      '<rootDir>/packages/transports/connect/src/selection.ts',
     ...pathsToModuleNameMapper(tsconfig.compilerOptions.paths, {
       prefix: `${ROOT_DIR}/`,
       useESM: true,

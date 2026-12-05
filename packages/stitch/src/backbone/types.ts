@@ -204,9 +204,13 @@ export type StitchPlanNode =
          * dotted or bracketed destinations (`input.id`, `input.ids[0]`).
          */
         sourceArgTemplates?: Record<string, ResolveToArgValue>;
+        /** Connectors JSONSelection for subgraph args (execute via applySelection). */
+        sourceArgsSelection?: string;
         /** Gateway field node (for `{args.*}` via getArgumentValues). */
         clientFieldNode?: FieldNode;
         resultPath?: string;
+        /** JSONSelection applied to the subgraph payload before write-back. */
+        resultSelection?: string;
         /**
          * Classic `@resolveTo(sourceSelectionSet:)` — full remote selection.
          * Kept so overlapping LocalField merges can rebuild via
@@ -264,7 +268,9 @@ export type StitchPlanNode =
       resolveToBatch?: {
         responseKey: string;
         /** Parent property path for the join key (`authorId`, `sku`). */
-        keyField: string;
+        keyField?: string;
+        /** JSONSelection extracting each parent join key when `keyField` is absent. */
+        keyKeysSelection?: string;
         /** Subgraph arg path for the packed keys (`ids`, `filters.SKU.in`). */
         keysArg: string;
         /** Optional result property used to re-associate rows to keys. */
@@ -280,6 +286,9 @@ export type StitchPlanNode =
          * evaluated per batch group.
          */
         additionalArgTemplates?: Record<string, ResolveToArgValue>;
+        /** JSONSelection for extra batch args beside packed keys. */
+        additionalArgsSelection?: string;
+        resultSelection?: string;
         clientFieldNode?: FieldNode;
         /**
          * Plan-time: variables referenced by {@link clientFieldNode}.

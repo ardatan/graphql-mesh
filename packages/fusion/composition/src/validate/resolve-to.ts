@@ -10,10 +10,16 @@ export type ResolveToLike = {
   sourceFieldName?: string;
   /** Kept as unknown so join__directive and direct paths share the same shape checks. */
   sourceArgs?: unknown;
+  sourceArgsSelection?: string;
   additionalArgs?: unknown;
+  additionalArgsSelection?: string;
+  resultSelection?: string;
+  result?: string;
   keyField?: string;
+  keyKeysSelection?: string;
   keysArg?: string;
   valueKeyField?: string;
+  batch?: { keys?: string; arg?: string; value?: string };
   /** PubSub / webhook subscription wiring - no subgraph sourceName required. */
   pubsubTopic?: string;
 };

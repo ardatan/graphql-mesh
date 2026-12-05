@@ -2,6 +2,7 @@ import type { GraphQLFieldConfigMap, OperationTypeNode } from 'graphql';
 import {
   DirectiveLocation,
   GraphQLDirective,
+  GraphQLInputObjectType,
   GraphQLNonNull,
   GraphQLObjectType,
   GraphQLScalarType,
@@ -233,19 +234,36 @@ export const resolveToSourceArgsScalar = new GraphQLScalarType({
   name: 'ResolveToSourceArgs',
 });
 
+export const jsonSelectionScalar = new GraphQLScalarType({
+  name: 'JSONSelection',
+});
+
+export const resolveToBatchJoinMappingInput = new GraphQLInputObjectType({
+  name: 'ResolveToBatchJoinMapping',
+  fields: {
+    keys: { type: new GraphQLNonNull(jsonSelectionScalar) },
+    arg: { type: new GraphQLNonNull(GraphQLString) },
+    value: { type: jsonSelectionScalar },
+  },
+});
+
 export const resolveToDirective = new GraphQLDirective({
   name: 'resolveTo',
   locations: [DirectiveLocation.FIELD_DEFINITION],
   args: {
     additionalArgs: { type: resolveToSourceArgsScalar },
+    additionalArgsSelection: { type: jsonSelectionScalar },
+    batch: { type: resolveToBatchJoinMappingInput },
     filterBy: { type: GraphQLString },
     keyField: { type: GraphQLString },
     keysArg: { type: GraphQLString },
     pubsubTopic: { type: GraphQLString },
     requiredSelectionSet: { type: GraphQLString },
     result: { type: GraphQLString },
+    resultSelection: { type: jsonSelectionScalar },
     resultType: { type: GraphQLString },
     sourceArgs: { type: resolveToSourceArgsScalar },
+    sourceArgsSelection: { type: jsonSelectionScalar },
     sourceFieldName: { type: GraphQLString },
     sourceName: { type: GraphQLString },
     sourceSelectionSet: { type: GraphQLString },
