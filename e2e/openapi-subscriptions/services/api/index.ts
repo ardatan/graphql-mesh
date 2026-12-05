@@ -4,7 +4,9 @@ import urljoin from 'url-join';
 import { Opts } from '@e2e/opts';
 import { fetch } from '@whatwg-node/fetch';
 
-const app = createRouter<FetchEvent>().route({
+type WaitUntilContext = { waitUntil(promise: Promise<unknown>): void };
+
+const app = createRouter<WaitUntilContext>().route({
   method: 'POST',
   path: '/streams',
   handler(req, { waitUntil }) {

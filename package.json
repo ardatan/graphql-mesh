@@ -88,8 +88,8 @@
     "@opentelemetry/api": "^1.10.0",
     "@repeaterjs/repeater": "^3.1.0",
     "@theguild/prettier-config": "3.0.1",
-    "@tsconfig/node24": "^24.0.5",
-    "@tsconfig/recommended": "^1.0.5",
+    "@tsconfig/node24": "^24.0.6",
+    "@tsconfig/recommended": "^1.0.14",
     "@types/jest": "30.0.0",
     "@types/node": "26.6.11",
     "@types/react": "19.3.3",
@@ -102,7 +102,7 @@
     "cp-cli": "^2.0.0",
     "cross-env": "^10.0.0",
     "eslint": "10.16.0",
-    "eslint-config-prettier": "10.1.8",
+    "eslint-config-prettier": "10.1.9",
     "eslint-config-standard": "17.1.0",
     "eslint-plugin-import": "2.32.0",
     "eslint-plugin-n": "18.6.0",
@@ -122,12 +122,11 @@
     "ts-jest": "29.4.12",
     "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "vitest": "4.1.11"
+    "vitest": "5.1.2"
   },
   "resolutions": {
     "@babel/core": "7.29.7",
     "@babel/preset-typescript": "7.29.7",
-    "@changesets/assemble-release-plan": "patch:@changesets/assemble-release-plan@npm%3A5.2.3#~/.yarn/patches/@changesets-assemble-release-plan-npm-5.2.3-296454a28f.patch",
     "@changesets/get-github-info@npm:^0.8.0": "patch:@changesets/get-github-info@npm%3A0.8.0#~/.yarn/patches/@changesets-get-github-info-npm-0.8.0-cf3918dc5a.patch",
     "@changesets/parse/js-yaml": "^4.3.2",
     "@graphql-hive/gateway": "3.0.0",

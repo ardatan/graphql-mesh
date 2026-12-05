@@ -108,4 +108,35 @@ describe('parseInterpolationStrings', () => {
       stringInterpolator.parse('{$env.X}', { $env: { X: 'explicit' }, env: { X: 'fallback' } }),
     ).toBe('explicit');
   });
+
+  it('supports $context and $this aliases alongside context and root', () => {
+    const data = {
+      context: { locale: 'tr', headers: { 'x-tenant': 'acme' }, 'a.b': 'bracketed' },
+      root: { id: '42', nested: { key: 'val' }, 'a.b': 'from-root' },
+    };
+    expect(stringInterpolator.parse('locale={$context.locale}', data)).toBe('locale=tr');
+    expect(stringInterpolator.parse('locale={context.locale}', data)).toBe('locale=tr');
+    expect(stringInterpolator.parse('id={$this.id}', data)).toBe('id=42');
+    expect(stringInterpolator.parse('id={root.id}', data)).toBe('id=42');
+    expect(stringInterpolator.parse('{$this.nested.key}', data)).toBe('val');
+    expect(stringInterpolator.parse('{$context.headers.x-tenant}', data)).toBe('acme');
+    expect(stringInterpolator.parse('{$context["a.b"]}', data)).toBe('bracketed');
+    expect(stringInterpolator.parse('{$this["a.b"]}', data)).toBe('from-root');
+    expect(stringInterpolator.parse('{$this}', data)).toEqual(data.root);
+    expect(stringInterpolator.parse('{$context}', data)).toEqual(data.context);
+    expect(stringInterpolator.parse('{$this.MISSING}', data)).toBeUndefined();
+    expect(stringInterpolator.parse('{$context.MISSING}', data)).toBeUndefined();
+    expect(
+      stringInterpolator.parse('{$context.X}', {
+        $context: { X: 'explicit' },
+        context: { X: 'fallback' },
+      }),
+    ).toBe('explicit');
+    expect(
+      stringInterpolator.parse('{$this.X}', {
+        $this: { X: 'explicit' },
+        root: { X: 'fallback' },
+      }),
+    ).toBe('explicit');
+  });
 });

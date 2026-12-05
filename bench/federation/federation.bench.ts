@@ -1,5 +1,5 @@
 import { getOperationAST, GraphQLSchema, parse } from 'graphql';
-import { bench, describe, expect, vi } from 'vitest';
+import { beforeAll, describe, expect, test, vi } from 'vitest';
 import { ApolloGateway, LocalGraphQLDataSource } from '@apollo/gateway';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
@@ -28,7 +28,7 @@ function memoize1<T extends (...args: any) => any>(fn: T): T {
   } as T;
 }
 
-describe('Federation', async () => {
+describe('Federation', () => {
   const { query, operationName, result } = exampleOperation;
   const services: Record<string, GraphQLSchema> = {
     accounts,
@@ -38,114 +38,127 @@ describe('Federation', async () => {
   };
   const memoizedParse = memoize1(parse);
 
-  // Only if you want to see the latency that the gateway adds
-  bench.skip(
-    'Monolith',
-    () =>
-      normalizedExecutor({
-        schema: monolith,
-        document: memoizedParse(query),
-        operationName,
-        contextValue: {},
-      }) as Promise<void>,
-  );
-
-  const supergraphSdl = await composeLocalSchemas(services);
   type ApolloGWExecutorOpts = Parameters<ApolloGateway['executor']>[0];
-  const dummyLogger: ApolloGWExecutorOpts['logger'] = {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  };
-  const dummyCache: ApolloGWExecutorOpts['cache'] = {
-    get: () => fakePromise(undefined),
-    set: () => fakePromise(undefined),
-    delete: () => fakePromise(true),
-  };
-  const parsedQuery = parse(query, { noLocation: true });
-  const operationAST = getOperationAST(parsedQuery, operationName);
+  let apolloGWExecutor: ApolloGateway['executor'];
+  let apolloGWSchema: GraphQLSchema;
+  let dummyLogger: ApolloGWExecutorOpts['logger'];
+  let dummyCache: ApolloGWExecutorOpts['cache'];
+  let parsedQuery: ReturnType<typeof parse>;
+  let operationAST: NonNullable<ReturnType<typeof getOperationAST>>;
+  let schemaHash: string & { __fauxpaque: 'SchemaHash' };
+  let stitchedSchema: GraphQLSchema;
 
-  if (!operationAST) {
-    throw new Error(`Operation ${operationName} not found`);
-  }
+  beforeAll(async () => {
+    const supergraphSdl = await composeLocalSchemas(services);
+    dummyLogger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    };
+    dummyCache = {
+      get: () => fakePromise(undefined),
+      set: () => fakePromise(undefined),
+      delete: () => fakePromise(true),
+    };
+    parsedQuery = parse(query, { noLocation: true });
+    const ast = getOperationAST(parsedQuery, operationName);
+    if (!ast) {
+      throw new Error(`Operation ${operationName} not found`);
+    }
+    operationAST = ast;
 
-  const apolloGW = new ApolloGateway({
-    logger: dummyLogger,
-    supergraphSdl,
-    buildService({ name }) {
-      const lowercasedName = name.toLowerCase();
-      const service = services[lowercasedName];
-      if (!service) {
-        throw new Error(`Service ${name} not found`);
-      }
-      return new LocalGraphQLDataSource(service);
-    },
+    const apolloGW = new ApolloGateway({
+      logger: dummyLogger,
+      supergraphSdl,
+      buildService({ name }) {
+        const lowercasedName = name.toLowerCase();
+        const service = services[lowercasedName];
+        if (!service) {
+          throw new Error(`Service ${name} not found`);
+        }
+        return new LocalGraphQLDataSource(service);
+      },
+    });
+
+    ({ schema: apolloGWSchema, executor: apolloGWExecutor } = await apolloGW.load());
+
+    schemaHash = Object.assign(
+      new String(supergraphSdl) as string,
+      {
+        __fauxpaque: 'SchemaHash',
+      } as const,
+    );
+
+    stitchedSchema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl,
+      onSubschemaConfig(subschemaConfig) {
+        const lowercasedName = subschemaConfig.name.toLowerCase();
+        const service = services[lowercasedName];
+        if (!service) {
+          throw new Error(`Service ${subschemaConfig.name} not found`);
+        }
+        subschemaConfig.executor = createDefaultExecutor(service);
+      },
+    });
   });
 
-  const { schema: apolloGWSchema, executor: apolloGWExecutor } = await apolloGW.load();
-
-  const schemaHash: string & { __fauxpaque: 'SchemaHash' } = Object.assign(
-    new String(supergraphSdl) as string,
-    { __fauxpaque: 'SchemaHash' } as const,
-  );
-
-  bench(
-    'Apollo Gateway',
-    () =>
-      handleMaybePromise(
-        () =>
-          apolloGWExecutor({
-            document: parsedQuery,
-            operationName,
-            request: {
-              query,
-            },
-            operation: operationAST,
-            metrics: {},
-            overallCachePolicy: {},
-            schemaHash,
-            queryHash: query,
-            source: query,
-            cache: dummyCache,
-            schema: apolloGWSchema,
-            logger: dummyLogger,
-            context: {},
-          }),
-        response => {
-          expect(response).toEqual(result);
-        },
-      ),
-    benchConfig,
-  );
-
-  const stitchedSchema = getStitchedSchemaFromSupergraphSdl({
-    supergraphSdl,
-    onSubschemaConfig(subschemaConfig) {
-      const lowercasedName = subschemaConfig.name.toLowerCase();
-      const service = services[lowercasedName];
-      if (!service) {
-        throw new Error(`Service ${subschemaConfig.name} not found`);
-      }
-      subschemaConfig.executor = createDefaultExecutor(service);
-    },
+  // Only if you want to see the latency that the gateway adds
+  test.skip('Monolith', async ({ bench }) => {
+    await bench(
+      'Monolith',
+      () =>
+        normalizedExecutor({
+          schema: monolith,
+          document: memoizedParse(query),
+          operationName,
+          contextValue: {},
+        }) as Promise<void>,
+    ).run(benchConfig);
   });
 
-  bench(
-    'Stitching',
-    () =>
-      handleMaybePromise(
-        () =>
-          normalizedExecutor({
-            schema: stitchedSchema,
-            document: parsedQuery,
-            operationName,
-            contextValue: {},
-          }),
-        response => {
-          expect(response).toEqual(result);
-        },
+  test('Apollo Gateway vs Stitching', async ({ bench }) => {
+    await bench.compare(
+      bench('Apollo Gateway', () =>
+        handleMaybePromise(
+          () =>
+            apolloGWExecutor({
+              document: parsedQuery,
+              operationName,
+              request: {
+                query,
+              },
+              operation: operationAST,
+              metrics: {},
+              overallCachePolicy: {},
+              schemaHash,
+              queryHash: query,
+              source: query,
+              cache: dummyCache,
+              schema: apolloGWSchema,
+              logger: dummyLogger,
+              context: {},
+            }),
+          response => {
+            expect(response).toEqual(result);
+          },
+        ),
       ),
-    benchConfig,
-  );
+      bench('Stitching', () =>
+        handleMaybePromise(
+          () =>
+            normalizedExecutor({
+              schema: stitchedSchema,
+              document: parsedQuery,
+              operationName,
+              contextValue: {},
+            }),
+          response => {
+            expect(response).toEqual(result);
+          },
+        ),
+      ),
+      benchConfig,
+    );
+  });
 });

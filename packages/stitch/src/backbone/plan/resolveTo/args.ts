@@ -18,8 +18,18 @@ export const RESOLVE_TO_INTERPOLATION_ROOTS = new Set(['root', 'args', 'context'
 const GRAPHQL_NAME_RE = /^[_A-Za-z][_0-9A-Za-z]*$/;
 const ALLOWED_ROOTS_LABEL = 'root, args, context, env, info';
 
-function normalizeEnvOrArgsKey(key: string): string {
-  return /^\$(?:args|env)(?:[.#|[\]]|$)/.test(key) ? key.slice(1) : key;
+/**
+ * Map Connectors-style `$` aliases onto Mesh resolver-data roots:
+ * `$args`/`$env`/`$context` drop the `$`; `$this` becomes `root`.
+ */
+export function normalizeInterpolationAliasKey(key: string): string {
+  if (/^\$this(?:[.#|[\]]|$)/.test(key)) {
+    return 'root' + key.slice('$this'.length);
+  }
+  if (/^\$(?:args|env|context)(?:[.#|[\]]|$)/.test(key)) {
+    return key.slice(1);
+  }
+  return key;
 }
 
 /**
@@ -117,7 +127,8 @@ export function parseResolveToArgPath(path: string): string[] | null {
  * backticks (unsupported by lodash.get).
  */
 export function normalizePrefixedBrackets(key: string, prefix: 'root' | 'args'): string | null {
-  const normalizedKey = prefix === 'args' ? normalizeEnvOrArgsKey(key) : key;
+  const normalizedKey =
+    prefix === 'args' || prefix === 'root' ? normalizeInterpolationAliasKey(key) : key;
   if (normalizedKey === prefix || !normalizedKey.startsWith(prefix)) {
     return normalizedKey;
   }
@@ -307,7 +318,7 @@ export function templatesNeedFieldArgs(
   }
   for (const expr of collectResolveToArgStrings(templates)) {
     for (const key of getInterpolationKeys(expr)) {
-      const normalized = normalizeEnvOrArgsKey(key);
+      const normalized = normalizeInterpolationAliasKey(key);
       if (
         normalized === 'args' ||
         normalized.startsWith('args.') ||
@@ -356,7 +367,7 @@ function validateInterpolationInString(
   errors: string[],
 ): void {
   for (const key of getInterpolationKeys(expr)) {
-    const normalized = normalizeEnvOrArgsKey(key);
+    const normalized = normalizeInterpolationAliasKey(key);
     const root = normalized.split(/[.#|[\]]/, 1)[0] ?? '';
     if (!RESOLVE_TO_INTERPOLATION_ROOTS.has(root)) {
       errors.push(

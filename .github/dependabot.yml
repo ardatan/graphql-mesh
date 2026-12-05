@@ -27,6 +27,7 @@ updates:
       - dependency-name: 'ts-jest'
       - dependency-name: 'babel-jest'
       - dependency-name: '@babel/*'
+      - dependency-name: 'postgraphile*'
     groups:
       hive:
         patterns:

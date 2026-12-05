@@ -12,3 +12,10 @@ When a supergraph field carries `@join__field(contextArguments: ...)`, Mesh reco
 - `@context` / `@fromContext`: no action for schemas without those directives. Supergraphs composed with Federation join v0.5 `contextArguments` now resolve those fields on the Mesh stitch backbone. Clients must not pass contextual arguments (they are not part of the public schema).
 - Progressive-override labels: callers that relied on `schema.extensions.overrideLabels` (or read `stitchingInfo.overrideLabels` / `stitchingInfo.handleProgressiveOverride`) must pass `overrideLabels` / `handleProgressiveOverride` to `stitchSchemas` or `attachBackboneExecutor`, even when the schema has no contextual directives. Otherwise the executor no longer keys plans by the enabled labels.
 - Backbone executor accessors: callers that read `schema.extensions.backboneExecutor`, `stitchingInfo.backboneExecutor`, or `stitchingInfo.backboneExecutorOptions`, or that imported `BackboneExecutorOptions`, should use root proxies / `getBackboneExecutorBySchema(schema)`.
+
+Also includes correctness follow-ups on the same path:
+
+- Pathless contextual error expansion filters typed-fragment leaves by each parent's runtime type (mixed covering Book/Movie Fetches).
+- Bridge injection is scoped to the provider occurrence that needs it (for example `buyer` vs sibling `reviewer` of the same `User` type).
+- Context path walks combine repeated same-response-key selections (`wrapper { id }` + `wrapper { transactions }`).
+- Late fold gives ordinary `BatchFetch` only its own completion IDs when Parallel with contextual hops.

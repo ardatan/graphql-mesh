@@ -48,4 +48,27 @@ describe('getInterpolatedHeadersFactory', () => {
       'a.b': { type: 'ID' },
     });
   });
+
+  it('extracts context variables from both {context.*} and {$context.*}', () => {
+    const parsed = parseInterpolationStrings([
+      'Bearer {context.headers.authorization}',
+      'tenant={$context.tenantId}',
+      'dotted={$context["a.b"]}',
+    ]);
+    expect(parsed.contextVariables).toEqual({
+      authorization: "Scalars['JSON']",
+      tenantId: "Scalars['ID']",
+      'a.b': "Scalars['ID']",
+    });
+  });
+
+  it('treats $this like root (no args or contextVariables extraction)', () => {
+    const parsed = parseInterpolationStrings([
+      'id={$this.id}',
+      'id={root.id}',
+      'dotted={$this["a.b"]}',
+    ]);
+    expect(parsed.args).toEqual({});
+    expect(parsed.contextVariables).toEqual({});
+  });
 });

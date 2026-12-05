@@ -118,10 +118,12 @@ export function normalizeRootBrackets(key: string): string | null {
 export function splitRootInterpolationKey(
   key: string,
 ): { base: string[]; pointer: string[] } | null {
-  if (key === 'root') {
+  // `{$this…}` is an alias of `{root…}` (parent object).
+  const aliased = /^\$this(?:[.#|[\]]|$)/.test(key) ? 'root' + key.slice('$this'.length) : key;
+  if (aliased === 'root') {
     return null;
   }
-  const normalized = normalizeRootBrackets(key);
+  const normalized = normalizeRootBrackets(aliased);
   if (normalized == null) {
     return null;
   }
@@ -242,7 +244,13 @@ export function argsFromParentTemplates(
         // stay a known limitation until enrichment deps land.
         if (
           key === 'root' ||
-          (!key.startsWith('root.') && !key.startsWith('root[') && !key.startsWith('root#'))
+          key === '$this' ||
+          (!key.startsWith('root.') &&
+            !key.startsWith('root[') &&
+            !key.startsWith('root#') &&
+            !key.startsWith('$this.') &&
+            !key.startsWith('$this[') &&
+            !key.startsWith('$this#'))
         ) {
           continue;
         }

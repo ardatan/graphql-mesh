@@ -129,8 +129,13 @@ function validateResolveToArgValue(
 ): void {
   if (typeof value === 'string') {
     for (const key of getInterpolationKeys(value)) {
-      // Accept Connectors-style `{$args.*}` / `{$env.*}` alongside Mesh `{args.*}` / `{env.*}`.
-      const normalizedKey = /^\$(?:args|env)(?:[.#|[\]]|$)/.test(key) ? key.slice(1) : key;
+      // Accept Connectors-style `$` aliases: `$args`/`$env`/`$context` drop `$`;
+      // `$this` maps onto Mesh `root` (parent object).
+      const normalizedKey = /^\$this(?:[.#|[\]]|$)/.test(key)
+        ? 'root' + key.slice('$this'.length)
+        : /^\$(?:args|env|context)(?:[.#|[\]]|$)/.test(key)
+          ? key.slice(1)
+          : key;
       const root = normalizedKey.split(/[.#|[\]]/, 1)[0] ?? '';
       if (!RESOLVE_TO_INTERPOLATION_ROOTS.has(root)) {
         errors.push(
@@ -144,7 +149,7 @@ function validateResolveToArgValue(
         );
         continue;
       }
-      if (root === 'root' && !isValidPrefixedBracketKey(key, 'root')) {
+      if (root === 'root' && !isValidPrefixedBracketKey(normalizedKey, 'root')) {
         errors.push(
           new GraphQLError(
             `@resolveTo on ${locationLabel} has malformed root bracket expression "{${key}}" in ${argField}.${fullPath}`,

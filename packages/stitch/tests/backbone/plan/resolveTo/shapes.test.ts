@@ -872,4 +872,116 @@ describe('resolveTo arg shapes and validation', () => {
       }
     }
   });
+
+  it('plans and executes @resolveTo sourceArgs using {$this.*} and {$context.*}', async () => {
+    const receivedArgs: Array<Record<string, any>> = [];
+    const authorsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          author(id: ID!, locale: String): Author
+        }
+        type Author {
+          id: ID!
+          name: String!
+        }
+      `,
+      resolvers: {
+        Query: {
+          author: (_root, args) => {
+            receivedArgs.push(args);
+            return { id: args.id, name: `${args.id}@${args.locale}` };
+          },
+        },
+      },
+    });
+    const booksSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          book(id: ID!): Book
+        }
+        type Book {
+          id: ID!
+          authorId: ID!
+        }
+      `,
+      resolvers: {
+        Query: {
+          book: () => ({ id: 'b1', authorId: 'a9' }),
+        },
+      },
+    });
+    const stitched = stitchSchemas({
+      subschemas: [
+        {
+          name: 'Books',
+          schema: booksSchema,
+          executor: createDefaultExecutor(booksSchema),
+        },
+        {
+          name: 'Authors',
+          schema: authorsSchema,
+          executor: createDefaultExecutor(authorsSchema),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        scalar ResolveToSourceArgs
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          sourceArgs: ResolveToSourceArgs
+        ) on FIELD_DEFINITION
+        extend type Book {
+          author: Author
+            @resolveTo(
+              sourceName: "Authors"
+              sourceTypeName: "Query"
+              sourceFieldName: "author"
+              sourceArgs: { id: "{$this.authorId}", locale: "{$context.locale}" }
+            )
+        }
+      `,
+    });
+    const document = parse(/* GraphQL */ `
+      query {
+        book(id: "b1") {
+          id
+          author {
+            id
+            name
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const hop = findResolveToHop(plan.root, 'author');
+    expect(hop?.kind).toBe('Fetch');
+    if (hop?.kind === 'Fetch') {
+      expect(hop.resolveToWrite?.argsFromParent).toEqual({ id: 'authorId' });
+    }
+    const executor = getBackboneExecutorBySchema(stitched);
+    const res = await exec(executor, {
+      document,
+      context: { locale: 'tr' },
+    });
+    expect(res.errors).toBeUndefined();
+    expect(res.data).toEqual({
+      book: { id: 'b1', author: { id: 'a9', name: 'a9@tr' } },
+    });
+    expect(receivedArgs).toEqual([{ id: 'a9', locale: 'tr' }]);
+  });
+
+  it('remaps {$this.profile} the same way as {root.profile}', () => {
+    const remapped = remapRootPathsInResolveToTemplates(
+      {
+        id: '{$this.profile.id}',
+        tags: ['{$this.profile[0].id}', '{root.other.id}'],
+      },
+      { profile: '__mesh_rss_profile' },
+    );
+    expect(remapped).toEqual({
+      id: '{$this.__mesh_rss_profile.id}',
+      tags: ['{$this.__mesh_rss_profile[0].id}', '{root.other.id}'],
+    });
+  });
 });

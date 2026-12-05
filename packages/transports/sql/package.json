@@ -39,7 +39,7 @@
   },
   "dependencies": {
     "@apollo/subgraph": "^2.17.0",
-    "@dataplan/pg": "^1.2.1",
+    "@dataplan/pg": "^1.2.2",
     "@graphql-mesh/string-interpolation": "^0.5.18",
     "@graphql-mesh/transport-common": "^2.0.0",
     "@graphql-mesh/utils": "^0.107.3",
@@ -49,7 +49,7 @@
     "dataloader": "^2.2.2",
     "grafast": "^1.2.0",
     "graphile-config": "^1.1.2",
-    "mysql2": "^3.14.0",
+    "mysql2": "^3.26.0",
     "pg": "^8.23.1",
     "pg-sql2": "^5.0.2",
     "tslib": "^2.4.0"

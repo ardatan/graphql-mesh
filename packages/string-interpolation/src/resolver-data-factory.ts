@@ -31,11 +31,13 @@ export function parseInterpolationStrings(
   const contextVariables: Record<string, string> = {};
 
   for (const interpolationKey of interpolationKeys) {
-    // Bracket-form `$args["tenantId"]` / `args['a.b']` must not split on `.`
-    // inside the quoted key (would drop the argument definition).
-    const bracketArgMatch = /^\$?args\[(["'])([^"'[\]]+)\1\]$/.exec(interpolationKey);
-    const interpolationKeyParts = bracketArgMatch
-      ? [interpolationKey.startsWith('$') ? '$args' : 'args', bracketArgMatch[2]]
+    // Bracket-form `$args["tenantId"]` / `$context['a.b']` / `$this["x"]` must not
+    // split on `.` inside the quoted key (would drop the extracted name).
+    const bracketMatch = /^(\$?(?:args|context|this|root))\[(["'])([^"'[\]]+)\2\]$/.exec(
+      interpolationKey,
+    );
+    const interpolationKeyParts = bracketMatch
+      ? [bracketMatch[1], bracketMatch[3]]
       : interpolationKey.split('.');
     const varName = interpolationKeyParts[interpolationKeyParts.length - 1];
     const initialObject = interpolationKeyParts[0];
@@ -53,7 +55,12 @@ export function parseInterpolationStrings(
         };
         break;
       case 'context':
+      case '$context':
         contextVariables[varName] = `Scalars['${argType}']`;
+        break;
+      case 'root':
+      case '$this':
+        // Parent-object keys are not GraphQL field args or Mesh context variables.
         break;
     }
   }

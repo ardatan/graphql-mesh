@@ -7,4 +7,4 @@
 '@graphql-mesh/utils': patch
 ---
 
-CI dual GraphQL 16/17 matrix (`yarn match-graphql`). Printed-schema Jest snapshots are canonicalized (whitespace / optional commas) so one snap file works on both majors — no per-version snap forks.
+CI dual GraphQL 16/17 matrix (`yarn match-graphql`). Printed-schema Jest snapshots are canonicalized (whitespace / optional commas) so one snap file works on both majors: no per-version snap forks.
