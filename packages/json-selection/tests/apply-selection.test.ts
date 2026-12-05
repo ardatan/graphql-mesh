@@ -1,6 +1,6 @@
-import { applySelection, type ConnectSelectionExtras } from '../src/directives/connect.js';
+import { applySelection, type JSONSelectionExtras } from '../src/index.js';
 
-function extrasWithArgs(args: Record<string, any> = {}): ConnectSelectionExtras {
+function extrasWithArgs(args: Record<string, any> = {}): JSONSelectionExtras {
   return {
     status: 200,
     vars: {
