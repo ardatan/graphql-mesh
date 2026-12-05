@@ -591,13 +591,80 @@ describe('getSqlExecutor postgres pgSettings fail-closed', () => {
     `);
     try {
       await expect(getSqlExecutor({ subgraph: schema })).rejects.toThrow(
-        /resolved to an empty value/,
+        /unset environment variable\(s\): MESH_TEST_SQL_PRIMARY_MISSING/,
       );
     } finally {
       if (prevMissing === undefined) delete process.env.MESH_TEST_SQL_PRIMARY_MISSING;
       else process.env.MESH_TEST_SQL_PRIMARY_MISSING = prevMissing;
       if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = prevDbUrl;
+    }
+  });
+
+  it('fails closed when an embedded env placeholder in location is unset', async () => {
+    const prevMissing = process.env.MESH_TEST_SQL_EMBED_MISSING;
+    const prevDbUrl = process.env.DATABASE_URL;
+    delete process.env.MESH_TEST_SQL_EMBED_MISSING;
+    process.env.DATABASE_URL = `file:${dbPath}`;
+    const schema = buildSchema(/* GraphQL */ `
+      directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
+
+      schema
+        @transport(
+          kind: "sql"
+          subgraph: "chinook"
+          location: "/data/{env.MESH_TEST_SQL_EMBED_MISSING}.db"
+        ) {
+        query: Query
+      }
+
+      type Query {
+        ping: String
+      }
+    `);
+    try {
+      await expect(getSqlExecutor({ subgraph: schema })).rejects.toThrow(
+        /unset environment variable\(s\): MESH_TEST_SQL_EMBED_MISSING/,
+      );
+    } finally {
+      if (prevMissing === undefined) delete process.env.MESH_TEST_SQL_EMBED_MISSING;
+      else process.env.MESH_TEST_SQL_EMBED_MISSING = prevMissing;
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDbUrl;
+    }
+  });
+
+  it('allows a supplied client when location env templates are unset', async () => {
+    const prevMissing = process.env.MESH_TEST_SQL_CLIENT_MISSING;
+    delete process.env.MESH_TEST_SQL_CLIENT_MISSING;
+    const schema = buildSchema(/* GraphQL */ `
+      directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
+
+      schema
+        @transport(
+          kind: "sql"
+          subgraph: "chinook"
+          location: "{$env.MESH_TEST_SQL_CLIENT_MISSING}"
+        ) {
+        query: Query
+      }
+
+      type Query {
+        ping: String
+      }
+    `);
+    const client: SqlClient = {
+      adapter: 'sqlite',
+      async query() {
+        return { rows: [], rowCount: 0 };
+      },
+      dispose() {},
+    };
+    try {
+      await expect(getSqlExecutor({ subgraph: schema, client })).resolves.toBeDefined();
+    } finally {
+      if (prevMissing === undefined) delete process.env.MESH_TEST_SQL_CLIENT_MISSING;
+      else process.env.MESH_TEST_SQL_CLIENT_MISSING = prevMissing;
     }
   });
 

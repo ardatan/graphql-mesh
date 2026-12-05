@@ -408,17 +408,26 @@ export async function getSqlExecutor({
   };
   const hasExplicitLocation = transport.location != null && String(transport.location).length > 0;
   // Only expand `{env.*}` / `{$env.*}` so literal braces in paths (e.g. `archive{x}.db`)
-  // stay intact. Missing whole-value env templates still resolve to empty and fail closed.
-  const interpolatedLocation = hasExplicitLocation
+  // stay intact.
+  const envInterp = hasExplicitLocation
     ? interpolateEnvPlaceholders(transport.location!)
     : undefined;
-  // Fail closed: an explicit templated location that does not resolve must not
-  // silently fall back to DATABASE_URL / another generic env URL.
-  if (hasExplicitLocation && !interpolatedLocation) {
-    throw new Error(
-      `@transport(kind: "sql") location "${transport.location}" resolved to an empty value`,
-    );
+  // Fail closed only when Mesh will open the location. A supplied client does not
+  // use `@transport(location)`, so unset templates must not block construction.
+  // Any missing env reference (whole-value or embedded) must reject before createSqlClient.
+  if (!client && hasExplicitLocation && envInterp) {
+    if (envInterp.missing.length) {
+      throw new Error(
+        `@transport(kind: "sql") location "${transport.location}" references unset environment variable(s): ${envInterp.missing.join(', ')}`,
+      );
+    }
+    if (!envInterp.value) {
+      throw new Error(
+        `@transport(kind: "sql") location "${transport.location}" resolved to an empty value`,
+      );
+    }
   }
+  const interpolatedLocation = envInterp?.missing.length ? undefined : envInterp?.value;
   const location =
     interpolatedLocation ||
     (hasExplicitLocation
@@ -661,9 +670,18 @@ export async function getSqlExecutor({
 }
 
 /** Expand `{env.NAME}` / `{$env.NAME}` only; leave other `{…}` text unchanged. */
-function interpolateEnvPlaceholders(value: string): string {
-  return value.replace(/\{\s*\$?env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}/g, (_match, name: string) => {
-    const envVal = typeof process !== 'undefined' ? process.env?.[name] : undefined;
-    return envVal == null ? '' : String(envVal);
-  });
+function interpolateEnvPlaceholders(value: string): { value: string; missing: string[] } {
+  const missing: string[] = [];
+  const resolved = value.replace(
+    /\{\s*\$?env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}/g,
+    (_match, name: string) => {
+      const envVal = typeof process !== 'undefined' ? process.env?.[name] : undefined;
+      if (envVal == null) {
+        missing.push(name);
+        return '';
+      }
+      return String(envVal);
+    },
+  );
+  return { value: resolved, missing };
 }

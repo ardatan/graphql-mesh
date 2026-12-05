@@ -56,6 +56,56 @@ function stubClient(overrides: Partial<MongoClientLike> = {}): MongoClientLike {
 }
 
 describe('AGGREGATE pipeline', () => {
+  it('does not treat {$args.pipeline.stages} as a whole-pipeline binder', async () => {
+    const schema = buildSchema(/* GraphQL */ `
+      directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
+      directive @mongo__aggregate(
+        collection: String
+        pipeline: String
+        selection: String
+      ) on FIELD_DEFINITION
+      scalar JSON
+
+      schema @transport(kind: "mongo", subgraph: "users", location: "mongodb://localhost/test") {
+        query: Query
+      }
+
+      type Query {
+        aggregateUsers(pipeline: JSON): [JSON!]!
+          @mongo__aggregate(
+            collection: "user_users"
+            pipeline: "{$args.pipeline.stages}"
+            selection: "$"
+          )
+      }
+    `);
+
+    let lastPipeline: Record<string, unknown>[] = [];
+    const client = stubClient({
+      async aggregate(_c, pipeline) {
+        lastPipeline = pipeline;
+        return [{ ok: 1 }];
+      },
+    });
+    const executor = getMongoExecutor({ subgraph: schema, client });
+    const result = await execResult(executor, {
+      document: parse(`
+        query Agg($pipeline: JSON) {
+          aggregateUsers(pipeline: $pipeline)
+        }
+      `),
+      variables: {
+        pipeline: {
+          stages: [{ $group: { _id: '$gender', count: { $sum: 1 } } }],
+        },
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    // Nested binder must not take the whole-pipeline branch (that returned [] when
+    // args.pipeline was a non-array object). Mapping falls through to an empty $match.
+    expect(lastPipeline).toEqual([{ $match: {} }]);
+  });
+
   it('keeps $match: $args.pipeline as a keyed stage (not a whole-pipeline binder)', async () => {
     const schema = buildSchema(/* GraphQL */ `
       directive @transport(kind: String, subgraph: String, location: String) on SCHEMA

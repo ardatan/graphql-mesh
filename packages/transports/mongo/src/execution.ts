@@ -910,12 +910,12 @@ function isWholeValueBinderKey(key: string): boolean {
 function isWholePipelineBinderEntry(entry: MongoMappingEntry): boolean {
   if (entry.spread || entry.value?.kind !== 'args') return false;
   const binder = entry.value;
-  if (!(binder.path?.[0] === 'pipeline' || binder.value === 'pipeline')) return false;
-  return (
-    entry.key === '$args.pipeline' ||
-    entry.key === '$pipeline' ||
-    entry.key === `$args.${binder.value}`
-  );
+  // Only the bare `$args.pipeline` binder (not `$args.pipeline.stages`, …).
+  const isBarePipeline =
+    binder.value === 'pipeline' &&
+    (binder.path == null || (binder.path.length === 1 && binder.path[0] === 'pipeline'));
+  if (!isBarePipeline) return false;
+  return entry.key === '$args.pipeline' || entry.key === '$pipeline';
 }
 
 function pipelineFromArgs(
