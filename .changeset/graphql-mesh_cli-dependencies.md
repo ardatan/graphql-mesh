@@ -1,0 +1,21 @@
+---
+"@graphql-mesh/cli": patch
+---
+dependencies updates:
+  - Updated dependency `@graphql-codegen/core@^7.0.0` (from `^6.2.0`, in `dependencies`)
+  - Updated dependency `@graphql-codegen/typed-document-node@^8.0.0` (from `^6.1.8`, in `dependencies`)
+  - Updated dependency `@graphql-codegen/typescript@^7.0.1` (from `^7.0.0`, in `dependencies`)
+  - Updated dependency `@graphql-codegen/typescript-generic-sdk@^6.0.1` (from `^5.0.1`, in `dependencies`)
+  - Updated dependency `@graphql-codegen/typescript-operations@^7.0.3` (from `^5.1.0`, in `dependencies`)
+  - Updated dependency `@graphql-codegen/typescript-resolvers@^7.0.1` (from `^5.1.8`, in `dependencies`)
+  - Added dependency `@graphql-mesh/cross-helpers@^0.4.18` (in `dependencies`)
+  - Updated dependency `@graphql-tools/utils@^13.2.3` (from `^13.2.2`, in `dependencies`)
+  - Updated dependency `@graphql-yoga/render-graphiql@^6.1.1` (from `^6.1.0`, in `dependencies`)
+  - Updated dependency `cosmiconfig@^10.0.1` (from `^9.0.2`, in `dependencies`)
+  - Updated dependency `dotenv@^18.0.10` (from `^17.4.2`, in `dependencies`)
+  - Updated dependency `get-tsconfig@^4.14.3` (from `^4.14.1`, in `dependencies`)
+  - Updated dependency `graphql-ws@^6.4.1` (from `^6.2.1`, in `dependencies`)
+  - Updated dependency `graphql-yoga@^6.1.1` (from `^6.1.0`, in `dependencies`)
+  - Updated dependency `open@^11.0.4` (from `^7.4.2`, in `dependencies`)
+  - Updated dependency `typescript@^7.0.2` (from `^6.0.3`, in `dependencies`)
+  - Updated dependency `ws@^8.23.1` (from `^8.23.0`, in `dependencies`)
