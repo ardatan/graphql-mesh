@@ -1,3 +1,4 @@
+import { existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildSchema, parse, type ExecutionResult } from 'graphql';
 import { loadGraphQLSchemaFromSql } from '@omnigraph/sql';
@@ -595,6 +596,41 @@ describe('getSqlExecutor postgres pgSettings fail-closed', () => {
     } finally {
       if (prevMissing === undefined) delete process.env.MESH_TEST_SQL_PRIMARY_MISSING;
       else process.env.MESH_TEST_SQL_PRIMARY_MISSING = prevMissing;
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDbUrl;
+    }
+  });
+
+  it('preserves literal braces in @transport(location:) paths', async () => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = `file:${dbPath}`;
+    const bracedPath = `/tmp/mesh-archive{x}-cr.db`;
+    const strippedPath = `/tmp/mesh-archive-cr.db`;
+    for (const p of [bracedPath, strippedPath]) {
+      if (existsSync(p)) unlinkSync(p);
+    }
+    const schema = buildSchema(/* GraphQL */ `
+      directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
+
+      schema @transport(kind: "sql", subgraph: "chinook", location: "${bracedPath}") {
+        query: Query
+      }
+
+      type Query {
+        ping: String
+      }
+    `);
+    let executor: Awaited<ReturnType<typeof getSqlExecutor>> | undefined;
+    try {
+      // Must keep `{x}` (open archive{x}.db, not strip to archive.db / DATABASE_URL).
+      executor = await getSqlExecutor({ subgraph: schema });
+      expect(existsSync(bracedPath)).toBe(true);
+      expect(existsSync(strippedPath)).toBe(false);
+    } finally {
+      await (executor as any)?.[Symbol.asyncDispose]?.();
+      for (const p of [bracedPath, strippedPath]) {
+        if (existsSync(p)) unlinkSync(p);
+      }
       if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = prevDbUrl;
     }

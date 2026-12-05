@@ -897,6 +897,30 @@ function isWholePipelineBinder(pipelineSource: string | undefined): boolean {
   return /^\{\s*\$?args\.pipeline\s*\}$/.test(trimmed);
 }
 
+/** Whole-value binder keys (`$args.pipeline`), not stage operators (`$match`, `$limit`). */
+function isWholeValueBinderKey(key: string): boolean {
+  return (
+    key === '$pipeline' ||
+    key.startsWith('$args') ||
+    key.startsWith('$env') ||
+    key.startsWith('$this')
+  );
+}
+
+function isWholePipelineBinderEntry(entry: {
+  key: string;
+  spread?: boolean;
+  value?: { kind?: string; value?: string; path?: string[] };
+}): boolean {
+  if (entry.spread || entry.value?.kind !== 'args') return false;
+  if (!(entry.value.path?.[0] === 'pipeline' || entry.value.value === 'pipeline')) return false;
+  return (
+    entry.key === '$args.pipeline' ||
+    entry.key === '$pipeline' ||
+    entry.key === `$args.${entry.value.value}`
+  );
+}
+
 function pipelineFromArgs(
   ctx: { args?: Record<string, unknown>; parent?: unknown },
   filter: Record<string, unknown>,
@@ -942,22 +966,14 @@ function buildPipelineStages(
   const parsed = parseMongoMapping(pipelineSource);
   // `{$args.pipeline}` parses as a whole-value binder entry (key `$args.pipeline`);
   // handle it before `$`-prefixed stage dispatch would treat it as `$args.pipeline: …`.
-  if (
-    parsed.entries.length === 1 &&
-    !parsed.entries[0].spread &&
-    parsed.entries[0].value?.kind === 'args' &&
-    (parsed.entries[0].value.path?.[0] === 'pipeline' ||
-      parsed.entries[0].value.value === 'pipeline')
-  ) {
+  // Do not treat keyed stages like `$match: $args.pipeline` as whole-pipeline binders.
+  if (parsed.entries.length === 1 && isWholePipelineBinderEntry(parsed.entries[0])) {
     return pipelineFromArgs(ctx, filter);
   }
+  // Stage keys (`$limit`, `$match`, …) stay even when the value is an args/env/this
+  // binder. Only exclude whole-value binder keys (`$args.pipeline`) from stage dispatch.
   const stageEntries = parsed.entries.filter(
-    e =>
-      e.key.startsWith('$') &&
-      !e.spread &&
-      e.value?.kind !== 'args' &&
-      e.value?.kind !== 'env' &&
-      e.value?.kind !== 'this',
+    e => e.key.startsWith('$') && !e.spread && !isWholeValueBinderKey(e.key),
   );
   if (stageEntries.length) {
     return withEnforcedMatch(

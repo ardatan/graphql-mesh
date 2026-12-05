@@ -56,6 +56,99 @@ function stubClient(overrides: Partial<MongoClientLike> = {}): MongoClientLike {
 }
 
 describe('AGGREGATE pipeline', () => {
+  it('keeps $match: $args.pipeline as a keyed stage (not a whole-pipeline binder)', async () => {
+    const schema = buildSchema(/* GraphQL */ `
+      directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
+      directive @mongo__aggregate(
+        collection: String
+        pipeline: String
+        selection: String
+      ) on FIELD_DEFINITION
+      scalar JSON
+
+      schema @transport(kind: "mongo", subgraph: "users", location: "mongodb://localhost/test") {
+        query: Query
+      }
+
+      type Query {
+        aggregateUsers(pipeline: JSON): [JSON!]!
+          @mongo__aggregate(
+            collection: "user_users"
+            pipeline: "$match: $args.pipeline"
+            selection: "$"
+          )
+      }
+    `);
+
+    let lastPipeline: Record<string, unknown>[] = [];
+    const client = stubClient({
+      async aggregate(_c, pipeline) {
+        lastPipeline = pipeline;
+        return [{ ok: 1 }];
+      },
+    });
+    const executor = getMongoExecutor({ subgraph: schema, client });
+    const result = await execResult(executor, {
+      document: parse(`
+        query Agg($pipeline: JSON) {
+          aggregateUsers(pipeline: $pipeline)
+        }
+      `),
+      variables: {
+        pipeline: { status: { eq: 'active' } },
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(lastPipeline).toEqual([{ $match: { status: 'active' } }]);
+  });
+
+  it('keeps argument-valued stages such as $limit: $args.take', async () => {
+    const schema = buildSchema(/* GraphQL */ `
+      directive @transport(kind: String, subgraph: String, location: String) on SCHEMA
+      directive @mongo__aggregate(
+        collection: String
+        pipeline: String
+        selection: String
+      ) on FIELD_DEFINITION
+      scalar JSON
+
+      schema @transport(kind: "mongo", subgraph: "users", location: "mongodb://localhost/test") {
+        query: Query
+      }
+
+      type Query {
+        aggregateUsers(take: Int, pipeline: JSON): [JSON!]!
+          @mongo__aggregate(
+            collection: "user_users"
+            pipeline: """
+            $limit: $args.take
+            $skip: 0
+            """
+            selection: "$"
+          )
+      }
+    `);
+
+    let lastPipeline: Record<string, unknown>[] = [];
+    const client = stubClient({
+      async aggregate(_c, pipeline) {
+        lastPipeline = pipeline;
+        return [{ ok: 1 }];
+      },
+    });
+    const executor = getMongoExecutor({ subgraph: schema, client });
+    const result = await execResult(executor, {
+      document: parse(`
+        query Agg($take: Int) {
+          aggregateUsers(take: $take)
+        }
+      `),
+      variables: { take: 2 },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(lastPipeline).toEqual([{ $limit: 2 }, { $skip: 0 }]);
+  });
+
   it('treats {$args.pipeline} as a whole-pipeline binder, not a stage key', async () => {
     const schema = buildSchema(/* GraphQL */ `
       directive @transport(kind: String, subgraph: String, location: String) on SCHEMA

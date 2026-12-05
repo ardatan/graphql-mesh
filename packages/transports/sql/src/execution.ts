@@ -7,7 +7,6 @@ import {
   type GraphQLSchema,
   type GraphQLType,
 } from 'graphql';
-import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { createDefaultExecutor, type DisposableExecutor } from '@graphql-mesh/transport-common';
 import { getDefDirectives } from '@graphql-mesh/utils';
 import { getDirective, MapperKind, mapSchema } from '@graphql-tools/utils';
@@ -408,10 +407,10 @@ export async function getSqlExecutor({
     options?: SqlTransportOptions;
   };
   const hasExplicitLocation = transport.location != null && String(transport.location).length > 0;
+  // Only expand `{env.*}` / `{$env.*}` so literal braces in paths (e.g. `archive{x}.db`)
+  // stay intact. Missing whole-value env templates still resolve to empty and fail closed.
   const interpolatedLocation = hasExplicitLocation
-    ? stringInterpolator.parse(transport.location!, {
-        env: typeof process !== 'undefined' ? process.env : {},
-      })
+    ? interpolateEnvPlaceholders(transport.location!)
     : undefined;
   // Fail closed: an explicit templated location that does not resolve must not
   // silently fall back to DATABASE_URL / another generic env URL.
@@ -659,4 +658,12 @@ export async function getSqlExecutor({
   executor[DisposableSymbols.dispose] = () => sqlClient.dispose();
   executor[DisposableSymbols.asyncDispose] = async () => sqlClient.dispose();
   return executor;
+}
+
+/** Expand `{env.NAME}` / `{$env.NAME}` only; leave other `{…}` text unchanged. */
+function interpolateEnvPlaceholders(value: string): string {
+  return value.replace(/\{\s*\$?env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}/g, (_match, name: string) => {
+    const envVal = typeof process !== 'undefined' ? process.env?.[name] : undefined;
+    return envVal == null ? '' : String(envVal);
+  });
 }
