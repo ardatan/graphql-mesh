@@ -2,6 +2,7 @@ import type { ExecutionResult } from 'graphql';
 import type { KeyValueCache } from '@graphql-mesh/types';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { buildResponseForwardIndexKey, buildResponseReverseIndexKey } from './index-keys.js';
+import { queueForwardSetWrite, rollbackSetMembers, type PendingSetMember } from './set-index.js';
 import {
   buildResponseOwnerKey,
   createResponseIndexEntry,
@@ -26,10 +27,11 @@ function settleIndexJobs(subJobs: PromiseLike<unknown>[]): MaybePromise<void> {
 
 /**
  * Writes entity/tag indexes first, then the generation sidecar and payload. Index write
- * failures roll back only this owner's index keys. Payload write failures keep the indexes
- * (and generation sidecar) so tag/entity invalidation can still discover a payload that the
- * backend may have stored despite a rejected reply. Index TTLs include slack so they outlive
- * the payload.
+ * failures roll back only this owner's index keys (and optional Redis set members). Payload
+ * write failures keep the indexes so tag/entity invalidation can still discover a payload
+ * that the backend may have stored despite a rejected reply. Index TTLs include slack so they
+ * outlive the payload. When the cache implements {@link KeyValueCacheSets}, forward membership
+ * is also dual-written into a set per entry id for cheaper high-fanout discovery.
  */
 export function writeResponseCacheEntry(params: {
   meshCache: KeyValueCache;
@@ -58,9 +60,17 @@ export function writeResponseCacheEntry(params: {
       : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   const indexEntry = createResponseIndexEntry(owner);
   const writtenIndexKeys: string[] = [];
+  const pendingSetMembers: PendingSetMember[] = [];
   const indexJobs: PromiseLike<unknown>[] = [];
   let syncIndexError: unknown;
   let hasSyncIndexError = false;
+
+  function onSyncIndexError(err: unknown) {
+    if (!hasSyncIndexError) {
+      hasSyncIndexError = true;
+      syncIndexError = err;
+    }
+  }
 
   function queueIndexWrite(key: string) {
     writtenIndexKeys.push(key);
@@ -70,28 +80,36 @@ export function writeResponseCacheEntry(params: {
         indexJobs.push(observePromise(job));
       }
     } catch (err) {
-      if (!hasSyncIndexError) {
-        hasSyncIndexError = true;
-        syncIndexError = err;
-      }
+      onSyncIndexError(err);
       throw err;
     }
   }
 
+  function queueForwardIndexes(entryId: string) {
+    queueIndexWrite(buildResponseForwardIndexKey(entryId, responseId, owner));
+    queueIndexWrite(buildResponseReverseIndexKey(responseId, entryId, owner));
+    queueForwardSetWrite({
+      meshCache,
+      entryId,
+      responseId,
+      owner,
+      ttlConfig: indexTtlConfig,
+      pendingSetMembers,
+      indexJobs,
+      onSyncError: onSyncIndexError,
+    });
+  }
+
   try {
     for (const { typename, id } of entities) {
-      const entryId = getEntityEntryId(typename, id);
-      queueIndexWrite(buildResponseForwardIndexKey(entryId, responseId, owner));
-      queueIndexWrite(buildResponseReverseIndexKey(responseId, entryId, owner));
+      queueForwardIndexes(getEntityEntryId(typename, id));
     }
     if (tags) {
       for (const tag of tags) {
         if (tag.length === 0) {
           continue;
         }
-        const entryId = getCacheTagEntryId(tag);
-        queueIndexWrite(buildResponseForwardIndexKey(entryId, responseId, owner));
-        queueIndexWrite(buildResponseReverseIndexKey(responseId, entryId, owner));
+        queueForwardIndexes(getCacheTagEntryId(tag));
       }
     }
   } catch (err) {
@@ -99,20 +117,28 @@ export function writeResponseCacheEntry(params: {
       () => settleIndexJobs(indexJobs),
       () =>
         handleMaybePromise(
-          () => deleteExactKeys(meshCache, writtenIndexKeys),
-          () => {
-            throw err;
-          },
+          () => rollbackSetMembers(meshCache, pendingSetMembers),
+          () =>
+            handleMaybePromise(
+              () => deleteExactKeys(meshCache, writtenIndexKeys),
+              () => {
+                throw err;
+              },
+            ),
         ),
     );
   }
 
   const rollbackIndexesAndRethrow = (err: unknown) =>
     handleMaybePromise(
-      () => deleteExactKeys(meshCache, writtenIndexKeys),
-      () => {
-        throw err;
-      },
+      () => rollbackSetMembers(meshCache, pendingSetMembers),
+      () =>
+        handleMaybePromise(
+          () => deleteExactKeys(meshCache, writtenIndexKeys),
+          () => {
+            throw err;
+          },
+        ),
     );
 
   const rethrowKeepingIndexes = (err: unknown): never => {

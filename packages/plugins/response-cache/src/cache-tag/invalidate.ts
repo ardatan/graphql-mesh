@@ -1,11 +1,17 @@
 import type { KeyValueCache } from '@graphql-mesh/types';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
+  buildResponseForwardIndexKey,
   getLegacyResponseForwardIndexPrefix,
   getResponseForwardIndexPrefix,
   isResponseIndexEntryValue,
   parseForwardIndexKey,
 } from './index-keys.js';
+import {
+  collectSetForwardMembers,
+  removeCollectedSetMembers,
+  type PendingSetMember,
+} from './set-index.js';
 import {
   buildResponseOwnerKey,
   cleanupResponseIndexEntries,
@@ -22,10 +28,13 @@ function collectForwardIndexKeys(
 ): MaybePromise<{
   forwardKeysByResponseId: Map<string, Set<string>>;
   ownersByResponseId: Map<string, Set<string>>;
+  setMembersByResponseId: Map<string, PendingSetMember[]>;
 }> {
   const forwardKeysByResponseId = new Map<string, Set<string>>();
   const ownersByResponseId = new Map<string, Set<string>>();
+  const setMembersByResponseId = new Map<string, PendingSetMember[]>();
   const lookupJobs: PromiseLike<unknown>[] = [];
+  const entryIdList = [...entryIds];
 
   function recordKey(responseId: string, key: string, owner?: string) {
     let forwardKeys = forwardKeysByResponseId.get(responseId);
@@ -42,6 +51,22 @@ function collectForwardIndexKeys(
       }
       owners.add(owner);
     }
+  }
+
+  function recordSetMember(
+    responseId: string,
+    owner: string,
+    entryId: string,
+    setKey: string,
+    member: string,
+  ) {
+    recordKey(responseId, buildResponseForwardIndexKey(entryId, responseId, owner), owner);
+    let list = setMembersByResponseId.get(responseId);
+    if (!list) {
+      list = [];
+      setMembersByResponseId.set(responseId, list);
+    }
+    list.push({ setKey, member });
   }
 
   function acceptParsedKey(entryId: string, key: string): MaybePromise<void> {
@@ -63,7 +88,7 @@ function collectForwardIndexKeys(
     );
   }
 
-  for (const entryId of entryIds) {
+  for (const entryId of entryIdList) {
     for (const prefix of [
       getResponseForwardIndexPrefix(entryId),
       getLegacyResponseForwardIndexPrefix(entryId),
@@ -98,9 +123,23 @@ function collectForwardIndexKeys(
     }
   }
 
+  const setJob = collectSetForwardMembers(
+    meshCache,
+    entryIdList,
+    (responseId, owner, setKey, member, entryId) => {
+      recordSetMember(responseId, owner, entryId, setKey, member);
+    },
+  );
+
   return handleMaybePromise(
-    () => (lookupJobs.length === 0 ? undefined : Promise.all(lookupJobs)),
-    () => ({ forwardKeysByResponseId, ownersByResponseId }),
+    () => {
+      const jobs = [...lookupJobs];
+      if (isPromise(setJob)) {
+        jobs.push(observePromise(setJob));
+      }
+      return jobs.length === 0 ? undefined : Promise.all(jobs);
+    },
+    () => ({ forwardKeysByResponseId, ownersByResponseId, setMembersByResponseId }),
   );
 }
 
@@ -176,6 +215,7 @@ function invalidateDiscoveredResponses(
   meshCache: KeyValueCache,
   forwardKeysByResponseId: Map<string, Set<string>>,
   ownersByResponseId: Map<string, Set<string>>,
+  setMembersByResponseId: Map<string, PendingSetMember[]>,
 ): MaybePromise<void> {
   if (forwardKeysByResponseId.size === 0) {
     return undefined;
@@ -187,6 +227,7 @@ function invalidateDiscoveredResponses(
   for (const [responseId, matchedForwardKeys] of forwardKeysByResponseId) {
     try {
       const owners = ownersByResponseId.get(responseId) ?? new Set<string>();
+      const setMembers = setMembersByResponseId.get(responseId) ?? [];
       const deleteJob = handleMaybePromise(
         () => deletePayloadIfGenerationMatches(meshCache, responseId, owners),
         outcome => {
@@ -195,7 +236,10 @@ function invalidateDiscoveredResponses(
               `Failed to delete response cache payload for "${responseId}"; preserving forward indexes`,
             );
           }
-          return cleanupResponseIndexEntries(meshCache, responseId, matchedForwardKeys, owners);
+          return handleMaybePromise(
+            () => cleanupResponseIndexEntries(meshCache, responseId, matchedForwardKeys, owners),
+            () => removeCollectedSetMembers(meshCache, setMembers),
+          );
         },
       );
       if (isPromise(deleteJob)) {
@@ -237,7 +281,8 @@ function invalidateDiscoveredResponses(
  * cleanup deletes only the generation discovered in phase 1; a replacement write with a new
  * owner keeps its indexes. Forward matches are accepted only when the stored value is an
  * index entry (so custom response payloads are not mistaken for tag indexes). A generation
- * sidecar binds the live payload so a retired tag cannot evict a newer refill.
+ * sidecar binds the live payload so a retired tag cannot evict a newer refill. When the cache
+ * implements set operations, forward membership is also read from per-entry sets.
  */
 export function invalidateResponseCacheByTags(
   meshCache: KeyValueCache,
@@ -256,8 +301,13 @@ export function invalidateResponseCacheByTags(
   const entryIds = [...uniqueTags].map(tag => getCacheTagEntryId(tag));
   return handleMaybePromise(
     () => collectForwardIndexKeys(meshCache, entryIds),
-    ({ forwardKeysByResponseId, ownersByResponseId }) =>
-      invalidateDiscoveredResponses(meshCache, forwardKeysByResponseId, ownersByResponseId),
+    ({ forwardKeysByResponseId, ownersByResponseId, setMembersByResponseId }) =>
+      invalidateDiscoveredResponses(
+        meshCache,
+        forwardKeysByResponseId,
+        ownersByResponseId,
+        setMembersByResponseId,
+      ),
   );
 }
 
@@ -292,7 +342,12 @@ export function invalidateResponseCacheByEntities(
 
   return handleMaybePromise(
     () => collectForwardIndexKeys(meshCache, entryIds),
-    ({ forwardKeysByResponseId, ownersByResponseId }) =>
-      invalidateDiscoveredResponses(meshCache, forwardKeysByResponseId, ownersByResponseId),
+    ({ forwardKeysByResponseId, ownersByResponseId, setMembersByResponseId }) =>
+      invalidateDiscoveredResponses(
+        meshCache,
+        forwardKeysByResponseId,
+        ownersByResponseId,
+        setMembersByResponseId,
+      ),
   );
 }

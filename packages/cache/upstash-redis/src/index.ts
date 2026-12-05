@@ -1,9 +1,13 @@
 import { process } from '@graphql-mesh/cross-helpers';
-import type { KeyValueCache } from '@graphql-mesh/types';
+import type {
+  KeyValueCache,
+  KeyValueCacheSetOptions,
+  KeyValueCacheSets,
+} from '@graphql-mesh/types';
 import { Redis, type RedisConfigNodejs } from '@upstash/redis';
 import { DisposableSymbols } from '@whatwg-node/disposablestack';
 
-export default class UpstashRedisCache implements KeyValueCache {
+export default class UpstashRedisCache implements KeyValueCache, KeyValueCacheSets {
   private redis: Redis;
   private abortCtrl = new AbortController();
   constructor(config?: Partial<RedisConfigNodejs>) {
@@ -47,6 +51,33 @@ export default class UpstashRedisCache implements KeyValueCache {
       keys.push(...result[1]);
     } while (cursor !== '0');
     return keys;
+  }
+
+  async addSetMembers(
+    key: string,
+    members: Iterable<string>,
+    options?: KeyValueCacheSetOptions,
+  ): Promise<void> {
+    const list = [...members];
+    if (list.length === 0) {
+      return;
+    }
+    await this.redis.sadd(key, list[0], ...list.slice(1));
+    if (options?.ttl && options.ttl > 0) {
+      await this.redis.expire(key, Math.ceil(options.ttl));
+    }
+  }
+
+  getSetMembers(key: string): Promise<string[]> {
+    return this.redis.smembers<string[]>(key);
+  }
+
+  async removeSetMembers(key: string, members: Iterable<string>): Promise<void> {
+    const list = [...members];
+    if (list.length === 0) {
+      return;
+    }
+    await this.redis.srem(key, list[0], ...list.slice(1));
   }
 
   [DisposableSymbols.dispose]() {

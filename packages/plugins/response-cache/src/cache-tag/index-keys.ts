@@ -38,6 +38,31 @@ export function getResponseReverseIndexPrefix(responseId: string): string {
   return `response-cache:${RESPONSE_REVERSE_INDEX_NS}:${responseId}:`;
 }
 
+/** Set key holding high-fanout forward membership for one entry id (tag or entity). */
+export function getResponseForwardSetKey(entryId: string): string {
+  return `response-cache:set:${RESPONSE_FORWARD_INDEX_NS}:${entryId}`;
+}
+
+export function buildForwardSetMember(responseId: string, owner: string): string {
+  return `${responseId}${RESPONSE_INDEX_OWNER_SEP}${owner}`;
+}
+
+export function parseForwardSetMember(
+  member: string,
+): { responseId: string; owner: string } | undefined {
+  const sep = member.lastIndexOf(RESPONSE_INDEX_OWNER_SEP);
+  if (sep === -1) {
+    return undefined;
+  }
+  const responseId = member.slice(0, sep);
+  const owner = member.slice(sep + RESPONSE_INDEX_OWNER_SEP.length);
+  // Yoga accepts `''` as a cache key; owned set members may therefore use an empty response id.
+  if (!owner) {
+    return undefined;
+  }
+  return { responseId, owner };
+}
+
 /** Legacy forward prefix used before namespaced index keys. */
 export function getLegacyResponseForwardIndexPrefix(entryId: string): string {
   return `response-cache:${entryId}:`;

@@ -456,5 +456,13 @@ describe('redis', () => {
       await Promise.all(keys.map((key, i) => redis.set(key, `value${i}`)));
       await expect(redis.getKeysByPrefix('foo')).resolves.toEqual(keys);
     });
+    it('addSetMembers/getSetMembers/removeSetMembers', async () => {
+      using redis = new RedisCache({ log });
+      await redis.addSetMembers('tag-set', ['a::1', 'b::2'], { ttl: 60 });
+      const members = await redis.getSetMembers('tag-set');
+      expect(members.sort()).toEqual(['a::1', 'b::2']);
+      await redis.removeSetMembers('tag-set', ['a::1']);
+      await expect(redis.getSetMembers('tag-set')).resolves.toEqual(['b::2']);
+    });
   });
 });

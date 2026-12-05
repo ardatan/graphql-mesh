@@ -7,6 +7,7 @@ import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import {
   type KeyValueCache,
   type KeyValueCacheSetOptions,
+  type KeyValueCacheSets,
   type YamlConfig,
 } from '@graphql-mesh/types';
 import { trace, type Tracer } from '@opentelemetry/api';
@@ -21,7 +22,9 @@ function interpolateStrWithEnv(str: string): string {
   return stringInterpolator.parse(str, { env: process.env });
 }
 
-export default class RedisCache<V = string> implements KeyValueCache<V>, Disposable {
+export default class RedisCache<V = string>
+  implements KeyValueCache<V>, KeyValueCacheSets, Disposable
+{
   private client: Redis | Cluster;
   private tracer: Tracer;
   private iamRefreshTimer?: ReturnType<typeof setInterval>;
@@ -246,6 +249,54 @@ export default class RedisCache<V = string> implements KeyValueCache<V>, Disposa
         return value > 0;
       } catch {
         return false;
+      } finally {
+        span.end();
+      }
+    });
+  }
+
+  addSetMembers(
+    key: string,
+    members: Iterable<string>,
+    options?: KeyValueCacheSetOptions,
+  ): Promise<void> {
+    return this.tracer.startActiveSpan('hive.cache.sadd', async span => {
+      try {
+        if (this.iamInitPromise) await this.iamInitPromise;
+        const list = [...members];
+        if (list.length === 0) {
+          return;
+        }
+        await this.client.sadd(key, ...list);
+        if (options?.ttl && options.ttl > 0) {
+          await this.client.expire(key, Math.ceil(options.ttl));
+        }
+      } finally {
+        span.end();
+      }
+    });
+  }
+
+  getSetMembers(key: string): Promise<string[]> {
+    return this.tracer.startActiveSpan('hive.cache.smembers', async span => {
+      try {
+        if (this.iamInitPromise) await this.iamInitPromise;
+        return await this.client.smembers(key);
+      } finally {
+        span.end();
+      }
+    });
+  }
+
+  removeSetMembers(key: string, members: Iterable<string>): Promise<void> {
+    return this.tracer.startActiveSpan('hive.cache.srem', async span => {
+      try {
+        if (this.iamInitPromise) await this.iamInitPromise;
+        const list = [...members];
+        if (list.length === 0) {
+          return;
+        }
+        await this.client.srem(key, ...list);
       } finally {
         span.end();
       }
