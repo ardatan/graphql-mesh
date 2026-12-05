@@ -165,11 +165,20 @@ export interface SqlTransportOptions {
    * @example { column: 'deleted_at' }
    */
   softDelete?: SqlSoftDeleteOptions;
+  /**
+   * Base directory for relative sqlite `@transport(location)` paths when the
+   * location is still an `{env.*}` / `{$env.*}` template (compose cannot
+   * absolutize until the env value is known). Stamped by the SQL loader from
+   * its `cwd` so runtime opens the same file that was introspected.
+   *
+   * @example '/app/data'
+   */
+  cwd?: string;
 }
 
 export interface SqlMappingValue {
-  kind: 'column' | 'pseudo' | 'args' | 'this' | 'literal' | 'fn';
-  /** SQL column name, pseudo token ($cursor), path after $args/$this, or function name for `$fn.` */
+  kind: 'column' | 'pseudo' | 'args' | 'this' | 'env' | 'literal' | 'fn';
+  /** SQL column name, pseudo token ($cursor), path after $args/$this/$env, or function name for `$fn.` */
   value: string;
   /** Nested path segments for $args.input.title -> ['input','title'] */
   path?: string[];

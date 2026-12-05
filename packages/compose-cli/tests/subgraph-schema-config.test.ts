@@ -8,6 +8,7 @@ import {
   getComposedResultFromConfig,
   getSubgraphSdlsFromConfig,
 } from '../src/getComposedSchemaFromConfig.js';
+import { loadGraphQLHTTPSubgraph } from '../src/loadGraphQLHTTPSubgraph.js';
 import { resolveSubgraphName, resolveSubgraphSchema } from '../src/resolveSubgraphSchema.js';
 import { writeSubgraphSdls } from '../src/writeSubgraphSdls.js';
 
@@ -354,5 +355,49 @@ describe('subgraphs[].schema config', () => {
       ).rejects.toThrow(/path separators/);
       expect(readdirSync(outputDir)).toEqual([]);
     });
+  });
+
+  it('interpolates both {env.*} and {$env.*} in loadGraphQLHTTPSubgraph endpoint, source, and schemaHeaders', async () => {
+    const prevHost = process.env.MESH_TEST_GQL_HOST;
+    const prevToken = process.env.MESH_TEST_GQL_TOKEN;
+    process.env.MESH_TEST_GQL_HOST = 'graphql.internal';
+    process.env.MESH_TEST_GQL_TOKEN = 'secret-token';
+    try {
+      const seenRequests: Array<{ url: string; headers: Record<string, string> }> = [];
+      const mockFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = Object.fromEntries(new Headers(init?.headers).entries());
+        seenRequests.push({ url, headers });
+        return new Response('type Query { ping: String }', { status: 200 });
+      };
+      const handler = loadGraphQLHTTPSubgraph('api', {
+        endpoint: 'https://{$env.MESH_TEST_GQL_HOST}/graphql',
+        source: 'https://{$env.MESH_TEST_GQL_HOST}/schema.graphql',
+        schemaHeaders: {
+          authorization: 'Bearer {$env.MESH_TEST_GQL_TOKEN}',
+          'x-legacy-token': '{env.MESH_TEST_GQL_TOKEN}',
+        },
+      });
+      const result = await handler({
+        fetch: mockFetch as any,
+        cwd: process.cwd(),
+        log,
+      });
+      const schema = await result.schema$;
+      expect(schema.getQueryType()?.getFields().ping).toBeDefined();
+      expect(seenRequests).toHaveLength(1);
+      expect(seenRequests[0]).toEqual({
+        url: 'https://graphql.internal/schema.graphql',
+        headers: {
+          authorization: 'Bearer secret-token',
+          'x-legacy-token': 'secret-token',
+        },
+      });
+    } finally {
+      if (prevHost === undefined) delete process.env.MESH_TEST_GQL_HOST;
+      else process.env.MESH_TEST_GQL_HOST = prevHost;
+      if (prevToken === undefined) delete process.env.MESH_TEST_GQL_TOKEN;
+      else process.env.MESH_TEST_GQL_TOKEN = prevToken;
+    }
   });
 });

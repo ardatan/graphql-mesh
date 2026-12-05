@@ -793,4 +793,83 @@ describe('resolveTo arg shapes and validation', () => {
       });
     });
   });
+
+  it('plans and executes @resolveTo sourceArgs using {$args.*} and {$env.*}', async () => {
+    const prevRegion = process.env.MESH_TEST_RESOLVETO_REGION;
+    process.env.MESH_TEST_RESOLVETO_REGION = 'eu-west';
+    try {
+      const receivedArgs: Array<Record<string, any>> = [];
+      const itemsSchema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            item(id: ID!, region: String): Item
+          }
+          type Item {
+            id: ID!
+            label: String!
+          }
+        `,
+        resolvers: {
+          Query: {
+            item: (_root, args) => {
+              receivedArgs.push(args);
+              return { id: args.id, label: `${args.id}@${args.region}` };
+            },
+          },
+        },
+      });
+      const stitched = stitchSchemas({
+        subschemas: [
+          {
+            name: 'Items',
+            schema: itemsSchema,
+            executor: createDefaultExecutor(itemsSchema),
+          },
+        ],
+        typeDefs: /* GraphQL */ `
+          scalar ResolveToSourceArgs
+          directive @resolveTo(
+            sourceName: String
+            sourceTypeName: String
+            sourceFieldName: String
+            sourceArgs: ResolveToSourceArgs
+          ) on FIELD_DEFINITION
+          extend type Query {
+            lookupItem(itemId: ID!): Item
+              @resolveTo(
+                sourceName: "Items"
+                sourceTypeName: "Query"
+                sourceFieldName: "item"
+                sourceArgs: { id: "{$args.itemId}", region: "{$env.MESH_TEST_RESOLVETO_REGION}" }
+              )
+          }
+        `,
+      });
+      const document = parse(/* GraphQL */ `
+        query {
+          lookupItem(itemId: "42") {
+            id
+            label
+          }
+        }
+      `);
+      const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
+      const hop = findResolveToHop(plan.root, 'lookupItem');
+      expect(hop?.kind).toBe('Fetch');
+      if (hop?.kind === 'Fetch') {
+        expect(hop.resolveToWrite?.argsFromFieldArgs).toEqual({ id: 'itemId' });
+      }
+      const executor = getBackboneExecutorBySchema(stitched);
+      const res = await exec(executor, { document });
+      expect(res.errors).toBeUndefined();
+      expect(res.data).toEqual({ lookupItem: { id: '42', label: '42@eu-west' } });
+      expect(receivedArgs).toEqual([{ id: '42', region: 'eu-west' }]);
+    } finally {
+      if (prevRegion === undefined) {
+        delete process.env.MESH_TEST_RESOLVETO_REGION;
+      } else {
+        process.env.MESH_TEST_RESOLVETO_REGION = prevRegion;
+      }
+    }
+  });
 });

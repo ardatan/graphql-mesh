@@ -32,10 +32,10 @@ describe('emitMapping explicit presence (optional + oneof)', () => {
 
   it('emits optional for oneof members and proto3_optional, not for implicit scalars', () => {
     const mapping = emitResponseSelection(rootJson, [], 'Kind');
-    expect(mapping).toMatch(/1\(optional string\):\s*name/);
-    expect(mapping).toMatch(/2\(optional bool\):\s*flag/);
-    expect(mapping).toMatch(/3\(optional string\):\s*maybe/);
-    expect(mapping).toMatch(/4\(string\):\s*always/);
+    expect(mapping).toMatch(/name:\s*1\(optional string\)/);
+    expect(mapping).toMatch(/flag:\s*2\(optional bool\)/);
+    expect(mapping).toMatch(/maybe:\s*3\(optional string\)/);
+    expect(mapping).toMatch(/always:\s*4\(string\)/);
     expect(mapping).not.toMatch(/4\(optional string\)/);
   });
 

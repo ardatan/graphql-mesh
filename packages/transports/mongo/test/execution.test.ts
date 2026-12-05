@@ -1,4 +1,4 @@
-import { parse, type ExecutionResult } from 'graphql';
+import { buildSchema, parse, type ExecutionResult } from 'graphql';
 import { Schema } from 'mongoose';
 import { loadGraphQLSchemaFromMongo } from '@omnigraph/mongo';
 import {
@@ -853,5 +853,53 @@ describe('mutation selection + placeholder map', () => {
     });
     expect(result.errors).toBeUndefined();
     expect(inserted).toEqual({ _: 'keep', name: 'Ada' });
+  });
+
+  it('allows an injected client without location or @transport', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      type Query {
+        ping: String
+      }
+    `);
+    const client: MongoClientLike = {
+      async findOne() {
+        return null;
+      },
+      async findMany() {
+        return [];
+      },
+      async count() {
+        return 0;
+      },
+      async insertOne() {
+        return { insertedId: '1' };
+      },
+      async insertMany() {
+        return { insertedIds: [], insertedCount: 0 };
+      },
+      async updateOne() {
+        return { matchedCount: 0, modifiedCount: 0 };
+      },
+      async updateMany() {
+        return { matchedCount: 0, modifiedCount: 0 };
+      },
+      async findOneAndUpdate() {
+        return { value: null, matchedCount: 0, modifiedCount: 0 };
+      },
+      async deleteOne() {
+        return { deletedCount: 0 };
+      },
+      async deleteMany() {
+        return { deletedCount: 0 };
+      },
+      async findOneAndDelete() {
+        return { value: null, deletedCount: 0 };
+      },
+      async aggregate() {
+        return [];
+      },
+      dispose() {},
+    };
+    expect(() => getMongoExecutor({ subgraph: schema, client })).not.toThrow();
   });
 });

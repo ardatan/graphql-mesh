@@ -541,4 +541,55 @@ describe('Execution', () => {
       },
     });
   });
+
+  it('supports {$args.*} in operation path and {$env.*} in operationHeaders and schemaHeaders', async () => {
+    const prevToken = process.env.MESH_TEST_JSONSCHEMA_TOKEN;
+    process.env.MESH_TEST_JSONSCHEMA_TOKEN = 'tok-123';
+    try {
+      const requestedUrls: string[] = [];
+      const seenAuthHeaders: string[] = [];
+      const schema = await loadGraphQLSchemaFromJSONSchemas('test', {
+        cwd: __dirname,
+        endpoint: 'http://localhost:3000',
+        operationHeaders: {
+          authorization: 'Bearer {$env.MESH_TEST_JSONSCHEMA_TOKEN}',
+        },
+        operations: [
+          {
+            type: OperationTypeNode.QUERY,
+            field: 'book',
+            method: 'GET',
+            path: '/books/{$args.id}',
+            responseSample: { id: '1', title: 'Dune' },
+          },
+        ],
+        fetch: async (url, init) => {
+          requestedUrls.push(String(url));
+          seenAuthHeaders.push(new Headers(init?.headers).get('authorization') ?? '');
+          return Response.json({ id: '99', title: 'Foundation' });
+        },
+      });
+      const result = await normalizedExecutor({
+        schema,
+        document: parse(/* GraphQL */ `
+          query {
+            book(id: "99") {
+              id
+              title
+            }
+          }
+        `),
+      });
+      expect(result).toEqual({
+        data: {
+          book: { id: '99', title: 'Foundation' },
+        },
+      });
+      expect(requestedUrls).toEqual(['http://localhost:3000/books/99']);
+      expect(seenAuthHeaders).toEqual(['Bearer tok-123']);
+    } finally {
+      if (prevToken === undefined) delete process.env.MESH_TEST_JSONSCHEMA_TOKEN;
+      else process.env.MESH_TEST_JSONSCHEMA_TOKEN = prevToken;
+    }
+  });
 });
