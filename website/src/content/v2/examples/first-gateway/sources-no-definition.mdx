@@ -140,7 +140,7 @@ export const composeConfig = defineComposeConfig({
           {
             type: OperationTypeNode.QUERY,
             field: 'book',
-            path: '/books/{args.id}',
+            path: '/books/{$args.id}',
             method: 'GET',
             responseSample: './samples/book-1.json'
           }
@@ -156,8 +156,7 @@ only when you need plugins or an explicit `transports` map -- see
 [Hive Gateway](/v2/serve/hive-gateway#transports).
 
 <Callout type="info">
-  URL arguments in `path` use the <code>{'{args.id}'}</code> placeholder form (same as v0
-  `jsonSchema`).
+  URL arguments in `path` use the <code>{'{$args.id}'}</code> placeholder form.
 </Callout>
 
 Compose and serve:
@@ -215,7 +214,7 @@ You successfully added a source without an OpenAPI document.
 {
   type: OperationTypeNode.QUERY,
   field: 'book',
-  path: '/books/{args.id}',
+  path: '/books/{$args.id}',
   method: 'GET',
   responseSample: './samples/book-1.json',
   responseTypeName: 'Book'
@@ -253,7 +252,7 @@ you may need `query: String!` instead of `ID`. Use `argTypeMap`:
 {
   type: OperationTypeNode.QUERY,
   field: 'search',
-  path: '/books/search?q={args.query}&categoryId={args.categoryId}',
+  path: '/books/search?q={$args.query}&categoryId={$args.categoryId}',
   method: 'GET',
   responseSample: './samples/book-search.json',
   argTypeMap: {
@@ -448,7 +447,7 @@ export const composeConfig = defineComposeConfig({
             type: OperationTypeNode.QUERY,
             field: 'book',
             method: 'GET',
-            path: '/books/{args.id}',
+            path: '/books/{$args.id}',
             responseSample: './samples/book-1.json',
             responseTypeName: 'Book'
           },

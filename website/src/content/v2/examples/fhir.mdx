@@ -127,7 +127,7 @@ export const composeConfig = defineComposeConfig({
             type: OperationTypeNode.QUERY,
             field: 'patient',
             method: 'GET',
-            path: '/Patient/{args.id}?_format=application/json',
+            path: '/Patient/{$args.id}?_format=application/json',
             requiredArgs: ['id'],
             responseSchema: './fhir.schema.json#/definitions/Patient'
           }
@@ -154,7 +154,7 @@ export const composeConfig = defineComposeConfig({
             type: OperationTypeNode.QUERY,
             field: 'observationById',
             method: 'GET',
-            path: '/Observation/{args.id}?_format=application/json',
+            path: '/Observation/{$args.id}?_format=application/json',
             requiredArgs: ['id'],
             responseSchema: './fhir.schema.json#/definitions/Observation'
           }

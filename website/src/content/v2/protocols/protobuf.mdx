@@ -165,8 +165,7 @@ type Query {
 ### Server streaming
 
 `SearchMoviesByCast` is a server-streaming RPC. Emit sets `stream: true` and binds through an Input
-type (`$args.input.castName`). Relative `input.castName` still works; prefer the explicit `$args`
-form:
+type with `$args.input.castName`:
 
 {/* prettier-ignore */}
 ```graphql

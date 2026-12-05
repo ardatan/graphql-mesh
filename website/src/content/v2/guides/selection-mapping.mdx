@@ -191,8 +191,8 @@ type Query {
 }
 ```
 
-- `args`: GraphQL -> protobuf request (`N(type): binder`). Prefer `$args.<name>` (and
-  `$args.input.<field>` for loader Input RPCs); relative `input.<field>` still works.
+- `args`: GraphQL -> protobuf request (`N(type): binder`). Use `$args.<name>` (and
+  `$args.input.<field>` for loader Input RPCs).
 - `selection`: protobuf response -> GraphQL fields (`graphqlField: N(type)`).
 - Nested messages use `{ ... }` blocks; repeated fields use `repeated` in the type slot. `#`
   comments are allowed in the mapping strings.

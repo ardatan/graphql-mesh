@@ -44,8 +44,7 @@ export const composeConfig = defineComposeConfig({
         // Optional: SDL file or URL instead of introspection
         // source: './users.graphql',
         operationHeaders: {
-          // {env.*} and {$env.*} both work; same for {args.*} / {$args.*} in path templates
-          Authorization: 'Bearer {env.USERS_TOKEN}'
+          Authorization: 'Bearer {$env.USERS_TOKEN}'
         },
         // Set true when the upstream already speaks Federation
         federation: false
@@ -96,7 +95,7 @@ loadGraphQLHTTPSubgraph('users', {
   source: './users.graphql',
   useGETForQueries: true,
   operationHeaders: {
-    Authorization: 'Bearer {env.USERS_TOKEN}'
+    Authorization: 'Bearer {$env.USERS_TOKEN}'
   }
 })
 ```

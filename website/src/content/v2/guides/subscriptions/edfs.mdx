@@ -41,7 +41,7 @@ the same prefix. See [PubSub Engines](/v2/guides/subscriptions/pubsub-engines).
 
 | Argument      | Meaning                                                                                                     |
 | ------------- | ----------------------------------------------------------------------------------------------------------- |
-| `pubsubTopic` | Topic to listen on. `{args.id}` / `{$args.id}`, `{context.*}`, and `{env.*}` / `{$env.*}` are interpolated  |
+| `pubsubTopic` | Topic to listen on. `{$args.id}`, `{context.*}`, and `{$env.*}` are interpolated                            |
 | `filterBy`    | JavaScript expression with `root` (the payload), `args`, `context`, `info`. Only `true` lets an event pass  |
 | `result`      | Path into the payload that becomes the field value. Hive Gateway applies it; `buildSubgraphSchema` does not |
 | `subgraph`    | Name stamp added by loaders; hand-written SDL can omit it                                                   |
@@ -77,8 +77,8 @@ type Subscription {
   # Every event on "new_product" becomes one subscription event
   newProduct: Product! @pubsubOperation(pubsubTopic: "new_product")
 
-  # {args.id} is interpolated, so each product id has its own topic
-  productUpdated(id: ID!): Product! @pubsubOperation(pubsubTopic: "product_updated:{args.id}")
+  # {$args.id} is interpolated, so each product id has its own topic
+  productUpdated(id: ID!): Product! @pubsubOperation(pubsubTopic: "product_updated:{$args.id}")
 
   # One shared topic; filterBy keeps only events for the requested id
   priceChanged(id: ID!): Product!

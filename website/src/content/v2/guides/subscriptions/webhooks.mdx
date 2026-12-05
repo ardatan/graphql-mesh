@@ -46,7 +46,7 @@ process. Use a shared engine from [PubSub Engines](/v2/guides/subscriptions/pubs
 run replicas.
 
 Topics may interpolate subscription arguments, for example
-`webhook:post:/api/{args.userName}/devices/{args.method}`. The subscriber's arguments fill the
+`webhook:post:/api/{$args.userName}/devices/{$args.method}`. The subscriber's arguments fill the
 braces, so each distinct argument set listens on its own path.
 
 ## Example 1: OpenAPI callbacks
@@ -220,7 +220,7 @@ type Subscription {
   devicesEventListener(userName: String, method: String): Device
     @pubsubOperation(
       subgraph: "devices"
-      pubsubTopic: "webhook:post:/api/{args.userName}/devices/{args.method}"
+      pubsubTopic: "webhook:post:/api/{$args.userName}/devices/{$args.method}"
     )
 }
 ```
@@ -311,7 +311,7 @@ type Mutation {
 type Subscription {
   # The upstream POSTs to <gateway>/webhooks/tickets/<id>; the body is the event
   ticketUpdated(id: ID!): Ticket
-    @pubsubOperation(pubsubTopic: "webhook:post:/webhooks/tickets/{args.id}")
+    @pubsubOperation(pubsubTopic: "webhook:post:/webhooks/tickets/{$args.id}")
 }
 ```
 
