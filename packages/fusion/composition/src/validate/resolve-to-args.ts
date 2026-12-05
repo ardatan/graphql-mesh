@@ -81,13 +81,25 @@ export function validateResolveToShape(
 }
 
 function validateResolveToArgMap(
-  argMap: Record<string, unknown> | undefined,
+  argMap: unknown,
   locationLabel: string,
   argField: 'sourceArgs' | 'additionalArgs',
   errors: GraphQLError[],
   astNode?: ASTNode | null,
 ): void {
-  if (!argMap) {
+  if (argMap == null) {
+    return;
+  }
+  if (!isPlainObject(argMap)) {
+    errors.push(
+      new GraphQLError(
+        `@resolveTo on ${locationLabel} has ${argField} that is not a plain object`,
+        {
+          nodes: astNode || undefined,
+          extensions: { code: 'INVALID_RESOLVE_TO_DIRECTIVE' },
+        },
+      ),
+    );
     return;
   }
   for (const [argName, value] of Object.entries(argMap)) {

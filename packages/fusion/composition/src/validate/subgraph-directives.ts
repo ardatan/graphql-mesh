@@ -122,7 +122,16 @@ export function validateMeshDirectivesOnDocument(
         for (const entry of asArray(linkArgs.import)) {
           const hoistName = getImportedLocalNameFor(entry, '@hoist');
           if (hoistName) {
-            meshHoistLocalNames.add(hoistName);
+            // @hoist belongs to Mesh core. Non-core Mesh imports are rejected; only
+            // core (including legacy) imports feed the pathConfig array check.
+            if (parsed.name === 'core' || parsed.legacy) {
+              meshHoistLocalNames.add(hoistName);
+            } else {
+              pushMeshError(
+                `@hoist belongs to ${meshSpecUrl('core')}, not ${parsed.name}/${parsed.version}`,
+                dir,
+              );
+            }
           }
           const transportName = getImportedLocalNameFor(entry, '@transport');
           if (transportName) {

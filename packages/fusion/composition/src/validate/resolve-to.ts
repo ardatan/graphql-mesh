@@ -8,8 +8,9 @@ export type ResolveToLike = {
   sourceName?: string;
   sourceTypeName?: string;
   sourceFieldName?: string;
-  sourceArgs?: Record<string, unknown>;
-  additionalArgs?: Record<string, unknown>;
+  /** Kept as unknown so join__directive and direct paths share the same shape checks. */
+  sourceArgs?: unknown;
+  additionalArgs?: unknown;
   keyField?: string;
   keysArg?: string;
   valueKeyField?: string;
@@ -33,14 +34,8 @@ export function collectResolveToLike(
         sourceTypeName: typeof args.sourceTypeName === 'string' ? args.sourceTypeName : undefined,
         sourceFieldName:
           typeof args.sourceFieldName === 'string' ? args.sourceFieldName : undefined,
-        sourceArgs:
-          args.sourceArgs && typeof args.sourceArgs === 'object'
-            ? (args.sourceArgs as Record<string, unknown>)
-            : undefined,
-        additionalArgs:
-          args.additionalArgs && typeof args.additionalArgs === 'object'
-            ? (args.additionalArgs as Record<string, unknown>)
-            : undefined,
+        sourceArgs: args.sourceArgs,
+        additionalArgs: args.additionalArgs,
         keyField: typeof args.keyField === 'string' ? args.keyField : undefined,
         keysArg: typeof args.keysArg === 'string' ? args.keysArg : undefined,
         valueKeyField: typeof args.valueKeyField === 'string' ? args.valueKeyField : undefined,
@@ -167,17 +162,38 @@ export function validateResolveToDirectives(opts: {
         );
         continue;
       }
-      if (resolveToDirective.sourceArgs) {
-        const argOfFields =
-          'arguments' in fieldDef && fieldDef.arguments
-            ? fieldDef.arguments.map(arg => arg.name.value)
-            : [];
-        for (const argName in resolveToDirective.sourceArgs) {
+      const argOfFields =
+        'arguments' in fieldDef && fieldDef.arguments
+          ? fieldDef.arguments.map(arg => arg.name.value)
+          : [];
+      if (resolveToDirective.sourceArgs && typeof resolveToDirective.sourceArgs === 'object') {
+        for (const argName in resolveToDirective.sourceArgs as Record<string, unknown>) {
           const parsedPath = parseResolveToArgPath(argName);
           if (!parsedPath) {
             continue;
           }
           const topArgName = parsedPath[0]!;
+          if (!argOfFields.includes(topArgName)) {
+            const suggestions = suggestionList(topArgName, argOfFields);
+            const suggestionStr = suggestions.length
+              ? ` Did you mean "${suggestions.join(' or ')}"?`
+              : '';
+            errors.push(
+              new GraphQLError(
+                `@resolveTo on ${locationLabel} references unknown argument ${topArgName} in field ${fieldName} of subgraph ${subgraphName}${suggestionStr}`,
+                {
+                  nodes: astNode || undefined,
+                  extensions: { code: 'INVALID_RESOLVE_TO_DIRECTIVE' },
+                },
+              ),
+            );
+          }
+        }
+      }
+      if (resolveToDirective.keysArg) {
+        const parsedKeysArg = parseResolveToArgPath(resolveToDirective.keysArg);
+        if (parsedKeysArg) {
+          const topArgName = parsedKeysArg[0]!;
           if (!argOfFields.includes(topArgName)) {
             const suggestions = suggestionList(topArgName, argOfFields);
             const suggestionStr = suggestions.length

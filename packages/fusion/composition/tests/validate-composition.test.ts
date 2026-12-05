@@ -149,6 +149,31 @@ describe('shared subgraph directive validation', () => {
     expect(userHoist.supergraphSdl).toBeDefined();
   });
 
+  it('rejects @hoist imported from a non-core Mesh spec', () => {
+    const result = composeAnnotatedSubgraphs([
+      {
+        name: 'a',
+        url: 'http://a/graphql',
+        typeDefs: parse(/* GraphQL */ `
+          extend schema @link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@hoist"])
+          scalar HoistPathConfig
+          directive @hoist(pathConfig: HoistPathConfig) on FIELD_DEFINITION
+          type Query {
+            name: String @hoist(pathConfig: ["user", "name"])
+          }
+        `),
+      },
+    ]);
+    expect(result.supergraphSdl).toBeUndefined();
+    expect(
+      result.errors?.some(e =>
+        e.message.includes(
+          '@hoist belongs to https://specs.graphql-mesh.dev/core/v0.1, not pubsub/v0.1',
+        ),
+      ),
+    ).toBe(true);
+  });
+
   it('does not treat an unlinked user-defined @pubsubPublish on INTERFACE as Mesh PubSub', () => {
     const result = composeAnnotatedSubgraphs([
       {

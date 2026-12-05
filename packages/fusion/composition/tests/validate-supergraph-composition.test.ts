@@ -1,5 +1,6 @@
-import { parse } from 'graphql';
+import { parse, type GraphQLError } from 'graphql';
 import { composeAnnotatedSubgraphs, validateSupergraphSdl } from '../src/index.js';
+import { collectResolveToLike, validateResolveToDirectives } from '../src/validate/resolve-to.js';
 
 describe('shared supergraph validation', () => {
   it('validates Federation @lookup and supergraph @merge/@resolveTo in composeAnnotatedSubgraphs', () => {
@@ -143,6 +144,120 @@ describe('shared supergraph validation', () => {
     expect(result.errors?.some(e => e.message.includes('to have a sourceTypeName argument'))).toBe(
       true,
     );
+  });
+
+  it('rejects non-object sourceArgs on both direct and join__directive @resolveTo paths', () => {
+    const direct = composeAnnotatedSubgraphs([
+      {
+        name: 'books',
+        url: 'http://books/graphql',
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+            @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
+            @composeDirective(name: "@resolveTo")
+          directive @resolveTo(
+            sourceName: String
+            sourceTypeName: String
+            sourceFieldName: String
+            sourceArgs: String
+          ) on FIELD_DEFINITION
+          type Query {
+            books: [Book]
+            author(id: ID!): String
+          }
+          type Book {
+            authorId: ID!
+            author: String
+              @resolveTo(
+                sourceName: "books"
+                sourceTypeName: "Query"
+                sourceFieldName: "author"
+                sourceArgs: "invalid"
+              )
+          }
+        `),
+      },
+    ]);
+    expect(direct.supergraphSdl).toBeUndefined();
+    expect(
+      direct.errors?.some(e => e.message.includes('sourceArgs that is not a plain object')),
+    ).toBe(true);
+
+    const errors: GraphQLError[] = [];
+    validateResolveToDirectives({
+      errors,
+      locationLabel: 'Book.author',
+      resolveToDirectives: collectResolveToLike({
+        join__directive: [
+          {
+            name: 'resolveTo',
+            args: {
+              sourceName: 'books',
+              sourceTypeName: 'Query',
+              sourceFieldName: 'author',
+              sourceArgs: 'invalid',
+            },
+          },
+        ],
+      }),
+      subgraphs: [
+        {
+          name: 'books',
+          typeDefs: parse(/* GraphQL */ `
+            type Query {
+              author(id: ID!): String
+            }
+          `),
+        },
+      ],
+    });
+    expect(errors.some(e => e.message.includes('sourceArgs that is not a plain object'))).toBe(
+      true,
+    );
+  });
+
+  it('rejects batch @resolveTo keysArg whose root is not a source field argument', () => {
+    const result = composeAnnotatedSubgraphs([
+      {
+        name: 'books',
+        url: 'http://books/graphql',
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+            @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
+            @composeDirective(name: "@resolveTo")
+          directive @resolveTo(
+            sourceName: String
+            sourceTypeName: String
+            sourceFieldName: String
+            keyField: String
+            keysArg: String
+          ) on FIELD_DEFINITION
+          type Query {
+            books: [Book]
+            authors(ids: [ID!]!): [String]
+          }
+          type Book {
+            authorId: ID!
+            authors: [String]
+              @resolveTo(
+                sourceName: "books"
+                sourceTypeName: "Query"
+                sourceFieldName: "authors"
+                keyField: "authorId"
+                keysArg: "missing"
+              )
+          }
+        `),
+      },
+    ]);
+    expect(result.supergraphSdl).toBeUndefined();
+    expect(
+      result.errors?.some(e =>
+        e.message.includes('references unknown argument missing in field authors'),
+      ),
+    ).toBe(true);
   });
 
   it('skips the supergraph @resolveTo check when skipSupergraphValidation is set', () => {
