@@ -8,7 +8,9 @@ const opts = Opts(process.argv);
 
 let todos = [];
 
-const app = createRouter<FetchEvent>()
+type WaitUntilContext = { waitUntil(promise: Promise<unknown>): void };
+
+const app = createRouter<WaitUntilContext>()
   .route({
     path: '/todos',
     method: 'GET',

@@ -13,7 +13,7 @@ describe('OpenAPI loader: Int64 input', () => {
     createdSchema = await loadGraphQLSchemaFromOpenAPI('test', {
       async fetch(input, init) {
         const req = new Request(input, init);
-        const json = await req.json<{ id: string; name: string }>();
+        const json = (await req.json()) as { id: string; name: string };
 
         return Response.json({ name: json.name });
       },

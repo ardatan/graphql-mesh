@@ -1,4 +1,4 @@
-/// <reference types="@cloudflare/workers-types" />
+import type { KVNamespace } from '@cloudflare/workers-types';
 import { type Logger } from '@graphql-hive/logger';
 import type { KeyValueCache } from '@graphql-mesh/types';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
