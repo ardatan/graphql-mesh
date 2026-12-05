@@ -1,5 +1,5 @@
 diff --git a/dist/assemble-release-plan.cjs.dev.js b/dist/assemble-release-plan.cjs.dev.js
-index 3a37c62c975518f975c22e1b4b3974d9b325a5da..6f0e2a47086cf09fc5bf853571bef78927eed4a3 100644
+index 3a37c62c975518f975c22e1b4b3974d9b325a5da..8c9ad792d64d0e3ead287ced678d9481c06aacc6 100644
 --- a/dist/assemble-release-plan.cjs.dev.js
 +++ b/dist/assemble-release-plan.cjs.dev.js
 @@ -75,7 +75,7 @@ function incrementVersion(release, preInfo) {
@@ -11,7 +11,7 @@ index 3a37c62c975518f975c22e1b4b3974d9b325a5da..6f0e2a47086cf09fc5bf853571bef789
    }
  
    return version;
-@@ -130,38 +130,30 @@ function determineDependents({
+@@ -130,38 +130,34 @@ function determineDependents({
            depType,
            versionRange
          } of dependencyVersionRanges) {
@@ -45,6 +45,10 @@ index 3a37c62c975518f975c22e1b4b3974d9b325a5da..6f0e2a47086cf09fc5bf853571bef789
 -                    type = "none";
 +          if (['patch', 'minor', 'major'].indexOf(nextRelease.type) > ['patch', 'minor', 'major'].indexOf(type)) {
 +            type = nextRelease.type
++            // Mesh: 0.x packages must not be forced to 1.0.0 by a dependent major cascade.
++            if (type === 'major' && String(dependentPackage.packageJson.version || '').startsWith('0.')) {
++              type = 'minor';
++            }
 +          } else if ( // TODO validate this - I don't think it's right anymore
 +            (!releases.has(dependent) || releases.get(dependent).type === "none") && (config.___experimentalUnsafeOptions_WILL_CHANGE_IN_PATCH.updateInternalDependents === "always" || !semver__default['default'].satisfies(incrementVersion(nextRelease, preInfo), versionRange))) {
 +              switch (depType) {
@@ -53,8 +57,7 @@ index 3a37c62c975518f975c22e1b4b3974d9b325a5da..6f0e2a47086cf09fc5bf853571bef789
 +                case "peerDependencies":
 +                  if (type !== "major" && type !== "minor") {
 +                    type = "patch";
-                   }
--                }
++                  }
 +
 +                  break;
 +
@@ -64,7 +67,8 @@ index 3a37c62c975518f975c22e1b4b3974d9b325a5da..6f0e2a47086cf09fc5bf853571bef789
 +                    if (type !== "major" && type !== "minor" && type !== "patch") {
 +                      type = "none";
 +                    }
-+                  }
+                   }
+-                }
 +              }
              }
 -          }
@@ -72,7 +76,7 @@ index 3a37c62c975518f975c22e1b4b3974d9b325a5da..6f0e2a47086cf09fc5bf853571bef789
          }
        }
  
-@@ -174,22 +166,31 @@ function determineDependents({
+@@ -174,25 +170,42 @@ function determineDependents({
          type,
          pkgJSON: dependentPackage.packageJson
        };
@@ -97,26 +101,37 @@ index 3a37c62c975518f975c22e1b4b3974d9b325a5da..6f0e2a47086cf09fc5bf853571bef789
 -        pkgsToSearch.push(existing);
 +      if (existing) {
 +        const index = ["patch", "minor", "major"].indexOf(existing.type)
-+        if (type === "major") {
++        let nextType = type;
++        if (nextType === "major" && String(existing.oldVersion || pkgJSON.version || '').startsWith('0.')) {
++          nextType = "minor";
++        }
++        if (nextType === "major") {
 +            existing.type = "major";
-+        } else if (type === "minor" && index < 1) {
++        } else if (nextType === "minor" && index < 1) {
 +            existing.type = "minor";
-+        } else if (type === "patch" && index < 0) {
++        } else if (nextType === "patch" && index < 0) {
 +            existing.type = "patch";
 +       }
 +        // pkgsToSearch.push(existing);
        } else {
 +        updated = true;
++        let nextType = type;
++        if (nextType === "major" && String(pkgJSON.version || '').startsWith('0.')) {
++          nextType = "minor";
++        }
          let newDependent = {
            name,
-           type,
-@@ -307,20 +308,15 @@ function getHighestReleaseType(releases) {
+-          type,
++          type: nextType,
+           oldVersion: pkgJSON.version,
+           changesets: []
+         };
+@@ -307,20 +320,14 @@ function getHighestReleaseType(releases) {
    let highestReleaseType = "none";
  
    for (let release of releases) {
 -    switch (release.type) {
 -      case "major":
-+      console.log(release, release.type)
 +      if (release.type === "major") {
          return "major";
 -
@@ -152,9 +167,18 @@ index f3beb3187f56b512830d4b4ed2724fcdeca8b7d4..42d129091a4a77599e1c6b14ccd5bd85
 -}
 +// }
 diff --git a/dist/assemble-release-plan.cjs.prod.js b/dist/assemble-release-plan.cjs.prod.js
-index 87b4c104bf3fa53ba498ced6f81eda0ed4c86436..80a63646dc93d097a73acc68213ec87579a78a97 100644
+index 87b4c104bf3fa53ba498ced6f81eda0ed4c86436..4a676a223d460e20b3548edea932d89fb37e2320 100644
 --- a/dist/assemble-release-plan.cjs.prod.js
 +++ b/dist/assemble-release-plan.cjs.prod.js
+@@ -52,7 +52,7 @@ function incrementVersion(release, preInfo) {
+   if (void 0 !== preInfo && "exit" !== preInfo.state.mode) {
+     let preVersion = preInfo.preVersions.get(release.name);
+     if (void 0 === preVersion) throw new errors.InternalError(`preVersion for ${release.name} does not exist when preState is defined`);
+-    version += `-${preInfo.state.tag}.${preVersion}`;
++    version += `-next.${preVersion}`;
+   }
+   return version;
+ }
 @@ -130,7 +130,7 @@ function getDependencyVersionRanges(dependentPkgJSON, dependencyRelease) {
  }
  
@@ -164,3 +188,16 @@ index 87b4c104bf3fa53ba498ced6f81eda0ed4c86436..80a63646dc93d097a73acc68213ec875
  }
  
  function flattenReleases(changesets, packagesByName, ignoredPackages) {
+diff --git a/dist/assemble-release-plan.esm.js b/dist/assemble-release-plan.esm.js
+index c29c008dd709f07cabcb07feff86012c35a01ce5..2a11af9b3a8a63ac60562a76a3577c7833069b6b 100644
+--- a/dist/assemble-release-plan.esm.js
++++ b/dist/assemble-release-plan.esm.js
+@@ -67,7 +67,7 @@ function incrementVersion(release, preInfo) {
+     // because semver.inc with prereleases is confusing and this seems easier
+ 
+ 
+-    version += `-${preInfo.state.tag}.${preVersion}`;
++    version += `-next.${preVersion}`;
+   }
+ 
+   return version;
