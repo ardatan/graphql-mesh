@@ -46,18 +46,43 @@ Mongo / Protobuf dialects reuse `$args` / `$this` but not the full Apollo expres
 Some Mesh core directives interpolate **string** arguments at runtime (for example `@resolveTo`
 `pubsubTopic`, Connect `http` paths, and `operationHeaders`). v2 docs use only these forms:
 
-| Form           | Resolves to                                                          |
-| -------------- | -------------------------------------------------------------------- |
-| `{$env.NAME}`  | Value from the Mesh environment map                                  |
-| `{$args.name}` | Argument on the GraphQL field being resolved                         |
-| `{$context.x}` | Mesh GraphQL **execution** context (`context` in resolvers)          |
-| `{$this.field}`| Field on the parent object (`root` in resolvers)                     |
+| Form                      | Resolves to                                                 |
+| ------------------------- | ----------------------------------------------------------- |
+| `{$env.NAME}`             | Value from the Mesh environment map                         |
+| `{$args.name}`            | Argument on the GraphQL field being resolved                |
+| `{$context.x}`            | Mesh GraphQL **execution** context (`context` in resolvers) |
+| `{$this.field}`           | Field on the parent object (`root` in resolvers)            |
+| `{$request.headers.name}` | Incoming client request header **value list** (see below)   |
 
-`$context` here is the Mesh gateway execution context -- not Apollo Connectors
-[`@context`](https://www.apollographql.com/docs/graphos/connectors/context) variables. For mapping
-subgraph calls on `@resolveTo`, prefer JSONSelection binders (`$this`, `$args`, `$context`, `$env`)
-on string `sourceArgs` / `resultSelection` instead of braced strings; see
-[Directives: `@resolveTo`](/v2/directives#resolveTo).
+`$context` here is the Mesh gateway execution context, not Apollo Connectors
+[`@context`](https://www.apollographql.com/docs/graphos/connectors/context) variables.
+
+### Incoming request headers (`{$request.headers}`)
+
+Mesh reads the incoming client HTTP request the same way Apollo Connectors document
+[`$request.headers`](https://www.apollographql.com/docs/graphos/connectors/mapping/variables):
+
+- `{$request.headers.<name>}` is always a **list** of header values (`[]` when the header is
+  missing). Name lookup is **case-insensitive**. Bracket form `{$request.headers['x-custom']}` works
+  for unusual names.
+- `{$request.headers.<name>->first}` returns the first value (`undefined` when missing, so
+  `:default` and `|` modifiers still work). `->last` and `->size` are also supported on header
+  lists.
+- A placeholder that is only `{$request.headers.<name>}` returns the array. Embedded in a larger
+  string, values are joined with `", "` (HTTP list semantics).
+- Use `{$request.headers.authorization->first}` (or similar) when you need a single header string in
+  `operationHeaders`, Connect paths, or `pubsubTopic` templates.
+- `$response`, `$status`, and `$config` are **not** supported in Mesh string interpolation.
+
+```text
+Authorization: {$request.headers.authorization->first}
+X-Tenant: {$request.headers.x-tenant->first:anonymous}
+Forwarded: {$request.headers.x-forwarded-for}
+```
+
+For `@resolveTo`, prefer JSONSelection binders on string `sourceArgs` / `resultSelection` (`$this`,
+`$args`, `$context`, `$env`, `$batch`, and `$request.headers...->first` where needed) instead of
+braced `{root.*}` / `{context.*}` maps. See [Directives: `@resolveTo`](/v2/directives#resolveTo).
 
 ## Connect HTTP (`selection` + URL / body)
 

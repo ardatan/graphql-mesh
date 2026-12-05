@@ -421,17 +421,17 @@ Guide: [Schema extensions](/v2/guides/schema-extensions).
 extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
 ```
 
-| Arg                    | Meaning                                                                                         |
-| ---------------------- | ----------------------------------------------------------------------------------------------- |
-| `sourceName`           | Target subgraph name                                                                            |
-| `sourceTypeName`       | Usually `Query`                                                                                 |
-| `sourceFieldName`      | Field to call on that type                                                                      |
-| `sourceArgs`           | String [JSONSelection](#resolveTo-jsonSelection) mapping into source field arguments            |
-| `valueKeyField`        | Batch hops: field on each returned row used to match parents (order match when omitted)         |
+| Arg                    | Meaning                                                                                             |
+| ---------------------- | --------------------------------------------------------------------------------------------------- |
+| `sourceName`           | Target subgraph name                                                                                |
+| `sourceTypeName`       | Usually `Query`                                                                                     |
+| `sourceFieldName`      | Field to call on that type                                                                          |
+| `sourceArgs`           | String [JSONSelection](#resolveTo-jsonSelection) mapping into source field arguments                |
+| `valueKeyField`        | Batch hops: field on each returned row used to match parents (order match when omitted)             |
 | `resultSelection`      | JSONSelection mapping the subgraph response onto this field (Connectors-style response `selection`) |
-| `requiredSelectionSet` | Parent fields Mesh must select before delegation                                                |
-| `pubsubTopic`          | Subscription / webhook wiring without a subgraph target                                         |
-| `filterBy`             | Optional JS expression for pubsub payloads (`root`, `args`, `context`, `info`; must be `true`)  |
+| `requiredSelectionSet` | Parent fields Mesh must select before delegation                                                    |
+| `pubsubTopic`          | Subscription / webhook wiring without a subgraph target                                             |
+| `filterBy`             | Optional JS expression for pubsub payloads (`root`, `args`, `context`, `info`; must be `true`)      |
 
 <a id="resolveTo-jsonSelection" />
 
@@ -441,13 +441,14 @@ extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@
 [Connectors JSONSelection](https://www.apollographql.com/docs/graphos/connectors/mapping) (same
 dialect as <DirectiveRef name="connect" /> `selection`). Runtime binders:
 
-| Binder     | Meaning on `@resolveTo`                                                          |
-| ---------- | -------------------------------------------------------------------------------- |
-| `$this`    | Parent object (single-parent hop only)                                           |
-| `$args`    | Arguments on the field annotated with `@resolveTo`                               |
-| `$context` | Mesh GraphQL **execution** context (not Connectors `@context`)                   |
-| `$env`     | Environment map                                                                  |
-| `$batch`   | Batch hop: list of parent objects in this batch (deduped by key)                 |
+| Binder     | Meaning on `@resolveTo`                                                            |
+| ---------- | ---------------------------------------------------------------------------------- |
+| `$this`    | Parent object (single-parent hop only)                                             |
+| `$args`    | Arguments on the field annotated with `@resolveTo`                                 |
+| `$context` | Mesh GraphQL **execution** context (not Connectors `@context`)                     |
+| `$env`     | Environment map                                                                    |
+| `$batch`   | Batch hop: list of parent objects in this batch (deduped by key)                   |
+| `$request` | Incoming client HTTP request; headers are lists (`$request.headers.<name>->first`) |
 
 When the `sourceArgs` string references `$batch`, Mesh plans a **batch hop** (one subgraph call for
 all parents). Using `$this` and `$batch` in the same `sourceArgs` selection is a plan-time error.
@@ -456,8 +457,8 @@ For `resultSelection`, the root value is the subgraph delegation payload before 
 projection. Deeper JSONSelection operators (`->first`, `->match`, nested objects, lists) follow the
 Connectors mapping guide: [Selection mapping](/v2/guides/selection-mapping).
 
-Mesh also interpolates `{$env}`, `{$args}`, `{$context}`, and `{$this}` inside string args such as
-`pubsubTopic` and HTTP headers -- see
+Mesh string interpolation (`{$env}`, `{$args}`, `{$context}`, `{$this}`, `{$request.headers...}`)
+covers `pubsubTopic`, Connect paths, and `operationHeaders`. See
 [Mesh string interpolation](/v2/guides/selection-mapping#mesh-string-interpolation).
 
 ### Scenario: single-id delegation
@@ -498,9 +499,7 @@ extend type Book {
       sourceName: "authors"
       sourceTypeName: "Query"
       sourceFieldName: "authors"
-      sourceArgs: """
-      ids: $batch.authorId
-      """
+      sourceArgs: "ids: $batch.authorId"
       valueKeyField: "id"
     )
 }
@@ -525,6 +524,26 @@ extend type SearchResult {
     )
 }
 ```
+
+### Scenario: forward a client header into source args
+
+Pass the first incoming `Authorization` value into a subgraph list arg without putting it on GraphQL
+`$args`:
+
+```graphql
+extend type Query {
+  me: User
+    @resolveTo(
+      sourceName: "users"
+      sourceTypeName: "Query"
+      sourceFieldName: "currentUser"
+      sourceArgs: "token: $request.headers.authorization->first"
+    )
+}
+```
+
+Same peeling works in braced templates, for example
+`Authorization: {$request.headers.authorization->first}` on `@source` `operationHeaders`.
 
 ### Scenario: shaping the subgraph response
 
