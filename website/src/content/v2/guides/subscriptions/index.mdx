@@ -79,7 +79,8 @@ Loaders emit the directive definition with only `subgraph` and `pubsubTopic`. `f
 
 <Callout type="warning">
   `filterBy` is compiled with `new Function`, so treat subgraph SDL as trusted code. A filter that
-  throws, rejects, or returns anything other than `true` skips the event.
+  throws (including a synchronous throw), rejects, or returns anything other than `true` skips the
+  event and does not reject the subscription iterator.
 </Callout>
 
 ## Compose-only subscriptions with `@resolveTo`
