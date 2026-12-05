@@ -16,13 +16,32 @@ import {
 } from '@graphql-mesh/utils';
 import {
   asArray,
+  collectImportedLocalNames,
   constDirectiveArgsToJs,
   getImportedDirectiveName,
   getImportedLocalNameFor,
+  getLinkAsNamespace,
+  namespacedDirectiveName,
 } from './directive-utils.js';
 
 const REMOVED_PACKED_DIRECTIVE_NAME = 'extraSchemaDefinitionDirective';
 const MESH_PUBSUB_USAGE_NAMES = new Set(['pubsubOperation', 'pubsubPublish']);
+const MESH_PUBSUB_CANONICALS = ['@pubsubOperation', '@pubsubPublish'] as const;
+
+const TYPE_KINDS_FOR_PLACEMENT = new Set([
+  Kind.OBJECT_TYPE_DEFINITION,
+  Kind.OBJECT_TYPE_EXTENSION,
+  Kind.INTERFACE_TYPE_DEFINITION,
+  Kind.INTERFACE_TYPE_EXTENSION,
+  Kind.SCALAR_TYPE_DEFINITION,
+  Kind.SCALAR_TYPE_EXTENSION,
+  Kind.ENUM_TYPE_DEFINITION,
+  Kind.ENUM_TYPE_EXTENSION,
+  Kind.UNION_TYPE_DEFINITION,
+  Kind.UNION_TYPE_EXTENSION,
+  Kind.INPUT_OBJECT_TYPE_DEFINITION,
+  Kind.INPUT_OBJECT_TYPE_EXTENSION,
+]);
 
 /**
  * Reject subgraph inputs that still carry the removed `@extraSchemaDefinitionDirective`
@@ -67,6 +86,7 @@ export function validateMeshDirectivesOnDocument(
   const meshTransportLocalNames = new Set<string>();
   const meshHoistLocalNames = new Set<string>();
   const meshPubSubLocalNames = new Set<string>();
+  const externalPubSubLocalNames = new Set<string>();
   let sawPubSubUsage = false;
 
   const pushMeshError = (message: string, node?: ASTNode) => {
@@ -103,6 +123,14 @@ export function validateMeshDirectivesOnDocument(
 
       const parsed = parseMeshSpecUrl(url);
       if (!parsed) {
+        // Non-Mesh @link importing Mesh-looking names: do not treat as Mesh PubSub.
+        if (linkArgs.import != null) {
+          collectImportedLocalNames(
+            linkArgs.import,
+            MESH_PUBSUB_CANONICALS,
+            externalPubSubLocalNames,
+          );
+        }
         continue;
       }
       try {
@@ -118,13 +146,20 @@ export function validateMeshDirectivesOnDocument(
         pushMeshError((err as Error).message.replace(/^[^:]+:\s*/, ''), dir);
       }
 
+      const isCoreLink = parsed.name === 'core' || parsed.legacy;
+      const namespace = getLinkAsNamespace(args);
+      if (isCoreLink && namespace) {
+        meshHoistLocalNames.add(namespacedDirectiveName(namespace, 'hoist'));
+        meshTransportLocalNames.add(namespacedDirectiveName(namespace, 'transport'));
+      }
+
       if (linkArgs.import != null) {
         for (const entry of asArray(linkArgs.import)) {
           const hoistName = getImportedLocalNameFor(entry, '@hoist');
           if (hoistName) {
             // @hoist belongs to Mesh core. Non-core Mesh imports are rejected; only
             // core (including legacy) imports feed the pathConfig array check.
-            if (parsed.name === 'core' || parsed.legacy) {
+            if (isCoreLink) {
               meshHoistLocalNames.add(hoistName);
             } else {
               pushMeshError(
@@ -137,13 +172,8 @@ export function validateMeshDirectivesOnDocument(
           if (transportName) {
             meshTransportLocalNames.add(transportName);
           }
-          for (const canonical of ['@pubsubOperation', '@pubsubPublish'] as const) {
-            const pubSubName = getImportedLocalNameFor(entry, canonical);
-            if (pubSubName) {
-              meshPubSubLocalNames.add(pubSubName);
-            }
-          }
         }
+        collectImportedLocalNames(linkArgs.import, MESH_PUBSUB_CANONICALS, meshPubSubLocalNames);
       }
 
       if (parsed.name === 'core' && !parsed.legacy && linkArgs.import != null) {
@@ -167,13 +197,13 @@ export function validateMeshDirectivesOnDocument(
   const isMeshTransportName = (name: string) =>
     meshTransportLocalNames.has(name) || (name === 'transport' && !hasPublicNonSchemaTransportDef);
   // Mesh PubSub is FIELD_DEFINITION-only. Linked imports (including aliases) count as
-  // Mesh; bare legacy names count only when the local definition is absent or
-  // FIELD_DEFINITION-only, so a user-defined @pubsubPublish on INTERFACE is not Mesh.
+  // Mesh; bare legacy names count only when not imported from a non-Mesh @link and the
+  // local definition is absent or FIELD_DEFINITION-only.
   const isMeshPubSubName = (name: string) => {
     if (meshPubSubLocalNames.has(name)) {
       return true;
     }
-    if (!MESH_PUBSUB_USAGE_NAMES.has(name)) {
+    if (!MESH_PUBSUB_USAGE_NAMES.has(name) || externalPubSubLocalNames.has(name)) {
       return false;
     }
     const def = directiveDefs.get(name);
@@ -189,12 +219,7 @@ export function validateMeshDirectivesOnDocument(
       }
       continue;
     }
-    if (
-      def.kind !== Kind.OBJECT_TYPE_DEFINITION &&
-      def.kind !== Kind.OBJECT_TYPE_EXTENSION &&
-      def.kind !== Kind.INTERFACE_TYPE_DEFINITION &&
-      def.kind !== Kind.INTERFACE_TYPE_EXTENSION
-    ) {
+    if (!TYPE_KINDS_FOR_PLACEMENT.has(def.kind) || !('name' in def) || !def.name) {
       continue;
     }
     const typeName = def.name.value;
@@ -206,7 +231,13 @@ export function validateMeshDirectivesOnDocument(
         pushMeshError(`@transport is SCHEMA-only; found on type "${typeName}"`, dir);
       }
     }
-    for (const field of def.fields || []) {
+    if (!('fields' in def) || !def.fields) {
+      continue;
+    }
+    for (const field of def.fields) {
+      if (field.kind !== Kind.FIELD_DEFINITION && field.kind !== Kind.INPUT_VALUE_DEFINITION) {
+        continue;
+      }
       const fieldName = field.name.value;
       for (const dir of field.directives || []) {
         if (isMeshPubSubName(dir.name.value)) {

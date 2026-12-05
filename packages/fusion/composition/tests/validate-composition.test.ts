@@ -174,6 +174,75 @@ describe('shared subgraph directive validation', () => {
     ).toBe(true);
   });
 
+  it('checks pathConfig on namespaced @mesh__hoist from a core link with as and no import', () => {
+    const result = composeAnnotatedSubgraphs([
+      {
+        name: 'a',
+        url: 'http://a/graphql',
+        typeDefs: parse(/* GraphQL */ `
+          extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", as: "mesh")
+          scalar HoistPathConfig
+          directive @mesh__hoist(pathConfig: HoistPathConfig) on FIELD_DEFINITION
+          type Query {
+            name: String @mesh__hoist(pathConfig: "user.name")
+          }
+        `),
+      },
+    ]);
+    expect(result.supergraphSdl).toBeUndefined();
+    expect(
+      result.errors?.some(e =>
+        e.message.includes('@hoist.pathConfig must be an array on Query.name'),
+      ),
+    ).toBe(true);
+  });
+
+  it('does not require a Mesh pubsub @link for @pubsubPublish imported from a non-Mesh spec', () => {
+    const result = composeAnnotatedSubgraphs([
+      {
+        name: 'a',
+        url: 'http://a/graphql',
+        typeDefs: parse(/* GraphQL */ `
+          extend schema @link(url: "https://example.com/events/v1.0", import: ["@pubsubPublish"])
+          directive @link(url: String!, import: [String]) repeatable on SCHEMA
+          directive @pubsubPublish(topic: String!) on FIELD_DEFINITION
+          type Query {
+            ok: Boolean
+          }
+          type Mutation {
+            createItem: String @pubsubPublish(topic: "item_created")
+          }
+        `),
+      },
+    ]);
+    expect(result.errors).toBeUndefined();
+    expect(result.supergraphSdl).toBeDefined();
+  });
+
+  it('rejects linked Mesh @transport on a scalar', () => {
+    const result = composeAnnotatedSubgraphs([
+      {
+        name: 'a',
+        url: 'http://a/graphql',
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+          directive @transport(kind: String!) repeatable on SCHEMA
+          scalar Token @transport(kind: "http")
+          type Query {
+            token: Token
+          }
+        `),
+      },
+    ]);
+    expect(result.supergraphSdl).toBeUndefined();
+    expect(
+      result.errors?.some(e =>
+        e.message.includes('@transport is SCHEMA-only; found on type "Token"'),
+      ),
+    ).toBe(true);
+  });
+
   it('does not treat an unlinked user-defined @pubsubPublish on INTERFACE as Mesh PubSub', () => {
     const result = composeAnnotatedSubgraphs([
       {

@@ -36,6 +36,37 @@ export function getImportedLocalNameFor(entry: unknown, canonicalName: string): 
   return undefined;
 }
 
+/** `@link(as:)` namespace without a leading `@`, or `undefined` when absent. */
+export function getLinkAsNamespace(linkArgs: Record<string, unknown>): string | undefined {
+  const as = linkArgs.as;
+  if (typeof as !== 'string' || as.length === 0) {
+    return undefined;
+  }
+  return as.startsWith('@') ? as.slice(1) : as;
+}
+
+/** Apollo Federation `@link` namespaced form, e.g. `mesh` + `hoist` → `mesh__hoist`. */
+export function namespacedDirectiveName(namespace: string, bareName: string): string {
+  const bare = bareName.startsWith('@') ? bareName.slice(1) : bareName;
+  return `${namespace}__${bare}`;
+}
+
+/** Collect local names for the given canonical imports from a `@link` import list. */
+export function collectImportedLocalNames(
+  importList: unknown,
+  canonicalNames: readonly string[],
+  into: Set<string>,
+): void {
+  for (const entry of asArray(importList)) {
+    for (const canonical of canonicalNames) {
+      const local = getImportedLocalNameFor(entry, canonical);
+      if (local) {
+        into.add(local);
+      }
+    }
+  }
+}
+
 export function constDirectiveArgsToJs(directive: ConstDirectiveNode): Record<string, unknown> {
   const out: Record<string, unknown> = Object.create(null);
   for (const arg of directive.arguments || []) {
