@@ -32,6 +32,7 @@ import { useResponseCache } from '@graphql-yoga/plugin-response-cache';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import {
   applyCacheTagExecuteHooks,
+  createEntityCacheSubgraphHook,
   invalidateResponseCacheByEntities,
   invalidateResponseCacheByTags,
   writeResponseCacheEntry,
@@ -642,6 +643,13 @@ export type ResponseCacheConfig = Omit<UseResponseCacheParameter, 'cache'> & {
    * ```
    */
   cache: KeyValueCache;
+  /**
+   * When true, also cache complete per-subgraph ExecutionResults (opt-in entity /
+   * subgraph response cache) keyed by subgraph name + operation hash. Default remains
+   * full-operation response caching only. Limits: static tags only, no subscriptions /
+   * async iterables, and no `{$key.*}` evaluation on the subgraph path yet.
+   */
+  entityCache?: boolean;
 };
 
 /**
@@ -918,5 +926,22 @@ export default function useMeshResponseCache(
       };
     }
   };
+
+  const entityCacheEnabled =
+    'entityCache' in options && (options as ResponseCacheConfig).entityCache === true;
+  const entityCacheTtlMs =
+    Number.isFinite(configuredGlobalTtl) && configuredGlobalTtl !== Number.POSITIVE_INFINITY
+      ? configuredGlobalTtl
+      : 60_000;
+  const onSubgraphExecute = createEntityCacheSubgraphHook({
+    meshCache: options.cache as KeyValueCache,
+    ttlMs: entityCacheTtlMs,
+    enabled: entityCacheEnabled,
+  });
+  if (onSubgraphExecute) {
+    (plugin as GatewayPlugin & { onSubgraphExecute?: typeof onSubgraphExecute }).onSubgraphExecute =
+      onSubgraphExecute;
+  }
+
   return plugin;
 }

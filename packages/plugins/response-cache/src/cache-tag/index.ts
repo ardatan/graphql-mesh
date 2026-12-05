@@ -15,6 +15,11 @@ export { createResponseIndexEntry, deleteExactKeys, getCacheTagEntryId } from '.
 export { invalidateResponseCacheByEntities, invalidateResponseCacheByTags } from './invalidate.js';
 export { writeResponseCacheEntry } from './write.js';
 export {
+  buildSubgraphEntityCacheKey,
+  createEntityCacheSubgraphHook,
+  ENTITY_CACHE_ID_PREFIX,
+} from './entity-cache.js';
+export {
   parseCacheTagTemplate,
   type CacheTagTemplatePart,
   type ParsedCacheTagTemplate,
