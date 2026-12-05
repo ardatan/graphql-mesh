@@ -80,8 +80,9 @@ describe('resolveAbstractObjectType isTypeOf ordering and rejections', () => {
       const pending = resolveAbstractObjectType(schema, abstractType, { id: '1' }, {}, info);
       expect(isPromise(pending)).toBe(true);
       rejectSecond(new Error('second-isTypeOf-failed'));
-      await Promise.resolve();
-      await Promise.resolve();
+      await new Promise<void>(resolve => {
+        setImmediate(resolve);
+      });
       expect(unhandled).toEqual([]);
       settleFirst(true);
       await expect(pending).resolves.toMatchObject({ name: 'First' });

@@ -14,7 +14,7 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
-import type { StitchingInfo } from '@graphql-tools/delegate';
+import { getGraphQLResolveInfo, type StitchingInfo } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import {
   fakePromise,
@@ -258,6 +258,12 @@ function abstractEventMissingConcreteType(
   );
 }
 
+type SubscriptionCancelHandle = {
+  isCancelled: () => boolean;
+  /** Register an in-flight event ctx so return() can set abortRemainingHops. */
+  track: (ctx: BackboneExecutionContext) => () => void;
+};
+
 /**
  * Write one event payload under `responseKey`, hydrate missing entity fields
  * (classic pubsub merge: keep event leaves, fetch only missing / nested), and
@@ -273,15 +279,16 @@ function applyEventAndContinue(
   rawPayload: unknown,
   fieldType: GraphQLOutputType | undefined,
   schedule?: StitchPlanSchedule,
-  isCancelled?: () => boolean,
+  cancel?: SubscriptionCancelHandle,
 ): MaybePromise<ExecutionResult> {
   // Resolvers that read `info.rootValue` (e.g. envelope `kind` via `result`)
   // need the published event, not the request-level root. filterBy keeps the
-  // setup stub from `buildSubscribeInfoStub`.
-  const eventInfo: GraphQLResolveInfo = {
+  // setup stub from `buildSubscribeInfoStub`. Attach v17 helpers so async
+  // resolveType / isTypeOf can read getAbortSignal / getAsyncHelpers.
+  const eventInfo = getGraphQLResolveInfo({
     ...info,
     rootValue: rawPayload,
-  };
+  })!;
   const stampItemErrors: GraphQLError[] = [];
   return handleMaybePromise(
     () =>
@@ -294,20 +301,13 @@ function applyEventAndContinue(
         {
           alwaysClone: true,
           stampConcrete: true,
-          onItemError: (index, error) => {
+          onItemError: (pathIndices, error) => {
             stampItemErrors.push(
-              error instanceof GraphQLError
-                ? error.path == null || error.path.length === 0
-                  ? new GraphQLError(error.message, {
-                      nodes: error.nodes ?? [node.fieldNode],
-                      path: [node.responseKey, index],
-                      originalError: error.originalError ?? error,
-                      extensions: error.extensions,
-                    })
-                  : error
+              error instanceof GraphQLError && error.path != null && error.path.length > 0
+                ? error
                 : new GraphQLError(error instanceof Error ? error.message : String(error), {
                     nodes: [node.fieldNode],
-                    path: [node.responseKey, index],
+                    path: [node.responseKey, ...pathIndices],
                     originalError: error instanceof Error ? error : undefined,
                   }),
             );
@@ -315,7 +315,7 @@ function applyEventAndContinue(
         },
       ),
     payload => {
-      if (isCancelled?.()) {
+      if (cancel?.isCancelled()) {
         return { data: null };
       }
       const missingConcrete = abstractEventMissingConcreteType(
@@ -335,11 +335,13 @@ function applyEventAndContinue(
         entityForks: undefined,
         abortRemainingHops: false,
       };
+      const untrack = cancel?.track(ctx);
 
       setBackboneStatus(ctx.contextValue, BackboneStatus.EXECUTING);
       return handleMaybePromise(
         () => {
-          if (isCancelled?.()) {
+          if (cancel?.isCancelled()) {
+            ctx.abortRemainingHops = true;
             return undefined;
           }
           // Missing-field hydration keeps event payload leaves (e.g. edfs publishes
@@ -358,9 +360,15 @@ function applyEventAndContinue(
                   eventInfo,
                   stitchingInfo,
                   node.fieldNodesByField,
+                  {
+                    onTypeError: error => {
+                      ctx.errors.push(error);
+                    },
+                  },
                 ),
               hydrated => {
-                if (isCancelled?.()) {
+                if (cancel?.isCancelled()) {
+                  ctx.abortRemainingHops = true;
                   return undefined;
                 }
                 ctx.data[node.responseKey] = hydrated;
@@ -379,8 +387,21 @@ function applyEventAndContinue(
           }
           return node.continue ? executeDataflowPlan(node.continue, ctx, schedule) : undefined;
         },
-        () => (isCancelled?.() ? { data: null } : finalizeRootResult(ctx)),
-        undefined,
+        () => {
+          untrack?.();
+          if (cancel?.isCancelled()) {
+            ctx.abortRemainingHops = true;
+            return { data: null };
+          }
+          return finalizeRootResult(ctx);
+        },
+        // Hop / source-read failures stay rejected so the pull loop can
+        // terminate and close the source. Type-stamp failures are recorded on
+        // the event via onTypeError / onItemError and do not reject here.
+        err => {
+          untrack?.();
+          throw err instanceof Error ? err : new Error(String(err));
+        },
         () => {
           setBackboneStatus(ctx.contextValue, BackboneStatus.HYDRATED);
         },
@@ -475,32 +496,40 @@ export function executeSubscription(
   };
 
   // Cancellation is closed over below; onEvent reads the live flag so a stamp
-  // that settles after return() skips hydration / continuation work.
+  // that settles after return() skips hydration / continuation work. In-flight
+  // event contexts receive abortRemainingHops so continue hops stop pumping.
   let streamCancelled = false;
+  const activeEventCtxs = new Set<BackboneExecutionContext>();
+  const cancel: SubscriptionCancelHandle = {
+    isCancelled: () => streamCancelled,
+    track: eventCtx => {
+      activeEventCtxs.add(eventCtx);
+      return () => {
+        activeEventCtxs.delete(eventCtx);
+      };
+    },
+  };
   const onEvent = (rawPayload: unknown): MaybePromise<ExecutionResult> =>
-    applyEventAndContinue(
-      node,
-      ctx,
-      info,
-      rawPayload,
-      field?.type,
-      schedule,
-      () => streamCancelled,
-    );
+    applyEventAndContinue(node, ctx, info, rawPayload, field?.type, schedule, cancel);
 
   // One pull loop for filtered and unfiltered streams: events can resolve
   // after return(), filterBy may be async, and a failed hydration ends the
   // stream (closing the source) instead of leaking its listener.
   return {
     [Symbol.asyncIterator]() {
-      // `closed`: consumer cancelled (return() / throw() / terminal error) and
-      // pending events are dropped. `sourceEnded`: the source finished; it only
-      // stops new pulls, events already accepted still finish hydration.
+      // `closed`: this iterator view cancelled (return() / throw() / terminal
+      // error). `streamCancelled` is shared across iterator views so a cancel
+      // on A also drops delivery for B waiting on the same event stamp.
+      // `sourceEnded`: the source finished; it only stops new pulls, events
+      // already accepted still finish hydration unless cancelled.
       let closed = false;
       let sourceEnded = false;
       const markClosed = () => {
         closed = true;
         streamCancelled = true;
+        for (const eventCtx of activeEventCtxs) {
+          eventCtx.abortRemainingHops = true;
+        }
       };
 
       const done = (): IteratorResult<ExecutionResult> => ({
@@ -558,10 +587,13 @@ export function executeSubscription(
                 }
                 return handleMaybePromise(
                   () => onEvent(step.value),
-                  // return() may land mid-hydration: drop the event, not deliver it.
-                  value => (closed ? done() : { done: false as const, value }),
+                  // return() on any iterator view may land mid-hydration: drop
+                  // the event for every view that shares streamCancelled.
+                  value => (closed || streamCancelled ? done() : { done: false as const, value }),
                   // A rejection after cancellation must not terminate again.
-                  err => (closed ? done() : terminate(err)),
+                  // Source-read failures stay on the terminal path; type-stamp
+                  // failures are converted to event results inside onEvent.
+                  err => (closed || streamCancelled ? done() : terminate(err)),
                 );
               },
             );

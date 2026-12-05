@@ -157,10 +157,14 @@ function nestedSelectionArgsConflict(
   depSelections: readonly SelectionNode[],
   clientSelections: readonly SelectionNode[],
   fragments: Record<string, FragmentDefinitionNode> = {},
+  varsForDirectives?: VariableValues,
 ): boolean {
   const clientFieldsByKey = new Map<string, FieldNode[]>();
   const collectClientFields = (selections: readonly SelectionNode[]): void => {
     for (const selection of selections) {
+      if (varsForDirectives != null && !shouldIncludeNode(varsForDirectives, selection)) {
+        continue;
+      }
       if (selection.kind === Kind.FIELD) {
         const key = selection.alias?.value ?? selection.name.value;
         const list = clientFieldsByKey.get(key);
@@ -181,9 +185,17 @@ function nestedSelectionArgsConflict(
   };
   collectClientFields(clientSelections);
   for (const selection of depSelections) {
+    if (varsForDirectives != null && !shouldIncludeNode(varsForDirectives, selection)) {
+      continue;
+    }
     if (selection.kind === Kind.INLINE_FRAGMENT) {
       if (
-        nestedSelectionArgsConflict(selection.selectionSet.selections, clientSelections, fragments)
+        nestedSelectionArgsConflict(
+          selection.selectionSet.selections,
+          clientSelections,
+          fragments,
+          varsForDirectives,
+        )
       ) {
         return true;
       }
@@ -193,7 +205,12 @@ function nestedSelectionArgsConflict(
       const fragment = fragments[selection.name.value];
       if (
         fragment &&
-        nestedSelectionArgsConflict(fragment.selectionSet.selections, clientSelections, fragments)
+        nestedSelectionArgsConflict(
+          fragment.selectionSet.selections,
+          clientSelections,
+          fragments,
+          varsForDirectives,
+        )
       ) {
         return true;
       }
@@ -218,6 +235,7 @@ function nestedSelectionArgsConflict(
           selection.selectionSet.selections,
           nestedClientSelections,
           fragments,
+          varsForDirectives,
         )
       ) {
         return true;
@@ -539,6 +557,7 @@ function resolveOne<TContext extends Record<string, any>>(
             dep.selectionSet.selections,
             nestedClientSelections,
             info.fragments,
+            varsForDirectives,
           )
         ) {
           dependencyMissing.push(dep);

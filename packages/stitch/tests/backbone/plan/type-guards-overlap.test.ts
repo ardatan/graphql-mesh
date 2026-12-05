@@ -5,6 +5,7 @@ import {
   type FieldNode,
   type SelectionSetNode,
 } from 'graphql';
+import { getVariableValues } from '@graphql-tools/delegate';
 import {
   fieldSelectionCovers,
   selectionSetCovers,
@@ -73,6 +74,24 @@ describe('ancestor type guard overlap and selection coverage', () => {
         abstractField.selectionSet as SelectionSetNode,
       ),
     ).toBe(true);
+  });
+
+  it('does not count skipped source fields or unproven typed fragments as coverage', () => {
+    const needed = (parse('{ author { id } }').definitions[0] as any).selectionSet
+      .selections[0] as FieldNode;
+    const skippedId = (
+      parse('query ($withId: Boolean!) { author { name id @include(if: $withId) } }')
+        .definitions[0] as any
+    ).selectionSet.selections[0] as FieldNode;
+    const typedFragmentOnly = (
+      parse('{ author { name ... on Person { id } } }').definitions[0] as any
+    ).selectionSet.selections[0] as FieldNode;
+
+    expect(fieldSelectionCovers(skippedId, needed, getVariableValues({ withId: false }))).toBe(
+      false,
+    );
+    expect(fieldSelectionCovers(skippedId, needed, getVariableValues({ withId: true }))).toBe(true);
+    expect(fieldSelectionCovers(typedFragmentOnly, needed)).toBe(false);
   });
 
   it('treats Overlap as a concrete subtype of both A and B', () => {

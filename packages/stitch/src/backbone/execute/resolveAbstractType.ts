@@ -115,9 +115,10 @@ export function resolveAbstractObjectType(
 
 /**
  * Synchronous variant for result projection when a value still lacks
- * `__typename`. Never invokes `resolveType` (callers must stamp via the async
- * path first). Only sync `isTypeOf` is consulted; async predicates are
- * observed and ignored so their rejections cannot crash Node.
+ * `__typename`. Prefers sync `resolveType`, then sync `isTypeOf`. Async
+ * resolvers are observed and ignored so their rejections cannot crash Node;
+ * callers that need async resolution must stamp via
+ * {@link resolveAbstractObjectType} before projection.
  */
 export function resolveAbstractObjectTypeSync(
   schema: GraphQLSchema,
@@ -128,6 +129,17 @@ export function resolveAbstractObjectTypeSync(
 ): GraphQLObjectType | undefined {
   if (typeof value.__typename === 'string') {
     return toConcreteSubType(schema, abstractType, value.__typename);
+  }
+  if (typeof abstractType.resolveType === 'function') {
+    const resolved = abstractType.resolveType(value, context, info, abstractType);
+    if (isPromise(resolved)) {
+      observeRejection(resolved);
+    } else {
+      const concrete = toConcreteSubType(schema, abstractType, resolved);
+      if (concrete != null) {
+        return concrete;
+      }
+    }
   }
   for (const candidate of schema.getPossibleTypes(abstractType)) {
     if (typeof candidate.isTypeOf !== 'function') {

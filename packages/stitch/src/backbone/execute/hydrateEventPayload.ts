@@ -36,6 +36,31 @@ function pathKeys(path: { prev?: any; key: string | number } | undefined): Array
   return keys;
 }
 
+function locateTypeError(
+  error: unknown,
+  path: ReadonlyArray<string | number>,
+  nodes?: ReadonlyArray<FieldNode>,
+): GraphQLError {
+  if (error instanceof GraphQLError) {
+    if (error.path != null && error.path.length > 0) {
+      return error;
+    }
+    return new GraphQLError(error.message, {
+      nodes: error.nodes ?? nodes,
+      source: error.source,
+      positions: error.positions,
+      path: [...path],
+      originalError: error.originalError ?? error,
+      extensions: error.extensions,
+    });
+  }
+  return new GraphQLError(error instanceof Error ? error.message : String(error), {
+    nodes,
+    path: [...path],
+    originalError: error instanceof Error ? error : undefined,
+  });
+}
+
 /**
  * Shallow own-property copy that keeps prototype, symbols and non-enumerable
  * annotations (ExternalObject markers) and drops frozen / read-only flags, so
@@ -166,6 +191,21 @@ export function defineDataProperty(
   });
 }
 
+export type StampEventTypenameOptions = {
+  alwaysClone?: boolean;
+  stampConcrete?: boolean;
+  /**
+   * Indices already walked under `info.path` for nested lists
+   * (`events[1][0]` -> `[1, 0]`).
+   */
+  pathIndices?: ReadonlyArray<string | number>;
+  /**
+   * Collect path-located errors for nullable list items that failed typing.
+   * `pathIndices` is relative to `info.path` (nested list indices only).
+   */
+  onItemError?: (pathIndices: ReadonlyArray<string | number>, error: unknown) => void;
+};
+
 /**
  * Stamp a resolved `__typename` onto event payload records (single objects or
  * nested lists) without mutating publisher-owned objects. Concrete fields stamp
@@ -179,12 +219,7 @@ export function stampEventTypename(
   schema: GraphQLSchema,
   context: unknown,
   info: GraphQLResolveInfo,
-  opts?: {
-    alwaysClone?: boolean;
-    stampConcrete?: boolean;
-    /** Collect path-located errors for nullable list items that failed typing. */
-    onItemError?: (index: number, error: unknown) => void;
-  },
+  opts?: StampEventTypenameOptions,
 ): MaybePromise<unknown> {
   if (payload == null || typeof payload !== 'object') {
     return payload;
@@ -200,23 +235,32 @@ export function stampEventTypename(
     const itemType =
       listType != null && isListType(listType) ? (listType.ofType as GraphQLOutputType) : fieldType;
     const itemNonNull = itemType != null && isNonNullType(itemType);
+    const parentIndices = opts?.pathIndices ?? [];
     let changed = false;
     const mapped: unknown[] = [];
     try {
       for (let index = 0; index < payload.length; index++) {
         const item = payload[index];
+        const itemPath = [...parentIndices, index];
         try {
-          const next = stampEventTypename(item, itemType, schema, context, info, opts);
+          const next = stampEventTypename(item, itemType, schema, context, info, {
+            ...opts,
+            pathIndices: itemPath,
+          });
           if (next !== item) {
             changed = true;
           }
           mapped.push(next);
         } catch (error) {
           void Promise.allSettled(mapped.filter(isPromise));
+          const located = locateTypeError(error, [
+            ...(info.path ? pathKeys(info.path) : []),
+            ...itemPath,
+          ]);
           if (itemNonNull) {
-            throw error;
+            throw located;
           }
-          opts?.onItemError?.(index, error);
+          opts?.onItemError?.(itemPath, located);
           changed = true;
           mapped.push(null);
         }
@@ -229,22 +273,22 @@ export function stampEventTypename(
     }
     if (mapped.some(isPromise)) {
       return Promise.all(
-        mapped.map((entry, index) =>
-          isPromise(entry)
+        mapped.map((entry, index) => {
+          const itemPath = [...parentIndices, index];
+          return isPromise(entry)
             ? entry.then(undefined, error => {
+                const located = locateTypeError(error, [
+                  ...(info.path ? pathKeys(info.path) : []),
+                  ...itemPath,
+                ]);
                 if (itemNonNull) {
-                  throw error instanceof GraphQLError
-                    ? error
-                    : new GraphQLError(error instanceof Error ? error.message : String(error), {
-                        path: [...(info.path ? pathKeys(info.path) : []), index],
-                        originalError: error instanceof Error ? error : undefined,
-                      });
+                  throw located;
                 }
-                opts?.onItemError?.(index, error);
+                opts?.onItemError?.(itemPath, located);
                 return null;
               })
-            : entry,
-        ),
+            : entry;
+        }),
       );
     }
     return changed || opts?.alwaysClone ? mapped : payload;
@@ -280,6 +324,14 @@ export function stampEventTypename(
   return opts?.alwaysClone ? cloneRecord(obj) : obj;
 }
 
+export type HydrateEventPayloadOptions = {
+  /**
+   * Record path-located type-resolution failures (nullable fields / list
+   * items) without rejecting the hydration promise.
+   */
+  onTypeError?: (error: GraphQLError) => void;
+};
+
 /**
  * Hydrate a plain payload (e.g. a pubsub event) against the stitched schema:
  * missing-field merge for merged return types (payload leaves win), then
@@ -293,15 +345,39 @@ export function hydrateEventPayload(
   info: GraphQLResolveInfo,
   stitchingInfo: StitchingInfo,
   fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
+  opts?: HydrateEventPayloadOptions,
 ): MaybePromise<unknown> {
   const returnType = getNamedType(info.returnType);
   const shouldMerge =
     stitchingInfo.mergedTypes[returnType.name] != null || isAbstractType(returnType);
+  const stampOpts: StampEventTypenameOptions | undefined =
+    opts?.onTypeError != null
+      ? {
+          onItemError: (pathIndices, error) => {
+            opts.onTypeError!(
+              locateTypeError(error, [...(info.path ? pathKeys(info.path) : []), ...pathIndices]),
+            );
+          },
+        }
+      : undefined;
   return handleMaybePromise(
-    () =>
-      isAbstractType(returnType)
-        ? stampEventTypename(value, info.returnType, info.schema, context, info)
-        : value,
+    () => {
+      if (!isAbstractType(returnType)) {
+        return value;
+      }
+      return handleMaybePromise(
+        () => stampEventTypename(value, info.returnType, info.schema, context, info, stampOpts),
+        stamped => stamped,
+        err => {
+          const located = locateTypeError(err, info.path ? pathKeys(info.path) : []);
+          if (isNonNullType(info.returnType)) {
+            throw located;
+          }
+          opts?.onTypeError?.(located);
+          return null;
+        },
+      );
+    },
     typedValue =>
       handleMaybePromise(
         () =>
@@ -316,7 +392,7 @@ export function hydrateEventPayload(
               )
             : typedValue,
         hydrated =>
-          hydrateNestedSelections(hydrated, context, info, stitchingInfo, fieldNodesByField),
+          hydrateNestedSelections(hydrated, context, info, stitchingInfo, fieldNodesByField, opts),
       ),
   );
 }
@@ -327,6 +403,7 @@ function hydrateNestedSelections(
   info: GraphQLResolveInfo,
   stitchingInfo: StitchingInfo,
   fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
+  opts?: HydrateEventPayloadOptions,
 ): MaybePromise<unknown> {
   if (value == null || typeof value !== 'object') {
     return value;
@@ -335,7 +412,7 @@ function hydrateNestedSelections(
     // resolveLocalFieldResult maps lists to per-item (possibly pending) values.
     const settle = (items: unknown[]): MaybePromise<unknown[]> => {
       const mapped = items.map(item =>
-        hydrateNestedSelections(item, context, info, stitchingInfo, fieldNodesByField),
+        hydrateNestedSelections(item, context, info, stitchingInfo, fieldNodesByField, opts),
       );
       return mapped.some(isPromise) ? Promise.all(mapped) : mapped;
     };
@@ -438,6 +515,7 @@ function hydrateNestedSelections(
               nestedInfo,
               stitchingInfo,
               fieldNodesByField,
+              opts,
             ),
           hydrated => {
             if (hydrated !== objectValue[payloadKey]) {
