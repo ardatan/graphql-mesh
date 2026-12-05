@@ -43,11 +43,11 @@ The subgraph owns the data, so it knows how long a `Product` or a `Query.topProd
 valid. Putting the directive in subgraph SDL keeps that knowledge next to the schema it describes,
 and composition carries it to the gateway. Hive Gateway compares three ways to use `@cacheControl`:
 
-| Where the directive is handled                                                                         | Calls to the subgraph for a cached result                                                        | Invalidation by mutations                                                    |
-| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| Subgraph on Apollo Server, using the HTTP `Cache-Control` header and the gateway HTTP caching plugin   | None until the TTL in the header expires                                                         | Not available. Wait for the TTL or reset the gateway cache manually          |
-| Subgraph on GraphQL Yoga with its response cache plugin, using the `ETag` header                       | Still one HTTP request per GraphQL request, answered with `304` and no body                      | Yes. A changed value changes the `ETag`, so the gateway drops its copy       |
-| `@cacheControl` kept in the supergraph with `@composeDirective`, handled by the gateway response cache | None until the TTL in the directive expires. The gateway also skips query planning and execution | Yes. The gateway invalidates cached responses directly from mutation results |
+| Where the directive is handled                                                                         | Calls to the subgraph for a cached result                                                        | Invalidation by mutations                                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Subgraph on Apollo Server, using the HTTP `Cache-Control` header and the gateway HTTP caching plugin   | None until the TTL in the header expires                                                         | Not available. Wait for the TTL or reset the gateway cache manually                                                                                                                     |
+| Subgraph on GraphQL Yoga with its response cache plugin, using the `ETag` header                       | Still one HTTP request per GraphQL request, answered with `304` and no body                      | Yes. Yoga sets `ETag` to the operation cache key (query, variables, session). Mutation invalidation removes the subgraph cache entry so the next conditional request must execute again |
+| `@cacheControl` kept in the supergraph with `@composeDirective`, handled by the gateway response cache | None until the TTL in the directive expires. The gateway also skips query planning and execution | Yes. The gateway invalidates cached responses directly from mutation results                                                                                                            |
 
 The third row is the recommended setup. It is the only one that avoids the extra HTTP calls and
 invalidates automatically, and it works with a subgraph on any server implementation, because the
@@ -111,8 +111,9 @@ infinite TTL counts as no constraint.
    collects the TTL of every type and field it contains.
 4. **Store.** The **lowest** TTL found wins. If none of them sets a TTL, the global `ttl` option
    applies, which by default never expires. A TTL of `0` skips caching. A `NaN` TTL is ignored and
-   an infinite one counts as no constraint. Results with errors are never cached, and introspection
-   is never cached.
+   an infinite one counts as no constraint. Results with errors are never cached. Envelop 10.0.1
+   sets a built-in zero TTL for `Query.__schema` only; a `__type(name:)` query can still be cached
+   unless you also set `Query.__type` to `0`.
 5. **Shorten by upstream header.** If a subgraph response carries `Cache-Control` with `max-age` or
    `s-maxage`, that value can only shorten the TTL, never extend it.
 6. **Invalidate.** A mutation result is scanned for entities (`__typename` plus the `id` field;

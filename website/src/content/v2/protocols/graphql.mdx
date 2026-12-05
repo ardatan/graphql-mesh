@@ -43,6 +43,11 @@ export const composeConfig = defineComposeConfig({
         endpoint: 'http://localhost:4001/graphql',
         // Optional: SDL file or URL instead of introspection
         // source: './users.graphql',
+        // Introspection (compose) when `source` is omitted
+        schemaHeaders: {
+          Authorization: 'Bearer {$env.USERS_TOKEN}'
+        },
+        // Runtime operation requests
         operationHeaders: {
           Authorization: 'Bearer {$env.USERS_TOKEN}'
         },

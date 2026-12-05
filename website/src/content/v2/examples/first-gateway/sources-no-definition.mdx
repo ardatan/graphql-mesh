@@ -172,7 +172,7 @@ Emitted subgraph SDL looks roughly like:
 
 ```graphql filename="subgraph (illustrative)"
 type Query {
-  book(id: ID): query_book
+  book(id: String): query_book
 }
 
 type query_book {
@@ -225,7 +225,7 @@ Which produces:
 
 ```graphql
 type Query {
-  book(id: ID): Book
+  book(id: String): Book
 }
 
 type Book {
@@ -240,13 +240,14 @@ Request bodies use the matching `requestTypeName` (see Mutations below).
 
 ### Query / Mutation arguments
 
-Path interpolation already introduces args. Mesh defaults arg GraphQL types to `ID`.
+Path interpolation already introduces args. Without `argTypeMap`, Mesh maps each interpolated
+argument to GraphQL `String` (from a JSON Schema `string`).
 
 If Books added search:
 
 `GET /books/search?q=<query>&categoryId=<categoryId>`
 
-you may need `query: String!` instead of `ID`. Use `argTypeMap`:
+mark a required string with `argTypeMap` (the default is still `String`, but nullable):
 
 ```ts
 {
@@ -264,7 +265,7 @@ you may need `query: String!` instead of `ID`. Use `argTypeMap`:
 }
 ```
 
-That yields `Query.search(query: String!, categoryId: ID)`.
+That yields `Query.search(query: String!, categoryId: String)`.
 
 ### Mutations
 
@@ -277,9 +278,13 @@ That yields `Query.search(query: String!, categoryId: ID)`.
   path: '/books',
   method: 'POST',
   requestSample: './samples/add-book-request.json',
+  requestTypeName: 'AddBookInput',
   responseSample: './samples/add-book-response.json'
 }
 ```
+
+`requestSample` creates an `input` argument (the `/books` path has no path args). Compose yields
+something like `Mutation.addBook(input: AddBookInput_Input)`.
 
 ### Multiple response shapes
 
@@ -327,6 +332,7 @@ Example `POST /books` responses:
   path: '/books',
   method: 'POST',
   requestSample: './samples/add-book-request.json',
+  requestTypeName: 'AddBookInput',
   responseSchema: './schemas/add-book-response.json#/definitions/AddBookOutput'
 }
 ```
@@ -383,7 +389,13 @@ Compose then yields a union similar to:
 
 ```graphql
 type Mutation {
-  addBook(id: ID): AddBookOutput
+  addBook(input: AddBookInput_Input): AddBookOutput
+}
+
+input AddBookInput_Input {
+  title: String
+  authorId: String
+  categoryId: String
 }
 
 union AddBookOutput = Book | AddBookOutputUnauthorized | AddBookOutputDuplicate
