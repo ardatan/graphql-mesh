@@ -6,10 +6,10 @@ import type { KeyValueCache } from '@graphql-mesh/types';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { extractEntityCacheTagsAndStripResult } from './extract-tags.js';
 import { injectCacheTagKeyFields } from './inject-keys.js';
+import { invalidateResponseCacheByTags } from './invalidate.js';
 import { collectQueryFieldCacheTags } from './query-tags.js';
 import { collectResponseKeyFieldNames } from './response-keys.js';
 import { getSchemaCacheTagHints } from './schema-hints.js';
-import { invalidateResponseCacheByTags } from './storage.js';
 
 type ExecuteFn = (
   args: ExecutionArgs,

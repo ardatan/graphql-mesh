@@ -209,6 +209,8 @@ describe('Federation @cacheTag isolation, sessions, and mutation toggles', () =>
     expect(anonSecret.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
     const live = await exec('{ liveItem }');
     expect(live.extensions?.responseCache).toMatchObject({ hit: false, didCache: false });
+    expect(await asyncCache.getKeysByPrefix('response-cache:fwd:$tag.secret:')).toEqual([]);
+    expect(await asyncCache.getKeysByPrefix('response-cache:fwd:$tag.live:')).toEqual([]);
     expect(await asyncCache.getKeysByPrefix('response-cache:$tag.secret:')).toEqual([]);
     expect(await asyncCache.getKeysByPrefix('response-cache:$tag.live:')).toEqual([]);
 

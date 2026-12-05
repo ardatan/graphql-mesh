@@ -2,7 +2,8 @@ import type { KeyValueCache } from '@graphql-mesh/types';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
   buildResponseForwardIndexKey,
-  parseForwardIndexKey,
+  getLegacyResponseReverseIndexPrefix,
+  getResponseReverseIndexPrefix,
   parseReverseIndexKey,
 } from './index-keys.js';
 
@@ -59,172 +60,108 @@ function settleJobs(subJobs: PromiseLike<unknown>[]): MaybePromise<void> {
   return Promise.all(subJobs).then(() => undefined);
 }
 
-function deleteExactKeys(meshCache: KeyValueCache, keys: Iterable<string>): MaybePromise<void> {
-  const subJobs: PromiseLike<unknown>[] = [];
-  for (const key of keys) {
-    const job = meshCache.delete(key);
-    if (isPromise(job)) {
-      subJobs.push(job);
-    }
-  }
-  return settleJobs(subJobs);
+/** Attach an early rejection observer so a later sync throw cannot leave the job unhandled. */
+export function observePromise(job: PromiseLike<unknown>): PromiseLike<unknown> {
+  const settled = Promise.resolve(job);
+  settled.catch(() => undefined);
+  return settled;
 }
 
 /**
- * Removes index keys for one response. Generation-specific keys discovered in phase 1
- * are deleted by exact name (no get-then-delete). Reverse-prefix keys are removed only
- * when they carry a phase-1 owner (or are legacy keys without an owner segment).
+ * Deletes exact keys. Started async deletes are always settled, even if a later
+ * synchronous delete throws, so their rejections cannot go unhandled.
  */
-function cleanupResponseIndexEntries(
+export function deleteExactKeys(
   meshCache: KeyValueCache,
-  responseId: string,
-  matchedForwardKeys: Set<string>,
-  owners: Set<string>,
+  keys: Iterable<string>,
 ): MaybePromise<void> {
-  const reversePrefix = `response-cache:${responseId}:`;
-  return handleMaybePromise(
-    () => meshCache.getKeysByPrefix(reversePrefix),
-    reverseKeys => {
-      const keysToDelete = new Set<string>(matchedForwardKeys);
-      for (const reverseKey of reverseKeys) {
-        const parsed = parseReverseIndexKey(responseId, reverseKey);
-        if (!parsed) {
-          continue;
-        }
-        const { entryId, owner } = parsed;
-        if (owner !== undefined) {
-          if (!owners.has(owner)) {
-            continue;
-          }
-          keysToDelete.add(reverseKey);
-          keysToDelete.add(buildResponseForwardIndexKey(entryId, responseId, owner));
-        } else if (owners.size === 0) {
-          // Legacy shared keys: preserve prior unconditional cleanup when no owned
-          // generation keys were discovered for this response.
-          keysToDelete.add(reverseKey);
-          keysToDelete.add(`response-cache:${entryId}:${responseId}`);
-        }
+  const subJobs: PromiseLike<unknown>[] = [];
+  let syncError: unknown;
+  let hasSyncError = false;
+
+  for (const key of keys) {
+    try {
+      const job = meshCache.delete(key);
+      if (isPromise(job)) {
+        subJobs.push(observePromise(job));
       }
-      return deleteExactKeys(meshCache, keysToDelete);
+    } catch (err) {
+      if (!hasSyncError) {
+        hasSyncError = true;
+        syncError = err;
+      }
+      break;
+    }
+  }
+
+  return handleMaybePromise(
+    () => settleJobs(subJobs),
+    () => {
+      if (hasSyncError) {
+        throw syncError;
+      }
     },
   );
 }
 
 /**
- * Invalidate every cached response associated with any of the given non-empty `@cacheTag` values.
- *
- * Empty tags are ignored (matching write-time indexing). Deletes each cached response payload
- * before removing its forward and reverse index entries so a failed payload deletion leaves
- * the forward index intact for a subsequent retry. Index keys embed a per-write owner so
- * cleanup deletes only the generation discovered in phase 1; a replacement write with a new
- * owner keeps its indexes. Legacy marker-less keys keep prior unconditional cleanup.
+ * Removes index keys for one response. Generation-specific keys discovered in phase 1
+ * are deleted by exact name. Reverse-prefix keys are removed only when they carry a
+ * phase-1 owner (or are legacy keys without an owner segment when no owners were seen).
  */
-export function invalidateResponseCacheByTags(
+export function cleanupResponseIndexEntries(
   meshCache: KeyValueCache,
-  tags: Iterable<string>,
+  responseId: string,
+  matchedForwardKeys: Set<string>,
+  owners: Set<string>,
 ): MaybePromise<void> {
-  const uniqueTags = new Set<string>();
-  for (const tag of tags) {
-    if (typeof tag === 'string' && tag.length > 0) {
-      uniqueTags.add(tag);
+  const reversePrefixes = [
+    getResponseReverseIndexPrefix(responseId),
+    getLegacyResponseReverseIndexPrefix(responseId),
+  ];
+  const reverseJobs: PromiseLike<string[]>[] = [];
+  for (const prefix of reversePrefixes) {
+    try {
+      const job = meshCache.getKeysByPrefix(prefix);
+      if (isPromise(job)) {
+        reverseJobs.push(observePromise(job) as PromiseLike<string[]>);
+      } else {
+        reverseJobs.push(Promise.resolve(job));
+      }
+    } catch (err) {
+      reverseJobs.push(Promise.reject(err));
     }
   }
-  if (uniqueTags.size === 0) {
-    return undefined;
-  }
 
-  // Phase 1: discover response IDs and owners from key names (no value reads).
-  const forwardKeysByResponseId = new Map<string, Set<string>>();
-  const ownersByResponseId = new Map<string, Set<string>>();
-  const tagLookupJobs: PromiseLike<unknown>[] = [];
-
-  for (const tag of uniqueTags) {
-    const entryId = getCacheTagEntryId(tag);
-    const prefix = `response-cache:${entryId}:`;
-    const job = handleMaybePromise(
-      () => meshCache.getKeysByPrefix(prefix),
-      keys => {
-        for (const key of keys) {
-          const parsed = parseForwardIndexKey(entryId, key);
+  return handleMaybePromise(
+    () => Promise.all(reverseJobs),
+    reverseKeyLists => {
+      const keysToDelete = new Set<string>(matchedForwardKeys);
+      for (const reverseKeys of reverseKeyLists) {
+        for (const reverseKey of reverseKeys) {
+          // Skip payload keys under the legacy reverse prefix (response-cache:${id}).
+          if (reverseKey === `response-cache:${responseId}`) {
+            continue;
+          }
+          const parsed = parseReverseIndexKey(responseId, reverseKey);
           if (!parsed) {
             continue;
           }
-          const { responseId, owner } = parsed;
-          let forwardKeys = forwardKeysByResponseId.get(responseId);
-          if (!forwardKeys) {
-            forwardKeys = new Set();
-            forwardKeysByResponseId.set(responseId, forwardKeys);
-          }
-          forwardKeys.add(key);
-          if (owner) {
-            let owners = ownersByResponseId.get(responseId);
-            if (!owners) {
-              owners = new Set();
-              ownersByResponseId.set(responseId, owners);
+          const { entryId, owner } = parsed;
+          if (owner !== undefined) {
+            if (!owners.has(owner)) {
+              continue;
             }
-            owners.add(owner);
-          }
-        }
-      },
-    );
-    if (isPromise(job)) {
-      tagLookupJobs.push(job);
-    }
-  }
-
-  const waitTagLookups =
-    tagLookupJobs.length === 0
-      ? undefined
-      : tagLookupJobs.length === 1
-        ? tagLookupJobs[0]
-        : Promise.all(tagLookupJobs);
-
-  // Phase 2: delete each response payload first, then remove matching index entries.
-  return handleMaybePromise(
-    () => waitTagLookups,
-    () => {
-      if (forwardKeysByResponseId.size === 0) {
-        return undefined;
-      }
-      const asyncJobs: Promise<void>[] = [];
-      let syncError: unknown;
-      let hasSyncError = false;
-
-      for (const [responseId, matchedForwardKeys] of forwardKeysByResponseId) {
-        try {
-          const owners = ownersByResponseId.get(responseId) ?? new Set<string>();
-          const deleteJob = handleMaybePromise(
-            () => meshCache.delete(`response-cache:${responseId}`),
-            () => cleanupResponseIndexEntries(meshCache, responseId, matchedForwardKeys, owners),
-          );
-          if (isPromise(deleteJob)) {
-            asyncJobs.push(Promise.resolve(deleteJob));
-          }
-        } catch (err) {
-          if (!hasSyncError) {
-            hasSyncError = true;
-            syncError = err;
+            keysToDelete.add(reverseKey);
+            keysToDelete.add(buildResponseForwardIndexKey(entryId, responseId, owner));
+            keysToDelete.add(`response-cache:${entryId}:${responseId}::${owner}`);
+          } else if (owners.size === 0) {
+            keysToDelete.add(reverseKey);
+            keysToDelete.add(`response-cache:${entryId}:${responseId}`);
           }
         }
       }
-
-      if (asyncJobs.length === 0) {
-        if (hasSyncError) {
-          throw syncError;
-        }
-        return undefined;
-      }
-
-      return Promise.allSettled(asyncJobs).then(results => {
-        if (hasSyncError) {
-          throw syncError;
-        }
-        for (const res of results) {
-          if (res.status === 'rejected') {
-            throw res.reason;
-          }
-        }
-      });
+      return deleteExactKeys(meshCache, keysToDelete);
     },
   );
 }

@@ -138,7 +138,13 @@ describe('Federation @cacheTag edge cases', () => {
     ).toEqual(expect.objectContaining({ hit: false, didCache: true }));
 
     // Empty rendered tag is consistently skipped (not indexed)
-    await exec('{ byOptional(id: "") }');
+    const emptyTagResult = await exec('{ byOptional(id: "") }');
+    expect(emptyTagResult.data).toEqual({ byOptional: 'val:' });
+    expect(emptyTagResult.extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+    });
+    expect(await cache.getKeysByPrefix('response-cache:fwd:$tag.:')).toEqual([]);
     expect(await cache.getKeysByPrefix('response-cache:$tag.:')).toEqual([]);
 
     // Disjoint $tag. namespace: invalidating tag "blue" does not evict entity `type tag` with id "blue"
@@ -349,13 +355,14 @@ describe('Federation @cacheTag edge cases', () => {
     });
 
     const tagEntryId = '$tag.item-race';
-    const forwardKeysBefore = await asyncCache.getKeysByPrefix(`response-cache:${tagEntryId}:`);
+    const forwardPrefix = `response-cache:fwd:${tagEntryId}:`;
+    const forwardKeysBefore = await asyncCache.getKeysByPrefix(forwardPrefix);
     expect(forwardKeysBefore).toHaveLength(1);
     const beforeKey = forwardKeysBefore[0];
-    const beforeSuffix = beforeKey.slice(`response-cache:${tagEntryId}:`.length);
+    const beforeSuffix = beforeKey.slice(forwardPrefix.length);
     expect(beforeSuffix.includes('::')).toBe(true);
-    const responseId = beforeSuffix.slice(0, beforeSuffix.indexOf('::'));
-    const ownerBefore = beforeSuffix.slice(beforeSuffix.indexOf('::') + 2);
+    const responseId = beforeSuffix.slice(0, beforeSuffix.lastIndexOf('::'));
+    const ownerBefore = beforeSuffix.slice(beforeSuffix.lastIndexOf('::') + 2);
     expect(ownerBefore.length).toBeGreaterThan(0);
 
     // While invalidation has deleted the payload but not yet cleaned indexes, refill the same
@@ -371,15 +378,11 @@ describe('Federation @cacheTag edge cases', () => {
     await invalidateResponseCacheByTags(asyncCache, ['item-race']);
     afterPayloadDelete = null;
 
-    const forwardKeysAfter = await asyncCache.getKeysByPrefix(`response-cache:${tagEntryId}:`);
+    const forwardKeysAfter = await asyncCache.getKeysByPrefix(forwardPrefix);
     expect(forwardKeysAfter).toHaveLength(1);
     expect(forwardKeysAfter[0]).not.toBe(beforeKey);
-    expect(forwardKeysAfter[0].startsWith(`response-cache:${tagEntryId}:${responseId}::`)).toBe(
-      true,
-    );
-    const ownerAfter = forwardKeysAfter[0].slice(
-      `response-cache:${tagEntryId}:${responseId}::`.length,
-    );
+    expect(forwardKeysAfter[0].startsWith(`${forwardPrefix}${responseId}::`)).toBe(true);
+    const ownerAfter = forwardKeysAfter[0].slice(`${forwardPrefix}${responseId}::`.length);
     expect(ownerAfter).not.toBe(ownerBefore);
 
     expect((await exec(query, variables)).extensions?.responseCache).toMatchObject({
@@ -467,7 +470,70 @@ describe('Federation @cacheTag edge cases', () => {
     expect(second.status).toBe(200);
     expect(second.body.errors).toBeUndefined();
     expect(second.body.extensions?.responseCache).toMatchObject({ hit: false, didCache: true });
-    const tagKeys = await flakyCache.getKeysByPrefix('response-cache:$tag.hello:');
+    const tagKeys = await flakyCache.getKeysByPrefix('response-cache:fwd:$tag.hello:');
     expect(tagKeys.length).toBeGreaterThan(0);
+  });
+
+  it('invalidates custom response IDs that contain :: and keeps delimiter-free IDs working', async () => {
+    const cache = createMemoryCache();
+    const schema = createSchema({
+      typeDefs: /* GraphQL */ `
+        directive @cacheTag(format: String!) repeatable on FIELD_DEFINITION | OBJECT
+        type Query {
+          catalog: String! @cacheTag(format: "blue")
+          plain: String! @cacheTag(format: "plain-tag")
+        }
+      `,
+      resolvers: {
+        Query: {
+          catalog: () => 'catalog-data',
+          plain: () => 'plain-data',
+        },
+      },
+    });
+
+    const yoga = createYoga({
+      schema,
+      plugins: [
+        useMeshResponseCache({
+          cache,
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+          buildResponseCacheKey: async ({ documentString }) =>
+            documentString.includes('catalog') ? 'catalog::latest' : 'catalog',
+        }),
+      ],
+    });
+
+    const exec = async (query: string) => {
+      const res = await yoga.fetch('http://localhost/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as ExecutionResult;
+    };
+
+    expect((await exec('{ catalog }')).extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+    });
+    expect(await cache.get('response-cache:catalog::latest')).toBeTruthy();
+    const catalogForward = await cache.getKeysByPrefix('response-cache:fwd:$tag.blue:');
+    expect(catalogForward).toHaveLength(1);
+    expect(catalogForward[0]).toContain('catalog::latest::');
+
+    await invalidateResponseCacheByTags(cache, ['blue']);
+    expect(await cache.get('response-cache:catalog::latest')).toBeUndefined();
+    expect(await cache.getKeysByPrefix('response-cache:fwd:$tag.blue:')).toEqual([]);
+
+    expect((await exec('{ plain }')).extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+    });
+    expect(await cache.get('response-cache:catalog')).toBeTruthy();
+    await invalidateResponseCacheByTags(cache, ['plain-tag']);
+    expect(await cache.get('response-cache:catalog')).toBeUndefined();
   });
 });

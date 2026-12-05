@@ -1129,7 +1129,6 @@ export function composeAnnotatedSubgraphs(
   };
 }
 
-
 function addAnnotationsForSemanticConventions({
   queryFieldName,
   queryFieldConfig,

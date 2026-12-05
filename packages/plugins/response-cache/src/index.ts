@@ -35,9 +35,10 @@ import {
   buildResponseForwardIndexKey,
   buildResponseReverseIndexKey,
   createResponseIndexEntry,
+  deleteExactKeys,
   getCacheTagEntryId,
+  invalidateResponseCacheByEntities,
   invalidateResponseCacheByTags,
-  parseResponseIdFromIndexSuffix,
 } from './cache-tag/index.js';
 
 export { invalidateResponseCacheByTags };
@@ -621,36 +622,28 @@ function getCacheForResponseCache(
       // cannot leave orphaned Map entries for this responseId.
       const tags = pendingTagsByCacheKey?.get(responseId);
       if (tags) {
-        pendingTagsByCacheKey.delete(responseId);
-      }
-      const jobs: PromiseLike<void>[] = [];
-      const job = meshCache.set(`response-cache:${responseId}`, data, ttlConfig);
-      if (isPromise(job)) {
-        jobs.push(job);
+        pendingTagsByCacheKey?.delete(responseId);
       }
       const owner =
         typeof globalThis.crypto?.randomUUID === 'function'
           ? globalThis.crypto.randomUUID()
           : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
       const indexEntry = createResponseIndexEntry(owner);
+      const writtenIndexKeys: string[] = [];
+      const indexJobs: PromiseLike<void>[] = [];
+
+      function queueIndexWrite(key: string) {
+        writtenIndexKeys.push(key);
+        const job = meshCache.set(key, indexEntry, ttlConfig);
+        if (isPromise(job)) {
+          indexJobs.push(job);
+        }
+      }
+
       for (const { typename, id } of entities) {
         const entryId = `${typename}.${id}`;
-        const job1 = meshCache.set(
-          buildResponseForwardIndexKey(entryId, responseId, owner),
-          indexEntry,
-          ttlConfig,
-        );
-        const job2 = meshCache.set(
-          buildResponseReverseIndexKey(responseId, entryId, owner),
-          indexEntry,
-          ttlConfig,
-        );
-        if (isPromise(job1)) {
-          jobs.push(job1);
-        }
-        if (isPromise(job2)) {
-          jobs.push(job2);
-        }
+        queueIndexWrite(buildResponseForwardIndexKey(entryId, responseId, owner));
+        queueIndexWrite(buildResponseReverseIndexKey(responseId, entryId, owner));
       }
       if (tags) {
         for (const tag of tags) {
@@ -658,100 +651,41 @@ function getCacheForResponseCache(
             continue;
           }
           const entryId = getCacheTagEntryId(tag);
-          const job1 = meshCache.set(
-            buildResponseForwardIndexKey(entryId, responseId, owner),
-            indexEntry,
-            ttlConfig,
-          );
-          const job2 = meshCache.set(
-            buildResponseReverseIndexKey(responseId, entryId, owner),
-            indexEntry,
-            ttlConfig,
-          );
-          if (isPromise(job1)) {
-            jobs.push(job1);
-          }
-          if (isPromise(job2)) {
-            jobs.push(job2);
-          }
+          queueIndexWrite(buildResponseForwardIndexKey(entryId, responseId, owner));
+          queueIndexWrite(buildResponseReverseIndexKey(responseId, entryId, owner));
         }
       }
-      if (jobs.length === 0) {
-        return undefined;
-      }
-      if (jobs.length === 1) {
-        return jobs[0] as Promise<void>;
-      }
-      return Promise.all(jobs).then(() => undefined);
-    },
-    invalidate(entitiesToRemove) {
-      const responseIdsToCheck = new Set<string>();
-      const entitiesToRemoveJobs: PromiseLike<any>[] = [];
-      for (const { typename, id } of entitiesToRemove) {
-        const entryId = `${typename}.${id}`;
-        const prefix = `response-cache:${entryId}:`;
-        const job = handleMaybePromise(
-          () => meshCache.getKeysByPrefix(prefix),
-          cacheEntriesToDelete => {
-            const jobs: PromiseLike<any>[] = [];
-            for (const cacheEntryName of cacheEntriesToDelete) {
-              const responseId = parseResponseIdFromIndexSuffix(
-                cacheEntryName.slice(prefix.length),
-              );
-              if (!responseId) {
-                continue;
-              }
-              responseIdsToCheck.add(responseId);
-              const job = meshCache.delete(cacheEntryName);
-              if (isPromise(job)) {
-                jobs.push(job);
-              }
-            }
-            if (jobs.length === 0) {
-              return undefined;
-            }
-            if (jobs.length === 1) {
-              return jobs[0];
-            }
-            return Promise.all(jobs);
+
+      const writePayload = () => meshCache.set(`response-cache:${responseId}`, data, ttlConfig);
+
+      const rollbackIndexesAndRethrow = (err: unknown) =>
+        handleMaybePromise(
+          () => deleteExactKeys(meshCache, writtenIndexKeys),
+          () => {
+            throw err;
           },
         );
-        if (isPromise(job)) {
-          entitiesToRemoveJobs.push(job);
+
+      // Write indexes before the payload so a failed index write cannot leave a
+      // readable payload that tag invalidation cannot discover. On failure, remove
+      // only this owner's index keys (not the payload key) so a concurrent refill
+      // at the same responseId stays intact.
+      try {
+        if (indexJobs.length === 0) {
+          return writePayload();
         }
+        const indexesDone =
+          indexJobs.length === 1 ? indexJobs[0] : Promise.all(indexJobs).then(() => undefined);
+        if (isPromise(indexesDone)) {
+          return Promise.resolve(indexesDone).then(writePayload, rollbackIndexesAndRethrow);
+        }
+        return writePayload();
+      } catch (err) {
+        return rollbackIndexesAndRethrow(err);
       }
-      let promiseAllJob: PromiseLike<any> | undefined;
-      if (entitiesToRemoveJobs.length === 1) {
-        promiseAllJob = entitiesToRemoveJobs[0];
-      } else if (entitiesToRemoveJobs.length > 0) {
-        promiseAllJob = Promise.all(entitiesToRemoveJobs);
-      }
-      return handleMaybePromise(
-        () => promiseAllJob,
-        () => {
-          const responseIdsToCheckJobs: PromiseLike<any>[] = [];
-          for (const responseId of responseIdsToCheck) {
-            const job = handleMaybePromise(
-              () => meshCache.getKeysByPrefix(`response-cache:${responseId}:`),
-              cacheEntries => {
-                if (cacheEntries.length !== 0) {
-                  return meshCache.delete(`response-cache:${responseId}`);
-                }
-                return undefined;
-              },
-            );
-            if (isPromise(job)) {
-              responseIdsToCheckJobs.push(job);
-            }
-          }
-          if (responseIdsToCheckJobs.length === 0) {
-            return undefined;
-          } else if (responseIdsToCheckJobs.length === 1) {
-            return responseIdsToCheckJobs[0];
-          }
-          return Promise.all(responseIdsToCheckJobs);
-        },
-      );
+    },
+    invalidate(entitiesToRemove) {
+      return invalidateResponseCacheByEntities(meshCache, entitiesToRemove);
     },
   };
 }
@@ -836,12 +770,28 @@ export default function useMeshResponseCache(
     }
   }
 
-  const enabledFn =
-    'enabled' in options && typeof options.enabled === 'function'
-      ? options.enabled
-      : 'if' in options && options.if
-        ? generateEnabledFactory(options.if)
-        : undefined;
+  const enabledFromIf =
+    'if' in options && options.if ? generateEnabledFactory(options.if) : undefined;
+  // Prefer an explicit `enabled` function when present; otherwise use the `if` factory.
+  // Applied after the options spread below so `enabled: undefined` cannot diverge Mesh
+  // tag collection from Envelop caching.
+  const resolvedEnabled =
+    'enabled' in options && typeof options.enabled === 'function' ? options.enabled : enabledFromIf;
+  const enabledByContext = new WeakMap<object, boolean>();
+
+  function sharedExecutionEnabled(request: Request, context?: any) {
+    if (context && typeof context === 'object' && enabledByContext.has(context)) {
+      return enabledByContext.get(context)!;
+    }
+    if (!resolvedEnabled) {
+      return true;
+    }
+    const value = resolvedEnabled(request, context);
+    if (context && typeof context === 'object' && typeof value === 'boolean') {
+      enabledByContext.set(context, value);
+    }
+    return value;
+  }
 
   const baseSession =
     'session' in options && typeof options.session === 'function'
@@ -861,11 +811,13 @@ export default function useMeshResponseCache(
       options.includeExtensionMetadata != null
         ? options.includeExtensionMetadata
         : process.env.DEBUG === '1',
-    enabled: enabledFn,
     buildResponseCacheKey:
       'cacheKey' in options ? getBuildResponseCacheKey(options.cacheKey) : undefined,
 
     ...options,
+
+    // Force one post-spread enabled decision shared by Yoga and the Mesh execute hook.
+    enabled: resolvedEnabled ? sharedExecutionEnabled : undefined,
 
     session(request, context) {
       return handleMaybePromise(
@@ -953,6 +905,7 @@ export default function useMeshResponseCache(
     if (context && typeof context === 'object') {
       // Clear per-attempt state so retries (e.g. SCHEMA_RELOAD reusing the same context)
       // compute TTL, privacy, and tags strictly from the current schema and execution attempt.
+      enabledByContext.delete(context as object);
       selectorTtlByContext.delete(context as object);
       directiveTtlByContext.delete(context as object);
       privateOperationByContext.delete(context as object);
@@ -984,7 +937,11 @@ export default function useMeshResponseCache(
         onTtl: ttl => takeMinTtl(directiveTtlByContext, context as object, ttl),
       });
     }
-    if (!enabledFn || enabledFn((context as { request?: Request })?.request as Request, context)) {
+    const request = (context as { request?: Request })?.request as Request | undefined;
+    const executionEnabled = resolvedEnabled
+      ? sharedExecutionEnabled(request as Request, context)
+      : true;
+    if (executionEnabled) {
       applyCacheTagExecuteHooks({
         schema: payload.args.schema,
         document: payload.args.document,
