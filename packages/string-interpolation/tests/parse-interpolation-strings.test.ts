@@ -139,4 +139,66 @@ describe('parseInterpolationStrings', () => {
       }),
     ).toBe('explicit');
   });
+
+  it('supports {$request.headers.*} as value lists with ->first / ->last / ->size', () => {
+    const fetchHeaders = new Headers();
+    fetchHeaders.set('Authorization', 'Bearer tok');
+    fetchHeaders.set('X-Tenant', 'acme');
+    const data = {
+      context: {
+        request: { headers: fetchHeaders },
+      },
+    };
+    // Bare placeholder returns the Apollo-style array; embedded joins with ", ".
+    expect(stringInterpolator.parse('{$request.headers.authorization}', data)).toEqual([
+      'Bearer tok',
+    ]);
+    expect(stringInterpolator.parse('auth={$request.headers.authorization}', data)).toBe(
+      'auth=Bearer tok',
+    );
+    expect(stringInterpolator.parse('tenant={$request.headers.X-Tenant}', data)).toBe(
+      'tenant=acme',
+    );
+    expect(stringInterpolator.parse("{$request.headers['x-tenant']->first}", data)).toBe('acme');
+    expect(stringInterpolator.parse('{$request.headers.missing}', data)).toEqual([]);
+    expect(stringInterpolator.parse('{$request.headers.missing->first}', data)).toBeUndefined();
+    expect(stringInterpolator.parse('tenant={$request.headers.missing->first:anon}', data)).toBe(
+      'tenant=anon',
+    );
+    expect(
+      stringInterpolator.parse('{$request.headers.authorization->first|uppercase}', data),
+    ).toBe('BEARER TOK');
+
+    const legacy = {
+      context: {
+        headers: {
+          Authorization: 'legacy-tok',
+          'X-List': ['first', 'second'],
+        },
+      },
+    };
+    expect(stringInterpolator.parse('{$request.headers.authorization}', legacy)).toEqual([
+      'legacy-tok',
+    ]);
+    expect(stringInterpolator.parse('{$request.headers.x-list}', legacy)).toEqual([
+      'first',
+      'second',
+    ]);
+    expect(stringInterpolator.parse('list={$request.headers.x-list}', legacy)).toBe(
+      'list=first, second',
+    );
+    expect(stringInterpolator.parse('{$request.headers.x-list->first}', legacy)).toBe('first');
+    expect(stringInterpolator.parse('{$request.headers.x-list->last}', legacy)).toBe('second');
+    expect(stringInterpolator.parse('{$request.headers.x-list->size}', legacy)).toBe(2);
+    expect(stringInterpolator.parse('{$request.headers.AUTHORIZATION->first}', legacy)).toBe(
+      'legacy-tok',
+    );
+
+    expect(
+      stringInterpolator.parse('{$request.headers.authorization}', {
+        $request: { headers: { authorization: 'explicit' } },
+        context: { request: { headers: fetchHeaders } },
+      }),
+    ).toEqual(['explicit']);
+  });
 });

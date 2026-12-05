@@ -544,10 +544,10 @@ describe('validateSupergraphSdl', () => {
       const errors = validateSupergraphSdl(supergraphSdl, [subgraph]);
       expect(errors).toHaveLength(2);
       expect(errors[0].message).toContain(
-        'uses unsupported interpolation root "parent" in sourceArgs.id (allowed roots: root, args, context, env, info)',
+        'uses unsupported interpolation root "parent" in sourceArgs.id (allowed roots: root, args, context, env, info, request)',
       );
       expect(errors[1].message).toContain(
-        'uses unsupported interpolation root "headers" in sourceArgs.tags[0] (allowed roots: root, args, context, env, info)',
+        'uses unsupported interpolation root "headers" in sourceArgs.tags[0] (allowed roots: root, args, context, env, info, request)',
       );
     });
 
@@ -635,6 +635,46 @@ describe('validateSupergraphSdl', () => {
       const errors = validateSupergraphSdl(malformedSdl, [subgraph]);
       expect(errors).toHaveLength(1);
       expect(errors[0].message).toContain('malformed root bracket expression "{$this[bad}"');
+    });
+
+    it('accepts {$request.headers.*} in @resolveTo sourceArgs', () => {
+      const subgraph = makeSubgraph(
+        'Authors',
+        /* GraphQL */ `
+          type Query {
+            author(id: ID!, tenant: String): Author
+          }
+          type Author {
+            id: ID!
+          }
+        `,
+      );
+      const validSdl = /* GraphQL */ `
+        scalar ResolveToSourceArgs
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          sourceArgs: ResolveToSourceArgs
+        ) on FIELD_DEFINITION
+        type Book {
+          authorId: ID!
+          author: Author
+            @resolveTo(
+              sourceName: "Authors"
+              sourceTypeName: "Query"
+              sourceFieldName: "author"
+              sourceArgs: { id: "{$this.authorId}", tenant: "{$request.headers.x-tenant->first}" }
+            )
+        }
+        type Author {
+          id: ID!
+        }
+        type Query {
+          books: [Book]
+        }
+      `;
+      expect(validateSupergraphSdl(validSdl, [subgraph])).toEqual([]);
     });
 
     it('accepts quoted-bracket args, arrays, numbers, booleans, and null in @resolveTo sourceArgs', () => {
