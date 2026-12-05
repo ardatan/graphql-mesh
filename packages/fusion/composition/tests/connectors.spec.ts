@@ -1085,6 +1085,109 @@ describe('Federation Connectors composition', () => {
     ).toThrow(/Argument "config" of the stamped schema directive "@customMeta".*does not match/);
   });
 
+  it('canonicalizes explicit @composeDirective referencing an aliased @connect import', () => {
+    const sdl = /* GraphQL */ `
+      extend schema
+        @link(
+          url: "https://specs.apollo.dev/federation/v2.6"
+          import: ["@key", "@composeDirective"]
+        )
+        @link(
+          url: "https://specs.apollo.dev/connect/v0.4"
+          import: [{ name: "@connect", as: "@apiConnect" }, "@source"]
+        )
+        @composeDirective(name: "@apiConnect")
+        @source(name: "usersApi", http: { baseURL: "https://users.example.com" })
+
+      type Query {
+        user(id: ID!): User
+          @apiConnect(
+            source: "usersApi"
+            http: { GET: "/users/{$args.id}" }
+            selection: "id name"
+            entity: true
+          )
+      }
+
+      type User @key(fields: "id") {
+        id: ID!
+        name: String
+      }
+    `;
+
+    const result = composeAnnotatedSubgraphs([
+      { name: 'users', url: 'https://users.example.com', typeDefs: parse(sdl) },
+    ]);
+    expect(result.errors).toBeUndefined();
+    expect(result.supergraphSdl).toContain('name: "connect"');
+    expect(result.supergraphSdl).toContain('name: "source"');
+
+    const aliasedComposeSdl = /* GraphQL */ `
+      extend schema
+        @link(
+          url: "https://specs.apollo.dev/federation/v2.6"
+          import: ["@key", { name: "@composeDirective", as: "@compose" }]
+        )
+        @link(
+          url: "https://specs.apollo.dev/connect/v0.4"
+          import: [{ name: "@connect", as: "@apiConnect" }, "@source"]
+        )
+        @compose(name: "@apiConnect")
+        @source(name: "usersApi", http: { baseURL: "https://users.example.com" })
+
+      type Query {
+        user(id: ID!): User
+          @apiConnect(
+            source: "usersApi"
+            http: { GET: "/users/{$args.id}" }
+            selection: "id name"
+            entity: true
+          )
+      }
+
+      type User @key(fields: "id") {
+        id: ID!
+        name: String
+      }
+    `;
+
+    const aliasedComposeResult = composeAnnotatedSubgraphs([
+      { name: 'users', url: 'https://users.example.com', typeDefs: parse(aliasedComposeSdl) },
+    ]);
+    expect(aliasedComposeResult.errors).toBeUndefined();
+    expect(aliasedComposeResult.supergraphSdl).toContain('name: "connect"');
+    expect(aliasedComposeResult.supergraphSdl).toContain('name: "source"');
+  });
+
+  it('preserves a custom unlinked @source SCHEMA directive instead of treating it as Connectors @source', () => {
+    const customSourceSdl = /* GraphQL */ `
+      schema @source(http: { foo: "bar" }) {
+        query: Query
+      }
+
+      input SomeInput {
+        foo: String
+      }
+
+      directive @source(http: SomeInput) on SCHEMA
+
+      type Query {
+        ok: Boolean
+      }
+    `;
+
+    const result = composeAnnotatedSubgraphs([
+      { name: 'custom', url: 'http://custom/graphql', typeDefs: parse(customSourceSdl) },
+    ]);
+    expect(result.errors).toBeUndefined();
+    const sdl = result.supergraphSdl!;
+    const sourceApps = getSchemaNodeDirectives(sdl, 'source');
+    expect(sourceApps).toHaveLength(1);
+    expect(compactGql(printedArgs(sourceApps[0]).http)).toBe('{foo:"bar"}');
+    expect(sdl).toContain('directive @source(http: SomeInput) on SCHEMA');
+    expect(sdl).not.toContain('name: "source"');
+  });
+
   it('composes connectors as Router-shaped @join__directive supergraph (no extras)', () => {
     const result = composeSubgraphs([{ name: 'REST', schema: connectorsSchema }]);
     expect(result.errors).toBeUndefined();

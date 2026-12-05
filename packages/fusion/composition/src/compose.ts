@@ -2,7 +2,6 @@ import {
   concatAST,
   getNamedType,
   getNullableType,
-  GraphQLError,
   GraphQLSchema,
   isListType,
   isNonNullType,
@@ -24,7 +23,6 @@ import {
   MESH_SUPPORTED_SPEC_VERSIONS,
   TRANSPORT_DIRECTIVE_SDL,
   validateMeshDirectives,
-  validateTransportArgs,
 } from '@graphql-mesh/utils';
 import { stitchingDirectives } from '@graphql-tools/stitching-directives';
 import {
@@ -59,6 +57,11 @@ import {
   stampSchemaDirectivesOnSupergraph,
 } from './schema-directives.js';
 import { validateFederationLookupDirectives } from './validate-federation-lookup.js';
+import {
+  assertValidTransportArgs,
+  validateAnnotatedSubgraphs,
+  validateSupergraphSdl,
+} from './validate/index.js';
 
 export interface SubgraphConfig {
   name: string;
@@ -805,11 +808,7 @@ export function getAnnotatedSubgraphs(
         ? schemaDirectiveExtensions.transport
         : [schemaDirectiveExtensions.transport];
       for (const transport of transports) {
-        validateTransportArgs(transport, (message, directive) => {
-          throw new GraphQLError(
-            `${message} (subgraph: ${subgraphName}${directive ? `, directive: @${directive}` : ''})`,
-          );
-        });
+        assertValidTransportArgs(transport, subgraphName);
       }
       importedCoreDirectives.push('@transport');
     }
@@ -1043,7 +1042,32 @@ export function composeSubgraphs(
   };
 }
 
-export function composeAnnotatedSubgraphs(annotatedSubgraphs: ServiceDefinition[]) {
+export interface ComposeAnnotatedSubgraphsOptions {
+  /**
+   * Skip the post-composition `@merge` / `@resolveTo` supergraph validation.
+   * Use it when the caller changes the composed supergraph afterwards (for example
+   * by merging additional type definitions) and validates the final result itself
+   * with `validateSupergraphSdl`.
+   *
+   * @default false
+   */
+  skipSupergraphValidation?: boolean;
+}
+
+export function composeAnnotatedSubgraphs(
+  annotatedSubgraphs: ServiceDefinition[],
+  options: ComposeAnnotatedSubgraphsOptions = {},
+) {
+  // Run shared pre-composition validation (removed packed directives, Mesh @link
+  // and directive syntax checks, Federation @lookup/@is/@internal checks) before
+  // composition or join rewriting transforms the subgraphs.
+  const preCompositionErrors = validateAnnotatedSubgraphs(annotatedSubgraphs);
+  if (preCompositionErrors.length > 0) {
+    return {
+      errors: preCompositionErrors,
+      annotatedSubgraphs,
+    };
+  }
   // Validate and collect Federation v2.12+ @cacheTag before lifting SCHEMA directives
   // so an invalid schema-level @cacheTag application cannot bypass validation.
   const {
@@ -1058,32 +1082,27 @@ export function composeAnnotatedSubgraphs(annotatedSubgraphs: ServiceDefinition[
       annotatedSubgraphs,
     };
   }
-  // Collect SCHEMA directives per subgraph before Guild composition (Guild's
-  // createSchemaNode only emits @link on the supergraph schema node), then stamp
+  // Collect SCHEMA directives per subgraph before federation composition
+  // (createSchemaNode only emits @link on the supergraph schema node), then stamp
   // them back onto the composed supergraph schema node before finalization.
   const { subgraphs: strippedSubgraphs, collectedBySubgraph } =
     collectSchemaDirectivesBeforeGuild(cacheTagPreparedSubgraphs);
-  // Guild needs `@composeDirective(name: "@connect")` (+ connect def if missing).
-  // Loaders already print connect defs; composeDirective is Guild-only.
+  // Federation composition needs `@composeDirective(name: "@connect")` (+ connect def if missing).
+  // Loaders already print connect defs; composeDirective is composition-input only.
   const guildSubgraphs = clampFederationLinkVersions(
     prepareConnectorsBeforeGuild(strippedSubgraphs),
   );
   const composedSupergraphSdl = composeServices(guildSubgraphs);
   const rawSupergraphSdl = composedSupergraphSdl.supergraphSdl?.trim();
-  const stamped = rawSupergraphSdl
-    ? stampSchemaDirectivesOnSupergraph(rawSupergraphSdl, collectedBySubgraph)
-    : rawSupergraphSdl;
-  const withConnectors = stamped ? finalizeConnectorsSupergraph(stamped) : stamped;
-  const withMeshJoins = withConnectors
-    ? finalizeMeshJoinDirectives(withConnectors)
-    : withConnectors;
-  if (!withMeshJoins) {
+  if (composedSupergraphSdl.errors?.length || !rawSupergraphSdl) {
     return {
       ...composedSupergraphSdl,
-      supergraphSdl: withMeshJoins,
       annotatedSubgraphs,
     };
   }
+  const stamped = stampSchemaDirectivesOnSupergraph(rawSupergraphSdl, collectedBySubgraph);
+  const withConnectors = finalizeConnectorsSupergraph(stamped);
+  const withMeshJoins = finalizeMeshJoinDirectives(withConnectors);
   const cacheTagStamped = stampCacheTagsOnSupergraph(withMeshJoins, collectedCacheTags);
   if (cacheTagStamped.errors.length) {
     return {
@@ -1092,12 +1111,24 @@ export function composeAnnotatedSubgraphs(annotatedSubgraphs: ServiceDefinition[
       annotatedSubgraphs,
     };
   }
+  const finalSupergraphSdl = cacheTagStamped.supergraphSdl;
+  // Run shared post-composition validation (@merge, @resolveTo, native @lookup/@is/@internal).
+  const supergraphValidationErrors = options.skipSupergraphValidation
+    ? []
+    : validateSupergraphSdl(finalSupergraphSdl, annotatedSubgraphs);
+  if (supergraphValidationErrors.length > 0) {
+    return {
+      errors: supergraphValidationErrors,
+      annotatedSubgraphs,
+    };
+  }
   return {
     ...composedSupergraphSdl,
-    supergraphSdl: cacheTagStamped.supergraphSdl,
+    supergraphSdl: finalSupergraphSdl,
     annotatedSubgraphs,
   };
 }
+
 
 function addAnnotationsForSemanticConventions({
   queryFieldName,
