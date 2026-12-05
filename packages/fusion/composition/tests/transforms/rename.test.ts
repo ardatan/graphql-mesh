@@ -7,6 +7,7 @@ import {
 } from 'graphql';
 import { createRenameTransform } from '@graphql-mesh/fusion-composition';
 import { makeExecutableSchema } from '@graphql-tools/schema';
+import { getDirectiveExtensions } from '@graphql-tools/utils';
 import { composeAndGetExecutor, composeAndGetPublicSchema } from './utils';
 
 describe('Rename', () => {

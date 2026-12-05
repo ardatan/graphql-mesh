@@ -1,13 +1,16 @@
 import {
   getNamedType,
   isAbstractType,
+  isObjectType,
   Kind,
   print,
   type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLResolveInfo,
+  type GraphQLSchema,
   type SelectionNode,
   type SelectionSetNode,
+  type ValueNode,
 } from 'graphql';
 import {
   getVariableValues,
@@ -112,14 +115,204 @@ function fragmentTypeApplies(
   return condType === targetType;
 }
 
+function compareName(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function canonicalizeValueNode(value: ValueNode): ValueNode {
+  if (value.kind === Kind.OBJECT) {
+    return {
+      ...value,
+      fields: [...value.fields]
+        .sort((a, b) => compareName(a.name.value, b.name.value))
+        .map(f => ({ ...f, value: canonicalizeValueNode(f.value) })),
+    };
+  }
+  if (value.kind === Kind.LIST) {
+    return {
+      ...value,
+      values: value.values.map(canonicalizeValueNode),
+    };
+  }
+  return value;
+}
+
 function fieldArgsSignature(field: FieldNode): string {
   if (!field.arguments?.length) {
     return '';
   }
   return [...field.arguments]
-    .sort((a, b) => a.name.value.localeCompare(b.name.value))
-    .map(a => `${a.name.value}:${print(a.value)}`)
+    .sort((a, b) => compareName(a.name.value, b.name.value))
+    .map(a => `${a.name.value}:${print(canonicalizeValueNode(a.value))}`)
     .join(',');
+}
+
+/**
+ * True when `depSelections` includes an argued field whose response key matches
+ * a client field with a different argument signature (recursively). Used so
+ * canonical root args cannot hide nested arg mismatches after canonicalize.
+ *
+ * Repeated client selections that share a response key are all compared (for
+ * example two `profile(...)` fields under the same parent), not only the first.
+ */
+type ScopedClientField = {
+  field: FieldNode;
+  /** Enclosing fragment type condition; null when unconditional. */
+  typeCondition: string | null;
+};
+
+/**
+ * True when two fragment type conditions can apply to the same runtime object.
+ * Unconditional overlaps everything; interface/object pairs overlap when one
+ * is a subtype of the other; disjoint concrete types do not.
+ */
+function typeConditionsOverlap(
+  schema: GraphQLSchema | undefined,
+  a: string | null,
+  b: string | null,
+): boolean {
+  if (a == null || b == null || a === b) {
+    return true;
+  }
+  if (schema == null) {
+    return false;
+  }
+  const typeA = schema.getType(a);
+  const typeB = schema.getType(b);
+  if (typeA == null || typeB == null) {
+    return false;
+  }
+  if (isAbstractType(typeA) && isObjectType(typeB)) {
+    return schema.isSubType(typeA, typeB);
+  }
+  if (isAbstractType(typeB) && isObjectType(typeA)) {
+    return schema.isSubType(typeB, typeA);
+  }
+  if (isAbstractType(typeA) && isAbstractType(typeB)) {
+    return schema
+      .getPossibleTypes(typeA)
+      .some(candidate => schema.isSubType(typeB, candidate) || schema.isSubType(typeA, candidate));
+  }
+  return false;
+}
+
+function nestedSelectionArgsConflict(
+  depSelections: readonly SelectionNode[],
+  clientSelections: readonly SelectionNode[],
+  fragments: Record<string, FragmentDefinitionNode> = {},
+  varsForDirectives?: VariableValues,
+  depTypeCondition: string | null = null,
+  schema?: GraphQLSchema,
+): boolean {
+  const clientFieldsByKey = new Map<string, ScopedClientField[]>();
+  const collectClientFields = (
+    selections: readonly SelectionNode[],
+    typeCondition: string | null,
+  ): void => {
+    for (const selection of selections) {
+      if (varsForDirectives != null && !shouldIncludeNode(varsForDirectives, selection)) {
+        continue;
+      }
+      if (selection.kind === Kind.FIELD) {
+        const key = selection.alias?.value ?? selection.name.value;
+        const list = clientFieldsByKey.get(key);
+        const scoped = { field: selection, typeCondition };
+        if (list) {
+          list.push(scoped);
+        } else {
+          clientFieldsByKey.set(key, [scoped]);
+        }
+      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+        collectClientFields(
+          selection.selectionSet.selections,
+          selection.typeCondition?.name.value ?? typeCondition,
+        );
+      } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
+        const fragment = fragments[selection.name.value];
+        if (fragment) {
+          collectClientFields(fragment.selectionSet.selections, fragment.typeCondition.name.value);
+        }
+      }
+    }
+  };
+  collectClientFields(clientSelections, null);
+  for (const selection of depSelections) {
+    if (varsForDirectives != null && !shouldIncludeNode(varsForDirectives, selection)) {
+      continue;
+    }
+    if (selection.kind === Kind.INLINE_FRAGMENT) {
+      if (
+        nestedSelectionArgsConflict(
+          selection.selectionSet.selections,
+          clientSelections,
+          fragments,
+          varsForDirectives,
+          selection.typeCondition?.name.value ?? depTypeCondition,
+          schema,
+        )
+      ) {
+        return true;
+      }
+      continue;
+    }
+    if (selection.kind === Kind.FRAGMENT_SPREAD) {
+      const fragment = fragments[selection.name.value];
+      if (
+        fragment &&
+        nestedSelectionArgsConflict(
+          fragment.selectionSet.selections,
+          clientSelections,
+          fragments,
+          varsForDirectives,
+          fragment.typeCondition.name.value,
+          schema,
+        )
+      ) {
+        return true;
+      }
+      continue;
+    }
+    const key = selection.alias?.value ?? selection.name.value;
+    const clientFields = clientFieldsByKey.get(key);
+    if (clientFields == null || !clientFields.length) {
+      continue;
+    }
+    // Compare branches that can apply to the same runtime object (unconditional
+    // or overlapping type conditions), not only equal condition names.
+    const applicable = clientFields.filter(scoped =>
+      typeConditionsOverlap(schema, scoped.typeCondition, depTypeCondition),
+    );
+    if (!applicable.length) {
+      continue;
+    }
+    const depArgsSig = fieldArgsSignature(selection);
+    for (const { field: clientField } of applicable) {
+      if (depArgsSig && depArgsSig !== fieldArgsSignature(clientField)) {
+        return true;
+      }
+    }
+    if (selection.selectionSet != null) {
+      const nestedClientSelections = applicable.flatMap(
+        ({ field: cf }) => cf.selectionSet?.selections ?? [],
+      );
+      if (
+        nestedClientSelections.length &&
+        nestedSelectionArgsConflict(
+          selection.selectionSet.selections,
+          nestedClientSelections,
+          fragments,
+          varsForDirectives,
+          // Field descent enters a new object: parent fragment scope does not
+          // describe the child's type conditions (User vs Details).
+          null,
+          schema,
+        )
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 // selections the value does not cover, so only those get delegated;
@@ -414,6 +607,31 @@ function resolveOne<TContext extends Record<string, any>>(
             (cf.name.value !== dep.name.value || fieldArgsSignature(cf) !== depArgsSig),
         );
         if (conflictingClientField) {
+          dependencyMissing.push(dep);
+          continue;
+        }
+      }
+      // Root args can match after canonicalize while nested argued fields
+      // differ (friends(limit:10) vs friends(limit:1)). Compare every repeated
+      // client selection that shares the dependency response key.
+      if (dep.selectionSet != null) {
+        const matchingClients = clientFields.filter(
+          cf => (cf.alias?.value ?? cf.name.value) === depKey && cf.name.value === dep.name.value,
+        );
+        const nestedClientSelections = matchingClients.flatMap(
+          cf => cf.selectionSet?.selections ?? [],
+        );
+        if (
+          nestedClientSelections.length &&
+          nestedSelectionArgsConflict(
+            dep.selectionSet.selections,
+            nestedClientSelections,
+            info.fragments,
+            varsForDirectives,
+            null,
+            info.schema,
+          )
+        ) {
           dependencyMissing.push(dep);
           continue;
         }

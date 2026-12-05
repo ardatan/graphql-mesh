@@ -3,26 +3,8 @@ import { GraphQLError } from 'graphql';
 import { createSchema, createYoga } from 'graphql-yoga';
 import { createGatewayRuntime, useCustomFetch } from '@graphql-hive/gateway-runtime';
 import { getUnifiedGraphGracefully } from '@graphql-mesh/fusion-composition';
-import type { KeyValueCache } from '@graphql-mesh/types';
 import useMeshResponseCache, { matchMeshSchemaSelector } from '../src/index';
-
-function createMemoryCache(): KeyValueCache {
-  const map = new Map<string, unknown>();
-  return {
-    get(key) {
-      return map.get(key) as any;
-    },
-    set(key, value) {
-      map.set(key, value);
-    },
-    delete(key) {
-      return map.delete(key);
-    },
-    getKeysByPrefix(prefix) {
-      return [...map.keys()].filter(key => key.startsWith(prefix));
-    },
-  };
-}
+import { createMemoryCache } from './helpers/memory-cache';
 
 describe('response-cache sessionId headers', () => {
   it('uses Fetch Request headers in sessionId so different sessions do not share cache', async () => {

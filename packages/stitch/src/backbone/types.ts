@@ -105,6 +105,13 @@ export interface StitchContextArgument {
   typeCondition?: string;
 }
 
+export interface AncestorTypeGuard {
+  /** Path depth in `collectEntitiesWithAncestorsAtPath` (`1` = root field value). */
+  depth: number;
+  /** Runtime concrete types / abstract supertypes the ancestor must satisfy. */
+  types: readonly string[];
+}
+
 export type StitchPlanNode =
   | { kind: 'Sequence'; nodes: StitchPlanNode[] }
   | { kind: 'Parallel'; nodes: StitchPlanNode[] }
@@ -134,6 +141,11 @@ export type StitchPlanNode =
        * `... on ProductEvent { ... on Event { author } }`).
        */
       parentTypeGuard?: readonly string[];
+      /**
+       * Enclosing fragment type conditions inherited from ancestor depths when
+       * descending across fields (e.g. `... on ProductEvent { details { author } }`).
+       */
+      ancestorTypeGuards?: readonly AncestorTypeGuard[];
       /** Entity hops: type used for merge field / merge resolver. */
       entityTypeName?: string;
       /** Selections to request from the target subschema. */
@@ -242,6 +254,8 @@ export type StitchPlanNode =
       contextArguments?: StitchContextArgument[];
       /** Enclosing fragment type conditions that runtime parents must satisfy. */
       parentTypeGuard?: readonly string[];
+      /** Enclosing fragment type conditions inherited from ancestor depths. */
+      ancestorTypeGuards?: readonly AncestorTypeGuard[];
       /**
        * `@resolveTo` batch join (`keysArg` / `keyField`): one subgraph root
        * field call for all parents at alias flattenPaths, write `responseKey`.
@@ -295,6 +309,8 @@ export type StitchPlanNode =
       parentTypeName: string;
       /** Enclosing fragment type conditions that runtime parents must satisfy. */
       parentTypeGuard?: readonly string[];
+      /** Enclosing fragment type conditions inherited from ancestor depths. */
+      ancestorTypeGuards?: readonly AncestorTypeGuard[];
       fieldNode: FieldNode;
       /**
        * Nested Island: resolve the local field on every object at these paths

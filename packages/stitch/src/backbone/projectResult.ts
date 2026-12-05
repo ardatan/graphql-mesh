@@ -4,6 +4,7 @@ import type {
   GraphQLNamedType,
   GraphQLObjectType,
   GraphQLOutputType,
+  GraphQLResolveInfo,
   GraphQLSchema,
   OperationDefinitionNode,
   SelectionNode,
@@ -24,6 +25,7 @@ import {
 } from 'graphql';
 import {
   FIELD_SUBSCHEMA_MAP_SYMBOL,
+  getGraphQLResolveInfo,
   getVariableValues,
   OBJECT_SUBSCHEMA_SYMBOL,
   UNPATHED_ERRORS_SYMBOL,
@@ -36,6 +38,13 @@ import {
   type ExecutionResult,
 } from '@graphql-tools/utils';
 import { asGetArgumentValuesVariables } from '../variableValues.js';
+import { getHydratedSlotSource } from './execute/hydrateEventPayload.js';
+import { resolveAbstractObjectTypeSync } from './execute/resolveAbstractType.js';
+import {
+  readRuntimeTypename,
+  readStoredRuntimeTypename,
+  RUNTIME_TYPENAME,
+} from './execute/runtimeTypename.js';
 import {
   copyPlanResolvedFields,
   isPlanResolvedField,
@@ -170,6 +179,8 @@ export function projectDataToOperation(
    * receive already-serialized wire values.
    */
   preserveLocalRootLeaves = false,
+  /** Execution root (`execute` rootValue / published subscription envelope). */
+  executionRoot?: unknown,
 ): void {
   const data = result.data as Record<string, any> | null | undefined;
   if (data == null) {
@@ -234,6 +245,10 @@ export function projectDataToOperation(
         field ?? null,
         contextValue,
         [responseKey],
+        operation,
+        rootType,
+        executionRoot,
+        field?.type,
       );
     } catch (err) {
       projected[responseKey] = null;
@@ -277,6 +292,18 @@ function projectValue(
   contextValue?: any,
   /** Response path for function-throw errors. */
   responsePath: ReadonlyArray<string | number> = [],
+  /** Operation for complete resolver info during sync abstract fallback. */
+  operation?: OperationDefinitionNode,
+  /** Parent output type for complete resolver info during sync abstract fallback. */
+  parentType?: GraphQLNamedType,
+  /** Execution root for resolveType / isTypeOf (`info.rootValue`). */
+  executionRoot?: unknown,
+  /**
+   * Declared GraphQL output type of the field (e.g. `[Node!]!`). Kept stable
+   * across list-item recursion so type resolvers that inspect `info.returnType`
+   * still see the list wrapper.
+   */
+  declaredReturnType?: GraphQLOutputType,
 ): any {
   if (value == null) {
     return value;
@@ -289,6 +316,7 @@ function projectValue(
       listType != null && isListType(listType)
         ? { ...fieldConfig!, type: listType.ofType }
         : fieldConfig;
+    const declared = declaredReturnType ?? fieldConfig?.type;
     return value.map((item, index) => {
       const itemPath = [...responsePath, index];
       try {
@@ -305,6 +333,10 @@ function projectValue(
           itemFieldConfig,
           contextValue,
           itemPath,
+          operation,
+          parentType,
+          executionRoot,
+          declared,
         );
       } catch (err) {
         if (!listItemTypeIsNullable(fieldConfig?.type)) {
@@ -428,6 +460,15 @@ function projectValue(
   let objectType: GraphQLObjectType | undefined;
   if (isObjectType(runtimeType)) {
     objectType = runtimeType;
+  } else if (isAbstractType(runtimeType) && readStoredRuntimeTypename(value) != null) {
+    // Prefer the private runtime stamp over a client alias that reused the
+    // `__typename` response key (e.g. `__typename: label` writing "Alice").
+    const t = schema.getType(readStoredRuntimeTypename(value)!);
+    if (isObjectType(t)) {
+      objectType = t;
+    } else if (t == null) {
+      return null;
+    }
   } else if (isAbstractType(runtimeType) && typeof value.__typename === 'string') {
     const t = schema.getType(value.__typename);
     if (isObjectType(t)) {
@@ -439,6 +480,33 @@ function projectValue(
     }
     // else: __typename is still an interface (@interfaceObject) - project
     // via projectInterfaceObjectValue below.
+  } else if (isAbstractType(runtimeType)) {
+    // Sync resolveType / isTypeOf fallback. Async resolvers are observed and
+    // ignored here; typeless values fall through to interface projection.
+    // Build a path-bearing info stub so resolvers that read `info.path` (or
+    // siblings) do not throw during projection.
+    let path: { prev: any; key: string | number; typename: string | undefined } | undefined;
+    for (const key of responsePath) {
+      path = { prev: path, key, typename: undefined };
+    }
+    objectType = resolveAbstractObjectTypeSync(
+      schema,
+      runtimeType,
+      value,
+      contextValue,
+      getGraphQLResolveInfo({
+        schema,
+        fragments,
+        variableValues,
+        fieldNodes,
+        fieldName: fieldNodes[0]?.name.value ?? '',
+        returnType: declaredReturnType ?? fieldConfig?.type ?? runtimeType,
+        parentType: (parentType as GraphQLObjectType | undefined) ?? (runtimeType as any),
+        path,
+        rootValue: executionRoot,
+        operation,
+      } as any)!,
+    );
   } else if (typeof value.__typename === 'string') {
     const t = schema.getType(value.__typename);
     if (isObjectType(t)) {
@@ -461,8 +529,11 @@ function projectValue(
   }
 
   // @interfaceObject responses may keep the interface name as __typename
-  // (NodeWithName / Account). Project interface fields directly and only apply
-  // concrete fragments when a real object __typename is present.
+  // (NodeWithName / Account). Typeless abstracts that still lack a concrete
+  // type after sync resolveType/isTypeOf (and any async stamp before
+  // projection) project interface fields the same way: selected leaves stay
+  // available. Subscription NonNull abstract roots still error earlier via
+  // event stamping when no concrete type can be established.
   if (!objectType && isAbstractType(runtimeType)) {
     return projectInterfaceObjectValue(
       schema,
@@ -474,6 +545,11 @@ function projectValue(
       result,
       contextValue,
       responsePath,
+      operation,
+      // Interface-object path: child fields are owned by the abstract type, not
+      // the enclosing field's parent (e.g. Query for viewer.subject).
+      runtimeType,
+      executionRoot,
     );
   }
   if (!objectType) {
@@ -493,7 +569,11 @@ function projectValue(
   for (const [responseKey, nestedFieldNodes] of fields) {
     const nestedFieldNode = nestedFieldNodes[0]!;
     if (nestedFieldNode.name.value === '__typename') {
-      projected[responseKey] = value[responseKey] ?? value.__typename ?? objectType.name;
+      const runtimeTn = readRuntimeTypename(value as Record<string, unknown>);
+      projected[responseKey] =
+        (typeof value[responseKey] === 'string' ? value[responseKey] : undefined) ??
+        runtimeTn ??
+        objectType.name;
       continue;
     }
     const field = objectType.getFields()[nestedFieldNode.name.value];
@@ -529,6 +609,10 @@ function projectValue(
         field ?? null,
         contextValue,
         nestedPath,
+        operation,
+        objectType,
+        executionRoot,
+        field?.type,
       );
     } catch (err) {
       // Nullable nested field: null only this key so siblings (e.g. viewer.name)
@@ -546,11 +630,10 @@ function projectValue(
   // client did not select `__typename`.
   if (
     isAbstractType(runtimeType) &&
-    typeof value.__typename === 'string' &&
     !Object.prototype.hasOwnProperty.call(projected, '__typename')
   ) {
     Object.defineProperty(projected, '__typename', {
-      value: value.__typename,
+      value: readRuntimeTypename(value as Record<string, unknown>) ?? objectType.name,
       enumerable: false,
       configurable: true,
       writable: true,
@@ -595,26 +678,47 @@ function projectInterfaceObjectValue(
   result: ExecutionResult,
   contextValue?: any,
   responsePath: ReadonlyArray<string | number> = [],
+  operation?: OperationDefinitionNode,
+  /** Type that owns child fields (the abstract / interface object type). */
+  parentType?: GraphQLNamedType,
+  executionRoot?: unknown,
 ): Record<string, any> {
   const projected = Object.create(null);
   const abstractFields =
     isAbstractType(abstractType) && 'getFields' in abstractType
       ? (abstractType as any).getFields()
       : {};
+  const fieldParentType = parentType ?? abstractType;
 
   const applyField = (fieldNode: FieldNode) => {
     const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
     const hasResponseKey = Object.prototype.hasOwnProperty.call(value, responseKey);
     const hasFieldName = Object.prototype.hasOwnProperty.call(value, fieldNode.name.value);
     if (fieldNode.name.value === '__typename') {
-      projected[responseKey] = value.__typename ?? abstractType.name;
+      projected[responseKey] =
+        readRuntimeTypename(value) ??
+        (typeof value.__typename === 'string' ? value.__typename : undefined) ??
+        abstractType.name;
       return;
     }
     if (!hasResponseKey && !hasFieldName) {
       return;
     }
     const field = abstractFields[fieldNode.name.value];
-    const raw = hasResponseKey ? value[responseKey] : value[fieldNode.name.value];
+    // Prefer an aliased response key. Only fall back to the schema field when
+    // the `__typename` slot still holds the private runtime discriminator (not
+    // a hydrated alias such as `__typename: title` with English "Account").
+    let raw = hasResponseKey ? value[responseKey] : value[fieldNode.name.value];
+    if (
+      responseKey === '__typename' &&
+      fieldNode.name.value !== '__typename' &&
+      getHydratedSlotSource(value, responseKey) == null &&
+      typeof raw === 'string' &&
+      (value as Record<PropertyKey, unknown>)[RUNTIME_TYPENAME] === raw &&
+      hasFieldName
+    ) {
+      raw = value[fieldNode.name.value];
+    }
     const fromSubgraph =
       OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, responseKey);
     const nestedPath = [...responsePath, responseKey];
@@ -632,6 +736,10 @@ function projectInterfaceObjectValue(
         field ?? null,
         contextValue,
         nestedPath,
+        operation,
+        fieldParentType,
+        executionRoot,
+        field?.type as GraphQLOutputType | undefined,
       );
     } catch (err) {
       if (field?.type != null && isNonNullType(field.type as GraphQLOutputType)) {
