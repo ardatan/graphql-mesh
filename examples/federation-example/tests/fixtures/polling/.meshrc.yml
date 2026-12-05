@@ -2,7 +2,7 @@ sources:
   - name: Supergraph
     handler:
       supergraph:
-        source: '{$env.SUPERGRAPH_SOURCE}'
+        source: '{env.SUPERGRAPH_SOURCE}'
 
 serve:
   fork: 0

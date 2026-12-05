@@ -6,7 +6,7 @@ sources:
         operations:
           - type: Query
             field: subreddit
-            path: /r/{$args.subreddit}.json
+            path: /r/{args.subreddit}.json
             method: GET
             responseSample: https://www.reddit.com/r/AskReddit.json
             responseTypeName: Subreddit

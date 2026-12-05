@@ -2,7 +2,7 @@ sources:
   - name: GraphQLAPI
     handler:
       graphql:
-        endpoint: '{$env.GRAPHQL_API}'
+        endpoint: '{env.GRAPHQL_API}'
         # Use some fetch strategy
         timeout: 2000
         retry: 2

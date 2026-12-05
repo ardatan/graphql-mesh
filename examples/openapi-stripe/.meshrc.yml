@@ -5,7 +5,7 @@ sources:
         source: https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json
         endpoint: https://api.stripe.com
         operationHeaders:
-          Authorization: 'Bearer {$env.STRIPE_TOKEN}'
+          Authorization: 'Bearer {env.STRIPE_TOKEN}'
 
 documents:
   - get-customers.query.graphql

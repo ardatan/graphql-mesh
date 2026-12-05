@@ -4,22 +4,22 @@ sources:
       openapi:
         source: https://cdn.graphql-hive.com/f366a86b-7807-43ca-942c-09bf773141dc/sdl?ext=.graphql
         schemaHeaders:
-          X-Hive-CDN-Key: '{$env.AUTHORS_HIVE_CDN_KEY}'
+          X-Hive-CDN-Key: '{env.AUTHORS_HIVE_CDN_KEY}'
         endpoint: http://localhost:4001
     transforms:
       - hive:
-          token: '{$env.AUTHORS_HIVE_TOKEN}'
+          token: '{env.AUTHORS_HIVE_TOKEN}'
           usage: {}
   - name: Books
     handler:
       openapi:
         source: https://cdn.graphql-hive.com/ef828c53-8c6c-4bc8-92a0-ef749fddb2cb/sdl?ext=.graphql
         schemaHeaders:
-          X-Hive-CDN-Key: '{$env.BOOKS_HIVE_CDN_KEY}'
+          X-Hive-CDN-Key: '{env.BOOKS_HIVE_CDN_KEY}'
         endpoint: http://localhost:4002
     transforms:
       - hive:
-          token: '{$env.BOOKS_HIVE_TOKEN}'
+          token: '{env.BOOKS_HIVE_TOKEN}'
           usage: {}
 
 additionalTypeDefs: |
@@ -49,7 +49,7 @@ additionalTypeDefs: |
 
 plugins:
   - hive:
-      token: '{$env.HIVE_TOKEN}'
+      token: '{env.HIVE_TOKEN}'
 
 serve:
   browser: false

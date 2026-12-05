@@ -12,7 +12,7 @@ export const composeConfig = defineComposeConfig({
         source: 'https://api.apis.guru/v2/specs/mashape.com/geodb/1.0.0/swagger.json',
         ignoreErrorResponses: true,
         operationHeaders: {
-          'X-RapidAPI-Key': '{$env.GEODB_API_KEY}',
+          'X-RapidAPI-Key': '{env.GEODB_API_KEY}',
         },
       }),
       transforms: [
@@ -26,10 +26,10 @@ export const composeConfig = defineComposeConfig({
         source: 'https://api.apis.guru/v2/specs/weatherbit.io/2.0.0/swagger.json',
         ignoreErrorResponses: true,
         queryParams: {
-          key: '{$env.WEATHERBIT_API_KEY}',
+          key: '{env.WEATHERBIT_API_KEY}',
         },
         operationHeaders: {
-          'X-RapidAPI-Key': '{$env.WEATHERBIT_API_KEY}',
+          'X-RapidAPI-Key': '{env.WEATHERBIT_API_KEY}',
         },
       }),
       transforms: [
