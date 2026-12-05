@@ -75,11 +75,16 @@ const getPubsubPublishVisitor = memoize2(function getPubsubPublishFields(
     const typeVisitor = (pubsubPublishVisitor[typeName] ||= {}) as Record<string, ValueVisitor>;
     for (const [fieldName, { pubsubTopic }] of fieldsMap) {
       typeVisitor[fieldName] = value => {
-        const maybePromise = pubsub.publish(pubsubTopic, value);
-        if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
-          (maybePromise as Promise<void>).catch(() => {
-            // Swallow publish errors to avoid unhandled promise rejections.
-          });
+        try {
+          const maybePromise = pubsub.publish(pubsubTopic, value);
+          if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
+            (maybePromise as Promise<void>).catch(() => {
+              // Swallow publish errors to avoid unhandled promise rejections.
+            });
+          }
+        } catch {
+          // A synchronous throw is ignored like a rejected promise: the mutation
+          // result is returned as is.
         }
         return value;
       };
