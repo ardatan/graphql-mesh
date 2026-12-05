@@ -3,6 +3,9 @@
 
 scalar TransportOptions
 
+directive @link(url: String!, import: [String]) repeatable on SCHEMA
+directive @composeDirective(name: String!) repeatable on SCHEMA
+
 directive @transport(
   subgraph: String!
   kind: String!
@@ -21,6 +24,9 @@ directive @protobuf__rpc(
 ) on FIELD_DEFINITION
 
 schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+  @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+  @composeDirective(name: "@protobuf__rpc")
   @transport(
     subgraph: "movies"
     kind: "protobuf"
