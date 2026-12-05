@@ -153,14 +153,24 @@ function fieldArgsSignature(field: FieldNode): string {
  * Repeated client selections that share a response key are all compared (for
  * example two `profile(...)` fields under the same parent), not only the first.
  */
+type ScopedClientField = {
+  field: FieldNode;
+  /** Enclosing fragment type condition; null when unconditional. */
+  typeCondition: string | null;
+};
+
 function nestedSelectionArgsConflict(
   depSelections: readonly SelectionNode[],
   clientSelections: readonly SelectionNode[],
   fragments: Record<string, FragmentDefinitionNode> = {},
   varsForDirectives?: VariableValues,
+  depTypeCondition: string | null = null,
 ): boolean {
-  const clientFieldsByKey = new Map<string, FieldNode[]>();
-  const collectClientFields = (selections: readonly SelectionNode[]): void => {
+  const clientFieldsByKey = new Map<string, ScopedClientField[]>();
+  const collectClientFields = (
+    selections: readonly SelectionNode[],
+    typeCondition: string | null,
+  ): void => {
     for (const selection of selections) {
       if (varsForDirectives != null && !shouldIncludeNode(varsForDirectives, selection)) {
         continue;
@@ -168,22 +178,26 @@ function nestedSelectionArgsConflict(
       if (selection.kind === Kind.FIELD) {
         const key = selection.alias?.value ?? selection.name.value;
         const list = clientFieldsByKey.get(key);
+        const scoped = { field: selection, typeCondition };
         if (list) {
-          list.push(selection);
+          list.push(scoped);
         } else {
-          clientFieldsByKey.set(key, [selection]);
+          clientFieldsByKey.set(key, [scoped]);
         }
       } else if (selection.kind === Kind.INLINE_FRAGMENT) {
-        collectClientFields(selection.selectionSet.selections);
+        collectClientFields(
+          selection.selectionSet.selections,
+          selection.typeCondition?.name.value ?? typeCondition,
+        );
       } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
         const fragment = fragments[selection.name.value];
         if (fragment) {
-          collectClientFields(fragment.selectionSet.selections);
+          collectClientFields(fragment.selectionSet.selections, fragment.typeCondition.name.value);
         }
       }
     }
   };
-  collectClientFields(clientSelections);
+  collectClientFields(clientSelections, null);
   for (const selection of depSelections) {
     if (varsForDirectives != null && !shouldIncludeNode(varsForDirectives, selection)) {
       continue;
@@ -195,6 +209,7 @@ function nestedSelectionArgsConflict(
           clientSelections,
           fragments,
           varsForDirectives,
+          selection.typeCondition?.name.value ?? depTypeCondition,
         )
       ) {
         return true;
@@ -210,6 +225,7 @@ function nestedSelectionArgsConflict(
           clientSelections,
           fragments,
           varsForDirectives,
+          fragment.typeCondition.name.value,
         )
       ) {
         return true;
@@ -221,14 +237,22 @@ function nestedSelectionArgsConflict(
     if (clientFields == null || !clientFields.length) {
       continue;
     }
+    // Only compare branches that can apply to the same runtime object
+    // (same type condition, including both unconditional).
+    const applicable = clientFields.filter(scoped => scoped.typeCondition === depTypeCondition);
+    if (!applicable.length) {
+      continue;
+    }
     const depArgsSig = fieldArgsSignature(selection);
-    for (const clientField of clientFields) {
+    for (const { field: clientField } of applicable) {
       if (depArgsSig && depArgsSig !== fieldArgsSignature(clientField)) {
         return true;
       }
     }
     if (selection.selectionSet != null) {
-      const nestedClientSelections = clientFields.flatMap(cf => cf.selectionSet?.selections ?? []);
+      const nestedClientSelections = applicable.flatMap(
+        ({ field: cf }) => cf.selectionSet?.selections ?? [],
+      );
       if (
         nestedClientSelections.length &&
         nestedSelectionArgsConflict(
@@ -236,6 +260,7 @@ function nestedSelectionArgsConflict(
           nestedClientSelections,
           fragments,
           varsForDirectives,
+          depTypeCondition,
         )
       ) {
         return true;

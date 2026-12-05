@@ -4035,6 +4035,79 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       });
     });
 
+    it('includes parent list indices in nested nullable type-resolution error paths', async () => {
+      const eventsSub = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          interface Event {
+            id: ID!
+            related: [Event]
+          }
+          type ProductEvent implements Event {
+            id: ID!
+            related: [Event]
+          }
+          type Query {
+            _empty: String
+          }
+        `,
+      });
+      const schema = stitchSchemas({
+        subschemas: [{ schema: eventsSub, name: 'events' }],
+        typeDefs: [
+          RESOLVE_TO_TYPEDEFS,
+          /* GraphQL */ `
+            extend schema {
+              subscription: Subscription
+            }
+            type Subscription {
+              newEvents: [Event!]! @resolveTo(pubsubTopic: "new_events")
+            }
+          `,
+        ],
+        resolvers: {
+          Event: {
+            __resolveType: (val: { kind?: string }) => {
+              if (val.kind === 'product') {
+                return 'ProductEvent';
+              }
+              throw new Error('resolveType failed');
+            },
+          },
+        },
+      });
+      const result = await firstEvent(
+        schema,
+        /* GraphQL */ `
+          subscription {
+            newEvents {
+              id
+              related {
+                id
+              }
+            }
+          }
+        `,
+        'new_events',
+        [
+          {
+            kind: 'product',
+            id: '0',
+            related: [{ kind: 'product', id: 'ok' }, { id: 'bad' }],
+          },
+        ],
+      );
+      expect(result.data).toEqual({
+        newEvents: [
+          {
+            id: '0',
+            related: [{ id: 'ok' }, null],
+          },
+        ],
+      });
+      expect(result.errors?.map(e => e.path)).toEqual([['newEvents', 0, 'related', 1]]);
+      expect(result.errors?.[0]?.message).toContain('resolveType failed');
+    });
+
     it('canonicalizes reordered object arguments without skipping list order during dependency checks', async () => {
       const productLookups: Array<{ id: string; filter: unknown }> = [];
       const productsSub = makeExecutableSchema({

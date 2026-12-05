@@ -8,6 +8,7 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import { readRuntimeTypename } from './runtimeTypename.js';
 
 function toConcreteSubType(
   schema: GraphQLSchema,
@@ -39,7 +40,8 @@ function observeRejection(value: unknown): void {
  *
  * Synchronous `isTypeOf` matches win without waiting on earlier pending
  * predicates (graphql-js parity). Pending predicates stay observed so their
- * rejections cannot become unhandled.
+ * rejections cannot become unhandled. A later pending rejection surfaces
+ * without waiting for an earlier pending predicate to settle.
  */
 export function resolveAbstractObjectType(
   schema: GraphQLSchema,
@@ -48,8 +50,9 @@ export function resolveAbstractObjectType(
   context: unknown,
   info: GraphQLResolveInfo,
 ): MaybePromise<GraphQLObjectType | undefined> {
-  if (typeof value.__typename === 'string') {
-    return toConcreteSubType(schema, abstractType, value.__typename);
+  const stamped = readRuntimeTypename(value);
+  if (typeof stamped === 'string') {
+    return toConcreteSubType(schema, abstractType, stamped);
   }
   if (typeof abstractType.resolveType === 'function') {
     return handleMaybePromise(
@@ -60,7 +63,7 @@ export function resolveAbstractObjectType(
   const possibleTypes = schema.getPossibleTypes(abstractType);
   const pending: Array<{
     candidate: GraphQLObjectType;
-    promise: PromiseLike<unknown>;
+    promise: Promise<unknown>;
   }> = [];
   for (const candidate of possibleTypes) {
     if (typeof candidate.isTypeOf !== 'function') {
@@ -68,10 +71,11 @@ export function resolveAbstractObjectType(
     }
     const matched = candidate.isTypeOf(value, context, info);
     if (isPromise(matched)) {
-      // Observe immediately so a later sync match (or an earlier pending settle)
-      // cannot leave this rejection unhandled before settlePending attaches.
-      observeRejection(matched);
-      pending.push({ candidate, promise: matched });
+      // Store a real Promise so handleMaybePromise stays on the MaybePromise
+      // overload (PromiseLike alone selects MaybePromiseLike in helpers 2.0.2).
+      const promise = Promise.resolve(matched);
+      observeRejection(promise);
+      pending.push({ candidate, promise });
       continue;
     }
     if (matched) {
@@ -84,15 +88,31 @@ export function resolveAbstractObjectType(
   if (!pending.length) {
     return undefined;
   }
-  const settlePending = (index: number): MaybePromise<GraphQLObjectType | undefined> => {
+  // Any later rejection fails the whole resolution without waiting on earlier
+  // pending predicates. Success still prefers schema order.
+  let settled = false;
+  const earlyReject = new Promise<never>((_resolve, reject) => {
+    for (const entry of pending) {
+      entry.promise.then(undefined, err => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      });
+    }
+  });
+  const settlePending = (index: number): Promise<GraphQLObjectType | undefined> => {
     if (index >= pending.length) {
-      return undefined;
+      return Promise.resolve(undefined);
     }
     const { candidate, promise } = pending[index]!;
-    return handleMaybePromise(
-      () => promise,
+    return promise.then(
       ok => {
+        if (settled) {
+          return undefined;
+        }
         if (ok) {
+          settled = true;
           for (let j = index + 1; j < pending.length; j++) {
             observeRejection(pending[j]!.promise);
           }
@@ -101,16 +121,18 @@ export function resolveAbstractObjectType(
         return settlePending(index + 1);
       },
       err => {
-        // Preserve rejection propagation when there is no synchronous match
-        // (previous behavior). Observe remaining pending predicates first.
-        for (let j = index + 1; j < pending.length; j++) {
-          observeRejection(pending[j]!.promise);
+        if (!settled) {
+          settled = true;
+          for (let j = index + 1; j < pending.length; j++) {
+            observeRejection(pending[j]!.promise);
+          }
+          throw err;
         }
-        throw err;
+        return undefined;
       },
     );
   };
-  return settlePending(0);
+  return Promise.race([settlePending(0), earlyReject]);
 }
 
 /**
@@ -127,8 +149,9 @@ export function resolveAbstractObjectTypeSync(
   context: unknown,
   info: GraphQLResolveInfo,
 ): GraphQLObjectType | undefined {
-  if (typeof value.__typename === 'string') {
-    return toConcreteSubType(schema, abstractType, value.__typename);
+  const stamped = readRuntimeTypename(value);
+  if (typeof stamped === 'string') {
+    return toConcreteSubType(schema, abstractType, stamped);
   }
   if (typeof abstractType.resolveType === 'function') {
     const resolved = abstractType.resolveType(value, context, info, abstractType);

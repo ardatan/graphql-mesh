@@ -94,6 +94,18 @@ describe('ancestor type guard overlap and selection coverage', () => {
     expect(fieldSelectionCovers(typedFragmentOnly, needed)).toBe(false);
   });
 
+  it('does not treat differently argued fields as covering each other', () => {
+    const needed = (parse('{ author { friends(first: 10) { id } } }').definitions[0] as any)
+      .selectionSet.selections[0] as FieldNode;
+    const partial = (parse('{ author { friends(first: 1) { id } } }').definitions[0] as any)
+      .selectionSet.selections[0] as FieldNode;
+    const full = (parse('{ author { friends(first: 10) { id } } }').definitions[0] as any)
+      .selectionSet.selections[0] as FieldNode;
+
+    expect(fieldSelectionCovers(partial, needed)).toBe(false);
+    expect(fieldSelectionCovers(full, needed)).toBe(true);
+  });
+
   it('treats Overlap as a concrete subtype of both A and B', () => {
     const overlap = schema.getType('Overlap');
     expect(overlap).toBeInstanceOf(GraphQLObjectType);

@@ -18,6 +18,7 @@ import {
 import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
 import { buildStitchPlan } from './buildStitchPlan.js';
 import { planHasSubscription } from './execute/resolveTo/subscription.js';
+import { EXECUTION_ROOT } from './execute/runtimeTypename.js';
 import { COERCED_VARIABLE_VALUES, executeStitchPlan } from './executeStitchPlan.js';
 import { projectDataToOperation } from './projectResult.js';
 import { ensureVariableValue } from './runIf.js';
@@ -213,6 +214,13 @@ export function executor(
           for (const def of operation.variableDefinitions ?? []) {
             ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
           }
+          const executionRoot =
+            event != null && typeof event === 'object' && EXECUTION_ROOT in event
+              ? (event as any)[EXECUTION_ROOT]
+              : request.rootValue;
+          if (event != null && typeof event === 'object' && EXECUTION_ROOT in event) {
+            delete (event as any)[EXECUTION_ROOT];
+          }
           projectDataToOperation(
             schema,
             operation,
@@ -221,6 +229,7 @@ export function executor(
             event,
             request.context,
             request.info != null,
+            executionRoot,
           );
           return event;
         });
@@ -251,6 +260,7 @@ export function executor(
         result,
         request.context,
         request.info != null,
+        request.rootValue,
       );
       return result;
     },

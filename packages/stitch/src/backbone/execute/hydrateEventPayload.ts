@@ -25,6 +25,9 @@ import { resolveLocalFieldResult } from '../../resolveLocalFieldResult.js';
 import { readResolveToConfig } from '../plan/resolveTo/config.js';
 import type { PathSegment, StitchPlanNode } from '../types.js';
 import { resolveAbstractObjectType } from './resolveAbstractType.js';
+import { readRuntimeTypename, RUNTIME_TYPENAME, writeRuntimeTypename } from './runtimeTypename.js';
+
+export { readRuntimeTypename, RUNTIME_TYPENAME, writeRuntimeTypename } from './runtimeTypename.js';
 
 function pathKeys(path: { prev?: any; key: string | number } | undefined): Array<string | number> {
   const keys: Array<string | number> = [];
@@ -36,28 +39,60 @@ function pathKeys(path: { prev?: any; key: string | number } | undefined): Array
   return keys;
 }
 
+/** Marks stamp / abstract-type failures so nested hydration can absorb them. */
+export const TYPE_RESOLUTION_ERROR = 'STITCH_TYPE_RESOLUTION';
+
+function isTypeResolutionError(error: unknown): boolean {
+  return (
+    error instanceof GraphQLError &&
+    (error.extensions?.code === TYPE_RESOLUTION_ERROR ||
+      // Nested rethrow of an already-located type error keeps the code.
+      (typeof error.extensions?.code === 'string' &&
+        error.extensions.code === TYPE_RESOLUTION_ERROR))
+  );
+}
+
 function locateTypeError(
   error: unknown,
   path: ReadonlyArray<string | number>,
   nodes?: ReadonlyArray<FieldNode>,
 ): GraphQLError {
   if (error instanceof GraphQLError) {
-    if (error.path != null && error.path.length > 0) {
-      return error;
+    const extensions = {
+      ...error.extensions,
+      code: error.extensions?.code ?? TYPE_RESOLUTION_ERROR,
+    };
+    // Prefer a newly supplied path when the prior error had none or a shorter
+    // path (list callers append indices after an inner stamp failure).
+    const useNewPath =
+      path.length > 0 &&
+      (error.path == null || error.path.length === 0 || path.length > error.path.length);
+    if (!useNewPath && error.path != null && error.path.length > 0) {
+      return error.extensions?.code != null
+        ? error
+        : new GraphQLError(error.message, {
+            nodes: error.nodes,
+            source: error.source,
+            positions: error.positions,
+            path: error.path,
+            originalError: error.originalError ?? error,
+            extensions,
+          });
     }
     return new GraphQLError(error.message, {
       nodes: error.nodes ?? nodes,
       source: error.source,
       positions: error.positions,
-      path: [...path],
+      path: path.length ? [...path] : error.path != null ? [...error.path] : [],
       originalError: error.originalError ?? error,
-      extensions: error.extensions,
+      extensions,
     });
   }
   return new GraphQLError(error instanceof Error ? error.message : String(error), {
     nodes,
     path: [...path],
     originalError: error instanceof Error ? error : undefined,
+    extensions: { code: TYPE_RESOLUTION_ERROR },
   });
 }
 
@@ -252,7 +287,8 @@ export function stampEventTypename(
           }
           mapped.push(next);
         } catch (error) {
-          void Promise.allSettled(mapped.filter(isPromise));
+          // Pending promises are observed by the outer catch on early exit, or
+          // by Promise.all when the loop completes. Do not rescan here.
           const located = locateTypeError(error, [
             ...(info.path ? pathKeys(info.path) : []),
             ...itemPath,
@@ -297,7 +333,7 @@ export function stampEventTypename(
     return payload;
   }
   const obj = payload as Record<string, unknown>;
-  if (typeof obj.__typename === 'string' || named == null) {
+  if (readRuntimeTypename(obj) != null || named == null) {
     return opts?.alwaysClone ? cloneRecord(obj) : obj;
   }
   if (isObjectType(named) && !isAbstractType(named)) {
@@ -305,7 +341,7 @@ export function stampEventTypename(
       return opts?.alwaysClone ? cloneRecord(obj) : obj;
     }
     const owned = cloneRecord(obj);
-    defineDataProperty(owned, '__typename', named.name);
+    writeRuntimeTypename(owned, named.name);
     return owned;
   }
   if (isAbstractType(named)) {
@@ -314,10 +350,14 @@ export function stampEventTypename(
       concrete => {
         if (concrete != null) {
           const owned = cloneRecord(obj);
-          defineDataProperty(owned, '__typename', concrete.name);
+          writeRuntimeTypename(owned, concrete.name);
           return owned;
         }
         return opts?.alwaysClone ? cloneRecord(obj) : obj;
+      },
+      // Leave path empty here so list callers can attach item indices.
+      err => {
+        throw locateTypeError(err, []);
       },
     );
   }
@@ -392,7 +432,25 @@ export function hydrateEventPayload(
               )
             : typedValue,
         hydrated =>
-          hydrateNestedSelections(hydrated, context, info, stitchingInfo, fieldNodesByField, opts),
+          handleMaybePromise(
+            () =>
+              hydrateNestedSelections(
+                hydrated,
+                context,
+                info,
+                stitchingInfo,
+                fieldNodesByField,
+                opts,
+              ),
+            ok => ok,
+            err => {
+              if (isTypeResolutionError(err) && !isNonNullType(info.returnType)) {
+                opts?.onTypeError?.(locateTypeError(err, info.path ? pathKeys(info.path) : []));
+                return null;
+              }
+              throw err;
+            },
+          ),
       ),
   );
 }
@@ -410,11 +468,73 @@ function hydrateNestedSelections(
   }
   if (Array.isArray(value)) {
     // resolveLocalFieldResult maps lists to per-item (possibly pending) values.
+    // Each item must extend `info.path` with its index so nested stamps report
+    // `newEvents[0].related[1]` as ['newEvents', 0, 'related', 1], not
+    // ['newEvents', 'related', 1]. Collect in a loop so a later sync throw
+    // still observes promises started for earlier items.
+    const itemType = info.returnType != null ? getNullableType(info.returnType) : undefined;
+    const listItemType =
+      itemType != null && isListType(itemType)
+        ? (itemType.ofType as GraphQLOutputType)
+        : info.returnType;
+    const itemNonNull = listItemType != null && isNonNullType(listItemType);
     const settle = (items: unknown[]): MaybePromise<unknown[]> => {
-      const mapped = items.map(item =>
-        hydrateNestedSelections(item, context, info, stitchingInfo, fieldNodesByField, opts),
+      const mapped: unknown[] = [];
+      try {
+        for (let index = 0; index < items.length; index++) {
+          const itemInfo: GraphQLResolveInfo = {
+            ...info,
+            path: {
+              prev: info.path,
+              key: index,
+              typename: undefined,
+            },
+          };
+          try {
+            mapped.push(
+              hydrateNestedSelections(
+                items[index],
+                context,
+                itemInfo,
+                stitchingInfo,
+                fieldNodesByField,
+                opts,
+              ),
+            );
+          } catch (error) {
+            void Promise.allSettled(mapped.filter(isPromise));
+            if (isTypeResolutionError(error) && !itemNonNull) {
+              opts?.onTypeError?.(
+                locateTypeError(error, itemInfo.path ? pathKeys(itemInfo.path) : []),
+              );
+              mapped.push(null);
+              continue;
+            }
+            throw error;
+          }
+        }
+      } catch (error) {
+        void Promise.allSettled(mapped.filter(isPromise));
+        throw error;
+      }
+      if (!mapped.some(isPromise)) {
+        return mapped;
+      }
+      return Promise.all(
+        mapped.map((entry, index) =>
+          isPromise(entry)
+            ? entry.then(undefined, error => {
+                if (isTypeResolutionError(error) && !itemNonNull) {
+                  opts?.onTypeError?.(
+                    locateTypeError(error, info.path ? [...pathKeys(info.path), index] : [index]),
+                  );
+                  return null;
+                }
+                throw error;
+              })
+            : entry,
+        ),
       );
-      return mapped.some(isPromise) ? Promise.all(mapped) : mapped;
     };
     return value.some(isPromise) ? Promise.all(value).then(settle) : settle(value);
   }
@@ -522,6 +642,22 @@ function hydrateNestedSelections(
               writes.push([writeKey, fieldNode.name.value, hydrated]);
             }
           },
+          err => {
+            // Absorb nested type-resolution failures at the nearest nullable
+            // field. Hop / source-read failures keep their rejection so the
+            // subscription can terminate.
+            if (!isTypeResolutionError(err)) {
+              throw err;
+            }
+            const located = locateTypeError(err, nestedInfo.path ? pathKeys(nestedInfo.path) : [], [
+              fieldNode,
+            ]);
+            if (isNonNullType(field.type)) {
+              throw located;
+            }
+            opts?.onTypeError?.(located);
+            writes.push([writeKey, fieldNode.name.value, null]);
+          },
         ),
     );
   }
@@ -552,16 +688,37 @@ function hydrateNestedSelections(
           hydratedSlots,
         );
       }
+      const runtimeTypename = readRuntimeTypename(owned);
       for (const [key, fieldName, hydrated] of writes) {
         defineDataProperty(owned, key, hydrated);
         if (key !== fieldName) {
           (hydratedSlots ??= new Map()).set(key, fieldName);
+        }
+        // Aliased `__typename: child` overwrites the string discriminator on
+        // the response key; restore it on RUNTIME_TYPENAME so guards and
+        // `kind: __typename` still see the concrete parent type.
+        if (key === '__typename' && fieldName !== '__typename' && runtimeTypename != null) {
+          Object.defineProperty(owned, RUNTIME_TYPENAME, {
+            value: runtimeTypename,
+            writable: true,
+            enumerable: false,
+            configurable: true,
+          });
         }
       }
       if (hydratedSlots?.size) {
         hydratedSlotSourceByObject.set(owned, hydratedSlots);
       }
       return owned;
+    },
+    err => {
+      // NonNull child type failure under a nullable parent field: null this
+      // object so the subscription stays open.
+      if (isTypeResolutionError(err) && !isNonNullType(info.returnType)) {
+        opts?.onTypeError?.(locateTypeError(err, info.path ? pathKeys(info.path) : []));
+        return null;
+      }
+      throw err;
     },
   );
 }
@@ -583,7 +740,7 @@ function resolveConcreteType(
   if (!isAbstractType(declared)) {
     return undefined;
   }
-  const typename = value.__typename;
+  const typename = readRuntimeTypename(value);
   if (typeof typename === 'string') {
     const candidate = schema.getType(typename);
     if (isObjectType(candidate) && schema.isSubType(declared, candidate)) {

@@ -25,6 +25,7 @@ import {
 } from 'graphql';
 import {
   FIELD_SUBSCHEMA_MAP_SYMBOL,
+  getGraphQLResolveInfo,
   getVariableValues,
   OBJECT_SUBSCHEMA_SYMBOL,
   UNPATHED_ERRORS_SYMBOL,
@@ -38,6 +39,7 @@ import {
 } from '@graphql-tools/utils';
 import { asGetArgumentValuesVariables } from '../variableValues.js';
 import { resolveAbstractObjectTypeSync } from './execute/resolveAbstractType.js';
+import { readRuntimeTypename } from './execute/runtimeTypename.js';
 import {
   copyPlanResolvedFields,
   isPlanResolvedField,
@@ -172,6 +174,8 @@ export function projectDataToOperation(
    * receive already-serialized wire values.
    */
   preserveLocalRootLeaves = false,
+  /** Execution root (`execute` rootValue / published subscription envelope). */
+  executionRoot?: unknown,
 ): void {
   const data = result.data as Record<string, any> | null | undefined;
   if (data == null) {
@@ -238,6 +242,8 @@ export function projectDataToOperation(
         [responseKey],
         operation,
         rootType,
+        executionRoot,
+        field?.type,
       );
     } catch (err) {
       projected[responseKey] = null;
@@ -285,6 +291,14 @@ function projectValue(
   operation?: OperationDefinitionNode,
   /** Parent output type for complete resolver info during sync abstract fallback. */
   parentType?: GraphQLNamedType,
+  /** Execution root for resolveType / isTypeOf (`info.rootValue`). */
+  executionRoot?: unknown,
+  /**
+   * Declared GraphQL output type of the field (e.g. `[Node!]!`). Kept stable
+   * across list-item recursion so type resolvers that inspect `info.returnType`
+   * still see the list wrapper.
+   */
+  declaredReturnType?: GraphQLOutputType,
 ): any {
   if (value == null) {
     return value;
@@ -297,6 +311,7 @@ function projectValue(
       listType != null && isListType(listType)
         ? { ...fieldConfig!, type: listType.ofType }
         : fieldConfig;
+    const declared = declaredReturnType ?? fieldConfig?.type;
     return value.map((item, index) => {
       const itemPath = [...responsePath, index];
       try {
@@ -315,6 +330,8 @@ function projectValue(
           itemPath,
           operation,
           parentType,
+          executionRoot,
+          declared,
         );
       } catch (err) {
         if (!listItemTypeIsNullable(fieldConfig?.type)) {
@@ -458,18 +475,24 @@ function projectValue(
     for (const key of responsePath) {
       path = { prev: path, key, typename: undefined };
     }
-    objectType = resolveAbstractObjectTypeSync(schema, runtimeType, value, contextValue, {
+    objectType = resolveAbstractObjectTypeSync(
       schema,
-      fragments,
-      variableValues,
-      fieldNodes,
-      fieldName: fieldNodes[0]?.name.value ?? '',
-      returnType: fieldConfig?.type ?? runtimeType,
-      parentType: parentType ?? runtimeType,
-      path,
-      rootValue: parent,
-      operation,
-    } as unknown as GraphQLResolveInfo);
+      runtimeType,
+      value,
+      contextValue,
+      getGraphQLResolveInfo({
+        schema,
+        fragments,
+        variableValues,
+        fieldNodes,
+        fieldName: fieldNodes[0]?.name.value ?? '',
+        returnType: declaredReturnType ?? fieldConfig?.type ?? runtimeType,
+        parentType: (parentType as GraphQLObjectType | undefined) ?? (runtimeType as any),
+        path,
+        rootValue: executionRoot,
+        operation,
+      } as any)!,
+    );
   } else if (typeof value.__typename === 'string') {
     const t = schema.getType(value.__typename);
     if (isObjectType(t)) {
@@ -509,7 +532,10 @@ function projectValue(
       contextValue,
       responsePath,
       operation,
-      parentType,
+      // Interface-object path: child fields are owned by the abstract type, not
+      // the enclosing field's parent (e.g. Query for viewer.subject).
+      runtimeType,
+      executionRoot,
     );
   }
   if (!objectType) {
@@ -529,7 +555,11 @@ function projectValue(
   for (const [responseKey, nestedFieldNodes] of fields) {
     const nestedFieldNode = nestedFieldNodes[0]!;
     if (nestedFieldNode.name.value === '__typename') {
-      projected[responseKey] = value[responseKey] ?? value.__typename ?? objectType.name;
+      const runtimeTn = readRuntimeTypename(value as Record<string, unknown>);
+      projected[responseKey] =
+        (typeof value[responseKey] === 'string' ? value[responseKey] : undefined) ??
+        runtimeTn ??
+        objectType.name;
       continue;
     }
     const field = objectType.getFields()[nestedFieldNode.name.value];
@@ -567,6 +597,8 @@ function projectValue(
         nestedPath,
         operation,
         objectType,
+        executionRoot,
+        field?.type,
       );
     } catch (err) {
       // Nullable nested field: null only this key so siblings (e.g. viewer.name)
@@ -587,7 +619,7 @@ function projectValue(
     !Object.prototype.hasOwnProperty.call(projected, '__typename')
   ) {
     Object.defineProperty(projected, '__typename', {
-      value: typeof value.__typename === 'string' ? value.__typename : objectType.name,
+      value: readRuntimeTypename(value as Record<string, unknown>) ?? objectType.name,
       enumerable: false,
       configurable: true,
       writable: true,
@@ -633,27 +665,42 @@ function projectInterfaceObjectValue(
   contextValue?: any,
   responsePath: ReadonlyArray<string | number> = [],
   operation?: OperationDefinitionNode,
+  /** Type that owns child fields (the abstract / interface object type). */
   parentType?: GraphQLNamedType,
+  executionRoot?: unknown,
 ): Record<string, any> {
   const projected = Object.create(null);
   const abstractFields =
     isAbstractType(abstractType) && 'getFields' in abstractType
       ? (abstractType as any).getFields()
       : {};
+  const fieldParentType = parentType ?? abstractType;
 
   const applyField = (fieldNode: FieldNode) => {
     const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
     const hasResponseKey = Object.prototype.hasOwnProperty.call(value, responseKey);
     const hasFieldName = Object.prototype.hasOwnProperty.call(value, fieldNode.name.value);
     if (fieldNode.name.value === '__typename') {
-      projected[responseKey] = value.__typename ?? abstractType.name;
+      projected[responseKey] =
+        readRuntimeTypename(value) ??
+        (typeof value.__typename === 'string' ? value.__typename : undefined) ??
+        abstractType.name;
       return;
     }
     if (!hasResponseKey && !hasFieldName) {
       return;
     }
     const field = abstractFields[fieldNode.name.value];
-    const raw = hasResponseKey ? value[responseKey] : value[fieldNode.name.value];
+    // Prefer an aliased response key only when it was hydrated for that schema
+    // field (or is not the runtime discriminator colliding with `__typename`).
+    let raw = hasResponseKey ? value[responseKey] : value[fieldNode.name.value];
+    if (
+      responseKey === '__typename' &&
+      fieldNode.name.value !== '__typename' &&
+      typeof raw === 'string'
+    ) {
+      raw = hasFieldName ? value[fieldNode.name.value] : raw;
+    }
     const fromSubgraph =
       OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, responseKey);
     const nestedPath = [...responsePath, responseKey];
@@ -672,7 +719,9 @@ function projectInterfaceObjectValue(
         contextValue,
         nestedPath,
         operation,
-        parentType ?? abstractType,
+        fieldParentType,
+        executionRoot,
+        field?.type as GraphQLOutputType | undefined,
       );
     } catch (err) {
       if (field?.type != null && isNonNullType(field.type as GraphQLOutputType)) {

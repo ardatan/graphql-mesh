@@ -33,6 +33,7 @@ import {
   prepareEventParentsForContinue,
   stampEventTypename,
 } from '../hydrateEventPayload.js';
+import { EXECUTION_ROOT } from '../runtimeTypename.js';
 import { parseResolveToResultSegments } from './write.js';
 
 type SubscriptionNode = Extract<StitchPlanNode, { kind: 'Subscription' }>;
@@ -217,45 +218,103 @@ function eventTypeResolutionFailure(
   return { data: { [node.responseKey]: null }, errors: [error] };
 }
 
+function abstractValueMissingConcreteType(
+  schema: GraphQLSchema,
+  abstractType: ReturnType<typeof getNamedType>,
+  value: unknown,
+): boolean {
+  if (!isAbstractType(abstractType)) {
+    return false;
+  }
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) {
+    return true;
+  }
+  const typename = (value as Record<string, unknown>).__typename;
+  if (typeof typename !== 'string') {
+    return true;
+  }
+  const concrete = schema.getType(typename);
+  return !(isObjectType(concrete) && schema.isSubType(abstractType, concrete));
+}
+
+/**
+ * After stamping, NonNull abstract roots and NonNull abstract list items that
+ * still lack a concrete runtime type become path-located event errors (before
+ * interface projection would invent a usable shape).
+ */
 function abstractEventMissingConcreteType(
   schema: GraphQLSchema,
   node: SubscriptionNode,
   fieldType: GraphQLOutputType | undefined,
   payload: unknown,
 ): ExecutionResult | undefined {
-  if (fieldType == null || !isNonNullType(fieldType)) {
+  if (fieldType == null) {
     return undefined;
   }
-  // List event fields (e.g. [Event!]!) complete per item in projection; only
-  // a singular NonNull abstract root is checked here.
-  if (Array.isArray(payload) || isListType(getNullableType(fieldType))) {
-    return undefined;
-  }
-  const named = getNamedType(fieldType);
-  if (!isAbstractType(named)) {
-    return undefined;
-  }
-  const typename =
-    payload != null && typeof payload === 'object'
-      ? (payload as Record<string, unknown>).__typename
-      : undefined;
-  if (typeof typename === 'string') {
-    const concrete = schema.getType(typename);
-    if (isObjectType(concrete) && schema.isSubType(named, concrete)) {
+  const fail = (path: Array<string | number>, namedName: string) =>
+    eventTypeResolutionFailure(
+      node,
+      fieldType,
+      new GraphQLError(
+        `Abstract type "${namedName}" must resolve to an Object type at runtime for field "${node.responseKey}".`,
+        {
+          nodes: [node.fieldNode],
+          path,
+        },
+      ),
+    );
+
+  const check = (
+    type: GraphQLOutputType,
+    value: unknown,
+    path: Array<string | number>,
+  ): ExecutionResult | undefined => {
+    if (isNonNullType(type)) {
+      if (value == null) {
+        const named = getNamedType(type);
+        return isAbstractType(named) ? fail(path, named.name) : undefined;
+      }
+      const inner = type.ofType;
+      // Event! / [Event!] item: require a concrete runtime type after stamp.
+      if (!isListType(getNullableType(inner)) && !isNonNullType(inner)) {
+        const named = getNamedType(inner);
+        if (isAbstractType(named) && abstractValueMissingConcreteType(schema, named, value)) {
+          return fail(path, named.name);
+        }
+        return undefined;
+      }
+      return check(inner, value, path);
+    }
+    if (isListType(type)) {
+      if (!Array.isArray(value)) {
+        return undefined;
+      }
+      for (let i = 0; i < value.length; i++) {
+        const itemFailure = check(type.ofType, value[i], [...path, i]);
+        if (itemFailure) {
+          return itemFailure;
+        }
+      }
       return undefined;
     }
+    // Nullable abstracts may stay typeless for interface projection.
+    return undefined;
+  };
+
+  // Singular NonNull abstract root (Event!).
+  if (isNonNullType(fieldType) && !isListType(getNullableType(fieldType))) {
+    const named = getNamedType(fieldType);
+    if (isAbstractType(named) && abstractValueMissingConcreteType(schema, named, payload)) {
+      return fail([node.responseKey], named.name);
+    }
+    return undefined;
   }
-  return eventTypeResolutionFailure(
-    node,
-    fieldType,
-    new GraphQLError(
-      `Abstract type "${named.name}" must resolve to an Object type at runtime for field "${node.responseKey}".`,
-      {
-        nodes: [node.fieldNode],
-        path: [node.responseKey],
-      },
-    ),
-  );
+
+  // Lists with NonNull abstract items ([Event!]!, [[Event!]], …).
+  if (isListType(getNullableType(fieldType)) || isListType(fieldType)) {
+    return check(fieldType, payload, [node.responseKey]);
+  }
+  return undefined;
 }
 
 type SubscriptionCancelHandle = {
@@ -393,7 +452,15 @@ function applyEventAndContinue(
             ctx.abortRemainingHops = true;
             return { data: null };
           }
-          return finalizeRootResult(ctx);
+          const finalized = finalizeRootResult(ctx);
+          // Projection resolveType may read info.rootValue as the published
+          // envelope (not the parent bag under responseKey).
+          Object.defineProperty(finalized, EXECUTION_ROOT, {
+            value: rawPayload,
+            enumerable: false,
+            configurable: true,
+          });
+          return finalized;
         },
         // Hop / source-read failures stay rejected so the pull loop can
         // terminate and close the source. Type-stamp failures are recorded on
@@ -571,19 +638,20 @@ export function executeSubscription(
             }
             // return() may land while this pull was pending: do not filter or
             // hydrate for a consumer that already left.
-            if (closed) {
+            if (closed || streamCancelled) {
               return done();
             }
             return handleMaybePromise(
               () => accepts(step.value),
               accepted => {
-                if (closed) {
+                if (closed || streamCancelled) {
                   return done();
                 }
                 if (!accepted) {
                   // The source finished while the predicate was pending:
-                  // nothing left to pull.
-                  return sourceEnded ? done() : pull();
+                  // nothing left to pull. Shared cancel must not start another
+                  // pull on the shared source.
+                  return sourceEnded || streamCancelled ? done() : pull();
                 }
                 return handleMaybePromise(
                   () => onEvent(step.value),
@@ -599,12 +667,12 @@ export function executeSubscription(
             );
           },
           // The source's own read failed: release it unless already cancelled.
-          err => (closed ? done() : terminate(err)),
+          err => (closed || streamCancelled ? done() : terminate(err)),
         );
 
       return {
         next(): Promise<IteratorResult<ExecutionResult>> {
-          if (closed || sourceEnded) {
+          if (closed || streamCancelled || sourceEnded) {
             return fakePromise(done());
           }
           const result = pull();

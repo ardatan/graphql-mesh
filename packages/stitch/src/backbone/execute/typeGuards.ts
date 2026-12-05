@@ -1,5 +1,6 @@
 import { isAbstractType, isObjectType, isTypeSubTypeOf, type GraphQLSchema } from 'graphql';
 import type { AncestorTypeGuard } from '../types.js';
+import { readRuntimeTypename } from './runtimeTypename.js';
 
 /**
  * Additional guard from enclosing fragment type conditions
@@ -14,7 +15,7 @@ export function parentMatchesTypeGuard(
   if (!parentTypeGuard?.length) {
     return true;
   }
-  const tn = parent.__typename;
+  const tn = readRuntimeTypename(parent);
   if (typeof tn !== 'string') {
     return false;
   }
