@@ -2,7 +2,7 @@
   "name": "@e2e/federation-batching-plan",
   "private": true,
   "dependencies": {
-    "@apollo/server": "^5.5.2",
+    "@apollo/server": "^5.5.3",
     "@apollo/subgraph": "^2.17.0",
     "@graphql-hive/gateway": "^3.0.0",
     "graphql": "^17.1.0"

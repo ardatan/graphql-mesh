@@ -380,9 +380,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@apollo/server@npm:5.5.2, @apollo/server@npm:^5.0.0, @apollo/server@npm:^5.5.2":
-  version: 5.5.2
-  resolution: "@apollo/server@npm:5.5.2"
+"@apollo/server@npm:5.5.3, @apollo/server@npm:^5.5.3":
+  version: 5.5.3
+  resolution: "@apollo/server@npm:5.5.3"
   dependencies:
     "@apollo/cache-control-types": "npm:^1.0.3"
     "@apollo/server-gateway-interface": "npm:^2.0.0"
@@ -408,7 +408,7 @@ __metadata:
     whatwg-mimetype: "npm:^4.0.0"
   peerDependencies:
     graphql: ^16.11.0
-  checksum: 10c0/0cfb746bb654b1716ec9f9bab88c14665def6269cd0715bda953cb650f33363c70c80c0a251fdc602c72a9d28ad532a5ffe80b30517b74ead22f94a897dbed37
+  checksum: 10c0/5fee1953b542d7b9e774fccea30e3517aa7abbb1cfeda8c61d4209a0c0c2b0c0bdfbf2fdda842b93d2adb6d54c4e33aafe19780ed8deaa5ffff7c3c7cc2e2837
   languageName: node
   linkType: hard
 
@@ -4950,7 +4950,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/cache-control@workspace:e2e/cache-control"
   dependencies:
-    "@apollo/server": "npm:^5.5.2"
+    "@apollo/server": "npm:^5.5.3"
     "@apollo/subgraph": "npm:^2.17.0"
     "@graphql-hive/gateway": "npm:^3.0.0"
     "@graphql-mesh/cache-upstash-redis": "npm:^0.4.3"
@@ -5111,7 +5111,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/federation-batching-plan@workspace:e2e/federation-batching-plan"
   dependencies:
-    "@apollo/server": "npm:^5.5.2"
+    "@apollo/server": "npm:^5.5.3"
     "@apollo/subgraph": "npm:^2.17.0"
     "@graphql-hive/gateway": "npm:^3.0.0"
     graphql: "npm:^17.1.0"
@@ -5133,7 +5133,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/federation-mixed@workspace:e2e/federation-mixed"
   dependencies:
-    "@apollo/server": "npm:^5.5.2"
+    "@apollo/server": "npm:^5.5.3"
     "@apollo/subgraph": "npm:^2.17.0"
     "@graphql-hive/gateway": "npm:^3.0.0"
     fets: "npm:^0.8.14"
@@ -5171,7 +5171,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/federation-subscriptions-passthrough@workspace:e2e/federation-subscriptions-passthrough"
   dependencies:
-    "@apollo/server": "npm:^5.5.2"
+    "@apollo/server": "npm:^5.5.3"
     "@apollo/subgraph": "npm:^2.17.0"
     "@as-integrations/express5": "npm:^1.1.2"
     "@graphql-hive/gateway": "npm:^3.0.0"
@@ -5354,7 +5354,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/odata-entities@workspace:e2e/odata-entities"
   dependencies:
-    "@apollo/server": "npm:^5.5.2"
+    "@apollo/server": "npm:^5.5.3"
     "@apollo/subgraph": "npm:^2.17.0"
     "@graphql-hive/gateway": "npm:^3.0.0"
     graphql: "npm:^17.1.0"
@@ -6633,7 +6633,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/federation-example-services-accounts-subgraph@workspace:examples/federation-example/services/accounts-subgraph"
   dependencies:
-    "@apollo/server": "npm:5.5.2"
+    "@apollo/server": "npm:5.5.3"
     "@apollo/subgraph": "npm:2.17.0"
     "@types/node": "npm:^26.6.11"
     graphql: "npm:17.1.0"
@@ -6646,7 +6646,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/federation-example-services-accounts@workspace:examples/federation-example/services/accounts"
   dependencies:
-    "@apollo/server": "npm:5.5.2"
+    "@apollo/server": "npm:5.5.3"
     "@types/node": "npm:^26.6.11"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
@@ -6658,7 +6658,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/federation-example-services-inventory@workspace:examples/federation-example/services/inventory"
   dependencies:
-    "@apollo/server": "npm:5.5.2"
+    "@apollo/server": "npm:5.5.3"
     "@apollo/subgraph": "npm:2.17.0"
     "@types/node": "npm:^26.6.11"
     graphql: "npm:17.1.0"
@@ -6671,7 +6671,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/federation-example-services-products@workspace:examples/federation-example/services/products"
   dependencies:
-    "@apollo/server": "npm:5.5.2"
+    "@apollo/server": "npm:5.5.3"
     "@apollo/subgraph": "npm:2.17.0"
     "@types/node": "npm:^26.6.11"
     graphql: "npm:17.1.0"
@@ -6684,7 +6684,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/federation-example-services-reviews@workspace:examples/federation-example/services/reviews"
   dependencies:
-    "@apollo/server": "npm:5.5.2"
+    "@apollo/server": "npm:5.5.3"
     "@apollo/subgraph": "npm:2.17.0"
     "@types/node": "npm:^26.6.11"
     graphql: "npm:17.1.0"
@@ -6697,7 +6697,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/federation-example@workspace:examples/federation-example"
   dependencies:
-    "@apollo/server": "npm:5.5.2"
+    "@apollo/server": "npm:5.5.3"
     "@types/node": "npm:^26.6.11"
     apollo-server-caching: "npm:3.3.0"
     concurrently: "npm:10.0.7"
@@ -7019,7 +7019,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/nextjs-apollo-example@workspace:examples/nextjs-apollo-example"
   dependencies:
-    "@apollo/server": "npm:^5.0.0"
+    "@apollo/server": "npm:^5.5.3"
     "@as-integrations/next": "npm:^4.0.0"
     "@graphql-mesh/cli": "npm:0.103.4"
     "@graphql-mesh/config": "npm:0.111.3"
@@ -10026,7 +10026,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/utils@workspace:packages/legacy/utils"
   dependencies:
-    "@apollo/server": "npm:5.5.2"
+    "@apollo/server": "npm:5.5.3"
     "@envelop/instrumentation": "npm:^2.0.1"
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-hive/pubsub": "npm:^3.0.0"
@@ -10189,7 +10189,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-tools/executor-http@workspace:packages/executors/http"
   dependencies:
-    "@apollo/server": "npm:^5.5.2"
+    "@apollo/server": "npm:^5.5.3"
     "@graphql-hive/signal": "npm:^3.0.0"
     "@graphql-tools/executor-common": "workspace:*"
     "@graphql-tools/utils": "npm:^13.2.3"
@@ -10292,7 +10292,7 @@ __metadata:
   resolution: "@graphql-tools/federation@workspace:packages/federation"
   dependencies:
     "@apollo/gateway": "npm:^2.14.5"
-    "@apollo/server": "npm:^5.5.2"
+    "@apollo/server": "npm:^5.5.3"
     "@apollo/server-gateway-interface": "npm:^2.2.0"
     "@apollo/subgraph": "npm:^2.17.0"
     "@graphql-hive/federation-gateway-audit": "npm:0.0.3"
