@@ -1,8 +1,12 @@
 import {
   getNamedType,
+  getNullableType,
+  GraphQLError,
   isAbstractType,
   isInterfaceType,
   isLeafType,
+  isListType,
+  isNonNullType,
   isObjectType,
   Kind,
   type FieldNode,
@@ -20,6 +24,80 @@ import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/p
 import { resolveLocalFieldResult } from '../../resolveLocalFieldResult.js';
 import { readResolveToConfig } from '../plan/resolveTo/config.js';
 import type { PathSegment, StitchPlanNode } from '../types.js';
+import { resolveAbstractObjectType } from './resolveAbstractType.js';
+import { readRuntimeTypename, RUNTIME_TYPENAME, writeRuntimeTypename } from './runtimeTypename.js';
+
+export { readRuntimeTypename, RUNTIME_TYPENAME, writeRuntimeTypename } from './runtimeTypename.js';
+
+function pathKeys(path: { prev?: any; key: string | number } | undefined): Array<string | number> {
+  const keys: Array<string | number> = [];
+  let current = path;
+  while (current) {
+    keys.unshift(current.key);
+    current = current.prev;
+  }
+  return keys;
+}
+
+/**
+ * Private marker for stamp / abstract-type failures. Must not use
+ * `extensions.code`: hop errors may already carry public codes such as
+ * `UPSTREAM_UNAVAILABLE` and must stay on the terminal path.
+ */
+const TYPE_RESOLUTION_MARKER = Symbol.for('graphql-tools.stitch.typeResolutionError');
+
+export function isTypeResolutionError(error: unknown): boolean {
+  return (
+    error instanceof GraphQLError &&
+    (error as { [TYPE_RESOLUTION_MARKER]?: boolean })[TYPE_RESOLUTION_MARKER] === true
+  );
+}
+
+function markTypeResolutionError(error: GraphQLError): GraphQLError {
+  if ((error as { [TYPE_RESOLUTION_MARKER]?: boolean })[TYPE_RESOLUTION_MARKER] !== true) {
+    Object.defineProperty(error, TYPE_RESOLUTION_MARKER, {
+      value: true,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  return error;
+}
+
+function locateTypeError(
+  error: unknown,
+  path: ReadonlyArray<string | number>,
+  nodes?: ReadonlyArray<FieldNode>,
+): GraphQLError {
+  if (error instanceof GraphQLError) {
+    // Prefer a newly supplied path when the prior error had none or a shorter
+    // path (list callers append indices after an inner stamp failure).
+    const useNewPath =
+      path.length > 0 &&
+      (error.path == null || error.path.length === 0 || path.length > error.path.length);
+    if (!useNewPath && error.path != null && error.path.length > 0) {
+      return markTypeResolutionError(error);
+    }
+    return markTypeResolutionError(
+      new GraphQLError(error.message, {
+        nodes: error.nodes ?? nodes,
+        source: error.source,
+        positions: error.positions,
+        path: path.length ? [...path] : error.path != null ? [...error.path] : [],
+        originalError: error.originalError ?? error,
+        // Preserve any public extensions.code (e.g. UPSTREAM_UNAVAILABLE).
+        extensions: error.extensions,
+      }),
+    );
+  }
+  return markTypeResolutionError(
+    new GraphQLError(error instanceof Error ? error.message : String(error), {
+      nodes,
+      path: [...path],
+      originalError: error instanceof Error ? error : undefined,
+    }),
+  );
+}
 
 /**
  * Shallow own-property copy that keeps prototype, symbols and non-enumerable
@@ -45,10 +123,27 @@ function hasOwn(value: object, key: string): boolean {
 }
 
 /**
+ * Tracks response keys populated on cloned event records by
+ * `hydrateNestedSelections` (mapping `responseKey -> schemaFieldName`), so
+ * preparation reuses a selection's hydrated slot even when its alias shadows
+ * another schema field on the concrete type.
+ */
+const hydratedSlotSourceByObject = new WeakMap<object, Map<string, string>>();
+
+/** Schema field name that hydrated a response key, when that key is an alias. */
+export function getHydratedSlotSource(
+  objectValue: object,
+  responseKey: string,
+): string | undefined {
+  return hydratedSlotSourceByObject.get(objectValue)?.get(responseKey);
+}
+
+/**
  * Resolve which payload property supplies `fieldNode` on `objectValue`.
  * Publishers key payloads by schema field name, not subscriber aliases; an
  * alias that names a different schema field on the concrete type must read its
- * own schema field rather than the unrelated shadowed property.
+ * own schema field rather than the unrelated shadowed property, unless
+ * hydration already populated that response slot for this selection.
  */
 function selectEventPayloadKey(
   objectValue: Record<string, unknown>,
@@ -56,12 +151,68 @@ function selectEventPayloadKey(
   fields: Record<string, unknown>,
 ): string | undefined {
   const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
+  if (
+    hydratedSlotSourceByObject.get(objectValue)?.get(responseKey) === fieldNode.name.value &&
+    hasOwn(objectValue, responseKey)
+  ) {
+    return responseKey;
+  }
   const shadowsSchemaField =
     fieldNode.alias != null && responseKey !== fieldNode.name.value && fields[responseKey] != null;
   if (!shadowsSchemaField && hasOwn(objectValue, responseKey)) {
     return responseKey;
   }
   return hasOwn(objectValue, fieldNode.name.value) ? fieldNode.name.value : undefined;
+}
+
+/**
+ * Snapshot sibling selections whose schema field name matches a response key
+ * about to be overwritten on `target` (following transitive shadowing chains
+ * such as `details: review` + `review: details` + `other: review`).
+ */
+function snapshotShadowedSiblings(
+  source: Record<string, unknown>,
+  target: Record<string, unknown>,
+  initialKeys: readonly string[],
+  allFields: readonly FieldNode[],
+  fields: Record<string, unknown>,
+  recordedSlots?: Map<string, string>,
+): void {
+  const queue = [...initialKeys];
+  const processed = new Set<string>();
+  const sourceSlots = hydratedSlotSourceByObject.get(source);
+  for (let i = 0; i < queue.length; i++) {
+    const overwrittenKey = queue[i]!;
+    if (processed.has(overwrittenKey)) {
+      continue;
+    }
+    processed.add(overwrittenKey);
+    for (const other of allFields) {
+      const otherResponseKey = other.alias?.value ?? other.name.value;
+      if (other.name.value !== overwrittenKey || otherResponseKey === overwrittenKey) {
+        continue;
+      }
+      const otherShadowsSchemaField = fields[otherResponseKey] != null;
+      const alreadyOwnedForOther =
+        sourceSlots?.get(otherResponseKey) === other.name.value ||
+        (!otherShadowsSchemaField && hasOwn(target, otherResponseKey));
+      if (alreadyOwnedForOther) {
+        continue;
+      }
+      const otherSourceKey = selectEventPayloadKey(source, other, fields);
+      defineDataProperty(
+        target,
+        otherResponseKey,
+        otherSourceKey != null ? source[otherSourceKey] : null,
+      );
+      if (recordedSlots != null) {
+        recordedSlots.set(otherResponseKey, other.name.value);
+      }
+      if (fields[otherResponseKey] != null && !processed.has(otherResponseKey)) {
+        queue.push(otherResponseKey);
+      }
+    }
+  }
 }
 
 /**
@@ -86,6 +237,152 @@ export function defineDataProperty(
   });
 }
 
+export type StampEventTypenameOptions = {
+  alwaysClone?: boolean;
+  stampConcrete?: boolean;
+  /**
+   * Indices already walked under `info.path` for nested lists
+   * (`events[1][0]` -> `[1, 0]`).
+   */
+  pathIndices?: ReadonlyArray<string | number>;
+  /**
+   * Collect path-located errors for nullable list items that failed typing.
+   * `pathIndices` is relative to `info.path` (nested list indices only).
+   */
+  onItemError?: (pathIndices: ReadonlyArray<string | number>, error: unknown) => void;
+};
+
+/**
+ * Stamp a resolved `__typename` onto event payload records (single objects or
+ * nested lists) without mutating publisher-owned objects. Concrete fields stamp
+ * their declared type when `stampConcrete` is enabled; abstract fields consult
+ * schema `resolveType` / `isTypeOf` so typeless events work across hydration,
+ * guarded hops, and projection.
+ */
+export function stampEventTypename(
+  payload: unknown,
+  fieldType: GraphQLOutputType | undefined,
+  schema: GraphQLSchema,
+  context: unknown,
+  info: GraphQLResolveInfo,
+  opts?: StampEventTypenameOptions,
+): MaybePromise<unknown> {
+  if (payload == null || typeof payload !== 'object') {
+    return payload;
+  }
+  const named = fieldType == null ? undefined : getNamedType(fieldType);
+  // Leaf payloads (a Date for a custom scalar, JSON objects) go to their
+  // serializer as published: a record copy would lose internal slots.
+  if (named != null && isLeafType(named)) {
+    return payload;
+  }
+  if (Array.isArray(payload)) {
+    const listType = fieldType != null ? getNullableType(fieldType) : undefined;
+    const itemType =
+      listType != null && isListType(listType) ? (listType.ofType as GraphQLOutputType) : fieldType;
+    const itemNonNull = itemType != null && isNonNullType(itemType);
+    const parentIndices = opts?.pathIndices ?? [];
+    let changed = false;
+    const mapped: unknown[] = [];
+    try {
+      for (let index = 0; index < payload.length; index++) {
+        const item = payload[index];
+        const itemPath = [...parentIndices, index];
+        try {
+          const next = stampEventTypename(item, itemType, schema, context, info, {
+            ...opts,
+            pathIndices: itemPath,
+          });
+          if (next !== item) {
+            changed = true;
+          }
+          mapped.push(next);
+        } catch (error) {
+          // Pending promises are observed by the outer catch on early exit, or
+          // by Promise.all when the loop completes. Do not rescan here.
+          const located = locateTypeError(error, [
+            ...(info.path ? pathKeys(info.path) : []),
+            ...itemPath,
+          ]);
+          if (itemNonNull) {
+            throw located;
+          }
+          opts?.onItemError?.(itemPath, located);
+          changed = true;
+          mapped.push(null);
+        }
+      }
+    } catch (error) {
+      // Observe promises already produced so a later sync throw cannot leave
+      // their rejections unhandled (Node default terminates on those).
+      void Promise.allSettled(mapped.filter(isPromise));
+      throw error;
+    }
+    if (mapped.some(isPromise)) {
+      return Promise.all(
+        mapped.map((entry, index) => {
+          const itemPath = [...parentIndices, index];
+          return isPromise(entry)
+            ? entry.then(undefined, error => {
+                const located = locateTypeError(error, [
+                  ...(info.path ? pathKeys(info.path) : []),
+                  ...itemPath,
+                ]);
+                if (itemNonNull) {
+                  throw located;
+                }
+                opts?.onItemError?.(itemPath, located);
+                return null;
+              })
+            : entry;
+        }),
+      );
+    }
+    return changed || opts?.alwaysClone ? mapped : payload;
+  }
+  if (isPromise(payload)) {
+    return payload;
+  }
+  const obj = payload as Record<string, unknown>;
+  if (readRuntimeTypename(obj) != null || named == null) {
+    return opts?.alwaysClone ? cloneRecord(obj) : obj;
+  }
+  if (isObjectType(named) && !isAbstractType(named)) {
+    if (!opts?.stampConcrete) {
+      return opts?.alwaysClone ? cloneRecord(obj) : obj;
+    }
+    const owned = cloneRecord(obj);
+    writeRuntimeTypename(owned, named.name);
+    return owned;
+  }
+  if (isAbstractType(named)) {
+    return handleMaybePromise(
+      () => resolveAbstractObjectType(schema, named, obj, context, info),
+      concrete => {
+        if (concrete != null) {
+          const owned = cloneRecord(obj);
+          writeRuntimeTypename(owned, concrete.name);
+          return owned;
+        }
+        return opts?.alwaysClone ? cloneRecord(obj) : obj;
+      },
+      // Leave path empty here so list callers can attach item indices.
+      err => {
+        throw locateTypeError(err, []);
+      },
+    );
+  }
+  return opts?.alwaysClone ? cloneRecord(obj) : obj;
+}
+
+export type HydrateEventPayloadOptions = {
+  /**
+   * Record path-located type-resolution failures (nullable fields / list
+   * items) without rejecting the hydration promise.
+   */
+  onTypeError?: (error: GraphQLError) => void;
+};
+
 /**
  * Hydrate a plain payload (e.g. a pubsub event) against the stitched schema:
  * missing-field merge for merged return types (payload leaves win), then
@@ -99,23 +396,73 @@ export function hydrateEventPayload(
   info: GraphQLResolveInfo,
   stitchingInfo: StitchingInfo,
   fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
+  opts?: HydrateEventPayloadOptions,
 ): MaybePromise<unknown> {
   const returnType = getNamedType(info.returnType);
   const shouldMerge =
     stitchingInfo.mergedTypes[returnType.name] != null || isAbstractType(returnType);
+  const stampOpts: StampEventTypenameOptions | undefined =
+    opts?.onTypeError != null
+      ? {
+          onItemError: (pathIndices, error) => {
+            opts.onTypeError!(
+              locateTypeError(error, [...(info.path ? pathKeys(info.path) : []), ...pathIndices]),
+            );
+          },
+        }
+      : undefined;
   return handleMaybePromise(
-    () =>
-      shouldMerge
-        ? resolveLocalFieldResult(
-            value,
-            context,
-            info,
-            stitchingInfo,
-            stitchingInfo.localFields,
-            fieldNodesByField,
-          )
-        : value,
-    hydrated => hydrateNestedSelections(hydrated, context, info, stitchingInfo, fieldNodesByField),
+    () => {
+      if (!isAbstractType(returnType)) {
+        return value;
+      }
+      return handleMaybePromise(
+        () => stampEventTypename(value, info.returnType, info.schema, context, info, stampOpts),
+        stamped => stamped,
+        err => {
+          const located = locateTypeError(err, info.path ? pathKeys(info.path) : []);
+          if (isNonNullType(info.returnType)) {
+            throw located;
+          }
+          opts?.onTypeError?.(located);
+          return null;
+        },
+      );
+    },
+    typedValue =>
+      handleMaybePromise(
+        () =>
+          shouldMerge
+            ? resolveLocalFieldResult(
+                typedValue,
+                context,
+                info,
+                stitchingInfo,
+                stitchingInfo.localFields,
+                fieldNodesByField,
+              )
+            : typedValue,
+        hydrated =>
+          handleMaybePromise(
+            () =>
+              hydrateNestedSelections(
+                hydrated,
+                context,
+                info,
+                stitchingInfo,
+                fieldNodesByField,
+                opts,
+              ),
+            ok => ok,
+            err => {
+              if (isTypeResolutionError(err) && !isNonNullType(info.returnType)) {
+                opts?.onTypeError?.(locateTypeError(err, info.path ? pathKeys(info.path) : []));
+                return null;
+              }
+              throw err;
+            },
+          ),
+      ),
   );
 }
 
@@ -125,17 +472,84 @@ function hydrateNestedSelections(
   info: GraphQLResolveInfo,
   stitchingInfo: StitchingInfo,
   fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
+  opts?: HydrateEventPayloadOptions,
 ): MaybePromise<unknown> {
   if (value == null || typeof value !== 'object') {
     return value;
   }
   if (Array.isArray(value)) {
     // resolveLocalFieldResult maps lists to per-item (possibly pending) values.
+    // Each item must extend `info.path` with its index so nested stamps report
+    // `newEvents[0].related[1]` as ['newEvents', 0, 'related', 1], not
+    // ['newEvents', 'related', 1]. Collect in a loop so a later sync throw
+    // still observes promises started for earlier items.
+    const itemType = info.returnType != null ? getNullableType(info.returnType) : undefined;
+    const listItemType =
+      itemType != null && isListType(itemType)
+        ? (itemType.ofType as GraphQLOutputType)
+        : info.returnType;
+    const itemNonNull = listItemType != null && isNonNullType(listItemType);
     const settle = (items: unknown[]): MaybePromise<unknown[]> => {
-      const mapped = items.map(item =>
-        hydrateNestedSelections(item, context, info, stitchingInfo, fieldNodesByField),
+      const mapped: unknown[] = [];
+      try {
+        for (let index = 0; index < items.length; index++) {
+          const itemInfo: GraphQLResolveInfo = {
+            ...info,
+            // Advance wrappers so NonNull list items absorb nested failures
+            // correctly (e.g. events: [Outer!] with subject: Subject!).
+            returnType: listItemType ?? info.returnType,
+            path: {
+              prev: info.path,
+              key: index,
+              typename: undefined,
+            },
+          };
+          try {
+            mapped.push(
+              hydrateNestedSelections(
+                items[index],
+                context,
+                itemInfo,
+                stitchingInfo,
+                fieldNodesByField,
+                opts,
+              ),
+            );
+          } catch (error) {
+            // Pending promises are observed by the outer catch on early exit,
+            // or by Promise.all when the loop completes. Do not rescan here.
+            if (isTypeResolutionError(error) && !itemNonNull) {
+              opts?.onTypeError?.(
+                locateTypeError(error, itemInfo.path ? pathKeys(itemInfo.path) : []),
+              );
+              mapped.push(null);
+              continue;
+            }
+            throw error;
+          }
+        }
+      } catch (error) {
+        void Promise.allSettled(mapped.filter(isPromise));
+        throw error;
+      }
+      if (!mapped.some(isPromise)) {
+        return mapped;
+      }
+      return Promise.all(
+        mapped.map((entry, index) =>
+          isPromise(entry)
+            ? entry.then(undefined, error => {
+                if (isTypeResolutionError(error) && !itemNonNull) {
+                  opts?.onTypeError?.(
+                    locateTypeError(error, info.path ? [...pathKeys(info.path), index] : [index]),
+                  );
+                  return null;
+                }
+                throw error;
+              })
+            : entry,
+        ),
       );
-      return mapped.some(isPromise) ? Promise.all(mapped) : mapped;
     };
     return value.some(isPromise) ? Promise.all(value).then(settle) : settle(value);
   }
@@ -190,7 +604,10 @@ function hydrateNestedSelections(
       selectionsPerPayloadKey.set(payloadKey, (selectionsPerPayloadKey.get(payloadKey) ?? 0) + 1);
     }
   }
-  const writes: Array<[string, unknown]> = [];
+  const responseKeys = new Set(
+    fieldNodes.map(fieldNode => fieldNode.alias?.value ?? fieldNode.name.value),
+  );
+  const writes: Array<[string, string, unknown]> = [];
   let chain: MaybePromise<void>;
   for (const fieldNode of fieldNodes) {
     const field = fields[fieldNode.name.value];
@@ -206,7 +623,14 @@ function hydrateNestedSelections(
     // selection's schema-field-name fallback never reads an alias-keyed
     // hydrated value. Several selections share the payload field (aliases):
     // each gets its own response key so they cannot overwrite each other.
-    const writeKey = selectionsPerPayloadKey.get(payloadKey) === 1 ? payloadKey : responseKey;
+    // When the sole payload key is itself another selection's response key
+    // (`details: review` + `other: details`), write under the response key so
+    // the schema-field write cannot replace the aliased hydrated slot.
+    const writeKey =
+      selectionsPerPayloadKey.get(payloadKey) === 1 &&
+      !(payloadKey !== responseKey && responseKeys.has(payloadKey))
+        ? payloadKey
+        : responseKey;
     const nestedInfo = buildNestedSubscribeInfo(
       info,
       fieldNode,
@@ -226,11 +650,28 @@ function hydrateNestedSelections(
               nestedInfo,
               stitchingInfo,
               fieldNodesByField,
+              opts,
             ),
           hydrated => {
             if (hydrated !== objectValue[payloadKey]) {
-              writes.push([writeKey, hydrated]);
+              writes.push([writeKey, fieldNode.name.value, hydrated]);
             }
+          },
+          err => {
+            // Absorb nested type-resolution failures at the nearest nullable
+            // field. Hop / source-read failures keep their rejection so the
+            // subscription can terminate.
+            if (!isTypeResolutionError(err)) {
+              throw err;
+            }
+            const located = locateTypeError(err, nestedInfo.path ? pathKeys(nestedInfo.path) : [], [
+              fieldNode,
+            ]);
+            if (isNonNullType(field.type)) {
+              throw located;
+            }
+            opts?.onTypeError?.(located);
+            writes.push([writeKey, fieldNode.name.value, null]);
           },
         ),
     );
@@ -242,10 +683,57 @@ function hydrateNestedSelections(
         return objectValue;
       }
       const owned = cloneRecord(objectValue);
-      for (const [key, hydrated] of writes) {
+      const existingSlots = hydratedSlotSourceByObject.get(objectValue);
+      let hydratedSlots = existingSlots ? new Map(existingSlots) : undefined;
+      const shadowedAliasKeys: string[] = [];
+      for (const [key, fieldName] of writes) {
+        if (key !== fieldName && fields[key] != null) {
+          shadowedAliasKeys.push(key);
+        }
+      }
+      if (shadowedAliasKeys.length) {
+        hydratedSlots ??= new Map();
+        const allFields = collectAllFieldNodes(rootSelections, concreteType, info);
+        snapshotShadowedSiblings(
+          objectValue,
+          owned,
+          shadowedAliasKeys,
+          allFields,
+          fields,
+          hydratedSlots,
+        );
+      }
+      const runtimeTypename = readRuntimeTypename(owned);
+      for (const [key, fieldName, hydrated] of writes) {
         defineDataProperty(owned, key, hydrated);
+        if (key !== fieldName) {
+          (hydratedSlots ??= new Map()).set(key, fieldName);
+        }
+        // Aliased `__typename: child` overwrites the string discriminator on
+        // the response key; restore it on RUNTIME_TYPENAME so guards and
+        // `kind: __typename` still see the concrete parent type.
+        if (key === '__typename' && fieldName !== '__typename' && runtimeTypename != null) {
+          Object.defineProperty(owned, RUNTIME_TYPENAME, {
+            value: runtimeTypename,
+            writable: true,
+            enumerable: false,
+            configurable: true,
+          });
+        }
+      }
+      if (hydratedSlots?.size) {
+        hydratedSlotSourceByObject.set(owned, hydratedSlots);
       }
       return owned;
+    },
+    err => {
+      // NonNull child type failure under a nullable parent field: null this
+      // object so the subscription stays open.
+      if (isTypeResolutionError(err) && !isNonNullType(info.returnType)) {
+        opts?.onTypeError?.(locateTypeError(err, info.path ? pathKeys(info.path) : []));
+        return null;
+      }
+      throw err;
     },
   );
 }
@@ -267,7 +755,7 @@ function resolveConcreteType(
   if (!isAbstractType(declared)) {
     return undefined;
   }
-  const typename = value.__typename;
+  const typename = readRuntimeTypename(value);
   if (typeof typename === 'string') {
     const candidate = schema.getType(typename);
     if (isObjectType(candidate) && schema.isSubType(declared, candidate)) {
@@ -536,6 +1024,7 @@ export function prepareEventParentsForContinue(
     // response key we are about to write (or clear when the aliased source is
     // missing), so schema-field fallback in projection never reads the aliased
     // or cleared slot.
+    const overwrittenKeys: string[] = [];
     for (const childResponseKey of needed.keys()) {
       const childNode = byResponseKey.get(childResponseKey);
       if (childNode?.alias == null || childResponseKey === childNode.name.value) {
@@ -548,20 +1037,10 @@ export function prepareEventParentsForContinue(
       ) {
         continue;
       }
-      for (const other of allFields) {
-        const otherResponseKey = other.alias?.value ?? other.name.value;
-        if (
-          other.name.value === childResponseKey &&
-          otherResponseKey !== childResponseKey &&
-          !hasOwn(owned, otherResponseKey)
-        ) {
-          defineDataProperty(
-            owned,
-            otherResponseKey,
-            hasOwn(obj, childResponseKey) ? obj[childResponseKey] : null,
-          );
-        }
-      }
+      overwrittenKeys.push(childResponseKey);
+    }
+    if (overwrittenKeys.length) {
+      snapshotShadowedSiblings(obj, owned, overwrittenKeys, allFields, fields);
     }
 
     for (const [childResponseKey, grandChildren] of needed) {
