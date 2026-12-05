@@ -199,7 +199,11 @@ export async function getComposedResultFromConfig(
       subgraphs: annotatedSubgraphs,
     };
   }
-  const result = composeAnnotatedSubgraphs(annotatedSubgraphs);
+  // `additionalTypeDefs` are merged into the supergraph after composition and may replace
+  // subgraph directive applications, so the supergraph is validated once after that merge.
+  const result = composeAnnotatedSubgraphs(annotatedSubgraphs, {
+    skipSupergraphValidation: config.additionalTypeDefs != null,
+  });
   if (result.errors?.length) {
     log.error(`Failed to compose subgraphs`);
     for (const error of result.errors) {

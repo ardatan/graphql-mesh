@@ -1147,6 +1147,52 @@ describe('@graphql-mesh/hive-external-composition', () => {
       );
     });
 
+    it('prefers an imported Connectors @source alias over a preceding unlinked local @source when inferring join URL', () => {
+      const sdl = /* GraphQL */ `
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
+          @link(
+            url: "https://specs.apollo.dev/connect/v0.4"
+            import: ["@connect", { name: "@source", as: "@apiSource" }]
+          )
+          @source(name: "local", http: { baseURL: "https://wrong.example.com" })
+          @apiSource(name: "usersApi", http: { baseURL: "https://right.example.com" })
+
+        input LocalHttp {
+          baseURL: String!
+        }
+
+        directive @source(name: String!, http: LocalHttp!) on SCHEMA
+
+        type Query {
+          user(id: ID!): User
+            @connect(
+              source: "usersApi"
+              http: { GET: "/users/{$args.id}" }
+              selection: "id name"
+              entity: true
+            )
+        }
+
+        type User @key(fields: "id") {
+          id: ID!
+          name: String
+        }
+      `;
+
+      const result = composeSubgraphsForHive([{ name: 'users', url: null, sdl }]);
+      expect(result.type).toBe('success');
+      if (result.type !== 'success') {
+        return;
+      }
+      expect(result.result.supergraph).toContain(
+        '@join__graph(name: "users", url: "https://right.example.com")',
+      );
+      expect(result.result.supergraph).not.toContain(
+        '@join__graph(name: "users", url: "https://wrong.example.com")',
+      );
+    });
+
     it('leaves unrecognized schema directives visible so Guild rejects unknown directives', () => {
       const result = composeSubgraphsForHive([
         {
@@ -1320,6 +1366,127 @@ describe('@graphql-mesh/hive-external-composition', () => {
       expect(publicSdl).not.toContain('httpOperation');
       expect(publicSdl).toContain('legacy: String');
       expect(validateSDL(parse(publicSdl))).toEqual([]);
+    });
+
+    it('runs shared Mesh directive, Federation @lookup, and supergraph @merge/@resolveTo validation', () => {
+      const unsupportedSpec = composeSubgraphsForHive([
+        {
+          name: 'geo',
+          url: 'https://geo.example.com/graphql',
+          sdl: /* GraphQL */ `
+            extend schema
+              @link(url: "https://specs.graphql-mesh.dev/core/v9.9", import: ["@transport"])
+            type Query {
+              ok: Boolean
+            }
+          `,
+        },
+      ]);
+      expect(unsupportedSpec.type).toBe('failure');
+      if (unsupportedSpec.type === 'failure') {
+        expect(unsupportedSpec.result.errors[0].source).toBe('composition');
+        expect(unsupportedSpec.result.errors[0].message).toContain('unsupported Mesh spec');
+      }
+
+      const badLookup = composeSubgraphsForHive([
+        {
+          name: 'products',
+          url: 'https://products.example.com/graphql',
+          sdl: /* GraphQL */ `
+            extend schema
+              @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key"])
+              @link(
+                url: "https://graphql.github.io/graphql-federation-spec/v0.0"
+                import: ["@lookup"]
+              )
+            directive @lookup on FIELD_DEFINITION
+            extend type Query {
+              products(id: ID!): [Product] @lookup
+            }
+            type Product @key(fields: "id") {
+              id: ID!
+            }
+          `,
+        },
+      ]);
+      expect(badLookup.type).toBe('failure');
+      if (badLookup.type === 'failure') {
+        expect(badLookup.result.errors[0].source).toBe('composition');
+        expect(badLookup.result.errors[0].message).toContain('not a list');
+      }
+
+      const badMerge = composeSubgraphsForHive([
+        {
+          name: 'products',
+          url: 'https://products.example.com/graphql',
+          sdl: /* GraphQL */ `
+            extend schema
+              @link(
+                url: "https://specs.apollo.dev/federation/v2.6"
+                import: ["@key", "@composeDirective"]
+              )
+              @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@merge"])
+              @composeDirective(name: "@merge")
+            directive @merge(
+              subgraph: String
+              keyField: String
+              keyArg: String
+            ) repeatable on FIELD_DEFINITION
+            type Query {
+              product(id: ID!): Product
+                @merge(subgraph: "products", keyField: "id", keyArg: "missing")
+            }
+            type Product @key(fields: "id") {
+              id: ID!
+            }
+          `,
+        },
+      ]);
+      expect(badMerge.type).toBe('failure');
+      if (badMerge.type === 'failure') {
+        expect(badMerge.result.errors[0].source).toBe('composition');
+        expect(badMerge.result.errors[0].message).toContain('references unknown argument missing');
+      }
+
+      const badResolveTo = composeSubgraphsForHive([
+        {
+          name: 'books',
+          url: 'https://books.example.com/graphql',
+          sdl: /* GraphQL */ `
+            extend schema
+              @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+              @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
+              @composeDirective(name: "@resolveTo")
+            directive @resolveTo(
+              sourceName: String
+              sourceTypeName: String
+              sourceFieldName: String
+              keyField: String
+              keysArg: String
+            ) on FIELD_DEFINITION
+            type Query {
+              books: [Book]
+            }
+            type Book {
+              authorId: ID!
+              author: String
+                @resolveTo(
+                  sourceName: "books"
+                  sourceTypeName: "Query"
+                  sourceFieldName: "books"
+                  keyField: "authorId"
+                )
+            }
+          `,
+        },
+      ]);
+      expect(badResolveTo.type).toBe('failure');
+      if (badResolveTo.type === 'failure') {
+        expect(badResolveTo.result.errors[0].source).toBe('composition');
+        expect(badResolveTo.result.errors[0].message).toContain(
+          'specifies keyField without keysArg',
+        );
+      }
     });
   });
 });
