@@ -1,6 +1,9 @@
 import type { ExecutionResult } from 'graphql';
 import { createSchema, createYoga } from 'graphql-yoga';
 import type { KeyValueCache } from '@graphql-mesh/types';
+import { invalidateResponseCacheByEntities } from '../src/cache-tag/invalidate';
+import { getCacheTagEntryId } from '../src/cache-tag/storage';
+import { writeResponseCacheEntry } from '../src/cache-tag/write';
 import useMeshResponseCache, { invalidateResponseCacheByTags } from '../src/index';
 
 function createMemoryCache(): KeyValueCache {
@@ -535,5 +538,156 @@ describe('Federation @cacheTag edge cases', () => {
     expect(await cache.get('response-cache:catalog')).toBeTruthy();
     await invalidateResponseCacheByTags(cache, ['plain-tag']);
     expect(await cache.get('response-cache:catalog')).toBeUndefined();
+  });
+
+  it('does not treat custom response payloads under $tag.* as legacy tag indexes', async () => {
+    const cache = createMemoryCache();
+    const schema = createSchema({
+      typeDefs: /* GraphQL */ `
+        directive @cacheTag(format: String!) repeatable on FIELD_DEFINITION | OBJECT
+        type Query {
+          tagged: String! @cacheTag(format: "blue")
+          untagged: String!
+        }
+      `,
+      resolvers: {
+        Query: {
+          tagged: () => 'tagged-data',
+          untagged: () => 'untagged-data',
+        },
+      },
+    });
+
+    const yoga = createYoga({
+      schema,
+      plugins: [
+        useMeshResponseCache({
+          cache,
+          ttl: 60_000,
+          includeExtensionMetadata: true,
+          buildResponseCacheKey: async ({ documentString }) =>
+            documentString.includes('untagged') ? '$tag.blue:catalog' : 'normal-tagged',
+        }),
+      ],
+    });
+
+    const exec = async (query: string) => {
+      const res = await yoga.fetch('http://localhost/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as ExecutionResult;
+    };
+
+    expect((await exec('{ untagged }')).extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+    });
+    expect(await cache.get('response-cache:$tag.blue:catalog')).toBeTruthy();
+
+    expect((await exec('{ tagged }')).extensions?.responseCache).toMatchObject({
+      hit: false,
+      didCache: true,
+    });
+    expect(await cache.getKeysByPrefix('response-cache:fwd:$tag.blue:')).toHaveLength(1);
+
+    await invalidateResponseCacheByTags(cache, ['blue']);
+    // Tagged payload is gone; custom response ID that only looks like a legacy tag index remains.
+    expect(await cache.get('response-cache:normal-tagged')).toBeUndefined();
+    expect(await cache.get('response-cache:$tag.blue:catalog')).toBeTruthy();
+    expect((await exec('{ untagged }')).extensions?.responseCache).toMatchObject({ hit: true });
+  });
+
+  it('invalidates typename-only entities indexed as Typename.undefined and preserves indexes when payload delete fails', async () => {
+    const store = new Map<string, unknown>();
+    let failPayloadDelete = false;
+    const cache: KeyValueCache = {
+      get(key) {
+        return store.get(key) as any;
+      },
+      set(key, value) {
+        store.set(key, value);
+      },
+      delete(key) {
+        if (failPayloadDelete && key === 'response-cache:typename-only') {
+          return false;
+        }
+        return store.delete(key);
+      },
+      getKeysByPrefix(prefix) {
+        return [...store.keys()].filter(key => key.startsWith(prefix));
+      },
+    };
+
+    await writeResponseCacheEntry({
+      meshCache: cache,
+      responseId: 'typename-only',
+      data: { data: { ok: true } },
+      entities: [{ typename: 'Item' }],
+      ttl: 60_000,
+    });
+    const forwardBefore = await cache.getKeysByPrefix('response-cache:fwd:Item.undefined:');
+    expect(forwardBefore).toHaveLength(1);
+    expect(await cache.get('response-cache:typename-only')).toBeTruthy();
+
+    failPayloadDelete = true;
+    expect(() => invalidateResponseCacheByEntities(cache, [{ typename: 'Item' }])).toThrow(
+      /preserving forward indexes/,
+    );
+    expect(await cache.get('response-cache:typename-only')).toBeTruthy();
+    expect(await cache.getKeysByPrefix('response-cache:fwd:Item.undefined:')).toEqual(
+      forwardBefore,
+    );
+
+    failPayloadDelete = false;
+    await invalidateResponseCacheByEntities(cache, [{ typename: 'Item' }]);
+    expect(await cache.get('response-cache:typename-only')).toBeUndefined();
+    expect(await cache.getKeysByPrefix('response-cache:fwd:Item.undefined:')).toEqual([]);
+
+    // Payload write failure rolls back this generation's indexes (including tags).
+    let failPayloadWrite = true;
+    const pending = new Map<string, Set<string>>([['roll-me', new Set(['rollback-tag'])]]);
+    const rollingStore = new Map<string, unknown>();
+    const rollingCache: KeyValueCache = {
+      get(key) {
+        return rollingStore.get(key) as any;
+      },
+      set(key, value) {
+        if (
+          failPayloadWrite &&
+          key.startsWith('response-cache:') &&
+          !key.includes(':fwd:') &&
+          !key.includes(':rev:')
+        ) {
+          failPayloadWrite = false;
+          return Promise.reject(new Error('payload write rejected'));
+        }
+        rollingStore.set(key, value);
+      },
+      delete(key) {
+        return rollingStore.delete(key);
+      },
+      getKeysByPrefix(prefix) {
+        return [...rollingStore.keys()].filter(key => key.startsWith(prefix));
+      },
+    };
+    await expect(
+      writeResponseCacheEntry({
+        meshCache: rollingCache,
+        responseId: 'roll-me',
+        data: { data: { ok: true } },
+        entities: [],
+        ttl: 60_000,
+        pendingTagsByCacheKey: pending,
+      }),
+    ).rejects.toThrow('payload write rejected');
+    expect(await rollingCache.get('response-cache:roll-me')).toBeUndefined();
+    expect(
+      await rollingCache.getKeysByPrefix(
+        `response-cache:fwd:${getCacheTagEntryId('rollback-tag')}:`,
+      ),
+    ).toEqual([]);
   });
 });

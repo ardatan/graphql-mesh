@@ -5,7 +5,10 @@
  * Forward and reverse indexes use distinct namespaces (`fwd` / `rev`) so a custom response
  * ID that looks like `$tag.*` cannot make a reverse key match a tag forward-prefix lookup.
  *
- * Legacy keys without a namespace or `::` owner remain discoverable for cleanup.
+ * Legacy keys without a namespace remain discoverable for cleanup, but a custom response
+ * payload such as `response-cache:$tag.blue:catalog` shares the legacy forward prefix for
+ * tag `blue`. Callers must not treat bare legacy matches as indexes unless they carry an
+ * owner suffix or the stored value is verified as an index entry.
  */
 export const RESPONSE_INDEX_OWNER_SEP = '::';
 export const RESPONSE_FORWARD_INDEX_NS = 'fwd';
@@ -63,17 +66,39 @@ function splitOwnerSuffix(rest: string): { id: string; owner?: string } | undefi
   return owner ? { id, owner } : { id };
 }
 
+export type ParsedForwardIndexKey = {
+  responseId: string;
+  owner?: string;
+  /** True when the key matched the pre-namespace forward prefix. */
+  legacy: boolean;
+};
+
+/**
+ * Returns true when a stored value looks like a response-index marker (`{ o: string }`),
+ * not an ExecutionResult payload.
+ */
+export function isResponseIndexEntryValue(value: unknown): boolean {
+  return (
+    value != null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    typeof (value as { o?: unknown }).o === 'string'
+  );
+}
+
 export function parseForwardIndexKey(
   entryId: string,
   key: string,
-): { responseId: string; owner?: string } | undefined {
+): ParsedForwardIndexKey | undefined {
   const namespacedPrefix = getResponseForwardIndexPrefix(entryId);
   const legacyPrefix = getLegacyResponseForwardIndexPrefix(entryId);
   let rest: string | undefined;
+  let legacy = false;
   if (key.startsWith(namespacedPrefix)) {
     rest = key.slice(namespacedPrefix.length);
   } else if (key.startsWith(legacyPrefix)) {
     rest = key.slice(legacyPrefix.length);
+    legacy = true;
   } else {
     return undefined;
   }
@@ -81,7 +106,7 @@ export function parseForwardIndexKey(
   if (!split) {
     return undefined;
   }
-  return { responseId: split.id, owner: split.owner };
+  return { responseId: split.id, owner: split.owner, legacy };
 }
 
 export function parseReverseIndexKey(

@@ -7,11 +7,13 @@ export {
   buildResponseForwardIndexKey,
   buildResponseReverseIndexKey,
   getResponseForwardIndexPrefix,
+  isResponseIndexEntryValue,
   parseResponseIdFromIndexSuffix,
   RESPONSE_INDEX_OWNER_SEP,
 } from './index-keys.js';
 export { createResponseIndexEntry, deleteExactKeys, getCacheTagEntryId } from './storage.js';
 export { invalidateResponseCacheByEntities, invalidateResponseCacheByTags } from './invalidate.js';
+export { writeResponseCacheEntry } from './write.js';
 export {
   parseCacheTagTemplate,
   type CacheTagTemplatePart,

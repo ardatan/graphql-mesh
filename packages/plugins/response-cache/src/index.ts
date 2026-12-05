@@ -29,16 +29,12 @@ import { getHeadersObj } from '@graphql-mesh/utils';
 import { getDirective } from '@graphql-tools/utils';
 import type { UseResponseCacheParameter } from '@graphql-yoga/plugin-response-cache';
 import { useResponseCache } from '@graphql-yoga/plugin-response-cache';
-import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
+import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import {
   applyCacheTagExecuteHooks,
-  buildResponseForwardIndexKey,
-  buildResponseReverseIndexKey,
-  createResponseIndexEntry,
-  deleteExactKeys,
-  getCacheTagEntryId,
   invalidateResponseCacheByEntities,
   invalidateResponseCacheByTags,
+  writeResponseCacheEntry,
 } from './cache-tag/index.js';
 
 export { invalidateResponseCacheByTags };
@@ -617,72 +613,14 @@ function getCacheForResponseCache(
       return meshCache.get(`response-cache:${responseId}`);
     },
     set(responseId, data, entities, ttl) {
-      const ttlConfig = Number.isFinite(ttl) ? { ttl: ttl / 1000 } : undefined;
-      // Consume pending tags before any backend write so a synchronous set() failure
-      // cannot leave orphaned Map entries for this responseId.
-      const tags = pendingTagsByCacheKey?.get(responseId);
-      if (tags) {
-        pendingTagsByCacheKey?.delete(responseId);
-      }
-      const owner =
-        typeof globalThis.crypto?.randomUUID === 'function'
-          ? globalThis.crypto.randomUUID()
-          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-      const indexEntry = createResponseIndexEntry(owner);
-      const writtenIndexKeys: string[] = [];
-      const indexJobs: PromiseLike<void>[] = [];
-
-      function queueIndexWrite(key: string) {
-        writtenIndexKeys.push(key);
-        const job = meshCache.set(key, indexEntry, ttlConfig);
-        if (isPromise(job)) {
-          indexJobs.push(job);
-        }
-      }
-
-      for (const { typename, id } of entities) {
-        const entryId = `${typename}.${id}`;
-        queueIndexWrite(buildResponseForwardIndexKey(entryId, responseId, owner));
-        queueIndexWrite(buildResponseReverseIndexKey(responseId, entryId, owner));
-      }
-      if (tags) {
-        for (const tag of tags) {
-          if (tag.length === 0) {
-            continue;
-          }
-          const entryId = getCacheTagEntryId(tag);
-          queueIndexWrite(buildResponseForwardIndexKey(entryId, responseId, owner));
-          queueIndexWrite(buildResponseReverseIndexKey(responseId, entryId, owner));
-        }
-      }
-
-      const writePayload = () => meshCache.set(`response-cache:${responseId}`, data, ttlConfig);
-
-      const rollbackIndexesAndRethrow = (err: unknown) =>
-        handleMaybePromise(
-          () => deleteExactKeys(meshCache, writtenIndexKeys),
-          () => {
-            throw err;
-          },
-        );
-
-      // Write indexes before the payload so a failed index write cannot leave a
-      // readable payload that tag invalidation cannot discover. On failure, remove
-      // only this owner's index keys (not the payload key) so a concurrent refill
-      // at the same responseId stays intact.
-      try {
-        if (indexJobs.length === 0) {
-          return writePayload();
-        }
-        const indexesDone =
-          indexJobs.length === 1 ? indexJobs[0] : Promise.all(indexJobs).then(() => undefined);
-        if (isPromise(indexesDone)) {
-          return Promise.resolve(indexesDone).then(writePayload, rollbackIndexesAndRethrow);
-        }
-        return writePayload();
-      } catch (err) {
-        return rollbackIndexesAndRethrow(err);
-      }
+      return writeResponseCacheEntry({
+        meshCache,
+        responseId,
+        data,
+        entities,
+        ttl,
+        pendingTagsByCacheKey,
+      });
     },
     invalidate(entitiesToRemove) {
       return invalidateResponseCacheByEntities(meshCache, entitiesToRemove);

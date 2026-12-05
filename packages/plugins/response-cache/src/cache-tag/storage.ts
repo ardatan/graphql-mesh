@@ -136,7 +136,9 @@ export function cleanupResponseIndexEntries(
   return handleMaybePromise(
     () => Promise.all(reverseJobs),
     reverseKeyLists => {
-      const keysToDelete = new Set<string>(matchedForwardKeys);
+      // Delete reverse / companion keys first. Matched forward keys stay until that
+      // succeeds so a failed reverse delete leaves the forward key for a retry.
+      const secondaryKeys = new Set<string>();
       for (const reverseKeys of reverseKeyLists) {
         for (const reverseKey of reverseKeys) {
           // Skip payload keys under the legacy reverse prefix (response-cache:${id}).
@@ -152,16 +154,28 @@ export function cleanupResponseIndexEntries(
             if (!owners.has(owner)) {
               continue;
             }
-            keysToDelete.add(reverseKey);
-            keysToDelete.add(buildResponseForwardIndexKey(entryId, responseId, owner));
-            keysToDelete.add(`response-cache:${entryId}:${responseId}::${owner}`);
+            secondaryKeys.add(reverseKey);
+            const namespacedForward = buildResponseForwardIndexKey(entryId, responseId, owner);
+            if (!matchedForwardKeys.has(namespacedForward)) {
+              secondaryKeys.add(namespacedForward);
+            }
+            const legacyForward = `response-cache:${entryId}:${responseId}::${owner}`;
+            if (!matchedForwardKeys.has(legacyForward)) {
+              secondaryKeys.add(legacyForward);
+            }
           } else if (owners.size === 0) {
-            keysToDelete.add(reverseKey);
-            keysToDelete.add(`response-cache:${entryId}:${responseId}`);
+            secondaryKeys.add(reverseKey);
+            const legacyForward = `response-cache:${entryId}:${responseId}`;
+            if (!matchedForwardKeys.has(legacyForward)) {
+              secondaryKeys.add(legacyForward);
+            }
           }
         }
       }
-      return deleteExactKeys(meshCache, keysToDelete);
+      return handleMaybePromise(
+        () => deleteExactKeys(meshCache, secondaryKeys),
+        () => deleteExactKeys(meshCache, matchedForwardKeys),
+      );
     },
   );
 }
