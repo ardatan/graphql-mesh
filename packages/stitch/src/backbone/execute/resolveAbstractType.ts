@@ -40,8 +40,9 @@ function observeRejection(value: unknown): void {
  *
  * Synchronous `isTypeOf` matches win without waiting on earlier pending
  * predicates (graphql-js parity). Pending predicates stay observed so their
- * rejections cannot become unhandled. A later pending rejection surfaces
- * without waiting for an earlier pending predicate to settle.
+ * rejections cannot become unhandled. Async matches wait for every pending
+ * predicate via `Promise.all`, then pick the first match in schema order so a
+ * rejection is reported regardless of settlement order.
  */
 export function resolveAbstractObjectType(
   schema: GraphQLSchema,
@@ -88,51 +89,16 @@ export function resolveAbstractObjectType(
   if (!pending.length) {
     return undefined;
   }
-  // Any later rejection fails the whole resolution without waiting on earlier
-  // pending predicates. Success still prefers schema order.
-  let settled = false;
-  const earlyReject = new Promise<never>((_resolve, reject) => {
-    for (const entry of pending) {
-      entry.promise.then(undefined, err => {
-        if (!settled) {
-          settled = true;
-          reject(err);
-        }
-      });
+  // Await every pending predicate. Any rejection fails the resolution; on
+  // success pick the first match in schema order (graphql-js parity).
+  return Promise.all(pending.map(entry => entry.promise)).then(results => {
+    for (let i = 0; i < results.length; i++) {
+      if (results[i]) {
+        return pending[i]!.candidate;
+      }
     }
+    return undefined;
   });
-  const settlePending = (index: number): Promise<GraphQLObjectType | undefined> => {
-    if (index >= pending.length) {
-      return Promise.resolve(undefined);
-    }
-    const { candidate, promise } = pending[index]!;
-    return promise.then(
-      ok => {
-        if (settled) {
-          return undefined;
-        }
-        if (ok) {
-          settled = true;
-          for (let j = index + 1; j < pending.length; j++) {
-            observeRejection(pending[j]!.promise);
-          }
-          return candidate;
-        }
-        return settlePending(index + 1);
-      },
-      err => {
-        if (!settled) {
-          settled = true;
-          for (let j = index + 1; j < pending.length; j++) {
-            observeRejection(pending[j]!.promise);
-          }
-          throw err;
-        }
-        return undefined;
-      },
-    );
-  };
-  return Promise.race([settlePending(0), earlyReject]);
 }
 
 /**

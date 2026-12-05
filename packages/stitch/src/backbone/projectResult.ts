@@ -38,8 +38,13 @@ import {
   type ExecutionResult,
 } from '@graphql-tools/utils';
 import { asGetArgumentValuesVariables } from '../variableValues.js';
+import { getHydratedSlotSource } from './execute/hydrateEventPayload.js';
 import { resolveAbstractObjectTypeSync } from './execute/resolveAbstractType.js';
-import { readRuntimeTypename } from './execute/runtimeTypename.js';
+import {
+  readRuntimeTypename,
+  readStoredRuntimeTypename,
+  RUNTIME_TYPENAME,
+} from './execute/runtimeTypename.js';
 import {
   copyPlanResolvedFields,
   isPlanResolvedField,
@@ -455,6 +460,15 @@ function projectValue(
   let objectType: GraphQLObjectType | undefined;
   if (isObjectType(runtimeType)) {
     objectType = runtimeType;
+  } else if (isAbstractType(runtimeType) && readStoredRuntimeTypename(value) != null) {
+    // Prefer the private runtime stamp over a client alias that reused the
+    // `__typename` response key (e.g. `__typename: label` writing "Alice").
+    const t = schema.getType(readStoredRuntimeTypename(value)!);
+    if (isObjectType(t)) {
+      objectType = t;
+    } else if (t == null) {
+      return null;
+    }
   } else if (isAbstractType(runtimeType) && typeof value.__typename === 'string') {
     const t = schema.getType(value.__typename);
     if (isObjectType(t)) {
@@ -691,15 +705,19 @@ function projectInterfaceObjectValue(
       return;
     }
     const field = abstractFields[fieldNode.name.value];
-    // Prefer an aliased response key only when it was hydrated for that schema
-    // field (or is not the runtime discriminator colliding with `__typename`).
+    // Prefer an aliased response key. Only fall back to the schema field when
+    // the `__typename` slot still holds the private runtime discriminator (not
+    // a hydrated alias such as `__typename: title` with English "Account").
     let raw = hasResponseKey ? value[responseKey] : value[fieldNode.name.value];
     if (
       responseKey === '__typename' &&
       fieldNode.name.value !== '__typename' &&
-      typeof raw === 'string'
+      getHydratedSlotSource(value, responseKey) == null &&
+      typeof raw === 'string' &&
+      (value as Record<PropertyKey, unknown>)[RUNTIME_TYPENAME] === raw &&
+      hasFieldName
     ) {
-      raw = hasFieldName ? value[fieldNode.name.value] : raw;
+      raw = value[fieldNode.name.value];
     }
     const fromSubgraph =
       OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, responseKey);

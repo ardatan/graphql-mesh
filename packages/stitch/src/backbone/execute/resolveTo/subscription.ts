@@ -30,6 +30,7 @@ import { executeDataflowPlan, finalizeRootResult } from '../../executeStitchPlan
 import type { BackboneExecutionContext, StitchPlanNode, StitchPlanSchedule } from '../../types.js';
 import {
   hydrateEventPayload,
+  isTypeResolutionError,
   prepareEventParentsForContinue,
   stampEventTypename,
 } from '../hydrateEventPayload.js';
@@ -240,7 +241,9 @@ function abstractValueMissingConcreteType(
 /**
  * After stamping, NonNull abstract roots and NonNull abstract list items that
  * still lack a concrete runtime type become path-located event errors (before
- * interface projection would invent a usable shape).
+ * interface projection would invent a usable shape). List failures complete at
+ * each boundary: a bad `events[0][0]` under `[[Event!]]!` nulls the inner list
+ * and keeps sibling lists; `[Event!]!` still nulls the root.
  */
 function abstractEventMissingConcreteType(
   schema: GraphQLSchema,
@@ -251,10 +254,9 @@ function abstractEventMissingConcreteType(
   if (fieldType == null) {
     return undefined;
   }
-  const fail = (path: Array<string | number>, namedName: string) =>
-    eventTypeResolutionFailure(
-      node,
-      fieldType,
+  const errors: GraphQLError[] = [];
+  const pushMissing = (path: Array<string | number>, namedName: string) => {
+    errors.push(
       new GraphQLError(
         `Abstract type "${namedName}" must resolve to an Object type at runtime for field "${node.responseKey}".`,
         {
@@ -263,58 +265,89 @@ function abstractEventMissingConcreteType(
         },
       ),
     );
+  };
 
-  const check = (
+  const complete = (
     type: GraphQLOutputType,
     value: unknown,
     path: Array<string | number>,
-  ): ExecutionResult | undefined => {
+  ): unknown => {
     if (isNonNullType(type)) {
       if (value == null) {
         const named = getNamedType(type);
-        return isAbstractType(named) ? fail(path, named.name) : undefined;
+        if (isAbstractType(named)) {
+          pushMissing(path, named.name);
+        }
+        return null;
       }
       const inner = type.ofType;
-      // Event! / [Event!] item: require a concrete runtime type after stamp.
+      // Event! leaf: require a concrete runtime type after stamp.
       if (!isListType(getNullableType(inner)) && !isNonNullType(inner)) {
         const named = getNamedType(inner);
         if (isAbstractType(named) && abstractValueMissingConcreteType(schema, named, value)) {
-          return fail(path, named.name);
+          pushMissing(path, named.name);
+          return null;
         }
-        return undefined;
+        return value;
       }
-      return check(inner, value, path);
+      return complete(inner, value, path);
     }
     if (isListType(type)) {
       if (!Array.isArray(value)) {
-        return undefined;
+        return value;
       }
+      const itemType = type.ofType;
+      const out: unknown[] = [];
       for (let i = 0; i < value.length; i++) {
-        const itemFailure = check(type.ofType, value[i], [...path, i]);
-        if (itemFailure) {
-          return itemFailure;
+        const itemPath = [...path, i];
+        const item = complete(itemType, value[i], itemPath);
+        if (item == null && isNonNullType(itemType)) {
+          // NonNull item failure nulls the entire list (GraphQL list completion).
+          return null;
         }
+        out.push(item);
       }
-      return undefined;
+      return out;
     }
     // Nullable abstracts may stay typeless for interface projection.
-    return undefined;
+    return value;
   };
 
   // Singular NonNull abstract root (Event!).
   if (isNonNullType(fieldType) && !isListType(getNullableType(fieldType))) {
     const named = getNamedType(fieldType);
     if (isAbstractType(named) && abstractValueMissingConcreteType(schema, named, payload)) {
-      return fail([node.responseKey], named.name);
+      return eventTypeResolutionFailure(
+        node,
+        fieldType,
+        new GraphQLError(
+          `Abstract type "${named.name}" must resolve to an Object type at runtime for field "${node.responseKey}".`,
+          {
+            nodes: [node.fieldNode],
+            path: [node.responseKey],
+          },
+        ),
+      );
     }
     return undefined;
   }
 
   // Lists with NonNull abstract items ([Event!]!, [[Event!]], …).
-  if (isListType(getNullableType(fieldType)) || isListType(fieldType)) {
-    return check(fieldType, payload, [node.responseKey]);
+  if (!(isListType(getNullableType(fieldType)) || isListType(fieldType))) {
+    return undefined;
   }
-  return undefined;
+
+  const completed = complete(fieldType, payload, [node.responseKey]);
+  if (!errors.length) {
+    return undefined;
+  }
+  if (completed == null && isNonNullType(fieldType)) {
+    return { data: null, errors };
+  }
+  return {
+    data: { [node.responseKey]: completed },
+    errors,
+  };
 }
 
 type SubscriptionCancelHandle = {
@@ -463,10 +496,14 @@ function applyEventAndContinue(
           return finalized;
         },
         // Hop / source-read failures stay rejected so the pull loop can
-        // terminate and close the source. Type-stamp failures are recorded on
-        // the event via onTypeError / onItemError and do not reject here.
+        // terminate and close the source. Tagged type-resolution failures that
+        // bubble past every nullable boundary become a null-data event so the
+        // subscription stays open for later events.
         err => {
           untrack?.();
+          if (isTypeResolutionError(err)) {
+            return eventTypeResolutionFailure(node, fieldType, err);
+          }
           throw err instanceof Error ? err : new Error(String(err));
         },
         () => {

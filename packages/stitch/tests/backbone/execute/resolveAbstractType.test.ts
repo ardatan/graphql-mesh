@@ -91,6 +91,26 @@ describe('resolveAbstractObjectType isTypeOf ordering and rejections', () => {
     }
   });
 
+  it('surfaces an earlier match rejection when a later predicate rejects after a match', async () => {
+    let settleFirst!: (v: boolean) => void;
+    const first = new Promise<boolean>(resolve => {
+      settleFirst = resolve;
+    });
+    let rejectSecond!: (err: Error) => void;
+    const second = new Promise<boolean>((_resolve, reject) => {
+      rejectSecond = reject;
+    });
+    const { schema, abstractType } = makeSchema({
+      first: () => first,
+      second: () => second,
+    });
+    const pending = resolveAbstractObjectType(schema, abstractType, { id: '1' }, {}, info);
+    expect(isPromise(pending)).toBe(true);
+    settleFirst(true);
+    rejectSecond(new Error('second-isTypeOf-failed'));
+    await expect(pending).rejects.toThrow('second-isTypeOf-failed');
+  });
+
   it('propagates a rejected isTypeOf when there is no synchronous match', async () => {
     const { schema, abstractType } = makeSchema({
       first: () => Promise.reject(new Error('first-isTypeOf-failed')),

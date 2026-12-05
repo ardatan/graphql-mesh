@@ -39,17 +39,29 @@ function pathKeys(path: { prev?: any; key: string | number } | undefined): Array
   return keys;
 }
 
-/** Marks stamp / abstract-type failures so nested hydration can absorb them. */
-export const TYPE_RESOLUTION_ERROR = 'STITCH_TYPE_RESOLUTION';
+/**
+ * Private marker for stamp / abstract-type failures. Must not use
+ * `extensions.code`: hop errors may already carry public codes such as
+ * `UPSTREAM_UNAVAILABLE` and must stay on the terminal path.
+ */
+const TYPE_RESOLUTION_MARKER = Symbol.for('graphql-tools.stitch.typeResolutionError');
 
-function isTypeResolutionError(error: unknown): boolean {
+export function isTypeResolutionError(error: unknown): boolean {
   return (
     error instanceof GraphQLError &&
-    (error.extensions?.code === TYPE_RESOLUTION_ERROR ||
-      // Nested rethrow of an already-located type error keeps the code.
-      (typeof error.extensions?.code === 'string' &&
-        error.extensions.code === TYPE_RESOLUTION_ERROR))
+    (error as { [TYPE_RESOLUTION_MARKER]?: boolean })[TYPE_RESOLUTION_MARKER] === true
   );
+}
+
+function markTypeResolutionError(error: GraphQLError): GraphQLError {
+  if ((error as { [TYPE_RESOLUTION_MARKER]?: boolean })[TYPE_RESOLUTION_MARKER] !== true) {
+    Object.defineProperty(error, TYPE_RESOLUTION_MARKER, {
+      value: true,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  return error;
 }
 
 function locateTypeError(
@@ -58,42 +70,33 @@ function locateTypeError(
   nodes?: ReadonlyArray<FieldNode>,
 ): GraphQLError {
   if (error instanceof GraphQLError) {
-    const extensions = {
-      ...error.extensions,
-      code: error.extensions?.code ?? TYPE_RESOLUTION_ERROR,
-    };
     // Prefer a newly supplied path when the prior error had none or a shorter
     // path (list callers append indices after an inner stamp failure).
     const useNewPath =
       path.length > 0 &&
       (error.path == null || error.path.length === 0 || path.length > error.path.length);
     if (!useNewPath && error.path != null && error.path.length > 0) {
-      return error.extensions?.code != null
-        ? error
-        : new GraphQLError(error.message, {
-            nodes: error.nodes,
-            source: error.source,
-            positions: error.positions,
-            path: error.path,
-            originalError: error.originalError ?? error,
-            extensions,
-          });
+      return markTypeResolutionError(error);
     }
-    return new GraphQLError(error.message, {
-      nodes: error.nodes ?? nodes,
-      source: error.source,
-      positions: error.positions,
-      path: path.length ? [...path] : error.path != null ? [...error.path] : [],
-      originalError: error.originalError ?? error,
-      extensions,
-    });
+    return markTypeResolutionError(
+      new GraphQLError(error.message, {
+        nodes: error.nodes ?? nodes,
+        source: error.source,
+        positions: error.positions,
+        path: path.length ? [...path] : error.path != null ? [...error.path] : [],
+        originalError: error.originalError ?? error,
+        // Preserve any public extensions.code (e.g. UPSTREAM_UNAVAILABLE).
+        extensions: error.extensions,
+      }),
+    );
   }
-  return new GraphQLError(error instanceof Error ? error.message : String(error), {
-    nodes,
-    path: [...path],
-    originalError: error instanceof Error ? error : undefined,
-    extensions: { code: TYPE_RESOLUTION_ERROR },
-  });
+  return markTypeResolutionError(
+    new GraphQLError(error instanceof Error ? error.message : String(error), {
+      nodes,
+      path: [...path],
+      originalError: error instanceof Error ? error : undefined,
+    }),
+  );
 }
 
 /**
@@ -126,6 +129,14 @@ function hasOwn(value: object, key: string): boolean {
  * another schema field on the concrete type.
  */
 const hydratedSlotSourceByObject = new WeakMap<object, Map<string, string>>();
+
+/** Schema field name that hydrated a response key, when that key is an alias. */
+export function getHydratedSlotSource(
+  objectValue: object,
+  responseKey: string,
+): string | undefined {
+  return hydratedSlotSourceByObject.get(objectValue)?.get(responseKey);
+}
 
 /**
  * Resolve which payload property supplies `fieldNode` on `objectValue`.
@@ -484,6 +495,9 @@ function hydrateNestedSelections(
         for (let index = 0; index < items.length; index++) {
           const itemInfo: GraphQLResolveInfo = {
             ...info,
+            // Advance wrappers so NonNull list items absorb nested failures
+            // correctly (e.g. events: [Outer!] with subject: Subject!).
+            returnType: listItemType ?? info.returnType,
             path: {
               prev: info.path,
               key: index,
@@ -502,7 +516,8 @@ function hydrateNestedSelections(
               ),
             );
           } catch (error) {
-            void Promise.allSettled(mapped.filter(isPromise));
+            // Pending promises are observed by the outer catch on early exit,
+            // or by Promise.all when the loop completes. Do not rescan here.
             if (isTypeResolutionError(error) && !itemNonNull) {
               opts?.onTypeError?.(
                 locateTypeError(error, itemInfo.path ? pathKeys(itemInfo.path) : []),

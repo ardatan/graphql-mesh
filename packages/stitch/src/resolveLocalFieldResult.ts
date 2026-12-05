@@ -1,11 +1,13 @@
 import {
   getNamedType,
   isAbstractType,
+  isObjectType,
   Kind,
   print,
   type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLResolveInfo,
+  type GraphQLSchema,
   type SelectionNode,
   type SelectionSetNode,
   type ValueNode,
@@ -159,12 +161,48 @@ type ScopedClientField = {
   typeCondition: string | null;
 };
 
+/**
+ * True when two fragment type conditions can apply to the same runtime object.
+ * Unconditional overlaps everything; interface/object pairs overlap when one
+ * is a subtype of the other; disjoint concrete types do not.
+ */
+function typeConditionsOverlap(
+  schema: GraphQLSchema | undefined,
+  a: string | null,
+  b: string | null,
+): boolean {
+  if (a == null || b == null || a === b) {
+    return true;
+  }
+  if (schema == null) {
+    return false;
+  }
+  const typeA = schema.getType(a);
+  const typeB = schema.getType(b);
+  if (typeA == null || typeB == null) {
+    return false;
+  }
+  if (isAbstractType(typeA) && isObjectType(typeB)) {
+    return schema.isSubType(typeA, typeB);
+  }
+  if (isAbstractType(typeB) && isObjectType(typeA)) {
+    return schema.isSubType(typeB, typeA);
+  }
+  if (isAbstractType(typeA) && isAbstractType(typeB)) {
+    return schema
+      .getPossibleTypes(typeA)
+      .some(candidate => schema.isSubType(typeB, candidate) || schema.isSubType(typeA, candidate));
+  }
+  return false;
+}
+
 function nestedSelectionArgsConflict(
   depSelections: readonly SelectionNode[],
   clientSelections: readonly SelectionNode[],
   fragments: Record<string, FragmentDefinitionNode> = {},
   varsForDirectives?: VariableValues,
   depTypeCondition: string | null = null,
+  schema?: GraphQLSchema,
 ): boolean {
   const clientFieldsByKey = new Map<string, ScopedClientField[]>();
   const collectClientFields = (
@@ -210,6 +248,7 @@ function nestedSelectionArgsConflict(
           fragments,
           varsForDirectives,
           selection.typeCondition?.name.value ?? depTypeCondition,
+          schema,
         )
       ) {
         return true;
@@ -226,6 +265,7 @@ function nestedSelectionArgsConflict(
           fragments,
           varsForDirectives,
           fragment.typeCondition.name.value,
+          schema,
         )
       ) {
         return true;
@@ -237,9 +277,11 @@ function nestedSelectionArgsConflict(
     if (clientFields == null || !clientFields.length) {
       continue;
     }
-    // Only compare branches that can apply to the same runtime object
-    // (same type condition, including both unconditional).
-    const applicable = clientFields.filter(scoped => scoped.typeCondition === depTypeCondition);
+    // Compare branches that can apply to the same runtime object (unconditional
+    // or overlapping type conditions), not only equal condition names.
+    const applicable = clientFields.filter(scoped =>
+      typeConditionsOverlap(schema, scoped.typeCondition, depTypeCondition),
+    );
     if (!applicable.length) {
       continue;
     }
@@ -260,7 +302,10 @@ function nestedSelectionArgsConflict(
           nestedClientSelections,
           fragments,
           varsForDirectives,
-          depTypeCondition,
+          // Field descent enters a new object: parent fragment scope does not
+          // describe the child's type conditions (User vs Details).
+          null,
+          schema,
         )
       ) {
         return true;
@@ -583,6 +628,8 @@ function resolveOne<TContext extends Record<string, any>>(
             nestedClientSelections,
             info.fragments,
             varsForDirectives,
+            null,
+            info.schema,
           )
         ) {
           dependencyMissing.push(dep);
