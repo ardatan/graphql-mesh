@@ -5,8 +5,19 @@
   "access": "restricted",
   "baseBranch": "master",
   "updateInternalDependencies": "patch",
-  "ignore": ["website", "@e2e/*", "@examples/*", "@examples-v1-next/*"],
-  "changelog": ["@changesets/changelog-github", { "repo": "ardatan/graphql-mesh" }],
+  "ignore": [
+    "website",
+    "@e2e/*",
+    "@examples/*",
+    "@examples-v1-next/*",
+    "example-*"
+  ],
+  "changelog": [
+    "@changesets/changelog-github",
+    {
+      "repo": "ardatan/graphql-mesh"
+    }
+  ],
   "snapshot": {
     "useCalculatedVersion": true,
     "prereleaseTemplate": "{tag}-{datetime}-{commit}"
