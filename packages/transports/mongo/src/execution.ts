@@ -907,17 +907,14 @@ function isWholeValueBinderKey(key: string): boolean {
   );
 }
 
-function isWholePipelineBinderEntry(entry: {
-  key: string;
-  spread?: boolean;
-  value?: { kind?: string; value?: string; path?: string[] };
-}): boolean {
+function isWholePipelineBinderEntry(entry: MongoMappingEntry): boolean {
   if (entry.spread || entry.value?.kind !== 'args') return false;
-  if (!(entry.value.path?.[0] === 'pipeline' || entry.value.value === 'pipeline')) return false;
+  const binder = entry.value;
+  if (!(binder.path?.[0] === 'pipeline' || binder.value === 'pipeline')) return false;
   return (
     entry.key === '$args.pipeline' ||
     entry.key === '$pipeline' ||
-    entry.key === `$args.${entry.value.value}`
+    entry.key === `$args.${binder.value}`
   );
 }
 
