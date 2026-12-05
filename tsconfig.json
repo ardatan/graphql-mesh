@@ -41,6 +41,7 @@
       "@graphql-mesh/plugin-*": ["./packages/plugins/*/src/index.ts"],
       "@graphql-mesh/cross-helpers": ["./packages/cross-helpers/node.js"],
       "@graphql-mesh/string-interpolation": ["./packages/string-interpolation/src/index.ts"],
+      "@graphql-mesh/json-selection": ["./packages/json-selection/src/index.ts"],
       "@graphql-mesh/fusion-composition": ["./packages/fusion/composition/src/index.ts"],
       "@graphql-mesh/fusion-runtime": ["./packages/fusion/runtime/src/index.ts"],
       "@graphql-tools/stitch": ["./packages/stitch/src/index.ts"],

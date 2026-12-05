@@ -1,0 +1,1023 @@
+/**
+ * Pure JSONSelection evaluator shared by Connect transport, stitch resolveTo,
+ * and string-interpolation arrow helpers.
+ */
+
+import type { JSONSelectionExtras, JSONSelectionVars } from './types.js';
+
+export function evalConnectorsVarExpr(expr: string, vars: JSONSelectionVars): any {
+  const trimmed = expr.trim();
+  if (trimmed.startsWith('$(') && trimmed.endsWith(')')) {
+    try {
+      return JSON.parse(trimmed.slice(2, -1));
+    } catch {
+      return trimmed.slice(2, -1);
+    }
+  }
+  const methodMatch = trimmed.match(/^(.*?)->([A-Za-z_][\w]*)\((.*)\)$/);
+  if (methodMatch) {
+    const left = evalConnectorsVarExpr(methodMatch[1].trim(), vars);
+    const method = methodMatch[2];
+    const rawArgs = methodMatch[3].trim();
+    if (method === 'match') {
+      // Prefer `$args`/`$this` lookup for match-arm values (e.g. `[@, $args.agent]`).
+      // Do not use `thisValue || args` - an empty `{}` thisValue is truthy and hides args.
+      return evalMatchMethod(left, rawArgs, vars.thisValue ?? {}, {}, vars);
+    }
+    if (method === 'get') {
+      return evalGetMethod(left, rawArgs);
+    }
+    if (method === 'joinNotNull') {
+      if (!Array.isArray(left)) return left;
+      const sepMatch = rawArgs.match(/^["'](.*)["']$/);
+      const sep = sepMatch ? sepMatch[1] : ',';
+      return left.filter(v => v != null).join(sep);
+    }
+    if (method === 'jsonStringify') {
+      return JSON.stringify(left);
+    }
+    if (method === 'toString') {
+      return left == null ? '' : String(left);
+    }
+  }
+  if (trimmed.startsWith('$')) {
+    return lookupVar(trimmed, vars);
+  }
+  return trimmed;
+}
+
+export function lookupVar(path: string, vars: JSONSelectionVars): any {
+  const rootMatch = path.match(/^(\$[A-Za-z_][\w]*)([\s\S]*)$/);
+  if (!rootMatch) {
+    return undefined;
+  }
+  const root = rootMatch[1];
+  let cur: any;
+  switch (root) {
+    case '$args':
+      cur = vars.args;
+      break;
+    case '$this':
+      cur = vars.thisValue;
+      break;
+    case '$batch':
+      // Entity batch keys (Apollo `$batch.id`) - prefer explicit batch, else parent/root.
+      cur = vars.batch ?? vars.thisValue;
+      break;
+    case '$env':
+      cur = vars.env;
+      break;
+    case '$context':
+      cur = vars.context;
+      break;
+    case '$config':
+      cur = vars.config || {};
+      break;
+    default:
+      return undefined;
+  }
+  for (const segment of tokenizeVarPath(rootMatch[2])) {
+    if (cur == null) return undefined;
+    cur = cur[segment];
+  }
+  return cur;
+}
+
+/** `.foo`, `["a.b"]`, `['x']` path segments after `$args` / `$this`. */
+export function tokenizeVarPath(rest: string): string[] {
+  const segments: string[] = [];
+  let i = 0;
+  while (i < rest.length) {
+    if (rest[i] === '.') {
+      i++;
+      let ident = '';
+      while (i < rest.length && /[A-Za-z0-9_]/.test(rest[i])) {
+        ident += rest[i];
+        i++;
+      }
+      if (ident) segments.push(ident);
+      continue;
+    }
+    if (rest[i] === '[') {
+      i++;
+      const quote = rest[i] === '"' || rest[i] === "'" ? rest[i] : null;
+      if (quote) {
+        i++;
+        let key = '';
+        while (i < rest.length && rest[i] !== quote) {
+          if (rest[i] === '\\' && i + 1 < rest.length) {
+            key += rest[i + 1];
+            i += 2;
+            continue;
+          }
+          key += rest[i];
+          i++;
+        }
+        if (rest[i] === quote) i++;
+        if (rest[i] === ']') i++;
+        segments.push(key);
+      } else {
+        let key = '';
+        while (i < rest.length && rest[i] !== ']') {
+          key += rest[i];
+          i++;
+        }
+        if (rest[i] === ']') i++;
+        segments.push(key);
+      }
+      continue;
+    }
+    break;
+  }
+  return segments;
+}
+
+/**
+ * Minimal selection evaluator:
+ * - `id name` field picks
+ * - `alias: path` aliases
+ * - nested `field { a b }`
+ * - `$` / `$root` for root
+ * - `$status`
+ * - `$response.headers.x` (Apollo multi-value array; use `->first`)
+ * - `$ <fields>` - merge root with mapped fields (Mesh `exposeResponseMetadata`)
+ *
+ * Mesh-only `_response` fields (url / statusText / full headers map) are filled after
+ * selection - Apollo has no `$request.url` / `$statusText` / whole-headers var.
+ */
+export function applySelection(selection: string, root: any, extras: JSONSelectionExtras): any {
+  const trimmed = selection.trim();
+  if (!trimmed) {
+    return root;
+  }
+  if (trimmed === '$' || trimmed === '$root') {
+    return root;
+  }
+  // `$()` expressions (incl. multiline `$({ … })` / `$(null)`) evaluate as a whole so
+  // JSON array envelopes (TJSON) are not mistaken for GraphQL list roots.
+  // Trailing NamedSelection (`$($args.user) { id }`) stays on evalSubSelection.
+  if (trimmed.startsWith('$(')) {
+    const closed = findBalancedParenClose(trimmed, 1);
+    if (closed > 0) {
+      const after = trimmed.slice(closed + 1).trim();
+      if (after.startsWith('{')) {
+        return evalSubSelection(trimmed, root, extras);
+      }
+    }
+    return evalPath(trimmed, root, extras);
+  }
+  // Mesh: `$ _response: { … }` - keep JSON body fields and overlay mapped keys.
+  // Only when `$` is followed by whitespace (not `$status` / `$.x` / `$->…`).
+  if (/^\$\s+\S/.test(trimmed)) {
+    const rest = trimmed.replace(/^\$\s+/, '').trim();
+    const mapped = rest ? evalSubSelection(rest, root, extras) : {};
+    if (root != null && typeof root === 'object' && !Array.isArray(root)) {
+      return { ...root, ...mapped };
+    }
+    return mapped;
+  }
+  // Connectors literals / single path expressions (not multi-field selections).
+  // `$status->match(...)` may contain spaces inside the argument list.
+  // Single-line `$.value { a b }` / `$.foo { alias: x }` must still run as a
+  // subselection - otherwise aliases like `_odataId: $->get("@odata.id")` are dropped.
+  if (
+    trimmed.startsWith('$') &&
+    !trimmed.includes('\n') &&
+    !/^[A-Za-z_][\w]*\s*:/.test(trimmed) &&
+    !/\{\s*[\s\S]+\}/.test(trimmed)
+  ) {
+    return evalPath(trimmed, root, extras);
+  }
+  return evalSubSelection(trimmed, root, extras);
+}
+
+export function evalPath(path: string, root: any, extras: JSONSelectionExtras): any {
+  if (path === '$' || path === '$root') return root;
+  if (path === '$status') return extras.status;
+  // Bare `$args.x` / `$this.y` (no `->method`) - look up via vars. Method chains like
+  // `$args.ids->first` fall through so `first`/`map`/`filter` handlers below still run;
+  // their left operand then hits this branch.
+  if (
+    extras.vars &&
+    !path.includes('->') &&
+    /^\$args\b|^\$this\b|^\$env\b|^\$context\b|^\$batch\b|^\$config\b/.test(path)
+  ) {
+    return evalConnectorsVarExpr(path, extras.vars);
+  }
+  if (path.startsWith('$response.headers.')) {
+    const name = path.slice('$response.headers.'.length).replace(/^['"]|['"]$/g, '');
+    const value = extras.responseHeaders?.get(name);
+    // Apollo: header vars are always arrays (fetch Headers.get → single joined string).
+    return value == null ? undefined : [value];
+  }
+  // `$("lit")` / `$(123)` / `$($->get("k") ?? "default")` - expression wrapper.
+  // Method chains after `$()` (e.g. `…->match`) are handled via split below.
+  if (path.startsWith('$(')) {
+    const closed = findBalancedParenClose(path, 1);
+    if (closed === path.length - 1) {
+      return evalConnectorsDollarParen(path.slice(2, closed), root, extras);
+    }
+  }
+  // Method calls: `$status->match(...)`, `$->map(@->match(...))`, `$->entries`,
+  // `$->entries->filter(@.key->ne("x"))`. Split on the last `->` at paren-depth 0 so
+  // nested `->` inside args (and chained filters) stay intact.
+  const methodCall = splitConnectorsMethodCall(path);
+  if (methodCall) {
+    const left = evalPath(methodCall.left.trim(), root, extras);
+    const method = methodCall.method;
+    const rawArgs = methodCall.args.trim();
+    if (method === 'first') {
+      return Array.isArray(left) ? left[0] : left;
+    }
+    if (method === 'size') {
+      if (Array.isArray(left)) return left.length;
+      if (left && typeof left === 'object') return Object.keys(left).length;
+      if (typeof left === 'string') return left.length;
+      return 0;
+    }
+    if (method === 'slice') {
+      if (!Array.isArray(left) && typeof left !== 'string') return left;
+      const parts = rawArgs.split(',').map(s => s.trim());
+      const start = parts[0] ? Number(parts[0]) : 0;
+      const end = parts[1] != null && parts[1] !== '' ? Number(parts[1]) : undefined;
+      return (left as any).slice(start, end);
+    }
+    // Apollo Connectors string `->split(sep, limit?)` (Router 2.15+ / connect mapping).
+    if (method === 'split') {
+      if (typeof left !== 'string') return left;
+      // Keep quoted commas inside the separator (`","`) via lit-aware split.
+      const parts = splitConnectorsLitItems(rawArgs);
+      const sep = String(parseConnectorsLiteralArg(parts[0] ?? '""'));
+      const limit =
+        parts[1] != null && parts[1] !== ''
+          ? Number(parseConnectorsLiteralArg(parts[1]))
+          : undefined;
+      return Number.isFinite(limit) ? left.split(sep, limit) : left.split(sep);
+    }
+    if (method === 'match') {
+      return evalMatchMethod(left, rawArgs, root, extras);
+    }
+    if (method === 'get') {
+      return evalGetMethod(left, rawArgs);
+    }
+    // Object → `[{ key, value }, …]` (Apollo Connectors; replaces Mesh `@dictionary`).
+    if (method === 'entries') {
+      if (left == null || typeof left !== 'object' || Array.isArray(left)) return [];
+      return Object.keys(left).map(key => ({ key, value: left[key] }));
+    }
+    // Keep list elements for which `expr` is truthy (`@.key->ne("fixed")`).
+    if (method === 'filter') {
+      if (!Array.isArray(left)) return left;
+      const elementExpr = rawArgs.trim();
+      return left.filter(item => {
+        if (elementExpr === '@') return Boolean(item);
+        if (elementExpr.startsWith('@')) {
+          return Boolean(evalPath(rewriteAtToDollar(elementExpr), item, extras));
+        }
+        return Boolean(evalPath(elementExpr, item, extras));
+      });
+    }
+    if (method === 'ne') {
+      const right = parseConnectorsLiteralArg(rawArgs);
+      // Connectors None/null: treat null and undefined as equal for `ne(null)`.
+      if (right === null) return left != null;
+      return left !== right;
+    }
+    if (method === 'eq') {
+      const right = parseConnectorsLiteralArg(rawArgs);
+      if (right === null) return left == null;
+      return left === right;
+    }
+    // `$obj->has("0")` - Mesh helper (Apollo `has` is still future/non-public).
+    if (method === 'has') {
+      if (left == null || typeof left !== 'object') return false;
+      const key = String(parseConnectorsLiteralArg(rawArgs));
+      return Object.prototype.hasOwnProperty.call(left, key) || key in (left as object);
+    }
+    // `$->eq(2)->and($->get(4)->get("0")->ne(null))` - combine booleans; arg eval against root.
+    if (method === 'and') {
+      let arg = rawArgs.trim();
+      if (arg.startsWith('(') && arg.endsWith(')')) {
+        arg = arg.slice(1, -1).trim();
+      }
+      return Boolean(left) && Boolean(evalPath(arg, root, extras));
+    }
+    // `$arr->contains("0")` - Apollo-public membership check.
+    if (method === 'contains') {
+      if (!Array.isArray(left)) return false;
+      return left.includes(parseConnectorsLiteralArg(rawArgs));
+    }
+    // `$->map(@->match(...))` / `$->map(@.id)` / `$->map(@->{ ... })` - element transform.
+    // Nested maps: outer `rewriteAtToDollar` turns inner `@->{…}` into `$->{…}`; accept both.
+    if (method === 'map') {
+      if (!Array.isArray(left)) return left;
+      const elementExpr = rawArgs.trim();
+      return left.map(item => {
+        if (elementExpr === '@' || elementExpr === '$') return item;
+        if (
+          elementExpr.startsWith('@') ||
+          elementExpr.startsWith('$->{') ||
+          elementExpr.startsWith('$->[')
+        ) {
+          const afterSigil = elementExpr.slice(1);
+          // `@->{ ... }` / `$->{ ... }` / `@->[ ... ]` - lit with element as root.
+          if (afterSigil.startsWith('->{') || afterSigil.startsWith('->[')) {
+            const lit = afterSigil.slice(2);
+            return evalConnectorsLitExpr(rewriteAtToDollar(lit), item, extras);
+          }
+          if (afterSigil.startsWith('{') || afterSigil.startsWith('[')) {
+            return evalConnectorsLitExpr(rewriteAtToDollar(afterSigil), item, extras);
+          }
+          // `@->match(...)` / `@.id` - treat `@` as the element root.
+          return evalPath(rewriteAtToDollar(elementExpr), item, extras);
+        }
+        return evalPath(elementExpr, item, extras);
+      });
+    }
+    if (method === 'joinNotNull') {
+      if (!Array.isArray(left)) return left;
+      const sepMatch = rawArgs.match(/^["'](.*)["']$/);
+      const sep = sepMatch ? sepMatch[1] : ',';
+      return left.filter(v => v != null).join(sep);
+    }
+    // `$([a, b])->concat($args.ids)` - append array elements (TJSON list/set envelopes).
+    // Prefer over LitArray `...` spreads (Apollo LitArray grammar has no spread).
+    if (method === 'concat') {
+      const right = evalConnectorsLitExpr(rawArgs.trim(), root, extras);
+      const leftArr = Array.isArray(left) ? left : left == null ? [] : [left];
+      const rightArr = Array.isArray(right) ? right : right == null ? [] : [right];
+      return leftArr.concat(rightArr);
+    }
+    if (method === 'jsonStringify') {
+      return JSON.stringify(left);
+    }
+    if (method === 'toString') {
+      return left == null ? '' : String(left);
+    }
+  }
+  // `$["TLSv1.3"]` / `$.foo["bar"]` - bracket keys (dots / reserved chars in JSON names).
+  if (/^\$(\.|\[)/.test(path) || path === '$') {
+    let rest = path === '$' || path === '$root' ? '' : path.replace(/^\$\.?/, '');
+    if (path.startsWith('$[') || path.startsWith('$["') || path.startsWith("$['")) {
+      rest = path.slice(1); // keep leading `[...]`
+    }
+    let cur: any = root;
+    if (!rest) return cur;
+    // Normalize `.a["b"]` / `["a"].b` into tokenizeVarPath shape
+    const normalized = rest.startsWith('[') ? rest : `.${rest}`;
+    for (const segment of tokenizeVarPath(normalized)) {
+      if (cur == null) return undefined;
+      cur = cur[segment];
+    }
+    return cur;
+  }
+  const parts = path.replace(/^\$\.?/, '').split('.');
+  let cur = root;
+  for (const part of parts) {
+    if (cur == null) return undefined;
+    cur = cur[part];
+  }
+  return cur;
+}
+
+/**
+ * Rewrite `@` / `@.x` element aliases to `$` / `$.x` for lit/path eval against the item.
+ * Leaves `@` inside quoted strings alone (e.g. emails).
+ * Preserves bare `@` match / pass-through wildcards in list arms (`[@, "other"]`, `[@, @]`).
+ */
+function rewriteAtToDollar(expr: string): string {
+  let out = '';
+  let i = 0;
+  while (i < expr.length) {
+    const c = expr[i];
+    if (c === '"' || c === "'") {
+      const q = c;
+      out += c;
+      i++;
+      while (i < expr.length && expr[i] !== q) {
+        if (expr[i] === '\\') {
+          out += expr[i++];
+          if (i < expr.length) out += expr[i++];
+          continue;
+        }
+        out += expr[i++];
+      }
+      if (i < expr.length) out += expr[i++];
+      continue;
+    }
+    if (c === '@' && expr[i + 1] === '.') {
+      out += '$.';
+      i += 2;
+      continue;
+    }
+    if (c === '@' && expr[i + 1] === '-' && expr[i + 2] === '>') {
+      out += '$->';
+      i += 3;
+      continue;
+    }
+    if (c === '@') {
+      // Preserve bare `@` only in real match arms (`[@, "other"]`, `[@, @]`), not
+      // ordinary lit arrays like `[@]` / `@->[@]` where `@` is the element root.
+      let prev = out.length - 1;
+      while (prev >= 0 && /\s/.test(out[prev])) prev--;
+      let next = i + 1;
+      while (next < expr.length && /\s/.test(expr[next])) next++;
+      const prevCh = prev >= 0 ? out[prev] : '';
+      const nextCh = next < expr.length ? expr[next] : '';
+      const matchArmFirst = prevCh === '[' && nextCh === ',';
+      const matchArmRest = prevCh === ',' && (nextCh === ',' || nextCh === ']' || nextCh === '');
+      if (matchArmFirst || matchArmRest) {
+        out += '@';
+        i++;
+        continue;
+      }
+      out += '$';
+      i++;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+/** Index of the `)` that closes `s[openIdx]` (`(`), or -1. */
+export function findBalancedParenClose(s: string, openIdx: number): number {
+  let depth = 0;
+  for (let i = openIdx; i < s.length; i++) {
+    const c = s[i];
+    if (c === '"' || c === "'") {
+      const q = c;
+      i++;
+      while (i < s.length && s[i] !== q) {
+        if (s[i] === '\\') i++;
+        i++;
+      }
+      continue;
+    }
+    if (c === '(') depth++;
+    else if (c === ')') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Connectors `$()` body: JSON literal, path/`->` expr, or `a ?? b` / `a ?! b`
+ * (Apollo nullish coalescing - required before `->match` when `get` may be None).
+ */
+function evalConnectorsDollarParen(inner: string, root: any, extras: JSONSelectionExtras): any {
+  const trimmed = inner.trim();
+  if (!trimmed) return undefined;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // not a JSON literal
+  }
+  // Top-level `??` / `?!` (Apollo: `??` coalesces null|None; `?!` only None).
+  let depth = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    const c = trimmed[i];
+    if (c === '"' || c === "'") {
+      const q = c;
+      i++;
+      while (i < trimmed.length && trimmed[i] !== q) {
+        if (trimmed[i] === '\\') i++;
+        i++;
+      }
+      continue;
+    }
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
+    else if (depth === 0 && c === '?') {
+      const op = trimmed.slice(i, i + 2);
+      if (op === '??' || op === '?!') {
+        const left = evalPath(trimmed.slice(0, i).trim(), root, extras);
+        const rightRaw = trimmed.slice(i + 2).trim();
+        const right = evalConnectorsDollarParen(rightRaw, root, extras);
+        if (op === '??') {
+          return left == null ? right : left;
+        }
+        // `?!` - only missing/None (undefined), not JSON null.
+        return left === undefined ? right : left;
+      }
+    }
+  }
+  // Apollo LitArray / LitObject with embedded `$args` / paths (e.g. TJSON envelopes).
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    try {
+      return evalConnectorsLitExpr(trimmed, root, extras);
+    } catch {
+      /* fall through */
+    }
+  }
+  if (trimmed.startsWith('$') || trimmed.includes('->') || /^[A-Za-z_]/.test(trimmed)) {
+    return evalPath(trimmed, root, extras);
+  }
+  return trimmed;
+}
+
+/**
+ * Evaluate Apollo Connectors LitExpr fragments used inside `$()`:
+ * arrays/objects that mix JSON literals with `$args` / path selections / spreads.
+ */
+function evalConnectorsLitExpr(expr: string, root: any, extras: JSONSelectionExtras): any {
+  const trimmed = expr.trim();
+  if (!trimmed) return undefined;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    /* continue */
+  }
+  // Parse containers before path/`->` so `$([$args.ids->size])` does not send
+  // the whole array fragment through evalPath (which rejects `size]`).
+  if (trimmed.startsWith('[')) {
+    return evalConnectorsLitArray(trimmed, root, extras);
+  }
+  if (trimmed.startsWith('{')) {
+    return evalConnectorsLitObject(trimmed, root, extras);
+  }
+  if (trimmed.startsWith('$(')) {
+    const closed = findBalancedParenClose(trimmed, 1);
+    if (closed > 0) {
+      // Only unwrap `$()` when it is the whole fragment; otherwise keep chains
+      // like `$([$args.ids]->size)` for evalPath.
+      if (closed === trimmed.length - 1) {
+        return evalConnectorsDollarParen(trimmed.slice(2, closed), root, extras);
+      }
+      return evalPath(trimmed, root, extras);
+    }
+  }
+  if (trimmed.startsWith('$') || trimmed.includes('->')) {
+    return evalPath(trimmed, root, extras);
+  }
+  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);
+  if (trimmed === 'true') return true;
+  if (trimmed === 'false') return false;
+  if (trimmed === 'null') return null;
+  return trimmed;
+}
+
+function splitConnectorsLitItems(inner: string): string[] {
+  const items: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < inner.length; i++) {
+    const c = inner[i];
+    if (c === '"' || c === "'") {
+      const q = c;
+      i++;
+      while (i < inner.length && inner[i] !== q) {
+        if (inner[i] === '\\') i++;
+        i++;
+      }
+      continue;
+    }
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
+    else if (c === ',' && depth === 0) {
+      items.push(inner.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const last = inner.slice(start).trim();
+  if (last) items.push(last);
+  return items;
+}
+
+function evalConnectorsLitArray(expr: string, root: any, extras: JSONSelectionExtras): any[] {
+  const inner = expr.trim().slice(1, -1);
+  const out: any[] = [];
+  for (const item of splitConnectorsLitItems(inner)) {
+    if (!item) continue;
+    if (item.startsWith('...')) {
+      const spread = evalConnectorsLitExpr(item.slice(3).trim(), root, extras);
+      if (Array.isArray(spread)) out.push(...spread);
+      else if (spread != null) out.push(spread);
+      continue;
+    }
+    out.push(evalConnectorsLitExpr(item, root, extras));
+  }
+  return out;
+}
+
+function evalConnectorsLitObject(
+  expr: string,
+  root: any,
+  extras: JSONSelectionExtras,
+): Record<string, any> {
+  const inner = expr.trim().slice(1, -1);
+  const out: Record<string, any> = {};
+  for (const item of splitConnectorsLitItems(inner)) {
+    if (!item) continue;
+    if (item.startsWith('...')) {
+      const spread = evalConnectorsLitExpr(item.slice(3).trim(), root, extras);
+      if (spread && typeof spread === 'object' && !Array.isArray(spread)) {
+        Object.assign(out, spread);
+      }
+      continue;
+    }
+    const colon = findTopLevelColon(item);
+    if (colon < 0) continue;
+    const rawKey = item.slice(0, colon).trim();
+    const rawVal = item.slice(colon + 1).trim();
+    let key = rawKey;
+    try {
+      if (
+        (rawKey.startsWith('"') && rawKey.endsWith('"')) ||
+        (rawKey.startsWith("'") && rawKey.endsWith("'"))
+      ) {
+        key = JSON.parse(rawKey.includes("'") ? `"${rawKey.slice(1, -1)}"` : rawKey);
+      }
+    } catch {
+      /* keep key */
+    }
+    out[key] = evalConnectorsLitExpr(rawVal, root, extras);
+  }
+  return out;
+}
+
+function findTopLevelColon(item: string): number {
+  let depth = 0;
+  for (let i = 0; i < item.length; i++) {
+    const c = item[i];
+    if (c === '"' || c === "'") {
+      const q = c;
+      i++;
+      while (i < item.length && item[i] !== q) {
+        if (item[i] === '\\') i++;
+        i++;
+      }
+      continue;
+    }
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
+    else if (c === ':' && depth === 0) return i;
+  }
+  return -1;
+}
+
+/**
+ * Split `left->method` / `left->method(args)` on the last `->` outside parentheses.
+ */
+export function splitConnectorsMethodCall(
+  path: string,
+): { left: string; method: string; args: string } | null {
+  let depth = 0;
+  let lastArrow = -1;
+  for (let i = 0; i < path.length; i++) {
+    const c = path[i];
+    if (c === '(') depth++;
+    else if (c === ')') depth--;
+    else if (depth === 0 && c === '-' && path[i + 1] === '>') {
+      lastArrow = i;
+    }
+  }
+  if (lastArrow < 0) return null;
+  const after = path.slice(lastArrow + 2);
+  const nameMatch = after.match(/^([A-Za-z_][\w]*)/);
+  if (!nameMatch) return null;
+  const method = nameMatch[1];
+  const rest = after.slice(method.length);
+  if (rest === '') {
+    return { left: path.slice(0, lastArrow), method, args: '' };
+  }
+  if (rest.startsWith('(') && rest.endsWith(')')) {
+    return { left: path.slice(0, lastArrow), method, args: rest.slice(1, -1) };
+  }
+  return null;
+}
+
+/**
+ * Federation Connectors `$->get("key")` / `$args->get("special-key")` / `arr->get(0)`.
+ * Preferred over `$["key"]` which Apollo Router's selection parser rejects with Eof.
+ */
+export function evalGetMethod(left: any, rawArgs: string): any {
+  if (left == null) return undefined;
+  return left[parseConnectorsLiteralArg(rawArgs) as any];
+}
+
+/** Parse a Connectors method arg literal (`"x"`, `'x'`, `0`, `true`) or raw string. */
+export function parseConnectorsLiteralArg(rawArgs: string): any {
+  const trimmed = rawArgs.trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const quoted = trimmed.match(/^["'](.*)["']$/);
+    if (quoted) return quoted[1];
+    if (/^-?\d+$/.test(trimmed)) return Number(trimmed);
+    if (trimmed === 'true') return true;
+    if (trimmed === 'false') return false;
+    if (trimmed === 'null') return null;
+    return trimmed;
+  }
+}
+
+/**
+ * Federation Connectors `$x->match([key, value], …, [@, default])`.
+ * Values may be nested exprs (e.g. `$.petType->match(...)`) for discriminator defaults.
+ */
+export function evalMatchMethod(
+  left: any,
+  rawArgs: string,
+  root: any = {},
+  extras: JSONSelectionExtras = {},
+  vars?: JSONSelectionVars,
+): any {
+  // Split top-level `[...]` groups (ignore brackets inside nested match args).
+  const groups: string[] = [];
+  let depth = 0;
+  let start = -1;
+  for (let i = 0; i < rawArgs.length; i++) {
+    const ch = rawArgs[i];
+    if (ch === '[') {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === ']') {
+      depth--;
+      if (depth === 0 && start >= 0) {
+        groups.push(rawArgs.slice(start, i + 1));
+        start = -1;
+      }
+    }
+  }
+  let fallback: any;
+  for (const group of groups) {
+    const inner = group.slice(1, -1).trim();
+    // [@, value] default arm - `[@, @]` means pass through the unmatched left value.
+    if (inner.startsWith('@')) {
+      const comma = findTopLevelComma(inner);
+      const valueRaw = comma >= 0 ? inner.slice(comma + 1).trim() : 'null';
+      fallback = valueRaw === '@' ? left : parseMatchValue(valueRaw, root, extras, vars);
+      continue;
+    }
+    const comma = findTopLevelComma(inner);
+    if (comma < 0) continue;
+    const key = parseMatchValue(inner.slice(0, comma).trim(), root, extras, vars);
+    const value = parseMatchValue(inner.slice(comma + 1).trim(), root, extras, vars);
+    if (Object.is(key, left) || key === left || String(key) === String(left)) {
+      return value;
+    }
+  }
+  return fallback;
+}
+
+function findTopLevelComma(inner: string): number {
+  let depth = 0;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < inner.length) {
+        if (inner[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (inner[i] === quote) break;
+        i++;
+      }
+      continue;
+    }
+    if (ch === '[' || ch === '(' || ch === '{') depth++;
+    else if (ch === ']' || ch === ')' || ch === '}') depth--;
+    else if (ch === ',' && depth === 0) return i;
+  }
+  return -1;
+}
+
+function parseMatchValue(
+  raw: string,
+  root: any = {},
+  extras: JSONSelectionExtras = {},
+  vars?: JSONSelectionVars,
+): any {
+  if (raw === '@') return undefined;
+  // Abstract-type branch objects: `{ __typename: "Electronics", warranty }`
+  // Rewrite string literals to `$("…")` so selection eval can resolve them.
+  if (raw.startsWith('{') && raw.endsWith('}')) {
+    const inner = raw.slice(1, -1).trim();
+    const rewritten = inner.replace(
+      /:(\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g,
+      (_m, sp: string, lit: string) => `:${sp}$(${lit})`,
+    );
+    return evalSubSelection(rewritten, root, extras);
+  }
+  // Path/arg templates: `$args.x` / `$this.y` need the Connectors var map, not the
+  // selection root (which is often `{}` for request-path matches).
+  if (vars && /^\$args\b|^\$this\b|^\$env\b|^\$context\b|^\$batch\b|^\$config\b/.test(raw)) {
+    return evalConnectorsVarExpr(raw, vars);
+  }
+  if (raw.startsWith('$') || raw.includes('->')) {
+    return evalPath(raw, root, extras);
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw.replace(/^["']|["']$/g, '');
+  }
+}
+
+function evalSubSelection(selection: string, root: any, extras: JSONSelectionExtras): any {
+  if (Array.isArray(root)) {
+    return root.map(item => evalSubSelection(selection, item, extras));
+  }
+  const tokens = tokenizeSelection(selection);
+  // Apollo: a lone path root like `$.products { id }` is the field value itself,
+  // not `{ "$.products": [...] }`. Explicit aliases (`products: $.products { id }`) wrap.
+  if (
+    tokens.length === 1 &&
+    tokens[0].source.startsWith('$') &&
+    tokens[0].alias === tokens[0].source
+  ) {
+    const source =
+      tokens[0].source === '$' || tokens[0].source === '$root'
+        ? root
+        : evalPath(tokens[0].source, root, extras);
+    if (tokens[0].sub) {
+      return evalSubSelection(tokens[0].sub, source, extras);
+    }
+    return source;
+  }
+  const result: Record<string, any> = {};
+  for (const token of tokens) {
+    if (token.spread) {
+      const spreadValue = evalPath(token.source, root, extras);
+      if (spreadValue && typeof spreadValue === 'object' && !Array.isArray(spreadValue)) {
+        Object.assign(result, spreadValue);
+      }
+      continue;
+    }
+    if (token.sub) {
+      const source = token.source === '$' ? root : evalPath(token.source, root, extras);
+      result[token.alias] = evalSubSelection(token.sub, source, extras);
+    } else {
+      result[token.alias] = evalPath(token.source, root, extras);
+    }
+  }
+  return result;
+}
+
+function readSelectionIdent(s: string, start: number): { value: string; end: number } {
+  let i = start;
+  if (s[i] === '"' || s[i] === "'") {
+    const quote = s[i];
+    i++;
+    let value = '';
+    while (i < s.length && s[i] !== quote) {
+      if (s[i] === '\\' && i + 1 < s.length) {
+        value += s[i + 1];
+        i += 2;
+        continue;
+      }
+      value += s[i];
+      i++;
+    }
+    if (s[i] === quote) i++;
+    return { value, end: i };
+  }
+  // `$status->match([200, "User"], …)`, `$["patent-id"]`, `$.foo["bar"]->match(...)`,
+  // `$("literal")` / `$($->get("k") ?? "default")->match(...)` (balanced `$()` + chains).
+  if (s[i] === '$') {
+    i++;
+    // `$()` - balanced (nested get/match / `??` inside).
+    if (s[i] === '(') {
+      const close = findBalancedParenClose(s, i);
+      if (close < 0) {
+        return { value: s.slice(start), end: s.length };
+      }
+      i = close + 1;
+    } else {
+      // Don't consume the `-` of `->` into the path segment.
+      while (i < s.length && /[A-Za-z0-9_.]/.test(s[i])) i++;
+      // Bracket accessors: `["key"]` / `['key']` / `[0]`
+      while (s[i] === '[') {
+        i++;
+        if (s[i] === '"' || s[i] === "'") {
+          const quote = s[i++];
+          while (i < s.length && s[i] !== quote) {
+            if (s[i] === '\\' && i + 1 < s.length) i += 2;
+            else i++;
+          }
+          if (s[i] === quote) i++;
+        } else {
+          while (i < s.length && s[i] !== ']') i++;
+        }
+        if (s[i] === ']') i++;
+        while (i < s.length && /[A-Za-z0-9_.]/.test(s[i])) i++;
+      }
+    }
+    while (s.slice(i, i + 2) === '->') {
+      i += 2;
+      while (i < s.length && /[A-Za-z0-9_]/.test(s[i])) i++;
+      if (s[i] === '(') {
+        const close = findBalancedParenClose(s, i);
+        if (close < 0) {
+          i = s.length;
+          break;
+        }
+        i = close + 1;
+      }
+    }
+    return { value: s.slice(start, i), end: i };
+  }
+  // Plain field / path, optionally with `->method(...)` (e.g. `test->match([0, "_0"], …)`).
+  while (i < s.length && /[A-Za-z0-9_$.]/.test(s[i])) i++;
+  while (s.slice(i, i + 2) === '->') {
+    i += 2;
+    while (i < s.length && /[A-Za-z0-9_]/.test(s[i])) i++;
+    if (s[i] === '(') {
+      let depth = 0;
+      for (; i < s.length; i++) {
+        if (s[i] === '(') depth++;
+        else if (s[i] === ')') {
+          depth--;
+          if (depth === 0) {
+            i++;
+            break;
+          }
+        }
+      }
+    }
+  }
+  return { value: s.slice(start, i), end: i };
+}
+
+type SelectionToken = { alias: string; source: string; sub?: string; spread?: boolean };
+
+function tokenizeSelection(selection: string): SelectionToken[] {
+  const tokens: SelectionToken[] = [];
+  let i = 0;
+  const s = selection.trim();
+  while (i < s.length) {
+    while (i < s.length && /\s/.test(s[i])) i++;
+    if (i >= s.length) break;
+    const start = i;
+    // Abstract-type spread: `... $_type->match([...])` merges into the parent object.
+    if (s.slice(i, i + 3) === '...') {
+      i += 3;
+      while (i < s.length && /\s/.test(s[i])) i++;
+      const readSpread = readSelectionIdent(s, i);
+      if (!readSpread.value) {
+        i = Math.max(i, start + 1);
+        continue;
+      }
+      i = readSpread.end;
+      tokens.push({ alias: '', source: readSpread.value, spread: true });
+      continue;
+    }
+    // alias or field
+    let read = readSelectionIdent(s, i);
+    if (!read.value) {
+      // Avoid infinite loops on unexpected characters
+      i++;
+      continue;
+    }
+    const name = read.value;
+    i = read.end;
+    while (i < s.length && /\s/.test(s[i])) i++;
+    let alias = name;
+    let source = name;
+    if (s[i] === ':') {
+      i++;
+      while (i < s.length && /\s/.test(s[i])) i++;
+      // Apollo entity-ref / object literal: `supplier: { id: supplierId }` -
+      // fields are relative to the *parent* root, not `$.supplier`.
+      if (s[i] === '{') {
+        source = '$';
+        alias = name;
+      } else {
+        read = readSelectionIdent(s, i);
+        source = read.value;
+        i = read.end;
+        alias = name;
+        while (i < s.length && /\s/.test(s[i])) i++;
+      }
+    }
+    let sub: string | undefined;
+    if (s[i] === '{') {
+      let depth = 0;
+      const subStart = i + 1;
+      for (; i < s.length; i++) {
+        if (s[i] === '{') depth++;
+        else if (s[i] === '}') {
+          depth--;
+          if (depth === 0) {
+            sub = s.slice(subStart, i).trim();
+            i++;
+            break;
+          }
+        }
+      }
+      if (!source) source = alias;
+    }
+    if (i === start) {
+      i++;
+      continue;
+    }
+    tokens.push({ alias, source: source || alias, sub });
+  }
+  return tokens;
+}
