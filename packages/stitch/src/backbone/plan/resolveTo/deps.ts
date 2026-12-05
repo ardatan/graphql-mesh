@@ -153,6 +153,20 @@ const ROOT_PLACEHOLDER = /\{([^}]+)\}/g;
  * unrelated fields are returned unchanged.
  */
 function remapRootKey(key: string, remaps: Record<string, string>): string {
+  // Preserve `{$this…}` spelling when remapping; internally treat as `root…`.
+  const thisAlias = /^\$this(?:[.#|[\]]|$)/.test(key);
+  const rootKey = thisAlias ? 'root' + key.slice('$this'.length) : key;
+  const remapped = remapRootKeyAsRoot(rootKey, remaps);
+  if (!thisAlias) {
+    return remapped;
+  }
+  if (remapped === rootKey) {
+    return key;
+  }
+  return '$this' + remapped.slice('root'.length);
+}
+
+function remapRootKeyAsRoot(key: string, remaps: Record<string, string>): string {
   const lookup = (name: string): string | undefined =>
     Object.hasOwn(remaps, name) ? remaps[name] : undefined;
   if (key.startsWith('root.')) {
@@ -217,7 +231,7 @@ function remapRootKey(key: string, remaps: Record<string, string>): string {
 
 function remapRootPathsInString(value: string, remaps: Record<string, string>): string {
   return value.replace(ROOT_PLACEHOLDER, (placeholder, inner: string) => {
-    if (!inner.startsWith('root')) {
+    if (!inner.startsWith('root') && !inner.startsWith('$this')) {
       return placeholder;
     }
     // Interpolator key ends at the first `:` (default text) or `|` (modifiers).
