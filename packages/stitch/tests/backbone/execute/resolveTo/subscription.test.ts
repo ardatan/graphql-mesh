@@ -3960,14 +3960,17 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
           },
         });
 
-        // Unknown typeless payload still cannot bypass the ProductEvent guard.
+        // Unknown typeless payload still cannot bypass the ProductEvent guard,
+        // and Event! without a concrete runtime type is an execution error.
         authorLookups.length = 0;
         const unknown = await firstEvent(schema, rootDoc, 'new_event', {
           id: '3',
           authorId: 'unknown-should-not-fetch',
         });
-        expect(unknown.errors).toBeUndefined();
         expect(authorLookups).toEqual([]);
+        expect(unknown.data).toBeNull();
+        expect(unknown.errors?.length).toBeGreaterThan(0);
+        expect(unknown.errors?.[0]?.path).toEqual(['newEvent']);
       }
 
       // Nested typeless abstract field inside an event payload.
@@ -4201,6 +4204,12 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       );
       expect(reorderedList.errors).toBeUndefined();
       expect(productLookups).toHaveLength(1);
+      expect(productLookups[0]?.filter).toMatchObject({
+        items: [
+          { k1: 1, k2: 2 },
+          { k1: 3, k2: 4 },
+        ],
+      });
       expect(reorderedList.data).toEqual({
         newProduct: {
           id: '2',

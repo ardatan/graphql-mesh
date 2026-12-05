@@ -72,7 +72,7 @@ import {
 } from './plan/resolveTo/deps.js';
 import { readPubSubTopicConfig } from './plan/resolveTo/pubsubTopic.js';
 import {
-  ancestorTypeGuardsKey,
+  ancestorTypeGuardsImpliedBy,
   concreteMatchesParentTypeGuard,
   descendGuardScope,
   narrowGuardScope,
@@ -3030,7 +3030,8 @@ function planContinueAfterLocalField(
         ? preferredSource
         : undefined) ?? (merged.targetSubschemas.keys().next().value as Subschema | undefined);
     if (someSource) {
-      // appendNestedForFields inside also emits nested local-field Islands.
+      // Entity hops from flattened fields; nested locals are planned from the
+      // original selections below so `... on ProductEvent` guards survive.
       const mergedContinue = planMergedTypeFollowUps(
         schema,
         stitchingInfo,
@@ -3042,14 +3043,49 @@ function planContinueAfterLocalField(
         childPath,
         planCtx,
         incompleteReasons,
+        undefined,
+        { omitLocalFields: true },
       );
+      const localGuardScope = guardScope ?? { declaredTypeName: returnType.name };
+      const guardedLocals = planLocalFieldIslandsFromSelections(
+        schema,
+        stitchingInfo,
+        returnType.name,
+        fieldNode.selectionSet.selections,
+        fragments,
+        variableValues,
+        childPath,
+        planCtx,
+        incompleteReasons,
+        { recurseIntoMergedTypes: true },
+        localGuardScope,
+      );
+      const stampedEntity = mergedContinue
+        ? stampAncestorTypeGuardsOnLocalHops(mergedContinue, guardScope?.ancestorGuards)
+        : undefined;
+      const stampedLocals = guardedLocals.length
+        ? guardedLocals.map(n => stampAncestorTypeGuardsOnLocalHops(n, guardScope?.ancestorGuards))
+        : [];
+      if (stampedEntity != null || stampedLocals.length) {
+        const combined = mergeOverlappingLocalFieldHops(schema, [
+          ...(stampedEntity == null
+            ? []
+            : stampedEntity.kind === 'Sequence' || stampedEntity.kind === 'Parallel'
+              ? stampedEntity.nodes
+              : [stampedEntity]),
+          ...stampedLocals,
+        ]);
+        if (combined.length === 1) {
+          return combined[0];
+        }
+        if (combined.length > 1) {
+          return { kind: 'Sequence', nodes: combined };
+        }
+      }
       // Only short-circuit when a continuation was produced. `null` means
       // merge follow-ups had nothing to emit — fall through so abstract
       // returns (Node + `... on Book { gatewayOnly }`) still plan concrete
       // local Islands via the selection-preserving walk below.
-      if (mergedContinue != null) {
-        return stampAncestorTypeGuardsOnLocalHops(mergedContinue, guardScope?.ancestorGuards);
-      }
     }
   }
   // Non-merged return (Foo.bar -> Bar): still plan nested local Islands
@@ -4548,12 +4584,16 @@ function unionAbstractResolveToSelectionsOntoConcrete(
       if (!concreteMatchesParentTypeGuard(schema, concreteType, abstract.parentTypeGuard)) {
         continue;
       }
+      // Absorb when concrete ancestor guards imply the abstract ones (narrower
+      // concrete covers the abstract selection). Strict key equality rejected
+      // ProductEvent+Book concretes absorbing unguarded / wider Event abstracts.
       if (
-        ancestorTypeGuardsKey(abstract.ancestorTypeGuards) !==
-        ancestorTypeGuardsKey(
+        !ancestorTypeGuardsImpliedBy(
+          schema,
           absorbed.kind === 'Fetch' || absorbed.kind === 'BatchFetch'
             ? absorbed.ancestorTypeGuards
             : undefined,
+          abstract.ancestorTypeGuards,
         )
       ) {
         continue;
@@ -4848,6 +4888,13 @@ function planMergedTypeFollowUps(
   incompleteReasons: string[],
   /** Extra selections (e.g. `... on User { age }` for @interfaceObject). */
   extraSelections: readonly SelectionNode[] = [],
+  opts?: {
+    /**
+     * Skip nested gateway-local hops here when the caller plans them from
+     * original selections (preserving fragment type conditions).
+     */
+    omitLocalFields?: boolean;
+  },
 ): StitchPlanNode | null {
   const mergedTypeInfo = stitchingInfo.mergedTypes[typeName];
   if (!mergedTypeInfo?.delegationPlanBuilder) {
@@ -4971,19 +5018,21 @@ function planMergedTypeFollowUps(
       }
       // Gateway-local (@resolveTo / additionalResolvers) before entity hops.
       if (isLocalField(stitchingInfo.localFields, typeName, fieldNode.name.value)) {
-        stages.push(
-          planLocalFieldIsland(
-            schema,
-            stitchingInfo,
-            typeName,
-            fieldNode,
-            fragments,
-            variableValues,
-            flattenPath,
-            planCtx,
-            incompleteReasons,
-          ),
-        );
+        if (!opts?.omitLocalFields) {
+          stages.push(
+            planLocalFieldIsland(
+              schema,
+              stitchingInfo,
+              typeName,
+              fieldNode,
+              fragments,
+              variableValues,
+              flattenPath,
+              planCtx,
+              incompleteReasons,
+            ),
+          );
+        }
         continue;
       }
       if (!fieldNode.selectionSet) {

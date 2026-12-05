@@ -178,13 +178,21 @@ export function stampEventTypename(
   }
   if (Array.isArray(payload)) {
     let changed = false;
-    const mapped = payload.map(item => {
-      const next = stampEventTypename(item, fieldType, schema, context, info, opts);
-      if (next !== item) {
-        changed = true;
+    const mapped: unknown[] = [];
+    try {
+      for (const item of payload) {
+        const next = stampEventTypename(item, fieldType, schema, context, info, opts);
+        if (next !== item) {
+          changed = true;
+        }
+        mapped.push(next);
       }
-      return next;
-    });
+    } catch (error) {
+      // Observe promises already produced so a later sync throw cannot leave
+      // their rejections unhandled (Node default terminates on those).
+      void Promise.allSettled(mapped.filter(isPromise));
+      throw error;
+    }
     if (mapped.some(isPromise)) {
       return Promise.all(mapped);
     }
@@ -333,6 +341,9 @@ function hydrateNestedSelections(
       selectionsPerPayloadKey.set(payloadKey, (selectionsPerPayloadKey.get(payloadKey) ?? 0) + 1);
     }
   }
+  const responseKeys = new Set(
+    fieldNodes.map(fieldNode => fieldNode.alias?.value ?? fieldNode.name.value),
+  );
   const writes: Array<[string, string, unknown]> = [];
   let chain: MaybePromise<void>;
   for (const fieldNode of fieldNodes) {
@@ -349,7 +360,14 @@ function hydrateNestedSelections(
     // selection's schema-field-name fallback never reads an alias-keyed
     // hydrated value. Several selections share the payload field (aliases):
     // each gets its own response key so they cannot overwrite each other.
-    const writeKey = selectionsPerPayloadKey.get(payloadKey) === 1 ? payloadKey : responseKey;
+    // When the sole payload key is itself another selection's response key
+    // (`details: review` + `other: details`), write under the response key so
+    // the schema-field write cannot replace the aliased hydrated slot.
+    const writeKey =
+      selectionsPerPayloadKey.get(payloadKey) === 1 &&
+      !(payloadKey !== responseKey && responseKeys.has(payloadKey))
+        ? payloadKey
+        : responseKey;
     const nestedInfo = buildNestedSubscribeInfo(
       info,
       fieldNode,

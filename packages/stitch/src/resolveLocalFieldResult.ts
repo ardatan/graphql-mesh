@@ -145,6 +145,77 @@ function fieldArgsSignature(field: FieldNode): string {
     .join(',');
 }
 
+/**
+ * True when `depSelections` includes an argued field whose response key matches
+ * a client field with a different argument signature (recursively). Used so
+ * canonical root args cannot hide nested arg mismatches after canonicalize.
+ */
+function nestedSelectionArgsConflict(
+  depSelections: readonly SelectionNode[],
+  clientSelections: readonly SelectionNode[],
+  fragments: Record<string, FragmentDefinitionNode> = {},
+): boolean {
+  const clientFieldsByKey = new Map<string, FieldNode>();
+  const collectClientFields = (selections: readonly SelectionNode[]): void => {
+    for (const selection of selections) {
+      if (selection.kind === Kind.FIELD) {
+        clientFieldsByKey.set(selection.alias?.value ?? selection.name.value, selection);
+      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+        collectClientFields(selection.selectionSet.selections);
+      } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
+        const fragment = fragments[selection.name.value];
+        if (fragment) {
+          collectClientFields(fragment.selectionSet.selections);
+        }
+      }
+    }
+  };
+  collectClientFields(clientSelections);
+  for (const selection of depSelections) {
+    if (selection.kind === Kind.INLINE_FRAGMENT) {
+      if (
+        nestedSelectionArgsConflict(selection.selectionSet.selections, clientSelections, fragments)
+      ) {
+        return true;
+      }
+      continue;
+    }
+    if (selection.kind === Kind.FRAGMENT_SPREAD) {
+      const fragment = fragments[selection.name.value];
+      if (
+        fragment &&
+        nestedSelectionArgsConflict(fragment.selectionSet.selections, clientSelections, fragments)
+      ) {
+        return true;
+      }
+      continue;
+    }
+    const key = selection.alias?.value ?? selection.name.value;
+    const clientField = clientFieldsByKey.get(key);
+    if (clientField == null) {
+      continue;
+    }
+    if (
+      fieldArgsSignature(selection) &&
+      fieldArgsSignature(selection) !== fieldArgsSignature(clientField)
+    ) {
+      return true;
+    }
+    if (
+      selection.selectionSet != null &&
+      clientField.selectionSet != null &&
+      nestedSelectionArgsConflict(
+        selection.selectionSet.selections,
+        clientField.selectionSet.selections,
+        fragments,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // selections the value does not cover, so only those get delegated;
 // the payload is a raw resolver result keyed by field name (aliases are a
 // client-side concern); null composites are missing, null leaves are not
@@ -440,6 +511,23 @@ function resolveOne<TContext extends Record<string, any>>(
           dependencyMissing.push(dep);
           continue;
         }
+      }
+      // Root args can match after canonicalize while nested argued fields
+      // differ (friends(limit:10) vs friends(limit:1)). Treat that as missing.
+      const matchingClient = clientFields.find(
+        cf => (cf.alias?.value ?? cf.name.value) === depKey && cf.name.value === dep.name.value,
+      );
+      if (
+        matchingClient?.selectionSet != null &&
+        dep.selectionSet != null &&
+        nestedSelectionArgsConflict(
+          dep.selectionSet.selections,
+          matchingClient.selectionSet.selections,
+          info.fragments,
+        )
+      ) {
+        dependencyMissing.push(dep);
+        continue;
       }
       // Skip only when the dependency selection is fully present at its
       // response key. Own properties set to undefined and partial nested

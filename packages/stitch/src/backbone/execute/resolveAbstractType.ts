@@ -1,5 +1,7 @@
 import {
+  isAbstractType,
   isObjectType,
+  isTypeSubTypeOf,
   type GraphQLAbstractType,
   type GraphQLObjectType,
   type GraphQLResolveInfo,
@@ -23,10 +25,21 @@ function toConcreteSubType(
     : undefined;
 }
 
+/** Observe a promise so a later rejection is not an unhandled rejection. */
+function observeRejection(value: unknown): void {
+  if (isPromise(value)) {
+    void value.then(undefined, () => undefined);
+  }
+}
+
 /**
  * Resolve the concrete object type for an abstract value via `__typename`,
  * `abstractType.resolveType`, or `possibleType.isTypeOf` (matching GraphQL
  * abstract-value completion order, staying synchronous when resolvers are sync).
+ *
+ * Synchronous `isTypeOf` matches win without waiting on earlier pending
+ * predicates (graphql-js parity). Pending predicates stay observed so their
+ * rejections cannot become unhandled.
  */
 export function resolveAbstractObjectType(
   schema: GraphQLSchema,
@@ -45,29 +58,56 @@ export function resolveAbstractObjectType(
     );
   }
   const possibleTypes = schema.getPossibleTypes(abstractType);
-  const tryFrom = (index: number): MaybePromise<GraphQLObjectType | undefined> => {
-    for (let i = index; i < possibleTypes.length; i++) {
-      const candidate = possibleTypes[i]!;
-      if (typeof candidate.isTypeOf !== 'function') {
-        continue;
-      }
-      const matched = candidate.isTypeOf(value, context, info);
-      if (isPromise(matched)) {
-        return matched.then(ok => (ok ? candidate : tryFrom(i + 1)));
-      }
-      if (matched) {
-        return candidate;
-      }
+  const pending: Array<{
+    candidate: GraphQLObjectType;
+    promise: PromiseLike<unknown>;
+  }> = [];
+  for (const candidate of possibleTypes) {
+    if (typeof candidate.isTypeOf !== 'function') {
+      continue;
     }
+    const matched = candidate.isTypeOf(value, context, info);
+    if (isPromise(matched)) {
+      pending.push({ candidate, promise: matched });
+      continue;
+    }
+    if (matched) {
+      for (const entry of pending) {
+        observeRejection(entry.promise);
+      }
+      return candidate;
+    }
+  }
+  if (!pending.length) {
     return undefined;
+  }
+  const settlePending = (index: number): MaybePromise<GraphQLObjectType | undefined> => {
+    if (index >= pending.length) {
+      return undefined;
+    }
+    const { candidate, promise } = pending[index]!;
+    return handleMaybePromise(
+      () => promise,
+      ok => {
+        if (ok) {
+          for (let j = index + 1; j < pending.length; j++) {
+            observeRejection(pending[j]!.promise);
+          }
+          return candidate;
+        }
+        return settlePending(index + 1);
+      },
+      () => settlePending(index + 1),
+    );
   };
-  return tryFrom(0);
+  return settlePending(0);
 }
 
 /**
  * Synchronous variant for result projection when a value still lacks
- * `__typename`. Ignores async `resolveType` / `isTypeOf` results (subscription
- * event stamping already resolves async type resolvers beforehand).
+ * `__typename`. Never invokes `resolveType` (callers must stamp via the async
+ * path first). Only sync `isTypeOf` is consulted; async predicates are
+ * observed and ignored so their rejections cannot crash Node.
  */
 export function resolveAbstractObjectTypeSync(
   schema: GraphQLSchema,
@@ -79,18 +119,43 @@ export function resolveAbstractObjectTypeSync(
   if (typeof value.__typename === 'string') {
     return toConcreteSubType(schema, abstractType, value.__typename);
   }
-  if (typeof abstractType.resolveType === 'function') {
-    const resolved = abstractType.resolveType(value, context, info, abstractType);
-    return isPromise(resolved) ? undefined : toConcreteSubType(schema, abstractType, resolved);
-  }
   for (const candidate of schema.getPossibleTypes(abstractType)) {
     if (typeof candidate.isTypeOf !== 'function') {
       continue;
     }
     const matched = candidate.isTypeOf(value, context, info);
-    if (!isPromise(matched) && matched) {
+    if (isPromise(matched)) {
+      observeRejection(matched);
+      continue;
+    }
+    if (matched) {
       return candidate;
     }
   }
   return undefined;
+}
+
+/** True when every abstract guard type is satisfied by `concreteType`. */
+export function concreteSatisfiesTypeGuard(
+  schema: GraphQLSchema,
+  concreteType: GraphQLObjectType,
+  guard: readonly string[] | undefined,
+): boolean {
+  if (!guard?.length) {
+    return true;
+  }
+  for (const condName of guard) {
+    if (condName === concreteType.name) {
+      continue;
+    }
+    const condType = schema.getType(condName);
+    if (
+      condType == null ||
+      !(isObjectType(condType) || isAbstractType(condType)) ||
+      !isTypeSubTypeOf(schema, concreteType, condType)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }

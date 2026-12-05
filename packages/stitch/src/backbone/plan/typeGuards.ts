@@ -2,6 +2,7 @@ import {
   isAbstractType,
   isInterfaceType,
   isObjectType,
+  isTypeSubTypeOf,
   type GraphQLObjectType,
   type GraphQLSchema,
 } from 'graphql';
@@ -209,6 +210,58 @@ export function ancestorTypeGuardsKey(guards: readonly AncestorTypeGuard[] | und
     return '';
   }
   return `:anc=${guards.map(g => `${g.depth}:${g.types.join(',')}`).join(';')}`;
+}
+
+/**
+ * True when every runtime parent that satisfies `stronger` also satisfies
+ * `weaker` at the overlapping depths. Used so a narrowly guarded concrete hop
+ * can absorb abstract selections whose wider ancestor guards it implies.
+ *
+ * Partial overlaps where neither implies the other return false (both hops
+ * stay; runtime suppression keeps coverage without widening the concrete hop).
+ */
+export function ancestorTypeGuardsImpliedBy(
+  schema: GraphQLSchema,
+  stronger: readonly AncestorTypeGuard[] | undefined,
+  weaker: readonly AncestorTypeGuard[] | undefined,
+): boolean {
+  if (!weaker?.length) {
+    return true;
+  }
+  if (!stronger?.length) {
+    return false;
+  }
+  for (const weak of weaker) {
+    const strong = stronger.find(g => g.depth === weak.depth);
+    if (strong == null) {
+      return false;
+    }
+    for (const weakTypeName of weak.types) {
+      if (strong.types.includes(weakTypeName)) {
+        continue;
+      }
+      const weakType = schema.getType(weakTypeName);
+      if (weakType == null || !(isObjectType(weakType) || isAbstractType(weakType))) {
+        return false;
+      }
+      let covered = false;
+      for (const strongTypeName of strong.types) {
+        const strongType = schema.getType(strongTypeName);
+        if (
+          strongType != null &&
+          (isObjectType(strongType) || isAbstractType(strongType)) &&
+          isTypeSubTypeOf(schema, strongType, weakType)
+        ) {
+          covered = true;
+          break;
+        }
+      }
+      if (!covered) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 export function typeGuardsKey(

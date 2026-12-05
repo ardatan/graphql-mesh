@@ -1,6 +1,12 @@
 import {
   getArgumentValues,
+  getNamedType,
+  getNullableType,
   GraphQLError,
+  isAbstractType,
+  isListType,
+  isNonNullType,
+  isObjectType,
   OperationTypeNode,
   type ExecutionResult,
   type GraphQLOutputType,
@@ -176,6 +182,70 @@ function buildSubscribeInfoStub(
 }
 
 /**
+ * Type-resolution / stamp failures belong on the event result (path-located),
+ * not as a terminal stream error that closes the source.
+ */
+function eventTypeResolutionFailure(
+  node: SubscriptionNode,
+  fieldType: GraphQLOutputType | undefined,
+  err: unknown,
+): ExecutionResult {
+  const error =
+    err instanceof GraphQLError
+      ? err
+      : new GraphQLError(err instanceof Error ? err.message : String(err), {
+          nodes: [node.fieldNode],
+          path: [node.responseKey],
+          originalError: err instanceof Error ? err : undefined,
+        });
+  if (fieldType != null && isNonNullType(fieldType)) {
+    return { data: null, errors: [error] };
+  }
+  return { data: { [node.responseKey]: null }, errors: [error] };
+}
+
+function abstractEventMissingConcreteType(
+  schema: GraphQLSchema,
+  node: SubscriptionNode,
+  fieldType: GraphQLOutputType | undefined,
+  payload: unknown,
+): ExecutionResult | undefined {
+  if (fieldType == null || !isNonNullType(fieldType)) {
+    return undefined;
+  }
+  // List event fields (e.g. [Event!]!) complete per item in projection; only
+  // a singular NonNull abstract root is checked here.
+  if (Array.isArray(payload) || isListType(getNullableType(fieldType))) {
+    return undefined;
+  }
+  const named = getNamedType(fieldType);
+  if (!isAbstractType(named)) {
+    return undefined;
+  }
+  const typename =
+    payload != null && typeof payload === 'object'
+      ? (payload as Record<string, unknown>).__typename
+      : undefined;
+  if (typeof typename === 'string') {
+    const concrete = schema.getType(typename);
+    if (isObjectType(concrete) && schema.isSubType(named, concrete)) {
+      return undefined;
+    }
+  }
+  return eventTypeResolutionFailure(
+    node,
+    fieldType,
+    new GraphQLError(
+      `Abstract type "${named.name}" must resolve to an Object type at runtime for field "${node.responseKey}".`,
+      {
+        nodes: [node.fieldNode],
+        path: [node.responseKey],
+      },
+    ),
+  );
+}
+
+/**
  * Write one event payload under `responseKey`, hydrate missing entity fields
  * (classic pubsub merge: keep event leaves, fetch only missing / nested), and
  * finalize. Shared by the 1:1 map path and the filterBy skip loop.
@@ -190,7 +260,15 @@ function applyEventAndContinue(
   rawPayload: unknown,
   fieldType: GraphQLOutputType | undefined,
   schedule?: StitchPlanSchedule,
+  isCancelled?: () => boolean,
 ): MaybePromise<ExecutionResult> {
+  // Resolvers that read `info.rootValue` (e.g. envelope `kind` via `result`)
+  // need the published event, not the request-level root. filterBy keeps the
+  // setup stub from `buildSubscribeInfoStub`.
+  const eventInfo: GraphQLResolveInfo = {
+    ...info,
+    rootValue: rawPayload,
+  };
   return handleMaybePromise(
     () =>
       stampEventTypename(
@@ -198,10 +276,22 @@ function applyEventAndContinue(
         fieldType,
         baseCtx.schema,
         baseCtx.contextValue,
-        info,
+        eventInfo,
         { alwaysClone: true, stampConcrete: true },
       ),
     payload => {
+      if (isCancelled?.()) {
+        return { data: null };
+      }
+      const missingConcrete = abstractEventMissingConcreteType(
+        baseCtx.schema,
+        node,
+        fieldType,
+        payload,
+      );
+      if (missingConcrete) {
+        return missingConcrete;
+      }
       const ctx: BackboneExecutionContext = {
         ...baseCtx,
         data: { [node.responseKey]: payload },
@@ -214,6 +304,9 @@ function applyEventAndContinue(
       setBackboneStatus(ctx.contextValue, BackboneStatus.EXECUTING);
       return handleMaybePromise(
         () => {
+          if (isCancelled?.()) {
+            return undefined;
+          }
           // Missing-field hydration keeps event payload leaves (e.g. edfs publishes
           // name/price; only review needs entity resolution) and recurses into
           // nested merged stubs (Review.content) like classic pubsub did through
@@ -227,29 +320,38 @@ function applyEventAndContinue(
                 hydrateEventPayload(
                   ctx.data[node.responseKey],
                   ctx.contextValue as Record<string, any>,
-                  info,
+                  eventInfo,
                   stitchingInfo,
                   node.fieldNodesByField,
                 ),
               hydrated => {
+                if (isCancelled?.()) {
+                  return undefined;
+                }
                 ctx.data[node.responseKey] = hydrated;
                 if (!node.continue) {
                   return undefined;
                 }
-                prepareEventParentsForContinue(ctx.data, node.responseKey, node.continue, info);
+                prepareEventParentsForContinue(
+                  ctx.data,
+                  node.responseKey,
+                  node.continue,
+                  eventInfo,
+                );
                 return executeDataflowPlan(node.continue, ctx, schedule);
               },
             );
           }
           return node.continue ? executeDataflowPlan(node.continue, ctx, schedule) : undefined;
         },
-        () => finalizeRootResult(ctx),
+        () => (isCancelled?.() ? { data: null } : finalizeRootResult(ctx)),
         undefined,
         () => {
           setBackboneStatus(ctx.contextValue, BackboneStatus.HYDRATED);
         },
       );
     },
+    err => eventTypeResolutionFailure(node, fieldType, err),
   );
 }
 
@@ -337,8 +439,19 @@ export function executeSubscription(
     return closing;
   };
 
+  // Cancellation is closed over below; onEvent reads the live flag so a stamp
+  // that settles after return() skips hydration / continuation work.
+  let streamCancelled = false;
   const onEvent = (rawPayload: unknown): MaybePromise<ExecutionResult> =>
-    applyEventAndContinue(node, ctx, info, rawPayload, field?.type, schedule);
+    applyEventAndContinue(
+      node,
+      ctx,
+      info,
+      rawPayload,
+      field?.type,
+      schedule,
+      () => streamCancelled,
+    );
 
   // One pull loop for filtered and unfiltered streams: events can resolve
   // after return(), filterBy may be async, and a failed hydration ends the
@@ -350,6 +463,10 @@ export function executeSubscription(
       // stops new pulls, events already accepted still finish hydration.
       let closed = false;
       let sourceEnded = false;
+      const markClosed = () => {
+        closed = true;
+        streamCancelled = true;
+      };
 
       const done = (): IteratorResult<ExecutionResult> => ({
         done: true,
@@ -368,7 +485,7 @@ export function executeSubscription(
             );
 
       const terminate = (err: unknown): MaybePromise<never> => {
-        closed = true;
+        markClosed();
         return handleMaybePromise(
           closeSource,
           () => {
@@ -427,13 +544,13 @@ export function executeSubscription(
           return isPromise(result) ? result : fakePromise(result);
         },
         return(): Promise<IteratorResult<ExecutionResult>> {
-          closed = true;
+          markClosed();
           return fakePromise(handleMaybePromise(closeSource, done));
         },
         // Native async boundary: even fully synchronous cleanup yields a
         // rejected promise, never a synchronous throw.
         async throw(err: unknown): Promise<IteratorResult<ExecutionResult>> {
-          closed = true;
+          markClosed();
           // Always release the source (listener / queue) before surfacing err.
           // A source that handled throw() but reports done: false stays open.
           let finished = false;

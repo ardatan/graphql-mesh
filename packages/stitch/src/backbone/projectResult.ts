@@ -442,6 +442,13 @@ function projectValue(
     // else: __typename is still an interface (@interfaceObject) - project
     // via projectInterfaceObjectValue below.
   } else if (isAbstractType(runtimeType)) {
+    // Sync isTypeOf fallback only: resolveType must already have stamped via
+    // the async path. Build a path-bearing info stub so resolvers that read
+    // `info.path` (or siblings) do not throw during projection.
+    let path: { prev: any; key: string | number; typename: string | undefined } | undefined;
+    for (const key of responsePath) {
+      path = { prev: path, key, typename: undefined };
+    }
     objectType = resolveAbstractObjectTypeSync(schema, runtimeType, value, contextValue, {
       schema,
       fragments,
@@ -449,6 +456,10 @@ function projectValue(
       fieldNodes,
       fieldName: fieldNodes[0]?.name.value ?? '',
       returnType: runtimeType,
+      parentType: runtimeType,
+      path,
+      rootValue: undefined,
+      operation: undefined,
     } as unknown as GraphQLResolveInfo);
   } else if (typeof value.__typename === 'string') {
     const t = schema.getType(value.__typename);
@@ -474,17 +485,29 @@ function projectValue(
   // @interfaceObject responses may keep the interface name as __typename
   // (NodeWithName / Account). Project interface fields directly and only apply
   // concrete fragments when a real object __typename is present.
+  // Typeless abstracts (no concrete resolveType/isTypeOf result) cannot be
+  // completed: surface a path-located execution error instead of inventing an
+  // interface typename for GraphQL completion.
   if (!objectType && isAbstractType(runtimeType)) {
-    return projectInterfaceObjectValue(
-      schema,
-      fragments,
-      variableValues,
-      runtimeType,
-      selectionSet,
-      value,
-      result,
-      contextValue,
-      responsePath,
+    if (typeof value.__typename === 'string') {
+      return projectInterfaceObjectValue(
+        schema,
+        fragments,
+        variableValues,
+        runtimeType,
+        selectionSet,
+        value,
+        result,
+        contextValue,
+        responsePath,
+      );
+    }
+    throw new GraphQLError(
+      `Abstract type "${runtimeType.name}" must resolve to an Object type at runtime.`,
+      {
+        nodes: fieldNodes,
+        path: responsePath.length ? [...responsePath] : undefined,
+      },
     );
   }
   if (!objectType) {
