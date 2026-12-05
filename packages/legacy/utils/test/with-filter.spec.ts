@@ -28,4 +28,28 @@ describe('withFilter', () => {
     expect(doneResult.value).toBeUndefined();
     expect(doneResult.done).toBe(true);
   });
+
+  it('skips events when filterFn throws synchronously, like a rejected promise', async () => {
+    const throwOnThree = (x: number) => {
+      if (x === 3) {
+        throw new Error('sync filter failure');
+      }
+      return x % 2 === 1;
+    };
+    const rejectOnFive = (x: number) =>
+      x === 5 ? Promise.reject(new Error('async filter failure')) : throwOnThree(x);
+    for (const filterFn of [throwOnThree, rejectOnFive]) {
+      const source = (async function* () {
+        for (const value of [1, 2, 3, 4, 5, 7]) {
+          yield value;
+        }
+      })();
+      const iterator = await withFilter(() => source, filterFn)();
+      const values: number[] = [];
+      for (let result = await iterator.next(); !result.done; result = await iterator.next()) {
+        values.push(result.value);
+      }
+      expect(values).toEqual(filterFn === throwOnThree ? [1, 5, 7] : [1, 7]);
+    }
+  });
 });

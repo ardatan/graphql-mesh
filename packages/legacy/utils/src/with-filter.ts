@@ -30,6 +30,15 @@ export function withFilter<TSource = any, TArgs = any, TContext = any>(
   ): Promise<AsyncIterableIterator<any>> => {
     const asyncIterator = await asyncIteratorFn(rootValue, args, context, info);
 
+    // A synchronous throw from the filter is a skipped event, like a rejection.
+    const runFilter = (value: any): Promise<boolean> => {
+      try {
+        return fakePromise(filterFn(value, args, context, info)).catch(() => false);
+      } catch {
+        return fakePromise(false);
+      }
+    };
+
     const getNextPromise = () => {
       const { promise, resolve, reject } = Promise.withResolvers<IteratorResult<any>>();
       const inner = () => {
@@ -40,8 +49,7 @@ export function withFilter<TSource = any, TArgs = any, TContext = any>(
               resolve(payload);
               return;
             }
-            fakePromise(filterFn(payload.value, args, context, info))
-              .catch(() => false) // We ignore errors from filter function
+            runFilter(payload.value)
               .then(filterResult => {
                 if (filterResult === true) {
                   resolve(payload);
