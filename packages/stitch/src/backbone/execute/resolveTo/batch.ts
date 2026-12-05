@@ -514,8 +514,7 @@ export function executeResolveToBatchFetch(
       }
       const firstParentIdx = parentIndices.find((_, gi) => parentKeyIndex[gi]! >= 0) ?? parentIndices[0]!;
       const { parent: firstParent, gatewayPaths: firstPaths } = parentsWithPaths[firstParentIdx]!;
-      const isRootParent =
-        firstParent === ctx.data && (firstPaths[0] ?? []).every(p => p.length === 0);
+      const isRootParent = firstParent === ctx.data && firstPaths.every(p => p.length === 0);
       const firstKeySource: Record<string, any> = isRootParent
         ? ctx.rootValue != null && typeof ctx.rootValue === 'object'
           ? (ctx.rootValue as Record<string, any>)
