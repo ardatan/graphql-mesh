@@ -68,6 +68,9 @@ export function resolveAbstractObjectType(
     }
     const matched = candidate.isTypeOf(value, context, info);
     if (isPromise(matched)) {
+      // Observe immediately so a later sync match (or an earlier pending settle)
+      // cannot leave this rejection unhandled before settlePending attaches.
+      observeRejection(matched);
       pending.push({ candidate, promise: matched });
       continue;
     }
@@ -97,7 +100,14 @@ export function resolveAbstractObjectType(
         }
         return settlePending(index + 1);
       },
-      () => settlePending(index + 1),
+      err => {
+        // Preserve rejection propagation when there is no synchronous match
+        // (previous behavior). Observe remaining pending predicates first.
+        for (let j = index + 1; j < pending.length; j++) {
+          observeRejection(pending[j]!.promise);
+        }
+        throw err;
+      },
     );
   };
   return settlePending(0);
