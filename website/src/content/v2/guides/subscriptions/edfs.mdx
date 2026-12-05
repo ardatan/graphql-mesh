@@ -139,10 +139,10 @@ is published on `pubsubTopic`, then returned to the caller as usual.
 
 Where it runs changes what is published:
 
-| Runs in               | Fires on                              | Payload                                            | Publish failure                      |
-| --------------------- | ------------------------------------- | -------------------------------------------------- | ------------------------------------ |
-| Hive Gateway          | Mutation operations only              | The field value in the response (client selection) | Ignored; the response is not delayed |
-| `buildSubgraphSchema` | Any operation that resolves the field | The value the resolver returned                    | The field fails with the error       |
+| Runs in               | Fires on                              | Payload                                            | Publish failure                                                            |
+| --------------------- | ------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------------- |
+| Hive Gateway          | Mutation operations only              | The field value in the response (client selection) | Ignored for sync throws and rejected promises; the response is not delayed |
+| `buildSubgraphSchema` | Any operation that resolves the field | The value the resolver returned                    | The field fails with the error                                             |
 
 On the gateway, select the entity key (`id`) in the mutation so the event can be hydrated for
 subscribers.
