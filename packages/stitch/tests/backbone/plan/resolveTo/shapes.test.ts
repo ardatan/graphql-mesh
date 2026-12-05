@@ -937,7 +937,7 @@ describe('resolveTo arg shapes and validation', () => {
               sourceName: "Authors"
               sourceTypeName: "Query"
               sourceFieldName: "author"
-              sourceArgs: { id: "{$this.authorId}", tenant: "{$request.headers.x-tenant}" }
+              sourceArgs: { id: "{$this.authorId}", tenant: "{$request.headers.x-tenant->first}" }
             )
         }
       `,
