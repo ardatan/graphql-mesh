@@ -646,7 +646,7 @@ describe('Federation @cacheTag edge cases', () => {
     expect(await cache.get('response-cache:typename-only')).toBeUndefined();
     expect(await cache.getKeysByPrefix('response-cache:fwd:Item.undefined:')).toEqual([]);
 
-    // Payload write failure rolls back this generation's indexes (including tags).
+    // Payload write rejection keeps indexes so a silently stored payload stays discoverable.
     let failPayloadWrite = true;
     const pending = new Map<string, Set<string>>([['roll-me', new Set(['rollback-tag'])]]);
     const rollingStore = new Map<string, unknown>();
@@ -655,12 +655,9 @@ describe('Federation @cacheTag edge cases', () => {
         return rollingStore.get(key) as any;
       },
       set(key, value) {
-        if (
-          failPayloadWrite &&
-          key.startsWith('response-cache:') &&
-          !key.includes(':fwd:') &&
-          !key.includes(':rev:')
-        ) {
+        if (failPayloadWrite && key === 'response-cache:roll-me') {
+          // Simulate a lost reply after the backend accepted the write.
+          rollingStore.set(key, value);
           failPayloadWrite = false;
           return Promise.reject(new Error('payload write rejected'));
         }
@@ -683,11 +680,141 @@ describe('Federation @cacheTag edge cases', () => {
         pendingTagsByCacheKey: pending,
       }),
     ).rejects.toThrow('payload write rejected');
+    expect(await rollingCache.get('response-cache:roll-me')).toBeTruthy();
+    const rollbackForward = await rollingCache.getKeysByPrefix(
+      `response-cache:fwd:${getCacheTagEntryId('rollback-tag')}:`,
+    );
+    expect(rollbackForward).toHaveLength(1);
+    await invalidateResponseCacheByTags(rollingCache, ['rollback-tag']);
     expect(await rollingCache.get('response-cache:roll-me')).toBeUndefined();
     expect(
       await rollingCache.getKeysByPrefix(
         `response-cache:fwd:${getCacheTagEntryId('rollback-tag')}:`,
       ),
     ).toEqual([]);
+  });
+
+  it('encodes entity ids, binds generations, verifies forward payloads, and accepts empty owned response ids', async () => {
+    const store = new Map<string, unknown>();
+    const cache: KeyValueCache = {
+      get(key) {
+        return store.get(key) as any;
+      },
+      set(key, value) {
+        store.set(key, value);
+      },
+      delete(key) {
+        return store.delete(key);
+      },
+      getKeysByPrefix(prefix) {
+        return [...store.keys()].filter(key => key.startsWith(prefix));
+      },
+    };
+
+    // Encoded entity id: Product.a must not match Product.a%3Ab:...
+    await writeResponseCacheEntry({
+      meshCache: cache,
+      responseId: 'c',
+      data: { data: { product: true } },
+      entities: [{ typename: 'Product', id: 'a:b' }],
+      ttl: 60_000,
+    });
+    expect(await cache.getKeysByPrefix('response-cache:fwd:Product.a:')).toEqual([]);
+    expect(await cache.getKeysByPrefix('response-cache:fwd:Product.a%3Ab:')).toHaveLength(1);
+    await invalidateResponseCacheByEntities(cache, [{ typename: 'Product', id: 'a' }]);
+    expect(await cache.get('response-cache:c')).toBeTruthy();
+    await invalidateResponseCacheByEntities(cache, [{ typename: 'Product', id: 'a:b' }]);
+    expect(await cache.get('response-cache:c')).toBeUndefined();
+
+    // Pre-upgrade empty {} entity marker under the legacy forward key stays invalidatable.
+    store.set('response-cache:Item.1:legacy-catalog', {});
+    store.set('response-cache:legacy-catalog', { data: { item: 1 } });
+    await invalidateResponseCacheByEntities(cache, [{ typename: 'Item', id: 1 }]);
+    expect(await cache.get('response-cache:legacy-catalog')).toBeUndefined();
+    expect(await cache.get('response-cache:Item.1:legacy-catalog')).toBeUndefined();
+
+    // Custom payload keys that pass owner / namespaced prefix checks are not deletion targets.
+    store.set('response-cache:$tag.blue:catalog::suffix', { data: { decoy: true } });
+    store.set('response-cache:fwd:$tag.blue:catalog::suffix', { data: { decoyFwd: true } });
+    await writeResponseCacheEntry({
+      meshCache: cache,
+      responseId: 'real-blue',
+      data: { data: { ok: true } },
+      entities: [],
+      ttl: 60_000,
+      pendingTagsByCacheKey: new Map([['real-blue', new Set(['blue'])]]),
+    });
+    await invalidateResponseCacheByTags(cache, ['blue']);
+    expect(await cache.get('response-cache:real-blue')).toBeUndefined();
+    expect(await cache.get('response-cache:$tag.blue:catalog::suffix')).toBeTruthy();
+    expect(await cache.get('response-cache:fwd:$tag.blue:catalog::suffix')).toBeTruthy();
+    expect(await cache.get('response-cache:catalog')).toBeUndefined();
+
+    // Retired tag indexes must not evict a newer payload at the same response id.
+    await writeResponseCacheEntry({
+      meshCache: cache,
+      responseId: 'shared',
+      data: { data: { gen: 'A' } },
+      entities: [],
+      ttl: 60_000,
+      pendingTagsByCacheKey: new Map([['shared', new Set(['blue'])]]),
+    });
+    await writeResponseCacheEntry({
+      meshCache: cache,
+      responseId: 'shared',
+      data: { data: { gen: 'B' } },
+      entities: [],
+      ttl: 60_000,
+      pendingTagsByCacheKey: new Map([['shared', new Set(['green'])]]),
+    });
+    // Write B does not remove write A's blue indexes (TTL-slack leftover scenario).
+    expect(
+      (await cache.getKeysByPrefix(`response-cache:fwd:${getCacheTagEntryId('blue')}:`)).filter(
+        key => key.includes(':shared::'),
+      ),
+    ).toHaveLength(1);
+    await invalidateResponseCacheByTags(cache, ['blue']);
+    expect(await cache.get('response-cache:shared')).toEqual({ data: { gen: 'B' } });
+    await invalidateResponseCacheByTags(cache, ['green']);
+    expect(await cache.get('response-cache:shared')).toBeUndefined();
+
+    // Empty response id with an owned index remains invalidatable.
+    await writeResponseCacheEntry({
+      meshCache: cache,
+      responseId: '',
+      data: { data: { empty: true } },
+      entities: [],
+      ttl: 60_000,
+      pendingTagsByCacheKey: new Map([['', new Set(['empty-tag'])]]),
+    });
+    expect(await cache.get('response-cache:')).toBeTruthy();
+    await invalidateResponseCacheByTags(cache, ['empty-tag']);
+    expect(await cache.get('response-cache:')).toBeUndefined();
+
+    // Failed secondary delete (false + key still present) preserves matched forward keys.
+    await writeResponseCacheEntry({
+      meshCache: cache,
+      responseId: 'secondary-fail',
+      data: { data: { ok: true } },
+      entities: [{ typename: 'Widget', id: '1' }],
+      ttl: 60_000,
+    });
+    const widgetForward = await cache.getKeysByPrefix('response-cache:fwd:Widget.1:');
+    expect(widgetForward).toHaveLength(1);
+    const blocked = new Set<string>();
+    for (const key of await cache.getKeysByPrefix('response-cache:rev:secondary-fail:')) {
+      blocked.add(key);
+    }
+    const originalDelete = cache.delete.bind(cache);
+    cache.delete = async (key: string) => {
+      if (blocked.has(key)) {
+        return false;
+      }
+      return originalDelete(key);
+    };
+    await expect(
+      Promise.resolve(invalidateResponseCacheByEntities(cache, [{ typename: 'Widget', id: '1' }])),
+    ).rejects.toThrow(/Failed to delete cache key/);
+    expect(await cache.getKeysByPrefix('response-cache:fwd:Widget.1:')).toEqual(widgetForward);
   });
 });

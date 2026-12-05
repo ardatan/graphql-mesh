@@ -3,9 +3,11 @@ import type { KeyValueCache } from '@graphql-mesh/types';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { buildResponseForwardIndexKey, buildResponseReverseIndexKey } from './index-keys.js';
 import {
+  buildResponseOwnerKey,
   createResponseIndexEntry,
   deleteExactKeys,
   getCacheTagEntryId,
+  getEntityEntryId,
   observePromise,
 } from './storage.js';
 
@@ -23,8 +25,11 @@ function settleIndexJobs(subJobs: PromiseLike<unknown>[]): MaybePromise<void> {
 }
 
 /**
- * Writes entity/tag indexes first, then the payload. Index failures and payload failures
- * roll back only this owner's index keys. Index TTLs include slack so they outlive the payload.
+ * Writes entity/tag indexes first, then the generation sidecar and payload. Index write
+ * failures roll back only this owner's index keys. Payload write failures keep the indexes
+ * (and generation sidecar) so tag/entity invalidation can still discover a payload that the
+ * backend may have stored despite a rejected reply. Index TTLs include slack so they outlive
+ * the payload.
  */
 export function writeResponseCacheEntry(params: {
   meshCache: KeyValueCache;
@@ -75,7 +80,7 @@ export function writeResponseCacheEntry(params: {
 
   try {
     for (const { typename, id } of entities) {
-      const entryId = `${typename}.${id}`;
+      const entryId = getEntityEntryId(typename, id);
       queueIndexWrite(buildResponseForwardIndexKey(entryId, responseId, owner));
       queueIndexWrite(buildResponseReverseIndexKey(responseId, entryId, owner));
     }
@@ -110,20 +115,41 @@ export function writeResponseCacheEntry(params: {
       },
     );
 
+  const rethrowKeepingIndexes = (err: unknown): never => {
+    // Do not remove forward indexes while the payload outcome is unknown. A rejected
+    // set() may still have stored the payload; keeping indexes lets invalidation find it.
+    throw err;
+  };
+
   const writePayload = (): MaybePromise<void> => {
-    try {
-      const job = meshCache.set(`response-cache:${responseId}`, data, payloadTtlConfig);
-      if (isPromise(job)) {
-        return Promise.resolve(job).then(() => undefined, rollbackIndexesAndRethrow);
+    const ownerKey = buildResponseOwnerKey(responseId);
+    const payloadKey = `response-cache:${responseId}`;
+
+    const setPayload = (): MaybePromise<void> => {
+      try {
+        const job = meshCache.set(payloadKey, data, payloadTtlConfig);
+        if (isPromise(job)) {
+          return Promise.resolve(job).then(() => undefined, rethrowKeepingIndexes);
+        }
+        return undefined;
+      } catch (err) {
+        return rethrowKeepingIndexes(err);
       }
-      return undefined;
+    };
+
+    try {
+      const ownJob = meshCache.set(ownerKey, owner, payloadTtlConfig);
+      if (isPromise(ownJob)) {
+        return Promise.resolve(ownJob).then(setPayload, rethrowKeepingIndexes);
+      }
+      return setPayload();
     } catch (err) {
-      return rollbackIndexesAndRethrow(err);
+      return rethrowKeepingIndexes(err);
     }
   };
 
   // Write indexes before the payload so a failed index write cannot leave a
-  // readable payload that tag invalidation cannot discover. On failure, remove
+  // readable payload that tag invalidation cannot discover. On index failure, remove
   // only this owner's index keys (not the payload key) so a concurrent refill
   // at the same responseId stays intact.
   return handleMaybePromise(

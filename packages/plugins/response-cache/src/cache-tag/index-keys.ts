@@ -7,8 +7,8 @@
  *
  * Legacy keys without a namespace remain discoverable for cleanup, but a custom response
  * payload such as `response-cache:$tag.blue:catalog` shares the legacy forward prefix for
- * tag `blue`. Callers must not treat bare legacy matches as indexes unless they carry an
- * owner suffix or the stored value is verified as an index entry.
+ * tag `blue`. Callers must not treat prefix matches as indexes unless the stored value is
+ * verified as an index entry (`{ o: string }` or the pre-upgrade empty `{}` marker).
  */
 export const RESPONSE_INDEX_OWNER_SEP = '::';
 export const RESPONSE_FORWARD_INDEX_NS = 'fwd';
@@ -60,10 +60,12 @@ function splitOwnerSuffix(rest: string): { id: string; owner?: string } | undefi
   }
   const id = rest.slice(0, sep);
   const owner = rest.slice(sep + RESPONSE_INDEX_OWNER_SEP.length);
-  if (!id) {
-    return undefined;
+  if (!owner) {
+    // Trailing `::` without an owner: treat as an unowned id when the id is present.
+    return id ? { id } : undefined;
   }
-  return owner ? { id, owner } : { id };
+  // Yoga accepts `''` as a cache key; owned indexes may therefore use an empty response id.
+  return { id, owner };
 }
 
 export type ParsedForwardIndexKey = {
@@ -74,16 +76,18 @@ export type ParsedForwardIndexKey = {
 };
 
 /**
- * Returns true when a stored value looks like a response-index marker (`{ o: string }`),
- * not an ExecutionResult payload.
+ * Returns true when a stored value looks like a response-index marker, not an ExecutionResult.
+ * Accepts the current ownership marker (`{ o: string }`) and the pre-upgrade entity marker (`{}`).
  */
 export function isResponseIndexEntryValue(value: unknown): boolean {
-  return (
-    value != null &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    typeof (value as { o?: unknown }).o === 'string'
-  );
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as { o?: unknown };
+  if (typeof record.o === 'string') {
+    return true;
+  }
+  return Object.keys(value as object).length === 0;
 }
 
 export function parseForwardIndexKey(

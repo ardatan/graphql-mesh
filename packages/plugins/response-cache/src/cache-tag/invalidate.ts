@@ -6,7 +6,15 @@ import {
   isResponseIndexEntryValue,
   parseForwardIndexKey,
 } from './index-keys.js';
-import { cleanupResponseIndexEntries, getCacheTagEntryId, observePromise } from './storage.js';
+import {
+  buildResponseOwnerKey,
+  cleanupResponseIndexEntries,
+  deleteExactKeys,
+  getCacheTagEntryId,
+  getEntityEntryId,
+  getLegacyEntityEntryId,
+  observePromise,
+} from './storage.js';
 
 function collectForwardIndexKeys(
   meshCache: KeyValueCache,
@@ -41,14 +49,10 @@ function collectForwardIndexKeys(
     if (!parsed) {
       return undefined;
     }
-    const { responseId, owner, legacy } = parsed;
-    // Namespaced keys are unambiguous. Owned legacy keys include `::owner` and cannot
-    // equal a payload key. Bare legacy matches can be custom response payloads such as
-    // `response-cache:$tag.blue:catalog` and must be verified as index entry values.
-    if (!legacy || owner) {
-      recordKey(responseId, key, owner);
-      return undefined;
-    }
+    const { responseId, owner } = parsed;
+    // Always verify the stored value is an index marker. Custom response IDs such as
+    // `$tag.blue:catalog::suffix` or `fwd:$tag.blue:catalog::suffix` produce payload keys
+    // that pass owner / namespaced prefix checks but must not become deletion targets.
     return handleMaybePromise(
       () => meshCache.get(key),
       value => {
@@ -100,6 +104,74 @@ function collectForwardIndexKeys(
   );
 }
 
+function deletePayloadIfGenerationMatches(
+  meshCache: KeyValueCache,
+  responseId: string,
+  owners: Set<string>,
+): MaybePromise<'deleted' | 'skipped' | 'preserve'> {
+  const payloadKey = `response-cache:${responseId}`;
+  const ownerKey = buildResponseOwnerKey(responseId);
+
+  return handleMaybePromise(
+    () => meshCache.get(ownerKey),
+    currentOwner => {
+      if (
+        owners.size > 0 &&
+        typeof currentOwner === 'string' &&
+        currentOwner.length > 0 &&
+        !owners.has(currentOwner)
+      ) {
+        // Live payload belongs to a newer generation; only retire this generation's indexes.
+        return 'skipped' as const;
+      }
+
+      const dropOwnerIfStillOurs = (): MaybePromise<'deleted'> =>
+        handleMaybePromise(
+          () => meshCache.get(ownerKey),
+          latestOwner => {
+            // A concurrent refill may already have written a newer generation sidecar.
+            if (
+              typeof latestOwner === 'string' &&
+              latestOwner.length > 0 &&
+              owners.size > 0 &&
+              !owners.has(latestOwner)
+            ) {
+              return 'deleted' as const;
+            }
+            return handleMaybePromise(
+              () => deleteExactKeys(meshCache, [ownerKey]),
+              () => 'deleted' as const,
+            );
+          },
+        );
+
+      return handleMaybePromise(
+        () => meshCache.delete(payloadKey),
+        deleted => {
+          if (deleted === true) {
+            return dropOwnerIfStillOurs();
+          }
+          if (deleted !== false) {
+            // Adapters that return void: treat as success and drop the generation sidecar.
+            return dropOwnerIfStillOurs();
+          }
+          // Redis returns false for both missing and failed DEL. Confirm absence; if the
+          // follow-up get fails, preserve forward indexes for a retry.
+          return handleMaybePromise(
+            () => meshCache.get(payloadKey),
+            remaining => {
+              if (remaining != null) {
+                return 'preserve' as const;
+              }
+              return dropOwnerIfStillOurs();
+            },
+          );
+        },
+      );
+    },
+  );
+}
+
 function invalidateDiscoveredResponses(
   meshCache: KeyValueCache,
   forwardKeysByResponseId: Map<string, Set<string>>,
@@ -115,26 +187,16 @@ function invalidateDiscoveredResponses(
   for (const [responseId, matchedForwardKeys] of forwardKeysByResponseId) {
     try {
       const owners = ownersByResponseId.get(responseId) ?? new Set<string>();
-      const payloadKey = `response-cache:${responseId}`;
-      // Delete the payload, then confirm absence before dropping forward indexes.
-      // Mesh Redis returns false both for a missing key and a failed DEL. Preserve
-      // forward indexes only when delete reports false and the payload is still
-      // readable. A successful delete followed by a concurrent refill still cleans
-      // this generation's indexes without deleting the replacement payload again.
       const deleteJob = handleMaybePromise(
-        () => meshCache.delete(payloadKey),
-        deleted =>
-          handleMaybePromise(
-            () => meshCache.get(payloadKey),
-            remaining => {
-              if (remaining != null && deleted === false) {
-                throw new Error(
-                  `Failed to delete response cache payload for "${responseId}"; preserving forward indexes`,
-                );
-              }
-              return cleanupResponseIndexEntries(meshCache, responseId, matchedForwardKeys, owners);
-            },
-          ),
+        () => deletePayloadIfGenerationMatches(meshCache, responseId, owners),
+        outcome => {
+          if (outcome === 'preserve') {
+            throw new Error(
+              `Failed to delete response cache payload for "${responseId}"; preserving forward indexes`,
+            );
+          }
+          return cleanupResponseIndexEntries(meshCache, responseId, matchedForwardKeys, owners);
+        },
       );
       if (isPromise(deleteJob)) {
         asyncJobs.push(Promise.resolve(deleteJob));
@@ -173,9 +235,9 @@ function invalidateDiscoveredResponses(
  * before removing its forward and reverse index entries so a failed payload deletion leaves
  * the forward index intact for a subsequent retry. Index keys embed a per-write owner so
  * cleanup deletes only the generation discovered in phase 1; a replacement write with a new
- * owner keeps its indexes. Legacy marker-less keys keep prior unconditional cleanup when the
- * stored value is verified as an index entry (so custom response payloads are not mistaken
- * for tag indexes).
+ * owner keeps its indexes. Forward matches are accepted only when the stored value is an
+ * index entry (so custom response payloads are not mistaken for tag indexes). A generation
+ * sidecar binds the live payload so a retired tag cannot evict a newer refill.
  */
 export function invalidateResponseCacheByTags(
   meshCache: KeyValueCache,
@@ -203,16 +265,26 @@ export function invalidateResponseCacheByTags(
  * Invalidate cached responses linked to the given entity coordinates. Removes the matched
  * generation's reverse indexes after a successful payload delete so retired owners do not
  * accumulate under the reverse prefix. Typename-only entities (no id) use the same
- * `Typename.undefined` coordinate that the write path indexes.
+ * `Typename.undefined` coordinate that the write path indexes. Encoded entity ids are looked
+ * up together with legacy unencoded coordinates so pre-upgrade entries remain invalidatable.
  */
 export function invalidateResponseCacheByEntities(
   meshCache: KeyValueCache,
   entities: Iterable<{ typename: string; id?: number | string }>,
 ): MaybePromise<void> {
   const entryIds: string[] = [];
+  const seen = new Set<string>();
   for (const { typename, id } of entities) {
-    // Match the write path: `${typename}.${id}` becomes `Item.undefined` when id is absent.
-    entryIds.push(`${typename}.${id}`);
+    const encoded = getEntityEntryId(typename, id);
+    if (!seen.has(encoded)) {
+      seen.add(encoded);
+      entryIds.push(encoded);
+    }
+    const legacy = getLegacyEntityEntryId(typename, id);
+    if (!seen.has(legacy)) {
+      seen.add(legacy);
+      entryIds.push(legacy);
+    }
   }
   if (entryIds.length === 0) {
     return undefined;
