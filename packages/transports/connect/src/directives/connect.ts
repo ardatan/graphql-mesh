@@ -316,28 +316,34 @@ function resolveTemplate(
     /\$\(\s*(true|false|null|-?\d+(?:\.\d+)?)\s*\)/g,
     (_, value: string) => value,
   );
-  // `{$args.x->match(...)}` / `{$this["a.b"]}` - evaluate as Connectors exprs (Apollo parity).
+  // `{$args.x->match(...)}` / `{$this["a.b"]}` / `{$env.X ?? "localhost"}` - Connectors exprs.
   // Mesh `:default` after a path (e.g. `{$context.headers['x-port']:4001}`) is not Connectors
-  // syntax; strip it for eval and apply when the looked-up value is empty.
+  // syntax; strip it for eval and apply when the looked-up value is empty. Prefer `??` /
+  // `?!` in new fixtures (evaluated via `$()` / evalPath).
   resolved = resolved.replace(/\{\$([^{}]+)\}/g, (full, expr: string) => {
     const { path: exprWithDefault, defaultValue } = splitMeshTemplateDefault(expr);
     const { path: exprPath, allowPreEncoded } = splitPathPreEncodedModifier(exprWithDefault);
-    if (!exprPath.includes('->') && !exprPath.includes('[')) {
+    const hasNullishFallback = exprPath.includes('??') || exprPath.includes('?!');
+    if (!exprPath.includes('->') && !exprPath.includes('[') && !hasNullishFallback) {
       return full;
     }
+    const pathExtras = {
+      vars: {
+        args: vars.args,
+        thisValue: vars.thisValue,
+        env: vars.env,
+        context: vars.context,
+        config: vars.config || {},
+      },
+    };
     // Method chains (`->split` / `->get`) need the full evaluator - var-only
     // lookup ignores method suffixes and would leave `Patient/id` as one segment.
-    const value = exprPath.includes('->')
-      ? evalPath(`$${exprPath}`, vars.thisValue ?? {}, {
-          vars: {
-            args: vars.args,
-            thisValue: vars.thisValue,
-            env: vars.env,
-            context: vars.context,
-            config: vars.config || {},
-          },
-        })
-      : evalConnectorsVarExpr(`$${exprPath}`, vars);
+    // `??` / `?!` only run inside `$()` (evalConnectorsDollarParen), so wrap.
+    const value = hasNullishFallback
+      ? evalPath(`$($${exprPath})`, vars.thisValue ?? {}, pathExtras)
+      : exprPath.includes('->')
+        ? evalPath(`$${exprPath}`, vars.thisValue ?? {}, pathExtras)
+        : evalConnectorsVarExpr(`$${exprPath}`, vars);
     if (value == null || value === '') {
       if (defaultValue != null) {
         if (!options.encodeValues || shouldSkipPathEncode(exprPath, options.skipEncode)) {

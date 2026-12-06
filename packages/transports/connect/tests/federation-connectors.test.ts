@@ -856,6 +856,95 @@ describe('Federation Connectors HTTP / templates', () => {
     expect(urls).toEqual(['http://localhost:4001/pet/pet200']);
   });
 
+  it('uses ?? when $context.headers bracket accessor is missing', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema
+        @source(
+          name: "Pets"
+          http: { baseURL: "http://localhost:{$context.headers['x-upstream-port'] ?? 4001}" }
+        ) {
+        query: Query
+      }
+
+      type Query {
+        pet(petId: String!): Pet
+          @connect(source: "Pets", http: { GET: "/pet/{$args.petId}" }, selection: "name")
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json({ name: 'Bob' });
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          pet(petId: "pet200") {
+            name
+          }
+        }
+      `),
+      contextValue: { headers: {} },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(urls).toEqual(['http://localhost:4001/pet/pet200']);
+  });
+
+  it('uses ?? in baseURL when $context.headers bracket accessor is present', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema
+        @source(
+          name: "Pets"
+          http: { baseURL: "http://localhost:{$context.headers['x-upstream-port'] ?? 4001}" }
+        ) {
+        query: Query
+      }
+
+      type Query {
+        pet(petId: String!): Pet
+          @connect(source: "Pets", http: { GET: "/pet/{$args.petId}" }, selection: "name")
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json({ name: 'Bob' });
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          pet(petId: "pet200") {
+            name
+          }
+        }
+      `),
+      contextValue: {
+        headers: {
+          'x-upstream-port': '5555',
+        },
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ pet: { name: 'Bob' } });
+    expect(urls).toEqual(['http://localhost:5555/pet/pet200']);
+  });
+
   it('evaluates multi-field virtual connector selections with $args', async () => {
     const sdl = /* GraphQL */ `
       ${CONNECTOR_DIRECTIVES}
