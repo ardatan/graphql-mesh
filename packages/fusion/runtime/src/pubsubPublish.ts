@@ -7,7 +7,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { process } from '@graphql-mesh/cross-helpers';
-import { applySelection } from '@graphql-mesh/json-selection';
+import { applySelection, type PubSubDirectiveArgs } from '@graphql-mesh/json-selection';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import {
   getDirectiveExtensions,
@@ -22,12 +22,9 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 
-export interface PubsubPublishMetadata {
-  pubsubTopic: string;
-  /** Optional JSONSelection shaping the published payload from the field value. */
-  selection?: string;
+export type PubsubPublishMetadata = PubSubDirectiveArgs & {
   entityInfo?: Record<string, SelectionSetNode>;
-}
+};
 
 type PubSubLike = {
   publish: (topic: string, payload: unknown) => void | Promise<void>;
@@ -54,12 +51,15 @@ export function getPubsubPublishMetadata(
         continue;
       }
       const pubsubPublishes = getDirectiveExtensions<{
-        pubsubPublish: { pubsubTopic: string; selection?: string };
+        pubsubPublish: PubSubDirectiveArgs;
       }>(fieldDef)?.pubsubPublish;
       if (!pubsubPublishes?.length) {
         continue;
       }
       for (const { pubsubTopic, selection } of pubsubPublishes) {
+        if (!pubsubTopic) {
+          continue;
+        }
         let typeMap = pubsubPublishMetadataMap.get(typeName);
         if (!typeMap) {
           typeMap = new Map<string, PubsubPublishMetadata>();

@@ -362,6 +362,51 @@ describe('buildSubgraphSchema pubsub option', () => {
     });
   }, 15_000);
 
+  it('rejects @pubsubPublish / @pubsubOperation without pubsubTopic', async () => {
+    await using pubsub = new MemPubSub();
+    const missingTopic = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+          import: ["@pubsubOperation", "@pubsubPublish"]
+        )
+
+      type Query {
+        hello: String!
+      }
+
+      type Mutation {
+        createProduct(name: String!): Product! @pubsubPublish
+      }
+
+      type Subscription {
+        newProduct: Product! @pubsubOperation
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+      }
+    `;
+    expect(() =>
+      buildSubgraphSchema(
+        {
+          typeDefs: missingTopic,
+          resolvers: {
+            Query: { hello: () => 'world' },
+            Mutation: {
+              createProduct: (_r, { name }) => ({ id: '1', name }),
+            },
+          },
+        },
+        { skipTransports: true, pubsub },
+      ),
+    ).toThrow(
+      /Argument "@pubsubPublish\(pubsubTopic:\)" of required type "String!" was not provided/,
+    );
+  });
+
   it('rejects core/v0.1 links importing @pubsubOperation or @pubsubPublish', async () => {
     await using pubsub = new MemPubSub();
     expect(() =>

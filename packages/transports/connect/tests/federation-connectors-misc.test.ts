@@ -213,7 +213,7 @@ describe('Federation Connectors misc HTTP / federation', () => {
       buildSchema(
         /* GraphQL */ `
           ${CONNECTOR_DIRECTIVES}
-          directive @pubsubOperation(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+          directive @pubsubOperation(subgraph: String, pubsubTopic: String!) on FIELD_DEFINITION
           extend schema @link(url: "${linkUrl}", import: ${importArg})
 
           type Query {

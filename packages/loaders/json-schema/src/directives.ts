@@ -3,6 +3,7 @@ import {
   GraphQLDirective,
   GraphQLInt,
   GraphQLList,
+  GraphQLNonNull,
   GraphQLString,
 } from 'graphql';
 import { ObjMapScalar } from '@graphql-mesh/transport-common';
@@ -96,7 +97,7 @@ export const PubSubOperationDirective = new GraphQLDirective({
     },
     /** Topic template. May interpolate {$args}, {$context}, {$env}, {$request.headers}. */
     pubsubTopic: {
-      type: GraphQLString,
+      type: new GraphQLNonNull(GraphQLString),
     },
     /** Optional JSONSelection mapping the bus payload to the GraphQL field value. */
     selection: {
@@ -116,7 +117,7 @@ export const PubSubPublishDirective = new GraphQLDirective({
     },
     /** Topic template. May interpolate {$args}, {$context}, {$env}, {$request.headers}. */
     pubsubTopic: {
-      type: GraphQLString,
+      type: new GraphQLNonNull(GraphQLString),
     },
     /** Optional JSONSelection shaping the published payload from the field result. */
     selection: {

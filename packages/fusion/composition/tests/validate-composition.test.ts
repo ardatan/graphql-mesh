@@ -30,7 +30,7 @@ describe('shared subgraph directive validation', () => {
             @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
             @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@pubsubOperation"])
             @composeDirective(name: "@pubsubOperation")
-          directive @pubsubOperation(pubsubTopic: String) on FIELD_DEFINITION
+          directive @pubsubOperation(pubsubTopic: String!) on FIELD_DEFINITION
           type Query {
             ok: Boolean
           }
@@ -269,7 +269,7 @@ describe('shared subgraph directive validation', () => {
         name: 'a',
         url: 'http://a/graphql',
         typeDefs: parse(/* GraphQL */ `
-          directive @pubsubPublish(pubsubTopic: String) on FIELD_DEFINITION
+          directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
           type Query {
             ok: Boolean
           }

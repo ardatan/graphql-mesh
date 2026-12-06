@@ -1,20 +1,16 @@
+import type { PubSubDirectiveArgs } from '@graphql-mesh/json-selection';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
 import type { ResolveToPlanConfig } from './config.js';
 
 /** Topic transport args shared by `@resolveTo(pubsubTopic: …)` and `@pubsubOperation` (not the Subscription hop itself). */
-export type PubSubTopicConfig = {
-  pubsubTopic: string;
+export type PubSubTopicConfig = PubSubDirectiveArgs & {
   filterBy?: string;
   result?: string;
-  /** Optional JSONSelection mapping the bus payload to the GraphQL field value. */
-  selection?: string;
 };
 
-type PubSubTopicDirectiveArgs = {
-  pubsubTopic?: string;
+type PubSubTopicDirectiveArgs = PubSubDirectiveArgs & {
   filterBy?: string;
   result?: string;
-  selection?: string;
 };
 
 /**
