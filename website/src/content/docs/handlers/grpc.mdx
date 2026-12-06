@@ -64,7 +64,7 @@ sources:
         endpoint: localhost:50051
         source: grpc/proto/Example.proto
         metaData:
-          authorization: 'Bearer {context.headers['x-my-token']}'
+          authorization: "Bearer {$request.headers['x-my-token']->first}"
           someStaticValue: 'MyStaticValue'
 ```
 

@@ -164,7 +164,37 @@ export function toConnectPathTemplate(path: string | undefined | null): string {
     .replace(/\{root\./g, '{$this.')
     .replace(/\{this\./g, '{$this.')
     .replace(/\{env\./g, '{$env.')
-    .replace(/\{context\./g, '{$context.');
+    .replace(/\{context\./g, '{$context.')
+    .replace(/\{request\./g, '{$request.');
+}
+
+/**
+ * Promote a whole-string dotted header template to Connect `from:`.
+ * Linear scan (no greedy regex): only a single unmodified
+ * `{$context.headers.X}` / `{$request.headers.X}` body is accepted.
+ */
+export function tryPromoteIncomingHeaderFromTemplate(interpolated: string): string | undefined {
+  const prefixes = ['{$context.headers.', '{$request.headers.'] as const;
+  for (const prefix of prefixes) {
+    if (!interpolated.startsWith(prefix) || !interpolated.endsWith('}')) {
+      continue;
+    }
+    const name = interpolated.slice(prefix.length, -1);
+    if (
+      name.length === 0 ||
+      name.includes('[') ||
+      name.includes(']') ||
+      name.includes('{') ||
+      name.includes('}') ||
+      name.includes(':') ||
+      name.includes('|') ||
+      name.includes('->')
+    ) {
+      continue;
+    }
+    return name;
+  }
+  return undefined;
 }
 
 /**
@@ -511,10 +541,11 @@ export function headersToConnectMappings(
   const mapped: Array<{ name: string; value?: string; from?: string }> = [];
   for (const [name, value] of entries) {
     const interpolated = toConnectPathTemplate(String(value));
-    // `{context.headers.X}` style -> from: "X" when possible
-    const fromMatch = interpolated.match(/^\{\$context\.headers\.(.+)\}$/);
-    if (fromMatch) {
-      mapped.push({ name, from: fromMatch[1] });
+    // Single unmodified `{$context.headers.X}` / `{$request.headers.X}` -> from: "X".
+    // Compound templates, brackets, arrows, `:default`, and `|modifier` stay as value:.
+    const fromHeader = tryPromoteIncomingHeaderFromTemplate(interpolated);
+    if (fromHeader != null) {
+      mapped.push({ name, from: fromHeader });
       continue;
     }
     if (isDefaultJsonHttpHeader(name, interpolated)) {

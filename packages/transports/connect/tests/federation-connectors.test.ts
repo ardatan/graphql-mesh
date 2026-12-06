@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildSchema, execute, GraphQLScalarType, parse, type GraphQLSchema } from 'graphql';
+import { buildSchema, execute, parse, type GraphQLScalarType, type GraphQLSchema } from 'graphql';
 import { Response } from '@whatwg-node/fetch';
 import { processConnectDirectives } from '../src/directives/connect.js';
 import { processDirectives } from '../src/directives/process.js';
@@ -854,6 +854,222 @@ describe('Federation Connectors HTTP / templates', () => {
     });
     expect(result.errors).toBeUndefined();
     expect(urls).toEqual(['http://localhost:4001/pet/pet200']);
+  });
+
+  it('interpolates {$request.headers…->first} and bracket keys in Connect HTTP headers', async () => {
+    const seenHeaders: Array<Record<string, string>> = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "Pets", http: { baseURL: "https://api.example.test" }) {
+        query: Query
+      }
+
+      type Query {
+        pet(petId: String!): Pet
+          @connect(
+            source: "Pets"
+            http: {
+              GET: "/pet/{$args.petId}"
+              headers: [
+                { name: "authorization", value: "{$request.headers.authorization->first}" }
+                { name: "x-tenant", value: "{$request.headers['x-tenant']->first}" }
+                { name: "x-forwarded-for", value: "{$request.headers.x-forwarded-for}" }
+              ]
+            }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (_url: string, init?: RequestInit) => {
+        seenHeaders.push(Object.fromEntries(new Headers(init?.headers).entries()));
+        return Response.json({ name: 'Bob' });
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          pet(petId: "pet200") {
+            name
+          }
+        }
+      `),
+      contextValue: {
+        headers: {
+          authorization: 'Bearer secret',
+          'x-tenant': 'acme',
+          'x-forwarded-for': ['1.1.1.1', '2.2.2.2'],
+        },
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ pet: { name: 'Bob' } });
+    expect(seenHeaders[0]).toMatchObject({
+      authorization: 'Bearer secret',
+      'x-tenant': 'acme',
+      'x-forwarded-for': '1.1.1.1, 2.2.2.2',
+    });
+  });
+
+  it('interpolates {$request.headers…} bracket accessors in baseURL via Mesh interpolator', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema
+        @source(
+          name: "Pets"
+          http: { baseURL: "http://localhost:{$request.headers['x-upstream-port']->first:4001}" }
+        ) {
+        query: Query
+      }
+
+      type Query {
+        pet(petId: String!): Pet
+          @connect(source: "Pets", http: { GET: "/pet/{$args.petId}" }, selection: "name")
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json({ name: 'Bob' });
+      }) as any,
+    });
+    const withHeader = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          pet(petId: "pet200") {
+            name
+          }
+        }
+      `),
+      contextValue: {
+        headers: {
+          'x-upstream-port': '5555',
+        },
+      },
+    });
+    expect(withHeader.errors).toBeUndefined();
+    expect(urls).toEqual(['http://localhost:5555/pet/pet200']);
+
+    urls.length = 0;
+    const missing = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          pet(petId: "pet200") {
+            name
+          }
+        }
+      `),
+      contextValue: { headers: {} },
+    });
+    expect(missing.errors).toBeUndefined();
+    expect(urls).toEqual(['http://localhost:4001/pet/pet200']);
+  });
+
+  it('applies Mesh :default for missing bracketed {$request.headers} without ->first', async () => {
+    const seenHeaders: Array<Record<string, string>> = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "Pets", http: { baseURL: "https://api.example.test" }) {
+        query: Query
+      }
+
+      type Query {
+        pet(petId: String!): Pet
+          @connect(
+            source: "Pets"
+            http: {
+              GET: "/pet/{$args.petId}"
+              headers: [{ name: "x-tenant", value: "{$request.headers['x-tenant']:public}" }]
+            }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (_url: string, init?: RequestInit) => {
+        seenHeaders.push(Object.fromEntries(new Headers(init?.headers).entries()));
+        return Response.json({ name: 'Bob' });
+      }) as any,
+    });
+    const missing = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          pet(petId: "pet200") {
+            name
+          }
+        }
+      `),
+      contextValue: { headers: {} },
+    });
+    expect(missing.errors).toBeUndefined();
+    expect(seenHeaders[0]).toMatchObject({ 'x-tenant': 'public' });
+  });
+
+  it('resolves from: headers with Fetch request headers before plain context.headers', async () => {
+    const seenHeaders: Array<Record<string, string>> = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "Pets", http: { baseURL: "https://api.example.test" }) {
+        query: Query
+      }
+
+      type Query {
+        pet(petId: String!): Pet
+          @connect(
+            source: "Pets"
+            http: {
+              GET: "/pet/{$args.petId}"
+              headers: [{ name: "authorization", from: "authorization" }]
+            }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (_url: string, init?: RequestInit) => {
+        seenHeaders.push(Object.fromEntries(new Headers(init?.headers).entries()));
+        return Response.json({ name: 'Bob' });
+      }) as any,
+    });
+    const fetchHeaders = new Headers();
+    fetchHeaders.set('authorization', 'from-fetch');
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          pet(petId: "pet200") {
+            name
+          }
+        }
+      `),
+      contextValue: {
+        request: { headers: fetchHeaders },
+        headers: { authorization: 'from-plain' },
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(seenHeaders[0]).toMatchObject({ authorization: 'from-fetch' });
   });
 
   it('evaluates multi-field virtual connector selections with $args', async () => {

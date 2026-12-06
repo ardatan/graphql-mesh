@@ -25,6 +25,7 @@ function toConnectHeaderValue(value: string): string {
     .replace(/\{env\./g, '{$env.')
     .replace(/\{args\./g, '{$args.')
     .replace(/\{context\./g, '{$context.')
+    .replace(/\{request\./g, '{$request.')
     .replace(/\{this\./g, '{$this.');
 }
 

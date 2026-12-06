@@ -296,6 +296,29 @@ export function encodePathTemplateValue(
   }
 }
 
+/**
+ * Stringify an interpolated Connect template value. Header lists from
+ * `{$request.headers.*}` join with `", "` (same as getInterpolatedHeadersFactory).
+ */
+function stringifyTemplateValue(value: unknown): string {
+  if (value == null) {
+    return '';
+  }
+  if (Array.isArray(value)) {
+    return value.join(', ');
+  }
+  return String(value);
+}
+
+function isEmptyTemplateValue(value: unknown): boolean {
+  return value == null || value === '' || (Array.isArray(value) && value.length === 0);
+}
+
+/** Incoming client request headers: Mesh interpolator, not Connectors `$request` / lookupVar. */
+function isIncomingRequestHeadersExpr(exprPath: string): boolean {
+  return /^request\.headers(?:\.|\[|$)/.test(exprPath);
+}
+
 function resolveTemplate(
   template: string,
   vars: {
@@ -316,49 +339,12 @@ function resolveTemplate(
     /\$\(\s*(true|false|null|-?\d+(?:\.\d+)?)\s*\)/g,
     (_, value: string) => value,
   );
-  // `{$args.x->match(...)}` / `{$this["a.b"]}` - evaluate as Connectors exprs (Apollo parity).
+  // `{$args.x->match(...)}` / `{$this["a.b"]}` - evaluate as Connectors exprs.
   // Mesh `:default` after a path (e.g. `{$context.headers['x-port']:4001}`) is not Connectors
   // syntax; strip it for eval and apply when the looked-up value is empty.
-  resolved = resolved.replace(/\{\$([^{}]+)\}/g, (full, expr: string) => {
-    const { path: exprWithDefault, defaultValue } = splitMeshTemplateDefault(expr);
-    const { path: exprPath, allowPreEncoded } = splitPathPreEncodedModifier(exprWithDefault);
-    if (!exprPath.includes('->') && !exprPath.includes('[')) {
-      return full;
-    }
-    // Method chains (`->split` / `->get`) need the full evaluator - var-only
-    // lookup ignores method suffixes and would leave `Patient/id` as one segment.
-    const value = exprPath.includes('->')
-      ? evalPath(`$${exprPath}`, vars.thisValue ?? {}, {
-          vars: {
-            args: vars.args,
-            thisValue: vars.thisValue,
-            env: vars.env,
-            context: vars.context,
-            config: vars.config || {},
-          },
-        })
-      : evalConnectorsVarExpr(`$${exprPath}`, vars);
-    if (value == null || value === '') {
-      if (defaultValue != null) {
-        if (!options.encodeValues || shouldSkipPathEncode(exprPath, options.skipEncode)) {
-          return defaultValue;
-        }
-        return encodePathTemplateValue(defaultValue, { allowPreEncoded });
-      }
-      return '';
-    }
-    if (!options.encodeValues || shouldSkipPathEncode(exprPath, options.skipEncode)) {
-      return String(value);
-    }
-    return encodePathTemplateValue(String(value), { allowPreEncoded });
-  });
-  // Normalize remaining Connectors `{$args.x|base64}` / `{$context.headers['x-port']:4001}` to Mesh
-  // `{args.x|base64}` / `{context.headers['x-port']:4001}` so stringInterpolator modifiers work.
-  // Use `[^{}]+` (not `\w` only) so bracket accessors and `:default` values are preserved.
-  const meshForm = resolved.replace(/\{\$([^{}]+)\}/g, (_, path: string) => {
-    const normalized = path.replace(/^root\b/, 'this');
-    return `{${normalized}}`;
-  });
+  // `{$request.headers...}` with brackets / `->` methods uses Mesh stringInterpolator
+  // (lists + arrows). Do not add a generic `$request` root to lookupVar;
+  // OpenAPI link `$request.path` / `$request.header` live on decorated response objects.
   const interpolateArgs = {
     args: vars.args,
     context: vars.context,
@@ -367,6 +353,54 @@ function resolveTemplate(
     this: vars.thisValue,
     config: vars.config,
   };
+  resolved = resolved.replace(/\{\$([^{}]+)\}/g, (full, expr: string) => {
+    const { path: exprWithDefault, defaultValue } = splitMeshTemplateDefault(expr);
+    const { path: exprPath, allowPreEncoded } = splitPathPreEncodedModifier(exprWithDefault);
+    if (!exprPath.includes('->') && !exprPath.includes('[')) {
+      return full;
+    }
+    let value: unknown;
+    if (isIncomingRequestHeadersExpr(exprPath)) {
+      // Bare missing header lists are `[]`; Mesh `:default` does not treat that as
+      // missing, so apply `defaultValue` here when the list/value is empty.
+      value = stringInterpolator.parse(`{${exprPath}}`, interpolateArgs);
+    } else if (exprPath.includes('->')) {
+      // Method chains (`->split` / `->get`) need the full evaluator - var-only
+      // lookup ignores method suffixes and would leave `Patient/id` as one segment.
+      value = evalPath(`$${exprPath}`, vars.thisValue ?? {}, {
+        vars: {
+          args: vars.args,
+          thisValue: vars.thisValue,
+          env: vars.env,
+          context: vars.context,
+          config: vars.config || {},
+        },
+      });
+    } else {
+      value = evalConnectorsVarExpr(`$${exprPath}`, vars);
+    }
+    if (isEmptyTemplateValue(value)) {
+      if (defaultValue != null) {
+        if (!options.encodeValues || shouldSkipPathEncode(exprPath, options.skipEncode)) {
+          return defaultValue;
+        }
+        return encodePathTemplateValue(defaultValue, { allowPreEncoded });
+      }
+      return '';
+    }
+    const asString = stringifyTemplateValue(value);
+    if (!options.encodeValues || shouldSkipPathEncode(exprPath, options.skipEncode)) {
+      return asString;
+    }
+    return encodePathTemplateValue(asString, { allowPreEncoded });
+  });
+  // Normalize remaining Connectors `{$args.x|base64}` / `{$context.headers['x-port']:4001}` to Mesh
+  // `{args.x|base64}` / `{context.headers['x-port']:4001}` so stringInterpolator modifiers work.
+  // Use `[^{}]+` (not `\w` only) so bracket accessors and `:default` values are preserved.
+  const meshForm = resolved.replace(/\{\$([^{}]+)\}/g, (_, path: string) => {
+    const normalized = path.replace(/^root\b/, 'this');
+    return `{${normalized}}`;
+  });
   if (!options.encodeValues) {
     // Drop Mesh `|preEncoded` before interpolator (unknown modifier); encoding is off.
     const withoutPreEncoded = meshForm.replace(
@@ -374,7 +408,7 @@ function resolveTemplate(
       '',
     );
     const interpolated = stringInterpolator.parse(withoutPreEncoded, interpolateArgs);
-    return interpolated == null ? '' : String(interpolated);
+    return isEmptyTemplateValue(interpolated) ? '' : stringifyTemplateValue(interpolated);
   }
   // Encode each `{expr}` replacement individually (not the whole URL).
   // Absolute `@odata.id` follow-ups keep `_odataId` as a raw URL segment; other
@@ -383,12 +417,13 @@ function resolveTemplate(
   return meshForm.replace(/\{([^{}]+)\}/g, (_match, path: string) => {
     const { path: cleanPath, allowPreEncoded } = splitPathPreEncodedModifier(path);
     const value = stringInterpolator.parse(`{${cleanPath}}`, interpolateArgs);
-    if (value == null || value === '') {
+    if (isEmptyTemplateValue(value)) {
       return '';
     }
+    const asString = stringifyTemplateValue(value);
     return shouldSkipPathEncode(cleanPath, options.skipEncode)
-      ? String(value)
-      : encodePathTemplateValue(String(value), { allowPreEncoded });
+      ? asString
+      : encodePathTemplateValue(asString, { allowPreEncoded });
   });
 }
 
@@ -638,6 +673,52 @@ function evalQueryParamExpr(
   return expr.replace(/^["']|["']$/g, '');
 }
 
+/**
+ * Resolve Connect `from:` header names in the same order as Mesh
+ * `{$request.headers.*}` interpolation: Fetch `context.request.headers` first,
+ * then plain-object `context.request.headers`, then plain `context.headers`
+ * (case-insensitive for plain objects).
+ */
+function resolveIncomingHeaderFromContext(context: any, headerName: string): string | undefined {
+  if (context == null || typeof context !== 'object') {
+    return undefined;
+  }
+  const requestHeaders = context.request?.headers;
+  if (requestHeaders != null && typeof requestHeaders.get === 'function') {
+    const fromFetch = requestHeaders.get(headerName);
+    if (fromFetch != null && fromFetch !== '') {
+      return String(fromFetch);
+    }
+  } else if (requestHeaders != null && typeof requestHeaders === 'object') {
+    const fromRequestPlain = lookupPlainHeader(requestHeaders, headerName);
+    if (fromRequestPlain != null) {
+      return fromRequestPlain;
+    }
+  }
+  return lookupPlainHeader(context.headers, headerName);
+}
+
+function lookupPlainHeader(
+  headers: Record<string, unknown> | null | undefined,
+  headerName: string,
+): string | undefined {
+  if (headers == null || typeof headers !== 'object') {
+    return undefined;
+  }
+  if (Object.prototype.hasOwnProperty.call(headers, headerName)) {
+    const value = headers[headerName];
+    return value == null ? undefined : String(value);
+  }
+  const lower = headerName.toLowerCase();
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === lower) {
+      const value = headers[key];
+      return value == null ? undefined : String(value);
+    }
+  }
+  return undefined;
+}
+
 function applyHeaders(
   headers: Record<string, string>,
   mappings: Array<{ name: string; value?: string; from?: string }> | undefined,
@@ -651,12 +732,9 @@ function applyHeaders(
   if (!mappings) return;
   for (const mapping of mappings) {
     if (mapping.from) {
-      const incoming =
-        vars.context?.headers?.[mapping.from] ??
-        vars.context?.request?.headers?.get?.(mapping.from) ??
-        vars.context?.headers?.[mapping.from.toLowerCase()];
+      const incoming = resolveIncomingHeaderFromContext(vars.context, mapping.from);
       if (incoming != null) {
-        headers[mapping.name.toLowerCase()] = String(incoming);
+        headers[mapping.name.toLowerCase()] = incoming;
       }
     } else if (mapping.value != null) {
       const resolved = resolveTemplate(mapping.value, {
