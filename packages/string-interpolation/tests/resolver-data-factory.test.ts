@@ -95,6 +95,18 @@ describe('getInterpolatedHeadersFactory', () => {
     expect(parsed.contextVariables).toEqual({});
   });
 
+  it('strips ?? / ?! fallbacks when inspecting interpolation keys', () => {
+    const parsed = parseInterpolationStrings([
+      'host={$env.API_HOST ?? "localhost"}',
+      'tenant={$request.headers.x-tenant->first ?? "default"}',
+      'id={$args.id ?? $args.fallbackId}',
+    ]);
+    expect(parsed.args).toEqual({
+      id: { type: 'ID' },
+    });
+    expect(parsed.contextVariables).toEqual({});
+  });
+
   it('joins $request.headers lists in header factories and omits empty lists', () => {
     const factory = getInterpolatedHeadersFactory({
       authorization: '{$request.headers.authorization}',
