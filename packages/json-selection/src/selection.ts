@@ -532,6 +532,11 @@ function evalConnectorsDollarParen(inner: string, root: any, extras: JSONSelecti
   if (trimmed.startsWith('$') || trimmed.includes('->') || /^[A-Za-z_]/.test(trimmed)) {
     return evalPath(trimmed, root, extras);
   }
+  // Single-quoted literals are not JSON; still treat `'x'` / `"x"` as string values
+  // (e.g. coalescing fallbacks `$($.missing ?? ')')`).
+  if (trimmed.startsWith('"') || trimmed.startsWith("'")) {
+    return parseConnectorsLiteralArg(trimmed);
+  }
   return trimmed;
 }
 
@@ -676,27 +681,45 @@ function findTopLevelColon(item: string): number {
 }
 
 /**
- * True when `path[i]` may open a quoted method arg, bracket key, or object
- * key/value (`->get("x")`, `["("]`, `{"k":")"}`, multi-arg `, "y"`). Raw
- * apostrophes inside unquoted tokens like `O'Reilly` must not enter quote mode.
+ * Previous non-whitespace char before `path[i]`, or undefined at start.
  */
-function canOpenConnectorsQuote(path: string, i: number): boolean {
+function previousNonWsChar(path: string, i: number): string | undefined {
   let j = i - 1;
   while (j >= 0 && /\s/.test(path[j]!)) {
     j--;
   }
-  if (j < 0) {
-    return false;
-  }
-  const prev = path[j];
-  return prev === '(' || prev === '[' || prev === '{' || prev === ',' || prev === ':';
+  return j >= 0 ? path[j] : undefined;
+}
+
+/**
+ * Single-quoted literals open only after a structural predecessor
+ * (`( [ { , :` or `?` from `??` / `?!`). Raw apostrophes inside unquoted
+ * tokens like `O'Reilly` must not enter quote mode.
+ *
+ * Double quotes always delimit: `"` never appears mid unquoted token, so
+ * always entering on `"` covers method args, bracket keys, object keys/values,
+ * and coalescing fallbacks without more predecessor patches.
+ */
+function canOpenSingleQuotedLiteral(path: string, i: number): boolean {
+  const prev = previousNonWsChar(path, i);
+  // `?` / `!` cover coalescing tails (`?? 'x'` / `?! 'x'`).
+  return (
+    prev === '(' ||
+    prev === '[' ||
+    prev === '{' ||
+    prev === ',' ||
+    prev === ':' ||
+    prev === '?' ||
+    prev === '!'
+  );
 }
 
 /**
  * Split `left->method` / `left->method(args)` on the last `->` outside parentheses
- * and outside quoted method args / bracket keys / object literals (so
- * `records["("]->get("id")` and `$({"message":")"})->get("message")` work
- * without treating apostrophes in unquoted tokens as quotes).
+ * and outside string literals. Tiny quote state machine:
+ * - `"` always opens/closes a double-quoted string
+ * - `'` opens only via {@link canOpenSingleQuotedLiteral}, then closes on `'`
+ * - `\` escapes the next char inside either quote
  */
 export function splitConnectorsMethodCall(
   path: string,
@@ -716,8 +739,12 @@ export function splitConnectorsMethodCall(
       }
       continue;
     }
-    if ((c === '"' || c === "'") && canOpenConnectorsQuote(path, i)) {
-      inQuote = c;
+    if (c === '"') {
+      inQuote = '"';
+      continue;
+    }
+    if (c === "'" && canOpenSingleQuotedLiteral(path, i)) {
+      inQuote = "'";
       continue;
     }
     if (c === '(') depth++;

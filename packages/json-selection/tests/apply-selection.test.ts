@@ -344,4 +344,20 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
   it('quoted ")" object value does not hide a following ->get', () => {
     expect(applySelection('$({"message":")"})->get("message")', {}, extras)).toBe(')');
   });
+
+  it('quoted ")" after ?? does not hide ->size', () => {
+    expect(applySelection('$($.missing ?? ")")->size', {}, extras)).toBe(1);
+  });
+
+  it('quoted ")" after ?! does not hide ->size', () => {
+    expect(applySelection('$($.missing ?! ")")->size', {}, extras)).toBe(1);
+  });
+
+  it("single-quoted ')' after ?? does not hide ->size", () => {
+    expect(applySelection("$($.missing ?? ')')->size", {}, extras)).toBe(1);
+  });
+
+  it("single-quoted ')' after ?! does not hide ->size", () => {
+    expect(applySelection("$($.missing ?! ')')->size", {}, extras)).toBe(1);
+  });
 });
