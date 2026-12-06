@@ -26,7 +26,14 @@ import {
   rootPathsFromSourceArgTemplates,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
   type ResolveToArgValue,
+  type ResolveToPlanConfig,
 } from './config.js';
+import {
+  batchFieldPathsFromJsonSelection,
+  isResolveToJsonSourceArgs,
+  parentPathsFromJsonSelection,
+  resolveToJsonSourceArgsUsesBatch,
+} from './jsonSelection.js';
 
 /**
  * Explicit planning bag for one `buildStitchPlan` call. Threaded into planners
@@ -402,19 +409,30 @@ export function ensureResolveToKeyFieldDeps(
     if (resolveTo.keyField) {
       addPath(resolveTo.keyField);
     }
-    // Batch `{root…}` additionalArgs/sourceArgs need the parent fields present
-    // after projection so execute can group by evaluated args. Collect every
-    // `root.*` placeholder in a template (`{root.a}-{root.b}`), not only the first.
-    for (const path of rootPathsFromSourceArgTemplates(
-      resolveTo.additionalArgs,
-      schema,
-      typeName,
-    )) {
-      addPath(path);
-    }
-    for (const path of rootPathsFromSourceArgTemplates(resolveTo.sourceArgs, schema, typeName)) {
-      addPath(path);
-    }
+    // Batch `{root…}` / JSONSelection `$this` deps need parent fields after projection.
+    const collectResolveToArgDepPaths = (
+      templates: ResolveToPlanConfig['sourceArgs'],
+      role: 'sourceArgs' | 'additionalArgs',
+    ) => {
+      if (isResolveToJsonSourceArgs(templates)) {
+        if (role === 'sourceArgs' && resolveToJsonSourceArgsUsesBatch(templates)) {
+          for (const path of batchFieldPathsFromJsonSelection(templates)) {
+            addPath(path);
+          }
+        }
+        for (const parts of parentPathsFromJsonSelection(templates, schema, typeName)) {
+          if (parts.length) {
+            addPath(parts.join('.'));
+          }
+        }
+        return;
+      }
+      for (const path of rootPathsFromSourceArgTemplates(templates, schema, typeName)) {
+        addPath(path);
+      }
+    };
+    collectResolveToArgDepPaths(resolveTo.additionalArgs, 'additionalArgs');
+    collectResolveToArgDepPaths(resolveTo.sourceArgs, 'sourceArgs');
     const requiredFieldsRaw = resolveTo.requiredSelectionSet
       ? collectTopLevelFieldsFromSelectionSet(parseSelectionSet(resolveTo.requiredSelectionSet))
       : [];

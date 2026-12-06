@@ -558,6 +558,145 @@ describe('CodeRabbit stitch regressions', () => {
     });
   });
 
+  describe('resolveTo JSONSelection helpers (#10023)', () => {
+    const {
+      applyResolveToJsonSelection,
+      argsFromParentFromJsonSelection,
+      batchFieldPathsFromJsonSelection,
+      isResolveToDottedResultSelection,
+      remapJsonSelectionParentRefs,
+      resolveToBatchVar,
+      resolveToJsonSourceArgsUsesBatch,
+    } = jest.requireActual('../src/backbone/plan/resolveTo/jsonSelection.js');
+    const { jsonBatchParentIdentity, stableBatchArgsIdentity } = jest.requireActual(
+      '../src/backbone/execute/resolveTo/batch.js',
+    );
+
+    it('treats quoted $batch as a literal, not a namespace', () => {
+      expect(resolveToJsonSourceArgsUsesBatch('label: "$batch"')).toBe(false);
+      expect(resolveToJsonSourceArgsUsesBatch('ids: $batch.authorId')).toBe(true);
+    });
+
+    it('collects every $batch field path for plan deps', () => {
+      expect(
+        batchFieldPathsFromJsonSelection('ids: $batch.authorId regions: $batch.region'),
+      ).toEqual(['authorId', 'region']);
+    });
+
+    it('routes alias resultSelection through JSONSelection, not dotted extract', () => {
+      expect(isResolveToDottedResultSelection('name: displayName')).toBe(false);
+      expect(isResolveToDottedResultSelection('items.0.name')).toBe(true);
+    });
+
+    it('evaluates whole-array $batch inline selections without throwing', () => {
+      const parents = [{ authorId: 'a1' }, { authorId: 'a2' }];
+      const batch = resolveToBatchVar(parents);
+      expect(typeof batch.map).toBe('function');
+      const mapped = applyResolveToJsonSelection(
+        'inputs: $batch { authorId }',
+        { root: {}, args: {}, context: {}, env: {} },
+        {},
+        parents,
+      );
+      expect(mapped).toEqual({ inputs: [{ authorId: 'a1' }, { authorId: 'a2' }] });
+    });
+
+    it('remaps $this/$batch parent heads onto requiredSelectionSet aliases', () => {
+      const remaps = { profile: '__mesh_rss_profile' };
+      expect(remapJsonSelectionParentRefs('id: $this.profile.id', remaps)).toBe(
+        'id: $this.__mesh_rss_profile.id',
+      );
+      expect(remapJsonSelectionParentRefs('ids: $batch.profile.id', remaps)).toBe(
+        'ids: $batch.__mesh_rss_profile.id',
+      );
+      expect(remapJsonSelectionParentRefs('id: $this["profile"].id', remaps)).toBe(
+        'id: $this["__mesh_rss_profile"].id',
+      );
+      expect(remapJsonSelectionParentRefs('input: $this { profile { id } }', remaps)).toBe(
+        'input: $this { profile: __mesh_rss_profile { id } }',
+      );
+      expect(remapJsonSelectionParentRefs('input: $this { profile: profile { id } }', remaps)).toBe(
+        'input: $this { profile: __mesh_rss_profile { id } }',
+      );
+      expect(remapJsonSelectionParentRefs('label: "$this.profile"', remaps)).toBe(
+        'label: "$this.profile"',
+      );
+      expect(argsFromParentFromJsonSelection('id: $this.__mesh_rss_profile.id')).toEqual({
+        id: '__mesh_rss_profile.id',
+      });
+    });
+
+    it('builds a composite batch identity when multiple $batch fields are read', () => {
+      const selection = 'ids: $batch.authorId locales: $batch.locale';
+      const en = jsonBatchParentIdentity({ authorId: 'a1', locale: 'en' }, 'authorId', selection);
+      const fr = jsonBatchParentIdentity({ authorId: 'a1', locale: 'fr' }, 'authorId', selection);
+      expect(stableBatchArgsIdentity(en)).not.toBe(stableBatchArgsIdentity(fr));
+      expect(en).toEqual({ authorId: 'a1', locale: 'en' });
+      expect(jsonBatchParentIdentity({ authorId: 'a1' }, 'authorId', 'ids: $batch.authorId')).toBe(
+        'a1',
+      );
+    });
+
+    it('projects parent length fields through $batch instead of array length', () => {
+      const batch = resolveToBatchVar([{ length: 10 }, { length: 20 }]);
+      expect(batch.length).toEqual([10, 20]);
+      expect(resolveToBatchVar([{ id: 'a' }, { id: 'b' }]).length).toBe(2);
+    });
+
+    it('keeps $batch->size as batch cardinality when parents own length', () => {
+      const parents = [
+        { length: 10, id: 'a' },
+        { length: 20, id: 'b' },
+      ];
+      expect(
+        applyResolveToJsonSelection(
+          'n: $batch->size',
+          { root: {}, args: {}, context: {}, env: {} },
+          {},
+          parents,
+        ),
+      ).toEqual({ n: 2 });
+      expect(
+        applyResolveToJsonSelection(
+          'ids: $batch { id }',
+          { root: {}, args: {}, context: {}, env: {} },
+          {},
+          parents,
+        ),
+      ).toEqual({ ids: [{ id: 'a' }, { id: 'b' }] });
+    });
+
+    it('collects remote fields read by JSON resultSelection', () => {
+      const { remoteFieldPathsFromResultJsonSelection, topLevelResultFieldMappings } =
+        jest.requireActual('../src/backbone/plan/resolveTo/jsonSelection.js');
+      expect(remoteFieldPathsFromResultJsonSelection('name: displayName')).toEqual([
+        ['displayName'],
+      ]);
+      expect(
+        remoteFieldPathsFromResultJsonSelection('profile: account { name: displayName }'),
+      ).toEqual([['account', 'displayName']]);
+      expect(topLevelResultFieldMappings('name profile { name: displayName displayName }')).toEqual(
+        {},
+      );
+      expect(topLevelResultFieldMappings('name: displayName')).toEqual({
+        name: 'displayName',
+      });
+    });
+
+    it('projects parent map fields while array sub-selections still iterate', () => {
+      const parents = [{ map: 'a' }, { map: 'b' }];
+      const batch = resolveToBatchVar(parents);
+      expect(batch.map).toEqual(['a', 'b']);
+      const mapped = applyResolveToJsonSelection(
+        'inputs: $batch { map }',
+        { root: {}, args: {}, context: {}, env: {} },
+        {},
+        parents,
+      );
+      expect(mapped).toEqual({ inputs: [{ map: 'a' }, { map: 'b' }] });
+    });
+  });
+
   describe('onStitchedSchema retains stitchingInfo (75224b02a5)', () => {
     it('restores stitchingInfo when the hook returns a schema without it', () => {
       let capturedStitchingInfo: unknown;

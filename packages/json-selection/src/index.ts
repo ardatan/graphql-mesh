@@ -1,5 +1,10 @@
 export type { JSONSelectionExtras, JSONSelectionVars } from './types.js';
 export {
+  joinKeyFieldFromBatchJsonSelection,
+  jsonSelectionReferencesOutsideQuotes,
+  topLevelJsonSelectionArgNames,
+} from './refs.js';
+export {
   applySelection,
   evalPath,
   evalMatchMethod,

@@ -146,7 +146,7 @@ describe('shared supergraph validation', () => {
     );
   });
 
-  it('rejects non-object sourceArgs on both direct and join__directive @resolveTo paths', () => {
+  it('allows string sourceArgs JSONSelection and rejects non-plain-object legacy sourceArgs', () => {
     const direct = composeAnnotatedSubgraphs([
       {
         name: 'books',
@@ -173,16 +173,14 @@ describe('shared supergraph validation', () => {
                 sourceName: "books"
                 sourceTypeName: "Query"
                 sourceFieldName: "author"
-                sourceArgs: "invalid"
+                sourceArgs: "id: $this.authorId"
               )
           }
         `),
       },
     ]);
-    expect(direct.supergraphSdl).toBeUndefined();
-    expect(
-      direct.errors?.some(e => e.message.includes('sourceArgs that is not a plain object')),
-    ).toBe(true);
+    expect(direct.supergraphSdl).toBeDefined();
+    expect(direct.errors).toBeUndefined();
 
     const errors: GraphQLError[] = [];
     validateResolveToDirectives({
@@ -196,7 +194,7 @@ describe('shared supergraph validation', () => {
               sourceName: 'books',
               sourceTypeName: 'Query',
               sourceFieldName: 'author',
-              sourceArgs: 'invalid',
+              sourceArgs: ['invalid'],
             },
           },
         ],
@@ -215,6 +213,39 @@ describe('shared supergraph validation', () => {
     expect(errors.some(e => e.message.includes('sourceArgs that is not a plain object'))).toBe(
       true,
     );
+  });
+
+  it('rejects join__directive resolveTo that sets both result and resultSelection', () => {
+    const errors: GraphQLError[] = [];
+    validateResolveToDirectives({
+      errors,
+      locationLabel: 'Book.author',
+      resolveToDirectives: collectResolveToLike({
+        join__directive: [
+          {
+            name: 'resolveTo',
+            args: {
+              sourceName: 'books',
+              sourceTypeName: 'Query',
+              sourceFieldName: 'author',
+              result: 'items.0',
+              resultSelection: 'name: displayName',
+            },
+          },
+        ],
+      }),
+      subgraphs: [
+        {
+          name: 'books',
+          typeDefs: parse(/* GraphQL */ `
+            type Query {
+              author: String
+            }
+          `),
+        },
+      ],
+    });
+    expect(errors.some(e => e.message.includes('both resultSelection and result'))).toBe(true);
   });
 
   it('rejects batch @resolveTo keysArg whose root is not a source field argument', () => {

@@ -1,4 +1,5 @@
 import { GraphQLError, Kind, parse, type ASTNode, type FieldDefinitionNode } from 'graphql';
+import { topLevelJsonSelectionArgNames } from '@graphql-mesh/json-selection';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 import { suggestionList } from '../suggestionList/index.js';
 import { validateResolveToShape } from './resolve-to-args.js';
@@ -11,6 +12,8 @@ export type ResolveToLike = {
   /** Kept as unknown so join__directive and direct paths share the same shape checks. */
   sourceArgs?: unknown;
   additionalArgs?: unknown;
+  resultSelection?: string;
+  result?: string;
   keyField?: string;
   keysArg?: string;
   valueKeyField?: string;
@@ -36,6 +39,9 @@ export function collectResolveToLike(
           typeof args.sourceFieldName === 'string' ? args.sourceFieldName : undefined,
         sourceArgs: args.sourceArgs,
         additionalArgs: args.additionalArgs,
+        result: typeof args.result === 'string' ? args.result : undefined,
+        resultSelection:
+          typeof args.resultSelection === 'string' ? args.resultSelection : undefined,
         keyField: typeof args.keyField === 'string' ? args.keyField : undefined,
         keysArg: typeof args.keysArg === 'string' ? args.keysArg : undefined,
         valueKeyField: typeof args.valueKeyField === 'string' ? args.valueKeyField : undefined,
@@ -166,13 +172,42 @@ export function validateResolveToDirectives(opts: {
         'arguments' in fieldDef && fieldDef.arguments
           ? fieldDef.arguments.map(arg => arg.name.value)
           : [];
-      if (resolveToDirective.sourceArgs && typeof resolveToDirective.sourceArgs === 'object') {
+      if (
+        resolveToDirective.sourceArgs &&
+        typeof resolveToDirective.sourceArgs === 'object' &&
+        !Array.isArray(resolveToDirective.sourceArgs)
+      ) {
         for (const argName in resolveToDirective.sourceArgs as Record<string, unknown>) {
           const parsedPath = parseResolveToArgPath(argName);
           if (!parsedPath) {
             continue;
           }
           const topArgName = parsedPath[0]!;
+          if (!argOfFields.includes(topArgName)) {
+            const suggestions = suggestionList(topArgName, argOfFields);
+            const suggestionStr = suggestions.length
+              ? ` Did you mean "${suggestions.join(' or ')}"?`
+              : '';
+            errors.push(
+              new GraphQLError(
+                `@resolveTo on ${locationLabel} references unknown argument ${topArgName} in field ${fieldName} of subgraph ${subgraphName}${suggestionStr}`,
+                {
+                  nodes: astNode || undefined,
+                  extensions: { code: 'INVALID_RESOLVE_TO_DIRECTIVE' },
+                },
+              ),
+            );
+          }
+        }
+      }
+      if (
+        typeof resolveToDirective.sourceArgs === 'string' &&
+        resolveToDirective.sourceArgs.trim()
+      ) {
+        const jsonArgNames = new Set(
+          topLevelJsonSelectionArgNames(resolveToDirective.sourceArgs.trim()),
+        );
+        for (const topArgName of jsonArgNames) {
           if (!argOfFields.includes(topArgName)) {
             const suggestions = suggestionList(topArgName, argOfFields);
             const suggestionStr = suggestions.length

@@ -8547,6 +8547,7 @@ __metadata:
   dependencies:
     "@graphql-hive/gateway-runtime": "npm:^3.0.0"
     "@graphql-mesh/fusion-runtime": "workspace:*"
+    "@graphql-mesh/json-selection": "workspace:*"
     "@graphql-mesh/string-interpolation": "npm:^0.5.18"
     "@graphql-mesh/utils": "npm:^0.107.3"
     "@graphql-tools/delegate": "workspace:*"
@@ -10742,6 +10743,7 @@ __metadata:
   dependencies:
     "@apollo/client": "npm:^4.3.8"
     "@graphql-hive/pubsub": "npm:^3.0.0"
+    "@graphql-mesh/json-selection": "workspace:*"
     "@graphql-mesh/string-interpolation": "workspace:*"
     "@graphql-tools/batch-delegate": "workspace:*"
     "@graphql-tools/delegate": "workspace:*"

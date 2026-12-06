@@ -71,6 +71,7 @@ import { executeSubscription, findRootSubscription } from './execute/resolveTo/s
 import {
   coerceProjectedResolveToLeaf,
   extractResolveToResult,
+  extractResolveToResultFromSelection,
   parseResolveToResultSegments,
   prepareResolveToWriteValue,
   resolveToHopReturnType,
@@ -86,6 +87,11 @@ import {
   parseResolveToArgPath,
   templatesNeedFieldArgs,
 } from './plan/resolveTo/args.js';
+import {
+  applyResolveToJsonSelection,
+  isResolveToDottedResultSelection,
+  resolveToJsonSelectionsNeedFieldArgs,
+} from './plan/resolveTo/jsonSelection.js';
 import {
   copyPlanResolvedFields,
   isPlanResolvedField,
@@ -3277,8 +3283,10 @@ function executeFetchNode(
       argsFromParent,
       argsFromFieldArgs,
       sourceArgTemplates,
+      sourceArgsJsonSelection,
       clientFieldNode,
       resultPath,
+      resultSelection,
       operation: sourceOperation,
     } = node.resolveToWrite;
     const sourceField = node.rootField;
@@ -3356,7 +3364,9 @@ function executeFetchNode(
     if (!parentsWithPaths.length) {
       return;
     }
-    const needsFieldArgs = templatesNeedFieldArgs(sourceArgTemplates);
+    const needsFieldArgs =
+      templatesNeedFieldArgs(sourceArgTemplates) ||
+      resolveToJsonSelectionsNeedFieldArgs(sourceArgsJsonSelection, resultSelection);
     let fieldArgs: Record<string, any> = {};
     if (
       clientFieldNode &&
@@ -3431,6 +3441,7 @@ function executeFetchNode(
       parent: Record<string, any>,
       gatewayPaths: Array<Array<string | number>>,
       value: any,
+      selectionResolverData?: Record<string, any>,
     ) => {
       const pushFieldError = (raw: unknown) => {
         const gqlErr = errorFromFetchThrow(raw, node.subschema, responseKey, sourceField);
@@ -3485,7 +3496,19 @@ function executeFetchNode(
       }
       // Extract first (list projection + index walk), then harvest embedded
       // GraphQLError leaves along the gateway path and re-annotate / coerce.
-      const extracted = extractResolveToResult(value, resultPath);
+      const extracted = resultSelection
+        ? extractResolveToResultFromSelection(
+            value,
+            resultSelection,
+            selectionResolverData ?? {
+              root: parent,
+              args: fieldArgs,
+              context: ctx.contextValue,
+              info: { returnType: gatewayFieldType },
+              env: typeof process !== 'undefined' ? process.env : {},
+            },
+          )
+        : extractResolveToResult(value, resultPath);
       if (extracted instanceof Error) {
         pushFieldError(extracted);
         return;
@@ -3530,7 +3553,7 @@ function executeFetchNode(
       // wrapper object, not the projected child). Coerce once before marking
       // LOCAL_ROOT_LEAF so projection does not serialize wire as internal.
       if (
-        resultPath &&
+        (resultPath || (resultSelection && isResolveToDottedResultSelection(resultSelection))) &&
         written != null &&
         gatewayFieldType != null &&
         isLeafOutputType(gatewayFieldType)
@@ -3597,22 +3620,20 @@ function executeFetchNode(
         returnType: gatewayFieldType,
       };
       const args: Record<string, any> = {};
+      const resolverData = {
+        root: rootArgSource,
+        args: fieldArgs,
+        context: ctx.contextValue,
+        info: interpolationInfo,
+        env: typeof process !== 'undefined' ? process.env : {},
+      };
       if (sourceArgTemplates && Object.keys(sourceArgTemplates).length) {
-        // Same resolverData shape as classic additionalResolvers / deeplySetArgs.
-        const resolverData = {
-          root: rootArgSource,
-          args: fieldArgs,
-          context: ctx.contextValue,
-          info: interpolationInfo,
-          env: typeof process !== 'undefined' ? process.env : {},
-        };
         for (const [argPath, template] of Object.entries(sourceArgTemplates)) {
           deepSetPath(args, argPath, evaluateResolveToArgValue(template, resolverData));
         }
       } else {
         if (argsFromParent) {
           for (const [argName, parentKey] of Object.entries(argsFromParent)) {
-            // Flat key or dotted path (`account.id`) from plan-time templates.
             args[argName] = parentKey.includes('.')
               ? parentKey
                   .split('.')
@@ -3627,6 +3648,14 @@ function executeFetchNode(
                   .split('.')
                   .reduce((cur: any, seg) => (cur == null ? cur : cur[seg]), fieldArgs)
               : fieldArgs[argsKey];
+          }
+        }
+        if (sourceArgsJsonSelection?.trim()) {
+          const mapped = applyResolveToJsonSelection(sourceArgsJsonSelection, resolverData);
+          if (mapped != null && typeof mapped === 'object' && !Array.isArray(mapped)) {
+            Object.assign(args, mapped);
+          } else if (mapped !== undefined) {
+            deepSetPath(args, 'input', mapped);
           }
         }
       }
@@ -3649,7 +3678,7 @@ function executeFetchNode(
             returnType: hopReturnType,
             skipTypeMerging: true,
           }),
-        value => writeResolveTo(parent, gatewayPaths, value),
+        value => writeResolveTo(parent, gatewayPaths, value, resolverData),
         err => {
           const gqlErr = errorFromFetchThrow(err, node.subschema, responseKey, sourceField);
           for (const gatewayPath of gatewayPaths) {

@@ -1,5 +1,11 @@
 import { getInterpolationKeys, stringInterpolator } from '@graphql-mesh/string-interpolation';
 import type { ResolveToPlanConfig } from './config.js';
+import {
+  isResolveToJsonSourceArgs,
+  joinKeyFieldFromBatchSourceArgs,
+  resolveToJsonSourceArgsUsesBatch,
+  validateResolveToJsonSourceArgsMix,
+} from './jsonSelection.js';
 
 export type ResolveToArgPrimitive = string | number | boolean | null;
 
@@ -465,18 +471,36 @@ export function validateResolveToConfig(
   const hasKeyField = Boolean(resolveTo.keyField);
   const hasKeysArg = Boolean(resolveTo.keysArg);
   const hasValueKeyField = Boolean(resolveTo.valueKeyField);
+  const sourceArgsJsonBatch =
+    isResolveToJsonSourceArgs(resolveTo.sourceArgs) &&
+    resolveToJsonSourceArgsUsesBatch(resolveTo.sourceArgs);
+  const isLegacyBatch = hasKeysArg && hasKeyField;
+  const isBatchHop = isLegacyBatch || sourceArgsJsonBatch;
 
-  if (hasKeyField && !hasKeysArg) {
+  if (
+    sourceArgsJsonBatch &&
+    !hasKeyField &&
+    isResolveToJsonSourceArgs(resolveTo.sourceArgs) &&
+    !joinKeyFieldFromBatchSourceArgs(resolveTo.sourceArgs)
+  ) {
     errors.push(
-      `@resolveTo on ${locationLabel} specifies keyField without keysArg; batch @resolveTo requires both keyField and keysArg`,
+      `@resolveTo on ${locationLabel} uses $batch in sourceArgs without a join key; set keyField or use $batch.<path>`,
     );
-  } else if (hasKeysArg && !hasKeyField) {
+  }
+  if (!sourceArgsJsonBatch) {
+    if (hasKeyField && !hasKeysArg) {
+      errors.push(
+        `@resolveTo on ${locationLabel} specifies a batch join key without keysArg; batch @resolveTo requires keysArg`,
+      );
+    } else if (hasKeysArg && !hasKeyField) {
+      errors.push(
+        `@resolveTo on ${locationLabel} specifies keysArg without keyField; batch @resolveTo requires a join key`,
+      );
+    }
+  }
+  if (hasValueKeyField && !isBatchHop) {
     errors.push(
-      `@resolveTo on ${locationLabel} specifies keysArg without keyField; batch @resolveTo requires both keyField and keysArg`,
-    );
-  } else if (hasValueKeyField && !hasKeysArg && !hasKeyField) {
-    errors.push(
-      `@resolveTo on ${locationLabel} specifies valueKeyField without keyField and keysArg; valueKeyField requires a batch @resolveTo`,
+      `@resolveTo on ${locationLabel} specifies valueKeyField without a batch @resolveTo configuration`,
     );
   }
 
@@ -484,8 +508,25 @@ export function validateResolveToConfig(
     errors.push(`@resolveTo on ${locationLabel} has invalid keysArg path "${resolveTo.keysArg}"`);
   }
 
-  validateArgMap(resolveTo.sourceArgs, locationLabel, 'sourceArgs', errors);
-  validateArgMap(resolveTo.additionalArgs, locationLabel, 'additionalArgs', errors);
+  if (isResolveToJsonSourceArgs(resolveTo.sourceArgs)) {
+    validateResolveToJsonSourceArgsMix(resolveTo.sourceArgs, locationLabel, errors);
+  } else {
+    validateArgMap(resolveTo.sourceArgs, locationLabel, 'sourceArgs', errors);
+  }
+  if (isResolveToJsonSourceArgs(resolveTo.additionalArgs)) {
+    if (resolveToJsonSourceArgsUsesBatch(resolveTo.additionalArgs)) {
+      errors.push(
+        `@resolveTo on ${locationLabel} uses $batch in additionalArgs; use sourceArgs for batch mapping`,
+      );
+    }
+  } else {
+    validateArgMap(resolveTo.additionalArgs, locationLabel, 'additionalArgs', errors);
+  }
+  if (resolveTo.resultSelection && resolveTo.result) {
+    errors.push(
+      `@resolveTo on ${locationLabel} sets both resultSelection and result; use one result mapping form`,
+    );
+  }
   return errors;
 }
 

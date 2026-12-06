@@ -34,6 +34,13 @@ import {
   type ResolveToArgPrimitive,
   type ResolveToArgValue,
 } from './args.js';
+import {
+  argsFromParentFromJsonSelection,
+  isResolveToDottedResultSelection,
+  parentPathsFromJsonSelection,
+  remoteFieldPathsFromResultJsonSelection,
+  topLevelResultFieldMappings,
+} from './jsonSelection.js';
 
 export {
   collectResolveToArgStrings,
@@ -64,10 +71,13 @@ export interface ResolveToPlanConfig {
   sourceName: string;
   sourceTypeName: string;
   sourceFieldName: string;
-  sourceArgs?: ResolveToArgMap;
-  /** Batch join: extra args merged beside the packed `keysArg` list. */
-  additionalArgs?: ResolveToArgMap;
+  /** Nested map (`{root.*}`) or string JSONSelection (`$this` / `$batch`). */
+  sourceArgs?: ResolveToArgMap | string;
+  /** Batch join: extra args (map or JSONSelection) merged beside packed keys / `$batch`. */
+  additionalArgs?: ResolveToArgMap | string;
   result?: string;
+  /** Connectors-style JSONSelection on the subgraph payload before write-back. */
+  resultSelection?: string;
   /** Classic selection override used instead of the client field selection. */
   sourceSelectionSet?: string;
   /**
@@ -401,6 +411,11 @@ export function resolveToWriteNeededParentPaths(
       }
     }
   }
+  if (write.sourceArgsJsonSelection) {
+    for (const parts of parentPathsFromJsonSelection(write.sourceArgsJsonSelection)) {
+      add(parts);
+    }
+  }
   return out;
 }
 
@@ -554,11 +569,75 @@ export function ensureSelectionContainsPath(
  * With `sourceSelectionSet` + `result`, inject the key under the result path
  * (`items { name id }`, not wrapper-level `id` beside `items`).
  */
+/**
+ * Rewrite client fields onto JSON resultSelection sources so the remote query
+ * asks for `displayName` when the client selects `name` mapped as
+ * `name: displayName`. Nested selections under the rewritten field are kept.
+ * Lookup uses the GraphQL field name (not the response alias) so
+ * `label: name` still maps through `name: displayName`.
+ */
+function rewriteClientSelectionForResultJson(
+  selectionSet: SelectionSetNode,
+  resultSelection: string,
+): SelectionSetNode {
+  const mappings = topLevelResultFieldMappings(resultSelection);
+  if (!Object.keys(mappings).length) {
+    return selectionSet;
+  }
+  return {
+    kind: Kind.SELECTION_SET,
+    selections: selectionSet.selections.map(sel => {
+      if (sel.kind !== Kind.FIELD) {
+        return sel;
+      }
+      const source = mappings[sel.name.value];
+      if (!source) {
+        return sel;
+      }
+      const parts = source.split('.').filter(Boolean);
+      if (!parts.length) {
+        return sel;
+      }
+      if (parts.length === 1) {
+        if (sel.name.value === parts[0]) {
+          return sel;
+        }
+        return {
+          ...sel,
+          // Remote response key is the source field; execute resultSelection maps
+          // it back onto the client response key.
+          alias: undefined,
+          name: { kind: Kind.NAME, value: parts[0]! },
+        };
+      }
+      // `person: payload.author` + `person { name }` → `payload { author { name } }`
+      let inner: SelectionSetNode | undefined = sel.selectionSet;
+      for (let i = parts.length - 1; i >= 1; i--) {
+        inner = {
+          kind: Kind.SELECTION_SET,
+          selections: [
+            {
+              kind: Kind.FIELD,
+              name: { kind: Kind.NAME, value: parts[i]! },
+              selectionSet: inner,
+            },
+          ],
+        };
+      }
+      return {
+        kind: Kind.FIELD,
+        name: { kind: Kind.NAME, value: parts[0]! },
+        selectionSet: inner,
+      };
+    }),
+  };
+}
+
 export function resolveToSourceSelection(
   clientSelectionSet: SelectionSetNode | undefined,
   resolveTo: Pick<
     ResolveToPlanConfig,
-    'result' | 'sourceSelectionSet' | 'resultType' | 'valueKeyField'
+    'result' | 'resultSelection' | 'sourceSelectionSet' | 'resultType' | 'valueKeyField'
   >,
 ): SelectionSetNode {
   let clientSelection: SelectionSetNode;
@@ -588,6 +667,17 @@ export function resolveToSourceSelection(
       parseResolveToResultPath(resolveTo.valueKeyField),
     );
   }
+  // JSON resultSelection reads source fields (e.g. `name: displayName`); fetch them
+  // and rewrite client response keys onto those source fields for the remote query.
+  if (resolveTo.resultSelection && !isResolveToDottedResultSelection(resolveTo.resultSelection)) {
+    clientSelection = rewriteClientSelectionForResultJson(
+      clientSelection,
+      resolveTo.resultSelection,
+    );
+    for (const path of remoteFieldPathsFromResultJsonSelection(resolveTo.resultSelection)) {
+      clientSelection = ensureSelectionContainsPath(clientSelection, path);
+    }
+  }
   if (resolveTo.resultType) {
     clientSelection = {
       kind: Kind.SELECTION_SET,
@@ -603,7 +693,13 @@ export function resolveToSourceSelection(
       ],
     };
   }
-  return wrapSelectionUnderResultPath(clientSelection, resolveTo.result);
+  // Dotted resultSelection wraps the remote selection like classic `result`.
+  const wrapPath =
+    resolveTo.result ??
+    (resolveTo.resultSelection && isResolveToDottedResultSelection(resolveTo.resultSelection)
+      ? resolveTo.resultSelection
+      : undefined);
+  return wrapSelectionUnderResultPath(clientSelection, wrapPath);
 }
 
 /** Client selection + optional valueKeyField, then wrap under `result`. */
