@@ -44,7 +44,15 @@ export function applyArrowMethods(methods: readonly string[], value: any): any {
     }
     if (method === 'size') {
       if (Array.isArray(val)) {
-        return val.length;
+        const desc = Object.getOwnPropertyDescriptor(val, 'length');
+        if (desc && typeof desc.value === 'number') {
+          return desc.value;
+        }
+        let n = 0;
+        while (Object.prototype.hasOwnProperty.call(val, n)) {
+          n++;
+        }
+        return n;
       }
       if (val && typeof val === 'object') {
         return Object.keys(val).length;

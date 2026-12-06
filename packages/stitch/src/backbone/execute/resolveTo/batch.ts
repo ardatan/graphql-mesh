@@ -670,7 +670,11 @@ export function executeResolveToBatchFetch(
       }
       const items = Array.isArray(payload) ? payload : payload == null ? [] : [payload];
       let perKey: any[];
-      if (valueKeyField) {
+      // Multi-field `$batch` identity is composite; valueKeyField matching by the
+      // join key alone would re-collapse parents that differ in another mapped field.
+      const multiFieldBatchIdentity =
+        batchFieldPathsFromJsonSelection(sourceArgsJsonSelection).length > 1;
+      if (valueKeyField && !multiFieldBatchIdentity) {
         const matchesByKey = new Map<any, any[]>();
         for (const item of items) {
           if (item instanceof Error) {

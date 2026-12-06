@@ -3470,25 +3470,28 @@ function planLocalFieldIsland(
       // `result` (`{ items { name id } }`, not `{ items { name } id }`), unless
       // `sourceSelectionSet` supplies the full remote selection. Prefer the
       // abstract-result wrapper when schemas are available.
-      const sourceSelection = resolveTo.sourceSelectionSet
-        ? resolveToSourceSelection(
-            fieldNode.selectionSet,
-            resolveTo.resultSelection ? { ...resolveTo, result: undefined } : resolveTo,
-          )
-        : resolveToBatchSourceSelection(
-            fieldNode.selectionSet,
-            resolveTo.resultSelection ? undefined : resolveTo.result,
-            resolveTo.valueKeyField,
-            {
-              schema,
-              sourceSchema: remoteFieldSchema ?? subschema.schema,
-              sourceTypeName: resolveTo.sourceTypeName,
-              sourceFieldName: remoteFieldName,
-              targetTypeName: parentTypeName,
-              targetFieldName: fieldNode.name.value,
-              resultType: resolveTo.resultType,
-            },
-          );
+      // JSON resultSelection must go through resolveToSourceSelection so remote
+      // source fields (e.g. `name: displayName`) are fetched on BatchFetch hops.
+      const sourceSelection =
+        resolveTo.sourceSelectionSet || resolveTo.resultSelection
+          ? resolveToSourceSelection(
+              fieldNode.selectionSet,
+              resolveTo.resultSelection ? { ...resolveTo, result: undefined } : resolveTo,
+            )
+          : resolveToBatchSourceSelection(
+              fieldNode.selectionSet,
+              resolveTo.result,
+              resolveTo.valueKeyField,
+              {
+                schema,
+                sourceSchema: remoteFieldSchema ?? subschema.schema,
+                sourceTypeName: resolveTo.sourceTypeName,
+                sourceFieldName: remoteFieldName,
+                targetTypeName: parentTypeName,
+                targetFieldName: fieldNode.name.value,
+                resultType: resolveTo.resultType,
+              },
+            );
       const keysArgTop = resolveTo.keysArg
         ? parseResolveToArgPath(resolveTo.keysArg)![0]!
         : undefined;
@@ -4323,33 +4326,35 @@ function mergeLocalFieldHops(
       batchClientWithOccurrenceRunIfGates(incoming),
     );
     const rtb = existing.resolveToBatch;
-    const sourceSelection = rtb.sourceSelectionSet
-      ? resolveToSourceSelection(mergedClient.selectionSet, {
-          result: rtb.resultPath,
-          sourceSelectionSet: rtb.sourceSelectionSet,
-          resultType: rtb.resultType,
-          valueKeyField: rtb.valueKeyField,
-        })
-      : resolveToBatchSourceSelection(
-          mergedClient.selectionSet,
-          rtb.resultPath,
-          rtb.valueKeyField,
-          {
-            schema,
-            sourceSchema: resolveToHopSourceSchema(
-              existing.subschema,
-              rtb.sourceTypeName,
-              rtb.rootField.name.value,
-            ),
-            sourceTypeName: rtb.sourceTypeName,
-            sourceFieldName: rtb.rootField.name.value,
-            targetTypeName: rtb.parentTypeName,
-            targetFieldName: rtb.clientFieldNode?.name.value ?? rtb.responseKey,
-            // Only the configured resultType — never infer gatewayReturnTypeName
-            // (scalar Book.tag → tags:[String] must not become `... on String`).
+    const sourceSelection =
+      rtb.sourceSelectionSet || rtb.resultSelection
+        ? resolveToSourceSelection(mergedClient.selectionSet, {
+            result: rtb.resultSelection ? undefined : rtb.resultPath,
+            resultSelection: rtb.resultSelection,
+            sourceSelectionSet: rtb.sourceSelectionSet,
             resultType: rtb.resultType,
-          },
-        );
+            valueKeyField: rtb.valueKeyField,
+          })
+        : resolveToBatchSourceSelection(
+            mergedClient.selectionSet,
+            rtb.resultPath,
+            rtb.valueKeyField,
+            {
+              schema,
+              sourceSchema: resolveToHopSourceSchema(
+                existing.subschema,
+                rtb.sourceTypeName,
+                rtb.rootField.name.value,
+              ),
+              sourceTypeName: rtb.sourceTypeName,
+              sourceFieldName: rtb.rootField.name.value,
+              targetTypeName: rtb.parentTypeName,
+              targetFieldName: rtb.clientFieldNode?.name.value ?? rtb.responseKey,
+              // Only the configured resultType - never infer gatewayReturnTypeName
+              // (scalar Book.tag → tags:[String] must not become `... on String`).
+              resultType: rtb.resultType,
+            },
+          );
     const mergedContinue =
       existing.continue && incoming.continue
         ? ({
@@ -4731,31 +4736,33 @@ function unionAbstractResolveToSelectionsOntoConcrete(
           batchClientWithOccurrenceRunIfGates(absorbed),
           clientFieldWithOccurrenceRunIfGates(abstract),
         );
-        const sourceSelection = rtb.sourceSelectionSet
-          ? resolveToSourceSelection(mergedClient.selectionSet, {
-              result: rtb.resultPath,
-              sourceSelectionSet: rtb.sourceSelectionSet,
-              resultType: rtb.resultType,
-              valueKeyField: rtb.valueKeyField,
-            })
-          : resolveToBatchSourceSelection(
-              mergedClient.selectionSet,
-              rtb.resultPath,
-              rtb.valueKeyField,
-              {
-                schema,
-                sourceSchema: resolveToHopSourceSchema(
-                  absorbed.subschema,
-                  rtb.sourceTypeName,
-                  rtb.rootField.name.value,
-                ),
-                sourceTypeName: rtb.sourceTypeName,
-                sourceFieldName: rtb.rootField.name.value,
-                targetTypeName: rtb.parentTypeName,
-                targetFieldName: rtb.clientFieldNode?.name.value ?? rtb.responseKey,
+        const sourceSelection =
+          rtb.sourceSelectionSet || rtb.resultSelection
+            ? resolveToSourceSelection(mergedClient.selectionSet, {
+                result: rtb.resultSelection ? undefined : rtb.resultPath,
+                resultSelection: rtb.resultSelection,
+                sourceSelectionSet: rtb.sourceSelectionSet,
                 resultType: rtb.resultType,
-              },
-            );
+                valueKeyField: rtb.valueKeyField,
+              })
+            : resolveToBatchSourceSelection(
+                mergedClient.selectionSet,
+                rtb.resultPath,
+                rtb.valueKeyField,
+                {
+                  schema,
+                  sourceSchema: resolveToHopSourceSchema(
+                    absorbed.subschema,
+                    rtb.sourceTypeName,
+                    rtb.rootField.name.value,
+                  ),
+                  sourceTypeName: rtb.sourceTypeName,
+                  sourceFieldName: rtb.rootField.name.value,
+                  targetTypeName: rtb.parentTypeName,
+                  targetFieldName: rtb.clientFieldNode?.name.value ?? rtb.responseKey,
+                  resultType: rtb.resultType,
+                },
+              );
         const rootField: FieldNode = {
           ...rtb.rootField,
           selectionSet: sourceSelection.selections.length ? sourceSelection : undefined,

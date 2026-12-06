@@ -246,7 +246,8 @@ export function evalPath(path: string, root: any, extras: JSONSelectionExtras): 
       return Array.isArray(left) ? left[0] : left;
     }
     if (method === 'size') {
-      if (Array.isArray(left)) return left.length;
+      const arrLen = arrayLikeLength(left);
+      if (arrLen != null) return arrLen;
       if (left && typeof left === 'object') return Object.keys(left).length;
       if (typeof left === 'string') return left.length;
       return 0;
@@ -898,11 +899,32 @@ function parseMatchValue(
   }
 }
 
+/** Own `length` for array-likes, bypassing Proxy get traps that project a `length` field. */
+function arrayLikeLength(value: unknown): number | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const desc = Object.getOwnPropertyDescriptor(value, 'length');
+  if (desc && typeof desc.value === 'number') {
+    return desc.value;
+  }
+  let n = 0;
+  while (Object.prototype.hasOwnProperty.call(value, n)) {
+    n++;
+  }
+  return n;
+}
+
 function evalSubSelection(selection: string, root: any, extras: JSONSelectionExtras): any {
   if (Array.isArray(root)) {
-    // Use Array.prototype.map.call so a Proxy that projects parent `map` fields
-    // (e.g. stitch `$batch`) does not break whole-array sub-selections.
-    return Array.prototype.map.call(root, (item: any) => evalSubSelection(selection, item, extras));
+    // Index walk + own length so Proxies that project parent `map`/`length`
+    // fields (e.g. stitch `$batch`) do not break whole-array sub-selections.
+    const n = arrayLikeLength(root) ?? 0;
+    const out: any[] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      out[i] = evalSubSelection(selection, root[i], extras);
+    }
+    return out;
   }
   const tokens = tokenizeSelection(selection);
   // Apollo: a lone path root like `$.products { id }` is the field value itself,

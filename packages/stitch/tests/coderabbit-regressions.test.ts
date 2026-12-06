@@ -643,6 +643,29 @@ describe('CodeRabbit stitch regressions', () => {
       expect(resolveToBatchVar([{ id: 'a' }, { id: 'b' }]).length).toBe(2);
     });
 
+    it('keeps $batch->size as batch cardinality when parents own length', () => {
+      const parents = [
+        { length: 10, id: 'a' },
+        { length: 20, id: 'b' },
+      ];
+      expect(
+        applyResolveToJsonSelection(
+          'n: $batch->size',
+          { root: {}, args: {}, context: {}, env: {} },
+          {},
+          parents,
+        ),
+      ).toEqual({ n: 2 });
+      expect(
+        applyResolveToJsonSelection(
+          'ids: $batch { id }',
+          { root: {}, args: {}, context: {}, env: {} },
+          {},
+          parents,
+        ),
+      ).toEqual({ ids: [{ id: 'a' }, { id: 'b' }] });
+    });
+
     it('collects remote fields read by JSON resultSelection', () => {
       const { remoteFieldPathsFromResultJsonSelection, topLevelResultFieldMappings } =
         jest.requireActual('../src/backbone/plan/resolveTo/jsonSelection.js');
