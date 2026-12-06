@@ -582,10 +582,10 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         docLink('/v2/directives', 'Directives'),
       ];
       focus =
-        'Shared Mesh $ variables and -> methods across string interpolation, JSONSelection, @resolveTo, and Connect templates (Apollo ?? / ?! versus Mesh :default).';
+        'Shared Mesh $ variables and -> methods across string interpolation, JSONSelection, @resolveTo, and Connect templates (Apollo ?? / ?! / ->match fallbacks in JSONSelection).';
       task =
         taskHint?.trim() ||
-        'Choose the correct $ binders and -> methods (or Mesh :default / pipe modifiers in braced templates) for the described Mesh mapping.';
+        'Choose the correct $ binders and -> methods for the described Mesh mapping; use Apollo ?? / ?! / ->match for JSONSelection fallbacks.';
     } else if (leaf === 'selection-mapping') {
       related = [
         docLink('/v2/guides/interpolation', 'Variables and methods'),

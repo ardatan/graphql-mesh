@@ -24,21 +24,20 @@ This page is the shared reference for `$` variables and `->` methods. Protocol /
 guidance stays on [Selection mapping](/v2/guides/selection-mapping).
 
 <Callout type="info">
-  Prefer Apollo-aligned JSONSelection forms (`$args`, `$this`, `??`, `?!`, `->...`) in new examples.
-  Mesh-only `:default` and `|` pipe modifiers remain supported in braced string templates; they are
-  not Connectors JSONSelection.
+  v2 docs use Apollo-compatible forms only (`$args`, `$this`, `->...`, `??`, `?!`, `->match`). Put
+  fallbacks in JSONSelection with those operators (see [Fallbacks](#fallbacks)).
 </Callout>
 
 ## Two syntax surfaces
 
 | Surface                         | Looks like                                              | Engine                                                          |
 | ------------------------------- | ------------------------------------------------------- | --------------------------------------------------------------- |
-| Mesh string interpolation       | `{$args.id}`, `{$env.API_HOST:localhost}`               | `@graphql-mesh/string-interpolation`                            |
+| Mesh string interpolation       | `{$args.id}`, `{$env.API_HOST}`                         | `@graphql-mesh/string-interpolation`                            |
 | JSONSelection                   | `id: $this.authorId`, `$args.ids->first`, `$($.x ?? 0)` | `@graphql-mesh/json-selection` (`applySelection`)               |
 | Connect http / header templates | `GET: "/items/{$args.id}"`                              | Connect resolves `{$...}` exprs, then Mesh string interpolation |
 
 Braced Mesh templates and JSONSelection share variable names (`$args`, `$this`, ...) but **not**
-every operator. Fallbacks differ (see [Fallbacks](#fallbacks)).
+every operator. `??` / `?!` / `->match` run in JSONSelection only (see [Fallbacks](#fallbacks)).
 
 ## Variables
 
@@ -92,7 +91,7 @@ Connectors
 
 ```text
 Authorization: {$request.headers.authorization->first}
-X-Tenant: {$request.headers.x-tenant->first:anonymous}
+X-Tenant: {$request.headers.x-tenant->first}
 Forwarded: {$request.headers.x-forwarded-for}
 ```
 
@@ -202,19 +201,15 @@ For braced templates only, Mesh peels trailing no-arg `->first` / `->last` / `->
 
 ## Fallbacks
 
-Apollo Connectors JSONSelection does **not** have `:default`. Mesh keeps a separate default syntax
-for braced string templates.
+Use Apollo Connectors fallback operators in **JSONSelection** (`@graphql-mesh/json-selection`
+`applySelection`), including `@connect` `selection` / `http.body` and `@resolveTo` string
+`sourceArgs` / `resultSelection`:
 
-### Apollo-aligned (JSONSelection)
-
-| Form                            | Engine                         | Meaning                                              |
-| ------------------------------- | ------------------------------ | ---------------------------------------------------- |
-| `$($.path ?? fallback)`         | `@graphql-mesh/json-selection` | Nullish coalesce (`null` or `undefined` -> fallback) |
-| `$($.path ?! fallback)`         | `@graphql-mesh/json-selection` | Only missing / `undefined` (None); JSON `null` stays |
-| `->match([...], [@, fallback])` | `@graphql-mesh/json-selection` | Default match arm when no key matches                |
-
-Use these inside `@connect` `selection` / `http.body` and `@resolveTo` string `sourceArgs` /
-`resultSelection`. Prefer them in new JSONSelection examples.
+| Form                            | Meaning                                              |
+| ------------------------------- | ---------------------------------------------------- |
+| `$($.path ?? fallback)`         | Nullish coalesce (`null` or `undefined` -> fallback) |
+| `$($.path ?! fallback)`         | Only missing / `undefined` (None); JSON `null` stays |
+| `->match([...], [@, fallback])` | Default match arm when no key matches                |
 
 ```text
 $($.title ?? "untitled")
@@ -222,37 +217,14 @@ $($args.limit ?! 10)
 $status->match([200, "ok"], [@, "error"])
 ```
 
-### Mesh-specific (string interpolation)
+Braced Mesh string templates (`{$args.x}`, `{$env.X}`, `{$request.headers.x->first}` in
+`operationHeaders`, `pubsubTopic`, object-form `sourceArgs` values, and Connect `http` path / header
+strings) do **not** evaluate `??`, `?!`, or `->match`. When a fallback is required, map the value in
+JSONSelection (or supply it from GraphQL args / `$env`) instead of inventing template-local syntax.
 
-| Form                                     | Engine                               | Meaning                                               |
-| ---------------------------------------- | ------------------------------------ | ----------------------------------------------------- |
-| `{path:default}` / `{$path:default}`     | `@graphql-mesh/string-interpolation` | If the lookup is missing (`undefined`), use `default` |
-| `{path\|modifier}` / `{$path\|modifier}` | `@graphql-mesh/string-interpolation` | Pipe modifiers after the value (or after `:default`)  |
-
-`:default` is **only** for braced Mesh string templates. It does **not** run inside JSONSelection
-(`applySelection`). A Connect `http` path may still peel Mesh `:default` from a `{$path:default}`
-body when the expression has **no** `->` (Connect `splitMeshTemplateDefault`); expressions that
-include `->` do not get that peel. Prefer `->first` plus a Mesh `:default` only in braced header /
-topic templates, for example `{$request.headers.x-tenant->first:anonymous}`.
-
-Built-in pipe modifiers from string interpolation:
-
-| Modifier                            | Role                                                                       |
-| ----------------------------------- | -------------------------------------------------------------------------- |
-| `uppercase` / `lowercase` / `title` | Case transforms                                                            |
-| `path_head` / `path_rest`           | Split `Type/id` on the first `/`                                           |
-| `date` / `hash` / `base64`          | Registered on the shared `stringInterpolator` instance                     |
-| `preEncoded`                        | Connect path-only: skip double-encoding for already-encoded URI components |
-
-```text
-{$env.API_HOST:localhost}
-{$args.title|uppercase}
-{$request.headers.authorization->first|uppercase}
-```
-
-When both an Apollo form and a Mesh form could express a fallback, prefer the Apollo-aligned
-JSONSelection form in selections and `@resolveTo` string args. Keep `:default` / `|` for braced Mesh
-templates (headers, topics, env defaults).
+Connect `http` path bodies that already contain `->` or `[` are evaluated with `evalPath`, so Apollo
+`->match` (and `??` inside `$()`) can appear there when the expression is a Connectors method chain.
+A bare `{$env.API_HOST ?? "localhost"}` without `->` / `[` is not evaluated as JSONSelection.
 
 ## Legacy syntax map
 
