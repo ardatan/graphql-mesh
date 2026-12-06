@@ -169,6 +169,35 @@ export function toConnectPathTemplate(path: string | undefined | null): string {
 }
 
 /**
+ * Promote a whole-string dotted header template to Connect `from:`.
+ * Linear scan (no greedy regex): only a single unmodified
+ * `{$context.headers.X}` / `{$request.headers.X}` body is accepted.
+ */
+export function tryPromoteIncomingHeaderFromTemplate(interpolated: string): string | undefined {
+  const prefixes = ['{$context.headers.', '{$request.headers.'] as const;
+  for (const prefix of prefixes) {
+    if (!interpolated.startsWith(prefix) || !interpolated.endsWith('}')) {
+      continue;
+    }
+    const name = interpolated.slice(prefix.length, -1);
+    if (
+      name.length === 0 ||
+      name.includes('[') ||
+      name.includes(']') ||
+      name.includes('{') ||
+      name.includes('}') ||
+      name.includes(':') ||
+      name.includes('|') ||
+      name.includes('->')
+    ) {
+      continue;
+    }
+    return name;
+  }
+  return undefined;
+}
+
+/**
  * Read GraphQL-name → JSON-value remaps from `@enum` (or enum `.value` ≠ `.name`).
  * Used to emit Apollo `$args.x->match(...)` so Router remaps without Mesh `@enum`.
  */
@@ -512,11 +541,11 @@ export function headersToConnectMappings(
   const mapped: Array<{ name: string; value?: string; from?: string }> = [];
   for (const [name, value] of entries) {
     const interpolated = toConnectPathTemplate(String(value));
-    // `{context.headers.X}` / `{$request.headers.X}` (dotted only) -> from: "X"
-    // Bracket / arrow forms stay as value: templates for Mesh stringInterpolator.
-    const fromMatch = interpolated.match(/^\{\$(?:context|request)\.headers\.(.+)\}$/);
-    if (fromMatch && !fromMatch[1].includes('[') && !fromMatch[1].includes('->')) {
-      mapped.push({ name, from: fromMatch[1] });
+    // Single unmodified `{$context.headers.X}` / `{$request.headers.X}` -> from: "X".
+    // Compound templates, brackets, arrows, `:default`, and `|modifier` stay as value:.
+    const fromHeader = tryPromoteIncomingHeaderFromTemplate(interpolated);
+    if (fromHeader != null) {
+      mapped.push({ name, from: fromHeader });
       continue;
     }
     if (isDefaultJsonHttpHeader(name, interpolated)) {
