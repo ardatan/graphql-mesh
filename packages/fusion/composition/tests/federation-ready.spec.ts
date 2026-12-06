@@ -176,8 +176,8 @@ describe('importMeshDirectives / Connectors compose', () => {
 
         directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @composeDirective(name: String!) repeatable on SCHEMA
-        directive @pubsubOperation(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
-        directive @pubsubPublish(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+        directive @pubsubOperation(subgraph: String, pubsubTopic: String!) on FIELD_DEFINITION
+        directive @pubsubPublish(subgraph: String, pubsubTopic: String!) on FIELD_DEFINITION
 
         type Query {
           hello: String
@@ -213,8 +213,8 @@ describe('importMeshDirectives / Connectors compose', () => {
 
         directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @composeDirective(name: String!) repeatable on SCHEMA
-        directive @pubsubOperation(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
-        directive @pubsubPublish(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+        directive @pubsubOperation(subgraph: String, pubsubTopic: String!) on FIELD_DEFINITION
+        directive @pubsubPublish(subgraph: String, pubsubTopic: String!) on FIELD_DEFINITION
 
         type Query {
           hello: String
@@ -233,8 +233,8 @@ describe('importMeshDirectives / Connectors compose', () => {
   it('does not auto-import unlinked @pubsubOperation / @pubsubPublish under core/v0.1', () => {
     const schema = buildSchema(
       /* GraphQL */ `
-        directive @pubsubOperation(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
-        directive @pubsubPublish(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+        directive @pubsubOperation(subgraph: String, pubsubTopic: String!) on FIELD_DEFINITION
+        directive @pubsubPublish(subgraph: String, pubsubTopic: String!) on FIELD_DEFINITION
 
         type Query {
           hello: String
@@ -263,7 +263,7 @@ describe('importMeshDirectives / Connectors compose', () => {
 
         directive @link(url: String!, import: [String]) repeatable on SCHEMA
         directive @composeDirective(name: String!) repeatable on SCHEMA
-        directive @pubsubOperation(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+        directive @pubsubOperation(subgraph: String, pubsubTopic: String!) on FIELD_DEFINITION
         directive @example(subgraph: String, value: String) repeatable on OBJECT
 
         type Query {

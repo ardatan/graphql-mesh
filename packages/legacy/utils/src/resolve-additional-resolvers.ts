@@ -20,7 +20,7 @@ import lodashGet from 'lodash.get';
 import toPath from 'lodash.topath';
 import type { PubSub } from '@graphql-hive/pubsub';
 import { process } from '@graphql-mesh/cross-helpers';
-import { applySelection } from '@graphql-mesh/json-selection';
+import { applySelection, type PubSubDirectiveArgs } from '@graphql-mesh/json-selection';
 import type { MeshContext } from '@graphql-mesh/runtime';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { type ImportFn, type YamlConfig } from '@graphql-mesh/types';
@@ -31,6 +31,8 @@ import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { loadFromModuleExportExpression } from './load-from-module-export-expression.js';
 import { normalizeResolveToArgs } from './resolve-to-normalize.js';
 import { withFilter } from './with-filter.js';
+
+export type { PubSubDirectiveArgs } from '@graphql-mesh/json-selection';
 
 function getTypeByPath(type: GraphQLType, path: string[]): GraphQLNamedType {
   if ('ofType' in type) {
@@ -293,13 +295,10 @@ function generateValuesFromResultsByKey(
   };
 }
 
-export interface PubSubOperationOptions {
-  pubsubTopic: string;
+export interface PubSubOperationOptions extends PubSubDirectiveArgs {
   pubsub?: PubSub;
   filterBy?: string;
   result?: string;
-  /** Optional JSONSelection mapping the bus payload to the GraphQL field value. */
-  selection?: string;
 }
 
 /**
