@@ -54,7 +54,18 @@ function getRequestHeaderValues(data, name) {
 
   const requestHeaders = context.request?.headers;
   if (requestHeaders != null && typeof requestHeaders.get === 'function') {
-    return headerValuesFromFetchHeaders(requestHeaders, name);
+    const fromFetch = headerValuesFromFetchHeaders(requestHeaders, name);
+    if (fromFetch.length > 0) {
+      return fromFetch;
+    }
+    // Fall through: gateways often set plain `context.headers` while
+    // `context.request` is a Fetch Request whose Headers bag may omit values
+    // that were copied onto the plain object (e.g. WS upgrade / plugin inject).
+  } else if (requestHeaders != null && typeof requestHeaders === 'object') {
+    const fromRequestPlain = headerValuesFromPlainObject(requestHeaders, name);
+    if (fromRequestPlain.length > 0) {
+      return fromRequestPlain;
+    }
   }
 
   if (context.headers != null && typeof context.headers === 'object') {

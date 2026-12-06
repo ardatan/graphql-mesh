@@ -296,6 +296,29 @@ export function encodePathTemplateValue(
   }
 }
 
+/**
+ * Stringify an interpolated Connect template value. Header lists from
+ * `{$request.headers.*}` join with `", "` (same as getInterpolatedHeadersFactory).
+ */
+function stringifyTemplateValue(value: unknown): string {
+  if (value == null) {
+    return '';
+  }
+  if (Array.isArray(value)) {
+    return value.join(', ');
+  }
+  return String(value);
+}
+
+function isEmptyTemplateValue(value: unknown): boolean {
+  return value == null || value === '' || (Array.isArray(value) && value.length === 0);
+}
+
+/** Incoming client request headers: Mesh interpolator, not Connectors `$request` / lookupVar. */
+function isIncomingRequestHeadersExpr(exprPath: string): boolean {
+  return /^request\.headers(?:\.|\[|$)/.test(exprPath);
+}
+
 function resolveTemplate(
   template: string,
   vars: {
@@ -319,10 +342,16 @@ function resolveTemplate(
   // `{$args.x->match(...)}` / `{$this["a.b"]}` - evaluate as Connectors exprs (Apollo parity).
   // Mesh `:default` after a path (e.g. `{$context.headers['x-port']:4001}`) is not Connectors
   // syntax; strip it for eval and apply when the looked-up value is empty.
+  // `{$request.headers…}` with brackets / `->` methods stays for Mesh stringInterpolator
+  // (lists + arrows + `:default`). Do not add a generic `$request` root to lookupVar;
+  // OpenAPI link `$request.path` / `$request.header` live on decorated response objects.
   resolved = resolved.replace(/\{\$([^{}]+)\}/g, (full, expr: string) => {
     const { path: exprWithDefault, defaultValue } = splitMeshTemplateDefault(expr);
     const { path: exprPath, allowPreEncoded } = splitPathPreEncodedModifier(exprWithDefault);
     if (!exprPath.includes('->') && !exprPath.includes('[')) {
+      return full;
+    }
+    if (isIncomingRequestHeadersExpr(exprPath)) {
       return full;
     }
     // Method chains (`->split` / `->get`) need the full evaluator - var-only
@@ -338,7 +367,7 @@ function resolveTemplate(
           },
         })
       : evalConnectorsVarExpr(`$${exprPath}`, vars);
-    if (value == null || value === '') {
+    if (isEmptyTemplateValue(value)) {
       if (defaultValue != null) {
         if (!options.encodeValues || shouldSkipPathEncode(exprPath, options.skipEncode)) {
           return defaultValue;
@@ -347,10 +376,11 @@ function resolveTemplate(
       }
       return '';
     }
+    const asString = stringifyTemplateValue(value);
     if (!options.encodeValues || shouldSkipPathEncode(exprPath, options.skipEncode)) {
-      return String(value);
+      return asString;
     }
-    return encodePathTemplateValue(String(value), { allowPreEncoded });
+    return encodePathTemplateValue(asString, { allowPreEncoded });
   });
   // Normalize remaining Connectors `{$args.x|base64}` / `{$context.headers['x-port']:4001}` to Mesh
   // `{args.x|base64}` / `{context.headers['x-port']:4001}` so stringInterpolator modifiers work.
@@ -374,7 +404,7 @@ function resolveTemplate(
       '',
     );
     const interpolated = stringInterpolator.parse(withoutPreEncoded, interpolateArgs);
-    return interpolated == null ? '' : String(interpolated);
+    return isEmptyTemplateValue(interpolated) ? '' : stringifyTemplateValue(interpolated);
   }
   // Encode each `{expr}` replacement individually (not the whole URL).
   // Absolute `@odata.id` follow-ups keep `_odataId` as a raw URL segment; other
@@ -383,12 +413,13 @@ function resolveTemplate(
   return meshForm.replace(/\{([^{}]+)\}/g, (_match, path: string) => {
     const { path: cleanPath, allowPreEncoded } = splitPathPreEncodedModifier(path);
     const value = stringInterpolator.parse(`{${cleanPath}}`, interpolateArgs);
-    if (value == null || value === '') {
+    if (isEmptyTemplateValue(value)) {
       return '';
     }
+    const asString = stringifyTemplateValue(value);
     return shouldSkipPathEncode(cleanPath, options.skipEncode)
-      ? String(value)
-      : encodePathTemplateValue(String(value), { allowPreEncoded });
+      ? asString
+      : encodePathTemplateValue(asString, { allowPreEncoded });
   });
 }
 

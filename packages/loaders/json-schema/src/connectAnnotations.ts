@@ -164,7 +164,8 @@ export function toConnectPathTemplate(path: string | undefined | null): string {
     .replace(/\{root\./g, '{$this.')
     .replace(/\{this\./g, '{$this.')
     .replace(/\{env\./g, '{$env.')
-    .replace(/\{context\./g, '{$context.');
+    .replace(/\{context\./g, '{$context.')
+    .replace(/\{request\./g, '{$request.');
 }
 
 /**
@@ -511,9 +512,10 @@ export function headersToConnectMappings(
   const mapped: Array<{ name: string; value?: string; from?: string }> = [];
   for (const [name, value] of entries) {
     const interpolated = toConnectPathTemplate(String(value));
-    // `{context.headers.X}` style -> from: "X" when possible
-    const fromMatch = interpolated.match(/^\{\$context\.headers\.(.+)\}$/);
-    if (fromMatch) {
+    // `{context.headers.X}` / `{$request.headers.X}` (dotted only) -> from: "X"
+    // Bracket / arrow forms stay as value: templates for Mesh stringInterpolator.
+    const fromMatch = interpolated.match(/^\{\$(?:context|request)\.headers\.(.+)\}$/);
+    if (fromMatch && !fromMatch[1].includes('[') && !fromMatch[1].includes('->')) {
       mapped.push({ name, from: fromMatch[1] });
       continue;
     }

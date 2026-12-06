@@ -180,6 +180,15 @@ describe('parseInterpolationStrings', () => {
     expect(stringInterpolator.parse('{$request.headers.authorization}', legacy)).toEqual([
       'legacy-tok',
     ]);
+    // Empty Fetch Headers must not hide plain context.headers (gateway inject).
+    expect(
+      stringInterpolator.parse('{$request.headers.authorization->first}', {
+        context: {
+          request: { headers: new Headers() },
+          headers: { authorization: 'from-plain' },
+        },
+      }),
+    ).toBe('from-plain');
     expect(stringInterpolator.parse('{$request.headers.x-list}', legacy)).toEqual([
       'first',
       'second',

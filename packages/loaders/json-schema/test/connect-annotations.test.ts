@@ -2,11 +2,40 @@ import { buildSchema, OperationTypeNode, parse } from 'graphql';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { printSchemaWithDirectives } from '@graphql-tools/utils';
 import { Response } from '@whatwg-node/fetch';
-import { buildSelectionForType, resolveConnectSelectionLimit } from '../src/connectAnnotations.js';
+import {
+  buildSelectionForType,
+  headersToConnectMappings,
+  resolveConnectSelectionLimit,
+  toConnectPathTemplate,
+} from '../src/connectAnnotations.js';
 import { clearMeshEntityRegistries, registerMeshEntityType } from '../src/entityRefs.js';
 import { loadGraphQLSchemaFromJSONSchemas } from '../src/loadGraphQLSchemaFromJSONSchemas.js';
 
 describe('Federation Connectors annotations', () => {
+  it('dollar-prefixes {request.*} and promotes dotted header templates to from:', () => {
+    expect(toConnectPathTemplate('{request.headers.authorization}')).toBe(
+      '{$request.headers.authorization}',
+    );
+    expect(toConnectPathTemplate('Bearer {request.headers.authorization->first}')).toBe(
+      'Bearer {$request.headers.authorization->first}',
+    );
+    expect(
+      headersToConnectMappings({
+        authorization: '{context.headers.authorization}',
+        'x-tenant': '{$request.headers.x-tenant}',
+        'x-legacy': '{request.headers.x-legacy}',
+        'x-bracket': "{$request.headers['x-tenant']->first}",
+        'x-arrow': '{$request.headers.authorization->first}',
+      }),
+    ).toEqual([
+      { name: 'authorization', from: 'authorization' },
+      { name: 'x-tenant', from: 'x-tenant' },
+      { name: 'x-legacy', from: 'x-legacy' },
+      { name: 'x-bracket', value: "{$request.headers['x-tenant']->first}" },
+      { name: 'x-arrow', value: '{$request.headers.authorization->first}' },
+    ]);
+  });
+
   it('emits @source and @connect instead of @httpOperation/@transport', async () => {
     const schema = await loadGraphQLSchemaFromJSONSchemas('pets', {
       endpoint: 'http://localhost:3000',

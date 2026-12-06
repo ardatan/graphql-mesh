@@ -50,7 +50,10 @@ if you use `mesh dev` or `mesh start`, GraphQL Context will be the incoming HTTP
 
 The expression inside dynamic values should be as in JS.
 
-### From Context (HTTP Header for `mesh dev` or `mesh start`)
+### From the incoming request (`{$request.headers}`)
+
+Prefer `{$request.headers.<name>->first}` for a single header value. The bare form is a value list
+(`[]` when missing); embedded lists join with `", "`. Legacy `{context.headers…}` still works.
 
 ```yaml filename=".meshrc.yaml"
 sources:
@@ -58,17 +61,16 @@ sources:
     handler:
       <handler-name>:
         operationHeaders:
-          # Please do not use capital letters while getting the headers
-          # Use "{context.headers['x-my-api-token']}" if you want just the value of the header
-          Authorization: Bearer {context.headers['x-my-api-token']}
+          # Prefer ->first for a single string (Connect / OpenAPI / operationHeaders)
+          Authorization: Bearer {$request.headers['x-my-api-token']->first}
           # You can also access to the cookies like below;
-          # Authorization: Bearer {context.cookies.myApiToken}
+          # Authorization: Bearer {$context.cookies.myApiToken}
 ```
 
 ### From Environment Variables
 
 Set up the variable on your environment, e.g `VERY_SECRET_TOKEN=12345`. Then you can use it using
-`{env.VERY_SECRET_TOKEN}`.
+`{$env.VERY_SECRET_TOKEN}` (legacy `{env.VERY_SECRET_TOKEN}` still works).
 
 The config wil look something like:
 
@@ -78,5 +80,5 @@ sources:
     handler:
       <handler-name>:
         operationHeaders:
-          Authorization: Bearer {env.VERY_SECRET_TOKEN}
+          Authorization: Bearer {$env.VERY_SECRET_TOKEN}
 ```

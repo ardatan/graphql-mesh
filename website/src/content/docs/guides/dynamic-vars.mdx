@@ -6,8 +6,9 @@ description:
 
 # Using Dynamic Variables for Configuration
 
-Mesh enables usage of dynamic values in the configuration setup. Usage is done with curly braces,
-e.g. `{context.headers['x-my-api-token']}`.
+Mesh enables usage of dynamic values in the configuration setup. Usage is done with curly braces.
+Prefer `$`-prefixed forms such as `{$request.headers['x-my-api-token']->first}`; legacy
+`{context.headers['x-my-api-token']}` still works.
 
 ## `env` variables
 
@@ -19,7 +20,7 @@ sources:
   - name: MyGraphQLApi
     handler:
       graphql:
-        endpoint: '{env.BASE_URL}/graphql'
+        endpoint: '{$env.BASE_URL}/graphql'
 ```
 
 ## Runtime variables
@@ -43,7 +44,7 @@ for the `subreddit` field and use it in the `path` of the operation:
         operations:
           - type: Query
             field: subreddit
-            path: "/r/{args.subreddit}.json"
+            path: "/r/{$args.subreddit}.json"
             method: GET
             responseSample: https://www.reddit.com/r/AskReddit.json
             responseTypeName: Subreddit
@@ -52,9 +53,10 @@ for the `subreddit` field and use it in the `path` of the operation:
                 type: string
 ```
 
-#### 'root' variables
+#### 'root' / `$this` variables
 
-Enables usage of the root entity as a variable. For a reference, you can see the
+Enables usage of the root entity as a variable (`{root.*}` or `{$this.*}`). For a reference, you can
+see the
 [federation example](https://github.com/ardatan/graphql-mesh/blob/master/examples/federation-example/gateway/.meshrc.yml#L16),
 using the `user.id` as a variable.
 
@@ -62,12 +64,35 @@ using the `user.id` as a variable.
 
 This variables are available for all operations:
 
+#### Incoming request headers (`{$request.headers}`)
+
+Prefer `{$request.headers.<name>->first}` when forwarding a single incoming client header (Mesh
+reads Fetch `context.request.headers`, with a fallback to legacy plain-object `context.headers`).
+`{$request.headers.<name>}` is always a value list (`[]` when missing); name lookup is
+case-insensitive; bracket form and `->first` / `->last` / `->size` are supported. Embedded lists
+join with `", "`. `$response`, `$status`, and `$config` are not supported in Mesh string
+interpolation.
+
+```yaml filename=".meshrc.yaml"
+sources:
+  - name: Example
+    handler:
+      openapi:
+        source: ./openapi.yaml
+        operationHeaders:
+          Authorization: '{$request.headers.authorization->first}'
+          X-Tenant: '{$request.headers.x-tenant->first:anonymous}'
+```
+
 #### 'context' variable
 
-Enables usage of the Mesh runtime context as a variable. If Mesh runs as a gateway, the `context`
-variable will contain the `headers` and `cookies` of the request. If Mesh runs as a standalone
-server, the `context` variable will contain the `headers` and `cookies` of the request, as well as
-the `req` and `res` objects.
+Enables usage of the Mesh runtime context as a variable (`{context.*}` / `{$context.*}`). If Mesh
+runs as a gateway, the `context` variable will contain the `headers` and `cookies` of the request.
+If Mesh runs as a standalone server, the `context` variable will contain the `headers` and `cookies`
+of the request, as well as the `req` and `res` objects.
+
+Legacy header reads via `{context.headers.*}` still work; prefer `{$request.headers.*->first}` for
+incoming client headers.
 
 In the following example we use the `accessToken` cookie as an auth token:
 
@@ -79,7 +104,7 @@ sources:
         endpoint: https://graph.microsoft.com/v1.0/
         batch: json
         operationHeaders:
-          Authorization: 'Bearer {context.cookies.accessToken}'
+          Authorization: 'Bearer {$context.cookies.accessToken}'
 ```
 
 If Mesh is initialized with a `context` object, it will be available as a variable as well. Other
