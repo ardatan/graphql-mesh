@@ -20,6 +20,35 @@ function isRequestHeadersKey(key) {
   return /^\$?request\.headers(?:\.|\[|$)/.test(key);
 }
 
+/**
+ * Split `prop#/json/pointer` without treating `#` inside quoted brackets as a
+ * pointer start (`$request.headers['x#tenant']` stays one property path).
+ */
+function splitKeyAndJsonPointer(key) {
+  let inQuote = null;
+  for (let i = 0; i < key.length; i++) {
+    const c = key[i];
+    if (inQuote) {
+      if (c === '\\' && i + 1 < key.length) {
+        i++;
+        continue;
+      }
+      if (c === inQuote) {
+        inQuote = null;
+      }
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      inQuote = c;
+      continue;
+    }
+    if (c === '#') {
+      return [key.slice(0, i), key.slice(i + 1)];
+    }
+  }
+  return [key, undefined];
+}
+
 /** Normalize a header value into an Apollo-style multi-value array (`[]` when missing). */
 function asHeaderValueList(value) {
   if (value == null) {
@@ -236,6 +265,11 @@ export class Interpolator {
     if (rule.alternativeText) {
       return this.applyModifiers(rule.modifiers, rule.alternativeText, data);
     }
+    // Missing `$request.headers…->first` (etc.) must stay empty in embeds; do not
+    // fall through to modifying the lookup key text (`|uppercase` on the path).
+    if (isRequestHeadersKey(rule.key)) {
+      return undefined;
+    }
     const defaultModifier = this.applyModifiers(rule.modifiers, rule.key, data);
     return defaultModifier === rule.key ? undefined : defaultModifier;
   }
@@ -259,6 +293,11 @@ export class Interpolator {
       this.applyData(rule.key, data),
     );
     const isSoleOriginalPlaceholder = originalStr === rule.replace;
+    // Explicit `null` keeps returning `null` (pre-existing sole-placeholder
+    // behavior). Only `undefined` missing selections honor `:default`.
+    if (dataToReplace === null && isSoleOriginalPlaceholder) {
+      return dataToReplace;
+    }
     if (dataToReplace == null && isSoleOriginalPlaceholder) {
       // Whole-string missing selection: honor `:default` when present.
       if (rule.alternativeText) {
@@ -291,7 +330,7 @@ export class Interpolator {
   }
 
   applyData(key, data) {
-    const [prop, ptr] = key.split('#');
+    const [prop, ptr] = splitKeyAndJsonPointer(key);
     // `$request.headers.<name>` / `request.headers.<name>` reads the incoming
     // client request headers (Apollo Connectors `$request.headers`). Prefer
     // Fetch `Headers.get()` over lodash paths; always a value list (`[]` when missing).
