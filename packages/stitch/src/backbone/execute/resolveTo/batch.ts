@@ -757,11 +757,14 @@ export function executeResolveToBatchFetch(
       }
       const items = Array.isArray(payload) ? payload : payload == null ? [] : [payload];
       let perKey: any[];
-      // Multi-field `$batch` identity is composite; valueKeyField matching by the
-      // join key alone would re-collapse parents that differ in another mapped field.
+      // Multi-field `$batch` identity is composite: matching solely by
+      // valueKeyField would re-collapse parents that share a join key but
+      // differ in another mapped field. Unique join keys still use keyed
+      // matching (survives response reordering); duplicate keys consume
+      // successive same-key rows in response order.
       const multiFieldBatchIdentity =
         batchFieldPathsFromJsonSelection(sourceArgsJsonSelection).length > 1;
-      if (valueKeyField && !multiFieldBatchIdentity) {
+      if (valueKeyField) {
         const matchesByKey = new Map<any, any[]>();
         if (keyedMapped) {
           for (const entry of keyedMapped) {
@@ -828,12 +831,24 @@ export function executeResolveToBatchFetch(
             }
           }
         }
+        const keyCounts = new Map<any, number>();
+        for (const key of keys) {
+          keyCounts.set(key, (keyCounts.get(key) ?? 0) + 1);
+        }
+        const consumedByKey = new Map<any, number>();
         perKey = keys.map(key => {
           const matches = matchesByKey.get(key);
           if (listReturnType) {
             return matches ?? [];
           }
-          return matches?.[0] ?? null;
+          if (!multiFieldBatchIdentity || (keyCounts.get(key) ?? 0) <= 1) {
+            return matches?.[0] ?? null;
+          }
+          // Duplicate join keys: assign the next unmatched same-key row.
+          // Remote must preserve relative order among those duplicates.
+          const idx = consumedByKey.get(key) ?? 0;
+          consumedByKey.set(key, idx + 1);
+          return matches?.[idx] ?? null;
         });
       } else if (Array.isArray(payload) && payload.length !== keys.length) {
         // Deduped keys expect one positional entry each; a shorter/longer remote

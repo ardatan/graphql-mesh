@@ -864,8 +864,13 @@ export function parentPathsFromJsonSelection(
   for (const m of unquoted.matchAll(THIS_DOT_PATH)) {
     addPath(m[1]!);
   }
-  for (const m of unquoted.matchAll(THIS_BRACKET_PATH)) {
-    addPath(m[1]!);
+  // Bracket keys are quoted (`$this["profile"]`); matching on the masked
+  // string would blank the key and miss the dependency. Match the original,
+  // then keep only hits whose `$` survived masking (outside string literals).
+  for (const m of selection.matchAll(THIS_BRACKET_PATH)) {
+    if (m.index != null && unquoted[m.index] === '$') {
+      addPath(m[1]!);
+    }
   }
   for (const inner of thisInlineSelectionBodies(unquoted)) {
     for (const leaf of collectLeafPathsFromInlineBody(inner, [])) {

@@ -746,6 +746,13 @@ describe('CodeRabbit stitch regressions', () => {
           'locale: $this.preferences.locale marker: "$this.ignored.path"',
         ),
       ).toEqual([['preferences', 'locale']]);
+      // Bracket keys are quoted; blanking must not drop the live `$this[...]` dep.
+      expect(parentPathsFromJsonSelection('id: $this["profile"]')).toEqual([['profile']]);
+      expect(parentPathsFromJsonSelection("id: $this['profile']")).toEqual([['profile']]);
+      expect(parentPathsFromJsonSelection('marker: "$this[\'profile\']"')).toEqual([]);
+      expect(
+        parentPathsFromJsonSelection('id: $this["profile"] marker: "$this[\'ignored\']"'),
+      ).toEqual([['profile']]);
     });
 
     it('keeps raw valueKeyField after JSON resultSelection rewrite', () => {

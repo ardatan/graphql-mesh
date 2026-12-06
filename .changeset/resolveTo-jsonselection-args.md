@@ -14,4 +14,4 @@ JSONSelection evaluation uses the shared `@graphql-mesh/json-selection` package.
 
 Planner/executor follow-ups: classic batch waits on `$this` paths from string `sourceArgs`; JSON arg maps are cloned before object-template merges; dotted batch `resultSelection` applies per row; `valueKeyField` is injected after JSON result rewrite; nested remaps under shorthand result parents rewrite correctly; JSONSelection scanners stop at each mapping boundary.
 
-Multi-field `$batch` hops use composite parent identity and index-aligned fan-out so `valueKeyField` cannot re-collapse parents that share a join key.
+Multi-field `$batch` hops use composite parent identity: unique join keys still match by `valueKeyField` (including under response reordering); duplicate join keys consume successive same-key rows in response order so `valueKeyField` cannot re-collapse them.
