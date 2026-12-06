@@ -1,56 +1,8 @@
 import JsonPointer from 'json-pointer';
 import lodashGet from 'lodash.get';
+import { applyArrowMethods, splitArrowMethods } from '@graphql-mesh/json-selection';
 import { defaultModifiers } from './modifiers/index.js';
 import { defaultOptions } from './statics/DefaultOptions.js';
-
-const ARROW_METHODS = new Set(['first', 'last', 'size']);
-
-/**
- * Peel trailing Connectors-style `->first` / `->last` / `->size` (no args) from a key.
- * Kept local to string-interpolation: transport-connect already depends on this package,
- * so sharing applySelection would create a circular dependency.
- */
-function splitArrowMethods(rawKey) {
-  const methods = [];
-  let key = rawKey;
-  while (true) {
-    const idx = key.lastIndexOf('->');
-    if (idx < 0) {
-      break;
-    }
-    const method = key.slice(idx + 2);
-    if (!ARROW_METHODS.has(method)) {
-      break;
-    }
-    methods.unshift(method);
-    key = key.slice(0, idx);
-  }
-  return { key, arrowMethods: methods };
-}
-
-function applyArrowMethods(methods, value) {
-  return methods.reduce((val, method) => {
-    if (method === 'first') {
-      return Array.isArray(val) ? val[0] : val;
-    }
-    if (method === 'last') {
-      return Array.isArray(val) ? (val.length ? val[val.length - 1] : undefined) : val;
-    }
-    if (method === 'size') {
-      if (Array.isArray(val)) {
-        return val.length;
-      }
-      if (val && typeof val === 'object') {
-        return Object.keys(val).length;
-      }
-      if (typeof val === 'string') {
-        return val.length;
-      }
-      return 0;
-    }
-    return val;
-  }, value);
-}
 
 /**
  * Match `$request.headers.<name>` / `request.headers.<name>` (and bracket form).
