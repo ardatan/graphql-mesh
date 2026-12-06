@@ -10,8 +10,9 @@ import { parentFieldPathFromRootInterpolationKey } from './config.js';
 
 const THIS_DOT_PATH = /\$this\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
 const THIS_BRACKET_PATH = /\$this\[["']([A-Za-z_][\w]*)["']\]/g;
-const TOP_LEVEL_ARG_FROM_THIS_DOT =
-  /(?:^|[\n\r])\s*([_A-Za-z][_0-9A-Za-z]*)\s*:\s*\$this\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
+const BATCH_DOT_PATH = /\$batch\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
+const THIS_PATH_AFTER_COLON = /^\$this\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/;
+const TOP_LEVEL_ARG_NAME = /^([_A-Za-z][_0-9A-Za-z]*)/;
 
 export function isResolveToJsonSourceArgs(sourceArgs: unknown): sourceArgs is string {
   return typeof sourceArgs === 'string' && sourceArgs.trim().length > 0;
@@ -30,16 +31,32 @@ export function joinKeyFieldFromBatchSourceArgs(selection: string | undefined): 
   return joinKeyFieldFromBatchJsonSelection(selection);
 }
 
+/** Blank quoted regions with a linear scan (avoids CodeQL js/polynomial-redos). */
+function blankQuotedRegions(selection: string): string {
+  let out = '';
+  let i = 0;
+  while (i < selection.length) {
+    const c = selection[i]!;
+    if (c === '"' || c === "'") {
+      const end = skipJsonQuotedString(selection, i);
+      out += ' '.repeat(end - i);
+      i = end;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
 /** Every simple `$batch.path` referenced outside string literals. */
 export function batchFieldPathsFromJsonSelection(selection: string | undefined): string[] {
   if (!selection?.trim()) {
     return [];
   }
   const paths = new Set<string>();
-  const stripped = selection.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, match =>
-    ' '.repeat(match.length),
-  );
-  for (const m of stripped.matchAll(/\$batch\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g)) {
+  const stripped = blankQuotedRegions(selection);
+  for (const m of stripped.matchAll(BATCH_DOT_PATH)) {
     paths.add(m[1]!);
   }
   return [...paths];
@@ -387,10 +404,49 @@ export function argsFromParentFromJsonSelection(
   if (!selection?.trim()) {
     return out;
   }
-  TOP_LEVEL_ARG_FROM_THIS_DOT.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = TOP_LEVEL_ARG_FROM_THIS_DOT.exec(selection))) {
-    out[m[1]!] = m[2]!;
+  // Linear scan (not `(?:^|[\\n\\r])\\s*…` regex) - CodeQL js/polynomial-redos.
+  const body = selection;
+  let i = 0;
+  while (i < body.length) {
+    const c = body[i]!;
+    if (c === '"' || c === "'") {
+      i = skipJsonQuotedString(body, i);
+      continue;
+    }
+    const atLineStart = i === 0 || body[i - 1] === '\n' || body[i - 1] === '\r';
+    if (!atLineStart) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < body.length && (body[j] === ' ' || body[j] === '\t')) {
+      j++;
+    }
+    const nameMatch = TOP_LEVEL_ARG_NAME.exec(body.slice(j));
+    if (!nameMatch) {
+      i = Math.max(j, i + 1);
+      continue;
+    }
+    const argName = nameMatch[1]!;
+    j += argName.length;
+    while (j < body.length && (body[j] === ' ' || body[j] === '\t')) {
+      j++;
+    }
+    if (body[j] !== ':') {
+      i = Math.max(j, i + 1);
+      continue;
+    }
+    j++;
+    while (j < body.length && /\s/.test(body[j]!)) {
+      j++;
+    }
+    const pathMatch = THIS_PATH_AFTER_COLON.exec(body.slice(j));
+    if (pathMatch) {
+      out[argName] = pathMatch[1]!;
+      i = j + pathMatch[0].length;
+      continue;
+    }
+    i = Math.max(j, i + 1);
   }
   return out;
 }
