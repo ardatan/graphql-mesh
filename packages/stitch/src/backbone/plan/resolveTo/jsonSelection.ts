@@ -376,15 +376,14 @@ function collectResultJsonSourcePaths(body: string, prefix: string[]): string[][
         } else {
           sourceParts = null;
         }
-        while (i < body.length && body[i] !== '{' && body[i] !== ',' && body[i] !== '}') {
-          i++;
-        }
+        i = consumeJsonSelectionRhsExpr(body, i);
       } else {
+        const rhsStart = i;
         const inMatch = /^([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/.exec(body.slice(i));
         if (inMatch) {
           sourceParts = [...prefix, ...inMatch[1]!.split('.').filter(Boolean)];
-          i += inMatch[1]!.length;
         }
+        i = consumeJsonSelectionRhsExpr(body, rhsStart);
       }
       i = skipJsonSelectionWs(body, i);
     }
@@ -455,6 +454,69 @@ function thisInlineSelectionBodies(selection: string): string[] {
     i = j;
   }
   return bodies;
+}
+
+/**
+ * Advance past one JSONSelection RHS expression (path, `$…`, optional `->` methods).
+ * Stops before an optional `{…}` body or the next sibling mapping so flat entries
+ * like `id: key` do not swallow `profile: account { … }`.
+ */
+function consumeJsonSelectionRhsExpr(body: string, start: number): number {
+  let i = skipJsonSelectionWs(body, start);
+  if (i >= body.length || body[i] === '{') {
+    return i;
+  }
+  if (body[i] !== '$' && !/[A-Za-z_]/.test(body[i]!)) {
+    return i;
+  }
+  let depthParen = 0;
+  let depthBracket = 0;
+  while (i < body.length) {
+    const c = body[i]!;
+    if (c === '"' || c === "'") {
+      i = skipJsonQuotedString(body, i);
+      continue;
+    }
+    if (c === '(') {
+      depthParen++;
+      i++;
+      continue;
+    }
+    if (c === ')') {
+      depthParen = Math.max(0, depthParen - 1);
+      i++;
+      continue;
+    }
+    if (c === '[') {
+      depthBracket++;
+      i++;
+      continue;
+    }
+    if (c === ']') {
+      depthBracket = Math.max(0, depthBracket - 1);
+      i++;
+      continue;
+    }
+    if (depthParen === 0 && depthBracket === 0) {
+      if (c === '{' || c === '}' || c === ',') {
+        break;
+      }
+      if (/\s/.test(c)) {
+        let k = i;
+        while (k < body.length && /\s/.test(body[k]!)) {
+          k++;
+        }
+        // Whitespace before `->method` stays inside this expression.
+        if (body.slice(k, k + 2) === '->') {
+          i = k;
+          continue;
+        }
+        break;
+      }
+    }
+    i++;
+  }
+  return i;
 }
 
 function skipJsonSelectionWs(body: string, i: number): number {
@@ -636,10 +698,8 @@ export function nestedResultSelectionForField(
         j++;
       }
       if (body[j] !== '{') {
-        // Skip a source path before an optional nested body.
-        while (j < body.length && body[j] !== '{' && body[j] !== ',' && body[j] !== '}') {
-          j++;
-        }
+        // Consume only this mapping's source expression before an optional body.
+        j = consumeJsonSelectionRhsExpr(body, j);
         while (j < body.length && /\s/.test(body[j]!)) {
           j++;
         }

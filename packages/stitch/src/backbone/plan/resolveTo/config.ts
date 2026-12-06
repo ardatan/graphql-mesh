@@ -565,8 +565,8 @@ export function ensureSelectionContainsPath(
 /**
  * Classic selection factory parity: `sourceSelectionSet` replaces the client
  * selection; otherwise wrap the client (optionally with `resultType` fragment)
- * under `result`. Inject `valueKeyField` into the client selection *before*
- * the `resultType` fragment so batch keys stay inside `... on Type { … }`.
+ * under `result`. Inject `valueKeyField` after JSON resultSelection rewrite and
+ * before the `resultType` fragment so batch keys stay raw inside `... on Type { … }`.
  * With `sourceSelectionSet` + `result`, inject the key under the result path
  * (`items { name id }`, not wrapper-level `id` beside `items`).
  */
@@ -582,9 +582,6 @@ function rewriteClientSelectionForResultJson(
   resultSelection: string,
 ): SelectionSetNode {
   const mappings = topLevelResultFieldMappings(resultSelection);
-  if (!Object.keys(mappings).length) {
-    return selectionSet;
-  }
   return {
     kind: Kind.SELECTION_SET,
     selections: selectionSet.selections.map(sel => {
@@ -592,7 +589,16 @@ function rewriteClientSelectionForResultJson(
         return sel;
       }
       const source = mappings[sel.name.value];
+      const nestedBody = nestedResultSelectionForField(resultSelection, sel.name.value);
+      // Shorthand parents (`profile { name: displayName }`) have no top-level
+      // alias entry; still rewrite nested client fields under the nested body.
       if (!source) {
+        if (nestedBody && sel.selectionSet) {
+          return {
+            ...sel,
+            selectionSet: rewriteClientSelectionForResultJson(sel.selectionSet, nestedBody),
+          };
+        }
         return sel;
       }
       const parts = source.split('.').filter(Boolean);
@@ -600,7 +606,6 @@ function rewriteClientSelectionForResultJson(
         return sel;
       }
       if (parts.length === 1) {
-        const nestedBody = nestedResultSelectionForField(resultSelection, sel.name.value);
         let nextSel: typeof sel =
           sel.name.value === parts[0]
             ? sel
@@ -677,14 +682,10 @@ export function resolveToSourceSelection(
     kind: Kind.SELECTION_SET,
     selections: [],
   };
-  if (resolveTo.valueKeyField) {
-    clientSelection = ensureSelectionContainsPath(
-      clientSelection,
-      parseResolveToResultPath(resolveTo.valueKeyField),
-    );
-  }
   // JSON resultSelection reads source fields (e.g. `name: displayName`); fetch them
   // and rewrite client response keys onto those source fields for the remote query.
+  // Inject valueKeyField after rewrite so `id: publicId` does not rename the raw
+  // batch join key out of the remote selection.
   if (resolveTo.resultSelection && !isResolveToDottedResultSelection(resolveTo.resultSelection)) {
     clientSelection = rewriteClientSelectionForResultJson(
       clientSelection,
@@ -693,6 +694,12 @@ export function resolveToSourceSelection(
     for (const path of remoteFieldPathsFromResultJsonSelection(resolveTo.resultSelection)) {
       clientSelection = ensureSelectionContainsPath(clientSelection, path);
     }
+  }
+  if (resolveTo.valueKeyField) {
+    clientSelection = ensureSelectionContainsPath(
+      clientSelection,
+      parseResolveToResultPath(resolveTo.valueKeyField),
+    );
   }
   if (resolveTo.resultType) {
     clientSelection = {

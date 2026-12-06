@@ -13121,7 +13121,8 @@ function assignDepsOnly(
 
 /**
  * Parent path suffixes a resolveTo BatchFetch reads: classic keyField, every
- * `$batch.path` from JSON sourceArgs, and `{root.*}` additionalArg templates.
+ * `$batch.path` / `$this.path` from JSON sourceArgs, `$this` from JSON
+ * additionalArgs, and `{root.*}` additionalArg templates.
  */
 function resolveToBatchInputPathSuffixes(
   batch: NonNullable<Extract<StitchPlanNode, { kind: 'BatchFetch' }>['resolveToBatch']>,
@@ -13146,6 +13147,11 @@ function resolveToBatchInputPathSuffixes(
     if (SIMPLE_RESOLVE_TO_PARENT_PATH.test(path)) {
       push(path.split('.'));
     }
+  }
+  // Classic keysArg batches can still take string sourceArgs with `$this` (e.g.
+  // `locale: $this.preferences.locale`); wait on those producers too.
+  for (const parts of parentPathsFromJsonSelection(batch.sourceArgsJsonSelection)) {
+    push(parts.map(String));
   }
   for (const parts of parentPathsFromJsonSelection(batch.additionalArgsJsonSelection)) {
     push(parts.map(String));

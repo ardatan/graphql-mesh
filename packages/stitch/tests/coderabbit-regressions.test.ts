@@ -667,8 +667,12 @@ describe('CodeRabbit stitch regressions', () => {
     });
 
     it('collects remote fields read by JSON resultSelection', () => {
-      const { remoteFieldPathsFromResultJsonSelection, topLevelResultFieldMappings } =
-        jest.requireActual('../src/backbone/plan/resolveTo/jsonSelection.js');
+      const {
+        remoteFieldPathsFromResultJsonSelection,
+        topLevelResultFieldMappings,
+        nestedResultSelectionForField,
+        parentPathsFromJsonSelection,
+      } = jest.requireActual('../src/backbone/plan/resolveTo/jsonSelection.js');
       expect(remoteFieldPathsFromResultJsonSelection('name: displayName')).toEqual([
         ['displayName'],
       ]);
@@ -682,12 +686,60 @@ describe('CodeRabbit stitch regressions', () => {
         ['displayName'],
       ]);
       expect(remoteFieldPathsFromResultJsonSelection('name: $args.label')).toEqual([]);
+      // Whitespace-separated `$` mappings must not swallow the next sibling.
+      expect(
+        remoteFieldPathsFromResultJsonSelection('label: $args.label\nname: $.displayName'),
+      ).toEqual([['displayName']]);
+      expect(
+        remoteFieldPathsFromResultJsonSelection('id: key\nprofile: account { name: displayName }'),
+      ).toEqual([['key'], ['account', 'displayName']]);
       expect(topLevelResultFieldMappings('name profile { name: displayName displayName }')).toEqual(
         {},
       );
       expect(topLevelResultFieldMappings('name: displayName')).toEqual({
         name: 'displayName',
       });
+      const nestedSel = 'id: key\nprofile: account { name: displayName }';
+      expect(nestedResultSelectionForField(nestedSel, 'id')).toBeUndefined();
+      expect(nestedResultSelectionForField(nestedSel, 'profile')?.replace(/\s+/g, ' ').trim()).toBe(
+        'name: displayName',
+      );
+      expect(parentPathsFromJsonSelection('locale: $this.preferences.locale')).toEqual([
+        ['preferences', 'locale'],
+      ]);
+    });
+
+    it('keeps raw valueKeyField after JSON resultSelection rewrite', () => {
+      const { resolveToSourceSelection } = jest.requireActual(
+        '../src/backbone/plan/resolveTo/config.js',
+      );
+      const { print } = require('graphql');
+      const client = parseSelectionSet('{ name }');
+      const printed = print(
+        resolveToSourceSelection(client, {
+          resultSelection: 'id: publicId name: displayName',
+          valueKeyField: 'id',
+        }),
+      );
+      // Raw join key must remain `id` (not rewritten to `publicId`).
+      expect(printed).toMatch(/\bid\b/);
+      expect(printed).toMatch(/\bdisplayName\b/);
+    });
+
+    it('rewrites nested mappings under shorthand resultSelection parents', () => {
+      const { resolveToSourceSelection } = jest.requireActual(
+        '../src/backbone/plan/resolveTo/config.js',
+      );
+      const { print } = require('graphql');
+      const client = parseSelectionSet('{ profile { name } }');
+      const printed = print(
+        resolveToSourceSelection(client, {
+          resultSelection: 'profile { name: displayName }',
+        }),
+      );
+      expect(printed).toMatch(/profile/);
+      expect(printed).toMatch(/displayName/);
+      expect(printed).not.toMatch(/\bname\b/);
     });
 
     it('ignores nested aliases inside braces for argsFromParent', () => {

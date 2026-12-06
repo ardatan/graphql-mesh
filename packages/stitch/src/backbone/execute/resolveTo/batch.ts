@@ -436,7 +436,8 @@ export function executeResolveToBatchFetch(
         selectionResolverData(),
       );
       if (mapped != null && typeof mapped === 'object' && !Array.isArray(mapped)) {
-        Object.assign(extraArgs, mapped);
+        // Clone so later object-template writes cannot mutate parent objects.
+        Object.assign(extraArgs, clonePlainBatchArgs(mapped));
       }
     }
     // Non-`$batch` JSON sourceArgs (e.g. `locale: $this.locale` with classic
@@ -447,7 +448,8 @@ export function executeResolveToBatchFetch(
     ) {
       const mapped = applyResolveToJsonSelection(sourceArgsJsonSelection, selectionResolverData());
       if (mapped != null && typeof mapped === 'object' && !Array.isArray(mapped)) {
-        Object.assign(extraArgs, mapped);
+        // Clone before object additionalArgs templates write nested paths.
+        Object.assign(extraArgs, clonePlainBatchArgs(mapped));
       }
     }
     if (templateEntries.length) {
@@ -693,6 +695,19 @@ export function executeResolveToBatchFetch(
           };
         });
         payload = keyedMapped.map(entry => entry.value);
+      } else if (resultSelection && isResolveToDottedResultSelection(resultSelection)) {
+        // Numeric/dotted paths apply per batch row (classic `result: "0"` parity).
+        if (Array.isArray(raw)) {
+          payload = raw.map(item =>
+            extractResolveToResultFromSelection(item, resultSelection, selectionResolverData),
+          );
+        } else {
+          payload = extractResolveToResultFromSelection(
+            raw,
+            resultSelection,
+            selectionResolverData,
+          );
+        }
       } else if (resultSelection) {
         payload = extractResolveToResultFromSelection(raw, resultSelection, selectionResolverData);
       } else if (resultPath) {

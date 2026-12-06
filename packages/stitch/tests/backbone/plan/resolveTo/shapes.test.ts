@@ -2033,20 +2033,19 @@ describe('resolveTo arg shapes and validation', () => {
     attachResolveTo('Alpha', 'name: displayName');
     attachResolveTo('Book', 'data.author');
 
+    // Interface-only `name` vs concrete-only `id` so absorb must keep both
+    // exclusive client fields on the concrete hop (not only shared ones).
     const document = parse(/* GraphQL */ `
       query {
         items {
           ... on Alpha {
-            id
             author {
               name
             }
           }
           ... on Book {
-            id
             author {
               id
-              name
             }
           }
         }
@@ -2059,7 +2058,7 @@ describe('resolveTo arg shapes and validation', () => {
       expect(hop.parentTypeName).toBe('Book');
       expect(hop.resolveToWrite?.resultSelection).toBe('data.author');
       const printed = JSON.stringify(hop.rootField?.selectionSet ?? hop.selectionSet);
-      // Concrete dotted wrap must survive absorb of the interface client fields.
+      // Concrete dotted wrap must survive absorb; both exclusive fields remain.
       expect(printed).toMatch(/"value":"data"/);
       expect(printed).toMatch(/"value":"author"/);
       expect(printed).toMatch(/"value":"id"/);
@@ -2069,10 +2068,7 @@ describe('resolveTo arg shapes and validation', () => {
     const res = await exec(executor, { document });
     expect(res.errors).toBeUndefined();
     expect(res.data).toEqual({
-      items: [
-        { id: 'b1', author: { id: 'a1', name: 'N-a1' } },
-        { id: 'b2', author: { id: 'a2', name: 'N-a2' } },
-      ],
+      items: [{ author: { id: 'a1', name: 'N-a1' } }, { author: { id: 'a2', name: 'N-a2' } }],
     });
   });
 });
