@@ -572,7 +572,9 @@ export function executeResolveToBatchFetch(
         batchParents,
       );
       if (mapped != null && typeof mapped === 'object' && !Array.isArray(mapped)) {
-        Object.assign(args, mapped);
+        // Clone so nested keysArg writes (e.g. input.ids) cannot mutate parent
+        // objects returned by reference from JSONSelection (`input: $this.filter`).
+        Object.assign(args, clonePlainBatchArgs(mapped));
       }
     }
     // Classic keysArg packing is independent of JSON arg mapping (e.g. locale

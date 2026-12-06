@@ -573,6 +573,8 @@ export function ensureSelectionContainsPath(
  * Rewrite client fields onto JSON resultSelection sources so the remote query
  * asks for `displayName` when the client selects `name` mapped as
  * `name: displayName`. Nested selections under the rewritten field are kept.
+ * Lookup uses the GraphQL field name (not the response alias) so
+ * `label: name` still maps through `name: displayName`.
  */
 function rewriteClientSelectionForResultJson(
   selectionSet: SelectionSetNode,
@@ -588,21 +590,44 @@ function rewriteClientSelectionForResultJson(
       if (sel.kind !== Kind.FIELD) {
         return sel;
       }
-      const responseKey = sel.alias?.value ?? sel.name.value;
-      const source = mappings[responseKey];
+      const source = mappings[sel.name.value];
       if (!source) {
         return sel;
       }
-      const sourceHead = source.split('.')[0]!;
-      if (sel.name.value === sourceHead) {
+      const parts = source.split('.').filter(Boolean);
+      if (!parts.length) {
         return sel;
       }
+      if (parts.length === 1) {
+        if (sel.name.value === parts[0]) {
+          return sel;
+        }
+        return {
+          ...sel,
+          // Remote response key is the source field; execute resultSelection maps
+          // it back onto the client response key.
+          alias: undefined,
+          name: { kind: Kind.NAME, value: parts[0]! },
+        };
+      }
+      // `person: payload.author` + `person { name }` → `payload { author { name } }`
+      let inner: SelectionSetNode | undefined = sel.selectionSet;
+      for (let i = parts.length - 1; i >= 1; i--) {
+        inner = {
+          kind: Kind.SELECTION_SET,
+          selections: [
+            {
+              kind: Kind.FIELD,
+              name: { kind: Kind.NAME, value: parts[i]! },
+              selectionSet: inner,
+            },
+          ],
+        };
+      }
       return {
-        ...sel,
-        // Remote response key is the source field; execute resultSelection maps
-        // it back onto the client response key.
-        alias: undefined,
-        name: { kind: Kind.NAME, value: sourceHead },
+        kind: Kind.FIELD,
+        name: { kind: Kind.NAME, value: parts[0]! },
+        selectionSet: inner,
       };
     }),
   };
@@ -668,7 +693,13 @@ export function resolveToSourceSelection(
       ],
     };
   }
-  return wrapSelectionUnderResultPath(clientSelection, resolveTo.result);
+  // Dotted resultSelection wraps the remote selection like classic `result`.
+  const wrapPath =
+    resolveTo.result ??
+    (resolveTo.resultSelection && isResolveToDottedResultSelection(resolveTo.resultSelection)
+      ? resolveTo.resultSelection
+      : undefined);
+  return wrapSelectionUnderResultPath(clientSelection, wrapPath);
 }
 
 /** Client selection + optional valueKeyField, then wrap under `result`. */

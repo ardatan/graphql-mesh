@@ -900,7 +900,9 @@ function parseMatchValue(
 
 function evalSubSelection(selection: string, root: any, extras: JSONSelectionExtras): any {
   if (Array.isArray(root)) {
-    return root.map(item => evalSubSelection(selection, item, extras));
+    // Use Array.prototype.map.call so a Proxy that projects parent `map` fields
+    // (e.g. stitch `$batch`) does not break whole-array sub-selections.
+    return Array.prototype.map.call(root, (item: any) => evalSubSelection(selection, item, extras));
   }
   const tokens = tokenizeSelection(selection);
   // Apollo: a lone path root like `$.products { id }` is the field value itself,

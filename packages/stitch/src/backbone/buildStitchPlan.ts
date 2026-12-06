@@ -3953,7 +3953,10 @@ export function localFieldHopContractKey(node: StitchPlanNode): string | null {
       rtw.argsFromParent ?? null,
     )}:${JSON.stringify(rtw.argsFromFieldArgs ?? null)}:${JSON.stringify(
       rtw.sourceArgTemplates ?? null,
-    )}:${rtw.sourceArgsJsonSelection ?? ''}${typeGuardsKey(node.parentTypeGuard, node.ancestorTypeGuards)}`;
+    )}:${rtw.sourceArgsJsonSelection ?? ''}:${rtw.resultSelection ?? ''}${typeGuardsKey(
+      node.parentTypeGuard,
+      node.ancestorTypeGuards,
+    )}`;
   }
   if (node.kind === 'BatchFetch' && node.resolveToBatch) {
     const rtb = node.resolveToBatch;
@@ -3964,10 +3967,9 @@ export function localFieldHopContractKey(node: StitchPlanNode): string | null {
       rtb.valueKeyField ?? ''
     }:${rtb.resultPath ?? ''}:${rtb.operation ?? ''}:${JSON.stringify(
       rtb.additionalArgTemplates ?? null,
-    )}:${rtb.sourceArgsJsonSelection ?? ''}:${rtb.additionalArgsJsonSelection ?? ''}${typeGuardsKey(
-      node.parentTypeGuard,
-      node.ancestorTypeGuards,
-    )}`;
+    )}:${rtb.sourceArgsJsonSelection ?? ''}:${rtb.additionalArgsJsonSelection ?? ''}:${
+      rtb.resultSelection ?? ''
+    }${typeGuardsKey(node.parentTypeGuard, node.ancestorTypeGuards)}`;
   }
   return null;
 }
@@ -4271,7 +4273,8 @@ function mergeLocalFieldHops(
     // Rebuild with classic options so sourceSelectionSet / resultType /
     // valueKeyField survive overlapping LocalField merges.
     const sourceSelection = resolveToSourceSelection(mergedClient.selectionSet, {
-      result: rtw.resultPath,
+      result: rtw.resultSelection ? undefined : rtw.resultPath,
+      resultSelection: rtw.resultSelection,
       sourceSelectionSet: rtw.sourceSelectionSet,
       resultType: rtw.resultType,
       valueKeyField: rtw.valueKeyField,

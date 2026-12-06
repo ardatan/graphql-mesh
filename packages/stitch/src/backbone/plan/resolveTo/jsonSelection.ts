@@ -266,6 +266,7 @@ export function isResolveToDottedResultSelection(selection: string): boolean {
 
 /**
  * Top-level `out: in` mappings from a JSON `resultSelection` (linear scan).
+ * Nested mappings stay nested and are not folded into the root map.
  * Example: `name: displayName` → `{ name: 'displayName' }`.
  */
 export function topLevelResultFieldMappings(selection: string | undefined): Record<string, string> {
@@ -288,7 +289,8 @@ export function topLevelResultFieldMappings(selection: string | undefined): Reco
       i++;
       continue;
     }
-    if (depth > 1) {
+    // Only root-level `out: in` pairs (nested aliases must not rewrite root fields).
+    if (depth !== 0) {
       i++;
       continue;
     }
@@ -303,7 +305,7 @@ export function topLevelResultFieldMappings(selection: string | undefined): Reco
       j++;
     }
     if (body[j] !== ':') {
-      i = j + 1;
+      i = Math.max(j, i + 1);
       continue;
     }
     j++;
@@ -326,13 +328,76 @@ export function topLevelResultFieldMappings(selection: string | undefined): Reco
 }
 
 /**
- * Source field paths a JSON `resultSelection` reads (e.g. `name: displayName`
- * → `[['displayName']]`). Used to ensure the remote selection fetches them.
+ * Source field paths a JSON `resultSelection` reads, including nested remaps
+ * under a source parent (`profile: account { name: displayName }` →
+ * `account.displayName`). Linear brace-aware scan.
  */
 export function remoteFieldPathsFromResultJsonSelection(selection: string | undefined): string[][] {
-  return Object.values(topLevelResultFieldMappings(selection)).map(path =>
-    path.split('.').filter(Boolean),
-  );
+  if (!selection?.trim() || isResolveToDottedResultSelection(selection)) {
+    return [];
+  }
+  return collectResultJsonSourcePaths(blankQuotedRegions(selection), []);
+}
+
+function collectResultJsonSourcePaths(body: string, prefix: string[]): string[][] {
+  const paths: string[][] = [];
+  let i = 0;
+  while (i < body.length) {
+    i = skipJsonSelectionWs(body, i);
+    if (i >= body.length) {
+      break;
+    }
+    const nameMatch = /^([A-Za-z_][\w]*)/.exec(body.slice(i));
+    if (!nameMatch) {
+      i++;
+      continue;
+    }
+    const outKey = nameMatch[1]!;
+    i += outKey.length;
+    i = skipJsonSelectionWs(body, i);
+    let sourceParts = [...prefix, outKey];
+    if (body[i] === ':') {
+      i++;
+      i = skipJsonSelectionWs(body, i);
+      if (body[i] === '$') {
+        // Skip `$root` / `$this` sources for remote field injection.
+        while (i < body.length && body[i] !== '{' && body[i] !== ',' && body[i] !== '}') {
+          i++;
+        }
+      } else {
+        const inMatch = /^([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/.exec(body.slice(i));
+        if (inMatch) {
+          sourceParts = [...prefix, ...inMatch[1]!.split('.').filter(Boolean)];
+          i += inMatch[1]!.length;
+        }
+      }
+      i = skipJsonSelectionWs(body, i);
+    }
+    if (body[i] === '{') {
+      i++;
+      let depth = 1;
+      const innerStart = i;
+      while (i < body.length && depth > 0) {
+        const ch = body[i]!;
+        if (ch === '{') {
+          depth++;
+        } else if (ch === '}') {
+          depth--;
+        }
+        i++;
+      }
+      const inner = body.slice(innerStart, Math.max(innerStart, i - 1));
+      const nested = collectResultJsonSourcePaths(inner, sourceParts);
+      if (nested.length) {
+        paths.push(...nested);
+      } else {
+        paths.push(sourceParts);
+      }
+    } else {
+      paths.push(sourceParts);
+    }
+  }
+  return paths;
 }
 
 /** Bodies of `$this { … }` inline selections (brace-balanced scan; avoids ReDoS-prone regex). */

@@ -644,12 +644,33 @@ describe('CodeRabbit stitch regressions', () => {
     });
 
     it('collects remote fields read by JSON resultSelection', () => {
-      const { remoteFieldPathsFromResultJsonSelection } = jest.requireActual(
-        '../src/backbone/plan/resolveTo/jsonSelection.js',
-      );
+      const { remoteFieldPathsFromResultJsonSelection, topLevelResultFieldMappings } =
+        jest.requireActual('../src/backbone/plan/resolveTo/jsonSelection.js');
       expect(remoteFieldPathsFromResultJsonSelection('name: displayName')).toEqual([
         ['displayName'],
       ]);
+      expect(
+        remoteFieldPathsFromResultJsonSelection('profile: account { name: displayName }'),
+      ).toEqual([['account', 'displayName']]);
+      expect(topLevelResultFieldMappings('name profile { name: displayName displayName }')).toEqual(
+        {},
+      );
+      expect(topLevelResultFieldMappings('name: displayName')).toEqual({
+        name: 'displayName',
+      });
+    });
+
+    it('projects parent map fields while array sub-selections still iterate', () => {
+      const parents = [{ map: 'a' }, { map: 'b' }];
+      const batch = resolveToBatchVar(parents);
+      expect(batch.map).toEqual(['a', 'b']);
+      const mapped = applyResolveToJsonSelection(
+        'inputs: $batch { map }',
+        { root: {}, args: {}, context: {}, env: {} },
+        {},
+        parents,
+      );
+      expect(mapped).toEqual({ inputs: [{ map: 'a' }, { map: 'b' }] });
     });
   });
 
