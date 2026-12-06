@@ -11,9 +11,14 @@
       "implementers": "Preserve through composition so Gateway / Connectors selection rewrites can re-apply the path. Treat as structured JSON, not free text."
     },
     "ResolveToSourceArgs": {
-      "summary": "Map of argument name -> value expression (often with `{root...}` / `{args...}` interpolation) forwarded when delegating to a source field.",
-      "authors": "Use object syntax in SDL: `sourceArgs: { id: \"{root.id}\" }`.",
-      "implementers": "Parse as a string-keyed map. Interpolate with the same resolver-data rules as other additional-field binders before calling the source field."
+      "summary": "Arguments forwarded when delegating to a source field. Preferred form is a Connectors-style JSONSelection string. Legacy form is a string-keyed object map whose values use Mesh string interpolation.",
+      "authors": "Prefer a JSONSelection string: `sourceArgs: \"id: $this.authorId\"` or a multiline `\"\"\"...\"\"\"` selection. Variables: `$this` (parent object), `$args` (field args), `$context` (Mesh execution context), `$env`, and `$batch` (batch hops only: list of parent objects). Legacy object maps still work: `sourceArgs: { id: \"{$this.authorId}\" }` (or older `{root.*}` / `{args.*}` / `{context.*}` / `{env.*}`).",
+      "implementers": "If the value is a string, evaluate it with `applySelection` from `@graphql-mesh/json-selection` (Connectors JSONSelection). If the value is an object, treat each entry as a Mesh string-interpolation template (see preferred `{$...}` roots below) and build nested GraphQL args. Mixing `$this` and `$batch` in one string selection is a plan-time error. `$batch` selects a BatchFetch hop."
+    },
+    "JSONSelection": {
+      "summary": "Connectors-style JSONSelection string used by `@resolveTo` (`resultSelection`, and string-form `sourceArgs` / `additionalArgs`). Evaluated by `@graphql-mesh/json-selection`.",
+      "authors": "Write a selection that maps JSON into GraphQL args or a projected result (paths, literals, object/list shapes, and no-arg `->first` / `->last` / `->size`). Example result projection: `resultSelection: \"$.items->first\"`.",
+      "implementers": "Parse and evaluate with `@graphql-mesh/json-selection` (`applySelection`). Do not invent a second evaluator. Connect transport may re-export the same helper for HTTP/REST Connectors."
     }
   },
   "directives": {
@@ -57,10 +62,10 @@
         },
         "headers": {
           "defaults": "Optional.",
-          "constraints": "List of `[name, value]` pairs (a map may be normalized to pairs). Values may include interpolations depending on the transport.",
-          "authors": "Default HTTP (or transport) headers sent with upstream calls for this subgraph.",
-          "implementers": "Keep these as the default headers for this transport. Merge with per-request headers the way that transport expects - do not drop headers the transport treats as security-sensitive.",
-          "example": "headers: [[\"authorization\", \"Bearer ...\"]]",
+          "constraints": "List of `[name, value]` pairs (a map may be normalized to pairs). Values may include Mesh string interpolation (`{$env.*}`, `{$args.*}`, `{$context.*}`, `{$this.*}`, `{$request.headers.*}`).",
+          "authors": "Default HTTP (or transport) headers sent with upstream calls for this subgraph. Prefer `{$request.headers.authorization->first}` when forwarding a single incoming client header value.",
+          "implementers": "Keep these as the default headers for this transport. Interpolate values with Mesh string-interpolation rules before the call. Merge with per-request headers the way that transport expects - do not drop headers the transport treats as security-sensitive.",
+          "example": "headers: [[\"authorization\", \"{$request.headers.authorization->first}\"], [\"x-tenant\", \"{$request.headers.x-tenant->first:anonymous}\"]]",
           "validation": "When present must be an array (list of pairs)."
         },
         "options": {
@@ -166,28 +171,28 @@
     "@resolveTo": {
       "summary": "Binds a Supergraph field to another source field, a batched key lookup, and/or a PubSub topic (webhooks / subscriptions). The gateway resolves the annotated field by routing from that field to the configured target.",
       "authors": {
-        "intro": "Put `@resolveTo` on the Supergraph field the client selects (from). The gateway does not run a hand-written resolver for that field; it routes to a target (to) described by the args.\n\nSource delegation (from -> to): `sourceName` picks the subgraph; `sourceTypeName` + `sourceFieldName` name the field on that subgraph's schema (e.g. `Query.repositoriesByUserId`). The gateway builds a delegated operation to that field. `requiredSelectionSet` guarantees parent fields needed before the hop (often keys used in `sourceArgs`). `sourceArgs` maps parent / field args into the target field's arguments (`{root.*}`, `{args.*}`). Optional `sourceSelectionSet` shapes what is requested under the target field; `result` / `resultType` project the return value.\n\nBatch path: With `keyField` + `keysArg`, many parent objects share one call: keys come from each parent's `keyField`, are passed as the target's list argument named by `keysArg`, and (when set) `valueKeyField` rematches unordered results. `additionalArgs` is only merged on this batch path.\n\nPubSub path: With `pubsubTopic` (and no source field), the annotated field listens on the gateway's topic bus instead of delegating to a subgraph field. Optional `filterBy` limits which payloads reach the subscriber. Webhook-form topics (`webhook:<method>:<path>`) also accept matching HTTP ingress when enabled.\n\nFor single-object entity resolution, prefer Federation Spec `@lookup` / `@is` / `@internal` (https://graphql.github.io/graphql-federation-spec/draft). For list/batch type merging entry points, use Mesh `@merge` on this family (supported; see `@merge`).",
-        "example": "type User {\n  repositories: [Repository]\n    @resolveTo(\n      sourceName: \"A\"\n      sourceTypeName: \"Query\"\n      sourceFieldName: \"repositoriesByUserId\"\n      requiredSelectionSet: \"{ id }\"\n      sourceArgs: { id: \"{root.id}\" }\n    )\n}"
+        "intro": "Put `@resolveTo` on the Supergraph field the client selects (from). The gateway does not run a hand-written resolver for that field; it routes to a target (to) described by the args.\n\nSource delegation (from -> to): `sourceName` picks the subgraph; `sourceTypeName` + `sourceFieldName` name the field on that subgraph's schema (e.g. `Query.authorsByIds`). The gateway builds a delegated operation to that field. `requiredSelectionSet` guarantees parent fields needed before the hop (often keys used in `sourceArgs`). Preferred `sourceArgs` is a JSONSelection string (`$this`, `$args`, `$context`, `$env`, and `$batch` for batch hops). Legacy object-form `sourceArgs` with Mesh string interpolation (`{$this.*}`, `{$args.*}`, ...) still works. Optional `sourceSelectionSet` shapes what is requested under the target field. Prefer `resultSelection` (JSONSelection) to project the subgraph payload; legacy `result` / `resultType` stay supported.\n\nMesh string interpolation (object-form args, headers, templates): preferred roots are `{$env.*}`, `{$args.*}`, `{$context.*}`, `{$this.*}` (parent object; same as legacy `{root.*}`), and `{$request.headers.<name>}`. `$context` is the Mesh GraphQL execution context (not Connectors `@context`). `{$request.headers.x}` is always a list of header values (`[]` when missing; name match is case-insensitive). Use `->first` / `->last` / `->size` to take one value or count. A bare list embed in a larger string joins with `\", \"`; a whole-string placeholder returns the array. `$response`, `$status`, and `$config` are not supported in Mesh string interpolation.\n\nBatch path (preferred): put `$batch` in a string `sourceArgs` selection so many parent objects share one call (parents are passed as `$batch`). Keep `valueKeyField` to rematch unordered results. Legacy batch trio `keyField` + `keysArg` + object `additionalArgs` remains supported.\n\nPubSub path: With `pubsubTopic` (and no source field), the annotated field listens on the gateway's topic bus instead of delegating to a subgraph field. Optional `filterBy` limits which payloads reach the subscriber. Webhook-form topics (`webhook:<method>:<path>`) also accept matching HTTP ingress when enabled.\n\nFor single-object entity resolution, prefer Federation Spec `@lookup` / `@is` / `@internal` (https://graphql.github.io/graphql-federation-spec/draft). For list/batch type merging entry points, use Mesh `@merge` on this family (supported; see `@merge`).",
+        "example": "type Book {\n  author: Author\n    @resolveTo(\n      sourceName: \"Authors\"\n      sourceTypeName: \"Query\"\n      sourceFieldName: \"author\"\n      sourceArgs: \"\"\"\n      {\n        id: $this.authorId\n        locale: $context.locale\n      }\n      \"\"\"\n      resultSelection: \"$.items->first\"\n    )\n  authors: [Author]\n    @resolveTo(\n      sourceName: \"Authors\"\n      sourceTypeName: \"Query\"\n      sourceFieldName: \"authorsByIds\"\n      sourceArgs: \"\"\"\n      ids: $batch.authorId\n      \"\"\"\n      valueKeyField: \"id\"\n    )\n}"
       },
       "implementers": {
-        "compose": "Encapsulate / additional type definitions import `@resolveTo` under core when used. Preserve args through Supergraph printing so runtime can rebuild the from->to binding. Single-object entity recall may use Federation `@lookup`; list/batch type-merging entry points use Mesh `@merge` (documented on this family).",
-        "runtime": "For each annotated field (from), install a gateway resolver:\n- Source delegation: resolve `sourceName` -> executor; look up `sourceTypeName.sourceFieldName` (to); ensure `requiredSelectionSet` on the parent; interpolate `sourceArgs` on the non-batch path; on the batch path (`keysArg`) use `additionalArgs` for non-key args (`sourceArgs` is ignored); build the delegated operation (apply `sourceSelectionSet` when present); return the payload, optionally projected by `result` / `resultType`.\n- Batch: collect `keyField` values across parents, pass them as `keysArg` on one call to the same to field, rematch with `valueKeyField` when set.\n- PubSub: subscribe/publish on the gateway's topic bus for `pubsubTopic`; apply `filterBy`; register webhook routes for `webhook:` topics when ingress is on.",
-        "validation": "For source delegation, require `sourceTypeName` and `sourceFieldName` (and usually `sourceName`). Pure PubSub apps may omit source fields when `pubsubTopic` is set. Do not default `sourceTypeName` to `Query`."
+        "compose": "Encapsulate / additional type definitions import `@resolveTo` under core when used. Preserve args through Supergraph printing so runtime can rebuild the from->to binding. Accept string or object `sourceArgs` / `additionalArgs`, plus `resultSelection`. Single-object entity recall may use Federation `@lookup`; list/batch type-merging entry points use Mesh `@merge` (documented on this family).",
+        "runtime": "For each annotated field (from), install a gateway resolver:\n- Source delegation: resolve `sourceName` -> executor; look up `sourceTypeName.sourceFieldName` (to); ensure `requiredSelectionSet` on the parent; evaluate `sourceArgs` (JSONSelection string via `@graphql-mesh/json-selection`, or legacy object map via Mesh string interpolation); build the delegated operation (apply `sourceSelectionSet` when present); return the payload, optionally projected by `resultSelection` (preferred) or legacy `result` / `resultType`.\n- Batch (preferred): when string `sourceArgs` references `$batch`, plan a BatchFetch; pass the batch of parent objects as `$batch` into `applySelection`; rematch with `valueKeyField` when set. Reject selections that mix `$this` and `$batch`.\n- Batch (legacy): collect `keyField` values across parents, pass them as `keysArg` on one call, merge object/string `additionalArgs`, rematch with `valueKeyField` when set. On the classic `keysArg` path, object `sourceArgs` is ignored in favor of `keysArg` + `additionalArgs`.\n- PubSub: subscribe/publish on the gateway's topic bus for `pubsubTopic`; apply `filterBy`; register webhook routes for `webhook:` topics when ingress is on.\n- Shared selection: import `applySelection` from `@graphql-mesh/json-selection` (not from HTTP transport packages).",
+        "validation": "For source delegation, require `sourceTypeName` and `sourceFieldName` (and usually `sourceName`). Pure PubSub apps may omit source fields when `pubsubTopic` is set. Do not default `sourceTypeName` to `Query`. Reject string `sourceArgs` that mix `$this` and `$batch`."
       },
       "args": {
         "requiredSelectionSet": {
           "defaults": "Optional.",
           "constraints": "GraphQL selection set string on the parent object that must be fetched before delegation.",
-          "authors": "Parent fields the gateway must have before the from->to hop - typically the values referenced in `sourceArgs` (e.g. `{ id }` so `{root.id}` works).",
-          "implementers": "Merge into the parent selection set when planning the from field so `sourceArgs` interpolation can read those paths.",
-          "example": "requiredSelectionSet: \"{ id }\""
+          "authors": "Parent fields the gateway must have before the from->to hop - typically the values referenced in `sourceArgs` (e.g. `{ authorId }` so `$this.authorId` / `{$this.authorId}` works).",
+          "implementers": "Merge into the parent selection set when planning the from field so `sourceArgs` evaluation can read those paths (including paths discovered from JSONSelection / `$this` / `$batch`).",
+          "example": "requiredSelectionSet: \"{ authorId }\""
         },
         "sourceName": {
           "defaults": "Optional for pure PubSub; required for source delegation.",
           "constraints": "Composition subgraph / source name.",
           "authors": "Which subgraph owns the to field (`sourceTypeName.sourceFieldName`). Required for source delegation; omit for pure PubSub.",
           "implementers": "Select the executor / subschema for the to hop.",
-          "example": "sourceName: \"A\""
+          "example": "sourceName: \"Authors\""
         },
         "sourceTypeName": {
           "defaults": "Required for source delegation; omit only for pure PubSub. No runtime default (does not fall back to `Query`).",
@@ -201,7 +206,7 @@
           "defaults": "Optional for pure PubSub.",
           "constraints": "Field name on the source type.",
           "authors": "Field name on `sourceTypeName` that the gateway calls (to). With `sourceName` + `sourceTypeName`, this completes the from->to route: the annotated Supergraph field (from) delegates to `sourceName`'s `sourceTypeName.sourceFieldName`. Pair with `sourceArgs` / batch args / `sourceSelectionSet` as needed; omit for pure PubSub (`pubsubTopic` only).",
-          "implementers": "Delegation target field on the to schema. Install the resolver on the annotated from field so it executes this target (single or batched), then apply `result` / `resultType`."
+          "implementers": "Delegation target field on the to schema. Install the resolver on the annotated from field so it executes this target (single or batched), then apply `resultSelection` or legacy `result` / `resultType`."
         },
         "sourceSelectionSet": {
           "defaults": "Optional.",
@@ -211,29 +216,29 @@
         },
         "sourceArgs": {
           "defaults": "Optional.",
-          "constraints": "`ResolveToSourceArgs` map; values often use `{root.*}` / `{args.*}` interpolation.",
-          "authors": "Non-batch path only: map values from the from parent / field args into arguments of the to field (e.g. `{ id: \"{root.id}\" }`). When using `keysArg` (batch), `sourceArgs` is ignored; put non-key upstream args in `additionalArgs` instead.",
-          "implementers": "Non-batch (`keysArg` absent): interpolate against parent (`root`) and field `args`, then pass as GraphQL args on the delegated to call. Batch (`keysArg` set): do not read `sourceArgs`; only `keysArg` plus `additionalArgs` build the batched call args.",
-          "example": "sourceArgs: { id: \"{root.id}\" }"
+          "constraints": "`ResolveToSourceArgs`: preferred JSONSelection string, or legacy object map of Mesh string-interpolation templates.",
+          "authors": "Map values into arguments of the to field. Preferred: `sourceArgs: \"id: $this.authorId\"` (or multiline selection). Use `$batch` in the string to batch many parents into one call. Legacy object form still works: `sourceArgs: { id: \"{$this.authorId}\" }` (also `{root.*}` / `{args.*}` / `{context.*}` / `{env.*}`). With classic `keysArg` batching, object `sourceArgs` is ignored; put non-key args in `additionalArgs` or prefer `$batch` in a string `sourceArgs` instead.",
+          "implementers": "String value: evaluate with `@graphql-mesh/json-selection` (`applySelection`); `$batch` => BatchFetch; reject mixed `$this` + `$batch`. Object value: interpolate each template with Mesh string-interpolation roots (`$this`/`root`, `$args`/`args`, `$context`/`context`, `$env`/`env`, `$request.headers`, `info`) and pass as GraphQL args. Classic `keysArg` path ignores object `sourceArgs`.",
+          "example": "sourceArgs: \"\"\"\n{\n  id: $this.authorId\n  locale: $context.locale\n}\n\"\"\""
         },
         "keyField": {
-          "defaults": "Optional.",
+          "defaults": "Optional (legacy batch path).",
           "constraints": "Parent field path used as batch keys.",
-          "authors": "On the batch path: parent path whose values become the list of keys sent to the to field.",
-          "implementers": "Collect keys from each from parent for batching; pair with `keysArg`."
+          "authors": "Legacy batch path with `keysArg`: parent path whose values become the list of keys sent to the to field. Prefer `$batch` in string `sourceArgs` for new schemas.",
+          "implementers": "Collect keys from each from parent for batching; pair with `keysArg`. Still supported alongside `$batch` string selections."
         },
         "keysArg": {
-          "defaults": "Optional.",
+          "defaults": "Optional (legacy batch path).",
           "constraints": "Source argument that accepts the batch keys array.",
-          "authors": "On the batch path: argument name on the to field that receives the collected keys array.",
+          "authors": "Legacy batch path: argument name on the to field that receives the collected keys array. Prefer `$batch` in string `sourceArgs` for new schemas.",
           "implementers": "Pass collected keys into this arg on the single batched to call."
         },
         "valueKeyField": {
           "defaults": "Optional.",
           "constraints": "Field path on each source result used to match keys (order-independent batching).",
-          "authors": "On the batch path: field on each to result used to rematch keys when order / gaps differ.",
+          "authors": "On any batch path (`$batch` or classic `keysArg`): field on each to result used to rematch keys when order / gaps differ. Kept as-is for both styles.",
           "implementers": "Index results by this field; still request the field even if the client omitted it.",
-          "example": "valueKeyField: \"sku\""
+          "example": "valueKeyField: \"id\""
         },
         "pubsubTopic": {
           "defaults": "Optional.",
@@ -250,24 +255,31 @@
           "example": "filterBy: \"root.userId === args.userId\""
         },
         "additionalArgs": {
-          "defaults": "Optional; honored only on the batch path (`keysArg` present).",
-          "constraints": "`ResolveToSourceArgs` map. Without `keysArg`, the non-batch resolver reads only `sourceArgs` and silently ignores `additionalArgs`.",
-          "authors": "Batch path (`keysArg`): map extra to-field arguments beyond the keys list (e.g. `{ lang: \"en\" }`). Non-batch path ignores `additionalArgs` and uses `sourceArgs` only.",
-          "implementers": "When `keysArg` is set: interpolate and merge into the batched args alongside the keys array. Without `keysArg`, the non-batch resolver reads only `sourceArgs` and silently ignores `additionalArgs`.",
+          "defaults": "Optional. Prefer folding extras into string `sourceArgs` (including `$batch`) when possible.",
+          "constraints": "`ResolveToSourceArgs` string JSONSelection or legacy object map. On the classic `keysArg` batch path, merged beside the keys list. Redundant when `$batch` already builds the full arg object in `sourceArgs`.",
+          "authors": "Legacy/`keysArg` batch path: extra to-field arguments beyond the keys list (object or JSONSelection string). With `$batch` in `sourceArgs`, put those extras in the same selection instead.",
+          "implementers": "When `keysArg` is set: evaluate (JSONSelection or interpolation) and merge into the batched args alongside the keys array. Without `keysArg`, classic non-batch resolvers that only read object `sourceArgs` ignore `additionalArgs`; string `$batch` hops may still accept string `additionalArgs` when implemented.",
           "example": "additionalArgs: { lang: \"en\" }"
         },
         "result": {
-          "defaults": "Optional.",
+          "defaults": "Optional (legacy).",
           "constraints": "Dot path into the source payload to return.",
-          "authors": "After the to hop (or PubSub payload), project a nested property as the from field value.",
-          "implementers": "Read the nested property at this path from the delegated result and return that as the field value.",
-          "example": "result: \"data.items\""
+          "authors": "Legacy projection after the to hop (or PubSub payload). Prefer `resultSelection` for new schemas.",
+          "implementers": "Read the nested property at this path from the delegated result and return that as the field value when `resultSelection` is absent.",
+          "example": "result: \"items.0\""
+        },
+        "resultSelection": {
+          "defaults": "Optional.",
+          "constraints": "`JSONSelection` string evaluated against the subgraph payload.",
+          "authors": "Preferred projection of the to-field payload into the from field value (Connectors-style selection, e.g. `$.items->first`).",
+          "implementers": "Evaluate with `@graphql-mesh/json-selection` (`applySelection`) on the delegated result before write-back. When both `resultSelection` and legacy `result` are present, follow the implementation's documented precedence (prefer `resultSelection`).",
+          "example": "resultSelection: \"$.items->first\""
         },
         "resultType": {
           "defaults": "Optional.",
           "constraints": "Type name hint when the projected result needs an explicit runtime type.",
-          "authors": "Rare; use when projection changes the effective type.",
-          "implementers": "Use when asserting or wrapping the projected return type after applying `result`."
+          "authors": "Rare; use when projection changes the effective type. Still supported with `result` / `resultSelection`.",
+          "implementers": "Use when asserting or wrapping the projected return type after applying `resultSelection` or `result`."
         }
       }
     },

@@ -4,6 +4,7 @@
 scalar TransportOptions
 scalar _HoistConfig
 scalar ResolveToSourceArgs
+scalar JSONSelection
 
 directive @transport(
   subgraph: String!
@@ -42,6 +43,7 @@ directive @resolveTo(
   filterBy: String
   additionalArgs: ResolveToSourceArgs
   result: String
+  resultSelection: JSONSelection
   resultType: String
 ) on FIELD_DEFINITION
 
