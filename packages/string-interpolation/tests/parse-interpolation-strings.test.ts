@@ -256,4 +256,59 @@ describe('parseInterpolationStrings', () => {
       stringInterpolator.parse('{context.value:fallback}', { context: { value: undefined } }),
     ).toBe('fallback');
   });
+
+  it('supports ?? and ?! fallbacks in braced templates', () => {
+    const data = {
+      env: { API_HOST: 'api.example.com', EMPTY: '', ZERO: '0' },
+      args: { count: 0, flag: false, nullable: null },
+      context: {
+        headers: {
+          'x-tenant': 'acme',
+          'x-list': ['first', 'second'],
+        },
+      },
+    };
+
+    expect(stringInterpolator.parse('{$env.API_HOST ?? "localhost"}', data)).toBe(
+      'api.example.com',
+    );
+    expect(stringInterpolator.parse('{$env.MISSING ?? "localhost"}', data)).toBe('localhost');
+    expect(stringInterpolator.parse('host={$env.MISSING ?? "localhost"}', data)).toBe(
+      'host=localhost',
+    );
+    expect(stringInterpolator.parse('{$env.MISSING ?? "http://localhost:4000"}', data)).toBe(
+      'http://localhost:4000',
+    );
+    expect(stringInterpolator.parse('{$env.EMPTY ?? "fallback"}', data)).toBe('');
+    expect(stringInterpolator.parse('{$args.count ?? 7}', data)).toBe(0);
+    expect(stringInterpolator.parse('{$args.flag ?? true}', data)).toBe(false);
+
+    // `??` falls back on null; `?!` keeps explicit null.
+    expect(stringInterpolator.parse('{$args.nullable ?? "default"}', data)).toBe('default');
+    expect(stringInterpolator.parse('{$args.nullable ?! "default"}', data)).toBe(null);
+    expect(stringInterpolator.parse('{$args.missing ?! "default"}', data)).toBe('default');
+
+    expect(stringInterpolator.parse('{$request.headers.x-tenant->first ?? "default"}', data)).toBe(
+      'acme',
+    );
+    expect(stringInterpolator.parse('{$request.headers.missing->first ?? "default"}', data)).toBe(
+      'default',
+    );
+    expect(stringInterpolator.parse('{$request.headers.missing->first ?! "default"}', data)).toBe(
+      'default',
+    );
+
+    // Nested fallbacks and path RHS.
+    expect(stringInterpolator.parse('{$env.MISSING ?? $env.API_HOST ?? "localhost"}', data)).toBe(
+      'api.example.com',
+    );
+    expect(stringInterpolator.parse('{$env.MISSING ?? $env.API_HOST}', data)).toBe(
+      'api.example.com',
+    );
+
+    // Mesh `:default` / `|` keep working beside the new operators.
+    expect(stringInterpolator.parse('{$env.MISSING:localhost}', data)).toBe('localhost');
+    expect(stringInterpolator.parse('{$env.API_HOST|uppercase}', data)).toBe('API.EXAMPLE.COM');
+    expect(stringInterpolator.parse('{$env.MISSING ?? "hi"|uppercase}', data)).toBe('HI');
+  });
 });

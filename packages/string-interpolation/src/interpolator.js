@@ -1,6 +1,12 @@
 import JsonPointer from 'json-pointer';
 import lodashGet from 'lodash.get';
-import { applyArrowMethods, splitArrowMethods } from '@graphql-mesh/json-selection';
+import {
+  applyArrowMethods,
+  needsFallback,
+  parseConnectorsLiteralArg,
+  splitArrowMethods,
+  splitFallbackOperator,
+} from '@graphql-mesh/json-selection';
 import { defaultModifiers } from './modifiers/index.js';
 import { defaultOptions } from './statics/DefaultOptions.js';
 
@@ -176,6 +182,28 @@ export class Interpolator {
 
   extractRules(matches) {
     return matches.map(match => {
+      const inner = this.removeDelimiter(match);
+      // Prefer `??` / `?!` over Mesh `:default` when both shapes appear; split
+      // fallbacks first so colons inside quoted RHS values stay intact.
+      const fallback = splitFallbackOperator(inner);
+      if (fallback) {
+        // `|modifiers` after the whole coalesce (`… ?? "x"|uppercase`) peel from RHS.
+        // Do not treat `:` inside quoted RHS values (e.g. `"http://h:4000"`) as `:default`.
+        const leftModifiers = this.getModifiersFromBody(fallback.left);
+        const rightModifiers = this.getModifiersFromBody(fallback.right);
+        const leftBody = this.stripPipeModifiers(fallback.left);
+        const rightBody = this.stripPipeModifiers(fallback.right);
+        const { key, arrowMethods } = splitArrowMethods(leftBody);
+        return {
+          key,
+          replace: match,
+          modifiers: leftModifiers.length ? leftModifiers : rightModifiers,
+          alternativeText: '',
+          arrowMethods,
+          fallbackOp: fallback.op,
+          fallbackRight: rightBody,
+        };
+      }
       const alternativeText = this.getAlternativeText(match);
       const modifiers = this.getModifiers(match);
       const { key, arrowMethods } = splitArrowMethods(this.getKeyFromMatch(match));
@@ -187,6 +215,43 @@ export class Interpolator {
         arrowMethods,
       };
     });
+  }
+
+  /** Index of the first `|` outside quotes / brackets /parens (linear scan). */
+  findPipeModifierIndex(body) {
+    let depth = 0;
+    for (let i = 0; i < body.length; i++) {
+      const c = body[i];
+      if (c === '"' || c === "'") {
+        const q = c;
+        i++;
+        while (i < body.length && body[i] !== q) {
+          if (body[i] === '\\') i++;
+          i++;
+        }
+        continue;
+      }
+      if (c === '(' || c === '[' || c === '{') depth++;
+      else if (c === ')' || c === ']' || c === '}') depth--;
+      else if (depth === 0 && c === '|') {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  stripPipeModifiers(body) {
+    const idx = this.findPipeModifierIndex(body);
+    return (idx > 0 ? body.slice(0, idx) : body).trim();
+  }
+
+  getModifiersFromBody(body) {
+    const idx = this.findPipeModifierIndex(body);
+    if (idx > 0) {
+      const strModifiers = body.slice(idx + 1).split(',');
+      return strModifiers.map(modifier => this.getModifier(modifier.toLowerCase()));
+    }
+    return [];
   }
 
   getKeyFromMatch(match) {
@@ -268,10 +333,7 @@ export class Interpolator {
   }
 
   resolveRuleValue(rule, data) {
-    const dataToReplace = applyArrowMethods(
-      rule.arrowMethods || [],
-      this.applyData(rule.key, data),
-    );
+    const dataToReplace = this.resolveSelectionValue(rule, data);
     if (dataToReplace !== undefined) {
       return this.applyModifiers(rule.modifiers, dataToReplace, data);
     }
@@ -285,6 +347,52 @@ export class Interpolator {
     }
     const defaultModifier = this.applyModifiers(rule.modifiers, rule.key, data);
     return defaultModifier === rule.key ? undefined : defaultModifier;
+  }
+
+  /**
+   * Look up the left-hand selection (with `->` methods), then apply `??` / `?!`
+   * when present. RHS may be a literal or another selection (including nested
+   * fallbacks), evaluated via the same helpers as JSONSelection `$()`.
+   */
+  resolveSelectionValue(rule, data) {
+    const left = applyArrowMethods(rule.arrowMethods || [], this.applyData(rule.key, data));
+    if (!rule.fallbackOp) {
+      return left;
+    }
+    if (!needsFallback(rule.fallbackOp, left)) {
+      return left;
+    }
+    return this.evalFallbackRight(rule.fallbackRight, data);
+  }
+
+  evalFallbackRight(right, data) {
+    if (right == null || right === '') {
+      return undefined;
+    }
+    const nested = splitFallbackOperator(right);
+    if (nested) {
+      const leftVal = this.evalFallbackRight(nested.left, data);
+      if (!needsFallback(nested.op, leftVal)) {
+        return leftVal;
+      }
+      return this.evalFallbackRight(nested.right, data);
+    }
+    const trimmed = right.trim();
+    // Quoted / JSON literals share parseConnectorsLiteralArg with JSONSelection.
+    if (
+      trimmed.startsWith('"') ||
+      trimmed.startsWith("'") ||
+      trimmed === 'null' ||
+      trimmed === 'true' ||
+      trimmed === 'false' ||
+      /^-?\d+(\.\d+)?$/.test(trimmed) ||
+      trimmed.startsWith('{') ||
+      trimmed.startsWith('[')
+    ) {
+      return parseConnectorsLiteralArg(trimmed);
+    }
+    const { key, arrowMethods } = splitArrowMethods(trimmed);
+    return applyArrowMethods(arrowMethods, this.applyData(key, data));
   }
 
   formatEmbeddedRuleValue(rule, value) {
@@ -301,10 +409,7 @@ export class Interpolator {
   }
 
   applyRule(str, rule, data = {}, originalStr = str) {
-    const dataToReplace = applyArrowMethods(
-      rule.arrowMethods || [],
-      this.applyData(rule.key, data),
-    );
+    const dataToReplace = this.resolveSelectionValue(rule, data);
     const isSoleOriginalPlaceholder = originalStr === rule.replace;
     // Explicit `null` keeps returning `null` (pre-existing sole-placeholder
     // behavior). Only `undefined` missing selections honor `:default`.
