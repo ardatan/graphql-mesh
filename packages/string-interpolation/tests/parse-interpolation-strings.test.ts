@@ -237,5 +237,26 @@ describe('parseInterpolationStrings', () => {
         },
       }),
     ).toBe('{$request.headers.x-second}|B');
+    // Missing `->first` + modifier must not leak the lookup key into the embed.
+    expect(
+      stringInterpolator.parse('tenant={$request.headers.x-missing->first|uppercase}', data),
+    ).toBe('tenant=');
+    // `#` inside a quoted header name is not a JSON Pointer split.
+    expect(
+      stringInterpolator.parse("{$request.headers['x#tenant']->first}", {
+        context: { headers: { 'x#tenant': 'acme' } },
+      }),
+    ).toBe('acme');
+    // Genuine JSON Pointer after a dotted header name still works.
+    expect(stringInterpolator.parse('{$request.headers.x-list#/0}', legacy)).toBe('first');
+  });
+
+  it('keeps sole-placeholder null before :default', () => {
+    expect(stringInterpolator.parse('{context.value:fallback}', { context: { value: null } })).toBe(
+      null,
+    );
+    expect(
+      stringInterpolator.parse('{context.value:fallback}', { context: { value: undefined } }),
+    ).toBe('fallback');
   });
 });
