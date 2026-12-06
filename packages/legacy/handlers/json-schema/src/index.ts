@@ -13,7 +13,11 @@ import type {
   MeshSource,
   YamlConfig,
 } from '@graphql-mesh/types';
-import { loadFromModuleExportExpression, readFileOrUrl } from '@graphql-mesh/utils';
+import {
+  loadFromModuleExportExpression,
+  processPubSubOperationDirectives,
+  readFileOrUrl,
+} from '@graphql-mesh/utils';
 import {
   loadNonExecutableGraphQLSchemaFromJSONSchemas,
   processDirectives,
@@ -99,12 +103,14 @@ export default class JsonSchemaHandler implements MeshHandler {
     this.log.debug('Getting the schema with annotations');
     const nonExecutableSchema = await this.getNonExecutableSchema();
     this.log.info(`Processing annotations for the execution layer`);
-    const schemaWithDirectives = processDirectives(nonExecutableSchema, {
-      ...this.config,
-      pubsub: this.pubsub,
-      log: this.log,
-      globalFetch: fetchFn,
-    });
+    const schemaWithDirectives = processPubSubOperationDirectives(
+      processDirectives(nonExecutableSchema, {
+        ...this.config,
+        log: this.log,
+        globalFetch: fetchFn,
+      }),
+      this.pubsub,
+    );
     return {
       schema: schemaWithDirectives,
     };
