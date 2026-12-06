@@ -4,6 +4,7 @@ import {
   isResolveToJsonSourceArgs,
   joinKeyFieldFromBatchSourceArgs,
   resolveToJsonSourceArgsUsesBatch,
+  resolveToJsonSourceArgsUsesThis,
   validateResolveToJsonSourceArgsMix,
 } from './jsonSelection.js';
 
@@ -25,7 +26,7 @@ const GRAPHQL_NAME_RE = /^[_A-Za-z][_0-9A-Za-z]*$/;
 const ALLOWED_ROOTS_LABEL = 'root, args, context, env, info';
 
 /**
- * Map Connectors-style `$` aliases onto Mesh resolver-data roots:
+ * Map JSONSelection `$` aliases onto Mesh resolver-data roots:
  * `$args`/`$env`/`$context` drop the `$`; `$this` becomes `root`.
  */
 export function normalizeInterpolationAliasKey(key: string): string {
@@ -525,6 +526,15 @@ export function validateResolveToConfig(
   if (resolveTo.resultSelection && resolveTo.result) {
     errors.push(
       `@resolveTo on ${locationLabel} sets both resultSelection and result; use one result mapping form`,
+    );
+  }
+  if (
+    isBatchHop &&
+    resolveTo.resultSelection &&
+    resolveToJsonSourceArgsUsesThis(resolveTo.resultSelection)
+  ) {
+    errors.push(
+      `@resolveTo on ${locationLabel} uses $this in resultSelection on a batch hop; $this is only available on non-batch Fetch hops`,
     );
   }
   return errors;

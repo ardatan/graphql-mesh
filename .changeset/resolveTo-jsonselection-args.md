@@ -13,3 +13,5 @@ When `requiredSelectionSet` isolates a parent field under an `__mesh_rss_*` alia
 JSONSelection evaluation uses the shared `@graphql-mesh/json-selection` package.
 
 Planner/executor follow-ups: classic batch waits on `$this` paths from string `sourceArgs`; JSON arg maps are cloned before object-template merges; dotted batch `resultSelection` applies per row; `valueKeyField` is injected after JSON result rewrite; nested remaps under shorthand result parents rewrite correctly; JSONSelection scanners stop at each mapping boundary.
+
+Multi-field `$batch` hops use composite parent identity and index-aligned fan-out so `valueKeyField` cannot re-collapse parents that share a join key.

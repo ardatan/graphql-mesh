@@ -568,8 +568,13 @@ describe('CodeRabbit stitch regressions', () => {
       resolveToBatchVar,
       resolveToJsonSourceArgsUsesBatch,
     } = jest.requireActual('../src/backbone/plan/resolveTo/jsonSelection.js');
-    const { jsonBatchParentIdentity, stableBatchArgsIdentity } = jest.requireActual(
-      '../src/backbone/execute/resolveTo/batch.js',
+    const {
+      jsonBatchParentIdentity,
+      peelJsonResultSelectionListEnvelope,
+      stableBatchArgsIdentity,
+    } = jest.requireActual('../src/backbone/execute/resolveTo/batch.js');
+    const { validateResolveToConfig } = jest.requireActual(
+      '../src/backbone/plan/resolveTo/args.js',
     );
 
     it('treats quoted $batch as a literal, not a namespace', () => {
@@ -635,6 +640,30 @@ describe('CodeRabbit stitch regressions', () => {
       expect(jsonBatchParentIdentity({ authorId: 'a1' }, 'authorId', 'ids: $batch.authorId')).toBe(
         'a1',
       );
+    });
+
+    it('peels $.rows envelopes before valueKeyField capture', () => {
+      const peeled = peelJsonResultSelectionListEnvelope(
+        { rows: [{ id: 'a1', displayName: 'A' }] },
+        '$.rows { id name: displayName }',
+      );
+      expect(peeled?.rows).toEqual([{ id: 'a1', displayName: 'A' }]);
+      expect(peeled?.body.replace(/\s+/g, ' ').trim()).toBe('id name: displayName');
+      expect(peelJsonResultSelectionListEnvelope([{ id: 'a1' }], '$.rows { id }')).toBeUndefined();
+    });
+
+    it('rejects $this in resultSelection on batch hops', () => {
+      const errors = validateResolveToConfig(
+        {
+          sourceName: 'Authors',
+          sourceTypeName: 'Query',
+          sourceFieldName: 'authors',
+          sourceArgs: 'ids: $batch.authorId',
+          resultSelection: 'label: $this.locale',
+        },
+        'Book.author',
+      );
+      expect(errors.some((e: string) => e.includes('$this in resultSelection'))).toBe(true);
     });
 
     it('projects parent length fields through $batch instead of array length', () => {

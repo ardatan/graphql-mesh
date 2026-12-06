@@ -46,6 +46,31 @@ import {
   resolveToHopReturnType,
 } from './write.js';
 
+/**
+ * Peel `$.rows { … }` / `$root.rows { … }` envelope selections so valueKeyField
+ * can read keys from each row before the body mapping renames or drops them.
+ */
+export function peelJsonResultSelectionListEnvelope(
+  raw: unknown,
+  resultSelection: string,
+): { rows: any[]; body: string } | undefined {
+  if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined;
+  }
+  const sel = resultSelection.trim();
+  const match =
+    /^\$\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)\s*\{([\s\S]*)\}\s*$/.exec(sel) ||
+    /^\$root\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)\s*\{([\s\S]*)\}\s*$/.exec(sel);
+  if (!match) {
+    return undefined;
+  }
+  const list = deepGetPath(raw, match[1]!);
+  if (!Array.isArray(list)) {
+    return undefined;
+  }
+  return { rows: list, body: match[2]!.trim() };
+}
+
 export function deepGetPath(obj: any, path: string): any {
   // Same dot/bracket segments as plan-time valueKeyField / result path parsing.
   const parts = parseResolveToResultSegments(path);
@@ -680,18 +705,16 @@ export function executeResolveToBatchFetch(
       // Read keys from source rows first, then map values for write-back.
       let keyedMapped: Array<{ key: any; value: any }> | undefined;
       if (jsonResultSelection && valueKeyField) {
-        const rawItems = Array.isArray(raw) ? raw : raw == null ? [] : [raw];
+        const peeled = peelJsonResultSelectionListEnvelope(raw, jsonResultSelection);
+        const rawItems = peeled ? peeled.rows : Array.isArray(raw) ? raw : raw == null ? [] : [raw];
+        const rowSelection = peeled?.body ?? jsonResultSelection;
         keyedMapped = rawItems.map(item => {
           if (item instanceof Error || item == null) {
             return { key: null, value: item };
           }
           return {
             key: deepGetPath(item, valueKeyField),
-            value: extractResolveToResultFromSelection(
-              item,
-              jsonResultSelection,
-              selectionResolverData,
-            ),
+            value: extractResolveToResultFromSelection(item, rowSelection, selectionResolverData),
           };
         });
         payload = keyedMapped.map(entry => entry.value);
@@ -734,10 +757,11 @@ export function executeResolveToBatchFetch(
       }
       const items = Array.isArray(payload) ? payload : payload == null ? [] : [payload];
       let perKey: any[];
-      // Use valueKeyField when join keys uniquely identify parents. Duplicate
-      // join keys (multi-field `$batch` with a shared id) stay index-aligned.
-      const joinKeysAreUnique = new Set(keys).size === keys.length;
-      if (valueKeyField && joinKeysAreUnique) {
+      // Multi-field `$batch` identity is composite; valueKeyField matching by the
+      // join key alone would re-collapse parents that differ in another mapped field.
+      const multiFieldBatchIdentity =
+        batchFieldPathsFromJsonSelection(sourceArgsJsonSelection).length > 1;
+      if (valueKeyField && !multiFieldBatchIdentity) {
         const matchesByKey = new Map<any, any[]>();
         if (keyedMapped) {
           for (const entry of keyedMapped) {
