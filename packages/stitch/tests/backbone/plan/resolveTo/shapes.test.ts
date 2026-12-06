@@ -1698,6 +1698,116 @@ describe('resolveTo arg shapes and validation', () => {
     });
   });
 
+  it('BatchFetch dotted resultSelection wraps the remote selection', async () => {
+    const authorsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          authors(ids: [ID!]!): [AuthorPayload!]!
+        }
+        type AuthorPayload {
+          data: AuthorData!
+        }
+        type AuthorData {
+          author: Author!
+        }
+        type Author {
+          id: ID!
+          name: String!
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: (_root, args: { ids: string[] }) =>
+            args.ids.map(id => ({ data: { author: { id, name: `N-${id}` } } })),
+        },
+      },
+    });
+    const booksSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          books: [Book!]!
+        }
+        type Book {
+          id: ID!
+          authorId: ID!
+        }
+      `,
+      resolvers: {
+        Query: {
+          books: () => [
+            { id: 'b1', authorId: 'a1' },
+            { id: 'b2', authorId: 'a2' },
+          ],
+        },
+      },
+    });
+    const stitched = stitchSchemas({
+      subschemas: [
+        { name: 'Books', schema: booksSchema, executor: createDefaultExecutor(booksSchema) },
+        {
+          name: 'Authors',
+          schema: authorsSchema,
+          executor: createDefaultExecutor(authorsSchema),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        scalar ResolveToSourceArgs
+        scalar JSONSelection
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          sourceArgs: ResolveToSourceArgs
+          resultSelection: JSONSelection
+        ) on FIELD_DEFINITION
+        extend type Book {
+          author: Author
+            @resolveTo(
+              sourceName: "Authors"
+              sourceTypeName: "Query"
+              sourceFieldName: "authors"
+              sourceArgs: "ids: $batch.authorId"
+              resultSelection: "data.author"
+            )
+        }
+        type Author {
+          id: ID!
+          name: String!
+        }
+      `,
+    });
+    const document = parse(/* GraphQL */ `
+      query {
+        books {
+          id
+          author {
+            name
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const hop = findResolveToHop(plan.root, 'author');
+    expect(hop?.kind).toBe('BatchFetch');
+    if (hop?.kind === 'BatchFetch') {
+      const printed = JSON.stringify(
+        hop.resolveToBatch?.rootField?.selectionSet ?? hop.aliases?.[0]?.selectionSet,
+      );
+      expect(printed).toMatch(/"value":"data"/);
+      expect(printed).toMatch(/"value":"author"/);
+      expect(hop.resolveToBatch?.resultSelection).toBe('data.author');
+    }
+    const executor = getBackboneExecutorBySchema(stitched);
+    const res = await exec(executor, { document });
+    expect(res.errors).toBeUndefined();
+    expect(res.data).toEqual({
+      books: [
+        { id: 'b1', author: { name: 'N-a1' } },
+        { id: 'b2', author: { name: 'N-a2' } },
+      ],
+    });
+  });
+
   it('keeps multi-field $batch parents distinct when valueKeyField is set', async () => {
     const received: Array<Record<string, any>> = [];
     const authorsSchema = makeExecutableSchema({
