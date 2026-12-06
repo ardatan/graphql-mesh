@@ -561,11 +561,16 @@ describe('CodeRabbit stitch regressions', () => {
   describe('resolveTo JSONSelection helpers (#10023)', () => {
     const {
       applyResolveToJsonSelection,
+      argsFromParentFromJsonSelection,
       batchFieldPathsFromJsonSelection,
       isResolveToDottedResultSelection,
+      remapJsonSelectionParentRefs,
       resolveToBatchVar,
       resolveToJsonSourceArgsUsesBatch,
     } = jest.requireActual('../src/backbone/plan/resolveTo/jsonSelection.js');
+    const { jsonBatchParentIdentity, stableBatchArgsIdentity } = jest.requireActual(
+      '../src/backbone/execute/resolveTo/batch.js',
+    );
 
     it('treats quoted $batch as a literal, not a namespace', () => {
       expect(resolveToJsonSourceArgsUsesBatch('label: "$batch"')).toBe(false);
@@ -594,6 +599,39 @@ describe('CodeRabbit stitch regressions', () => {
         parents,
       );
       expect(mapped).toEqual({ inputs: [{ authorId: 'a1' }, { authorId: 'a2' }] });
+    });
+
+    it('remaps $this/$batch parent heads onto requiredSelectionSet aliases', () => {
+      const remaps = { profile: '__mesh_rss_profile' };
+      expect(remapJsonSelectionParentRefs('id: $this.profile.id', remaps)).toBe(
+        'id: $this.__mesh_rss_profile.id',
+      );
+      expect(remapJsonSelectionParentRefs('ids: $batch.profile.id', remaps)).toBe(
+        'ids: $batch.__mesh_rss_profile.id',
+      );
+      expect(remapJsonSelectionParentRefs('id: $this["profile"].id', remaps)).toBe(
+        'id: $this["__mesh_rss_profile"].id',
+      );
+      expect(remapJsonSelectionParentRefs('input: $this { profile { id } }', remaps)).toBe(
+        'input: $this { __mesh_rss_profile { id } }',
+      );
+      expect(remapJsonSelectionParentRefs('label: "$this.profile"', remaps)).toBe(
+        'label: "$this.profile"',
+      );
+      expect(argsFromParentFromJsonSelection('id: $this.__mesh_rss_profile.id')).toEqual({
+        id: '__mesh_rss_profile.id',
+      });
+    });
+
+    it('builds a composite batch identity when multiple $batch fields are read', () => {
+      const selection = 'ids: $batch.authorId locales: $batch.locale';
+      const en = jsonBatchParentIdentity({ authorId: 'a1', locale: 'en' }, 'authorId', selection);
+      const fr = jsonBatchParentIdentity({ authorId: 'a1', locale: 'fr' }, 'authorId', selection);
+      expect(stableBatchArgsIdentity(en)).not.toBe(stableBatchArgsIdentity(fr));
+      expect(en).toEqual({ authorId: 'a1', locale: 'en' });
+      expect(jsonBatchParentIdentity({ authorId: 'a1' }, 'authorId', 'ids: $batch.authorId')).toBe(
+        'a1',
+      );
     });
   });
 

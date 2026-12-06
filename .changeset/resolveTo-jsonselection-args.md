@@ -8,4 +8,6 @@
 
 Batch hops use `$batch` inside a string `sourceArgs` selection (parent objects are passed as `$batch` at execute time). `valueKeyField` and the separate `resultSelection` arg are unchanged. Classic `keyField`, `keysArg`, `additionalArgs`, `result`, and `resultType` continue to work.
 
+When `requiredSelectionSet` isolates a parent field under an `__mesh_rss_*` alias, JSONSelection `$this` / `$batch` parent references are remapped onto that alias the same way classic `{root.*}` templates are. JSON `$batch` execute dedupes parents on every mapped `$batch.path` field so rows that share a join key but differ on another mapped field stay distinct.
+
 JSONSelection evaluation uses the shared `@graphql-mesh/json-selection` package (same core as Connectors).

@@ -28,6 +28,7 @@ import {
 import { evaluateResolveToArgValue, templatesNeedFieldArgs } from '../../plan/resolveTo/args.js';
 import {
   applyResolveToJsonSelection,
+  batchFieldPathsFromJsonSelection,
   isResolveToDottedResultSelection,
   resolveToJsonSelectionsNeedFieldArgs,
 } from '../../plan/resolveTo/jsonSelection.js';
@@ -80,6 +81,30 @@ export function clonePlainBatchArgs(value: any): any {
     out[key] = clonePlainBatchArgs((value as { [k: string]: any })[key]);
   }
   return out;
+}
+
+/**
+ * Dedupe identity for JSON `$batch` parents: every `$batch.path` field the
+ * selection reads, so parents that share the join key but differ on another
+ * mapped field (e.g. locale) stay separate through args mapping and fan-out.
+ */
+export function jsonBatchParentIdentity(
+  keySource: Record<string, any>,
+  keyField: string | undefined,
+  sourceArgsJsonSelection: string | undefined,
+): unknown {
+  const paths = batchFieldPathsFromJsonSelection(sourceArgsJsonSelection);
+  if (paths.length > 1) {
+    const parts: Record<string, unknown> = Object.create(null);
+    for (const path of paths) {
+      parts[path] = deepGetPath(keySource, path);
+    }
+    return parts;
+  }
+  if (paths.length === 1) {
+    return deepGetPath(keySource, paths[0]!);
+  }
+  return keyField ? deepGetPath(keySource, keyField) : keySource;
 }
 
 /** Stable group key for evaluated extra args without requiring lossless JSON. */
@@ -474,7 +499,13 @@ export function executeResolveToBatchFetch(
       }
       continue;
     }
-    const identity = stableBatchArgsIdentity(key);
+    // JSON `$batch` selections that read multiple parent fields must dedupe on
+    // the full mapped identity, not only the inferred join key.
+    const identity = stableBatchArgsIdentity(
+      sourceArgsJsonSelection?.trim()
+        ? jsonBatchParentIdentity(keySource, keyField, sourceArgsJsonSelection)
+        : key,
+    );
     let idx = group.identityToIndex.get(identity);
     if (idx == null) {
       idx = group.keys.length;
@@ -512,7 +543,7 @@ export function executeResolveToBatchFetch(
             : Object.create(null)
           : parent;
         const dedupeKey = stableBatchArgsIdentity(
-          keyField ? deepGetPath(keySource, keyField) : keySource,
+          jsonBatchParentIdentity(keySource, keyField, sourceArgsJsonSelection),
         );
         if (seenBatch.has(dedupeKey)) {
           continue;
