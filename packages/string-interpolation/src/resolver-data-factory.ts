@@ -34,12 +34,17 @@ export function parseInterpolationStrings(
     // Bracket-form `$args["tenantId"]` / `$context['a.b']` / `$this["x"]` /
     // `$request.headers["x-tenant"]` / `request.headers["x-tenant"]` must not
     // split on `.` inside the quoted key.
-    const bracketMatch =
-      /^(\$?(?:args|context|this|root))\[(["'])([^"'[\]]+)\2\]$/.exec(interpolationKey) ||
-      /^(\$?request\.headers)\[(["'])([^"'[\]]+)\2\]$/.exec(interpolationKey);
-    const interpolationKeyParts = bracketMatch
-      ? [bracketMatch[1], bracketMatch[3]]
-      : interpolationKey.split('.');
+    const rootBracketMatch = /^(\$?(?:args|context|this|root))\[(["'])([^"'[\]]+)\2\]$/.exec(
+      interpolationKey,
+    );
+    const requestHeadersBracketMatch =
+      /^(\$?request\.headers)\['([^'[\]]*)'\]$/.exec(interpolationKey) ||
+      /^(\$?request\.headers)\["([^"[\]]*)"\]$/.exec(interpolationKey);
+    const interpolationKeyParts = rootBracketMatch
+      ? [rootBracketMatch[1], rootBracketMatch[3]]
+      : requestHeadersBracketMatch
+        ? [requestHeadersBracketMatch[1], requestHeadersBracketMatch[2]]
+        : interpolationKey.split('.');
     const varName = interpolationKeyParts[interpolationKeyParts.length - 1];
     const initialObject = interpolationKeyParts[0];
     const argType =

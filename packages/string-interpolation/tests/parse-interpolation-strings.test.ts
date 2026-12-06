@@ -246,6 +246,12 @@ describe('parseInterpolationStrings', () => {
         context: { headers: { "x'tenant": ['acme'] } },
       }),
     ).toBe('acme');
+    // Apostrophe inside double-quoted brackets (name also has a dot).
+    expect(
+      stringInterpolator.parse('{$request.headers["x\'tenant.example"]->first}', {
+        context: { headers: { "x'tenant.example": 'acme' } },
+      }),
+    ).toBe('acme');
   });
 
   it('keeps sole-placeholder null before :default', () => {

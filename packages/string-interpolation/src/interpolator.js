@@ -13,13 +13,22 @@ import { defaultOptions } from './statics/DefaultOptions.js';
 /**
  * Match `$request.headers.<name>` / `request.headers.<name>` (and bracket form).
  * Other `$request…` / `request…` shapes are out of scope for Mesh string interpolation.
+ * Double-quoted brackets may contain apostrophes; single-quoted may contain `"`.
  */
 function matchRequestHeaderName(prop) {
-  const match = /^\$?request\.headers(?:\.([^.[\]]+)|\[(["'])([^"'[\]]+)\2\])$/.exec(prop);
-  if (!match) {
-    return null;
+  const dotted = /^\$?request\.headers\.([^.[\]]+)$/.exec(prop);
+  if (dotted) {
+    return dotted[1];
   }
-  return match[1] ?? match[3];
+  const singleQuoted = /^\$?request\.headers\['([^'[\]]*)'\]$/.exec(prop);
+  if (singleQuoted) {
+    return singleQuoted[1];
+  }
+  const doubleQuoted = /^\$?request\.headers\["([^"[\]]*)"\]$/.exec(prop);
+  if (doubleQuoted) {
+    return doubleQuoted[1];
+  }
+  return null;
 }
 
 function isRequestHeadersKey(key) {
