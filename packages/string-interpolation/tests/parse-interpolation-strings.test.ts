@@ -240,6 +240,12 @@ describe('parseInterpolationStrings', () => {
     ).toBe('acme');
     // Genuine JSON Pointer after a dotted header name still works.
     expect(stringInterpolator.parse('{$request.headers.x-list#/0}', legacy)).toBe('first');
+    // Apostrophe in a dotted header name does not open quote state; `#/0` still splits.
+    expect(
+      stringInterpolator.parse("{$request.headers.x'tenant#/0}", {
+        context: { headers: { "x'tenant": ['acme'] } },
+      }),
+    ).toBe('acme');
   });
 
   it('keeps sole-placeholder null before :default', () => {
