@@ -28,6 +28,7 @@ import {
 import { evaluateResolveToArgValue, templatesNeedFieldArgs } from '../../plan/resolveTo/args.js';
 import {
   applyResolveToJsonSelection,
+  batchFieldPathsFromJsonSelection,
   isResolveToDottedResultSelection,
   resolveToJsonSelectionsNeedFieldArgs,
 } from '../../plan/resolveTo/jsonSelection.js';
@@ -101,6 +102,30 @@ export function stableBatchArgsIdentity(value: unknown): string {
     }
     return v;
   });
+}
+
+/**
+ * Parent identity for `$batch` JSONSelection hops. When the selection reads more
+ * than one `$batch.path`, parents that share the join key but differ in another
+ * mapped field stay distinct through dedupe and fan-out.
+ */
+export function resolveToBatchParentIdentity(
+  parent: Record<string, any>,
+  sourceArgsJsonSelection: string | undefined,
+  keyField: string | undefined,
+): unknown {
+  const batchPaths = batchFieldPathsFromJsonSelection(sourceArgsJsonSelection);
+  if (batchPaths.length > 1) {
+    const parts: Record<string, unknown> = Object.create(null);
+    for (const path of batchPaths) {
+      parts[path] = deepGetPath(parent, path);
+    }
+    return parts;
+  }
+  if (keyField) {
+    return deepGetPath(parent, keyField);
+  }
+  return parent;
 }
 
 /**
@@ -474,7 +499,11 @@ export function executeResolveToBatchFetch(
       }
       continue;
     }
-    const identity = stableBatchArgsIdentity(key);
+    // Multi-field `$batch` selections (e.g. authorId + locale) must not collapse
+    // parents that share the join key but differ in another mapped field.
+    const identity = stableBatchArgsIdentity(
+      resolveToBatchParentIdentity(keySource, sourceArgsJsonSelection, keyField),
+    );
     let idx = group.identityToIndex.get(identity);
     if (idx == null) {
       idx = group.keys.length;
@@ -512,7 +541,7 @@ export function executeResolveToBatchFetch(
             : Object.create(null)
           : parent;
         const dedupeKey = stableBatchArgsIdentity(
-          keyField ? deepGetPath(keySource, keyField) : keySource,
+          resolveToBatchParentIdentity(keySource, sourceArgsJsonSelection, keyField),
         );
         if (seenBatch.has(dedupeKey)) {
           continue;
@@ -634,7 +663,11 @@ export function executeResolveToBatchFetch(
       }
       const items = Array.isArray(payload) ? payload : payload == null ? [] : [payload];
       let perKey: any[];
-      if (valueKeyField) {
+      // Multi-field `$batch` identity is composite; valueKeyField matching by the
+      // join key alone would re-collapse parents that differ in another mapped field.
+      const multiFieldBatchIdentity =
+        batchFieldPathsFromJsonSelection(sourceArgsJsonSelection).length > 1;
+      if (valueKeyField && !multiFieldBatchIdentity) {
         const matchesByKey = new Map<any, any[]>();
         for (const item of items) {
           if (item instanceof Error) {

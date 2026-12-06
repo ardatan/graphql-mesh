@@ -619,6 +619,32 @@ describe('CodeRabbit stitch regressions', () => {
         id: '__mesh_rss_profile.id',
       });
     });
+
+    it('builds composite batch identity when multiple $batch fields differ', () => {
+      const { resolveToBatchParentIdentity, stableBatchArgsIdentity } = jest.requireActual(
+        '../src/backbone/execute/resolveTo/batch.js',
+      );
+      const selection = 'ids: $batch.authorId\nlocales: $batch.locale';
+      const en = resolveToBatchParentIdentity(
+        { authorId: 'a1', locale: 'en' },
+        selection,
+        'authorId',
+      );
+      const fr = resolveToBatchParentIdentity(
+        { authorId: 'a1', locale: 'fr' },
+        selection,
+        'authorId',
+      );
+      expect(stableBatchArgsIdentity(en)).not.toBe(stableBatchArgsIdentity(fr));
+      expect(en).toEqual({ authorId: 'a1', locale: 'en' });
+      expect(fr).toEqual({ authorId: 'a1', locale: 'fr' });
+      const single = resolveToBatchParentIdentity(
+        { authorId: 'a1', locale: 'en' },
+        'ids: $batch.authorId',
+        'authorId',
+      );
+      expect(single).toBe('a1');
+    });
   });
 
   describe('onStitchedSchema retains stitchingInfo (75224b02a5)', () => {
