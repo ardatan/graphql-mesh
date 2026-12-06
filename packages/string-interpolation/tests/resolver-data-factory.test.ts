@@ -94,4 +94,26 @@ describe('getInterpolatedHeadersFactory', () => {
     expect(parsed.args).toEqual({});
     expect(parsed.contextVariables).toEqual({});
   });
+
+  it('joins $request.headers lists in header factories and omits empty lists', () => {
+    const factory = getInterpolatedHeadersFactory({
+      authorization: '{$request.headers.authorization}',
+      'x-tenant': '{$request.headers.x-tenant}',
+      'x-list': '{$request.headers.x-list}',
+    });
+    expect(
+      factory({
+        env: {},
+        context: {
+          headers: {
+            authorization: 'Bearer tok',
+            'x-list': ['a', 'b'],
+          },
+        },
+      }),
+    ).toEqual({
+      authorization: 'Bearer tok',
+      'x-list': 'a, b',
+    });
+  });
 });

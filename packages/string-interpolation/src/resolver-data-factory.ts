@@ -92,8 +92,13 @@ export function getInterpolatedHeadersFactory(
       const headerValue = nonInterpolatedHeaders[headerName];
       if (headerValue) {
         const interpolatedValue = stringInterpolator.parse(headerValue, resolverData);
-        if (interpolatedValue) {
-          headers[headerName] = interpolatedValue;
+        // `$request.headers.x` parses to a list; headers must be strings. Join with
+        // ", " and omit empty lists so missing headers are not sent as `[]`.
+        const normalizedValue = Array.isArray(interpolatedValue)
+          ? interpolatedValue.join(', ')
+          : interpolatedValue;
+        if (normalizedValue) {
+          headers[headerName] = String(normalizedValue);
         }
       }
     }

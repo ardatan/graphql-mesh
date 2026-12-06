@@ -252,9 +252,53 @@ export class Interpolator {
   }
 
   parseFromRules(str, data, rules) {
-    // Pass the original template so multi-placeholder reductions do not treat a
-    // leftover sole placeholder as a whole-string value return.
-    return rules.reduce((reducedStr, rule) => this.applyRule(reducedStr, rule, data, str), str);
+    // Sole whole-string placeholder: preserve typed returns (arrays, undefined, …).
+    if (rules.length === 1 && str === rules[0].replace) {
+      return this.applyRule(str, rules[0], data, str);
+    }
+    // Multi-placeholder templates: splice replacements from original positions so
+    // inserted values (including text that looks like `{…}`) are never reprocessed.
+    let result = '';
+    let lastIndex = 0;
+    for (const rule of rules) {
+      const idx = str.indexOf(rule.replace, lastIndex);
+      if (idx < 0) {
+        continue;
+      }
+      result += str.slice(lastIndex, idx);
+      result += this.formatEmbeddedRuleValue(rule, this.resolveRuleValue(rule, data));
+      lastIndex = idx + rule.replace.length;
+    }
+    result += str.slice(lastIndex);
+    return result;
+  }
+
+  resolveRuleValue(rule, data) {
+    const dataToReplace = applyArrowMethods(
+      rule.arrowMethods || [],
+      this.applyData(rule.key, data),
+    );
+    if (dataToReplace !== undefined) {
+      return this.applyModifiers(rule.modifiers, dataToReplace, data);
+    }
+    if (rule.alternativeText) {
+      return this.applyModifiers(rule.modifiers, rule.alternativeText, data);
+    }
+    const defaultModifier = this.applyModifiers(rule.modifiers, rule.key, data);
+    return defaultModifier === rule.key ? undefined : defaultModifier;
+  }
+
+  formatEmbeddedRuleValue(rule, value) {
+    if (value === undefined) {
+      return '';
+    }
+    if (Array.isArray(value) && isRequestHeadersKey(rule.key)) {
+      return value.join(', ');
+    }
+    if (typeof value === 'object' && value !== null) {
+      return JSON.stringify(value);
+    }
+    return String(value);
   }
 
   applyRule(str, rule, data = {}, originalStr = str) {
@@ -276,16 +320,7 @@ export class Interpolator {
       if (isSoleOriginalPlaceholder) {
         return modifiedData;
       }
-      // `$request.headers.x` arrays embed with HTTP list semantics (", " join).
-      // Use a replacement callback so values like `$&` stay literal.
-      if (Array.isArray(modifiedData) && isRequestHeadersKey(rule.key)) {
-        return str.replace(rule.replace, () => modifiedData.join(', '));
-      }
-      // For objects embedded in a larger string, JSON stringify them
-      if (typeof modifiedData === 'object' && modifiedData !== null) {
-        return str.replace(rule.replace, () => JSON.stringify(modifiedData));
-      }
-      return str.replace(rule.replace, () => String(modifiedData));
+      return str.replace(rule.replace, () => this.formatEmbeddedRuleValue(rule, modifiedData));
     } else if (rule.alternativeText) {
       return str.replace(rule.replace, () =>
         this.applyModifiers(rule.modifiers, rule.alternativeText, data),
