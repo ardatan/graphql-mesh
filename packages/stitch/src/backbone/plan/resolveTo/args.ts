@@ -2,6 +2,7 @@ import { getInterpolationKeys, stringInterpolator } from '@graphql-mesh/string-i
 import type { ResolveToPlanConfig } from './config.js';
 import {
   isResolveToJsonSourceArgs,
+  joinKeyFieldFromBatchSourceArgs,
   resolveToJsonSourceArgsUsesBatch,
   validateResolveToJsonSourceArgsMix,
 } from './jsonSelection.js';
@@ -476,6 +477,16 @@ export function validateResolveToConfig(
   const isLegacyBatch = hasKeysArg && hasKeyField;
   const isBatchHop = isLegacyBatch || sourceArgsJsonBatch;
 
+  if (
+    sourceArgsJsonBatch &&
+    !hasKeyField &&
+    isResolveToJsonSourceArgs(resolveTo.sourceArgs) &&
+    !joinKeyFieldFromBatchSourceArgs(resolveTo.sourceArgs)
+  ) {
+    errors.push(
+      `@resolveTo on ${locationLabel} uses $batch in sourceArgs without a join key; set keyField or use $batch.<path>`,
+    );
+  }
   if (!sourceArgsJsonBatch) {
     if (hasKeyField && !hasKeysArg) {
       errors.push(

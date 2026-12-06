@@ -19,18 +19,26 @@ import {
 import { collectMergeLike, validateMergeDirectives } from './merge.js';
 import { collectResolveToLike, validateResolveToDirectives } from './resolve-to.js';
 
+function supergraphDefinesTypeName(sdl: string, name: string): boolean {
+  return new RegExp(`\\b(?:type|scalar|input|enum|interface|union)\\s+${name}\\b`).test(sdl);
+}
+
+function supergraphReferencesTypeName(sdl: string, name: string): boolean {
+  return new RegExp(`\\b${name}\\b`).test(sdl);
+}
+
 /** Ensures Mesh `@resolveTo` companion scalars exist when the SG references them. */
 export function ensureMeshDirectiveCompanionScalars(supergraphSdl: string): string {
   let prefix = '';
   if (
-    /\bJSONSelection\b/.test(supergraphSdl) &&
-    !/\bscalar\s+JSONSelection\b/.test(supergraphSdl)
+    supergraphReferencesTypeName(supergraphSdl, 'JSONSelection') &&
+    !supergraphDefinesTypeName(supergraphSdl, 'JSONSelection')
   ) {
     prefix += 'scalar JSONSelection\n';
   }
   if (
-    /\bResolveToSourceArgs\b/.test(supergraphSdl) &&
-    !/\bscalar\s+ResolveToSourceArgs\b/.test(supergraphSdl)
+    supergraphReferencesTypeName(supergraphSdl, 'ResolveToSourceArgs') &&
+    !supergraphDefinesTypeName(supergraphSdl, 'ResolveToSourceArgs')
   ) {
     prefix += 'scalar ResolveToSourceArgs\n';
   }

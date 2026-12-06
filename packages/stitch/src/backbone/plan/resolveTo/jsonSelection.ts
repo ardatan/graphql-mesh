@@ -1,32 +1,63 @@
 import type { GraphQLSchema } from 'graphql';
-import { applySelection, type JSONSelectionExtras } from '@graphql-mesh/json-selection';
+import {
+  applySelection,
+  joinKeyFieldFromBatchJsonSelection,
+  jsonSelectionReferencesOutsideQuotes,
+  topLevelJsonSelectionArgNames,
+  type JSONSelectionExtras,
+} from '@graphql-mesh/json-selection';
 import { parentFieldPathFromRootInterpolationKey } from './config.js';
 
-const TOP_LEVEL_ARG_KEY = /(?:^|[\n\r])\s*([_A-Za-z][_0-9A-Za-z]*)\s*:/g;
 const THIS_DOT_PATH = /\$this\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
-const ARG_FROM_THIS_DOT =
-  /([_A-Za-z][_0-9A-Za-z]*)\s*:\s*\$this\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
-const BATCH_SIMPLE_PATH = /\$batch\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/;
+const THIS_BRACKET_PATH = /\$this\[["']([A-Za-z_][\w]*)["']\]/g;
+const TOP_LEVEL_ARG_FROM_THIS_DOT =
+  /(?:^|[\n\r])\s*([_A-Za-z][_0-9A-Za-z]*)\s*:\s*\$this\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
 
 export function isResolveToJsonSourceArgs(sourceArgs: unknown): sourceArgs is string {
   return typeof sourceArgs === 'string' && sourceArgs.trim().length > 0;
 }
 
 export function resolveToJsonSourceArgsUsesBatch(selection: string): boolean {
-  return /\$batch\b/.test(selection);
+  return jsonSelectionReferencesOutsideQuotes(selection, '$batch');
 }
 
 export function resolveToJsonSourceArgsUsesThis(selection: string): boolean {
-  return /\$this\b/.test(selection);
+  return jsonSelectionReferencesOutsideQuotes(selection, '$this');
 }
 
 /** Parent join-key path inferred from the first simple `$batch.path` reference. */
 export function joinKeyFieldFromBatchSourceArgs(selection: string | undefined): string | undefined {
+  return joinKeyFieldFromBatchJsonSelection(selection);
+}
+
+/** Every simple `$batch.path` referenced outside string literals. */
+export function batchFieldPathsFromJsonSelection(selection: string | undefined): string[] {
   if (!selection?.trim()) {
-    return undefined;
+    return [];
   }
-  const m = selection.trim().match(BATCH_SIMPLE_PATH);
-  return m ? m[1] : undefined;
+  const paths = new Set<string>();
+  const stripped = selection.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, match =>
+    ' '.repeat(match.length),
+  );
+  for (const m of stripped.matchAll(/\$batch\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g)) {
+    paths.add(m[1]!);
+  }
+  return [...paths];
+}
+
+export function resolveToJsonSelectionsNeedFieldArgs(
+  ...selections: Array<string | undefined>
+): boolean {
+  return selections.some(s => s != null && jsonSelectionReferencesOutsideQuotes(s, '$args'));
+}
+
+/** Dotted `resultSelection` paths (`items.0.name`), not JSONSelection expressions. */
+export function isResolveToDottedResultSelection(selection: string): boolean {
+  const sel = selection.trim();
+  if (!sel || sel.includes('{') || sel.includes('->') || sel.includes('$')) {
+    return false;
+  }
+  return sel.split('.').every(seg => /^\d+$/.test(seg) || /^[A-Za-z_][\w]*$/.test(seg));
 }
 
 /** Bodies of `$this { … }` inline selections (brace-balanced scan; avoids ReDoS-prone regex). */
@@ -67,6 +98,51 @@ function thisInlineSelectionBodies(selection: string): string[] {
   return bodies;
 }
 
+function skipJsonSelectionWs(body: string, i: number): number {
+  while (i < body.length && /\s/.test(body[i]!)) {
+    i++;
+  }
+  return i;
+}
+
+function collectLeafPathsFromInlineBody(body: string, prefix: string[]): string[][] {
+  const paths: string[][] = [];
+  let i = 0;
+  while (i < body.length) {
+    i = skipJsonSelectionWs(body, i);
+    if (i >= body.length) {
+      break;
+    }
+    const nameMatch = /^([A-Za-z_][\w]*)/.exec(body.slice(i));
+    if (!nameMatch) {
+      i++;
+      continue;
+    }
+    const name = nameMatch[1]!;
+    i += name.length;
+    i = skipJsonSelectionWs(body, i);
+    if (body[i] === '{') {
+      i++;
+      let depth = 1;
+      const innerStart = i;
+      while (i < body.length && depth > 0) {
+        const ch = body[i]!;
+        if (ch === '{') {
+          depth++;
+        } else if (ch === '}') {
+          depth--;
+        }
+        i++;
+      }
+      const inner = body.slice(innerStart, Math.max(innerStart, i - 1));
+      paths.push(...collectLeafPathsFromInlineBody(inner, [...prefix, name]));
+    } else {
+      paths.push([...prefix, name]);
+    }
+  }
+  return paths;
+}
+
 export function validateResolveToJsonSourceArgsMix(
   selection: string,
   locationLabel: string,
@@ -83,7 +159,17 @@ export function validateResolveToJsonSourceArgsMix(
 export function resolveToBatchVar(parents: Record<string, any>[]): Record<string, any> {
   return new Proxy(parents, {
     get(target, prop, receiver) {
-      if (typeof prop === 'string' && prop.length > 0 && !/^\d+$/.test(prop)) {
+      if (typeof prop === 'symbol') {
+        return Reflect.get(target, prop, receiver);
+      }
+      if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+        return Reflect.get(target, prop, receiver);
+      }
+      if (typeof prop === 'string') {
+        if (prop === 'length' || prop in Array.prototype) {
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === 'function' ? value.bind(target) : value;
+        }
         const out: any[] = [];
         for (const item of target) {
           out.push(item?.[prop]);
@@ -130,20 +216,10 @@ export function applyResolveToJsonSelection(
 
 /** Top-level subgraph argument names declared in a JSONSelection object body. */
 export function subgraphArgNamesFromJsonSelection(selection: string | undefined): string[] {
-  if (!selection?.trim()) {
-    return [];
-  }
-  const names = new Set<string>();
-  const body = selection.trim();
-  TOP_LEVEL_ARG_KEY.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = TOP_LEVEL_ARG_KEY.exec(body))) {
-    names.add(m[1]!);
-  }
-  return [...names];
+  return topLevelJsonSelectionArgNames(selection);
 }
 
-/** Map subgraph argument names to parent paths declared as `arg: $this.path`. */
+/** Map top-level subgraph argument names to parent paths declared as `arg: $this.path`. */
 export function argsFromParentFromJsonSelection(
   selection: string | undefined,
 ): Record<string, string> {
@@ -151,7 +227,9 @@ export function argsFromParentFromJsonSelection(
   if (!selection?.trim()) {
     return out;
   }
-  for (const m of selection.matchAll(ARG_FROM_THIS_DOT)) {
+  TOP_LEVEL_ARG_FROM_THIS_DOT.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TOP_LEVEL_ARG_FROM_THIS_DOT.exec(selection))) {
     out[m[1]!] = m[2]!;
   }
   return out;
@@ -176,17 +254,20 @@ export function parentPathsFromJsonSelection(
   for (const m of selection.matchAll(THIS_DOT_PATH)) {
     addPath(m[1]!);
   }
+  for (const m of selection.matchAll(THIS_BRACKET_PATH)) {
+    addPath(m[1]!);
+  }
   for (const inner of thisInlineSelectionBodies(selection)) {
-    for (const field of inner.split(/\s+/).filter(Boolean)) {
+    for (const leaf of collectLeafPathsFromInlineBody(inner, [])) {
       const fieldPath = parentFieldPathFromRootInterpolationKey(
-        `root.${field}`,
+        `root.${leaf.join('.')}`,
         schema,
         parentTypeName,
       );
       if (fieldPath?.length) {
         paths.push(fieldPath);
       } else {
-        addPath(field);
+        paths.push(leaf);
       }
     }
   }

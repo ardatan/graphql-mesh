@@ -29,8 +29,8 @@ import {
   type ResolveToPlanConfig,
 } from './config.js';
 import {
+  batchFieldPathsFromJsonSelection,
   isResolveToJsonSourceArgs,
-  joinKeyFieldFromBatchSourceArgs,
   parentPathsFromJsonSelection,
   resolveToJsonSourceArgsUsesBatch,
 } from './jsonSelection.js';
@@ -416,9 +416,8 @@ export function ensureResolveToKeyFieldDeps(
     ) => {
       if (isResolveToJsonSourceArgs(templates)) {
         if (role === 'sourceArgs' && resolveToJsonSourceArgsUsesBatch(templates)) {
-          const inferred = joinKeyFieldFromBatchSourceArgs(templates);
-          if (inferred) {
-            addPath(inferred);
+          for (const path of batchFieldPathsFromJsonSelection(templates)) {
+            addPath(path);
           }
         }
         for (const parts of parentPathsFromJsonSelection(templates, schema, typeName)) {

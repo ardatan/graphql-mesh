@@ -26,7 +26,11 @@ import {
   responsePathFromSegments,
 } from '../../executeStitchPlan.js';
 import { evaluateResolveToArgValue, templatesNeedFieldArgs } from '../../plan/resolveTo/args.js';
-import { applyResolveToJsonSelection } from '../../plan/resolveTo/jsonSelection.js';
+import {
+  applyResolveToJsonSelection,
+  isResolveToDottedResultSelection,
+  resolveToJsonSelectionsNeedFieldArgs,
+} from '../../plan/resolveTo/jsonSelection.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../../planResolvedFields.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../../types.js';
 import { defineDataProperty } from '../hydrateEventPayload.js';
@@ -303,7 +307,12 @@ export function executeResolveToBatchFetch(
   const templates = additionalArgTemplates ?? {};
   const templateEntries = Object.entries(templates);
   const needsFieldArgs =
-    templatesNeedFieldArgs(templates) || Boolean(additionalArgsJsonSelection?.includes('$args'));
+    templatesNeedFieldArgs(templates) ||
+    resolveToJsonSelectionsNeedFieldArgs(
+      sourceArgsJsonSelection,
+      additionalArgsJsonSelection,
+      resultSelection,
+    );
   let fieldArgs: Record<string, any> = {};
   let gatewayFieldType: GraphQLOutputType | undefined;
   if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
@@ -744,7 +753,7 @@ export function executeResolveToBatchFetch(
         // resultPath extraction yields wire leaves (delegation parsed the
         // wrapper only) — coerce before LOCAL_ROOT_LEAF / projection.
         if (
-          resultPath &&
+          (resultPath || (resultSelection && isResolveToDottedResultSelection(resultSelection))) &&
           written != null &&
           gatewayFieldType != null &&
           isLeafOutputType(gatewayFieldType)

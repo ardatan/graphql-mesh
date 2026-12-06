@@ -1,4 +1,8 @@
 import { GraphQLError, type ASTNode } from 'graphql';
+import {
+  joinKeyFieldFromBatchJsonSelection,
+  jsonSelectionReferencesOutsideQuotes,
+} from '@graphql-mesh/json-selection';
 import { getInterpolationKeys } from '@graphql-mesh/string-interpolation';
 import {
   isPlainObject,
@@ -15,11 +19,11 @@ function isJsonSourceArgs(value: unknown): value is string {
 }
 
 function jsonSourceArgsUsesBatch(selection: string): boolean {
-  return /\$batch\b/.test(selection);
+  return jsonSelectionReferencesOutsideQuotes(selection, '$batch');
 }
 
 function jsonSourceArgsUsesThis(selection: string): boolean {
-  return /\$this\b/.test(selection);
+  return jsonSelectionReferencesOutsideQuotes(selection, '$this');
 }
 
 export function validateResolveToShape(
@@ -36,6 +40,19 @@ export function validateResolveToShape(
     isJsonSourceArgs(resolveTo.sourceArgs) && jsonSourceArgsUsesBatch(resolveTo.sourceArgs);
   const isLegacyBatch = hasKeysArg && hasKeyField;
   const isBatchHop = isLegacyBatch || sourceArgsJsonBatch;
+
+  if (
+    sourceArgsJsonBatch &&
+    !hasKeyField &&
+    !joinKeyFieldFromBatchJsonSelection(String(resolveTo.sourceArgs))
+  ) {
+    errors.push(
+      new GraphQLError(
+        `@resolveTo on ${locationLabel} uses $batch in sourceArgs without a join key; set keyField or use $batch.<path>`,
+        { nodes: astNode || undefined, extensions: { code: 'INVALID_RESOLVE_TO_DIRECTIVE' } },
+      ),
+    );
+  }
 
   if (!sourceArgsJsonBatch) {
     if (hasKeyField && !hasKeysArg) {

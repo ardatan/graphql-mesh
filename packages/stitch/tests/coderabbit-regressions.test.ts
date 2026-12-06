@@ -558,6 +558,45 @@ describe('CodeRabbit stitch regressions', () => {
     });
   });
 
+  describe('resolveTo JSONSelection helpers (#10023)', () => {
+    const {
+      applyResolveToJsonSelection,
+      batchFieldPathsFromJsonSelection,
+      isResolveToDottedResultSelection,
+      resolveToBatchVar,
+      resolveToJsonSourceArgsUsesBatch,
+    } = jest.requireActual('../src/backbone/plan/resolveTo/jsonSelection.js');
+
+    it('treats quoted $batch as a literal, not a namespace', () => {
+      expect(resolveToJsonSourceArgsUsesBatch('label: "$batch"')).toBe(false);
+      expect(resolveToJsonSourceArgsUsesBatch('ids: $batch.authorId')).toBe(true);
+    });
+
+    it('collects every $batch field path for plan deps', () => {
+      expect(
+        batchFieldPathsFromJsonSelection('ids: $batch.authorId regions: $batch.region'),
+      ).toEqual(['authorId', 'region']);
+    });
+
+    it('routes alias resultSelection through JSONSelection, not dotted extract', () => {
+      expect(isResolveToDottedResultSelection('name: displayName')).toBe(false);
+      expect(isResolveToDottedResultSelection('items.0.name')).toBe(true);
+    });
+
+    it('evaluates whole-array $batch inline selections without throwing', () => {
+      const parents = [{ authorId: 'a1' }, { authorId: 'a2' }];
+      const batch = resolveToBatchVar(parents);
+      expect(typeof batch.map).toBe('function');
+      const mapped = applyResolveToJsonSelection(
+        'inputs: $batch { authorId }',
+        { root: {}, args: {}, context: {}, env: {} },
+        {},
+        parents,
+      );
+      expect(mapped).toEqual({ inputs: [{ authorId: 'a1' }, { authorId: 'a2' }] });
+    });
+  });
+
   describe('onStitchedSchema retains stitchingInfo (75224b02a5)', () => {
     it('restores stitchingInfo when the hook returns a schema without it', () => {
       let capturedStitchingInfo: unknown;

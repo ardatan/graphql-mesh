@@ -3492,16 +3492,19 @@ function planLocalFieldIsland(
       // Flatten then merge so nested leaves under a shared top-level key compose
       // (shallow `{...sourceArgs,...additionalArgs}` would drop sourceArgs leaves).
       const rssRemaps = resolveToRssRemapsForField(planCtx, parentTypeName, fieldNode.name.value);
+      const objectArgTemplates = remapRootPathsInResolveToTemplates(
+        mergeFlattenedResolveToArgTemplates(
+          typeof resolveTo.sourceArgs === 'object' ? resolveTo.sourceArgs : undefined,
+          typeof resolveTo.additionalArgs === 'object' ? resolveTo.additionalArgs : undefined,
+        ),
+        rssRemaps,
+      );
       const mergedArgTemplates =
-        sourceArgsJsonBatch || additionalArgsJsonSelection
-          ? undefined
-          : remapRootPathsInResolveToTemplates(
-              mergeFlattenedResolveToArgTemplates(
-                typeof resolveTo.sourceArgs === 'object' ? resolveTo.sourceArgs : undefined,
-                typeof resolveTo.additionalArgs === 'object' ? resolveTo.additionalArgs : undefined,
-              ),
-              rssRemaps,
-            );
+        sourceArgsJsonBatch || additionalArgsJsonSelection || sourceArgsJsonSelection
+          ? Object.keys(objectArgTemplates).length
+            ? objectArgTemplates
+            : undefined
+          : objectArgTemplates;
       // Remap keyField head when requiredSelectionSet isolation aliased it
       // (profile.id → __mesh_rss_profile.id after client arg conflict).
       let keyField =
@@ -3590,7 +3593,7 @@ function planLocalFieldIsland(
               ? mergedArgTemplates
               : undefined,
           additionalArgsJsonSelection,
-          sourceArgsJsonSelection: sourceArgsJsonBatch ? sourceArgsJsonSelection : undefined,
+          sourceArgsJsonSelection,
           clientFieldNode: fieldNode,
           parentTypeName,
           sourceTypeName: resolveTo.sourceTypeName,

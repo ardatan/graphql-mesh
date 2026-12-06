@@ -87,7 +87,11 @@ import {
   parseResolveToArgPath,
   templatesNeedFieldArgs,
 } from './plan/resolveTo/args.js';
-import { applyResolveToJsonSelection } from './plan/resolveTo/jsonSelection.js';
+import {
+  applyResolveToJsonSelection,
+  isResolveToDottedResultSelection,
+  resolveToJsonSelectionsNeedFieldArgs,
+} from './plan/resolveTo/jsonSelection.js';
 import {
   copyPlanResolvedFields,
   isPlanResolvedField,
@@ -3362,7 +3366,7 @@ function executeFetchNode(
     }
     const needsFieldArgs =
       templatesNeedFieldArgs(sourceArgTemplates) ||
-      Boolean(sourceArgsJsonSelection?.includes('$args'));
+      resolveToJsonSelectionsNeedFieldArgs(sourceArgsJsonSelection, resultSelection);
     let fieldArgs: Record<string, any> = {};
     if (
       clientFieldNode &&
@@ -3549,7 +3553,7 @@ function executeFetchNode(
       // wrapper object, not the projected child). Coerce once before marking
       // LOCAL_ROOT_LEAF so projection does not serialize wire as internal.
       if (
-        resultPath &&
+        (resultPath || (resultSelection && isResolveToDottedResultSelection(resultSelection))) &&
         written != null &&
         gatewayFieldType != null &&
         isLeafOutputType(gatewayFieldType)

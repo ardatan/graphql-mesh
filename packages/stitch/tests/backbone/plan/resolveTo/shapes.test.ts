@@ -476,6 +476,20 @@ describe('resolveTo arg shapes and validation', () => {
       ]);
     });
 
+    it('reports $batch sourceArgs without a join key', () => {
+      const schema = makeTargetSchema({
+        sourceName: 'Subgraph1',
+        sourceTypeName: 'Query',
+        sourceFieldName: 'batchData',
+        sourceArgs: 'inputs: $batch { authorId }',
+      });
+      const document = parse('{ targets { id complexDataItem { key } } }');
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([
+        '@resolveTo on field Target.complexDataItem uses $batch in sourceArgs without a join key; set keyField or use $batch.<path>',
+      ]);
+    });
+
     it('reports valueKeyField without keyField and keysArg', () => {
       const schema = makeTargetSchema({
         sourceName: 'Subgraph1',

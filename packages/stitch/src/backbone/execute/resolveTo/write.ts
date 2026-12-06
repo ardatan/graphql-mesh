@@ -13,7 +13,10 @@ import {
   isGraphQLErrorLike,
   stampConcreteTypename,
 } from '../../executeStitchPlan.js';
-import { applyResolveToJsonSelection } from '../../plan/resolveTo/jsonSelection.js';
+import {
+  applyResolveToJsonSelection,
+  isResolveToDottedResultSelection,
+} from '../../plan/resolveTo/jsonSelection.js';
 
 /**
  * Return type for `@resolveTo` hops that call `delegateToSchema` with a
@@ -234,8 +237,8 @@ export function extractResolveToResultFromSelection(
     return value;
   }
   const sel = resultSelection.trim();
-  if (sel.includes('{') || sel.includes('->') || sel.includes('$')) {
-    return applyResolveToJsonSelection(sel, resolverData, value);
+  if (isResolveToDottedResultSelection(sel)) {
+    return extractResolveToResult(value, sel);
   }
-  return extractResolveToResult(value, sel);
+  return applyResolveToJsonSelection(sel, resolverData, value);
 }

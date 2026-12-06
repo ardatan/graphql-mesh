@@ -1,4 +1,5 @@
 import { GraphQLError, Kind, parse, type ASTNode, type FieldDefinitionNode } from 'graphql';
+import { topLevelJsonSelectionArgNames } from '@graphql-mesh/json-selection';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 import { suggestionList } from '../suggestionList/index.js';
 import { validateResolveToShape } from './resolve-to-args.js';
@@ -200,13 +201,9 @@ export function validateResolveToDirectives(opts: {
         typeof resolveToDirective.sourceArgs === 'string' &&
         resolveToDirective.sourceArgs.trim()
       ) {
-        const topLevelArgKey = /(?:^|[\n\r])\s*([_A-Za-z][_0-9A-Za-z]*)\s*:/g;
-        const jsonArgNames = new Set<string>();
-        topLevelArgKey.lastIndex = 0;
-        let jm: RegExpExecArray | null;
-        while ((jm = topLevelArgKey.exec(resolveToDirective.sourceArgs.trim()))) {
-          jsonArgNames.add(jm[1]!);
-        }
+        const jsonArgNames = new Set(
+          topLevelJsonSelectionArgNames(resolveToDirective.sourceArgs.trim()),
+        );
         for (const topArgName of jsonArgNames) {
           if (!argOfFields.includes(topArgName)) {
             const suggestions = suggestionList(topArgName, argOfFields);

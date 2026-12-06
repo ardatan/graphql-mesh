@@ -10,6 +10,7 @@ import {
   GraphQLString,
   isInterfaceType,
   isObjectType,
+  isScalarType,
   isUnionType,
 } from 'graphql';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
@@ -185,7 +186,7 @@ export function createEncapsulateTransform(opts: EncapsulateTransformOpts = {}):
     // Gate def/import on whether `@resolveTo` was actually emitted (mixed schemas).
     const needsResolveTo = emittedResolveTo;
     if (needsResolveTo && !newDirectives.some(directive => directive.name === 'resolveTo')) {
-      newDirectives.push(resolveToDirective);
+      newDirectives.push(resolveToDirectiveForSchema(schema));
     }
     // `types: undefined` drops types that are not reachable as field return
     // types, including interface implementors (#8382). Keep only those extra
@@ -238,24 +239,47 @@ export const jsonSelectionScalar = new GraphQLScalarType({
   name: 'JSONSelection',
 });
 
-export const resolveToDirective = new GraphQLDirective({
-  name: 'resolveTo',
-  locations: [DirectiveLocation.FIELD_DEFINITION],
-  args: {
-    additionalArgs: { type: resolveToSourceArgsScalar },
-    filterBy: { type: GraphQLString },
-    keyField: { type: GraphQLString },
-    keysArg: { type: GraphQLString },
-    pubsubTopic: { type: GraphQLString },
-    requiredSelectionSet: { type: GraphQLString },
-    result: { type: GraphQLString },
-    resultSelection: { type: jsonSelectionScalar },
-    resultType: { type: GraphQLString },
-    sourceArgs: { type: resolveToSourceArgsScalar },
-    sourceFieldName: { type: GraphQLString },
-    sourceName: { type: GraphQLString },
-    sourceSelectionSet: { type: GraphQLString },
-    sourceTypeName: { type: GraphQLString },
-    valueKeyField: { type: GraphQLString },
-  },
-});
+function scalarFromSchema(schema: GraphQLSchema, name: string, fallback: GraphQLScalarType) {
+  const existing = schema.getType(name);
+  return existing != null && isScalarType(existing) ? existing : fallback;
+}
+
+export function resolveToDirectiveForSchema(schema: GraphQLSchema): GraphQLDirective {
+  const resolveToSourceArgs = scalarFromSchema(
+    schema,
+    'ResolveToSourceArgs',
+    resolveToSourceArgsScalar,
+  );
+  const jsonSelection = scalarFromSchema(schema, 'JSONSelection', jsonSelectionScalar);
+  return new GraphQLDirective({
+    name: 'resolveTo',
+    locations: [DirectiveLocation.FIELD_DEFINITION],
+    args: {
+      additionalArgs: { type: resolveToSourceArgs },
+      filterBy: { type: GraphQLString },
+      keyField: { type: GraphQLString },
+      keysArg: { type: GraphQLString },
+      pubsubTopic: { type: GraphQLString },
+      requiredSelectionSet: { type: GraphQLString },
+      result: { type: GraphQLString },
+      resultSelection: { type: jsonSelection },
+      resultType: { type: GraphQLString },
+      sourceArgs: { type: resolveToSourceArgs },
+      sourceFieldName: { type: GraphQLString },
+      sourceName: { type: GraphQLString },
+      sourceSelectionSet: { type: GraphQLString },
+      sourceTypeName: { type: GraphQLString },
+      valueKeyField: { type: GraphQLString },
+    },
+  });
+}
+
+/** Default directive definition when no schema context is available. */
+export const resolveToDirective = resolveToDirectiveForSchema(
+  new GraphQLSchema({
+    query: new GraphQLObjectType({
+      name: 'Query',
+      fields: { _: { type: GraphQLString } },
+    }),
+  }),
+);
