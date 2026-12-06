@@ -8753,6 +8753,14 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@graphql-mesh/json-selection@workspace:*, @graphql-mesh/json-selection@workspace:packages/json-selection":
+  version: 0.0.0-use.local
+  resolution: "@graphql-mesh/json-selection@workspace:packages/json-selection"
+  dependencies:
+    tslib: "npm:^2.4.0"
+  languageName: unknown
+  linkType: soft
+
 "@graphql-mesh/merger-bare@npm:^0.108.3, @graphql-mesh/merger-bare@workspace:packages/legacy/mergers/bare":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/merger-bare@workspace:packages/legacy/mergers/bare"
@@ -9716,6 +9724,7 @@ __metadata:
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-hive/pubsub": "npm:^3.0.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.18"
+    "@graphql-mesh/json-selection": "workspace:*"
     "@graphql-mesh/string-interpolation": "npm:^0.5.18"
     "@graphql-mesh/transport-common": "npm:^2.0.0"
     "@graphql-mesh/types": "npm:^0.107.3"
@@ -10733,8 +10742,8 @@ __metadata:
   dependencies:
     "@apollo/client": "npm:^4.3.8"
     "@graphql-hive/pubsub": "npm:^3.0.0"
+    "@graphql-mesh/json-selection": "workspace:*"
     "@graphql-mesh/string-interpolation": "workspace:*"
-    "@graphql-mesh/transport-connect": "workspace:*"
     "@graphql-tools/batch-delegate": "workspace:*"
     "@graphql-tools/delegate": "workspace:*"
     "@graphql-tools/executor": "npm:^4.1.10"

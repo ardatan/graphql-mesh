@@ -19,7 +19,7 @@ export const composeConfig = defineConfig({
         batch: 'json',
         expandNavProps: true,
         operationHeaders: {
-          Authorization: 'Bearer {env.MSGRAPH_ACCESS_TOKEN}',
+          Authorization: 'Bearer {$env.MSGRAPH_ACCESS_TOKEN}',
         },
       }),
     },

@@ -1,8 +1,5 @@
 import type { GraphQLSchema } from 'graphql';
-import {
-  applySelection,
-  type ConnectSelectionExtras,
-} from '@graphql-mesh/transport-connect/selection';
+import { applySelection, type JSONSelectionExtras } from '@graphql-mesh/json-selection';
 import { parentFieldPathFromRootInterpolationKey } from './config.js';
 
 const TOP_LEVEL_ARG_KEY = /(?:^|[\n\r])\s*([_A-Za-z][_0-9A-Za-z]*)\s*:/g;
@@ -101,8 +98,8 @@ export function resolveToBatchVar(parents: Record<string, any>[]): Record<string
 export function resolveToSelectionVars(
   resolverData: Record<string, any>,
   batch?: unknown,
-): NonNullable<ConnectSelectionExtras['vars']> {
-  const vars: NonNullable<ConnectSelectionExtras['vars']> = {
+): NonNullable<JSONSelectionExtras['vars']> {
+  const vars: NonNullable<JSONSelectionExtras['vars']> = {
     args: resolverData.args ?? Object.create(null),
     thisValue: resolverData.root,
     env: resolverData.env ?? Object.create(null),

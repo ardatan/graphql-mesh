@@ -1,6 +1,6 @@
-import { applySelection, type ConnectSelectionExtras } from '../src/directives/connect.js';
+import { applySelection, type JSONSelectionExtras } from '../src/index.js';
 
-function extrasWithArgs(args: Record<string, any> = {}): ConnectSelectionExtras {
+function extrasWithArgs(args: Record<string, any> = {}): JSONSelectionExtras {
   return {
     status: 200,
     vars: {
@@ -304,5 +304,60 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
       __throw_Second: true,
       message: 'x',
     });
+  });
+
+  it('quoted "(" in a key does not hide ->get', () => {
+    expect(
+      applySelection(
+        '$args.records["("]->get("id")',
+        {},
+        extrasWithArgs({ records: { '(': { id: 7 } } }),
+      ),
+    ).toBe(7);
+  });
+
+  it('filter and projection still run when a quoted "{}" appears earlier', () => {
+    expect(
+      applySelection(
+        '$.items->filter(@.value->eq("{}")) { id }',
+        {
+          items: [
+            { id: 1, value: '{}' },
+            { id: 2, value: 'x' },
+          ],
+        },
+        extras,
+      ),
+    ).toEqual([{ id: 1 }]);
+  });
+
+  it('raw apostrophe in an unquoted get arg does not break a following ->get', () => {
+    const root = { records: { "O'Reilly": { id: 7 } } };
+    expect(applySelection(`$.records->get(O'Reilly)->get("id")`, root, extras)).toBe(7);
+  });
+
+  it('raw apostrophe in an unquoted bracket key does not hide ->get', () => {
+    const root = { records: { "O'Reilly": { id: 7 } } };
+    expect(applySelection(`$.records[O'Reilly]->get("id")`, root, extras)).toBe(7);
+  });
+
+  it('quoted ")" object value does not hide a following ->get', () => {
+    expect(applySelection('$({"message":")"})->get("message")', {}, extras)).toBe(')');
+  });
+
+  it('quoted ")" after ?? does not hide ->size', () => {
+    expect(applySelection('$($.missing ?? ")")->size', {}, extras)).toBe(1);
+  });
+
+  it('quoted ")" after ?! does not hide ->size', () => {
+    expect(applySelection('$($.missing ?! ")")->size', {}, extras)).toBe(1);
+  });
+
+  it("single-quoted ')' after ?? does not hide ->size", () => {
+    expect(applySelection("$($.missing ?? ')')->size", {}, extras)).toBe(1);
+  });
+
+  it("single-quoted ')' after ?! does not hide ->size", () => {
+    expect(applySelection("$($.missing ?! ')')->size", {}, extras)).toBe(1);
   });
 });
