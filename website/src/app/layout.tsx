@@ -1,18 +1,10 @@
 import type { FC, ReactNode } from 'react';
 import localFont from 'next/font/local';
-import {
-  Anchor,
-  GitHubIcon,
-  HiveFooter,
-  HiveNavigation,
-  MeshIcon,
-  PaperIcon,
-  PencilIcon,
-  PRODUCTS,
-} from '@theguild/components';
-import { HiveLayout } from '@theguild/components/server';
 import '@theguild/components/style.css';
-import { rootMetadata, websiteDescription } from './metadata';
+import { HiveLayout } from '@theguild/components/server';
+import { SiteFooter } from '../components/site-footer';
+import { SiteHeader } from '../components/site-header';
+import { rootMetadata } from './metadata';
 import { VersionDropdown } from './version-dropdown.client';
 import './global.css';
 import type { Metadata } from 'next';
@@ -37,66 +29,11 @@ const RootLayout: FC<{
       head={null}
       lightOnlyPages={['/', '/examples']}
       navbar={
-        <HiveNavigation
-          productName={PRODUCTS.MESH.name}
-          logo={
-            <Anchor href="/" className="hive-focus -m-2 flex items-center gap-3 rounded-md p-2">
-              <MeshIcon className="size-8" />
-              <span className="text-2xl font-medium tracking-[-0.16px]">{PRODUCTS.MESH.name}</span>
-            </Anchor>
-          }
-          navLinks={[]}
-          developerMenu={[
-            {
-              href: '/v1',
-              icon: <PaperIcon />,
-              children: 'Documentation',
-            },
-            {
-              href: 'https://the-guild.dev/graphql/hive/blog',
-              icon: <PencilIcon />,
-              children: 'Blog',
-            },
-            {
-              href: 'https://github.com/ardatan/graphql-mesh',
-              icon: <GitHubIcon />,
-              children: 'GitHub',
-            },
-          ]}
-        >
+        <SiteHeader>
           <VersionDropdown />
-        </HiveNavigation>
+        </SiteHeader>
       }
-      footer={
-        <HiveFooter
-          logo={
-            <div className="flex items-center gap-3">
-              <MeshIcon className="size-8" />
-              <span className="text-2xl font-medium tracking-[-0.16px]">{PRODUCTS.MESH.name}</span>
-            </div>
-          }
-          description={websiteDescription}
-          items={{
-            resources: [
-              {
-                children: 'Privacy Policy',
-                href: 'https://the-guild.dev/graphql/hive/privacy-policy.pdf',
-                title: 'Privacy Policy',
-              },
-              {
-                children: 'Terms of Use',
-                href: 'https://the-guild.dev/graphql/hive/terms-of-use.pdf',
-                title: 'Terms of Use',
-              },
-              {
-                children: 'Partners',
-                href: '/partners',
-                title: 'Partners',
-              },
-            ],
-          }}
-        />
-      }
+      footer={<SiteFooter />}
     >
       {children}
     </HiveLayout>

@@ -1,0 +1,358 @@
+---
+description: Mesh Protobuf / gRPC protocol -- @protobuf__rpc, transport-protobuf (Hive Gateway)
+---
+
+import { Cards } from '@theguild/components'
+
+# Protobuf / gRPC
+
+Use Protobuf / gRPC when RPCs should become GraphQL fields with typed `args` / `selection` maps
+(encode request, decode response). `args` is wire-id-first (`N(type): binder`). `selection` is
+GraphQL-field-first (`graphqlField: N(type)`), aligned with Thrift, SQL, Mongo, and Connect; the
+older wire-id-first `selection` form is still accepted. This is a **Mesh protocol** (not HTTP/REST
+Connectors). Hand-author or loader-emit `@protobuf__rpc`; Hive Gateway runs `transport-protobuf`.
+Apollo Router does **not** execute `@protobuf__rpc`. `method` and `selection` are required.
+
+| Piece         | Detail                                                                          |
+| ------------- | ------------------------------------------------------------------------------- |
+| Directive     | `@protobuf__rpc` (`service`, `method`, `args`, `selection`, `stream`, `entity`) |
+| Transport     | `@graphql-mesh/transport-protobuf`                                              |
+| Spec          | `https://specs.graphql-mesh.dev/protobuf/v0.1`                                  |
+| Apollo Router | Via [Serve Subgraph](/v2/serve-subgraph) (Hive Gateway runs `@protobuf__rpc`)   |
+| Examples      | Hand SDL movies subgraph; Music Store recommendations; streaming RPCs           |
+
+## Packages
+
+```sh npm2yarn
+npm i @graphql-mesh/compose-cli @graphql-hive/gateway @graphql-mesh/transport-protobuf
+```
+
+Hand SDL needs no loader package. Optional Yoga Federation subgraph peer:
+
+```sh npm2yarn
+npm i graphql graphql-yoga @graphql-mesh/subgraph
+```
+
+## Tutorial
+
+End-to-end Music Store stage 3: `.proto` → Node gRPC server → hand `@protobuf__rpc` SDL → Compose →
+Hive Gateway.
+
+<Cards>
+  <Cards.Card
+    arrow
+    title="Recommendations gRPC (Hand-write)"
+    href="/v2/examples/music-store/recommendations-grpc"
+  />
+  <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
+</Cards>
+
+## Hand SDL
+
+Compose can load a `.graphql` file (location filled at compose time). Optional rename transform
+rewrites `$args` inside `@protobuf__rpc` the same way it rewrites `@connect`:
+
+```ts
+import { readFileSync } from 'node:fs'
+import {
+  createRenameTransform,
+  defineConfig as defineComposeConfig
+} from '@graphql-mesh/compose-cli'
+import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      name: 'movies',
+      schema: readFileSync('./subgraphs/movies.graphql', 'utf8'),
+      transforms: [
+        createRenameTransform({
+          argRenamer: ({ fieldName, argName }) =>
+            fieldName === 'moviesByYear' && argName === 'year' ? 'releaseYear' : argName
+        })
+      ]
+    }
+  ]
+})
+
+export const gatewayConfig = defineGatewayConfig({
+  transports: {
+    protobuf: import('@graphql-mesh/transport-protobuf')
+  }
+})
+```
+
+Compact mapping (wire-id-first `args`, GraphQL-field-first `selection`):
+
+{/* prettier-ignore */}
+```graphql
+extend schema
+  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+  @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+
+schema @transport(subgraph: "movies", kind: "protobuf", location: "localhost:50051") {
+  query: Query
+}
+
+type Query {
+  moviesByYear(year: Int!): MoviesResult!
+    @protobuf__rpc(
+      service: "Example"
+      method: "GetMovies"
+      args: """
+        1(message): {
+          2(int64): $args.year
+        }
+      """
+      selection: """
+        result: 1(repeated message) {
+          name: 1(string)
+          year: 2(int64)
+          rating: 3(float)
+          cast: 4(repeated string)
+          genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
+        }
+      """
+    )
+}
+
+type MoviesResult {
+  result: [Movie!]!
+}
+
+type Movie {
+  name: String!
+  year: Int!
+  rating: Float
+  cast: [String!]
+  genre: Genre
+}
+
+enum Genre {
+  UNSPECIFIED
+  ACTION
+  DRAMA
+}
+```
+
+## Use cases
+
+### Rename transforms rewrite `@protobuf__rpc(args:)`
+
+If a transform renames `moviesByYear(year:)` to `releaseYear`, Compose rewrites the compact `args`
+binder so the wire field still binds the new GraphQL name (same path as `@connect`):
+
+{/* prettier-ignore */}
+```diff
+type Query {
+-  moviesByYear(year: Int!): [Movie]
++  moviesByYear(releaseYear: Int!): [Movie]
+     @protobuf__rpc(
+       service: "Example"
+       method: "MoviesByYear"
+       args: """
+-        1(int32): $args.year
++        1(int32): $args.releaseYear
+       """
+       selection: """
+         name: 1(string)
+         year: 2(int64)
+       """
+     )
+}
+```
+
+### Server streaming
+
+`SearchMoviesByCast` is a server-streaming RPC. Emit sets `stream: true` and binds through an Input
+type with `$args.input.castName`:
+
+{/* prettier-ignore */}
+```graphql
+type Query {
+  exampleSearchMoviesByCast(input: SearchByCastRequest_Input): [Movie]
+    @protobuf__rpc(
+      service: "Example"
+      method: "SearchMoviesByCast"
+      args: """
+        # Field 1 of the request message = castName on the Input type
+        1(string): $args.input.castName
+      """
+      selection: """
+        name: 1(string)
+        year: 2(int64)
+        # Enum wire values stay in the selection map
+        genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
+      """
+      stream: true # server streaming -- list of Movie messages
+    )
+}
+```
+
+### ConnectRPC vs Twirp HTTP
+
+The same `@protobuf__rpc` field can talk to ConnectRPC or Twirp. Only `@transport` changes:
+ConnectRPC uses the service root and the default `application/proto` content type; Twirp puts
+`/twirp` on the base URL and sets `Content-Type: application/protobuf`.
+
+**ConnectRPC** -- location is the HTTP root; no header override (transport default
+`application/proto`):
+
+{/* prettier-ignore */}
+```graphql
+extend schema
+  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+  @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+
+# ConnectRPC: root location; default Content-Type application/proto
+schema @transport(subgraph: "movies", kind: "protobuf", location: "https://movies.example.com") {
+  query: Query
+}
+
+type Query {
+  moviesByYear(year: Int!): MoviesResult!
+    @protobuf__rpc(
+      service: "Example"
+      method: "GetMovies"
+      args: """
+        1(message): {
+          2(int64): $args.year
+        }
+      """
+      selection: """
+        result: 1(repeated message) {
+          name: 1(string)
+          year: 2(int64)
+          rating: 3(float)
+          cast: 4(repeated string)
+          genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
+        }
+      """
+    )
+}
+
+type MoviesResult {
+  result: [Movie!]!
+}
+
+type Movie {
+  name: String!
+  year: Int!
+  rating: Float
+  cast: [String!]
+  genre: Genre
+}
+
+enum Genre {
+  UNSPECIFIED
+  ACTION
+  DRAMA
+}
+```
+
+**Twirp** -- same `@protobuf__rpc` body; `/twirp` on `location` plus an explicit protobuf header:
+
+{/* prettier-ignore */}
+```graphql
+extend schema
+  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+  @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+
+# Twirp: /twirp base path + application/protobuf (not the ConnectRPC default)
+schema
+  @transport(
+    subgraph: "movies"
+    kind: "protobuf"
+    location: "https://movies.example.com/twirp"
+    headers: [["Content-Type", "application/protobuf"]]
+  ) {
+  query: Query
+}
+
+type Query {
+  # Identical RPC mapping -- only @transport differs from ConnectRPC
+  moviesByYear(year: Int!): MoviesResult!
+    @protobuf__rpc(
+      service: "Example"
+      method: "GetMovies"
+      args: """
+        1(message): {
+          2(int64): $args.year
+        }
+      """
+      selection: """
+        result: 1(repeated message) {
+          name: 1(string)
+          year: 2(int64)
+          rating: 3(float)
+          cast: 4(repeated string)
+          genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
+        }
+      """
+    )
+}
+
+type MoviesResult {
+  result: [Movie!]!
+}
+
+type Movie {
+  name: String!
+  year: Int!
+  rating: Float
+  cast: [String!]
+  genre: Genre
+}
+
+enum Genre {
+  UNSPECIFIED
+  ACTION
+  DRAMA
+}
+```
+
+### Nested message / timestamp / enum maps
+
+Nested messages and well-known types are not flat scalars. Mapping blocks nest inside `args` /
+`selection` (for example `@Movie` blocks, `@google_protobuf_Timestamp`):
+
+{/* prettier-ignore */}
+```graphql
+type Query {
+  exampleGetMovie(input: GetMovieRequest_Input): Movie
+    @protobuf__rpc(
+      service: "Example"
+      method: "GetMovie"
+      args: """
+        1(string): $args.input.name
+      """
+      selection: """
+        name: 1(string)
+        year: 2(int64)
+        # Nested message: field 3 is a Timestamp
+        released: 3(message) {
+          seconds: 1(int64)
+          nanos: 2(int32)
+        }
+        genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
+      """
+    )
+}
+```
+
+Dialect: [Selection mapping](/v2/guides/selection-mapping). Music Store stage 3 uses unary
+`@protobuf__rpc` for recommendations over gRPC -- full walkthrough:
+[Recommendations gRPC](/v2/examples/music-store/recommendations-grpc).
+
+<Cards>
+  <Cards.Card arrow title="Directives: @protobuf__rpc" href="/v2/directives#protobuf" />
+  <Cards.Card arrow title="Hand-write" href="/v2/paths/hand-write" />
+  <Cards.Card
+    arrow
+    title="Recommendations gRPC"
+    href="/v2/examples/music-store/recommendations-grpc"
+  />
+  <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
+  <Cards.Card arrow title="Transform Subgraph" href="/v2/transforms" />
+  <Cards.Card arrow title="Protocols overview" href="/v2/protocols" />
+</Cards>

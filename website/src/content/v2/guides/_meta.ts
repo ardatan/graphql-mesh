@@ -1,0 +1,16 @@
+export default {
+  migration: 'Migration',
+  'reading-generated-sdl': 'Reading generated SDL',
+  'build-subgraph-schema': 'buildSubgraphSchema',
+  'schema-coordinates': 'Schema Coordinates',
+  'selection-mapping': 'Selection mapping',
+  interpolation: 'Variables and methods',
+  'entities-across-subgraphs': 'Working with Entities Across Subgraphs',
+  subscriptions: 'Subscriptions',
+  auth: 'Authentication',
+  'rate-limit': 'Rate limiting',
+  'response-caching': 'Response caching',
+  monitoring: 'Monitoring and tracing',
+  'schema-extensions': 'Schema extensions',
+  'error-handling': 'Error handling',
+};

@@ -1,0 +1,92 @@
+---
+description:
+  Publish GraphQL Mesh subgraph SDL to Apollo GraphOS or Hive Console, pick the right registry and
+  gateway path, and serve the composed supergraph
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { ApiRef, ConceptRef } from '../../../components/v2-directive-ref'
+
+# Publish to a registry
+
+{/* prettier-ignore-start */}
+
+Emit <ConceptRef name="subgraph">subgraph</ConceptRef> SDL with [Composition](/v2/compose)
+(<ApiRef name="compose" />: `mesh-compose --subgraph <name>` or
+`mesh-compose --subgraph-all -o <dir>`) or author it by hand, publish each subgraph to a
+<ConceptRef name="schema-registry">schema registry</ConceptRef> (<ApiRef name="apollo-graphos" /> or
+<ApiRef name="hive-console" />
+), and let your <ConceptRef name="gateway">gateway</ConceptRef>
+(<ApiRef name="hive-gateway" /> or <ApiRef name="apollo-router" />) pull the composed
+<ConceptRef name="supergraph">supergraph</ConceptRef> automatically. New to Federation? See
+[Federation terms](/v2/concepts/federation/terms).
+
+{/* prettier-ignore-end */}
+
+## Choose your path
+
+| Registry                            | Gateway                       | Subgraph kinds                                                                                                      | Published subgraph URL                                                                                                                                                                                                   | End-to-end flow                                                                                                                                                                                                            |
+| ----------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Apollo GraphOS                      | Apollo Router                 | GraphQL subgraphs and/or HTTP/REST Connectors (`@connect` / `@source`)                                              | Running GraphQL URL for GraphQL subgraphs; Connectors call `@source(http: { baseURL })` (`--routing-url` registers the subgraph or backing GraphQL URL)                                                                  | [Compose](/v2/compose) -> [Apollo GraphOS](/v2/registry/apollo-graphos) -> [Apollo Router (GraphOS)](/v2/serve/apollo-router#with-apollo-graphos)                                                                          |
+| Apollo GraphOS                      | Apollo Router                 | Non-Connect Mesh sources (`@sql`, `@protobuf__rpc`, `@mongo__*`, binary `@thrift__rpc`, Neo4j, SOAP-as-Connect)     | Running [Serve Subgraph](/v2/serve-subgraph) GraphQL endpoint URL (for example `https://catalog-subgraph.example.com/graphql`)                                                                                           | [Compose](/v2/compose) -> [Serve Subgraph](/v2/serve-subgraph) -> [Apollo GraphOS](/v2/registry/apollo-graphos) -> [Apollo Router (GraphOS)](/v2/serve/apollo-router#with-apollo-graphos)                                  |
+| Apollo GraphOS                      | Hive Gateway                  | GraphQL subgraphs, Connectors, and/or non-Connect Mesh sources (with `@composeDirective` + `directive` definitions) | Running GraphQL URL for GraphQL or [Serve Subgraph](/v2/serve-subgraph) peers; in-process Mesh subgraphs use `@transport(location)` or `@source(http: { baseURL })`                                                      | [Compose](/v2/compose) -> [Apollo GraphOS](/v2/registry/apollo-graphos) -> [Hive Gateway (GraphOS)](/v2/serve/hive-gateway#with-apollo-graphos)                                                                            |
+| Hive Console (without Connectors)   | Hive Gateway                  | GraphQL subgraphs and/or non-Connect Mesh sources (Federation v1 or v2.0-v2.9 with `@composeDirective`)             | Running GraphQL URL for GraphQL peers; in-process Mesh subgraphs use `@transport(location)` (`--url` registers the service or Serve Subgraph URL)                                                                        | [Compose](/v2/compose) -> [Hive Console](/v2/registry/hive-console) -> [Hive Gateway (Hive Console)](/v2/serve/hive-gateway#with-hive-console)                                                                             |
+| Hive Console (with Connectors)      | Hive Gateway                  | HTTP/REST Connectors (`@connect` / `@source`), alone or mixed with GraphQL and Mesh sources                         | Same URL rules as above; requires temporary [Hive external composition](/v2/registry/hive-console/external-composition)                                                                                                  | [Compose](/v2/compose) -> [External composition](/v2/registry/hive-console/external-composition) -> [Hive Console](/v2/registry/hive-console) -> [Hive Gateway (Hive Console)](/v2/serve/hive-gateway#with-hive-console)   |
+| Hive Console (without Connectors)   | Apollo Router                 | GraphQL subgraphs and/or non-Connect Mesh sources via [Serve Subgraph](/v2/serve-subgraph)                          | Running GraphQL or [Serve Subgraph](/v2/serve-subgraph) endpoint URL (must match `--url` in `hive schema:publish`)                                                                                                       | [Compose](/v2/compose) -> [Serve Subgraph](/v2/serve-subgraph) -> [Hive Console](/v2/registry/hive-console) -> [Apollo Router (Hive Console)](/v2/serve/apollo-router#with-hive-console)                                   |
+| Hive Console (with Connectors)      | Apollo Router                 | HTTP/REST Connectors, plus optional GraphQL or [Serve Subgraph](/v2/serve-subgraph) peers                           | Connectors call `@source(http: { baseURL })`; GraphQL and Serve Subgraph peers publish their live GraphQL URL as `--url`; requires temporary [Hive external composition](/v2/registry/hive-console/external-composition) | [Compose](/v2/compose) -> [External composition](/v2/registry/hive-console/external-composition) -> [Hive Console](/v2/registry/hive-console) -> [Apollo Router (Hive Console)](/v2/serve/apollo-router#with-hive-console) |
+| Local supergraph file (no registry) | Hive Gateway or Apollo Router | Any Mesh / GraphQL sources (Hive Gateway) or Connect / GraphQL / Serve Subgraph peers (Apollo Router)               | Set `routingUrl` in `mesh.config.ts` for running GraphQL or Serve Subgraph endpoints                                                                                                                                     | [Compose](/v2/compose) -> [Hive Gateway (local file)](/v2/serve/hive-gateway#local-supergraph-file) or [Apollo Router (local file)](/v2/serve/apollo-router#local-supergraph-file)                                         |
+
+<Callout type="info">
+  **Hive Console with Connectors:** Using [External composition for Hive
+  Console](/v2/registry/hive-console/external-composition) is a temporary workaround needed only
+  until Hive Console supports Connectors natively (including newer Federation versions). Once that
+  native support lands, the external composition service is no longer needed and Hive Console will
+  compose Mesh supergraphs directly.
+</Callout>
+
+## Why a registry
+
+Local `mesh-compose -o supergraph.graphql` files work well for development and small CI setups. As
+more teams own subgraphs, a schema registry becomes the operational hub:
+
+- **Single source of truth for the supergraph:** Teams publish each `.graphql` subgraph
+  independently; the registry composes and versions one supergraph.
+- **No gateway redeploy per schema change:** Gateways poll the latest valid supergraph from Hive CDN
+  or Apollo GraphOS Uplink.
+- **Change visibility across teams:** Every publish records who changed which subgraph and when.
+
+## Version control, breaking changes, and governance
+
+Registries add safety controls around every schema change that plain files do not provide on their
+own:
+
+- **Schema version history:** Every `rover subgraph publish` or `hive schema:publish` records a
+  versioned schema snapshot so you can inspect diffs and roll back.
+- **Breaking change detection:** Run `rover subgraph check` or `hive schema:check` on pull requests
+  to catch composition errors and breaking changes before merging.
+- **Required CI checks:** Enforce the check step in branch protection so incompatible subgraph edits
+  cannot merge silently.
+- **Roles and permissions:** Limit publish credentials to CI or designated maintainers with
+  [Apollo GraphOS member roles and permissions](https://www.apollographql.com/docs/graphos/platform/access-management/member-roles)
+  or [Hive Access Control](https://the-guild.dev/graphql/hive/docs/management/access-control).
+- **Policies and approvals:** Configure usage-aware breaking-change checks and schema policies in
+  [Apollo GraphOS Schema Checks](https://www.apollographql.com/docs/graphos/platform/schema-management/checks)
+  or the [Hive Schema Registry docs](https://the-guild.dev/graphql/hive/docs/schema-registry).
+
+## Next steps
+
+<Cards>
+  <Cards.Card arrow title="Publish to Apollo GraphOS" href="/v2/registry/apollo-graphos" />
+  <Cards.Card arrow title="Publish to Hive Console" href="/v2/registry/hive-console" />
+  <Cards.Card
+    arrow
+    title="Hive Console external composition"
+    href="/v2/registry/hive-console/external-composition"
+  />
+  <Cards.Card arrow title="Federation terms" href="/v2/concepts/federation/terms" />
+  <Cards.Card arrow title="Composition" href="/v2/compose" />
+  <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />
+  <Cards.Card arrow title="Serve Supergraph: Hive Gateway" href="/v2/serve/hive-gateway" />
+  <Cards.Card arrow title="Serve Supergraph: Apollo Router" href="/v2/serve/apollo-router" />
+  <Cards.Card arrow title="Schema registry (concept)" href="/v2/concepts/schema-registry" />
+</Cards>

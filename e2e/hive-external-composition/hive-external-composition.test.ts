@@ -130,7 +130,7 @@ const INVENTORY_GRPC_MESH_SDL = /* GraphQL */ `
         subgraph: "inventory"
         service: "inventory.StockService"
         method: "GetStock"
-        selection: "1(string): sku\\n2(int32): quantity"
+        selection: "sku: 1(string)\\nquantity: 2(int32)"
       )
   }
 
