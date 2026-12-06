@@ -31,11 +31,12 @@ export function parseInterpolationStrings(
   const contextVariables: Record<string, string> = {};
 
   for (const interpolationKey of interpolationKeys) {
-    // Bracket-form `$args["tenantId"]` / `$context['a.b']` / `$this["x"]` must not
-    // split on `.` inside the quoted key (would drop the extracted name).
-    const bracketMatch = /^(\$?(?:args|context|this|root))\[(["'])([^"'[\]]+)\2\]$/.exec(
-      interpolationKey,
-    );
+    // Bracket-form `$args["tenantId"]` / `$context['a.b']` / `$this["x"]` /
+    // `$request.headers["x-tenant"]` / `request.headers["x-tenant"]` must not
+    // split on `.` inside the quoted key.
+    const bracketMatch =
+      /^(\$?(?:args|context|this|root))\[(["'])([^"'[\]]+)\2\]$/.exec(interpolationKey) ||
+      /^(\$?request\.headers)\[(["'])([^"'[\]]+)\2\]$/.exec(interpolationKey);
     const interpolationKeyParts = bracketMatch
       ? [bracketMatch[1], bracketMatch[3]]
       : interpolationKey.split('.');
@@ -60,7 +61,12 @@ export function parseInterpolationStrings(
         break;
       case 'root':
       case '$this':
-        // Parent-object keys are not GraphQL field args or Mesh context variables.
+      case 'request':
+      case '$request':
+      case 'request.headers':
+      case '$request.headers':
+        // Parent-object / incoming-request keys are not GraphQL field args or
+        // Mesh context variables.
         break;
     }
   }
@@ -86,8 +92,13 @@ export function getInterpolatedHeadersFactory(
       const headerValue = nonInterpolatedHeaders[headerName];
       if (headerValue) {
         const interpolatedValue = stringInterpolator.parse(headerValue, resolverData);
-        if (interpolatedValue) {
-          headers[headerName] = interpolatedValue;
+        // `$request.headers.x` parses to a list; headers must be strings. Join with
+        // ", " and omit empty lists so missing headers are not sent as `[]`.
+        const normalizedValue = Array.isArray(interpolatedValue)
+          ? interpolatedValue.join(', ')
+          : interpolatedValue;
+        if (normalizedValue) {
+          headers[headerName] = String(normalizedValue);
         }
       }
     }

@@ -1,7 +1,129 @@
 import JsonPointer from 'json-pointer';
 import lodashGet from 'lodash.get';
+import { applyArrowMethods, splitArrowMethods } from '@graphql-mesh/json-selection';
 import { defaultModifiers } from './modifiers/index.js';
 import { defaultOptions } from './statics/DefaultOptions.js';
+
+/**
+ * Match `$request.headers.<name>` / `request.headers.<name>` (and bracket form).
+ * Other `$request…` / `request…` shapes are out of scope for Mesh string interpolation.
+ */
+function matchRequestHeaderName(prop) {
+  const match = /^\$?request\.headers(?:\.([^.[\]]+)|\[(["'])([^"'[\]]+)\2\])$/.exec(prop);
+  if (!match) {
+    return null;
+  }
+  return match[1] ?? match[3];
+}
+
+function isRequestHeadersKey(key) {
+  return /^\$?request\.headers(?:\.|\[|$)/.test(key);
+}
+
+/**
+ * Split `prop#/json/pointer` without treating `#` inside bracket keys as a
+ * pointer start (`$request.headers['x#tenant']` stays one property path).
+ * Quotes only apply inside `[…]`; an apostrophe in a dotted name such as
+ * `headers.x'tenant#/0` remains a normal character so `#` still starts the pointer.
+ */
+function splitKeyAndJsonPointer(key) {
+  let inBracket = false;
+  let inQuote = null;
+  for (let i = 0; i < key.length; i++) {
+    const c = key[i];
+    if (inQuote) {
+      if (c === '\\' && i + 1 < key.length) {
+        i++;
+        continue;
+      }
+      if (c === inQuote) {
+        inQuote = null;
+      }
+      continue;
+    }
+    if (inBracket) {
+      if (c === '"' || c === "'") {
+        inQuote = c;
+        continue;
+      }
+      if (c === ']') {
+        inBracket = false;
+      }
+      continue;
+    }
+    if (c === '[') {
+      inBracket = true;
+      continue;
+    }
+    if (c === '#') {
+      return [key.slice(0, i), key.slice(i + 1)];
+    }
+  }
+  return [key, undefined];
+}
+
+/** Normalize a header value into an Apollo-style multi-value array (`[]` when missing). */
+function asHeaderValueList(value) {
+  if (value == null) {
+    return [];
+  }
+  if (Array.isArray(value)) {
+    return value;
+  }
+  return [value];
+}
+
+/**
+ * Case-insensitive header lookup from Fetch `Headers` (`context.request.headers`)
+ * or a legacy plain-object `context.headers`. Always returns an array of values.
+ */
+function getRequestHeaderValues(data, name) {
+  // Exact `$request…` on resolver data wins (same as `$env` / `$context` overrides).
+  const explicit = lodashGet(data, `$request.headers`);
+  if (explicit != null) {
+    if (typeof explicit.get === 'function') {
+      return headerValuesFromFetchHeaders(explicit, name);
+    }
+    if (typeof explicit === 'object') {
+      return headerValuesFromPlainObject(explicit, name);
+    }
+  }
+
+  const context = data.context ?? data.$context;
+  if (context == null || typeof context !== 'object') {
+    return [];
+  }
+
+  const requestHeaders = context.request?.headers;
+  if (requestHeaders != null && typeof requestHeaders.get === 'function') {
+    return headerValuesFromFetchHeaders(requestHeaders, name);
+  }
+
+  if (context.headers != null && typeof context.headers === 'object') {
+    return headerValuesFromPlainObject(context.headers, name);
+  }
+
+  return [];
+}
+
+/** Fetch `Headers.get()` is case-insensitive; wrap the joined string as a one-element list. */
+function headerValuesFromFetchHeaders(headers, name) {
+  const value = headers.get(name);
+  return value == null ? [] : [value];
+}
+
+function headerValuesFromPlainObject(headers, name) {
+  if (Object.prototype.hasOwnProperty.call(headers, name)) {
+    return asHeaderValueList(headers[name]);
+  }
+  const lower = name.toLowerCase();
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === lower) {
+      return asHeaderValueList(headers[key]);
+    }
+  }
+  return [];
+}
 
 export class Interpolator {
   constructor(options = defaultOptions) {
@@ -56,11 +178,13 @@ export class Interpolator {
     return matches.map(match => {
       const alternativeText = this.getAlternativeText(match);
       const modifiers = this.getModifiers(match);
+      const { key, arrowMethods } = splitArrowMethods(this.getKeyFromMatch(match));
       return {
-        key: this.getKeyFromMatch(match),
+        key,
         replace: match,
         modifiers,
         alternativeText,
+        arrowMethods,
       };
     });
   }
@@ -122,37 +246,96 @@ export class Interpolator {
   }
 
   parseFromRules(str, data, rules) {
-    return rules.reduce((reducedStr, rule) => this.applyRule(reducedStr, rule, data), str);
+    // Sole whole-string placeholder: preserve typed returns (arrays, undefined, …).
+    if (rules.length === 1 && str === rules[0].replace) {
+      return this.applyRule(str, rules[0], data, str);
+    }
+    // Multi-placeholder templates: splice replacements from original positions so
+    // inserted values (including text that looks like `{…}`) are never reprocessed.
+    let result = '';
+    let lastIndex = 0;
+    for (const rule of rules) {
+      const idx = str.indexOf(rule.replace, lastIndex);
+      if (idx < 0) {
+        continue;
+      }
+      result += str.slice(lastIndex, idx);
+      result += this.formatEmbeddedRuleValue(rule, this.resolveRuleValue(rule, data));
+      lastIndex = idx + rule.replace.length;
+    }
+    result += str.slice(lastIndex);
+    return result;
   }
 
-  applyRule(str, rule, data = {}) {
-    const dataToReplace = this.applyData(rule.key, data);
-    if (dataToReplace == null && str === rule.replace) {
+  resolveRuleValue(rule, data) {
+    const dataToReplace = applyArrowMethods(
+      rule.arrowMethods || [],
+      this.applyData(rule.key, data),
+    );
+    if (dataToReplace !== undefined) {
+      return this.applyModifiers(rule.modifiers, dataToReplace, data);
+    }
+    if (rule.alternativeText) {
+      return this.applyModifiers(rule.modifiers, rule.alternativeText, data);
+    }
+    // Missing `$request.headers…->first` (etc.) must stay empty in embeds; do not
+    // fall through to modifying the lookup key text (`|uppercase` on the path).
+    if (isRequestHeadersKey(rule.key)) {
+      return undefined;
+    }
+    const defaultModifier = this.applyModifiers(rule.modifiers, rule.key, data);
+    return defaultModifier === rule.key ? undefined : defaultModifier;
+  }
+
+  formatEmbeddedRuleValue(rule, value) {
+    if (value === undefined) {
+      return '';
+    }
+    if (Array.isArray(value) && isRequestHeadersKey(rule.key)) {
+      return value.join(', ');
+    }
+    if (typeof value === 'object' && value !== null) {
+      return JSON.stringify(value);
+    }
+    return String(value);
+  }
+
+  applyRule(str, rule, data = {}, originalStr = str) {
+    const dataToReplace = applyArrowMethods(
+      rule.arrowMethods || [],
+      this.applyData(rule.key, data),
+    );
+    const isSoleOriginalPlaceholder = originalStr === rule.replace;
+    // Explicit `null` keeps returning `null` (pre-existing sole-placeholder
+    // behavior). Only `undefined` missing selections honor `:default`.
+    if (dataToReplace === null && isSoleOriginalPlaceholder) {
+      return dataToReplace;
+    }
+    if (dataToReplace == null && isSoleOriginalPlaceholder) {
+      // Whole-string missing selection: honor `:default` when present.
+      if (rule.alternativeText) {
+        return this.applyModifiers(rule.modifiers, rule.alternativeText, data);
+      }
       return dataToReplace;
     }
     if (dataToReplace !== undefined) {
       const modifiedData = this.applyModifiers(rule.modifiers, dataToReplace, data);
-      // If the entire string is just the placeholder, return the value
-      if (str === rule.replace) {
+      // If the original template was just this placeholder, return the value
+      if (isSoleOriginalPlaceholder) {
         return modifiedData;
       }
-      // For objects embedded in a larger string, JSON stringify them
-      if (typeof modifiedData === 'object' && modifiedData !== null) {
-        return str.replace(rule.replace, JSON.stringify(modifiedData));
-      }
-      return str.replace(rule.replace, modifiedData);
+      return str.replace(rule.replace, () => this.formatEmbeddedRuleValue(rule, modifiedData));
     } else if (rule.alternativeText) {
-      return str.replace(
-        rule.replace,
+      return str.replace(rule.replace, () =>
         this.applyModifiers(rule.modifiers, rule.alternativeText, data),
       );
     }
 
     const defaultModifier = this.applyModifiers(rule.modifiers, rule.key, data);
     if (defaultModifier === rule.key) {
-      return str.replace(rule.replace, '');
+      return str.replace(rule.replace, () => '');
     }
-    return str.replace(rule.replace, defaultModifier);
+    return str.replace(rule.replace, () => defaultModifier);
   }
 
   getFromAlias(key) {
@@ -160,7 +343,25 @@ export class Interpolator {
   }
 
   applyData(key, data) {
-    const [prop, ptr] = key.split('#');
+    const [prop, ptr] = splitKeyAndJsonPointer(key);
+    // `$request.headers.<name>` / `request.headers.<name>` reads the incoming
+    // client request headers (Apollo Connectors `$request.headers`). Prefer
+    // Fetch `Headers.get()` over lodash paths; always a value list (`[]` when missing).
+    const requestHeaderName = matchRequestHeaderName(prop);
+    if (requestHeaderName != null) {
+      const headerValues = getRequestHeaderValues(data, requestHeaderName);
+      if (ptr) {
+        try {
+          return JsonPointer.get(headerValues, ptr);
+        } catch (e) {
+          if (e.message.startsWith('Invalid reference')) {
+            return undefined;
+          }
+          throw e;
+        }
+      }
+      return headerValues;
+    }
     let propData = lodashGet(data, prop);
     if (propData === undefined) {
       // `$env` / `$args` / `$context` fall back to the unprefixed resolver-data root.

@@ -139,4 +139,121 @@ describe('parseInterpolationStrings', () => {
       }),
     ).toBe('explicit');
   });
+
+  it('supports {$request.headers.*} as value lists with ->first / ->last / ->size', () => {
+    const fetchHeaders = new Headers();
+    fetchHeaders.set('Authorization', 'Bearer tok');
+    fetchHeaders.set('X-Tenant', 'acme');
+    const data = {
+      context: {
+        request: { headers: fetchHeaders },
+      },
+    };
+    // Bare placeholder returns the Apollo-style array; embedded joins with ", ".
+    expect(stringInterpolator.parse('{$request.headers.authorization}', data)).toEqual([
+      'Bearer tok',
+    ]);
+    expect(stringInterpolator.parse('auth={$request.headers.authorization}', data)).toBe(
+      'auth=Bearer tok',
+    );
+    expect(stringInterpolator.parse('tenant={$request.headers.X-Tenant}', data)).toBe(
+      'tenant=acme',
+    );
+    expect(stringInterpolator.parse("{$request.headers['x-tenant']->first}", data)).toBe('acme');
+    expect(stringInterpolator.parse('{$request.headers.missing}', data)).toEqual([]);
+    expect(stringInterpolator.parse('{$request.headers.missing->first}', data)).toBeUndefined();
+    expect(stringInterpolator.parse('tenant={$request.headers.missing->first:anon}', data)).toBe(
+      'tenant=anon',
+    );
+    expect(
+      stringInterpolator.parse('{$request.headers.authorization->first|uppercase}', data),
+    ).toBe('BEARER TOK');
+
+    const legacy = {
+      context: {
+        headers: {
+          Authorization: 'legacy-tok',
+          'X-List': ['first', 'second'],
+        },
+      },
+    };
+    expect(stringInterpolator.parse('{$request.headers.authorization}', legacy)).toEqual([
+      'legacy-tok',
+    ]);
+    expect(stringInterpolator.parse('{$request.headers.x-list}', legacy)).toEqual([
+      'first',
+      'second',
+    ]);
+    expect(stringInterpolator.parse('list={$request.headers.x-list}', legacy)).toBe(
+      'list=first, second',
+    );
+    expect(stringInterpolator.parse('{$request.headers.x-list->first}', legacy)).toBe('first');
+    expect(stringInterpolator.parse('{$request.headers.x-list->last}', legacy)).toBe('second');
+    expect(stringInterpolator.parse('{$request.headers.x-list->size}', legacy)).toBe(2);
+    expect(stringInterpolator.parse('{$request.headers.AUTHORIZATION->first}', legacy)).toBe(
+      'legacy-tok',
+    );
+
+    expect(
+      stringInterpolator.parse('{$request.headers.authorization}', {
+        $request: { headers: { authorization: 'explicit' } },
+        context: { request: { headers: fetchHeaders } },
+      }),
+    ).toEqual(['explicit']);
+
+    // Unprefixed `request.headers` matches `$request.headers` (validation + execution).
+    expect(stringInterpolator.parse('{request.headers.authorization->first}', data)).toBe(
+      'Bearer tok',
+    );
+    // Whole-string `:default` after `->first` on a missing header.
+    expect(stringInterpolator.parse('{$request.headers.missing->first:anon}', data)).toBe('anon');
+    // Adjacent placeholders: missing list clears to empty, remaining list still joins.
+    expect(
+      stringInterpolator.parse('{$request.headers.missing}{$request.headers.x-list}', legacy),
+    ).toBe('first, second');
+    // Replacement values with `$&` stay literal (callback replace).
+    expect(
+      stringInterpolator.parse('token={$request.headers.x-token}', {
+        context: { headers: { 'x-token': '$&' } },
+      }),
+    ).toBe('token=$&');
+    // Inserted values that look like placeholders are not reprocessed.
+    expect(
+      stringInterpolator.parse('{$request.headers.x-first}|{$request.headers.x-second}', {
+        context: {
+          headers: {
+            'x-first': '{$request.headers.x-second}',
+            'x-second': 'B',
+          },
+        },
+      }),
+    ).toBe('{$request.headers.x-second}|B');
+    // Missing `->first` + modifier must not leak the lookup key into the embed.
+    expect(
+      stringInterpolator.parse('tenant={$request.headers.x-missing->first|uppercase}', data),
+    ).toBe('tenant=');
+    // `#` inside a quoted header name is not a JSON Pointer split.
+    expect(
+      stringInterpolator.parse("{$request.headers['x#tenant']->first}", {
+        context: { headers: { 'x#tenant': 'acme' } },
+      }),
+    ).toBe('acme');
+    // Genuine JSON Pointer after a dotted header name still works.
+    expect(stringInterpolator.parse('{$request.headers.x-list#/0}', legacy)).toBe('first');
+    // Apostrophe in a dotted header name does not open quote state; `#/0` still splits.
+    expect(
+      stringInterpolator.parse("{$request.headers.x'tenant#/0}", {
+        context: { headers: { "x'tenant": ['acme'] } },
+      }),
+    ).toBe('acme');
+  });
+
+  it('keeps sole-placeholder null before :default', () => {
+    expect(stringInterpolator.parse('{context.value:fallback}', { context: { value: null } })).toBe(
+      null,
+    );
+    expect(
+      stringInterpolator.parse('{context.value:fallback}', { context: { value: undefined } }),
+    ).toBe('fallback');
+  });
 });

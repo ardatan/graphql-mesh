@@ -71,4 +71,49 @@ describe('getInterpolatedHeadersFactory', () => {
     expect(parsed.args).toEqual({});
     expect(parsed.contextVariables).toEqual({});
   });
+
+  it('does not treat $request.headers as GraphQL args or context variables', () => {
+    const parsed = parseInterpolationStrings([
+      'auth={$request.headers.authorization}',
+      "tenant={$request.headers['x-tenant']->first}",
+      'id={$args.id}',
+    ]);
+    expect(parsed.args).toEqual({
+      id: { type: 'ID' },
+    });
+    expect(parsed.contextVariables).toEqual({});
+  });
+
+  it('strips ->first / ->last / ->size from $request.headers keys during inspection', () => {
+    const parsed = parseInterpolationStrings([
+      'a={$request.headers.authorization->first}',
+      'b={$request.headers.x-list->last}',
+      'c={$request.headers.x-list->size}',
+      'd={$request.headers.x-list->first->size}',
+    ]);
+    expect(parsed.args).toEqual({});
+    expect(parsed.contextVariables).toEqual({});
+  });
+
+  it('joins $request.headers lists in header factories and omits empty lists', () => {
+    const factory = getInterpolatedHeadersFactory({
+      authorization: '{$request.headers.authorization}',
+      'x-tenant': '{$request.headers.x-tenant}',
+      'x-list': '{$request.headers.x-list}',
+    });
+    expect(
+      factory({
+        env: {},
+        context: {
+          headers: {
+            authorization: 'Bearer tok',
+            'x-list': ['a', 'b'],
+          },
+        },
+      }),
+    ).toEqual({
+      authorization: 'Bearer tok',
+      'x-list': 'a, b',
+    });
+  });
 });

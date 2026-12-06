@@ -7,8 +7,15 @@ import {
 } from './resolve-to-paths.js';
 import type { ResolveToLike } from './resolve-to.js';
 
-const RESOLVE_TO_INTERPOLATION_ROOTS = new Set(['root', 'args', 'context', 'env', 'info']);
-const ALLOWED_ROOTS_LABEL = 'root, args, context, env, info';
+const RESOLVE_TO_INTERPOLATION_ROOTS = new Set([
+  'root',
+  'args',
+  'context',
+  'env',
+  'info',
+  'request',
+]);
+const ALLOWED_ROOTS_LABEL = 'root, args, context, env, info, request';
 
 export function validateResolveToShape(
   resolveToDirective: ResolveToLike,
@@ -129,11 +136,11 @@ function validateResolveToArgValue(
 ): void {
   if (typeof value === 'string') {
     for (const key of getInterpolationKeys(value)) {
-      // Accept Connectors-style `$` aliases: `$args`/`$env`/`$context` drop `$`;
-      // `$this` maps onto Mesh `root` (parent object).
+      // Accept Connectors-style `$` aliases: `$args`/`$env`/`$context`/`$request`
+      // drop `$`; `$this` maps onto Mesh `root` (parent object).
       const normalizedKey = /^\$this(?:[.#|[\]]|$)/.test(key)
         ? 'root' + key.slice('$this'.length)
-        : /^\$(?:args|env|context)(?:[.#|[\]]|$)/.test(key)
+        : /^\$(?:args|env|context|request)(?:[.#|[\]]|$)/.test(key)
           ? key.slice(1)
           : key;
       const root = normalizedKey.split(/[.#|[\]]/, 1)[0] ?? '';
