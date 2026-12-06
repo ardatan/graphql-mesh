@@ -18,8 +18,8 @@ Full `@connect` / `@source` arg tables:
 
 Use this page when [reading generated SDL](/v2/guides/reading-generated-sdl) or
 [hand-writing](/v2/paths/hand-write) subgraphs. Each family below leads with **concrete scenarios**,
-not just arg lists. Binders: [Selection mapping](/v2/guides/selection-mapping). Protocol pages:
-[Protocols](/v2/protocols).
+not just arg lists. Binders: [Selection mapping](/v2/guides/selection-mapping),
+[Variables and methods](/v2/guides/interpolation). Protocol pages: [Protocols](/v2/protocols).
 
 ## Table of contents
 
@@ -439,27 +439,19 @@ extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@
 
 `sourceArgs` and `resultSelection` are **string** values written in
 [Connectors JSONSelection](https://www.apollographql.com/docs/graphos/connectors/mapping) (same
-dialect as <DirectiveRef name="connect" /> `selection`). Runtime binders:
-
-| Binder     | Meaning on `@resolveTo`                                                            |
-| ---------- | ---------------------------------------------------------------------------------- |
-| `$this`    | Parent object (single-parent hop only)                                             |
-| `$args`    | Arguments on the field annotated with `@resolveTo`                                 |
-| `$context` | Mesh GraphQL **execution** context (not Connectors `@context`)                     |
-| `$env`     | Environment map                                                                    |
-| `$batch`   | Batch hop: list of parent objects in this batch (deduped by key)                   |
-| `$request` | Incoming client HTTP request; headers are lists (`$request.headers.<name>->first`) |
+dialect as <DirectiveRef name="connect" /> `selection`). Runtime binders on string `sourceArgs` /
+`resultSelection`: `$this`, `$args`, `$context`, `$env`, and `$batch` (batch hops only). Full
+variable / `->` method / fallback reference: [Variables and methods](/v2/guides/interpolation).
 
 When the `sourceArgs` string references `$batch`, Mesh plans a **batch hop** (one subgraph call for
 all parents). Using `$this` and `$batch` in the same `sourceArgs` selection is a plan-time error.
+`valueKeyField` rematches unordered rows onto parents.
 
 For `resultSelection`, the root value is the subgraph delegation payload before GraphQL field
-projection. Deeper JSONSelection operators (`->first`, `->match`, nested objects, lists) follow the
-Connectors mapping guide: [Selection mapping](/v2/guides/selection-mapping).
+projection. Selection shapes by protocol: [Selection mapping](/v2/guides/selection-mapping).
 
 Mesh string interpolation (`{$env}`, `{$args}`, `{$context}`, `{$this}`, `{$request.headers...}`)
-covers `pubsubTopic`, Connect paths, and `operationHeaders`. See
-[Mesh string interpolation](/v2/guides/selection-mapping#mesh-string-interpolation).
+covers `pubsubTopic`, Connect paths, `operationHeaders`, and object-form `sourceArgs` values.
 
 ### Scenario: single-id delegation
 
@@ -527,8 +519,9 @@ extend type SearchResult {
 
 ### Scenario: forward a client header into source args
 
-Pass the first incoming `Authorization` value into a subgraph list arg without putting it on GraphQL
-`$args`:
+`$request.headers` is a Mesh string-interpolation feature (header value lists). It is not a
+JSONSelection variable root. Pass the first incoming `Authorization` value through a braced template
+on an object-form `sourceArgs` entry:
 
 ```graphql
 extend type Query {
@@ -537,13 +530,14 @@ extend type Query {
       sourceName: "users"
       sourceTypeName: "Query"
       sourceFieldName: "currentUser"
-      sourceArgs: "token: $request.headers.authorization->first"
+      sourceArgs: { token: "{$request.headers.authorization->first}" }
     )
 }
 ```
 
-Same peeling works in braced templates, for example
-`Authorization: {$request.headers.authorization->first}` on `@source` `operationHeaders`.
+Same braced form works on `@source` `operationHeaders`
+(`Authorization: {$request.headers.authorization->first}`). Details:
+[Variables and methods](/v2/guides/interpolation#request-headers).
 
 ### Scenario: shaping the subgraph response
 
@@ -1576,6 +1570,7 @@ definitions -- Mesh Compose does not invent them (it only special-cases a few st
 
 <Cards>
   <Cards.Card arrow title="Selection mapping" href="/v2/guides/selection-mapping" />
+  <Cards.Card arrow title="Variables and methods" href="/v2/guides/interpolation" />
   <Cards.Card arrow title="Subscriptions" href="/v2/guides/subscriptions" />
   <Cards.Card arrow title="Authentication" href="/v2/guides/auth" />
   <Cards.Card arrow title="Rate limiting" href="/v2/guides/rate-limit" />

@@ -39,12 +39,12 @@ the same prefix. See [PubSub Engines](/v2/guides/subscriptions/pubsub-engines).
 `@pubsubOperation` goes on a field of the `Subscription` root type. Each time an event arrives on
 `pubsubTopic`, the field resolves to that event payload.
 
-| Argument      | Meaning                                                                                                     |
-| ------------- | ----------------------------------------------------------------------------------------------------------- |
-| `pubsubTopic` | Topic to listen on. `{$args.id}`, `{$context.*}`, `{$env.*}`, and `{$request.headers.*}` are interpolated   |
-| `filterBy`    | JavaScript expression with `root` (the payload), `args`, `context`, `info`. Only `true` lets an event pass  |
-| `result`      | Path into the payload that becomes the field value. Hive Gateway applies it; `buildSubgraphSchema` does not |
-| `subgraph`    | Name stamp added by loaders; hand-written SDL can omit it                                                   |
+| Argument      | Meaning                                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pubsubTopic` | Topic to listen on. `{$args.id}`, `{$context.*}`, `{$env.*}`, and `{$request.headers.*}` are interpolated ([Variables and methods](/v2/guides/interpolation)) |
+| `filterBy`    | JavaScript expression with `root` (the payload), `args`, `context`, `info`. Only `true` lets an event pass                                                    |
+| `result`      | Path into the payload that becomes the field value. Hive Gateway applies it; `buildSubgraphSchema` does not                                                   |
+| `subgraph`    | Name stamp added by loaders; hand-written SDL can omit it                                                                                                     |
 
 Example subgraph with three subscription shapes: a plain topic, a topic per id through
 interpolation, and one shared topic narrowed with `filterBy`:

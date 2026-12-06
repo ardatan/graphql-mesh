@@ -461,6 +461,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
     specs = [SPEC_INDEX, CONNECT_SPEC, FEDERATION_SPEC];
     related = [
       docLink('/v2/guides/selection-mapping', 'Selection mapping'),
+      docLink('/v2/guides/interpolation', 'Variables and methods'),
       docLink('/v2/protocols', 'Protocols overview'),
     ];
     focus = 'Mesh, HTTP/REST Connectors, and Federation directive reference for subgraph SDL.';
@@ -575,6 +576,26 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
       task =
         taskHint?.trim() ||
         'Wire buildSubgraphSchema from @graphql-mesh/subgraph for the described subgraph SDL and custom resolvers.';
+    } else if (leaf === 'interpolation') {
+      related = [
+        docLink('/v2/guides/selection-mapping', 'Selection mapping'),
+        docLink('/v2/directives', 'Directives'),
+      ];
+      focus =
+        'Shared Mesh $ variables and -> methods across string interpolation, JSONSelection, @resolveTo, and Connect templates (Apollo ?? / ?! versus Mesh :default).';
+      task =
+        taskHint?.trim() ||
+        'Choose the correct $ binders and -> methods (or Mesh :default / pipe modifiers in braced templates) for the described Mesh mapping.';
+    } else if (leaf === 'selection-mapping') {
+      related = [
+        docLink('/v2/guides/interpolation', 'Variables and methods'),
+        docLink('/v2/directives', 'Directives'),
+      ];
+      focus =
+        'How selection and args map GraphQL fields to HTTP, SQL, Mongo, and RPC payloads in Mesh SDL.';
+      task =
+        taskHint?.trim() ||
+        'Trace $args / $this binders and selection maps for the described Mesh protocol fields.';
     } else {
       related = [docLink('/v2/directives', 'Directives')];
       focus = `GraphQL Mesh guide: ${pageLabel}.`;
