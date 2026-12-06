@@ -12,6 +12,7 @@ import {
   getNullableType,
   isAbstractType,
   isInterfaceType,
+  isIntrospectionType,
   isListType,
   isObjectType,
   Kind,
@@ -32,6 +33,7 @@ import type { IResolvers } from '@graphql-tools/utils';
 import { parseSelectionSet } from '@graphql-tools/utils';
 import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
+import { getDefDirectives } from './get-def-directives.js';
 import { loadFromModuleExportExpression } from './load-from-module-export-expression.js';
 import { normalizeResolveToArgs } from './resolve-to-normalize.js';
 import { withFilter } from './with-filter.js';
@@ -377,6 +379,48 @@ export function getResolverForPubSubOperation(
         env: process.env,
       }),
   };
+}
+
+/**
+ * Install classic `subscribe` / `resolve` for Mesh `@pubsubOperation` fields.
+ * Used by Mesh v0 handlers / executable JSON Schema loaders. Gateway Mesh plans
+ * `@pubsubOperation` as a stitch Subscription hop instead; standalone subgraphs
+ * use `wirePubSubDirectives` from `@graphql-mesh/subgraph`.
+ */
+export function processPubSubOperationDirectives(
+  schema: GraphQLSchema,
+  pubsub?: PubSub,
+): GraphQLSchema {
+  if (!pubsub) {
+    return schema;
+  }
+  for (const type of Object.values(schema.getTypeMap())) {
+    if (!isObjectType(type) || isIntrospectionType(type)) {
+      continue;
+    }
+    const fields = type.getFields();
+    for (const fieldName in fields) {
+      const field = fields[fieldName];
+      for (const directiveAnnotation of getDefDirectives(schema, field)) {
+        if (directiveAnnotation.name !== 'pubsubOperation') {
+          continue;
+        }
+        const pubsubTopic = directiveAnnotation.args?.pubsubTopic;
+        if (typeof pubsubTopic !== 'string' || !pubsubTopic) {
+          continue;
+        }
+        const { subscribe, resolve } = getResolverForPubSubOperation({
+          pubsubTopic,
+          filterBy: directiveAnnotation.args?.filterBy,
+          result: directiveAnnotation.args?.result,
+          pubsub,
+        });
+        field.subscribe = subscribe;
+        field.resolve = resolve;
+      }
+    }
+  }
+  return schema;
 }
 
 export function resolveAdditionalResolversWithoutImport(

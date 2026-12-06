@@ -9730,7 +9730,6 @@ __metadata:
   dependencies:
     "@apollo/subgraph": "npm:^2.17.0"
     "@graphql-hive/logger": "npm:^2.0.0"
-    "@graphql-hive/pubsub": "npm:^3.0.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.18"
     "@graphql-mesh/json-selection": "workspace:*"
     "@graphql-mesh/string-interpolation": "npm:^0.5.18"
