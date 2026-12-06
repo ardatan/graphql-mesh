@@ -25,6 +25,33 @@ class RateLimitMeshStore extends Store {
   }
 }
 
+function defaultIdentify(context: any): string {
+  return (
+    context.headers?.authorization ||
+    context.request?.headers?.get?.('authorization') ||
+    context.req?.socket?.remoteAddress ||
+    context.req?.connection?.remoteAddress ||
+    context.req?.ip ||
+    context.request?.headers?.get?.('x-forwarded-for') ||
+    context.headers?.['x-forwarded-for'] ||
+    context.headers?.host ||
+    'unknown'
+  );
+}
+
+function buildInterpolatorData(
+  context: any,
+  args: Record<string, unknown> = {},
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    context,
+    env: process.env,
+    args,
+    ...extra,
+  };
+}
+
 export default function useMeshRateLimit({
   config,
   cache,
@@ -32,34 +59,41 @@ export default function useMeshRateLimit({
   cache: KeyValueCache;
 }): MeshPlugin<any> {
   return useRateLimiter({
-    identifyFn: (context: any) =>
-      context.headers?.authorization ||
-      context.req?.socket?.remoteAddress ||
-      context.req?.connection?.remoteAddress ||
-      context.req?.ip ||
-      context.headers?.['x-forwarded-for'] ||
-      context.headers?.host ||
-      'unknown',
+    identifyFn: (context: any) => defaultIdentify(context),
     store: new RateLimitMeshStore(cache),
     interpolateMessage: (message, identifier, params) =>
-      stringInterpolator.parse(message, {
-        ...params,
-        id: identifier,
-        identifier,
-      }),
-    configByField: config.map(origConfig => ({
-      type: origConfig.type,
-      field: origConfig.field,
-      max: origConfig.max,
-      window: `${origConfig.ttl}ms`,
-      message: `Rate limit of "${origConfig.type}.${origConfig.field}" exceeded for "{id}"`,
-      identifyFn: origConfig.identifier
-        ? (context: any) =>
-            stringInterpolator.parse(origConfig.identifier, {
-              context,
-              env: process.env,
-            })
-        : undefined,
-    })),
+      stringInterpolator.parse(
+        message,
+        buildInterpolatorData(params.context, params.args ?? {}, {
+          ...params,
+          id: identifier,
+          $id: identifier,
+          identifier,
+        }),
+      ),
+    configByField: config.map(origConfig => {
+      const message =
+        origConfig.message ??
+        `Rate limit of "${origConfig.type}.${origConfig.field}" exceeded for "{id}"`;
+      return {
+        type: origConfig.type,
+        field: origConfig.field,
+        max: origConfig.max,
+        window: `${origConfig.ttl}ms`,
+        message,
+        // Prefer identifyFn + Mesh stringInterpolator over envelop's built-in
+        // `{args.x}` / `{context.x}` template so `$`-prefixed forms, `$request.headers`,
+        // and `??` / `?!` work the same as other Mesh templates.
+        identifyFn: origConfig.identifier
+          ? (context: any, args: Record<string, unknown>) =>
+              String(
+                stringInterpolator.parse(
+                  origConfig.identifier,
+                  buildInterpolatorData(context, args),
+                ) ?? '',
+              )
+          : undefined,
+      };
+    }),
   });
 }

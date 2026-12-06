@@ -23,7 +23,16 @@ type RateLimitTransformConfig @md {
   """
   ttl: Int!
   """
-  The identifier expression that determines the identity of the request (e.g. `{context.req.socket.remoteAddress}`)
+  The identifier expression that determines the identity of the request.
+  Prefer Mesh braced templates such as `{$request.headers.authorization->first}` or `{$context.userId}`;
+  legacy `{context.*}` / `{args.*}` forms still work. The value is the whole bucket key, so include
+  viewer identity when combining with args (e.g. `{$request.headers.authorization->first}:{$args.id}`).
   """
   identifier: String!
+  """
+  Optional error message when the rate limit is exceeded. Supports the same Mesh braced templates
+  as `identifier`, plus `{id}` / `{$id}` for the resolved identity. Defaults to
+  `Rate limit of "Type.field" exceeded for "{id}"`.
+  """
+  message: String
 }

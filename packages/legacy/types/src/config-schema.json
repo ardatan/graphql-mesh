@@ -4179,7 +4179,11 @@
         },
         "identifier": {
           "type": "string",
-          "description": "The identifier expression that determines the identity of the request (e.g. `{context.req.socket.remoteAddress}`)"
+          "description": "The identifier expression that determines the identity of the request.\nPrefer Mesh braced templates such as `{$request.headers.authorization->first}` or `{$context.userId}`;\nlegacy `{context.*}` / `{args.*}` forms still work. The value is the whole bucket key, so include\nviewer identity when combining with args (e.g. `{$request.headers.authorization->first}:{$args.id}`)."
+        },
+        "message": {
+          "type": "string",
+          "description": "Optional error message when the rate limit is exceeded. Supports the same Mesh braced templates\nas `identifier`, plus `{id}` / `{$id}` for the resolved identity. Defaults to\n`Rate limit of \"Type.field\" exceeded for \"{id}\"`."
         }
       },
       "required": ["type", "field", "max", "ttl", "identifier"]

@@ -5,6 +5,7 @@ directive @rateLimit(
   max: Int
   window: String
   message: String
+  identifier: String
   identityArgs: [String]
   arrayLengthField: String
 ) on FIELD_DEFINITION
