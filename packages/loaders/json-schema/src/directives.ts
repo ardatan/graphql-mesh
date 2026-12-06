@@ -90,10 +90,36 @@ export const PubSubOperationDirective = new GraphQLDirective({
   name: 'pubsubOperation',
   locations: [DirectiveLocation.FIELD_DEFINITION],
   args: {
+    /** Composition subgraph name stamp. Optional for hand-written SDL. */
     subgraph: {
       type: GraphQLString,
     },
+    /** Topic template. May interpolate {$args}, {$context}, {$env}, {$request.headers}. */
     pubsubTopic: {
+      type: GraphQLString,
+    },
+    /** Optional JSONSelection mapping the bus payload to the GraphQL field value. */
+    selection: {
+      type: GraphQLString,
+    },
+  },
+});
+
+/** Optional publisher companion; loaders rarely stamp it (hand-written / compose). */
+export const PubSubPublishDirective = new GraphQLDirective({
+  name: 'pubsubPublish',
+  locations: [DirectiveLocation.FIELD_DEFINITION],
+  args: {
+    /** Composition subgraph name stamp. Optional for hand-written SDL. */
+    subgraph: {
+      type: GraphQLString,
+    },
+    /** Topic template. May interpolate {$args}, {$context}, {$env}, {$request.headers}. */
+    pubsubTopic: {
+      type: GraphQLString,
+    },
+    /** Optional JSONSelection shaping the published payload from the field result. */
+    selection: {
       type: GraphQLString,
     },
   },

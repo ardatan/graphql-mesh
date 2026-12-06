@@ -20,6 +20,7 @@ import lodashGet from 'lodash.get';
 import toPath from 'lodash.topath';
 import type { PubSub } from '@graphql-hive/pubsub';
 import { process } from '@graphql-mesh/cross-helpers';
+import { applySelection } from '@graphql-mesh/json-selection';
 import type { MeshContext } from '@graphql-mesh/runtime';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { type ImportFn, type YamlConfig } from '@graphql-mesh/types';
@@ -297,6 +298,37 @@ export interface PubSubOperationOptions {
   pubsub?: PubSub;
   filterBy?: string;
   result?: string;
+  /** Optional JSONSelection mapping the bus payload to the GraphQL field value. */
+  selection?: string;
+}
+
+/**
+ * Map a pubsub bus payload with optional JSONSelection (`selection`) or legacy
+ * dotted `result` path (`valuesFromResults`). `selection` wins when both are set.
+ */
+export function mapPubSubPayload(
+  payload: unknown,
+  opts: {
+    selection?: string;
+    valuesFromResults?: (result: any) => any;
+    args?: Record<string, any>;
+    context?: unknown;
+  },
+): unknown {
+  if (opts.selection) {
+    return applySelection(opts.selection, payload, {
+      vars: {
+        args: opts.args ?? {},
+        thisValue: payload,
+        env: process.env as Record<string, string | undefined>,
+        context: opts.context,
+      },
+    });
+  }
+  if (opts.valuesFromResults) {
+    return opts.valuesFromResults(payload);
+  }
+  return payload;
 }
 
 export function getResolverForPubSubOperation(
@@ -330,7 +362,13 @@ export function getResolverForPubSubOperation(
 
   return {
     subscribe: subscribeFn,
-    resolve: (payload: any) => (valuesFromResults ? valuesFromResults(payload) : payload),
+    resolve: (payload: any, args?: Record<string, any>, context?: unknown) =>
+      mapPubSubPayload(payload, {
+        selection: opts.selection,
+        valuesFromResults,
+        args,
+        context,
+      }),
   };
 }
 

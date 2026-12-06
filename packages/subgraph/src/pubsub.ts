@@ -1,13 +1,21 @@
 import { defaultFieldResolver, type GraphQLFieldConfig, type GraphQLSchema } from 'graphql';
 import type { PubSub } from '@graphql-hive/pubsub';
+import { applySelection } from '@graphql-mesh/json-selection';
+import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { getResolverForPubSubOperation } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, MapperKind, mapSchema } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
+
+const processEnv =
+  typeof process !== 'undefined'
+    ? (process.env as Record<string, string | undefined>)
+    : ({} as Record<string, string | undefined>);
 
 interface PubSubDirectiveArgs {
   pubsubTopic: string;
   filterBy?: string;
   result?: string;
+  selection?: string;
 }
 
 /**
@@ -61,6 +69,7 @@ function wireFieldPubSub(
         pubsubTopic: args.pubsubTopic,
         filterBy: args.filterBy,
         result: args.result,
+        selection: args.selection,
         pubsub,
       });
       subscribe = resolver.subscribe;
@@ -83,8 +92,26 @@ function wireFieldPubSub(
           () => originalResolve(root, args, context, info),
           payload => {
             const jobs: Promise<void>[] = [];
+            const resolverData = {
+              root,
+              args,
+              context,
+              info,
+              env: processEnv,
+            };
             for (const pub of publishArgs) {
-              const job = pubsub.publish(pub.pubsubTopic, payload);
+              const topic = stringInterpolator.parse(pub.pubsubTopic, resolverData) as string;
+              const published = pub.selection
+                ? applySelection(pub.selection, payload, {
+                    vars: {
+                      args: args ?? {},
+                      thisValue: payload,
+                      env: processEnv,
+                      context,
+                    },
+                  })
+                : payload;
+              const job = pubsub.publish(topic, published);
               if (isPromise(job)) {
                 jobs.push(job);
               }

@@ -13,6 +13,7 @@ import {
   type GraphQLResolveInfo,
   type GraphQLSchema,
 } from 'graphql';
+import { applySelection } from '@graphql-mesh/json-selection';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { getGraphQLResolveInfo, type StitchingInfo } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
@@ -111,6 +112,31 @@ function extractPubSubResult(payload: unknown, resultPath: string | undefined): 
     return current === undefined ? null : current;
   };
   return extract(payload);
+}
+
+/**
+ * Prefer JSONSelection `selection` when set; otherwise legacy dotted `result`.
+ */
+function projectPubSubPayload(
+  payload: unknown,
+  node: SubscriptionNode,
+  args: Record<string, any>,
+  contextValue: unknown,
+): unknown {
+  if (node.selection) {
+    return applySelection(node.selection, payload, {
+      vars: {
+        args,
+        thisValue: payload,
+        env: (typeof process !== 'undefined' ? process.env : {}) as Record<
+          string,
+          string | undefined
+        >,
+        context: contextValue,
+      },
+    });
+  }
+  return extractPubSubResult(payload, node.result);
 }
 
 /** Unwrap Parallel/Condition wrappers to the root Subscription hop, if any. */
@@ -370,6 +396,7 @@ function applyEventAndContinue(
   info: GraphQLResolveInfo,
   rawPayload: unknown,
   fieldType: GraphQLOutputType | undefined,
+  args: Record<string, any> = Object.create(null),
   schedule?: StitchPlanSchedule,
   cancel?: SubscriptionCancelHandle,
 ): MaybePromise<ExecutionResult> {
@@ -385,7 +412,7 @@ function applyEventAndContinue(
   return handleMaybePromise(
     () =>
       stampEventTypename(
-        extractPubSubResult(rawPayload, node.result),
+        projectPubSubPayload(rawPayload, node, args, baseCtx.contextValue),
         fieldType,
         baseCtx.schema,
         baseCtx.contextValue,
@@ -614,7 +641,7 @@ export function executeSubscription(
     },
   };
   const onEvent = (rawPayload: unknown): MaybePromise<ExecutionResult> =>
-    applyEventAndContinue(node, ctx, info, rawPayload, field?.type, schedule, cancel);
+    applyEventAndContinue(node, ctx, info, rawPayload, field?.type, args, schedule, cancel);
 
   // One pull loop for filtered and unfiltered streams: events can resolve
   // after return(), filterBy may be async, and a failed hydration ends the

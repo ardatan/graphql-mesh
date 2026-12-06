@@ -40,6 +40,8 @@
     "@apollo/subgraph": "^2.17.0",
     "@graphql-hive/logger": "^1.2.0",
     "@graphql-hive/pubsub": "^3.0.0",
+    "@graphql-mesh/json-selection": "workspace:*",
+    "@graphql-mesh/string-interpolation": "workspace:*",
     "@graphql-mesh/transport-common": "^2.0.0",
     "@graphql-mesh/transport-connect": "^0.12.4",
     "@graphql-mesh/types": "^0.107.3",

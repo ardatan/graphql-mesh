@@ -157,6 +157,7 @@ export function validatePubSubArgs(
     );
   }
   checkOptionalString(rawArgs, directive, 'subgraph', coordinate, fail);
+  checkOptionalString(rawArgs, directive, 'selection', coordinate, fail);
   if (directive === 'pubsubOperation') {
     checkOptionalString(rawArgs, directive, 'filterBy', coordinate, fail);
     checkOptionalString(rawArgs, directive, 'result', coordinate, fail);

@@ -363,6 +363,8 @@ export type StitchPlanNode =
       filterBy?: string;
       /** Optional valuesFromResults path on the payload. */
       result?: string;
+      /** Optional JSONSelection mapping the bus payload to the GraphQL field value. */
+      selection?: string;
       /** Plan-time field dependency table (including `@resolveTo` deps) for event hydration. */
       fieldNodesByField?: Record<string, Record<string, FieldNode[]>>;
       continue?: StitchPlanNode;
