@@ -217,5 +217,16 @@ describe('parseInterpolationStrings', () => {
         context: { headers: { 'x-token': '$&' } },
       }),
     ).toBe('token=$&');
+    // Inserted values that look like placeholders are not reprocessed.
+    expect(
+      stringInterpolator.parse('{$request.headers.x-first}|{$request.headers.x-second}', {
+        context: {
+          headers: {
+            'x-first': '{$request.headers.x-second}',
+            'x-second': 'B',
+          },
+        },
+      }),
+    ).toBe('{$request.headers.x-second}|B');
   });
 });
