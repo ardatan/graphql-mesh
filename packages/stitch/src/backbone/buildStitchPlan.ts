@@ -5618,6 +5618,7 @@ function planRootField(
         pubsubTopic: topicConfig.pubsubTopic,
         filterBy: topicConfig.filterBy,
         result: topicConfig.result,
+        selection: topicConfig.selection,
         fieldNodesByField: planFieldNodesByField(stitchingInfo, planCtx),
         continue: continuePlan,
       };

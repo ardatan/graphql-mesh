@@ -6,15 +6,24 @@ interface ProcessPubSubOperationAnnotationsOpts {
   field: GraphQLField<any, any>;
   globalPubsub: PubSub;
   pubsubTopic: string;
+  selection?: string;
+  filterBy?: string;
+  result?: string;
 }
 
 export function processPubSubOperationAnnotations({
   field,
   globalPubsub,
   pubsubTopic,
+  selection,
+  filterBy,
+  result,
 }: ProcessPubSubOperationAnnotationsOpts) {
   const { subscribe, resolve } = getResolverForPubSubOperation({
     pubsubTopic,
+    selection,
+    filterBy,
+    result,
     pubsub: globalPubsub,
   });
   field.subscribe = subscribe;

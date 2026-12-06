@@ -6,9 +6,16 @@ export type PubSubTopicConfig = {
   pubsubTopic: string;
   filterBy?: string;
   result?: string;
+  /** Optional JSONSelection mapping the bus payload to the GraphQL field value. */
+  selection?: string;
 };
 
-type PubSubTopicDirectiveArgs = { pubsubTopic?: string; filterBy?: string; result?: string };
+type PubSubTopicDirectiveArgs = {
+  pubsubTopic?: string;
+  filterBy?: string;
+  result?: string;
+  selection?: string;
+};
 
 /**
  * Read the pubsub topic transport config for a Subscription hop from
@@ -34,5 +41,6 @@ export function readPubSubTopicConfig(
     pubsubTopic: first.pubsubTopic,
     filterBy: first.filterBy,
     result: first.result,
+    selection: first.selection,
   };
 }

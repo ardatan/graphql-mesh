@@ -263,6 +263,9 @@ export function processDirectives(
                 processPubSubOperationAnnotations({
                   field: field as GraphQLField<any, any>,
                   pubsubTopic: directiveAnnotation.args.pubsubTopic,
+                  selection: directiveAnnotation.args.selection,
+                  filterBy: directiveAnnotation.args.filterBy,
+                  result: directiveAnnotation.args.result,
                   globalPubsub: pubsub,
                 });
               }
