@@ -241,6 +241,15 @@ export class Interpolator {
       }
       if (depth === 0) {
         matches.push(str.slice(open, i));
+        continue;
+      }
+      // Unclosed quote / nested brace: still surface through the first `}` so
+      // malformed templates like `{args['x}` stay visible to validators via
+      // getInterpolationKeys (same span the legacy `[^}]+` regex matched).
+      const close = str.indexOf(end, open + start.length);
+      if (close >= 0) {
+        matches.push(str.slice(open, close + end.length));
+        i = close + end.length;
       }
     }
     return matches.length ? this.extractRules(matches) : [];

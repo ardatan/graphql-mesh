@@ -340,4 +340,13 @@ describe('parseInterpolationStrings', () => {
     expect(stringInterpolator.parse('{$args.missing ?? 1e3}', data)).toBe(1000);
     expect(stringInterpolator.parse('{$args.missing ?? -2.5E+1}', data)).toBe(-25);
   });
+
+  it('still surfaces unclosed-quote placeholders for validation', () => {
+    // `{args['x}` never closes the quote; parseRules must still yield a rule so
+    // compose/stitch validators can reject the malformed bracket expression.
+    const rules = stringInterpolator.parseRules("{args['x}");
+    expect(rules).toHaveLength(1);
+    expect(rules[0].key).toBe("args['x");
+    expect(rules[0].replace).toBe("{args['x}");
+  });
 });
