@@ -21,10 +21,13 @@ function isRequestHeadersKey(key) {
 }
 
 /**
- * Split `prop#/json/pointer` without treating `#` inside quoted brackets as a
+ * Split `prop#/json/pointer` without treating `#` inside bracket keys as a
  * pointer start (`$request.headers['x#tenant']` stays one property path).
+ * Quotes only apply inside `[…]`; an apostrophe in a dotted name such as
+ * `headers.x'tenant#/0` remains a normal character so `#` still starts the pointer.
  */
 function splitKeyAndJsonPointer(key) {
+  let inBracket = false;
   let inQuote = null;
   for (let i = 0; i < key.length; i++) {
     const c = key[i];
@@ -38,8 +41,18 @@ function splitKeyAndJsonPointer(key) {
       }
       continue;
     }
-    if (c === '"' || c === "'") {
-      inQuote = c;
+    if (inBracket) {
+      if (c === '"' || c === "'") {
+        inQuote = c;
+        continue;
+      }
+      if (c === ']') {
+        inBracket = false;
+      }
+      continue;
+    }
+    if (c === '[') {
+      inBracket = true;
       continue;
     }
     if (c === '#') {
