@@ -355,12 +355,27 @@ function collectResultJsonSourcePaths(body: string, prefix: string[]): string[][
     const outKey = nameMatch[1]!;
     i += outKey.length;
     i = skipJsonSelectionWs(body, i);
-    let sourceParts = [...prefix, outKey];
+    // Default: selecting `outKey` from the current payload object.
+    let sourceParts: string[] | null = [...prefix, outKey];
     if (body[i] === ':') {
       i++;
       i = skipJsonSelectionWs(body, i);
-      if (body[i] === '$') {
-        // Skip `$root` / `$this` sources for remote field injection.
+      if (body[i] === '{') {
+        // Synthesized object (`profile: { name: displayName }`): nested paths
+        // read from the current payload, not under the output key.
+        sourceParts = [...prefix];
+      } else if (body[i] === '$') {
+        // `$.displayName` / `$root.displayName` are payload paths; `$args` /
+        // `$this` / `$context` / `$env` / `$batch` are not remote source fields.
+        const dollar = body.slice(i);
+        const payloadPath =
+          /^\$\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/.exec(dollar) ||
+          /^\$root\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/.exec(dollar);
+        if (payloadPath) {
+          sourceParts = [...prefix, ...payloadPath[1]!.split('.').filter(Boolean)];
+        } else {
+          sourceParts = null;
+        }
         while (i < body.length && body[i] !== '{' && body[i] !== ',' && body[i] !== '}') {
           i++;
         }
@@ -387,13 +402,17 @@ function collectResultJsonSourcePaths(body: string, prefix: string[]): string[][
         i++;
       }
       const inner = body.slice(innerStart, Math.max(innerStart, i - 1));
+      if (sourceParts == null) {
+        // External variable with a nested body: ignore for remote deps.
+        continue;
+      }
       const nested = collectResultJsonSourcePaths(inner, sourceParts);
       if (nested.length) {
         paths.push(...nested);
-      } else {
+      } else if (sourceParts.length) {
         paths.push(sourceParts);
       }
-    } else {
+    } else if (sourceParts != null) {
       paths.push(sourceParts);
     }
   }
@@ -571,7 +590,106 @@ export function subgraphArgNamesFromJsonSelection(selection: string | undefined)
   return topLevelJsonSelectionArgNames(selection);
 }
 
+/**
+ * Nested JSONSelection body under a top-level `outKey: source { ... }` or
+ * `outKey { ... }` mapping, for recursive client-selection rewrites.
+ */
+export function nestedResultSelectionForField(
+  selection: string | undefined,
+  outKey: string,
+): string | undefined {
+  if (!selection?.trim() || isResolveToDottedResultSelection(selection)) {
+    return undefined;
+  }
+  const body = blankQuotedRegions(selection);
+  let i = 0;
+  let depth = 0;
+  while (i < body.length) {
+    const c = body[i]!;
+    if (c === '{') {
+      depth++;
+      i++;
+      continue;
+    }
+    if (c === '}') {
+      depth = Math.max(0, depth - 1);
+      i++;
+      continue;
+    }
+    if (depth !== 0) {
+      i++;
+      continue;
+    }
+    const nameMatch = /^([A-Za-z_][\w]*)/.exec(body.slice(i));
+    if (!nameMatch || (i > 0 && !/[\s{,]/.test(body[i - 1]!))) {
+      i++;
+      continue;
+    }
+    const key = nameMatch[1]!;
+    let j = i + key.length;
+    while (j < body.length && /\s/.test(body[j]!)) {
+      j++;
+    }
+    if (body[j] === ':') {
+      j++;
+      while (j < body.length && /\s/.test(body[j]!)) {
+        j++;
+      }
+      if (body[j] !== '{') {
+        // Skip a source path before an optional nested body.
+        while (j < body.length && body[j] !== '{' && body[j] !== ',' && body[j] !== '}') {
+          j++;
+        }
+        while (j < body.length && /\s/.test(body[j]!)) {
+          j++;
+        }
+      }
+    }
+    if (body[j] === '{') {
+      j++;
+      let innerDepth = 1;
+      const innerStart = j;
+      while (j < body.length && innerDepth > 0) {
+        if (body[j] === '{') innerDepth++;
+        else if (body[j] === '}') innerDepth--;
+        j++;
+      }
+      if (key === outKey) {
+        return selection.slice(innerStart, Math.max(innerStart, j - 1));
+      }
+      i = j;
+      continue;
+    }
+    i = Math.max(j, i + 1);
+  }
+  return undefined;
+}
+
 /** Map top-level subgraph argument names to parent paths declared as `arg: $this.path`. */
+function peelOuterJsonSelectionObjectLocal(selection: string): string {
+  const body = selection.trim();
+  if (!body.startsWith('{') || !body.endsWith('}')) {
+    return body;
+  }
+  let depth = 0;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i]!;
+    if (c === '"' || c === "'") {
+      i = skipJsonQuotedString(body, i) - 1;
+      continue;
+    }
+    if (c === '{') {
+      depth++;
+    } else if (c === '}') {
+      depth--;
+      if (depth === 0 && i !== body.length - 1) {
+        return body;
+      }
+    }
+  }
+  return body.slice(1, -1);
+}
+
 export function argsFromParentFromJsonSelection(
   selection: string | undefined,
 ): Record<string, string> {
@@ -579,31 +697,44 @@ export function argsFromParentFromJsonSelection(
   if (!selection?.trim()) {
     return out;
   }
-  // Linear scan (not `(?:^|[\\n\\r])\\s*…` regex) - CodeQL js/polynomial-redos.
-  const body = selection;
+  // Linear scan at brace depth 0 (not `(?:^|[\\n\\r])\\s*…` regex) - CodeQL js/polynomial-redos.
+  // Nested aliases such as `input: {\n  id: $this.authorId\n}` must not become
+  // top-level `argsFromParent` entries. Peel one whole-selection `{…}` wrapper
+  // so top-level entries inside an object literal are still discovered.
+  const body = peelOuterJsonSelectionObjectLocal(selection);
   let i = 0;
+  let depth = 0;
   while (i < body.length) {
     const c = body[i]!;
     if (c === '"' || c === "'") {
       i = skipJsonQuotedString(body, i);
       continue;
     }
-    const atLineStart = i === 0 || body[i - 1] === '\n' || body[i - 1] === '\r';
-    if (!atLineStart) {
+    if (c === '{') {
+      depth++;
       i++;
       continue;
     }
-    let j = i;
-    while (j < body.length && (body[j] === ' ' || body[j] === '\t')) {
-      j++;
+    if (c === '}') {
+      depth = Math.max(0, depth - 1);
+      i++;
+      continue;
     }
-    const nameMatch = TOP_LEVEL_ARG_NAME.exec(body.slice(j));
+    if (depth !== 0) {
+      i++;
+      continue;
+    }
+    if (i > 0 && !/[\s,{]/.test(body[i - 1]!)) {
+      i++;
+      continue;
+    }
+    const nameMatch = TOP_LEVEL_ARG_NAME.exec(body.slice(i));
     if (!nameMatch) {
-      i = Math.max(j, i + 1);
+      i++;
       continue;
     }
     const argName = nameMatch[1]!;
-    j += argName.length;
+    let j = i + argName.length;
     while (j < body.length && (body[j] === ' ' || body[j] === '\t')) {
       j++;
     }

@@ -675,12 +675,44 @@ describe('CodeRabbit stitch regressions', () => {
       expect(
         remoteFieldPathsFromResultJsonSelection('profile: account { name: displayName }'),
       ).toEqual([['account', 'displayName']]);
+      expect(remoteFieldPathsFromResultJsonSelection('profile: { name: displayName }')).toEqual([
+        ['displayName'],
+      ]);
+      expect(remoteFieldPathsFromResultJsonSelection('name: $.displayName')).toEqual([
+        ['displayName'],
+      ]);
+      expect(remoteFieldPathsFromResultJsonSelection('name: $args.label')).toEqual([]);
       expect(topLevelResultFieldMappings('name profile { name: displayName displayName }')).toEqual(
         {},
       );
       expect(topLevelResultFieldMappings('name: displayName')).toEqual({
         name: 'displayName',
       });
+    });
+
+    it('ignores nested aliases inside braces for argsFromParent', () => {
+      expect(
+        argsFromParentFromJsonSelection(`input: {
+  id: $this.authorId
+}`),
+      ).toEqual({});
+      expect(
+        argsFromParentFromJsonSelection(`{
+  id: $this.authorId
+  locale: $this.locale
+}`),
+      ).toEqual({ id: 'authorId', locale: 'locale' });
+    });
+
+    it('clones $batch arrays without calling a projected map field', () => {
+      const { clonePlainBatchArgs } = jest.requireActual(
+        '../src/backbone/execute/resolveTo/batch.js',
+      );
+      const parents = [{ map: 'x' }, { map: 'y' }];
+      const batch = resolveToBatchVar(parents);
+      const cloned = clonePlainBatchArgs({ inputs: batch });
+      expect(cloned.inputs).toEqual([{ map: 'x' }, { map: 'y' }]);
+      expect(cloned.inputs).not.toBe(batch);
     });
 
     it('projects parent map fields while array sub-selections still iterate', () => {

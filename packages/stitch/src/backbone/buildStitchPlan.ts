@@ -4707,10 +4707,12 @@ function unionAbstractResolveToSelectionsOntoConcrete(
         );
         const resultPath = absorbed.resolveToWrite.resultPath;
         // Always rebuild via resolveToSourceSelection so resultType /
-        // sourceSelectionSet / valueKeyField stay intact when absorbing
-        // abstract siblings (wrapSelectionUnderResultPath alone drops resultType).
+        // sourceSelectionSet / valueKeyField / resultSelection stay intact when
+        // absorbing abstract siblings (wrapSelectionUnderResultPath alone drops
+        // resultType and dotted/JSON result wrappers).
         const sourceSelection = resolveToSourceSelection(mergedClient.selectionSet, {
-          result: resultPath,
+          result: absorbed.resolveToWrite.resultSelection ? undefined : resultPath,
+          resultSelection: absorbed.resolveToWrite.resultSelection,
           sourceSelectionSet: absorbed.resolveToWrite.sourceSelectionSet,
           resultType: absorbed.resolveToWrite.resultType,
           valueKeyField: absorbed.resolveToWrite.valueKeyField,
@@ -13144,6 +13146,9 @@ function resolveToBatchInputPathSuffixes(
     if (SIMPLE_RESOLVE_TO_PARENT_PATH.test(path)) {
       push(path.split('.'));
     }
+  }
+  for (const parts of parentPathsFromJsonSelection(batch.additionalArgsJsonSelection)) {
+    push(parts.map(String));
   }
   for (const suffix of rootInputSuffixesFromResolveToTemplates(batch.additionalArgTemplates)) {
     push(suffix.map(String));

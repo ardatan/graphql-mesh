@@ -37,6 +37,7 @@ import {
 import {
   argsFromParentFromJsonSelection,
   isResolveToDottedResultSelection,
+  nestedResultSelectionForField,
   parentPathsFromJsonSelection,
   remoteFieldPathsFromResultJsonSelection,
   topLevelResultFieldMappings,
@@ -599,16 +600,24 @@ function rewriteClientSelectionForResultJson(
         return sel;
       }
       if (parts.length === 1) {
-        if (sel.name.value === parts[0]) {
-          return sel;
+        const nestedBody = nestedResultSelectionForField(resultSelection, sel.name.value);
+        let nextSel: typeof sel =
+          sel.name.value === parts[0]
+            ? sel
+            : {
+                ...sel,
+                // Remote response key is the source field; execute resultSelection maps
+                // it back onto the client response key.
+                alias: undefined,
+                name: { kind: Kind.NAME, value: parts[0]! },
+              };
+        if (nestedBody && nextSel.selectionSet) {
+          nextSel = {
+            ...nextSel,
+            selectionSet: rewriteClientSelectionForResultJson(nextSel.selectionSet, nestedBody),
+          };
         }
-        return {
-          ...sel,
-          // Remote response key is the source field; execute resultSelection maps
-          // it back onto the client response key.
-          alias: undefined,
-          name: { kind: Kind.NAME, value: parts[0]! },
-        };
+        return nextSel;
       }
       // `person: payload.author` + `person { name }` → `payload { author { name } }`
       let inner: SelectionSetNode | undefined = sel.selectionSet;
@@ -644,7 +653,14 @@ export function resolveToSourceSelection(
   if (resolveTo.sourceSelectionSet) {
     clientSelection = parseSelectionSet(resolveTo.sourceSelectionSet);
     if (resolveTo.valueKeyField) {
-      const resultFieldParts = parseResolveToResultPath(resolveTo.result).filter(
+      // Dotted resultSelection clears classic `result`; still inject the key
+      // under that dotted path inside an explicit sourceSelectionSet.
+      const dottedWrap =
+        resolveTo.resultSelection && isResolveToDottedResultSelection(resolveTo.resultSelection)
+          ? resolveTo.resultSelection.trim()
+          : undefined;
+      const effectiveResultPath = resolveTo.result ?? dottedWrap;
+      const resultFieldParts = parseResolveToResultPath(effectiveResultPath).filter(
         p => p.length > 0 && !/^\d+$/.test(p),
       );
       const keyParts = parseResolveToResultPath(resolveTo.valueKeyField);
@@ -697,7 +713,7 @@ export function resolveToSourceSelection(
   const wrapPath =
     resolveTo.result ??
     (resolveTo.resultSelection && isResolveToDottedResultSelection(resolveTo.resultSelection)
-      ? resolveTo.resultSelection
+      ? resolveTo.resultSelection.trim()
       : undefined);
   return wrapSelectionUnderResultPath(clientSelection, wrapPath);
 }

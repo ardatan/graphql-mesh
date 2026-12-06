@@ -3631,6 +3631,16 @@ function executeFetchNode(
         for (const [argPath, template] of Object.entries(sourceArgTemplates)) {
           deepSetPath(args, argPath, evaluateResolveToArgValue(template, resolverData));
         }
+      } else if (sourceArgsJsonSelection?.trim()) {
+        // JSONSelection alone populates runtime args on JSON Fetch hops.
+        // `argsFromParent` remains for plan-time dependency analysis only so
+        // nested aliases cannot also be sent as top-level subgraph arguments.
+        const mapped = applyResolveToJsonSelection(sourceArgsJsonSelection, resolverData);
+        if (mapped != null && typeof mapped === 'object' && !Array.isArray(mapped)) {
+          Object.assign(args, mapped);
+        } else if (mapped !== undefined) {
+          deepSetPath(args, 'input', mapped);
+        }
       } else {
         if (argsFromParent) {
           for (const [argName, parentKey] of Object.entries(argsFromParent)) {
@@ -3648,14 +3658,6 @@ function executeFetchNode(
                   .split('.')
                   .reduce((cur: any, seg) => (cur == null ? cur : cur[seg]), fieldArgs)
               : fieldArgs[argsKey];
-          }
-        }
-        if (sourceArgsJsonSelection?.trim()) {
-          const mapped = applyResolveToJsonSelection(sourceArgsJsonSelection, resolverData);
-          if (mapped != null && typeof mapped === 'object' && !Array.isArray(mapped)) {
-            Object.assign(args, mapped);
-          } else if (mapped !== undefined) {
-            deepSetPath(args, 'input', mapped);
           }
         }
       }

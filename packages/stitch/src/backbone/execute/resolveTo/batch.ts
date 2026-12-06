@@ -31,6 +31,7 @@ import {
   batchFieldPathsFromJsonSelection,
   isResolveToDottedResultSelection,
   resolveToJsonSelectionsNeedFieldArgs,
+  resolveToJsonSourceArgsUsesBatch,
 } from '../../plan/resolveTo/jsonSelection.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../../planResolvedFields.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../../types.js';
@@ -70,7 +71,15 @@ export function clonePlainBatchArgs(value: any): any {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map(clonePlainBatchArgs);
+    // Index walk + own length so Proxies that project parent `map`/`length`
+    // (e.g. stitch `$batch` retained in mapped args) do not break cloning.
+    const desc = Object.getOwnPropertyDescriptor(value, 'length');
+    const n = desc && typeof desc.value === 'number' ? desc.value : 0;
+    const out: any[] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      out[i] = clonePlainBatchArgs(value[i]);
+    }
+    return out;
   }
   const proto = Object.getPrototypeOf(value);
   if (proto !== Object.prototype && proto !== null) {
@@ -430,6 +439,17 @@ export function executeResolveToBatchFetch(
         Object.assign(extraArgs, mapped);
       }
     }
+    // Non-`$batch` JSON sourceArgs (e.g. `locale: $this.locale` with classic
+    // keysArg) must group parents by the evaluated args, same as object templates.
+    if (
+      sourceArgsJsonSelection?.trim() &&
+      !resolveToJsonSourceArgsUsesBatch(sourceArgsJsonSelection)
+    ) {
+      const mapped = applyResolveToJsonSelection(sourceArgsJsonSelection, selectionResolverData());
+      if (mapped != null && typeof mapped === 'object' && !Array.isArray(mapped)) {
+        Object.assign(extraArgs, mapped);
+      }
+    }
     if (templateEntries.length) {
       const gatewayParentType =
         declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))
@@ -527,7 +547,12 @@ export function executeResolveToBatchFetch(
     const args: Record<string, any> = Object.keys(extraArgs).length
       ? (clonePlainBatchArgs(extraArgs) as Record<string, any>)
       : {};
-    if (sourceArgsJsonSelection?.trim()) {
+    // `$batch` selections are evaluated once per group with the packed parents.
+    // Non-`$batch` JSON sourceArgs were already folded into extraArgs at group time.
+    if (
+      sourceArgsJsonSelection?.trim() &&
+      resolveToJsonSourceArgsUsesBatch(sourceArgsJsonSelection)
+    ) {
       const batchParents: Record<string, any>[] = [];
       const seenBatch = new Set<string>();
       for (let gi = 0; gi < parentIndices.length; gi++) {
@@ -637,15 +662,39 @@ export function executeResolveToBatchFetch(
     const mapResultsToParents = (raw: any) => {
       // Delegation already handles generated overlap aliases; a second unwrap
       // can rename client `_nullable_*` response keys (parity with resolveToWrite).
-      let payload = raw;
-      if (resultSelection) {
-        payload = extractResolveToResultFromSelection(raw, resultSelection, {
-          root: Object.create(null),
-          args: fieldArgs,
-          context: ctx.contextValue,
-          info: { returnType: gatewayFieldType },
-          env: typeof process !== 'undefined' ? process.env : {},
+      const selectionResolverData = {
+        root: Object.create(null),
+        args: fieldArgs,
+        context: ctx.contextValue,
+        info: { returnType: gatewayFieldType },
+        env: typeof process !== 'undefined' ? process.env : {},
+      };
+      const jsonResultSelection =
+        resultSelection && !isResolveToDottedResultSelection(resultSelection)
+          ? resultSelection
+          : undefined;
+      let payload: any = raw;
+      // JSON resultSelection can drop valueKeyField (e.g. `name: displayName`).
+      // Read keys from source rows first, then map values for write-back.
+      let keyedMapped: Array<{ key: any; value: any }> | undefined;
+      if (jsonResultSelection && valueKeyField) {
+        const rawItems = Array.isArray(raw) ? raw : raw == null ? [] : [raw];
+        keyedMapped = rawItems.map(item => {
+          if (item instanceof Error || item == null) {
+            return { key: null, value: item };
+          }
+          return {
+            key: deepGetPath(item, valueKeyField),
+            value: extractResolveToResultFromSelection(
+              item,
+              jsonResultSelection,
+              selectionResolverData,
+            ),
+          };
         });
+        payload = keyedMapped.map(entry => entry.value);
+      } else if (resultSelection) {
+        payload = extractResolveToResultFromSelection(raw, resultSelection, selectionResolverData);
       } else if (resultPath) {
         // Same extraction as per-parent resolveToWrite, then list-wrap for key map.
         if (Array.isArray(payload)) {
@@ -654,7 +703,7 @@ export function executeResolveToBatchFetch(
           payload = extractResolveToResult(payload, resultPath);
         }
       }
-      // Successful payload items must use real Error instances — duck-typing
+      // Successful payload items must use real Error instances - duck-typing
       // `{ message, extensions }` would null valid JSON scalar rows.
       if (payload instanceof Error) {
         writeErrorToGroupParents(payload);
@@ -670,40 +719,74 @@ export function executeResolveToBatchFetch(
       }
       const items = Array.isArray(payload) ? payload : payload == null ? [] : [payload];
       let perKey: any[];
-      // Multi-field `$batch` identity is composite; valueKeyField matching by the
-      // join key alone would re-collapse parents that differ in another mapped field.
-      const multiFieldBatchIdentity =
-        batchFieldPathsFromJsonSelection(sourceArgsJsonSelection).length > 1;
-      if (valueKeyField && !multiFieldBatchIdentity) {
+      // Use valueKeyField when join keys uniquely identify parents. Duplicate
+      // join keys (multi-field `$batch` with a shared id) stay index-aligned.
+      const joinKeysAreUnique = new Set(keys).size === keys.length;
+      if (valueKeyField && joinKeysAreUnique) {
         const matchesByKey = new Map<any, any[]>();
-        for (const item of items) {
-          if (item instanceof Error) {
-            // No valueKeyField to attribute to one parent; record once unpathed.
-            const gqlErr = errorFromFetchThrow(item, node.subschema, responseKey, sourceField);
-            ctx.errors.push(
-              new GraphQLError(gqlErr.message, {
-                originalError: gqlErr.originalError ?? (item instanceof Error ? item : undefined),
-                nodes: gqlErr.nodes,
-                source: gqlErr.source,
-                positions: gqlErr.positions,
-                path: gqlErr.path,
-                extensions: gqlErr.extensions,
-              }),
-            );
-            continue;
+        if (keyedMapped) {
+          for (const entry of keyedMapped) {
+            if (entry.value instanceof Error) {
+              const gqlErr = errorFromFetchThrow(
+                entry.value,
+                node.subschema,
+                responseKey,
+                sourceField,
+              );
+              ctx.errors.push(
+                new GraphQLError(gqlErr.message, {
+                  originalError:
+                    gqlErr.originalError ??
+                    (entry.value instanceof Error ? entry.value : undefined),
+                  nodes: gqlErr.nodes,
+                  source: gqlErr.source,
+                  positions: gqlErr.positions,
+                  path: gqlErr.path,
+                  extensions: gqlErr.extensions,
+                }),
+              );
+              continue;
+            }
+            if (entry.value == null || entry.key == null) {
+              continue;
+            }
+            const bucket = matchesByKey.get(entry.key);
+            if (bucket) {
+              bucket.push(entry.value);
+            } else {
+              matchesByKey.set(entry.key, [entry.value]);
+            }
           }
-          if (item == null) {
-            continue;
-          }
-          const resultKey = deepGetPath(item, valueKeyField);
-          if (resultKey == null) {
-            continue;
-          }
-          const bucket = matchesByKey.get(resultKey);
-          if (bucket) {
-            bucket.push(item);
-          } else {
-            matchesByKey.set(resultKey, [item]);
+        } else {
+          for (const item of items) {
+            if (item instanceof Error) {
+              // No valueKeyField to attribute to one parent; record once unpathed.
+              const gqlErr = errorFromFetchThrow(item, node.subschema, responseKey, sourceField);
+              ctx.errors.push(
+                new GraphQLError(gqlErr.message, {
+                  originalError: gqlErr.originalError ?? (item instanceof Error ? item : undefined),
+                  nodes: gqlErr.nodes,
+                  source: gqlErr.source,
+                  positions: gqlErr.positions,
+                  path: gqlErr.path,
+                  extensions: gqlErr.extensions,
+                }),
+              );
+              continue;
+            }
+            if (item == null) {
+              continue;
+            }
+            const resultKey = deepGetPath(item, valueKeyField);
+            if (resultKey == null) {
+              continue;
+            }
+            const bucket = matchesByKey.get(resultKey);
+            if (bucket) {
+              bucket.push(item);
+            } else {
+              matchesByKey.set(resultKey, [item]);
+            }
           }
         }
         perKey = keys.map(key => {
