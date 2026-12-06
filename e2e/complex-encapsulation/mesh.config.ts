@@ -48,7 +48,7 @@ export const composeConfig = defineConfig({
         source: `http://localhost:${subgraphBPort}/openapi.json`,
         endpoint: `http://localhost:${subgraphBPort}`,
         operationHeaders: {
-          'x-custom-header': '{args.xCustomHeader}',
+          'x-custom-header': '{$args.xCustomHeader}',
         },
       }),
       transforms: [
