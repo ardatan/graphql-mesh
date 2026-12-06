@@ -24,8 +24,8 @@ This page is the shared reference for `$` variables and `->` methods. Protocol /
 guidance stays on [Selection mapping](/v2/guides/selection-mapping).
 
 <Callout type="info">
-  v2 docs use Apollo-compatible forms only (`$args`, `$this`, `->...`, `??`, `?!`, `->match`). Put
-  fallbacks in JSONSelection with those operators (see [Fallbacks](#fallbacks)).
+  Prefer `$args`, `$this`, `->...`, and JSONSelection fallbacks `??`, `?!`, and `->match` (see
+  [Fallbacks](#fallbacks)).
 </Callout>
 
 ## Two syntax surfaces
@@ -45,7 +45,7 @@ every operator. `??` / `?!` / `->match` run in JSONSelection only (see [Fallback
 | -------------------------- | --------------------------------------------------------------------------------- | ------------------------------ | ----------------------------------------- | -------------------------------------------------- |
 | `$args`                    | Arguments on the GraphQL field being resolved                                     | Yes (`{$args.x}`)              | Yes                                       |                                                    |
 | `$this`                    | Parent / entity object (resolver `root`)                                          | Yes (`{$this.x}`)              | Yes                                       | Alias of legacy `{root.x}` in string interpolation |
-| `$context`                 | Mesh GraphQL **execution** context                                                | Yes                            | Yes                                       | Not Apollo Connectors `@context` variables         |
+| `$context`                 | Mesh GraphQL **execution** context                                                | Yes                            | Yes                                       | Not Connectors `@context` variables                |
 | `$env`                     | Environment map                                                                   | Yes                            | Yes                                       |                                                    |
 | `$request.headers.<name>`  | Incoming client request header **value list**                                     | Yes (`{$request.headers...}`)  | No (not a `lookupVar` root)               | See [Request headers](#request-headers)            |
 | `$batch`                   | Batch of parent objects (field projection: `$batch.authorId` -> list of values)   | No                             | Yes on `@resolveTo` string `sourceArgs`   | See [`$batch`](#batch)                             |
@@ -76,9 +76,9 @@ Not supported in Mesh string interpolation: `$response`, `$status`, `$config`, `
 
 ### Request headers (`$request.headers`)
 
-Implemented in `@graphql-mesh/string-interpolation` for braced templates. Semantics match Apollo
-Connectors
-[`$request.headers`](https://www.apollographql.com/docs/graphos/connectors/mapping/variables):
+Implemented in `@graphql-mesh/string-interpolation` for braced templates. Header values are always
+lists (see Connectors
+[`$request.headers`](https://www.apollographql.com/docs/graphos/connectors/mapping/variables)):
 
 - `{$request.headers.<name>}` is always a **list** of header values (`[]` when missing).
 - Name lookup is **case-insensitive** (Fetch `Headers.get`, or a case-insensitive scan of a plain
@@ -112,7 +112,7 @@ sourceArgs: { token: "{$request.headers.authorization->first}" }
 references `$batch`, Mesh plans a **batch hop** (one subgraph call for many parents).
 
 - `$batch` is the list of parent objects in the batch (deduped by the mapped `$batch.*` fields).
-- `$batch.authorId` projects `authorId` from each parent into a list (same idea as Apollo entity
+- `$batch.authorId` projects `authorId` from each parent into a list (same idea as Connect entity
   `$batch`).
 - Mixing `$this` and `$batch` in the same `sourceArgs` selection is a **plan-time error**.
 - `valueKeyField` rematches unordered results back onto parents (field on each returned row). When
@@ -153,22 +153,22 @@ JSONSelection methods are implemented in `@graphql-mesh/json-selection` (`evalPa
 
 | Method            | Args          | Behavior                                     |
 | ----------------- | ------------- | -------------------------------------------- |
-| `->split`         | `sep, limit?` | String split (Apollo Connectors)             |
+| `->split`         | `sep, limit?` | String split                                 |
 | `->joinNotNull`   | `sep`         | Join array elements, dropping nullish values |
 | `->jsonStringify` | none          | `JSON.stringify`                             |
 | `->toString`      | none          | `String(value)` (empty string for nullish)   |
 
 ### Lookup / membership / compare
 
-| Method       | Args      | Behavior                                                           |
-| ------------ | --------- | ------------------------------------------------------------------ |
-| `->get`      | key/index | Object key or array index (`$->get("k")`, `arr->get(0)`)           |
-| `->entries`  | none      | Object to `[{ key, value }, ...]`                                  |
-| `->has`      | key       | Mesh helper: own / in-key check (Apollo `has` is still non-public) |
-| `->contains` | value     | Array membership                                                   |
-| `->eq`       | value     | Strict equality (`null` uses nullish equality)                     |
-| `->ne`       | value     | Inequality (`ne(null)` treats null and undefined as equal)         |
-| `->and`      | expr      | Boolean AND; argument is evaluated against the selection root      |
+| Method       | Args      | Behavior                                                      |
+| ------------ | --------- | ------------------------------------------------------------- |
+| `->get`      | key/index | Object key or array index (`$->get("k")`, `arr->get(0)`)      |
+| `->entries`  | none      | Object to `[{ key, value }, ...]`                             |
+| `->has`      | key       | Mesh helper: own / in-key check                               |
+| `->contains` | value     | Array membership                                              |
+| `->eq`       | value     | Strict equality (`null` uses nullish equality)                |
+| `->ne`       | value     | Inequality (`ne(null)` treats null and undefined as equal)    |
+| `->and`      | expr      | Boolean AND; argument is evaluated against the selection root |
 
 ### Transform / filter / match / concat
 
@@ -176,7 +176,7 @@ JSONSelection methods are implemented in `@graphql-mesh/json-selection` (`evalPa
 | ---------- | ---- | ------------------------------------------------------------------------- |
 | `->map`    | expr | Map array elements (`@` is the element; `@->{ ... }` builds a lit object) |
 | `->filter` | expr | Keep elements for which `expr` is truthy                                  |
-| `->match`  | arms | Apollo `->match([key, value], ..., [@, default])`                         |
+| `->match`  | arms | `->match([key, value], ..., [@, default])`                                |
 | `->concat` | expr | Concatenate arrays (TJSON list envelopes)                                 |
 
 Examples:
@@ -201,9 +201,9 @@ For braced templates only, Mesh peels trailing no-arg `->first` / `->last` / `->
 
 ## Fallbacks
 
-Use Apollo Connectors fallback operators in **JSONSelection** (`@graphql-mesh/json-selection`
-`applySelection`), including `@connect` `selection` / `http.body` and `@resolveTo` string
-`sourceArgs` / `resultSelection`:
+Use these JSONSelection fallback operators (`@graphql-mesh/json-selection` `applySelection`),
+including `@connect` `selection` / `http.body` and `@resolveTo` string `sourceArgs` /
+`resultSelection`:
 
 | Form                            | Meaning                                              |
 | ------------------------------- | ---------------------------------------------------- |
@@ -222,7 +222,7 @@ Braced Mesh string templates (`{$args.x}`, `{$env.X}`, `{$request.headers.x->fir
 strings) do **not** evaluate `??`, `?!`, or `->match`. When a fallback is required, map the value in
 JSONSelection (or supply it from GraphQL args / `$env`) instead of inventing template-local syntax.
 
-Connect `http` path bodies that already contain `->` or `[` are evaluated with `evalPath`, so Apollo
+Connect `http` path bodies that already contain `->` or `[` are evaluated with `evalPath`, so
 `->match` (and `??` inside `$()`) can appear there when the expression is a Connectors method chain.
 A bare `{$env.API_HOST ?? "localhost"}` without `->` / `[` is not evaluated as JSONSelection.
 
