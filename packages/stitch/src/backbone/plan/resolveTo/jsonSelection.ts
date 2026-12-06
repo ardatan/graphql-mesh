@@ -339,6 +339,21 @@ export function remoteFieldPathsFromResultJsonSelection(selection: string | unde
   return collectResultJsonSourcePaths(blankQuotedRegions(selection), []);
 }
 
+const PAYLOAD_DOLLAR_PATH = /(?:\$\.|\$root\.)([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
+
+/** `$.enabled` / `$root.enabled` payload paths inside an RHS expression (e.g. method args). */
+function payloadDollarPathsInExpr(expr: string, prefix: string[]): string[][] {
+  const out: string[][] = [];
+  const stripped = blankQuotedRegions(expr);
+  for (const m of stripped.matchAll(PAYLOAD_DOLLAR_PATH)) {
+    const parts = m[1]!.split('.').filter(Boolean);
+    if (parts.length) {
+      out.push([...prefix, ...parts]);
+    }
+  }
+  return out;
+}
+
 function collectResultJsonSourcePaths(body: string, prefix: string[]): string[][] {
   const paths: string[][] = [];
   let i = 0;
@@ -357,6 +372,7 @@ function collectResultJsonSourcePaths(body: string, prefix: string[]): string[][
     i = skipJsonSelectionWs(body, i);
     // Default: selecting `outKey` from the current payload object.
     let sourceParts: string[] | null = [...prefix, outKey];
+    let extraPayloadPaths: string[][] = [];
     if (body[i] === ':') {
       i++;
       i = skipJsonSelectionWs(body, i);
@@ -367,23 +383,29 @@ function collectResultJsonSourcePaths(body: string, prefix: string[]): string[][
       } else if (body[i] === '$') {
         // `$.displayName` / `$root.displayName` are payload paths; `$args` /
         // `$this` / `$context` / `$env` / `$batch` are not remote source fields.
-        const dollar = body.slice(i);
-        const payloadPath =
-          /^\$\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/.exec(dollar) ||
-          /^\$root\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/.exec(dollar);
-        if (payloadPath) {
-          sourceParts = [...prefix, ...payloadPath[1]!.split('.').filter(Boolean)];
+        // Also collect `$.…` inside `->method($.arg)` on the same RHS.
+        const rhsStart = i;
+        i = consumeJsonSelectionRhsExpr(body, rhsStart);
+        const expr = body.slice(rhsStart, i);
+        const dollarPaths = payloadDollarPathsInExpr(expr, prefix);
+        if (dollarPaths.length) {
+          sourceParts = dollarPaths[0]!;
+          extraPayloadPaths = dollarPaths.slice(1);
         } else {
           sourceParts = null;
         }
-        i = consumeJsonSelectionRhsExpr(body, i);
       } else {
         const rhsStart = i;
         const inMatch = /^([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/.exec(body.slice(i));
+        i = consumeJsonSelectionRhsExpr(body, rhsStart);
+        const expr = body.slice(rhsStart, i);
         if (inMatch) {
           sourceParts = [...prefix, ...inMatch[1]!.split('.').filter(Boolean)];
+        } else {
+          sourceParts = null;
         }
-        i = consumeJsonSelectionRhsExpr(body, rhsStart);
+        // `active->and($.enabled)` must also fetch `enabled`.
+        extraPayloadPaths = payloadDollarPathsInExpr(expr, prefix);
       }
       i = skipJsonSelectionWs(body, i);
     }
@@ -411,8 +433,12 @@ function collectResultJsonSourcePaths(body: string, prefix: string[]): string[][
       } else if (sourceParts.length) {
         paths.push(sourceParts);
       }
+      paths.push(...extraPayloadPaths);
     } else if (sourceParts != null) {
       paths.push(sourceParts);
+      paths.push(...extraPayloadPaths);
+    } else if (extraPayloadPaths.length) {
+      paths.push(...extraPayloadPaths);
     }
   }
   return paths;
@@ -826,6 +852,8 @@ export function parentPathsFromJsonSelection(
   if (!selection?.trim()) {
     return [];
   }
+  // Match `$batch` deps: ignore `$this` inside quoted string literals.
+  const unquoted = blankQuotedRegions(selection);
   const paths: string[][] = [];
   const addPath = (dotPath: string) => {
     const parts = dotPath.split('.').filter(Boolean);
@@ -833,13 +861,13 @@ export function parentPathsFromJsonSelection(
       paths.push(parts);
     }
   };
-  for (const m of selection.matchAll(THIS_DOT_PATH)) {
+  for (const m of unquoted.matchAll(THIS_DOT_PATH)) {
     addPath(m[1]!);
   }
-  for (const m of selection.matchAll(THIS_BRACKET_PATH)) {
+  for (const m of unquoted.matchAll(THIS_BRACKET_PATH)) {
     addPath(m[1]!);
   }
-  for (const inner of thisInlineSelectionBodies(selection)) {
+  for (const inner of thisInlineSelectionBodies(unquoted)) {
     for (const leaf of collectLeafPathsFromInlineBody(inner, [])) {
       const fieldPath = parentFieldPathFromRootInterpolationKey(
         `root.${leaf.join('.')}`,

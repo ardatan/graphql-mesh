@@ -722,6 +722,10 @@ describe('CodeRabbit stitch regressions', () => {
       expect(
         remoteFieldPathsFromResultJsonSelection('id: key\nprofile: account { name: displayName }'),
       ).toEqual([['key'], ['account', 'displayName']]);
+      expect(remoteFieldPathsFromResultJsonSelection('flag: active->and($.enabled)')).toEqual([
+        ['active'],
+        ['enabled'],
+      ]);
       expect(topLevelResultFieldMappings('name profile { name: displayName displayName }')).toEqual(
         {},
       );
@@ -736,6 +740,12 @@ describe('CodeRabbit stitch regressions', () => {
       expect(parentPathsFromJsonSelection('locale: $this.preferences.locale')).toEqual([
         ['preferences', 'locale'],
       ]);
+      expect(parentPathsFromJsonSelection('marker: "$this.preferences.locale"')).toEqual([]);
+      expect(
+        parentPathsFromJsonSelection(
+          'locale: $this.preferences.locale marker: "$this.ignored.path"',
+        ),
+      ).toEqual([['preferences', 'locale']]);
     });
 
     it('keeps raw valueKeyField after JSON resultSelection rewrite', () => {
