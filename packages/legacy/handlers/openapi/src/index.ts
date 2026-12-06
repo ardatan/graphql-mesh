@@ -14,7 +14,7 @@ import type {
   MeshSource,
   YamlConfig,
 } from '@graphql-mesh/types';
-import { readFileOrUrl } from '@graphql-mesh/utils';
+import { processPubSubOperationDirectives, readFileOrUrl } from '@graphql-mesh/utils';
 import { loadNonExecutableGraphQLSchemaFromOpenAPI, processDirectives } from '@omnigraph/openapi';
 
 export default class OpenAPIHandler implements MeshHandler {
@@ -93,12 +93,14 @@ export default class OpenAPIHandler implements MeshHandler {
       interpolatedSource,
     });
     this.log.info(`Processing annotations for the execution layer`);
-    const schemaWithDirectives = processDirectives(nonExecutableSchema, {
-      ...this.config,
-      pubsub: this.pubsub,
-      log: this.log,
-      globalFetch: fetchFn,
-    });
+    const schemaWithDirectives = processPubSubOperationDirectives(
+      processDirectives(nonExecutableSchema, {
+        ...this.config,
+        log: this.log,
+        globalFetch: fetchFn,
+      }),
+      this.pubsub,
+    );
     return {
       schema: schemaWithDirectives,
     };

@@ -31,6 +31,7 @@ import {
   groupTransforms,
   isDisposable,
   parseWithCache,
+  processPubSubOperationDirectives,
   wrapFetchWithHooks,
 } from '@graphql-mesh/utils';
 import type { CreateProxyingResolverFn, SubschemaConfig } from '@graphql-tools/delegate';
@@ -291,12 +292,14 @@ export async function getMesh(options: GetMeshOptions): Promise<MeshInstance> {
     try {
       // eslint-disable-next-line import/no-extraneous-dependencies -- optional peer; see comment above
       const { processDirectives } = await import('@graphql-mesh/transport-connect');
-      schema = processDirectives(schema, {
-        globalFetch: wrappedFetchFn,
+      schema = processPubSubOperationDirectives(
+        processDirectives(schema, {
+          globalFetch: wrappedFetchFn,
+          log: getMeshLogger,
+          preserveExistingFieldResolvers: true,
+        }),
         pubsub,
-        log: getMeshLogger,
-        preserveExistingFieldResolvers: true,
-      });
+      );
     } catch (err: any) {
       const code = err?.code;
       if (code !== 'ERR_MODULE_NOT_FOUND' && code !== 'MODULE_NOT_FOUND') {

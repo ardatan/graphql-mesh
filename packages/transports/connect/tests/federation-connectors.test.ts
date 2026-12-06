@@ -1620,6 +1620,29 @@ describe('Federation Connectors HTTP / templates', () => {
     ).not.toThrow();
   });
 
+  it('does not install classic subscribe for @pubsubOperation (planned hop owns it)', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        ${CONNECTOR_DIRECTIVES}
+        directive @pubsubOperation(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+        extend schema
+          @link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubOperation"])
+
+        type Query {
+          ok: String
+        }
+        type Subscription {
+          itemCreated: String @pubsubOperation(pubsubTopic: "item_created")
+        }
+      `,
+      { assumeValid: true, assumeValidSDL: true },
+    );
+
+    const executable = processDirectives(schema, {});
+    const field = executable.getSubscriptionType()!.getFields().itemCreated;
+    expect(field.subscribe).toBeUndefined();
+  });
+
   it('sends explicitly empty string args in both {args.*} and {$args.*} connect headers', async () => {
     const seenHeaders: Array<Record<string, string>> = [];
     const schema = buildSchema(/* GraphQL */ `

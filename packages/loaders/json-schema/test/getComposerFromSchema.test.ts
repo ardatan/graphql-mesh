@@ -38,7 +38,6 @@ import {
 } from 'graphql-scalars';
 import type { JSONSchemaObject } from 'json-machete';
 import { Logger } from '@graphql-hive/logger';
-import { MemPubSub, type PubSub } from '@graphql-hive/pubsub';
 import { processDirectives, processScalarType } from '@graphql-mesh/transport-connect';
 import { printSchemaWithDirectives } from '@graphql-tools/utils';
 import type { JSONSchema } from '@json-schema-tools/meta-schema';
@@ -47,7 +46,6 @@ import { dummyLogger as log } from '../../../testing/dummyLogger';
 import { getComposerFromJSONSchema } from '../src/getComposerFromJSONSchema.js';
 
 describe('getComposerFromJSONSchema', () => {
-  const pubsub = new MemPubSub() as PubSub;
   it('should return JSON scalar if given schema is boolean true', async () => {
     const result = await getComposerFromJSONSchema({ subgraphName: 'Test', schema: true, log });
     expect(result.input.getType()).toBe(GraphQLJSON);
@@ -1188,7 +1186,6 @@ ${printType(GraphQLString)}
     const schema = schemaComposer.buildSchema();
     processDirectives(schema, {
       log,
-      pubsub,
       globalFetch: fetch,
     });
     const executionResponse: any = await execute({

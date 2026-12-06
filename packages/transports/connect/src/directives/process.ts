@@ -11,7 +11,6 @@ import {
   isUnionType,
 } from 'graphql';
 import { type Logger } from '@graphql-hive/logger';
-import type { PubSub } from '@graphql-hive/pubsub';
 import { ObjMapScalar } from '@graphql-mesh/transport-common';
 import type { MeshFetch } from '@graphql-mesh/types';
 import {
@@ -27,7 +26,6 @@ import {
   isMeshGeneratedResolveType,
   meshResolveTypeMemberKey,
 } from './getTypeResolverForAbstractType.js';
-import { processPubSubOperationAnnotations } from './pubsubOperation.js';
 import { addExecutionLogicToScalar, processScalarType } from './scalars.js';
 import { processTypeScriptAnnotations } from './typescriptAnnotations.js';
 import { coerceXmlLeafForGraphQLType, unwrapXmlScalarLeaf } from './xmlCodec.js';
@@ -49,8 +47,6 @@ import { coerceXmlLeafForGraphQLType, unwrapXmlScalarLeaf } from './xmlCodec.js'
  * ```
  */
 export interface ProcessDirectiveArgs {
-  /** PubSub for `@pubsubOperation` / subscription topics. */
-  pubsub?: PubSub;
   /** Logger instance. */
   log?: Logger;
   /** Fetch used for `@connect` HTTP calls. */
@@ -100,7 +96,6 @@ export function processDirectives(
   {
     globalFetch,
     log,
-    pubsub,
     preserveExistingFieldResolvers,
     ...extraGlobalOptions
   }: ProcessDirectiveArgs = {},
@@ -251,26 +246,13 @@ export function processDirectives(
       const fields = type.getFields();
       for (const fieldName in fields) {
         const field = fields[fieldName];
-        const directiveAnnotations = getDefDirectives(schema, field);
-        for (const directiveAnnotation of directiveAnnotations) {
-          switch (directiveAnnotation.name) {
-            // `@resolveRoot` / `@flatten` / `@resolveRootField` / `@statusCodeTypeName`
-            // / `@enum` are baked into `@connect` selections / http.body.
-            case 'pubsubOperation':
-              // Skip when no pubsub — clear no-op (subscribe is not installed).
-              // Callers that need Mesh `@pubsubOperation` must pass `pubsub`.
-              if (pubsub) {
-                processPubSubOperationAnnotations({
-                  field: field as GraphQLField<any, any>,
-                  pubsubTopic: directiveAnnotation.args.pubsubTopic,
-                  globalPubsub: pubsub,
-                });
-              }
-              break;
-            // Legacy `@httpOperation` / `@oas_link` were replaced by `@connect` (breaking).
-            // `@dictionary` / `@responseMetadata` are baked into `@connect(selection:)`.
-          }
-        }
+        // `@resolveRoot` / `@flatten` / `@resolveRootField` / `@statusCodeTypeName`
+        // / `@enum` / `@dictionary` / `@responseMetadata` are baked into `@connect`
+        // selections / http.body. Legacy `@httpOperation` / `@oas_link` were replaced
+        // by `@connect` (breaking). `@pubsubOperation` is a stitch planned Subscription
+        // hop (`context.pubsub`); do not install classic subscribe/resolve here.
+        // Standalone subgraphs use `buildSubgraphSchema({ pubsub })` /
+        // `wirePubSubDirectives` instead.
         // Former `@flatten`: OpenAPI oneOf(string|array) → `[Scalar]` needs deep-flatten.
         // Also legacy SOAP soapDefaultResolver: wrap/unwrap nested lists by GraphQL type.
         installXmlListPluralization(field as GraphQLField<any, any>);

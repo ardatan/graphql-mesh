@@ -45,7 +45,7 @@ export interface ConnectTransportOptions {
 }
 
 const transport: Transport<ConnectTransportOptions> = {
-  getSubgraphExecutor({ transportEntry, subgraph, fetch, pubsub, log }) {
+  getSubgraphExecutor({ transportEntry, subgraph, fetch, log }) {
     // Mesh `@link` / directives on connect subgraphs (core, not a protocol URL).
     assertSupportedMeshSpecOnSchema(subgraph, {
       name: 'core',
@@ -59,7 +59,6 @@ const transport: Transport<ConnectTransportOptions> = {
     });
     const processDirectiveOpts: ProcessDirectiveArgs = {
       globalFetch: fetch,
-      pubsub,
       log,
       ...transportEntry.options,
     };
