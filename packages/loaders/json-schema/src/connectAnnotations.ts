@@ -172,6 +172,7 @@ export function toConnectPathTemplate(path: string | undefined | null): string {
  * Promote a whole-string dotted header template to Connect `from:`.
  * Linear scan (no greedy regex): only a single unmodified
  * `{$context.headers.X}` / `{$request.headers.X}` body is accepted.
+ * A `#` JSON Pointer suffix stays a `value:` template.
  */
 export function tryPromoteIncomingHeaderFromTemplate(interpolated: string): string | undefined {
   const prefixes = ['{$context.headers.', '{$request.headers.'] as const;
@@ -188,7 +189,9 @@ export function tryPromoteIncomingHeaderFromTemplate(interpolated: string): stri
       name.includes('}') ||
       name.includes(':') ||
       name.includes('|') ||
-      name.includes('->')
+      name.includes('->') ||
+      // `#/0` is a JSON Pointer suffix, not part of the header name.
+      name.includes('#')
     ) {
       continue;
     }

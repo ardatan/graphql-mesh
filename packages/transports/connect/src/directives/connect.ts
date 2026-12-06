@@ -685,7 +685,13 @@ function resolveIncomingHeaderFromContext(context: any, headerName: string): str
   }
   const requestHeaders = context.request?.headers;
   if (requestHeaders != null && typeof requestHeaders.get === 'function') {
-    const fromFetch = requestHeaders.get(headerName);
+    let fromFetch: string | null = null;
+    try {
+      fromFetch = requestHeaders.get(headerName);
+    } catch {
+      // Invalid Fetch header names (for example a JSON Pointer suffix) are missing.
+      fromFetch = null;
+    }
     if (fromFetch != null && fromFetch !== '') {
       return String(fromFetch);
     }
@@ -706,17 +712,29 @@ function lookupPlainHeader(
     return undefined;
   }
   if (Object.prototype.hasOwnProperty.call(headers, headerName)) {
-    const value = headers[headerName];
-    return value == null ? undefined : String(value);
+    return plainHeaderToString(headers[headerName]);
   }
   const lower = headerName.toLowerCase();
   for (const key of Object.keys(headers)) {
     if (key.toLowerCase() === lower) {
-      const value = headers[key];
-      return value == null ? undefined : String(value);
+      return plainHeaderToString(headers[key]);
     }
   }
   return undefined;
+}
+
+/** Match Mesh header-list stringifying: join with `", "`; empty lists are missing. */
+function plainHeaderToString(value: unknown): string | undefined {
+  if (value == null) {
+    return undefined;
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return undefined;
+    }
+    return value.join(', ');
+  }
+  return String(value);
 }
 
 function applyHeaders(

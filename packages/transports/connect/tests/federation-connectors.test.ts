@@ -1072,6 +1072,66 @@ describe('Federation Connectors HTTP / templates', () => {
     expect(seenHeaders[0]).toMatchObject({ authorization: 'from-fetch' });
   });
 
+  it('joins plain from: header arrays with ", " and skips empty arrays', async () => {
+    const seenHeaders: Array<Record<string, string>> = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "Pets", http: { baseURL: "https://api.example.test" }) {
+        query: Query
+      }
+
+      type Query {
+        pet(petId: String!): Pet
+          @connect(
+            source: "Pets"
+            http: {
+              GET: "/pet/{$args.petId}"
+              headers: [{ name: "authorization", from: "authorization" }]
+            }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (_url: string, init?: RequestInit) => {
+        seenHeaders.push(Object.fromEntries(new Headers(init?.headers).entries()));
+        return Response.json({ name: 'Bob' });
+      }) as any,
+    });
+    const query = parse(/* GraphQL */ `
+      {
+        pet(petId: "pet201") {
+          name
+        }
+      }
+    `);
+    const joined = await execute({
+      schema,
+      document: query,
+      contextValue: {
+        request: { headers: { authorization: ['a', 'b'] } },
+        headers: { authorization: 'from-context' },
+      },
+    });
+    expect(joined.errors).toBeUndefined();
+    expect(seenHeaders[0]).toMatchObject({ authorization: 'a, b' });
+
+    const fallback = await execute({
+      schema,
+      document: query,
+      contextValue: {
+        request: { headers: { authorization: [] } },
+        headers: { authorization: 'from-context' },
+      },
+    });
+    expect(fallback.errors).toBeUndefined();
+    expect(seenHeaders[1]).toMatchObject({ authorization: 'from-context' });
+  });
+
   it('evaluates multi-field virtual connector selections with $args', async () => {
     const sdl = /* GraphQL */ `
       ${CONNECTOR_DIRECTIVES}
