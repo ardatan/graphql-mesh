@@ -330,4 +330,14 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
       ),
     ).toEqual([{ id: 1 }]);
   });
+
+  it('raw apostrophe in an unquoted get arg does not break a following ->get', () => {
+    const root = { records: { "O'Reilly": { id: 7 } } };
+    expect(applySelection(`$.records->get(O'Reilly)->get("id")`, root, extras)).toBe(7);
+  });
+
+  it('raw apostrophe in an unquoted bracket key does not hide ->get', () => {
+    const root = { records: { "O'Reilly": { id: 7 } } };
+    expect(applySelection(`$.records[O'Reilly]->get("id")`, root, extras)).toBe(7);
+  });
 });

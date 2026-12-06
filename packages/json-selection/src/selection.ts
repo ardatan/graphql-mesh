@@ -676,8 +676,26 @@ function findTopLevelColon(item: string): number {
 }
 
 /**
+ * True when `path[i]` may open a quoted method arg or bracket key
+ * (`->get("x")`, `["("]`, multi-arg `, "y"`). Raw apostrophes inside unquoted
+ * tokens like `O'Reilly` must not enter quote mode.
+ */
+function canOpenConnectorsQuote(path: string, i: number): boolean {
+  let j = i - 1;
+  while (j >= 0 && /\s/.test(path[j]!)) {
+    j--;
+  }
+  if (j < 0) {
+    return false;
+  }
+  const prev = path[j];
+  return prev === '(' || prev === '[' || prev === ',';
+}
+
+/**
  * Split `left->method` / `left->method(args)` on the last `->` outside parentheses
- * and outside single/double-quoted string literals (so `records["("]->get("id")` works).
+ * and outside quoted method args / bracket keys (so `records["("]->get("id")` works
+ * without treating apostrophes in unquoted tokens as quotes).
  */
 export function splitConnectorsMethodCall(
   path: string,
@@ -697,7 +715,7 @@ export function splitConnectorsMethodCall(
       }
       continue;
     }
-    if (c === '"' || c === "'") {
+    if ((c === '"' || c === "'") && canOpenConnectorsQuote(path, i)) {
       inQuote = c;
       continue;
     }
