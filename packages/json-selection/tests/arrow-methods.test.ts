@@ -1,4 +1,9 @@
 import { applyArrowMethods, splitArrowMethods } from '../src/arrow-methods.js';
+import {
+  applyFallbackOperator,
+  needsFallback,
+  splitFallbackOperator,
+} from '../src/fallback-operators.js';
 
 describe('splitArrowMethods / applyArrowMethods', () => {
   it('peels trailing ->first / ->last / ->size', () => {
@@ -23,5 +28,45 @@ describe('splitArrowMethods / applyArrowMethods', () => {
     expect(applyArrowMethods(['size'], { a: 1 })).toBe(1);
     expect(applyArrowMethods(['size'], 'ab')).toBe(2);
     expect(applyArrowMethods(['first', 'size'], [[1, 2], [3]])).toBe(2);
+  });
+});
+
+describe('splitFallbackOperator / applyFallbackOperator', () => {
+  it('splits top-level ?? and ?! with quote and depth awareness', () => {
+    expect(splitFallbackOperator('$env.API_HOST ?? "localhost"')).toEqual({
+      left: '$env.API_HOST',
+      op: '??',
+      right: '"localhost"',
+    });
+    expect(splitFallbackOperator('$args.x ?! null')).toEqual({
+      left: '$args.x',
+      op: '?!',
+      right: 'null',
+    });
+    expect(splitFallbackOperator('$env.X ?? "http://localhost:4000"')).toEqual({
+      left: '$env.X',
+      op: '??',
+      right: '"http://localhost:4000"',
+    });
+    expect(splitFallbackOperator('$a ?? $b ?? "c"')).toEqual({
+      left: '$a',
+      op: '??',
+      right: '$b ?? "c"',
+    });
+    expect(splitFallbackOperator('$(a ?? b)')).toBeNull();
+    expect(splitFallbackOperator('$env.API_HOST')).toBeNull();
+  });
+
+  it('applies ?? on null/undefined and ?! only on undefined', () => {
+    expect(needsFallback('??', null)).toBe(true);
+    expect(needsFallback('??', undefined)).toBe(true);
+    expect(needsFallback('??', '')).toBe(false);
+    expect(needsFallback('??', 0)).toBe(false);
+    expect(needsFallback('?!', null)).toBe(false);
+    expect(needsFallback('?!', undefined)).toBe(true);
+    expect(applyFallbackOperator('??', null, 'd')).toBe('d');
+    expect(applyFallbackOperator('??', 0, 'd')).toBe(0);
+    expect(applyFallbackOperator('?!', null, 'd')).toBe(null);
+    expect(applyFallbackOperator('?!', undefined, 'd')).toBe('d');
   });
 });
