@@ -149,7 +149,7 @@ describe('parseInterpolationStrings', () => {
         request: { headers: fetchHeaders },
       },
     };
-    // Bare placeholder returns the Apollo-style array; embedded joins with ", ".
+    // Bare placeholder returns the multi-value array; embedded joins with ", ".
     expect(stringInterpolator.parse('{$request.headers.authorization}', data)).toEqual([
       'Bearer tok',
     ]);

@@ -62,7 +62,7 @@ function splitKeyAndJsonPointer(key) {
   return [key, undefined];
 }
 
-/** Normalize a header value into an Apollo-style multi-value array (`[]` when missing). */
+/** Normalize a header value into a multi-value array (`[]` when missing). */
 function asHeaderValueList(value) {
   if (value == null) {
     return [];
@@ -345,8 +345,8 @@ export class Interpolator {
   applyData(key, data) {
     const [prop, ptr] = splitKeyAndJsonPointer(key);
     // `$request.headers.<name>` / `request.headers.<name>` reads the incoming
-    // client request headers (Apollo Connectors `$request.headers`). Prefer
-    // Fetch `Headers.get()` over lodash paths; always a value list (`[]` when missing).
+    // client request headers. Prefer Fetch `Headers.get()` over lodash paths;
+    // always a value list (`[]` when missing).
     const requestHeaderName = matchRequestHeaderName(prop);
     if (requestHeaderName != null) {
       const headerValues = getRequestHeaderValues(data, requestHeaderName);
