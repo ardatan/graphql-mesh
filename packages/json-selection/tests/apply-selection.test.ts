@@ -340,4 +340,8 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
     const root = { records: { "O'Reilly": { id: 7 } } };
     expect(applySelection(`$.records[O'Reilly]->get("id")`, root, extras)).toBe(7);
   });
+
+  it('quoted ")" object value does not hide a following ->get', () => {
+    expect(applySelection('$({"message":")"})->get("message")', {}, extras)).toBe(')');
+  });
 });
