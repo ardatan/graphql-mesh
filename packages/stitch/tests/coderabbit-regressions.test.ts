@@ -561,8 +561,10 @@ describe('CodeRabbit stitch regressions', () => {
   describe('resolveTo JSONSelection helpers (#10023)', () => {
     const {
       applyResolveToJsonSelection,
+      argsFromParentFromJsonSelection,
       batchFieldPathsFromJsonSelection,
       isResolveToDottedResultSelection,
+      remapJsonSelectionParentRefs,
       resolveToBatchVar,
       resolveToJsonSourceArgsUsesBatch,
     } = jest.requireActual('../src/backbone/plan/resolveTo/jsonSelection.js');
@@ -594,6 +596,28 @@ describe('CodeRabbit stitch regressions', () => {
         parents,
       );
       expect(mapped).toEqual({ inputs: [{ authorId: 'a1' }, { authorId: 'a2' }] });
+    });
+
+    it('remaps $this/$batch parent heads onto requiredSelectionSet aliases', () => {
+      const remaps = { profile: '__mesh_rss_profile' };
+      expect(remapJsonSelectionParentRefs('id: $this.profile.id', remaps)).toBe(
+        'id: $this.__mesh_rss_profile.id',
+      );
+      expect(remapJsonSelectionParentRefs('ids: $batch.profile.id', remaps)).toBe(
+        'ids: $batch.__mesh_rss_profile.id',
+      );
+      expect(remapJsonSelectionParentRefs('id: $this["profile"].id', remaps)).toBe(
+        'id: $this["__mesh_rss_profile"].id',
+      );
+      expect(remapJsonSelectionParentRefs('input: $this { profile { id } }', remaps)).toBe(
+        'input: $this { __mesh_rss_profile { id } }',
+      );
+      expect(remapJsonSelectionParentRefs('label: "$this.profile"', remaps)).toBe(
+        'label: "$this.profile"',
+      );
+      expect(argsFromParentFromJsonSelection('id: $this.__mesh_rss_profile.id')).toEqual({
+        id: '__mesh_rss_profile.id',
+      });
     });
   });
 

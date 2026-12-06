@@ -74,6 +74,7 @@ import {
   argsFromParentFromJsonSelection,
   isResolveToJsonSourceArgs,
   joinKeyFieldFromBatchSourceArgs,
+  remapJsonSelectionParentRefs,
   resolveToJsonSourceArgsUsesBatch,
   subgraphArgNamesFromJsonSelection,
 } from './plan/resolveTo/jsonSelection.js';
@@ -3492,6 +3493,14 @@ function planLocalFieldIsland(
       // Flatten then merge so nested leaves under a shared top-level key compose
       // (shallow `{...sourceArgs,...additionalArgs}` would drop sourceArgs leaves).
       const rssRemaps = resolveToRssRemapsForField(planCtx, parentTypeName, fieldNode.name.value);
+      const remappedSourceArgsJson = remapJsonSelectionParentRefs(
+        sourceArgsJsonSelection,
+        rssRemaps,
+      );
+      const remappedAdditionalArgsJson = remapJsonSelectionParentRefs(
+        additionalArgsJsonSelection,
+        rssRemaps,
+      );
       const objectArgTemplates = remapRootPathsInResolveToTemplates(
         mergeFlattenedResolveToArgTemplates(
           typeof resolveTo.sourceArgs === 'object' ? resolveTo.sourceArgs : undefined,
@@ -3509,9 +3518,7 @@ function planLocalFieldIsland(
       // (profile.id → __mesh_rss_profile.id after client arg conflict).
       let keyField =
         resolveTo.keyField ??
-        (sourceArgsJsonBatch
-          ? joinKeyFieldFromBatchSourceArgs(sourceArgsJsonSelection)
-          : undefined);
+        (sourceArgsJsonBatch ? joinKeyFieldFromBatchSourceArgs(remappedSourceArgsJson) : undefined);
       if (keyField && SIMPLE_RESOLVE_TO_PARENT_PATH.test(keyField)) {
         const parts = keyField.split('.');
         const head = parts[0]!;
@@ -3529,13 +3536,13 @@ function planLocalFieldIsland(
           argNames.add(parseResolveToArgPath(name)?.[0] ?? name.split('.', 1)[0]!);
         }
       }
-      if (sourceArgsJsonBatch && sourceArgsJsonSelection) {
-        for (const name of subgraphArgNamesFromJsonSelection(sourceArgsJsonSelection)) {
+      if (sourceArgsJsonBatch && remappedSourceArgsJson) {
+        for (const name of subgraphArgNamesFromJsonSelection(remappedSourceArgsJson)) {
           argNames.add(name);
         }
       }
-      if (additionalArgsJsonSelection) {
-        for (const name of subgraphArgNamesFromJsonSelection(additionalArgsJsonSelection)) {
+      if (remappedAdditionalArgsJson) {
+        for (const name of subgraphArgNamesFromJsonSelection(remappedAdditionalArgsJson)) {
           argNames.add(name);
         }
       }
@@ -3592,8 +3599,8 @@ function planLocalFieldIsland(
             mergedArgTemplates && Object.keys(mergedArgTemplates).length
               ? mergedArgTemplates
               : undefined,
-          additionalArgsJsonSelection,
-          sourceArgsJsonSelection,
+          additionalArgsJsonSelection: remappedAdditionalArgsJson,
+          sourceArgsJsonSelection: remappedSourceArgsJson,
           clientFieldNode: fieldNode,
           parentTypeName,
           sourceTypeName: resolveTo.sourceTypeName,
@@ -3609,6 +3616,10 @@ function planLocalFieldIsland(
     if (subschema && remoteHasField && !configErrors.length && !isResolveToBatch) {
       const rssRemaps = resolveToRssRemapsForField(planCtx, parentTypeName, fieldNode.name.value);
       const sourceArgsJsonFetch = sourceArgsJsonSelection && !sourceArgsJsonBatch;
+      const remappedSourceArgsJson = remapJsonSelectionParentRefs(
+        sourceArgsJsonFetch ? sourceArgsJsonSelection : undefined,
+        rssRemaps,
+      );
       const flatTemplates = sourceArgsJsonFetch
         ? undefined
         : remapRootPathsInResolveToTemplates(
@@ -3635,8 +3646,8 @@ function planLocalFieldIsland(
           registerArgName(parseResolveToArgPath(argPath)?.[0] ?? argPath.split('.', 1)[0]!);
         }
       }
-      if (sourceArgsJsonFetch && sourceArgsJsonSelection) {
-        for (const argName of subgraphArgNamesFromJsonSelection(sourceArgsJsonSelection)) {
+      if (sourceArgsJsonFetch && remappedSourceArgsJson) {
+        for (const argName of subgraphArgNamesFromJsonSelection(remappedSourceArgsJson)) {
           registerArgName(argName);
         }
       }
@@ -3682,14 +3693,12 @@ function planLocalFieldIsland(
           responseKey,
           argsFromParent: remappedSourceArgs
             ? argsFromParentTemplates(remappedSourceArgs, schema, parentTypeName)
-            : argsFromParentFromJsonSelection(
-                sourceArgsJsonFetch ? sourceArgsJsonSelection : undefined,
-              ),
+            : argsFromParentFromJsonSelection(remappedSourceArgsJson),
           argsFromFieldArgs: argsFromFieldArgTemplates(
             typeof resolveTo.sourceArgs === 'object' ? resolveTo.sourceArgs : undefined,
           ),
           sourceArgTemplates: remappedSourceArgs,
-          sourceArgsJsonSelection: sourceArgsJsonFetch ? sourceArgsJsonSelection : undefined,
+          sourceArgsJsonSelection: remappedSourceArgsJson,
           clientFieldNode: fieldNode,
           resultPath: resolveTo.resultSelection ? undefined : resolveTo.result,
           resultSelection: resolveTo.resultSelection,

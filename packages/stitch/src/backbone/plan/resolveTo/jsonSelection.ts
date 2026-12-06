@@ -45,6 +45,166 @@ export function batchFieldPathsFromJsonSelection(selection: string | undefined):
   return [...paths];
 }
 
+function skipJsonQuotedString(selection: string, start: number): number {
+  const quote = selection[start]!;
+  let i = start + 1;
+  let escape = false;
+  while (i < selection.length) {
+    const c = selection[i]!;
+    if (escape) {
+      escape = false;
+      i++;
+      continue;
+    }
+    if (c === '\\') {
+      escape = true;
+      i++;
+      continue;
+    }
+    if (c === quote) {
+      return i + 1;
+    }
+    i++;
+  }
+  return selection.length;
+}
+
+/**
+ * Rewrite `$this` / `$batch` parent field heads onto `__mesh_rss_*` aliases after
+ * requiredSelectionSet isolation. Mirrors `remapRootPathsInResolveToTemplates` for
+ * JSONSelection strings. Quoted literals are left unchanged.
+ */
+export function remapJsonSelectionParentRefs(
+  selection: string | undefined,
+  remaps: Record<string, string>,
+): string | undefined {
+  if (selection == null || !Object.keys(remaps).length) {
+    return selection;
+  }
+  const lookup = (name: string): string | undefined =>
+    Object.hasOwn(remaps, name) ? remaps[name] : undefined;
+
+  let out = '';
+  let i = 0;
+  while (i < selection.length) {
+    const c = selection[i]!;
+    if (c === '"' || c === "'") {
+      const end = skipJsonQuotedString(selection, i);
+      out += selection.slice(i, end);
+      i = end;
+      continue;
+    }
+    const isThis = selection.startsWith('$this', i);
+    const isBatch = !isThis && selection.startsWith('$batch', i);
+    if (!isThis && !isBatch) {
+      out += c;
+      i++;
+      continue;
+    }
+    const ns = isThis ? '$this' : '$batch';
+    const afterNs = i + ns.length;
+    const boundary = selection[afterNs];
+    if (boundary != null && /[A-Za-z0-9_$]/.test(boundary)) {
+      out += c;
+      i++;
+      continue;
+    }
+    out += ns;
+    i = afterNs;
+    while (i < selection.length && /\s/.test(selection[i]!)) {
+      out += selection[i]!;
+      i++;
+    }
+    if (selection[i] === '.') {
+      out += '.';
+      i++;
+      const m = /^([A-Za-z_][\w]*)/.exec(selection.slice(i));
+      if (m) {
+        out += lookup(m[1]!) ?? m[1]!;
+        i += m[1]!.length;
+      }
+      continue;
+    }
+    if (selection[i] === '[') {
+      const quote = selection[i + 1];
+      if (quote === '"' || quote === "'") {
+        let name = '';
+        let j = i + 2;
+        let escape = false;
+        let closed = -1;
+        while (j < selection.length) {
+          const ch = selection[j]!;
+          if (escape) {
+            name += ch;
+            escape = false;
+            j++;
+            continue;
+          }
+          if (ch === '\\') {
+            escape = true;
+            j++;
+            continue;
+          }
+          if (ch === quote && selection[j + 1] === ']') {
+            closed = j + 2;
+            break;
+          }
+          name += ch;
+          j++;
+        }
+        if (closed > 0) {
+          const to = lookup(name) ?? name;
+          out += `[${quote}${to}${quote}]`;
+          i = closed;
+          continue;
+        }
+      }
+      out += selection[i]!;
+      i++;
+      continue;
+    }
+    if (selection[i] === '{') {
+      out += '{';
+      i++;
+      let depth = 1;
+      while (i < selection.length && depth > 0) {
+        const ch = selection[i]!;
+        if (ch === '"' || ch === "'") {
+          const end = skipJsonQuotedString(selection, i);
+          out += selection.slice(i, end);
+          i = end;
+          continue;
+        }
+        if (ch === '{') {
+          depth++;
+          out += ch;
+          i++;
+          continue;
+        }
+        if (ch === '}') {
+          depth--;
+          out += ch;
+          i++;
+          continue;
+        }
+        if (depth === 1) {
+          const m = /^([A-Za-z_][\w]*)/.exec(selection.slice(i));
+          if (m && (i === 0 || /[\s{,]/.test(selection[i - 1]!))) {
+            out += lookup(m[1]!) ?? m[1]!;
+            i += m[1]!.length;
+            continue;
+          }
+        }
+        out += ch;
+        i++;
+      }
+      continue;
+    }
+    // Bare `$this` / `$batch` already emitted; keep scanning.
+  }
+  return out;
+}
+
 export function resolveToJsonSelectionsNeedFieldArgs(
   ...selections: Array<string | undefined>
 ): boolean {
