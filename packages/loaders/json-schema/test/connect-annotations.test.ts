@@ -26,6 +26,9 @@ describe('Federation Connectors annotations', () => {
         'x-legacy': '{request.headers.x-legacy}',
         'x-bracket': "{$request.headers['x-tenant']->first}",
         'x-arrow': '{$request.headers.authorization->first}',
+        'x-compound': '{$request.headers.authorization}{$args.suffix}',
+        'x-default': '{$request.headers.authorization:anon}',
+        'x-modifier': '{$request.headers.authorization|uppercase}',
       }),
     ).toEqual([
       { name: 'authorization', from: 'authorization' },
@@ -33,6 +36,9 @@ describe('Federation Connectors annotations', () => {
       { name: 'x-legacy', from: 'x-legacy' },
       { name: 'x-bracket', value: "{$request.headers['x-tenant']->first}" },
       { name: 'x-arrow', value: '{$request.headers.authorization->first}' },
+      { name: 'x-compound', value: '{$request.headers.authorization}{$args.suffix}' },
+      { name: 'x-default', value: '{$request.headers.authorization:anon}' },
+      { name: 'x-modifier', value: '{$request.headers.authorization|uppercase}' },
     ]);
   });
 
