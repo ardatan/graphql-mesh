@@ -39,6 +39,9 @@ export function collectResolveToLike(
           typeof args.sourceFieldName === 'string' ? args.sourceFieldName : undefined,
         sourceArgs: args.sourceArgs,
         additionalArgs: args.additionalArgs,
+        result: typeof args.result === 'string' ? args.result : undefined,
+        resultSelection:
+          typeof args.resultSelection === 'string' ? args.resultSelection : undefined,
         keyField: typeof args.keyField === 'string' ? args.keyField : undefined,
         keysArg: typeof args.keysArg === 'string' ? args.keysArg : undefined,
         valueKeyField: typeof args.valueKeyField === 'string' ? args.valueKeyField : undefined,

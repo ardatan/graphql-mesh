@@ -574,7 +574,10 @@ export function executeResolveToBatchFetch(
       if (mapped != null && typeof mapped === 'object' && !Array.isArray(mapped)) {
         Object.assign(args, mapped);
       }
-    } else if (keysArg) {
+    }
+    // Classic keysArg packing is independent of JSON arg mapping (e.g. locale
+    // from `$context` plus `ids` from keyField). `$batch` hops omit keysArg.
+    if (keysArg) {
       deepSetPath(args, keysArg, keys);
     }
 

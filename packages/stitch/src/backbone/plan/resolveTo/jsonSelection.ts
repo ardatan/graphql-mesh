@@ -206,9 +206,36 @@ export function remapJsonSelectionParentRefs(
         }
         if (depth === 1) {
           const m = /^([A-Za-z_][\w]*)/.exec(selection.slice(i));
-          if (m && (i === 0 || /[\s{,]/.test(selection[i - 1]!))) {
-            out += lookup(m[1]!) ?? m[1]!;
-            i += m[1]!.length;
+          let pred = i - 1;
+          while (pred >= 0 && /\s/.test(selection[pred]!)) {
+            pred--;
+          }
+          const afterColon = pred >= 0 && selection[pred] === ':';
+          if (m && (i === 0 || afterColon || /[\s{,]/.test(selection[i - 1]!))) {
+            const from = m[1]!;
+            const to = lookup(from) ?? from;
+            i += from.length;
+            if (afterColon) {
+              // RHS of `alias: field`: remap the source field only.
+              out += to;
+              continue;
+            }
+            let k = i;
+            while (k < selection.length && /\s/.test(selection[k]!)) {
+              k++;
+            }
+            // Explicit `alias: field` keeps the alias; RHS remaps above.
+            if (selection[k] === ':') {
+              out += from;
+              continue;
+            }
+            // Shorthand `profile { id }` → `profile: __mesh_rss_profile { id }`
+            // so the mapped object key stays `profile` for the source.
+            if (to !== from) {
+              out += `${from}: ${to}`;
+            } else {
+              out += from;
+            }
             continue;
           }
         }
@@ -235,6 +262,77 @@ export function isResolveToDottedResultSelection(selection: string): boolean {
     return false;
   }
   return sel.split('.').every(seg => /^\d+$/.test(seg) || /^[A-Za-z_][\w]*$/.test(seg));
+}
+
+/**
+ * Top-level `out: in` mappings from a JSON `resultSelection` (linear scan).
+ * Example: `name: displayName` → `{ name: 'displayName' }`.
+ */
+export function topLevelResultFieldMappings(selection: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!selection?.trim() || isResolveToDottedResultSelection(selection)) {
+    return out;
+  }
+  const body = blankQuotedRegions(selection);
+  let depth = 0;
+  let i = 0;
+  while (i < body.length) {
+    const c = body[i]!;
+    if (c === '{') {
+      depth++;
+      i++;
+      continue;
+    }
+    if (c === '}') {
+      depth = Math.max(0, depth - 1);
+      i++;
+      continue;
+    }
+    if (depth > 1) {
+      i++;
+      continue;
+    }
+    const nameMatch = /^([A-Za-z_][\w]*)/.exec(body.slice(i));
+    if (!nameMatch || (i > 0 && !/[\s{,]/.test(body[i - 1]!))) {
+      i++;
+      continue;
+    }
+    const outKey = nameMatch[1]!;
+    let j = i + outKey.length;
+    while (j < body.length && /\s/.test(body[j]!)) {
+      j++;
+    }
+    if (body[j] !== ':') {
+      i = j + 1;
+      continue;
+    }
+    j++;
+    while (j < body.length && /\s/.test(body[j]!)) {
+      j++;
+    }
+    if (body[j] === '$') {
+      i = j + 1;
+      continue;
+    }
+    const inMatch = /^([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/.exec(body.slice(j));
+    if (!inMatch) {
+      i = j + 1;
+      continue;
+    }
+    out[outKey] = inMatch[1]!;
+    i = j + inMatch[1]!.length;
+  }
+  return out;
+}
+
+/**
+ * Source field paths a JSON `resultSelection` reads (e.g. `name: displayName`
+ * → `[['displayName']]`). Used to ensure the remote selection fetches them.
+ */
+export function remoteFieldPathsFromResultJsonSelection(selection: string | undefined): string[][] {
+  return Object.values(topLevelResultFieldMappings(selection)).map(path =>
+    path.split('.').filter(Boolean),
+  );
 }
 
 /** Bodies of `$this { … }` inline selections (brace-balanced scan; avoids ReDoS-prone regex). */
@@ -343,6 +441,18 @@ export function resolveToBatchVar(parents: Record<string, any>[]): Record<string
         return Reflect.get(target, prop, receiver);
       }
       if (typeof prop === 'string') {
+        // Prefer projecting own parent fields even when the name collides with
+        // Array.prototype (e.g. `$batch.length` → `[10, 20]`, not `2`).
+        const anyHasOwn = target.some(
+          item => item != null && Object.prototype.hasOwnProperty.call(item, prop),
+        );
+        if (anyHasOwn) {
+          const out: any[] = [];
+          for (const item of target) {
+            out.push(item?.[prop]);
+          }
+          return out;
+        }
         if (prop === 'length' || prop in Array.prototype) {
           const value = Reflect.get(target, prop, receiver);
           return typeof value === 'function' ? value.bind(target) : value;

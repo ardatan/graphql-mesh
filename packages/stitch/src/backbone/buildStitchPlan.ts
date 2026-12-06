@@ -72,8 +72,10 @@ import {
 } from './plan/resolveTo/deps.js';
 import {
   argsFromParentFromJsonSelection,
+  batchFieldPathsFromJsonSelection,
   isResolveToJsonSourceArgs,
   joinKeyFieldFromBatchSourceArgs,
+  parentPathsFromJsonSelection,
   remapJsonSelectionParentRefs,
   resolveToJsonSourceArgsUsesBatch,
   subgraphArgNamesFromJsonSelection,
@@ -3951,7 +3953,7 @@ export function localFieldHopContractKey(node: StitchPlanNode): string | null {
       rtw.argsFromParent ?? null,
     )}:${JSON.stringify(rtw.argsFromFieldArgs ?? null)}:${JSON.stringify(
       rtw.sourceArgTemplates ?? null,
-    )}${typeGuardsKey(node.parentTypeGuard, node.ancestorTypeGuards)}`;
+    )}:${rtw.sourceArgsJsonSelection ?? ''}${typeGuardsKey(node.parentTypeGuard, node.ancestorTypeGuards)}`;
   }
   if (node.kind === 'BatchFetch' && node.resolveToBatch) {
     const rtb = node.resolveToBatch;
@@ -3962,7 +3964,10 @@ export function localFieldHopContractKey(node: StitchPlanNode): string | null {
       rtb.valueKeyField ?? ''
     }:${rtb.resultPath ?? ''}:${rtb.operation ?? ''}:${JSON.stringify(
       rtb.additionalArgTemplates ?? null,
-    )}${typeGuardsKey(node.parentTypeGuard, node.ancestorTypeGuards)}`;
+    )}:${rtb.sourceArgsJsonSelection ?? ''}:${rtb.additionalArgsJsonSelection ?? ''}${typeGuardsKey(
+      node.parentTypeGuard,
+      node.ancestorTypeGuards,
+    )}`;
   }
   return null;
 }
@@ -13002,13 +13007,7 @@ function assignDepsOnly(
       // Skip for entity-merge BatchFetch; path producers there inflate hops.
       if (node.resolveToBatch) {
         const batch = node.resolveToBatch;
-        const inputSuffixes: PathSegment[][] = [];
-        if (batch.keyField && SIMPLE_RESOLVE_TO_PARENT_PATH.test(batch.keyField)) {
-          inputSuffixes.push(batch.keyField.split('.'));
-        }
-        inputSuffixes.push(
-          ...rootInputSuffixesFromResolveToTemplates(batch.additionalArgTemplates),
-        );
+        const inputSuffixes = resolveToBatchInputPathSuffixes(batch);
         for (const base of node.aliases.flatMap(a => a.flattenPaths)) {
           for (const id of pathProducersFor([base])) {
             dependsOn.add(id);
@@ -13106,6 +13105,40 @@ function assignDepsOnly(
   // BatchFetch arg/keyField waits. pathProducersFor above only sees Fetches
   // visited so far (Parallel sibling order), so batch→batch deps need a full scan.
   return wireResolveToBatchArgDeps(assign(root, []));
+}
+
+/**
+ * Parent path suffixes a resolveTo BatchFetch reads: classic keyField, every
+ * `$batch.path` from JSON sourceArgs, and `{root.*}` additionalArg templates.
+ */
+function resolveToBatchInputPathSuffixes(
+  batch: NonNullable<Extract<StitchPlanNode, { kind: 'BatchFetch' }>['resolveToBatch']>,
+): PathSegment[][] {
+  const inputSuffixes: PathSegment[][] = [];
+  const seen = new Set<string>();
+  const push = (parts: string[]) => {
+    if (!parts.length) {
+      return;
+    }
+    const key = parts.join('\0');
+    if (seen.has(key)) {
+      return;
+    }
+    seen.add(key);
+    inputSuffixes.push(parts);
+  };
+  if (batch.keyField && SIMPLE_RESOLVE_TO_PARENT_PATH.test(batch.keyField)) {
+    push(batch.keyField.split('.'));
+  }
+  for (const path of batchFieldPathsFromJsonSelection(batch.sourceArgsJsonSelection)) {
+    if (SIMPLE_RESOLVE_TO_PARENT_PATH.test(path)) {
+      push(path.split('.'));
+    }
+  }
+  for (const suffix of rootInputSuffixesFromResolveToTemplates(batch.additionalArgTemplates)) {
+    push(suffix.map(String));
+  }
+  return inputSuffixes;
 }
 
 /**
@@ -13211,11 +13244,7 @@ function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode {
     if (node.kind === 'BatchFetch' && node.resolveToBatch) {
       const batch = node.resolveToBatch;
       const dependsOn = new Set(node.dependsOn ?? []);
-      const inputSuffixes: PathSegment[][] = [];
-      if (batch.keyField && SIMPLE_RESOLVE_TO_PARENT_PATH.test(batch.keyField)) {
-        inputSuffixes.push(batch.keyField.split('.'));
-      }
-      inputSuffixes.push(...rootInputSuffixesFromTemplates(batch.additionalArgTemplates));
+      const inputSuffixes = resolveToBatchInputPathSuffixes(batch);
       const selfIds = new Set(
         node.completesIds?.length ? node.completesIds : node.id ? [node.id] : [],
       );
@@ -13243,6 +13272,11 @@ function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode {
       for (const path of Object.values(rtw.argsFromParent ?? {})) {
         if (typeof path === 'string' && SIMPLE_RESOLVE_TO_PARENT_PATH.test(path)) {
           inputSuffixes.push(path.split('.'));
+        }
+      }
+      for (const parts of parentPathsFromJsonSelection(rtw.sourceArgsJsonSelection)) {
+        if (parts.length && SIMPLE_RESOLVE_TO_PARENT_PATH.test(parts.join('.'))) {
+          inputSuffixes.push(parts);
         }
       }
       const selfIds = new Set(

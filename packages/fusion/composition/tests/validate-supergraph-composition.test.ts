@@ -215,6 +215,39 @@ describe('shared supergraph validation', () => {
     );
   });
 
+  it('rejects join__directive resolveTo that sets both result and resultSelection', () => {
+    const errors: GraphQLError[] = [];
+    validateResolveToDirectives({
+      errors,
+      locationLabel: 'Book.author',
+      resolveToDirectives: collectResolveToLike({
+        join__directive: [
+          {
+            name: 'resolveTo',
+            args: {
+              sourceName: 'books',
+              sourceTypeName: 'Query',
+              sourceFieldName: 'author',
+              result: 'items.0',
+              resultSelection: 'name: displayName',
+            },
+          },
+        ],
+      }),
+      subgraphs: [
+        {
+          name: 'books',
+          typeDefs: parse(/* GraphQL */ `
+            type Query {
+              author: String
+            }
+          `),
+        },
+      ],
+    });
+    expect(errors.some(e => e.message.includes('both resultSelection and result'))).toBe(true);
+  });
+
   it('rejects batch @resolveTo keysArg whose root is not a source field argument', () => {
     const result = composeAnnotatedSubgraphs([
       {

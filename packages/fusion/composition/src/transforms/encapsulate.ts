@@ -241,7 +241,15 @@ export const jsonSelectionScalar = new GraphQLScalarType({
 
 function scalarFromSchema(schema: GraphQLSchema, name: string, fallback: GraphQLScalarType) {
   const existing = schema.getType(name);
-  return existing != null && isScalarType(existing) ? existing : fallback;
+  if (existing != null && isScalarType(existing)) {
+    return existing;
+  }
+  // Name already used by a non-scalar application type: use String for the
+  // directive arg so we do not introduce a duplicate-named companion scalar.
+  if (existing != null) {
+    return GraphQLString;
+  }
+  return fallback;
 }
 
 export function resolveToDirectiveForSchema(schema: GraphQLSchema): GraphQLDirective {

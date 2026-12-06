@@ -57,13 +57,39 @@ export function joinKeyFieldFromBatchJsonSelection(
   return m ? m[1] : undefined;
 }
 
+/** Peel one balanced outer `{ … }` wrapper when it spans the whole selection. */
+function peelOuterJsonSelectionObject(selection: string): string {
+  const body = selection.trim();
+  if (!body.startsWith('{') || !body.endsWith('}')) {
+    return body;
+  }
+  let depth = 0;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i]!;
+    if (c === '"' || c === "'") {
+      i = skipQuotedStringEnd(body, i) - 1;
+      continue;
+    }
+    if (c === '{') {
+      depth++;
+    } else if (c === '}') {
+      depth--;
+      if (depth === 0 && i !== body.length - 1) {
+        return body;
+      }
+    }
+  }
+  return depth === 0 ? body.slice(1, -1).trim() : body;
+}
+
 /** Top-level argument names in a JSONSelection object (ignores nested object keys). */
 export function topLevelJsonSelectionArgNames(selection: string | undefined): string[] {
   if (!selection?.trim()) {
     return [];
   }
   const names: string[] = [];
-  const body = selection.trim();
+  // `{ unknown: $this.id }` must yield `unknown` (composition validates source args).
+  const body = peelOuterJsonSelectionObject(selection);
   let depth = 0;
   let i = 0;
   while (i < body.length) {

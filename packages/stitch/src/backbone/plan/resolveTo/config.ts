@@ -34,7 +34,13 @@ import {
   type ResolveToArgPrimitive,
   type ResolveToArgValue,
 } from './args.js';
-import { argsFromParentFromJsonSelection, parentPathsFromJsonSelection } from './jsonSelection.js';
+import {
+  argsFromParentFromJsonSelection,
+  isResolveToDottedResultSelection,
+  parentPathsFromJsonSelection,
+  remoteFieldPathsFromResultJsonSelection,
+  topLevelResultFieldMappings,
+} from './jsonSelection.js';
 
 export {
   collectResolveToArgStrings,
@@ -563,11 +569,50 @@ export function ensureSelectionContainsPath(
  * With `sourceSelectionSet` + `result`, inject the key under the result path
  * (`items { name id }`, not wrapper-level `id` beside `items`).
  */
+/**
+ * Rewrite client fields onto JSON resultSelection sources so the remote query
+ * asks for `displayName` when the client selects `name` mapped as
+ * `name: displayName`. Nested selections under the rewritten field are kept.
+ */
+function rewriteClientSelectionForResultJson(
+  selectionSet: SelectionSetNode,
+  resultSelection: string,
+): SelectionSetNode {
+  const mappings = topLevelResultFieldMappings(resultSelection);
+  if (!Object.keys(mappings).length) {
+    return selectionSet;
+  }
+  return {
+    kind: Kind.SELECTION_SET,
+    selections: selectionSet.selections.map(sel => {
+      if (sel.kind !== Kind.FIELD) {
+        return sel;
+      }
+      const responseKey = sel.alias?.value ?? sel.name.value;
+      const source = mappings[responseKey];
+      if (!source) {
+        return sel;
+      }
+      const sourceHead = source.split('.')[0]!;
+      if (sel.name.value === sourceHead) {
+        return sel;
+      }
+      return {
+        ...sel,
+        // Remote response key is the source field; execute resultSelection maps
+        // it back onto the client response key.
+        alias: undefined,
+        name: { kind: Kind.NAME, value: sourceHead },
+      };
+    }),
+  };
+}
+
 export function resolveToSourceSelection(
   clientSelectionSet: SelectionSetNode | undefined,
   resolveTo: Pick<
     ResolveToPlanConfig,
-    'result' | 'sourceSelectionSet' | 'resultType' | 'valueKeyField'
+    'result' | 'resultSelection' | 'sourceSelectionSet' | 'resultType' | 'valueKeyField'
   >,
 ): SelectionSetNode {
   let clientSelection: SelectionSetNode;
@@ -596,6 +641,17 @@ export function resolveToSourceSelection(
       clientSelection,
       parseResolveToResultPath(resolveTo.valueKeyField),
     );
+  }
+  // JSON resultSelection reads source fields (e.g. `name: displayName`); fetch them
+  // and rewrite client response keys onto those source fields for the remote query.
+  if (resolveTo.resultSelection && !isResolveToDottedResultSelection(resolveTo.resultSelection)) {
+    clientSelection = rewriteClientSelectionForResultJson(
+      clientSelection,
+      resolveTo.resultSelection,
+    );
+    for (const path of remoteFieldPathsFromResultJsonSelection(resolveTo.resultSelection)) {
+      clientSelection = ensureSelectionContainsPath(clientSelection, path);
+    }
   }
   if (resolveTo.resultType) {
     clientSelection = {

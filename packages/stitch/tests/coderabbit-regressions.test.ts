@@ -613,7 +613,10 @@ describe('CodeRabbit stitch regressions', () => {
         'id: $this["__mesh_rss_profile"].id',
       );
       expect(remapJsonSelectionParentRefs('input: $this { profile { id } }', remaps)).toBe(
-        'input: $this { __mesh_rss_profile { id } }',
+        'input: $this { profile: __mesh_rss_profile { id } }',
+      );
+      expect(remapJsonSelectionParentRefs('input: $this { profile: profile { id } }', remaps)).toBe(
+        'input: $this { profile: __mesh_rss_profile { id } }',
       );
       expect(remapJsonSelectionParentRefs('label: "$this.profile"', remaps)).toBe(
         'label: "$this.profile"',
@@ -632,6 +635,21 @@ describe('CodeRabbit stitch regressions', () => {
       expect(jsonBatchParentIdentity({ authorId: 'a1' }, 'authorId', 'ids: $batch.authorId')).toBe(
         'a1',
       );
+    });
+
+    it('projects parent length fields through $batch instead of array length', () => {
+      const batch = resolveToBatchVar([{ length: 10 }, { length: 20 }]);
+      expect(batch.length).toEqual([10, 20]);
+      expect(resolveToBatchVar([{ id: 'a' }, { id: 'b' }]).length).toBe(2);
+    });
+
+    it('collects remote fields read by JSON resultSelection', () => {
+      const { remoteFieldPathsFromResultJsonSelection } = jest.requireActual(
+        '../src/backbone/plan/resolveTo/jsonSelection.js',
+      );
+      expect(remoteFieldPathsFromResultJsonSelection('name: displayName')).toEqual([
+        ['displayName'],
+      ]);
     });
   });
 
