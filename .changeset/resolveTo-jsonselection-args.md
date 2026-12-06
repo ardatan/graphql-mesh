@@ -4,10 +4,10 @@
 '@graphql-mesh/fusion-runtime': patch
 ---
 
-`@resolveTo` on the stitch backbone accepts Connectors-style JSONSelection on the existing `sourceArgs` and `additionalArgs` scalars: a string value is evaluated with `applySelection` from `@graphql-mesh/json-selection`; an object value keeps the classic nested `{root.*}` map. String `additionalArgs` on non-batch Fetch hops are not carried into the fetch node yet; use an object map or a batch hop.
+`@resolveTo` on the stitch backbone accepts JSONSelection on the existing `sourceArgs` and `additionalArgs` scalars: a string value is evaluated with `applySelection` from `@graphql-mesh/json-selection`; an object value keeps the classic nested `{root.*}` map. String `additionalArgs` on non-batch Fetch hops are not carried into the fetch node yet; use an object map or a batch hop.
 
 Batch hops use `$batch` inside a string `sourceArgs` selection (parent objects are passed as `$batch` at execute time). `valueKeyField` and the separate `resultSelection` arg are unchanged. Classic `keyField`, `keysArg`, `additionalArgs`, `result`, and `resultType` continue to work.
 
 When `requiredSelectionSet` isolates a parent field under an `__mesh_rss_*` alias, JSONSelection `$this` / `$batch` parent references are remapped onto that alias the same way classic `{root.*}` templates are (inline shorthand keeps the original output key via `field: __mesh_rss_field`). JSON `$batch` execute dedupes parents on every mapped `$batch.path` field so rows that share a join key but differ on another mapped field stay distinct. Classic `keysArg` packing runs even when JSON sourceArgs are present. Batch hops wait on producers of every `$batch` input path and `$this` paths from JSON `additionalArgs`, not only `keyField`. Non-`$batch` JSON sourceArgs group classic batches by the evaluated per-parent args. JSON `resultSelection` rewrites nested client fields, retains `valueKeyField` through mapping, and survives Fetch absorb/merge rebuilds.
 
-JSONSelection evaluation uses the shared `@graphql-mesh/json-selection` package (same core as Connectors).
+JSONSelection evaluation uses the shared `@graphql-mesh/json-selection` package.
