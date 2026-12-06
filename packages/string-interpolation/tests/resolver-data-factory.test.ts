@@ -100,9 +100,15 @@ describe('getInterpolatedHeadersFactory', () => {
       'host={$env.API_HOST ?? "localhost"}',
       'tenant={$request.headers.x-tenant->first ?? "default"}',
       'id={$args.id ?? $args.fallbackId}',
+      'onlyRhs={$env.MISSING ?? $args.tenantId}',
+      'nested={$args.a ?? $args.b ?? "x"}',
     ]);
     expect(parsed.args).toEqual({
       id: { type: 'ID' },
+      fallbackId: { type: 'ID' },
+      tenantId: { type: 'ID' },
+      a: { type: 'ID' },
+      b: { type: 'ID' },
     });
     expect(parsed.contextVariables).toEqual({});
   });

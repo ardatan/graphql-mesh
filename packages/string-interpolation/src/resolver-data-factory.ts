@@ -12,13 +12,21 @@ export type ResolverData<TParent = any, TArgs = any, TContext = any, TResult = a
 export type ResolverDataBasedFactory<T> = (data: ResolverData) => T;
 
 export function getInterpolationKeys(...interpolationStrings: string[]) {
-  return interpolationStrings.reduce(
-    (keys, str) => [
-      ...keys,
-      ...(str ? stringInterpolator.parseRules(str).map((match: any) => match.key) : []),
-    ],
-    [] as string[],
-  );
+  return interpolationStrings.reduce((keys, str) => {
+    if (!str) {
+      return keys;
+    }
+    for (const rule of stringInterpolator.parseRules(str) as Array<{
+      key: string;
+      fallbackRight?: string;
+    }>) {
+      keys.push(rule.key);
+      if (rule.fallbackRight) {
+        keys.push(...stringInterpolator.collectFallbackSelectionKeys(rule.fallbackRight));
+      }
+    }
+    return keys;
+  }, [] as string[]);
 }
 
 export function parseInterpolationStrings(

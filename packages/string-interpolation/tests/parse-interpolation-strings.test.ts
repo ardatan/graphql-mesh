@@ -316,5 +316,28 @@ describe('parseInterpolationStrings', () => {
     expect(stringInterpolator.parse('{$env.MISSING:localhost}', data)).toBe('localhost');
     expect(stringInterpolator.parse('{$env.API_HOST|uppercase}', data)).toBe('API.EXAMPLE.COM');
     expect(stringInterpolator.parse('{$env.MISSING ?? "hi"|uppercase}', data)).toBe('HI');
+
+    // Apostrophe in a dotted header name does not open quote state before `??`.
+    expect(
+      stringInterpolator.parse('{$request.headers.x\'tenant->first ?? "default"}', {
+        context: { headers: { "x'tenant": 'acme' } },
+      }),
+    ).toBe('acme');
+    expect(
+      stringInterpolator.parse('{$request.headers.x\'tenant->first ?? "default"}', {
+        context: { headers: {} },
+      }),
+    ).toBe('default');
+
+    // Braces inside quoted fallback literals stay intact.
+    expect(stringInterpolator.parse('{$args.missing ?? "a{b"}', data)).toBe('a{b');
+    expect(stringInterpolator.parse('{$args.missing ?? {"a":1}}', data)).toEqual({ a: 1 });
+
+    // Legacy `:default` keeps `??` text when the colon appears first.
+    expect(stringInterpolator.parse('{missing:what ?? now}', {})).toBe('what ?? now');
+
+    // JSON exponent notation in numeric fallbacks.
+    expect(stringInterpolator.parse('{$args.missing ?? 1e3}', data)).toBe(1000);
+    expect(stringInterpolator.parse('{$args.missing ?? -2.5E+1}', data)).toBe(-25);
   });
 });

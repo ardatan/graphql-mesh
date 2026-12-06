@@ -2,6 +2,7 @@ import JsonPointer from 'json-pointer';
 import lodashGet from 'lodash.get';
 import {
   applyArrowMethods,
+  canStartStringLiteral,
   needsFallback,
   parseConnectorsLiteralArg,
   splitArrowMethods,
@@ -9,6 +10,23 @@ import {
 } from '@graphql-mesh/json-selection';
 import { defaultModifiers } from './modifiers/index.js';
 import { defaultOptions } from './statics/DefaultOptions.js';
+
+/** JSON number including optional fraction and exponent (`1e3`, `-2.5E+1`). */
+const JSON_NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
+/** Whether a fallback RHS (or nested left) is a literal rather than a selection path. */
+function isFallbackLiteral(trimmed) {
+  return (
+    trimmed.startsWith('"') ||
+    trimmed.startsWith("'") ||
+    trimmed === 'null' ||
+    trimmed === 'true' ||
+    trimmed === 'false' ||
+    JSON_NUMBER_RE.test(trimmed) ||
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[')
+  );
+}
 
 /**
  * Match `$request.headers.<name>` / `request.headers.<name>` (and bracket form).
@@ -181,23 +199,66 @@ export class Interpolator {
   }
 
   parseRules(str) {
-    const regex = `${this.delimiterStart()}([^}]+)${this.delimiterEnd()}`;
-    const execRegex = new RegExp(regex, 'gi');
-    const matches = str.match(execRegex);
-
-    // const parsableMatches = matches.map((match) => ({ key: removeDelimiter(match), replaceWith: match }));
-    return matches ? this.extractRules(matches) : [];
+    // Depth and quote aware `{…}` scan so braces inside fallback literals
+    // (`{$args.v ?? "a{b"}`) and JSON object RHS values stay inside one match.
+    const start = this.delimiterStart();
+    const end = this.delimiterEnd();
+    const matches = [];
+    let i = 0;
+    while (i < str.length) {
+      if (str[i] !== start) {
+        i++;
+        continue;
+      }
+      const open = i;
+      i++;
+      let depth = 1;
+      let inQuote = null;
+      while (i < str.length && depth > 0) {
+        const c = str[i];
+        if (inQuote) {
+          if (c === '\\' && i + 1 < str.length) {
+            i += 2;
+            continue;
+          }
+          if (c === inQuote) {
+            inQuote = null;
+          }
+          i++;
+          continue;
+        }
+        if ((c === '"' || c === "'") && canStartStringLiteral(i > 0 ? str[i - 1] : undefined)) {
+          inQuote = c;
+          i++;
+          continue;
+        }
+        if (c === start) {
+          depth++;
+        } else if (c === end) {
+          depth--;
+        }
+        i++;
+      }
+      if (depth === 0) {
+        matches.push(str.slice(open, i));
+      }
+    }
+    return matches.length ? this.extractRules(matches) : [];
   }
 
   extractRules(matches) {
     return matches.map(match => {
       const inner = this.removeDelimiter(match);
-      // Prefer `??` / `?!` over Mesh `:default` when both shapes appear; split
-      // fallbacks first so colons inside quoted RHS values stay intact.
+      const colonIdx = this.findTopLevelDefaultColon(inner);
       const fallback = splitFallbackOperator(inner);
-      if (fallback) {
+      // Prefer Mesh `:default` when an unquoted top-level colon appears before
+      // `??` / `?!`, so `{missing:what ?? now}` keeps the legacy default text.
+      // Otherwise prefer `??` / `?!` so quoted RHS colons (`"http://h:4000"`) stay intact.
+      const trimOffset = inner.length - inner.trimStart().length;
+      const useFallback =
+        fallback != null && (colonIdx < 0 || colonIdx > trimOffset + fallback.opIndex);
+      if (useFallback) {
         // `|modifiers` after the whole coalesce (`… ?? "x"|uppercase`) peel from RHS.
-        // Do not treat `:` inside quoted RHS values (e.g. `"http://h:4000"`) as `:default`.
         const leftModifiers = this.getModifiersFromBody(fallback.left);
         const rightModifiers = this.getModifiersFromBody(fallback.right);
         const leftBody = this.stripPipeModifiers(fallback.left);
@@ -226,12 +287,38 @@ export class Interpolator {
     });
   }
 
+  /**
+   * Index of the first unquoted top-level `:` used as Mesh `:default`.
+   * Skips colons inside quotes, brackets, and nested groups.
+   */
+  findTopLevelDefaultColon(body) {
+    let depth = 0;
+    for (let i = 0; i < body.length; i++) {
+      const c = body[i];
+      if ((c === '"' || c === "'") && canStartStringLiteral(i > 0 ? body[i - 1] : undefined)) {
+        const q = c;
+        i++;
+        while (i < body.length && body[i] !== q) {
+          if (body[i] === '\\') i++;
+          i++;
+        }
+        continue;
+      }
+      if (c === '(' || c === '[' || c === '{') depth++;
+      else if (c === ')' || c === ']' || c === '}') depth--;
+      else if (depth === 0 && c === ':') {
+        return i;
+      }
+    }
+    return -1;
+  }
+
   /** Index of the first `|` outside quotes / brackets /parens (linear scan). */
   findPipeModifierIndex(body) {
     let depth = 0;
     for (let i = 0; i < body.length; i++) {
       const c = body[i];
-      if (c === '"' || c === "'") {
+      if ((c === '"' || c === "'") && canStartStringLiteral(i > 0 ? body[i - 1] : undefined)) {
         const q = c;
         i++;
         while (i < body.length && body[i] !== q) {
@@ -274,9 +361,17 @@ export class Interpolator {
   }
 
   removeDelimiter(val) {
-    return val
-      .replace(new RegExp(this.delimiterStart(), 'g'), '')
-      .replace(new RegExp(this.delimiterEnd(), 'g'), '');
+    // Outer delimiters only: preserve braces inside fallback literals / JSON RHS.
+    const start = this.delimiterStart();
+    const end = this.delimiterEnd();
+    let out = val;
+    if (out.startsWith(start)) {
+      out = out.slice(start.length);
+    }
+    if (out.endsWith(end)) {
+      out = out.slice(0, out.length - end.length);
+    }
+    return out;
   }
 
   removeAfter(str, val) {
@@ -388,20 +483,37 @@ export class Interpolator {
     }
     const trimmed = right.trim();
     // Quoted / JSON literals share parseConnectorsLiteralArg with JSONSelection.
-    if (
-      trimmed.startsWith('"') ||
-      trimmed.startsWith("'") ||
-      trimmed === 'null' ||
-      trimmed === 'true' ||
-      trimmed === 'false' ||
-      /^-?\d+(\.\d+)?$/.test(trimmed) ||
-      trimmed.startsWith('{') ||
-      trimmed.startsWith('[')
-    ) {
+    if (isFallbackLiteral(trimmed)) {
       return parseConnectorsLiteralArg(trimmed);
     }
     const { key, arrowMethods } = splitArrowMethods(trimmed);
     return applyArrowMethods(arrowMethods, this.applyData(key, data));
+  }
+
+  /**
+   * Selection keys referenced from a fallback RHS (and nested coalesce arms),
+   * excluding quoted / JSON literals. Used by getInterpolationKeys.
+   */
+  collectFallbackSelectionKeys(right) {
+    const keys = [];
+    const walk = expr => {
+      const nested = splitFallbackOperator(expr);
+      if (nested) {
+        walk(nested.left);
+        walk(nested.right);
+        return;
+      }
+      const trimmed = this.stripPipeModifiers(expr).trim();
+      if (!trimmed || isFallbackLiteral(trimmed)) {
+        return;
+      }
+      const { key } = splitArrowMethods(trimmed);
+      if (key) {
+        keys.push(key);
+      }
+    };
+    walk(right);
+    return keys;
   }
 
   formatEmbeddedRuleValue(rule, value) {

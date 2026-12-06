@@ -8,7 +8,7 @@ Support `??` and `?!` fallbacks in Mesh braced string templates (`{$env.API_HOST
 ### What changed
 
 - **`@graphql-mesh/json-selection`**: exports `splitFallbackOperator`, `needsFallback`, `applyFallbackOperator`, and `parseConnectorsLiteralArg`. JSONSelection `$()` bodies use the same helpers for `??` / `?!` (`??` replaces `null`/`undefined`; `?!` replaces only `undefined`).
-- **`@graphql-mesh/string-interpolation`**: every braced template site (operationHeaders, pubsubTopic, object-form sourceArgs values, and other interpolator consumers) understands `??` / `?!`, including after `->first` / `->last` / `->size`, nested fallbacks, and path or literal RHS values. Mesh-only `:default` and `|` modifiers keep working for backward compatibility.
+- **`@graphql-mesh/string-interpolation`**: every braced template site (operationHeaders, pubsubTopic, object-form sourceArgs values, and other interpolator consumers) understands `??` / `?!`, including after `->first` / `->last` / `->size`, nested fallbacks, and path or literal RHS values (quoted strings, JSON numbers with exponents, and JSON objects/arrays). Mesh-only `:default` and `|` modifiers keep working for backward compatibility; a top-level `:default` colon before `??` / `?!` stays the legacy default text. `parseInterpolationStrings` / `getInterpolationKeys` also collect selection keys from fallback RHS paths.
 
 ### Migration
 

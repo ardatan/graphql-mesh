@@ -37,24 +37,43 @@ describe('splitFallbackOperator / applyFallbackOperator', () => {
       left: '$env.API_HOST',
       op: '??',
       right: '"localhost"',
+      opIndex: 14,
     });
     expect(splitFallbackOperator('$args.x ?! null')).toEqual({
       left: '$args.x',
       op: '?!',
       right: 'null',
+      opIndex: 8,
     });
     expect(splitFallbackOperator('$env.X ?? "http://localhost:4000"')).toEqual({
       left: '$env.X',
       op: '??',
       right: '"http://localhost:4000"',
+      opIndex: 7,
     });
     expect(splitFallbackOperator('$a ?? $b ?? "c"')).toEqual({
       left: '$a',
       op: '??',
       right: '$b ?? "c"',
+      opIndex: 3,
     });
     expect(splitFallbackOperator('$(a ?? b)')).toBeNull();
     expect(splitFallbackOperator('$env.API_HOST')).toBeNull();
+  });
+
+  it('does not treat a dotted path apostrophe as a string quote', () => {
+    expect(splitFallbackOperator('$request.headers.x\'tenant->first ?? "default"')).toEqual({
+      left: "$request.headers.x'tenant->first",
+      op: '??',
+      right: '"default"',
+      opIndex: 33,
+    });
+    expect(splitFallbackOperator('$request.headers[\'x-tenant\'] ?? "default"')).toEqual({
+      left: "$request.headers['x-tenant']",
+      op: '??',
+      right: '"default"',
+      opIndex: 29,
+    });
   });
 
   it('applies ?? on null/undefined and ?! only on undefined', () => {

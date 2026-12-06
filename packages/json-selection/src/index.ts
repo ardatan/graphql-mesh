@@ -9,6 +9,7 @@ export {
 } from './selection.js';
 export { NO_ARG_ARROW_METHODS, splitArrowMethods, applyArrowMethods } from './arrow-methods.js';
 export {
+  canStartStringLiteral,
   splitFallbackOperator,
   needsFallback,
   applyFallbackOperator,
