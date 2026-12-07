@@ -316,6 +316,8 @@ describe('parseInterpolationStrings', () => {
     expect(stringInterpolator.parse('{$env.MISSING:localhost}', data)).toBe('localhost');
     expect(stringInterpolator.parse('{$env.API_HOST|uppercase}', data)).toBe('API.EXAMPLE.COM');
     expect(stringInterpolator.parse('{$env.MISSING ?? "hi"|uppercase}', data)).toBe('HI');
+    expect(stringInterpolator.parse('{$env.MISSING ?? "a|b"|uppercase}', data)).toBe('A|B');
+    expect(stringInterpolator.parse("{$env.MISSING ?? 'a|b'|uppercase}", data)).toBe('A|B');
 
     // Apostrophe in a dotted header name does not open quote state before `??`.
     expect(
@@ -359,6 +361,18 @@ describe('parseInterpolationStrings', () => {
     expect(stringInterpolator.parse('{}', {})).toBe('{}');
     expect(stringInterpolator.parse('payload={}', {})).toBe('payload={}');
     expect(stringInterpolator.parse('{missing}', {})).toBe(undefined);
+  });
+
+  it('keeps apostrophes in dotted header names outside quote state', () => {
+    expect(
+      stringInterpolator.parse("{$request.headers.x+'tenant->first|uppercase}", {
+        context: { headers: { "x+'tenant": 'acme' } },
+      }),
+    ).toBe('ACME');
+  });
+
+  it('applies modifiers after literal legacy defaults that contain apostrophes', () => {
+    expect(stringInterpolator.parse("{missing:Tell 'em|uppercase}", {})).toBe("TELL 'EM");
   });
 
   it('preserves quoted pipes in request header names', () => {

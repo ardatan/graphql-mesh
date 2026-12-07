@@ -281,10 +281,13 @@ export class Interpolator {
         fallback != null && (colonIdx < 0 || colonIdx > trimOffset + fallback.opIndex);
       if (useFallback) {
         // `|modifiers` after the whole coalesce (`… ?? "x"|uppercase`) peel from RHS.
-        const leftModifiers = this.getModifiersFromBody(fallback.left);
-        const rightModifiers = this.getModifiersFromBody(fallback.right);
-        const leftBody = this.stripPipeModifiers(fallback.left);
-        const rightBody = this.stripPipeModifiers(fallback.right);
+        // Left is a selection path (quotes only inside brackets). Right may be a
+        // quoted literal, so double quotes still hide `|` / nested coalesce text.
+        const rightMode = this.fallbackPipeQuoteMode(fallback.right);
+        const leftModifiers = this.getModifiersFromBody(fallback.left, 'brackets');
+        const rightModifiers = this.getModifiersFromBody(fallback.right, rightMode);
+        const leftBody = this.stripPipeModifiers(fallback.left, 'brackets');
+        const rightBody = this.stripPipeModifiers(fallback.right, rightMode);
         const { key, arrowMethods } = splitArrowMethods(leftBody);
         return {
           key,
@@ -311,61 +314,99 @@ export class Interpolator {
   }
 
   /**
+   * Index of the first top-level `ch` (`:` or `|`).
+   *
+   * quoteMode:
+   * - `brackets`: quotes count only inside `[...]` (selection paths and legacy
+   *   `:default` text). Dotted apostrophes (`x+'tenant`, `Tell 'em`) stay literal.
+   * - `paths`: `"` opens a literal when it can start one; `'` only inside `[...]`.
+   *   Fallback RHS paths keep dotted apostrophes, while `"a|b"|uppercase` still works.
+   * - `literals`: both quotes open when they can start a literal (single-quoted RHS).
+   */
+  findTopLevelChar(body, ch, quoteMode) {
+    let depth = 0;
+    let bracketDepth = 0;
+    for (let i = 0; i < body.length; i++) {
+      const c = body[i];
+      const prev = i > 0 ? body[i - 1] : undefined;
+      let openQuote = false;
+      if (c === '"' || c === "'") {
+        if (quoteMode === 'brackets') {
+          openQuote = bracketDepth > 0;
+        } else if (quoteMode === 'paths') {
+          openQuote = bracketDepth > 0 || (c === '"' && canStartStringLiteral(prev));
+        } else {
+          openQuote = bracketDepth > 0 || canStartStringLiteral(prev);
+        }
+      }
+      if (openQuote) {
+        const q = c;
+        i++;
+        while (i < body.length && body[i] !== q) {
+          if (body[i] === '\\') i++;
+          i++;
+        }
+        continue;
+      }
+      if (c === '(' || c === '[' || c === '{') {
+        depth++;
+        if (c === '[') {
+          bracketDepth++;
+        }
+      } else if (c === ')' || c === ']' || c === '}') {
+        depth--;
+        if (c === ']') {
+          bracketDepth = Math.max(0, bracketDepth - 1);
+        }
+      } else if (depth === 0 && c === ch) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /**
    * Index of the first unquoted top-level `:` used as Mesh `:default`.
-   * Skips colons inside quotes, brackets, and nested groups.
+   * Selection paths only treat quotes inside `[...]` as strings.
    */
   findTopLevelDefaultColon(body) {
-    let depth = 0;
-    for (let i = 0; i < body.length; i++) {
-      const c = body[i];
-      if ((c === '"' || c === "'") && canStartStringLiteral(i > 0 ? body[i - 1] : undefined)) {
-        const q = c;
-        i++;
-        while (i < body.length && body[i] !== q) {
-          if (body[i] === '\\') i++;
-          i++;
-        }
-        continue;
-      }
-      if (c === '(' || c === '[' || c === '{') depth++;
-      else if (c === ')' || c === ']' || c === '}') depth--;
-      else if (depth === 0 && c === ':') {
-        return i;
-      }
-    }
-    return -1;
+    return this.findTopLevelChar(body, ':', 'brackets');
   }
 
-  /** Index of the first `|` outside quotes / brackets /parens (linear scan). */
-  findPipeModifierIndex(body) {
-    let depth = 0;
-    for (let i = 0; i < body.length; i++) {
-      const c = body[i];
-      if ((c === '"' || c === "'") && canStartStringLiteral(i > 0 ? body[i - 1] : undefined)) {
-        const q = c;
-        i++;
-        while (i < body.length && body[i] !== q) {
-          if (body[i] === '\\') i++;
-          i++;
-        }
-        continue;
-      }
-      if (c === '(' || c === '[' || c === '{') depth++;
-      else if (c === ')' || c === ']' || c === '}') depth--;
-      else if (depth === 0 && c === '|') {
-        return i;
-      }
-    }
-    return -1;
+  /**
+   * Index of the first `|` outside the active quote mode / brackets / parens.
+   * Defaults to selection-path rules (quotes only inside `[...]`).
+   */
+  findPipeModifierIndex(body, quoteMode = 'brackets') {
+    return this.findTopLevelChar(body, '|', quoteMode);
   }
 
-  stripPipeModifiers(body) {
-    const idx = this.findPipeModifierIndex(body);
+  /** Quote mode for a fallback side: paths stay bracket-quoted; leading `'` is a literal. */
+  fallbackPipeQuoteMode(body) {
+    const trimmed = body.trim();
+    if (trimmed.startsWith("'")) {
+      return 'literals';
+    }
+    if (
+      trimmed.startsWith('"') ||
+      trimmed.startsWith('{') ||
+      trimmed.startsWith('[') ||
+      trimmed.startsWith('$') ||
+      trimmed.includes('??') ||
+      trimmed.includes('?!')
+    ) {
+      return 'paths';
+    }
+    return 'brackets';
+  }
+
+  stripPipeModifiers(body, quoteMode = 'brackets') {
+    const idx = this.findPipeModifierIndex(body, quoteMode);
     return (idx > 0 ? body.slice(0, idx) : body).trim();
   }
 
-  getModifiersFromBody(body) {
-    const idx = this.findPipeModifierIndex(body);
+  getModifiersFromBody(body, quoteMode = 'brackets') {
+    const idx = this.findPipeModifierIndex(body, quoteMode);
     if (idx > 0) {
       const strModifiers = body.slice(idx + 1).split(',');
       return strModifiers.map(modifier => this.getModifier(modifier.toLowerCase()));
