@@ -447,8 +447,6 @@ function resolveTemplate(
   return result;
 }
 
-type MeshQsOptions = IStringifyOptions & { jsonStringify?: boolean };
-
 /**
  * Form-urlencoded bodies still use qs. Query params use
  * `serializeConnectQueryParams` (scalars + repeated arrays only); nested object
@@ -461,23 +459,34 @@ const defaultQsOptions: IStringifyOptions = {
 
 /**
  * `http.queryParams` wire encoding: scalars as `k=v`, arrays as repeated `k=v`,
- * null/undefined omitted. Plain objects are skipped (no deepObject / allowDots /
- * auto-JSON); loaders must expand keys or emit `->jsonStringify()` in the
- * selection.
+ * null/undefined omitted. Object values (and object array items) are rejected —
+ * loaders must expand keys or emit `->jsonStringify()` in the selection.
  */
+function connectQueryParamsObjectError(path: string): Error {
+  return new Error(
+    `http.queryParams value at "${path}" evaluated to an object. ` +
+      `Expand object keys in the selection (for example "filter[gt]": $args.filter.gt) ` +
+      `or use ->jsonStringify().`,
+  );
+}
+
 function serializeConnectQueryParams(params: Record<string, any>): string {
   const parts: string[] = [];
   for (const [key, value] of Object.entries(params)) {
     if (value == null) continue;
     if (Array.isArray(value)) {
-      for (const item of value) {
-        if (item == null || typeof item === 'object') continue;
+      for (let i = 0; i < value.length; i++) {
+        const item = value[i];
+        if (item == null) continue;
+        if (typeof item === 'object') {
+          throw connectQueryParamsObjectError(`${key}[${i}]`);
+        }
         parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`);
       }
       continue;
     }
     if (typeof value === 'object') {
-      continue;
+      throw connectQueryParamsObjectError(key);
     }
     parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
   }
@@ -620,17 +629,37 @@ function collectQueryParams(
   const entries = parseQueryParamsEntries(queryParamsSelection);
   const params: Record<string, any> = {};
   for (const [key, expr] of entries) {
+    // `$args` line inside an object mapping spreads GraphQL arguments (same as
+    // a whole-selection bare `$args`); later lines can add static literals.
+    if (key === '$args' && (expr === '$args' || expr === '{$args}')) {
+      for (const [argKey, raw] of Object.entries(vars.args ?? {})) {
+        let value = raw;
+        if (value == null) continue;
+        if (resolveArg) {
+          value = resolveArg(argKey, value);
+        }
+        if (value == null) continue;
+        params[argKey] = value;
+      }
+      continue;
+    }
     const exprTrimmed = expr.trim();
+    // Peel trailing `->jsonStringify()` so resolveArg can restore upstream
+    // names / unwrap oneOf on the object before JSON conversion.
+    const jsonStringify = exprTrimmed.endsWith('->jsonStringify()');
+    const evalExpr = jsonStringify
+      ? exprTrimmed.slice(0, -'->jsonStringify()'.length).trim()
+      : exprTrimmed;
     // Complete `$()` literals (incl. `$({"x":1})`) must hit evalConnectorsExpr before
     // the braced-template check; mixed values like `$("item")-{$args.id}` stay on
     // resolveTemplate. Mesh `{…}` placeholders also use resolveTemplate.
     let value: any;
-    if (isCompleteConnectorsLiteralExpr(exprTrimmed)) {
-      value = evalConnectorsExpr(exprTrimmed, vars);
-    } else if (exprTrimmed.includes('{')) {
-      value = resolveTemplate(exprTrimmed, vars);
+    if (isCompleteConnectorsLiteralExpr(evalExpr)) {
+      value = evalConnectorsExpr(evalExpr, vars);
+    } else if (evalExpr.includes('{')) {
+      value = resolveTemplate(evalExpr, vars);
     } else {
-      value = evalConnectorsExpr(exprTrimmed, vars);
+      value = evalConnectorsExpr(evalExpr, vars);
     }
     if (value == null) continue;
     // Recover oneOf / sanitized input shapes before serializing
@@ -638,8 +667,9 @@ function collectQueryParams(
     if (argNameMatch && resolveArg) {
       value = resolveArg(argNameMatch[1], value);
     }
-    // OData `@alias` JSON encoding is baked by the OData loader as
-    // `"@colors": $args.colors->jsonStringify()` — no transport special case.
+    if (jsonStringify) {
+      value = JSON.stringify(value);
+    }
     params[key] = value;
   }
   return params;
@@ -652,6 +682,11 @@ function parseQueryParamsEntries(selection: string): Array<[string, string]> {
   for (const rawLine of body.split('\n')) {
     const line = rawLine.trim().replace(/,$/, '');
     if (!line || line.startsWith('#')) continue;
+    // Bare `$args` / `{$args}` line = spread GraphQL args into the mapping.
+    if (line === '$args' || line === '{$args}') {
+      entries.push(['$args', '$args']);
+      continue;
+    }
     let key: string;
     let expr: string;
     if (line.startsWith('"') || line.startsWith("'")) {
@@ -1079,7 +1114,8 @@ export type ConnectFieldResolverOptions = {
   globalFetch?: MeshFetch;
   log?: HiveLogger;
   timeout?: number;
-  queryStringOptions?: MeshQsOptions;
+  /** qs options for form-urlencoded request bodies only (not queryParams). */
+  queryStringOptions?: IStringifyOptions;
   odata?: ConnectODataOptions;
   /**
    * Arbitrary map exposed as `$config` / `{$config…}` in Connect HTTP templates
@@ -1375,7 +1411,7 @@ export function addConnectFieldResolver(
   const source = connectArgs.source ? sources.get(connectArgs.source) : undefined;
   const picked = pickHttp(connectArgs.http);
   // Schema/field qs + timeout come from `@transport(options:)` / serve-time entry.
-  const queryStringOptions: MeshQsOptions = { ...opts.queryStringOptions };
+  const queryStringOptions: IStringifyOptions = { ...opts.queryStringOptions };
   const timeout = opts.timeout;
   const expandNavProps = Boolean(opts.odata?.expandNavProps);
   const odataBatchFetch = opts.odata?.batchFetch;

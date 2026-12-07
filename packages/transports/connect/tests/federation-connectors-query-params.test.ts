@@ -198,7 +198,7 @@ describe('Federation Connectors queryParams object mapping', () => {
     expect(urls[0]).toContain('created%5Blt%5D=10');
   });
 
-  it('omits unexpanded object queryParams values', async () => {
+  it('errors when an unexpanded object is used as a queryParams value', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `
       ${CONNECTOR_DIRECTIVES}
@@ -240,10 +240,58 @@ describe('Federation Connectors queryParams object mapping', () => {
         }
       `),
     });
-    expect(result.errors).toBeUndefined();
-    const decoded = decodeURIComponent(urls[0]);
-    expect(decoded).not.toContain('created[gt]');
-    expect(decoded).not.toContain('created=');
+    expect(urls).toHaveLength(0);
+    expect(result.errors?.length).toBeGreaterThan(0);
+    expect(result.errors?.[0]?.message).toMatch(
+      /http\.queryParams value at "created" evaluated to an object/,
+    );
+  });
+
+  it('errors when an array queryParams item is an object', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      type Query {
+        search(items: [CreatedInput]): [Pet]
+          @connect(
+            source: "api"
+            http: { GET: "/search", queryParams: "{ items: $args.items }" }
+            selection: "name"
+          )
+      }
+
+      input CreatedInput {
+        gt: Int
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([{ name: 'Bob' }]);
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          search(items: [{ gt: 1 }]) {
+            name
+          }
+        }
+      `),
+    });
+    expect(urls).toHaveLength(0);
+    expect(result.errors?.[0]?.message).toMatch(
+      /http\.queryParams value at "items\[0\]" evaluated to an object/,
+    );
   });
 
   it('repeats baked ids[] keys without double brackets', async () => {
@@ -402,7 +450,7 @@ describe('Federation Connectors queryParams object mapping', () => {
     expect(decoded).toContain('mixed=item-42');
   });
 
-  it('evaluates $() object literals and $.fields in match arms before braced templates', async () => {
+  it('errors on bare $() object literals in queryParams (use ->jsonStringify)', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `
       ${CONNECTOR_DIRECTIVES}
@@ -447,12 +495,10 @@ describe('Federation Connectors queryParams object mapping', () => {
         }
       `),
     });
-    expect(result.errors).toBeUndefined();
-    const decoded = decodeURIComponent(urls[0]);
-    // Object `$()` values without ->jsonStringify() are omitted (no deepObject flatten).
-    expect(decoded).not.toContain('filter[x]=1');
-    expect(decoded).not.toContain('filter=');
-    expect(decoded).toContain('who=alice');
+    expect(urls).toHaveLength(0);
+    expect(result.errors?.[0]?.message).toMatch(
+      /http\.queryParams value at "filter" evaluated to an object/,
+    );
   });
 
   it('encodes baked tags[] keys with UTF-8 percent-encoding', async () => {

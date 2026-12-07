@@ -761,17 +761,20 @@ export async function getJSONSchemaOptionsFromOpenAPIOptions(
             if (paramObj.name in queryParams) {
               paramObj.required = false;
               if (!paramObj.schema?.default) {
-                paramObj.schema = paramObj.schema || {
-                  type: 'string',
+                // Clone before writing defaults: dereferenced OAS may share one
+                // schema object across parameters (mutating would leak defaults).
+                paramObj.schema = {
+                  ...(paramObj.schema || { type: 'string' }),
                 };
                 paramObj.required = false;
                 paramObj.schema.nullable = true;
                 const valueFromQueryParams = queryParams[paramObj.name];
                 // Static option values become GraphQL arg defaults so overlapping
                 // keys need not also be stamped on `@source` queryParams.
+                // Skip `{…}` / `$…` interpolations (those stay on `@source`).
                 if (
                   (typeof valueFromQueryParams === 'string' &&
-                    !valueFromQueryParams.includes('{')) ||
+                    !/[{$]/.test(valueFromQueryParams)) ||
                   typeof valueFromQueryParams === 'number' ||
                   typeof valueFromQueryParams === 'boolean'
                 ) {

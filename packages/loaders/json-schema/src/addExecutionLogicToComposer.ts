@@ -30,6 +30,7 @@ import {
 } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, MapperKind, mapSchema } from '@graphql-tools/utils';
 import {
+  applyStaticQueryParamArgDefaults,
   bakeEnumRootSelection,
   bakeInputBodySelection,
   buildConnectHttpArgs,
@@ -191,6 +192,9 @@ export function addExecutionDirectivesToComposer(
     connectSelection,
   }: AddExecutionLogicToComposerOptions,
 ) {
+  // Static loader queryParams → GraphQL arg defaults for mapped keys (so
+  // `@source` can drop those keys without losing omitted-arg values).
+  applyStaticQueryParamArgDefaults(operations, queryParams);
   const selectionLimit = resolveConnectSelectionLimit(connectSelection, log);
   log.debug(`Attaching execution directives to the schema`);
   type PendingLinks = {
@@ -549,6 +553,9 @@ ${operationConfig.description || ''}
         // QS styles bake into queryParams (incl. form+explode `@oneOf` branches).
         queryStringOptions: operationConfig.queryStringOptions ?? queryStringOptions,
         bodySelection: inferBodySelection(operationConfig),
+        // Unmapped static loader keys (stripped from `@source` because another
+        // op maps them) still need a literal on this operation.
+        loaderQueryParams: queryParams,
       });
       field.directives.push({
         name: 'connect',

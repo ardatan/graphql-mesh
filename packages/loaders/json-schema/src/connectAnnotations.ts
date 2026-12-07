@@ -812,14 +812,27 @@ export function buildQueryParamsSelection(
       }
     }
 
-    // explode:false / form style arrays → comma-joined list
+    // explode:false / form style arrays → comma-joined list.
+    // Per-parameter comma stays joinNotNull even when loader jsonStringify is on.
+    // Loader-level comma + jsonStringify keeps a single JSON string value.
     if (arrayFormat === 'comma' && argType === 'array') {
-      lines.push(`  ${formatQueryParamKey(queryParam)}: $args.${argName}->joinNotNull(",")`);
+      if (queryStringOptions?.jsonStringify && paramOpts?.arrayFormat !== 'comma') {
+        lines.push(`  ${formatQueryParamKey(queryParam)}: $args.${argName}->jsonStringify()`);
+      } else {
+        lines.push(`  ${formatQueryParamKey(queryParam)}: $args.${argName}->joinNotNull(",")`);
+      }
       continue;
     }
     // `arrayFormat: 'brackets'` → bake empty brackets into the key.
+    // With jsonStringify, the JSON string rides under the baked `[]` key.
     if (arrayFormat === 'brackets' && argType === 'array') {
-      lines.push(`  ${formatQueryParamKey(`${queryParam}[]`)}: $args.${argName}`);
+      if (queryStringOptions?.jsonStringify) {
+        lines.push(
+          `  ${formatQueryParamKey(`${queryParam}[]`)}: $args.${argName}->jsonStringify()`,
+        );
+      } else {
+        lines.push(`  ${formatQueryParamKey(`${queryParam}[]`)}: $args.${argName}`);
+      }
       continue;
     }
     // Loader-level jsonStringify → one JSON string value (objects / arrays).
@@ -1490,6 +1503,99 @@ function extractTopLevelSelectionFields(selection: string): Array<[string, strin
   return fields;
 }
 
+/**
+ * True when a loader `queryParams` option value is a plain static default
+ * (not `{env.X}` / `$env.X` interpolation).
+ */
+export function isStaticQueryParamOptionValue(
+  value: string | number | boolean | undefined,
+): value is string | number | boolean {
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return true;
+  }
+  return typeof value === 'string' && !/[{$]/.test(value);
+}
+
+/**
+ * Install loader `queryParams` static overlaps as GraphQL arg defaults so
+ * omitting the arg still sends the configured value after the key is removed
+ * from `@source`.
+ */
+export function applyStaticQueryParamArgDefaults(
+  operations: ReadonlyArray<{
+    queryParamArgMap?: Record<string, string>;
+    argTypeMap?: Record<
+      string,
+      string | { type?: string; default?: unknown; [k: string]: unknown }
+    >;
+  }>,
+  queryParams?: Record<string, string | number | boolean>,
+): void {
+  if (!queryParams || !Object.keys(queryParams).length) {
+    return;
+  }
+  for (const op of operations) {
+    const map = op.queryParamArgMap;
+    if (!map) continue;
+    op.argTypeMap = op.argTypeMap || {};
+    for (const [paramName, argName] of Object.entries(map)) {
+      if (!(paramName in queryParams)) continue;
+      const value = queryParams[paramName];
+      if (!isStaticQueryParamOptionValue(value)) continue;
+      const existing = op.argTypeMap[argName];
+      if (typeof existing === 'object' && existing && existing.default !== undefined) {
+        continue;
+      }
+      if (typeof existing === 'object' && existing) {
+        op.argTypeMap[argName] = { ...existing, default: value };
+      } else {
+        op.argTypeMap[argName] = { type: 'string', default: value };
+      }
+    }
+  }
+}
+
+/**
+ * Static loader `queryParams` keys stripped from `@source` because some other
+ * operation maps them must still appear on operations that do not map the key.
+ * Append `$()` literals onto that operation's connect queryParams selection.
+ */
+export function mergeUnmappedStaticQueryParams(
+  selection: string | undefined,
+  queryParams: Record<string, string | number | boolean> | undefined,
+  queryParamArgMap: Record<string, string> | undefined,
+): string | undefined {
+  if (!queryParams || !Object.keys(queryParams).length) {
+    return selection;
+  }
+  const extras: string[] = [];
+  for (const [key, value] of Object.entries(queryParams)) {
+    if (queryParamArgMap && key in queryParamArgMap) continue;
+    if (!isStaticQueryParamOptionValue(value)) continue;
+    extras.push(`  ${formatQueryParamKey(key)}: $(${JSON.stringify(value)})`);
+  }
+  if (!extras.length) {
+    return selection;
+  }
+  if (!selection) {
+    return `{\n${extras.join('\n')}\n}`;
+  }
+  const trimmed = selection.trim();
+  if (trimmed === '$args' || trimmed === '{$args}') {
+    // Keep arg spread and append static literals the shared `@source` no longer has.
+    return `{\n  $args\n${extras.join('\n')}\n}`;
+  }
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    const inner = trimmed.slice(1, -1).replace(/\s*$/, '');
+    const body = inner.trim().length
+      ? `${inner.replace(/\s*$/, '')}\n${extras.join('\n')}`
+      : extras.join('\n');
+    return `{\n${body}\n}`;
+  }
+  // Single-line mappings: wrap with object literal + extras.
+  return `{\n  ${trimmed}\n${extras.join('\n')}\n}`;
+}
+
 export function buildConnectHttpArgs(opts: {
   httpMethod: string;
   path: string;
@@ -1505,6 +1611,8 @@ export function buildConnectHttpArgs(opts: {
   argTypeMap?: Record<string, { type?: string }>;
   queryStringOptions?: { allowDots?: boolean; arrayFormat?: string; jsonStringify?: boolean };
   bodySelection?: string;
+  /** Loader-wide queryParams — static unmapped keys are merged onto this op. */
+  loaderQueryParams?: Record<string, string | number | boolean>;
 }): Record<string, unknown> {
   const method = opts.httpMethod.toUpperCase();
   const http: Record<string, unknown> = {
@@ -1514,11 +1622,15 @@ export function buildConnectHttpArgs(opts: {
   if (headers) {
     http.headers = headers;
   }
-  const queryParams = buildQueryParamsSelection(
+  const queryParams = mergeUnmappedStaticQueryParams(
+    buildQueryParamsSelection(
+      opts.queryParamArgMap,
+      opts.queryStringOptionsByParam,
+      opts.argTypeMap,
+      opts.queryStringOptions,
+    ),
+    opts.loaderQueryParams,
     opts.queryParamArgMap,
-    opts.queryStringOptionsByParam,
-    opts.argTypeMap,
-    opts.queryStringOptions,
   );
   if (queryParams) {
     http.queryParams = queryParams;

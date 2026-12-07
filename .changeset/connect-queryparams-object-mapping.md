@@ -9,13 +9,13 @@ Connect `http.queryParams` evaluates as an object mapping: bare `$args`, named f
 
 Runtime serialization is scalars and repeated arrays only. Nested object flattening (`deepObject` / `allowDots`), global `jsonStringify`, OData `@alias` auto-JSON, qs `charset` / `indices` / `arrayFormat` for queryParams are no longer applied in the transport. OpenAPI / JSON Schema / OData loaders bake those shapes into the selection instead (`"filter[gt]": $args.filter.gt`, `"ids[]": $args.ids`, `->joinNotNull(",")`, `->jsonStringify()`).
 
-Loaders also omit loader `queryParams` option keys that an operation already maps to `$args` from `@source`, and set GraphQL argument defaults for those static overlaps so omitted args still send the default without duplicate query keys.
+Loaders also omit loader `queryParams` option keys that an operation already maps to `$args` from `@source`, and set GraphQL argument defaults for those static overlaps so omitted args still send the default without duplicate query keys. Operations that do not map a static key still get a `$()` literal on their `@connect` queryParams when another operation caused the key to leave `@source`.
 
 ### Migration
 
 0.x: this is a breaking behavior change on a minor.
 
-1. Regenerate subgraphs from OpenAPI / JSON Schema / OData so queryParams selections carry expanded keys and methods. Hand-written SDL that relied on runtime deepObject flatten, `@alias` JSON, or `queryStringOptions` for queryParams must be updated the same way.
+1. Regenerate / recompose subgraphs from OpenAPI / JSON Schema / OData so queryParams selections carry expanded keys and methods. **Old supergraphs that still emit unexpanded object values such as `filter: $args.filter` (or object items inside arrays) now fail the request** with an error naming the queryParams key/path (`http.queryParams value at "filter" evaluated to an object`). They are not silently dropped. After recompose, loaders emit expanded leaves (`"filter[gt]": $args.filter.gt`) or `->jsonStringify()` instead. Hand-written SDL that relied on runtime deepObject flatten, `@alias` JSON, or `queryStringOptions` for queryParams must be updated the same way before deploy.
 
 2. Update Connect `queryParams` selections that relied on field-level keys replacing earlier source keys. Matching keys from source and connect now both appear in the URL. Prefer:
 

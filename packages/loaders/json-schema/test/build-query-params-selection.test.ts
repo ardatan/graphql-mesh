@@ -1,5 +1,7 @@
 import {
+  applyStaticQueryParamArgDefaults,
   buildQueryParamsSelection,
+  mergeUnmappedStaticQueryParams,
   queryParamsForSourceDirective,
 } from '../src/connectAnnotations.js';
 
@@ -267,5 +269,74 @@ describe('queryParamsForSourceDirective', () => {
         { queryParamArgMap: { limit: 'limit' } },
       ]),
     ).toEqual({ limit: '{env.LIMIT}' });
+  });
+});
+
+describe('loader queryParams never leave bare object args', () => {
+  it('expands object args with known properties instead of filter: $args.filter', () => {
+    const selection = buildQueryParamsSelection({ filter: 'filter' }, undefined, {
+      filter: {
+        type: 'object',
+        properties: {
+          gt: { type: 'integer' },
+          lt: { type: 'integer' },
+        },
+      },
+    });
+    expect(selection).toContain('"filter[gt]": $args.filter.gt');
+    expect(selection).toContain('"filter[lt]": $args.filter.lt');
+    expect(selection).not.toMatch(/(^|\n)\s*filter:\s*\$args\.filter\s*(\n|$)/);
+  });
+
+  it('jsonStringify wins over bare object expand', () => {
+    const selection = buildQueryParamsSelection(
+      { filter: 'filter' },
+      undefined,
+      {
+        filter: {
+          type: 'object',
+          properties: { gt: { type: 'integer' } },
+        },
+      },
+      { jsonStringify: true },
+    );
+    expect(selection).toContain('filter: $args.filter->jsonStringify()');
+    expect(selection).not.toContain('"filter[gt]"');
+  });
+
+  it('brackets + jsonStringify keeps JSON under the baked [] key', () => {
+    const selection = buildQueryParamsSelection(
+      { ids: 'ids' },
+      undefined,
+      { ids: { type: 'array' } },
+      { arrayFormat: 'brackets', jsonStringify: true },
+    );
+    expect(selection).toContain('"ids[]": $args.ids->jsonStringify()');
+  });
+});
+
+describe('applyStaticQueryParamArgDefaults / mergeUnmappedStaticQueryParams', () => {
+  it('sets GraphQL arg defaults for static loader overlaps', () => {
+    const ops = [
+      {
+        queryParamArgMap: { limit: 'limit' },
+        argTypeMap: { limit: { type: 'integer' } },
+      },
+    ];
+    applyStaticQueryParamArgDefaults(ops, { limit: 10, tenant: '$env.TENANT' });
+    expect(ops[0].argTypeMap.limit).toEqual({ type: 'integer', default: 10 });
+  });
+
+  it('merges static unmapped keys onto connect queryParams', () => {
+    expect(
+      mergeUnmappedStaticQueryParams(
+        '{\n  limit: $args.limit\n}',
+        { api_key: 'secret', limit: 1 },
+        { limit: 'limit' },
+      ),
+    ).toContain('api_key: $("secret")');
+    expect(mergeUnmappedStaticQueryParams('$args', { api_key: 'secret' }, undefined)).toContain(
+      '$args',
+    );
   });
 });
