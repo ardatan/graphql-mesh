@@ -767,16 +767,17 @@ export function evalMatchMethod(
   let fallback: any;
   for (const group of groups) {
     const inner = group.slice(1, -1).trim();
-    // [@, value] default arm - `[@, @]` means pass through the unmatched left value.
-    if (inner.startsWith('@')) {
-      const comma = findTopLevelComma(inner);
+    const comma = findTopLevelComma(inner);
+    // [@, value] default arm only for bare `@` (`[@, @]` passes through left).
+    // `@.path` / `@[…]` are normal match keys against the map/filter element.
+    const keyRaw = comma >= 0 ? inner.slice(0, comma).trim() : inner.trim();
+    if (keyRaw === '@') {
       const valueRaw = comma >= 0 ? inner.slice(comma + 1).trim() : 'null';
       fallback = valueRaw === '@' ? left : parseMatchValue(valueRaw, root, extras, vars);
       continue;
     }
-    const comma = findTopLevelComma(inner);
     if (comma < 0) continue;
-    const key = parseMatchValue(inner.slice(0, comma).trim(), root, extras, vars);
+    const key = parseMatchValue(keyRaw, root, extras, vars);
     const value = parseMatchValue(inner.slice(comma + 1).trim(), root, extras, vars);
     if (Object.is(key, left) || key === left || String(key) === String(left)) {
       return value;

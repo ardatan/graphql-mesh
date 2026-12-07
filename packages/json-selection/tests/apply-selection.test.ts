@@ -179,6 +179,31 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
         extras,
       ),
     ).toEqual(['ok']);
+    // `@.path` match keys compare against the left value; bare `@` stays the fallback.
+    expect(
+      applySelection(
+        '$.items->map(@.code->match([@.expected, "yes"], [@, "no"]))',
+        {
+          items: [
+            { code: 1, expected: 1 },
+            { code: 2, expected: 9 },
+          ],
+        },
+        extras,
+      ),
+    ).toEqual(['yes', 'no']);
+    expect(
+      applySelection(
+        '$.items->filter(@.code->match([@.expected, true], [@, false]))',
+        {
+          items: [
+            { code: 1, expected: 1 },
+            { code: 2, expected: 9 },
+          ],
+        },
+        extras,
+      ),
+    ).toEqual([{ code: 1, expected: 1 }]);
   });
 
   it('struct union field0 is false when reply has no success field', () => {
