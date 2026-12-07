@@ -9,8 +9,8 @@
       "implementers": {
         "intro": "On each annotated field resolve, compute an identity key from `identifier` (Mesh string interpolation over context, args, env, and request headers) or, for legacy schemas, from viewer identity plus `identityArgs`. Apply optional array-length cost, then allow or reject according to `max` / `window`. On reject, return a GraphQL field error using `message` when set (also interpolated).",
         "compose": "Preserve `@rateLimit` and its args on the Supergraph.",
-        "runtime": "Enforce before or around the field resolver. Evaluate `identifier` with Mesh string interpolation (`{$request.headers...->first}`, `{$args...}`, `{$context...}`, `{$env...}`, `??` / `?!`). Track counts per identity key for the window; exceeding `max` fails the field. When `identifier` is set it is the whole bucket key (do not silently prepend a separate viewer id).",
-        "validation": "When enforcing, require a positive `max` and a parseable `window`. When `identifier` is set, treat it as the full identity key. `identityArgs` / `arrayLengthField`, when present without `identifier` (legacy), must name existing field arguments."
+        "runtime": "Enforce before or around the field resolver. Evaluate `identifier` with Mesh string interpolation (`{$request.headers...->first}`, `{$args...}`, `{$context...}`, `{$env...}`, `??` / `?!`). Track counts per field and identity key for the window; exceeding `max` fails the field. When `identifier` is set it is the whole bucket key: do not prepend default viewer identity or append `identityArgs`. Hash stored cache keys so credentials used as identifiers are not persisted in plain text.",
+        "validation": "When enforcing, require a positive `max` and a parseable `window`. When `identifier` is set, treat it as the full identity key. Without `identifier`, legacy `identityArgs` must name existing field arguments. `arrayLengthField`, when present, must name an existing array argument and applies with or without `identifier`."
       },
       "args": {
         "max": {
@@ -33,7 +33,7 @@
           "defaults": "Optional.",
           "constraints": "Client-facing error message when limited. Uses the same Mesh interpolation context as `identifier`: args, context, env, request headers and `??` / `?!` fallbacks.",
           "authors": "Select explicit safe fields such as `{$args.q}` or a public request header. Do not copy secret headers or the resolved bucket key into client-facing text.",
-          "implementers": "Interpolate with Mesh string interpolation, then attach to the GraphQL error on reject. Do not inject a variable containing the resolved identifier into message templates.",
+          "implementers": "Interpolate with Mesh string interpolation, even when the identifier resolves to an empty string, then attach to the GraphQL error on reject. Pass original field args without injecting or overwriting an argument named `identifier`. Do not add a variable containing the resolved bucket key to message templates.",
           "example": "message: \"Too many searches for {$args.q}\""
         },
         "identifier": {

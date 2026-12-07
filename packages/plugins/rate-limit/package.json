@@ -42,10 +42,12 @@
     "@graphql-mesh/utils": "^0.107.3",
     "@graphql-tools/utils": "^13.2.3",
     "@whatwg-node/promise-helpers": "^2.0.2",
+    "picomatch": "^4.0.7",
     "tslib": "^2.4.0"
   },
   "devDependencies": {
     "@envelop/core": "^6.0.1",
+    "@types/picomatch": "^4.0.3",
     "graphql": "17.1.0"
   },
   "publishConfig": {
