@@ -561,8 +561,8 @@ describe('rebuildOpenInputObjects', () => {
   });
 });
 
-describe('OData path encode mix (_odataId raw, args encoded)', () => {
-  it('keeps _odataId unencoded while encoding sibling {$args} in absolute templates', async () => {
+describe('OData path encode mix (absolute URL raw, args encoded)', () => {
+  it('keeps absolute entity URL unencoded while encoding sibling {$args}', async () => {
     const sdl = /* GraphQL */ `
       ${CONNECTOR_DIRECTIVES}
 

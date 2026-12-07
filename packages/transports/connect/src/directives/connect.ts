@@ -238,19 +238,20 @@ export function getConnectArgsFromNode(node: {
  * expression value is percent-encoded - Apollo URLPathTemplate semantics - so
  * values like `1?admin=true` cannot break out of a path segment. Leave
  * `encodeValues` off for `@source` baseURL (host/port) and header values.
+ *
+ * Absolute `http(s)://` values are request targets (e.g. OData `@odata.id`
+ * follow-ups in `{$this._odataId}/children`), not path segments - leave them
+ * raw so they are not percent-encoded under the source baseURL.
  */
-function shouldSkipPathEncode(path: string, skipEncode?: (path: string) => boolean): boolean {
+function shouldSkipPathEncode(
+  path: string,
+  value: string,
+  skipEncode?: (path: string) => boolean,
+): boolean {
   if (skipEncode?.(path)) {
     return true;
   }
-  // Shared interpolator keeps Connectors `$this` / `$root`; Mesh form drops `$`.
-  // `_odataId` holds a full URL / entity id path - must not be percent-encoded so
-  // templates like `{$this._odataId}/children` stay absolute (or slash-preserving)
-  // instead of becoming one percent-encoded segment under the source baseURL.
-  const meshPath = path.startsWith('$') ? path.slice(1) : path;
-  return (
-    /^(this|root)\._odataId\b/.test(meshPath) || /^(this|root)\[['"]_odataId['"]\]/.test(meshPath)
-  );
+  return /^https?:\/\//i.test(value);
 }
 
 /** Mesh / Connectors path modifier: `{args.title|preEncoded}` / `{$args.title|preEncoded}`. */
@@ -360,7 +361,7 @@ function resolveTemplate(
     return isEmptyTemplateValue(interpolated) ? '' : stringifyTemplateValue(interpolated);
   }
   // Encode each `{expr}` replacement individually (not the whole URL).
-  // Absolute `@odata.id` follow-ups keep `_odataId` as a raw URL segment.
+  // Absolute http(s) values stay raw so they can replace the request URL.
   const expanded = stringInterpolator.expandOutsideBraces(template);
   const rules = stringInterpolator.parseRules(expanded);
   if (!rules.length) {
@@ -380,7 +381,7 @@ function resolveTemplate(
     const value = stringInterpolator.parse(placeholder, interpolateArgs);
     if (!isEmptyTemplateValue(value)) {
       const asString = stringifyTemplateValue(value);
-      result += shouldSkipPathEncode(cleanPath, options.skipEncode)
+      result += shouldSkipPathEncode(cleanPath, asString, options.skipEncode)
         ? asString
         : encodePathTemplateValue(asString, { allowPreEncoded });
     }
@@ -1514,7 +1515,7 @@ export function addConnectFieldResolver(
     // `{$this._odataId}/Nav` when `@odata.id` has a trailing slash → `…//Nav`.
     // Collapse those (keep `https://`).
     const collapseExtraSlashes = (u: string) => u.replace(/([^:])\/{2,}/g, '$1/');
-    // Path templates percent-encode expression values; `_odataId` stays raw (full URL).
+    // Path templates percent-encode segment values; absolute http(s) inserts stay raw.
     // Absolute connector URLs skip baseURL join.
     // Match Mesh httpOperation (`urlJoin(base, path)`): empty base keeps relative paths
     // so test mocks like `fetch('pets/1')` keep working.

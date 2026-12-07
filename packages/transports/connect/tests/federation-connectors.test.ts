@@ -599,11 +599,11 @@ describe('Federation Connectors HTTP / templates', () => {
     expect(urls).toEqual(['http://localhost:3000/pet/1%3Fadmin%3Dtrue']);
   });
 
-  it('keeps absolute {$this._odataId} path templates unencoded (OData @odata.id follow-ups)', async () => {
-    // Nested Connect paths like `{$this._odataId}/children` must use the absolute
-    // entity URL as-is. Encoding it as one path segment under baseURL yields 404s.
+  it('keeps absolute http(s) path inserts unencoded (not field-name special-cased)', async () => {
+    // Any expression that resolves to an absolute URL must stay raw so
+    // `{$this.entityUrl}/children` is a follow-up request, not one encoded segment.
     const urls: string[] = [];
-    const odataId = 'http://127.0.0.1:46137/users/user-ada/drives/drive-1/root';
+    const entityUrl = 'http://127.0.0.1:46137/users/user-ada/drives/drive-1/root';
     const sdl = /* GraphQL */ `
       ${CONNECTOR_DIRECTIVES}
       schema @source(name: "Graph", http: { baseURL: "http://127.0.0.1:9999" }) {
@@ -615,17 +615,17 @@ describe('Federation Connectors HTTP / templates', () => {
           @connect(
             source: "Graph"
             http: { GET: "/drives/drive-1/root" }
-            selection: "id _odataId: $->get(\\"@odata.id\\")"
+            selection: "id entityUrl: $->get(\\"@odata.id\\")"
           )
       }
 
       type DriveItem {
         id: String
-        _odataId: String
+        entityUrl: String
         children: [DriveItem]
           @connect(
             source: "Graph"
-            http: { GET: "{$this._odataId}/children" }
+            http: { GET: "{$this.entityUrl}/children" }
             selection: "$.value { id }"
           )
       }
@@ -634,7 +634,7 @@ describe('Federation Connectors HTTP / templates', () => {
       globalFetch: (async (url: string) => {
         urls.push(String(url));
         if (String(url).endsWith('/drives/drive-1/root')) {
-          return Response.json({ id: 'root', '@odata.id': odataId });
+          return Response.json({ id: 'root', '@odata.id': entityUrl });
         }
         return Response.json({ value: [{ id: 'child-1' }] });
       }) as any,
@@ -656,7 +656,7 @@ describe('Federation Connectors HTTP / templates', () => {
     expect(result.data).toEqual({
       root: { id: 'root', children: [{ id: 'child-1' }] },
     });
-    expect(urls[1]).toBe(`${odataId}/children`);
+    expect(urls[1]).toBe(`${entityUrl}/children`);
     expect(urls[1]).not.toContain(encodeURIComponent('http://'));
     expect(urls[1]).not.toContain('http://127.0.0.1:9999/http');
   });
