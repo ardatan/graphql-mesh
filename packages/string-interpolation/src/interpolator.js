@@ -1099,7 +1099,8 @@ export class Interpolator {
       // `$this` is an alias of `root` (the parent object), not a `this` property.
       if (/^\$this(?:[.[]|$)/.test(prop)) {
         propData = lodashGet(data, 'root' + prop.slice(5));
-      } else if (/^\$(?:env|args|context)(?:[.[]|$)/.test(prop)) {
+      } else if (/^\$(?:env|args|context|config|batch)(?:[.[]|$)/.test(prop)) {
+        // `$config` / `$batch` match selectionVarsFromData + toConnectorsEvalPath.
         propData = lodashGet(data, prop.slice(1));
       }
     }

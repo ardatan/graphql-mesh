@@ -132,6 +132,28 @@ describe('parseInterpolationStrings', () => {
     ).toBe('explicit');
   });
 
+  it('supports $config and $batch aliases alongside config and batch', () => {
+    const data = {
+      config: { tenant: 'acme', apiKey: 'secret', nested: { key: 'val' }, 'a.b': 'bracketed' },
+      batch: { ids: ['1', '2'] },
+    };
+    expect(stringInterpolator.parse('/{$config.tenant}/items', data)).toBe('/acme/items');
+    expect(stringInterpolator.parse('/{config.tenant}/items', data)).toBe('/acme/items');
+    expect(stringInterpolator.parse('{$config.apiKey}', data)).toBe('secret');
+    expect(stringInterpolator.parse('{$config.nested.key}', data)).toBe('val');
+    expect(stringInterpolator.parse("{$config['a.b']}", data)).toBe('bracketed');
+    expect(stringInterpolator.parse('{$config}', data)).toEqual(data.config);
+    expect(stringInterpolator.parse('{$batch.ids->first}', data)).toBe('1');
+    expect(stringInterpolator.parse('{batch.ids->size}', data)).toBe(2);
+    expect(stringInterpolator.parse('{$config.MISSING}', data)).toBeUndefined();
+    expect(
+      stringInterpolator.parse('{$config.X}', {
+        $config: { X: 'explicit' },
+        config: { X: 'fallback' },
+      }),
+    ).toBe('explicit');
+  });
+
   it('supports $context and $this aliases alongside context and root', () => {
     const data = {
       context: { locale: 'tr', headers: { 'x-tenant': 'acme' }, 'a.b': 'bracketed' },
