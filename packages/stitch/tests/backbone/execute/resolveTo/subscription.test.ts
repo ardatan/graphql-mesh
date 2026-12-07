@@ -8,6 +8,7 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import { MemPubSub } from '@graphql-hive/pubsub';
+import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/utils';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { isAsyncIterable } from '@graphql-tools/utils';
 import { BackboneStatus, getBackboneStatus } from '../../../../src/backbone/backboneStatus';
@@ -21,25 +22,7 @@ import {
 import { stitchSchemas } from '../../../../src/stitchSchemas';
 import { variableValuesForSubscription } from '../../../../src/variableValues';
 
-const RESOLVE_TO_TYPEDEFS = /* GraphQL */ `
-  scalar ResolveToSourceArgs
-  directive @resolveTo(
-    requiredSelectionSet: String
-    sourceName: String
-    sourceTypeName: String
-    sourceFieldName: String
-    sourceSelectionSet: String
-    sourceArgs: ResolveToSourceArgs
-    keyField: String
-    keysArg: String
-    valueKeyField: String
-    pubsubTopic: String
-    filterBy: String
-    additionalArgs: ResolveToSourceArgs
-    result: String
-    resultType: String
-  ) on FIELD_DEFINITION
-`;
+const RESOLVE_TO_TYPEDEFS = RESOLVE_TO_DIRECTIVE_SDL;
 
 function assertAsyncIterable<T>(value: unknown): asserts value is AsyncIterable<T> {
   expect(isAsyncIterable(value)).toBe(true);

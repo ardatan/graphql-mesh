@@ -11,7 +11,7 @@ import {
   getNeo4jDirectiveDefinitions,
   stampSubgraphOnNeo4jDirectives,
 } from '@graphql-mesh/transport-neo4j';
-import { importMeshDirectives, meshSpecUrl, TRANSPORT_DIRECTIVE_SDL } from '@graphql-mesh/utils';
+import { importMeshDirectives, meshSpecUrl, TRANSPORT_DIRECTIVE_DEF } from '@graphql-mesh/utils';
 import { mergeSchemas } from '@graphql-tools/schema';
 import { toGraphQLTypeDefs } from '@neo4j/introspector';
 import { polyfillStrReplaceAll, revertStrReplaceAllPolyfill } from './strReplaceAllPolyfill.js';
@@ -156,7 +156,7 @@ export async function loadGraphQLSchemaFromNeo4J(
   // getExecutableSchemaFromTypeDefsAndDriver before Neo4jGraphQL 7.6.6+ sees it.
   (typeDefs.definitions as DefinitionNode[]).push(
     ...getNeo4jDirectiveDefinitions(),
-    ...parse(TRANSPORT_DIRECTIVE_SDL, { noLocation: true }).definitions,
+    ...TRANSPORT_DIRECTIVE_DEF.definitions,
   );
 
   const schema = await getExecutableSchemaFromTypeDefsAndDriver({

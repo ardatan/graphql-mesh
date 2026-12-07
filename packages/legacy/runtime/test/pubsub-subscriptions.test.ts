@@ -8,7 +8,11 @@ import StitchingMerger from '@graphql-mesh/merger-stitching';
 import OpenAPIHandler from '@graphql-mesh/openapi';
 import RAMLHandler from '@graphql-mesh/raml';
 import { InMemoryStoreStorageAdapter, MeshStore } from '@graphql-mesh/store';
-import { defaultImportFn, resolveAdditionalResolversWithoutImport } from '@graphql-mesh/utils';
+import {
+  defaultImportFn,
+  RESOLVE_TO_DIRECTIVE_SDL,
+  resolveAdditionalResolversWithoutImport,
+} from '@graphql-mesh/utils';
 import { isAsyncIterable } from '@graphql-tools/utils';
 import { RenameRootFields } from '@graphql-tools/wrap';
 import { Response } from '@whatwg-node/fetch';
@@ -80,7 +84,7 @@ describe('getMesh pubsub subscriptions', () => {
             ),
           additionalTypeDefs: [
             parse(/* GraphQL */ `
-              directive @resolveTo(pubsubTopic: String) on FIELD_DEFINITION
+              ${RESOLVE_TO_DIRECTIVE_SDL}
               extend type Subscription {
                 extra(id: ID!): Event @resolveTo(pubsubTopic: "extra.{args.id}")
               }

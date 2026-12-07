@@ -1,4 +1,5 @@
 import { parse } from 'graphql';
+import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/utils';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 import { validateSupergraphSdl } from '../src/validate';
 
@@ -349,11 +350,7 @@ describe('validateSupergraphSdl', () => {
         `,
       );
       const supergraphSdl = /* GraphQL */ `
-        directive @resolveTo(
-          sourceName: String
-          pubsubTopic: String
-          filterBy: String
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         type Todo {
           id: ID!
         }
@@ -386,13 +383,7 @@ describe('validateSupergraphSdl', () => {
         `,
       );
       const supergraphSdl = /* GraphQL */ `
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          keyField: String
-          keysArg: String
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         type Book {
           authorId: ID!
           author: Author
@@ -430,13 +421,7 @@ describe('validateSupergraphSdl', () => {
         `,
       );
       const supergraphSdl = /* GraphQL */ `
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          keyField: String
-          keysArg: String
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         type Book {
           authorId: ID!
           author: Author
@@ -474,12 +459,7 @@ describe('validateSupergraphSdl', () => {
         `,
       );
       const supergraphSdl = /* GraphQL */ `
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          valueKeyField: String
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         type Book {
           authorId: ID!
           author: Author
@@ -517,13 +497,7 @@ describe('validateSupergraphSdl', () => {
         `,
       );
       const supergraphSdl = /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          sourceArgs: ResolveToSourceArgs
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         type Order {
           productId: ID!
           product: Product
@@ -564,13 +538,7 @@ describe('validateSupergraphSdl', () => {
         `,
       );
       const validSdl = /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          sourceArgs: ResolveToSourceArgs
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         type Product {
           id: ID!
         }
@@ -605,13 +573,7 @@ describe('validateSupergraphSdl', () => {
         `,
       );
       const validSdl = /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          sourceArgs: ResolveToSourceArgs
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         type Book {
           authorId: ID!
           author: Author
@@ -650,13 +612,7 @@ describe('validateSupergraphSdl', () => {
         `,
       );
       const validSdl = /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          sourceArgs: ResolveToSourceArgs
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         type Book {
           authorId: ID!
           author: Author
@@ -696,13 +652,7 @@ describe('validateSupergraphSdl', () => {
         `,
       );
       const supergraphSdl = /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          sourceArgs: ResolveToSourceArgs
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         type City {
           latitude: String
           forecast(unit: String): Forecast
@@ -743,15 +693,7 @@ describe('validateSupergraphSdl', () => {
         `,
       );
       const supergraphSdl = /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          keyField: String
-          keysArg: String
-          additionalArgs: ResolveToSourceArgs
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         type Book {
           authorId: ID!
           author(x: String): Author
@@ -792,13 +734,7 @@ describe('validateSupergraphSdl', () => {
         `,
       );
       const supergraphSdl = /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          sourceArgs: ResolveToSourceArgs
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         type Order {
           product(filter: String): Product
             @resolveTo(
