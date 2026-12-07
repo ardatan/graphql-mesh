@@ -421,37 +421,25 @@ Guide: [Schema extensions](/v2/guides/schema-extensions).
 extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
 ```
 
-| Arg                    | Meaning                                                                                             |
-| ---------------------- | --------------------------------------------------------------------------------------------------- |
-| `sourceName`           | Target subgraph name                                                                                |
-| `sourceTypeName`       | Usually `Query`                                                                                     |
-| `sourceFieldName`      | Field to call on that type                                                                          |
-| `sourceArgs`           | String [JSONSelection](#resolveTo-jsonSelection) mapping into source field arguments                |
-| `valueKeyField`        | Batch hops: field on each returned row used to match parents (order match when omitted)             |
-| `resultSelection`      | JSONSelection mapping the subgraph response onto this field (Connectors-style response `selection`) |
-| `requiredSelectionSet` | Parent fields Mesh must select before delegation                                                    |
-| `pubsubTopic`          | Subscription / webhook wiring without a subgraph target                                             |
-| `filterBy`             | Optional JS expression for pubsub payloads (`root`, `args`, `context`, `info`; must be `true`)      |
+| Arg                    | Meaning                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| `sourceName`           | Target subgraph name                                                                                   |
+| `sourceTypeName`       | Usually `Query`                                                                                        |
+| `sourceFieldName`      | Field to call on that type                                                                             |
+| `sourceArgs`           | Plain object map of source field args to Mesh string templates (for example `{$this.authorId}`)        |
+| `keyField`             | Batch hops: parent field whose values fill `keysArg`                                                   |
+| `keysArg`              | Batch hops: source list argument path that receives the parent keys                                    |
+| `valueKeyField`        | Batch hops: field on each returned row used to match parents (order match when omitted)                |
+| `result`               | Path into the subgraph payload to unwrap before applying the client selection (for example `items[0]`) |
+| `requiredSelectionSet` | Parent fields Mesh must select before delegation                                                       |
+| `pubsubTopic`          | Subscription / webhook wiring without a subgraph target                                                |
+| `filterBy`             | Optional JS expression for pubsub payloads (`root`, `args`, `context`, `info`; must be `true`)         |
 
-<a id="resolveTo-jsonSelection" />
-
-### JSONSelection on `@resolveTo`
-
-`sourceArgs` and `resultSelection` are **string** values written in
-[Connectors JSONSelection](https://www.apollographql.com/docs/graphos/connectors/mapping) (same
-dialect as <DirectiveRef name="connect" /> `selection`). Runtime binders on string `sourceArgs` /
-`resultSelection`: `$this`, `$args`, `$context`, `$env`, and `$batch` (batch hops only). Full
-variable / `->` method / fallback reference: [Variables and methods](/v2/guides/interpolation).
-
-When the `sourceArgs` string references `$batch`, Mesh plans a **batch hop** (one subgraph call for
-all parents). Using `$this` and `$batch` in the same `sourceArgs` selection is a plan-time error.
-`valueKeyField` rematches unordered rows onto parents.
-
-For `resultSelection`, the root value is the subgraph delegation payload before GraphQL field
-projection. Selection shapes by protocol: [Selection mapping](/v2/guides/selection-mapping).
-
-Mesh string interpolation (`{$env}`, `{$args}`, `{$context}`, `{$this}`, `{$request.headers...}`)
-covers `pubsubTopic`, Connect paths, `operationHeaders`, and object-form `sourceArgs` values.
+Compose requires `sourceArgs` to be a **plain object**. Batch hops need both `keyField` and
+`keysArg` (and `valueKeyField` only with that pair). Mesh string interpolation (`{$env}`, `{$args}`,
+`{$context}`, `{$this}`, `{$request.headers...}`) covers `sourceArgs` values, `pubsubTopic`, Connect
+paths, and `operationHeaders`. Full variable reference:
+[Variables and methods](/v2/guides/interpolation).
 
 ### Scenario: single-id delegation
 
@@ -464,24 +452,22 @@ extend type Book {
       sourceName: "authors"
       sourceTypeName: "Query"
       sourceFieldName: "authorById"
-      sourceArgs: "id: $this.authorId"
+      sourceArgs: { id: "{$this.authorId}" }
       requiredSelectionSet: "{ authorId }"
     )
 }
 ```
 
-Nested input objects use the same JSONSelection object syntax:
+Nested input objects use dotted keys or nested objects in the same map:
 
 ```graphql
-sourceArgs: """
-input: { id: $this.authorId }
-"""
+sourceArgs: { "input.id": "{$this.authorId}" }
 ```
 
 ### Scenario: batch join by foreign key
 
-Books carry `authorId`; Authors expose `authors(ids:)`. Reference `$batch` in `sourceArgs` to fan
-parent keys into one list arg; set `valueKeyField` when returned rows must be matched by a field
+Books carry `authorId`; Authors expose `authors(ids:)`. Set `keyField` and `keysArg` so Mesh plans
+one list call for all parents; set `valueKeyField` when returned rows must be matched by a field
 other than list order.
 
 ```graphql
@@ -491,7 +477,8 @@ extend type Book {
       sourceName: "authors"
       sourceTypeName: "Query"
       sourceFieldName: "authors"
-      sourceArgs: "ids: $batch.authorId"
+      keyField: "authorId"
+      keysArg: "ids"
       valueKeyField: "id"
     )
 }
@@ -509,9 +496,8 @@ extend type SearchResult {
       sourceName: "strapi"
       sourceTypeName: "Query"
       sourceFieldName: "products"
-      sourceArgs: """
-      filters: { SKU: { in: $batch.sku } }
-      """
+      keyField: "sku"
+      keysArg: "filters.SKU.in"
       valueKeyField: "SKU"
     )
 }
@@ -519,9 +505,8 @@ extend type SearchResult {
 
 ### Scenario: forward a client header into source args
 
-`$request.headers` is a Mesh string-interpolation feature (header value lists). It is not a
-JSONSelection variable root. Pass the first incoming `Authorization` value through a braced template
-on an object-form `sourceArgs` entry:
+`$request.headers` is a Mesh string-interpolation feature (header value lists). Pass the first
+incoming `Authorization` value through a braced template on a `sourceArgs` entry:
 
 ```graphql
 extend type Query {
@@ -541,7 +526,8 @@ Same braced form works on `@source` `operationHeaders`
 
 ### Scenario: shaping the subgraph response
 
-When the source field returns a wrapper object, map it with `resultSelection`:
+When the source field returns a wrapper object, unwrap it with `result`. If `items` is a list and
+this field returns one object, use an element path such as `items[0]`:
 
 ```graphql
 extend type Book {
@@ -550,8 +536,8 @@ extend type Book {
       sourceName: "authors"
       sourceTypeName: "Query"
       sourceFieldName: "authorSearch"
-      sourceArgs: "id: $this.authorId"
-      resultSelection: "items { id name }"
+      sourceArgs: { id: "{$this.authorId}" }
+      result: "items[0]"
       requiredSelectionSet: "{ authorId }"
     )
 }
@@ -1517,8 +1503,13 @@ The gateway honors `maxAge` and `scope` on all four locations (`FIELD_DEFINITION
 prepass only: Mesh skips that coordinate's directive TTL and interface-field TTL inheritance, and
 does not take a configured TTL for that coordinate. Envelop 10.0.1 does not understand
 `inheritMaxAge`; it still reads the original directive `maxAge` (so `maxAge: 0` with
-`inheritMaxAge: true` still sets the coordinate TTL to zero and the response is not cached) and
-keeps any exact configured TTL in its map. Mesh does not implement Apollo's parent-TTL inheritance.
+`inheritMaxAge: true` still sets the coordinate TTL to zero in Envelop's map) and keeps any exact
+configured TTL in its map. Mesh does not implement Apollo's parent-TTL inheritance.
+
+A bare `maxAge: 0` on an **OBJECT** coordinate keeps populated results of that type uncached.
+`INTERFACE` and `UNION` zero-TTL hints do **not** guarantee that: for a populated concrete object,
+Envelop 10.0.1 checks the concrete type, and applies the abstract zero mainly when the abstract
+field value is `null` or an empty list.
 
 ---
 

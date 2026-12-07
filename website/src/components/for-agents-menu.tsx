@@ -10,7 +10,7 @@ const TASK_HINTS: Record<string, string> = {
   '/v2/ai/agent-flow':
     'Given OpenAPI and/or SQL and/or gRPC/proto and/or .graphql inputs plus a field list, assemble one GraphQL Mesh supergraph with selective Hand-write SDL (or Generate + filter for large specs), and validate with mesh-compose.',
   '/v2/ai/agent-skills':
-    'Install or follow the GraphQL Mesh selective-expose and migration skills for this project.',
+    'Choose from the published GraphQL Mesh skills catalog (including selective-expose, migration, publish, and serve skills) and install or follow the skills that match this project.',
   '/v2/ai/copy-prompt':
     'Use or extend page-scoped agent prompts (path, title, section skills/task) for GraphQL Mesh docs.',
   '/v2/ai':

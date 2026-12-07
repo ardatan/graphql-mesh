@@ -34,7 +34,7 @@ rename fields or rewrite a mapping. Full variable / `->` method / fallback refer
 | ---------- | --------------------------------------------------------------- |
 | `$args`    | Arguments on the GraphQL field being resolved                   |
 | `$this`    | Fields already selected on the parent / entity object           |
-| `$batch`   | Batched parents on `@resolveTo` string `sourceArgs`             |
+| `$batch`   | Batched parents on Connect entity `selection`                   |
 | Path forms | `$args.id`, `$this.TrackId`, nested objects / lists per dialect |
 
 Exact operators (`->split`, `->match`, `->get`, ...) are part of **Connect JSONSelection**. SQL /
@@ -51,9 +51,9 @@ Some Mesh core directives interpolate **string** arguments at runtime (for examp
 (`{$args.x}`, `{$this.x}`, `{$env.X}`, `{$context.x}`, `{$request.headers.x->first}`). Full rules,
 legacy map, and fallbacks: [Variables and methods](/v2/guides/interpolation).
 
-For `@resolveTo`, prefer string JSONSelection `sourceArgs` / `resultSelection` (`$this`, `$args`,
-`$context`, `$env`, `$batch`) instead of braced `{root.*}` / `{context.*}` maps. See
-[Directives: `@resolveTo`](/v2/directives#resolveTo).
+For `@resolveTo`, use a plain-object `sourceArgs` map with braced templates (`{$this.x}`,
+`{$args.x}`, `{$context.x}`, `{$env.X}`, `{$request.headers.x->first}`). Batch hops need `keyField`
+and `keysArg`. See [Directives: `@resolveTo`](/v2/directives#resolveTo).
 
 ## Connect HTTP (`selection` + URL / body)
 

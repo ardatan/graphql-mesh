@@ -18,6 +18,11 @@ const FEDERATION_SPEC = {
   href: 'https://graphql.github.io/graphql-federation-spec/',
 };
 
+const APOLLO_FEDERATION_AUTH_SPEC = {
+  label: 'Apollo Federation auth directives (@authenticated, @requiresScopes, @policy)',
+  href: 'https://specs.apollo.dev/federation/v2.6',
+};
+
 const MESH_FAMILY_SPECS = {
   sql: {
     label: 'Mesh SQL spec (@sql)',
@@ -98,7 +103,7 @@ const PROTOCOL_CONFIG = {
     specs: [CONNECT_SPEC],
     focus:
       'HTTP/REST Connectors (@connect / @source) for OpenAPI, JSON Schema, OData, and SOAP-as-Connect (@graphql-mesh/transport-connect on Hive Gateway; native on Apollo Router for stock Connect).',
-    task: 'Author selective GraphQL Mesh HTTP/REST subgraph SDL using @link connect/v0.4 (@source and @connect, no @composeDirective needed). Connect v0.4 needs Federation v2.14 (2.14.1+) and Apollo Router 2.15.0+. Validate with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-connect (or Apollo Router for stock Connect).',
+    task: 'Author selective GraphQL Mesh HTTP/REST subgraph SDL using @link connect/v0.4 (@source and @connect, no @composeDirective needed). Connect v0.4 needs Federation v2.14 (2.14.1+) and Apollo Router 2.15.0+ (set connectors.preview_connect_v0_4: true on Router 2.15.x; Router 2.16+ and Hive Gateway do not need the flag). Validate with mesh-compose and serve on Hive Gateway with @graphql-mesh/transport-connect (or Apollo Router for stock Connect).',
   },
   odata: {
     specs: [CONNECT_SPEC],
@@ -255,7 +260,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         'Hand-write committed .graphql subgraph SDL with selective Connect or Mesh protocol directives, then compose with schema: entries.';
       task =
         taskHint?.trim() ||
-        'Author selective Mesh subgraph SDL for the described upstreams (using federation/v2.6 for mesh-compose, and @composeDirective + local directive definitions for non-Connect Mesh directives) and compose it.';
+        'Author selective Mesh subgraph SDL for the described upstreams (use federation/v2.6 for non-Connect Mesh directives with @composeDirective + local definitions; when the SDL uses Connect v0.4, link Federation v2.14.1+ instead) and compose it.';
     }
   } else if (root === 'compose') {
     section = 'Composition';
@@ -334,7 +339,9 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         'Serve a single Mesh subgraph SDL as a Federation subgraph endpoint via hive-gateway subgraph or buildSubgraphSchema.';
       task =
         taskHint?.trim() ||
-        'Configure standalone Federation subgraph serving for the described Mesh subgraph SDL.';
+        'Configure standalone Federation subgraph serving for the described Mesh subgraph SDL (hive-gateway subgraph or a GraphQL server using buildSubgraphSchema). Validate that the process exposes a Federation subgraph endpoint Apollo Router or Hive Gateway can call; do not treat this as serving a supergraph.';
+      validationLine =
+        'Validate the standalone Federation subgraph endpoint (introspection / _service.sdl), then point Router or Hive Gateway at that URL.';
     } else if (leaf === 'hive-gateway') {
       skills = [serveHiveGatewaySkill];
       related = [
@@ -425,7 +432,7 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
         'Install and use GraphQL Mesh Agent Skills (SKILL.md); llms.txt is only the site index.';
       task =
         taskHint?.trim() ||
-        'Install or follow the GraphQL Mesh selective-expose and/or migration skills for this project.';
+        'Choose from the published GraphQL Mesh skills catalog (including selective-expose, migration, publish, and serve skills) and install or follow the skills that match this project.';
     } else if (leaf === 'ai-assisted-authoring' || route.endsWith('/ai-assisted-authoring')) {
       skills = [directiveSkill];
       related = [
@@ -533,19 +540,27 @@ export function buildPagePromptContext(route, title, taskHint, resolveUrl = defa
     if (parts[1] === 'subscriptions') {
       specs = [MESH_FAMILY_SPECS.pubsub];
       related = [docLink('/v2/directives', 'Directives')];
-      focus =
-        'Event-driven subscriptions and webhooks with @pubsubOperation / @pubsubPublish on Hive Gateway.';
-      task =
-        taskHint?.trim() ||
-        'Author GraphQL Mesh subscription/webhook SDL using the PubSub spec above and configure Hive Gateway pubsub/webhooks.';
+      if (leaf === 'pubsub-engines') {
+        focus =
+          'Shared pubsub engines (memory, Redis, NATS, JetStream) and matching prefixes across Hive Gateway or subgraph replicas.';
+        task =
+          taskHint?.trim() ||
+          'Select a shared pubsub engine and configure the same broker and topic prefix on every participating Hive Gateway or subgraph process.';
+      } else {
+        focus =
+          'Event-driven subscriptions and webhooks with @pubsubOperation / @pubsubPublish on Hive Gateway.';
+        task =
+          taskHint?.trim() ||
+          'Author GraphQL Mesh subscription/webhook SDL using the PubSub spec above and configure Hive Gateway pubsub/webhooks.';
+      }
     } else if (leaf === 'auth') {
-      specs = [MESH_FAMILY_SPECS.auth, FEDERATION_SPEC];
+      specs = [MESH_FAMILY_SPECS.auth, APOLLO_FEDERATION_AUTH_SPEC, FEDERATION_SPEC];
       related = [docLink('/v2/directives', 'Directives')];
       focus =
         'Gateway auth directives (@authenticated, @requiresScopes, @policy, and Mesh @skipAuth).';
       task =
         taskHint?.trim() ||
-        'Annotate the subgraph SDL with Federation auth directives and Mesh @skipAuth per the specs above.';
+        'Annotate the subgraph SDL with Apollo Federation auth directives (@authenticated, @requiresScopes, @policy) and Mesh @skipAuth per the auth specs above (use the Federation draft link only for entity lookup).';
     } else if (leaf === 'response-caching') {
       specs = [MESH_FAMILY_SPECS.cache];
       related = [docLink('/v2/directives', 'Directives')];
