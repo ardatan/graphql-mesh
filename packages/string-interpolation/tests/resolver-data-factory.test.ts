@@ -1,5 +1,6 @@
 import {
   getInterpolatedHeadersFactory,
+  getInterpolatedOptionsFactory,
   parseInterpolationStrings,
 } from '../src/resolver-data-factory.js';
 
@@ -70,5 +71,98 @@ describe('getInterpolatedHeadersFactory', () => {
     ]);
     expect(parsed.args).toEqual({});
     expect(parsed.contextVariables).toEqual({});
+  });
+
+  it('does not treat $request.headers as GraphQL args or context variables', () => {
+    const parsed = parseInterpolationStrings([
+      'auth={$request.headers.authorization}',
+      "tenant={$request.headers['x-tenant']->first}",
+      'id={$args.id}',
+    ]);
+    expect(parsed.args).toEqual({
+      id: { type: 'ID' },
+    });
+    expect(parsed.contextVariables).toEqual({});
+  });
+
+  it('strips ->first / ->last / ->size from $request.headers keys during inspection', () => {
+    const parsed = parseInterpolationStrings([
+      'a={$request.headers.authorization->first}',
+      'b={$request.headers.x-list->last}',
+      'c={$request.headers.x-list->size}',
+      'd={$request.headers.x-list->first->size}',
+    ]);
+    expect(parsed.args).toEqual({});
+    expect(parsed.contextVariables).toEqual({});
+  });
+
+  it('strips ?? / ?! fallbacks when inspecting interpolation keys', () => {
+    const parsed = parseInterpolationStrings([
+      'host={$env.API_HOST ?? "localhost"}',
+      'tenant={$request.headers.x-tenant->first ?? "default"}',
+      'id={$args.id ?? $args.fallbackId}',
+      'onlyRhs={$env.MISSING ?? $args.tenantId}',
+      'nested={$args.a ?? $args.b ?? "x"}',
+    ]);
+    expect(parsed.args).toEqual({
+      id: { type: 'ID' },
+      fallbackId: { type: 'ID' },
+      tenantId: { type: 'ID' },
+      a: { type: 'ID' },
+      b: { type: 'ID' },
+    });
+    expect(parsed.contextVariables).toEqual({});
+  });
+
+  it('joins $request.headers lists in header factories and omits empty lists', () => {
+    const factory = getInterpolatedHeadersFactory({
+      authorization: '{$request.headers.authorization}',
+      'x-tenant': '{$request.headers.x-tenant}',
+      'x-list': '{$request.headers.x-list}',
+    });
+    expect(
+      factory({
+        env: {},
+        context: {
+          headers: {
+            authorization: 'Bearer tok',
+            'x-list': ['a', 'b'],
+          },
+        },
+      }),
+    ).toEqual({
+      authorization: 'Bearer tok',
+      'x-list': 'a, b',
+    });
+  });
+
+  it('preserves typed connectionParams values via getInterpolatedOptionsFactory', () => {
+    const optionsFactory = getInterpolatedOptionsFactory({
+      auth: '{context.auth}',
+      tenant: '{$args.tenant}',
+    });
+    expect(
+      optionsFactory({
+        env: {},
+        args: { tenant: 'acme' },
+        context: { auth: { token: 'secret' } },
+      }),
+    ).toEqual({
+      auth: { token: 'secret' },
+      tenant: 'acme',
+    });
+
+    // HTTP headers still stringify objects.
+    const headersFactory = getInterpolatedHeadersFactory({
+      auth: '{context.auth}',
+    });
+    expect(
+      headersFactory({
+        env: {},
+        context: { auth: { token: 'secret' } },
+      }),
+    ).toEqual({
+      auth: '[object Object]',
+    });
   });
 });

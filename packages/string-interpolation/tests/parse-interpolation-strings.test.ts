@@ -1,4 +1,4 @@
-import { stringInterpolator } from '../src/index.js';
+import { Interpolator, stringInterpolator } from '../src/index.js';
 
 describe('parseInterpolationStrings', () => {
   it('interpolates falsy values', () => {
@@ -138,5 +138,288 @@ describe('parseInterpolationStrings', () => {
         root: { X: 'fallback' },
       }),
     ).toBe('explicit');
+  });
+
+  it('supports {$request.headers.*} as value lists with ->first / ->last / ->size', () => {
+    const fetchHeaders = new Headers();
+    fetchHeaders.set('Authorization', 'Bearer tok');
+    fetchHeaders.set('X-Tenant', 'acme');
+    const data = {
+      context: {
+        request: { headers: fetchHeaders },
+      },
+    };
+    // Bare placeholder returns the multi-value array; embedded joins with ", ".
+    expect(stringInterpolator.parse('{$request.headers.authorization}', data)).toEqual([
+      'Bearer tok',
+    ]);
+    expect(stringInterpolator.parse('auth={$request.headers.authorization}', data)).toBe(
+      'auth=Bearer tok',
+    );
+    expect(stringInterpolator.parse('tenant={$request.headers.X-Tenant}', data)).toBe(
+      'tenant=acme',
+    );
+    expect(stringInterpolator.parse("{$request.headers['x-tenant']->first}", data)).toBe('acme');
+    expect(stringInterpolator.parse('{$request.headers.missing}', data)).toEqual([]);
+    expect(stringInterpolator.parse('{$request.headers.missing->first}', data)).toBeUndefined();
+    expect(stringInterpolator.parse('tenant={$request.headers.missing->first:anon}', data)).toBe(
+      'tenant=anon',
+    );
+    expect(
+      stringInterpolator.parse('{$request.headers.authorization->first|uppercase}', data),
+    ).toBe('BEARER TOK');
+
+    const legacy = {
+      context: {
+        headers: {
+          Authorization: 'legacy-tok',
+          'X-List': ['first', 'second'],
+        },
+      },
+    };
+    expect(stringInterpolator.parse('{$request.headers.authorization}', legacy)).toEqual([
+      'legacy-tok',
+    ]);
+    expect(stringInterpolator.parse('{$request.headers.x-list}', legacy)).toEqual([
+      'first',
+      'second',
+    ]);
+    expect(stringInterpolator.parse('list={$request.headers.x-list}', legacy)).toBe(
+      'list=first, second',
+    );
+    expect(stringInterpolator.parse('{$request.headers.x-list->first}', legacy)).toBe('first');
+    expect(stringInterpolator.parse('{$request.headers.x-list->last}', legacy)).toBe('second');
+    expect(stringInterpolator.parse('{$request.headers.x-list->size}', legacy)).toBe(2);
+    expect(stringInterpolator.parse('{$request.headers.AUTHORIZATION->first}', legacy)).toBe(
+      'legacy-tok',
+    );
+
+    expect(
+      stringInterpolator.parse('{$request.headers.authorization}', {
+        $request: { headers: { authorization: 'explicit' } },
+        context: { request: { headers: fetchHeaders } },
+      }),
+    ).toEqual(['explicit']);
+
+    // Unprefixed `request.headers` matches `$request.headers` (validation + execution).
+    expect(stringInterpolator.parse('{request.headers.authorization->first}', data)).toBe(
+      'Bearer tok',
+    );
+    // Whole-string `:default` after `->first` on a missing header.
+    expect(stringInterpolator.parse('{$request.headers.missing->first:anon}', data)).toBe('anon');
+    // Adjacent placeholders: missing list clears to empty, remaining list still joins.
+    expect(
+      stringInterpolator.parse('{$request.headers.missing}{$request.headers.x-list}', legacy),
+    ).toBe('first, second');
+    // Replacement values with `$&` stay literal (callback replace).
+    expect(
+      stringInterpolator.parse('token={$request.headers.x-token}', {
+        context: { headers: { 'x-token': '$&' } },
+      }),
+    ).toBe('token=$&');
+    // Inserted values that look like placeholders are not reprocessed.
+    expect(
+      stringInterpolator.parse('{$request.headers.x-first}|{$request.headers.x-second}', {
+        context: {
+          headers: {
+            'x-first': '{$request.headers.x-second}',
+            'x-second': 'B',
+          },
+        },
+      }),
+    ).toBe('{$request.headers.x-second}|B');
+    // Missing `->first` + modifier must not leak the lookup key into the embed.
+    expect(
+      stringInterpolator.parse('tenant={$request.headers.x-missing->first|uppercase}', data),
+    ).toBe('tenant=');
+    // `#` inside a quoted header name is not a JSON Pointer split.
+    expect(
+      stringInterpolator.parse("{$request.headers['x#tenant']->first}", {
+        context: { headers: { 'x#tenant': 'acme' } },
+      }),
+    ).toBe('acme');
+    // Genuine JSON Pointer after a dotted header name still works.
+    expect(stringInterpolator.parse('{$request.headers.x-list#/0}', legacy)).toBe('first');
+    // Apostrophe in a dotted header name does not open quote state; `#/0` still splits.
+    expect(
+      stringInterpolator.parse("{$request.headers.x'tenant#/0}", {
+        context: { headers: { "x'tenant": ['acme'] } },
+      }),
+    ).toBe('acme');
+    // Apostrophe inside double-quoted brackets (name also has a dot).
+    expect(
+      stringInterpolator.parse('{$request.headers["x\'tenant.example"]->first}', {
+        context: { headers: { "x'tenant.example": 'acme' } },
+      }),
+    ).toBe('acme');
+  });
+
+  it('keeps sole-placeholder null before :default', () => {
+    expect(stringInterpolator.parse('{context.value:fallback}', { context: { value: null } })).toBe(
+      null,
+    );
+    expect(
+      stringInterpolator.parse('{context.value:fallback}', { context: { value: undefined } }),
+    ).toBe('fallback');
+  });
+
+  it('supports ?? and ?! fallbacks in braced templates', () => {
+    const data = {
+      env: { API_HOST: 'api.example.com', EMPTY: '', ZERO: '0' },
+      args: { count: 0, flag: false, nullable: null },
+      context: {
+        headers: {
+          'x-tenant': 'acme',
+          'x-list': ['first', 'second'],
+        },
+      },
+    };
+
+    expect(stringInterpolator.parse('{$env.API_HOST ?? "localhost"}', data)).toBe(
+      'api.example.com',
+    );
+    expect(stringInterpolator.parse('{$env.MISSING ?? "localhost"}', data)).toBe('localhost');
+    expect(stringInterpolator.parse('host={$env.MISSING ?? "localhost"}', data)).toBe(
+      'host=localhost',
+    );
+    expect(stringInterpolator.parse('{$env.MISSING ?? "http://localhost:4000"}', data)).toBe(
+      'http://localhost:4000',
+    );
+    expect(stringInterpolator.parse('{$env.EMPTY ?? "fallback"}', data)).toBe('');
+    expect(stringInterpolator.parse('{$args.count ?? 7}', data)).toBe(0);
+    expect(stringInterpolator.parse('{$args.flag ?? true}', data)).toBe(false);
+
+    // `??` falls back on null; `?!` keeps explicit null.
+    expect(stringInterpolator.parse('{$args.nullable ?? "default"}', data)).toBe('default');
+    expect(stringInterpolator.parse('{$args.nullable ?! "default"}', data)).toBe(null);
+    expect(stringInterpolator.parse('{$args.missing ?! "default"}', data)).toBe('default');
+
+    expect(stringInterpolator.parse('{$request.headers.x-tenant->first ?? "default"}', data)).toBe(
+      'acme',
+    );
+    expect(stringInterpolator.parse('{$request.headers.missing->first ?? "default"}', data)).toBe(
+      'default',
+    );
+    expect(stringInterpolator.parse('{$request.headers.missing->first ?! "default"}', data)).toBe(
+      'default',
+    );
+
+    // Nested fallbacks and path RHS.
+    expect(stringInterpolator.parse('{$env.MISSING ?? $env.API_HOST ?? "localhost"}', data)).toBe(
+      'api.example.com',
+    );
+    expect(stringInterpolator.parse('{$env.MISSING ?? $env.API_HOST}', data)).toBe(
+      'api.example.com',
+    );
+
+    // Mesh `:default` / `|` keep working beside the new operators.
+    expect(stringInterpolator.parse('{$env.MISSING:localhost}', data)).toBe('localhost');
+    expect(stringInterpolator.parse('{$env.API_HOST|uppercase}', data)).toBe('API.EXAMPLE.COM');
+    expect(stringInterpolator.parse('{$env.MISSING ?? "hi"|uppercase}', data)).toBe('HI');
+    expect(stringInterpolator.parse('{$env.MISSING ?? "a|b"|uppercase}', data)).toBe('A|B');
+    expect(stringInterpolator.parse("{$env.MISSING ?? 'a|b'|uppercase}", data)).toBe('A|B');
+    // Nested coalesce before a single-quoted literal still hides `|` inside quotes.
+    expect(stringInterpolator.parse("{$args.a ?? $args.b ?? 'a|b'|uppercase}", data)).toBe('A|B');
+
+    // Apostrophe in a dotted header name does not open quote state before `??`.
+    expect(
+      stringInterpolator.parse('{$request.headers.x\'tenant->first ?? "default"}', {
+        context: { headers: { "x'tenant": 'acme' } },
+      }),
+    ).toBe('acme');
+    expect(
+      stringInterpolator.parse('{$request.headers.x\'tenant->first ?? "default"}', {
+        context: { headers: {} },
+      }),
+    ).toBe('default');
+
+    // Braces inside quoted fallback literals stay intact.
+    expect(stringInterpolator.parse('{$args.missing ?? "a{b"}', data)).toBe('a{b');
+    expect(stringInterpolator.parse('{$args.missing ?? {"a":1}}', data)).toEqual({ a: 1 });
+
+    // Legacy `:default` keeps `??` text when the colon appears first.
+    expect(stringInterpolator.parse('{missing:what ?? now}', {})).toBe('what ?? now');
+
+    // JSON exponent notation in numeric fallbacks.
+    expect(stringInterpolator.parse('{$args.missing ?? 1e3}', data)).toBe(1000);
+    expect(stringInterpolator.parse('{$args.missing ?? -2.5E+1}', data)).toBe(-25);
+  });
+
+  it('still surfaces unclosed-quote placeholders for validation', () => {
+    // `{args['x}` never closes the quote; parseRules must still yield a rule so
+    // compose/stitch validators can reject the malformed bracket expression.
+    const rules = stringInterpolator.parseRules("{args['x}");
+    expect(rules).toHaveLength(1);
+    expect(rules[0].key).toBe("args['x");
+    expect(rules[0].replace).toBe("{args['x}");
+  });
+
+  it('matches multi-character custom delimiters', () => {
+    const interpolator = new Interpolator({ delimiter: ['<<', '>>'] });
+    expect(interpolator.parse('hello <<name>>', { name: 'world' })).toBe('hello world');
+  });
+
+  it('keeps empty braces as literal text', () => {
+    expect(stringInterpolator.parse('{}', {})).toBe('{}');
+    expect(stringInterpolator.parse('payload={}', {})).toBe('payload={}');
+    expect(stringInterpolator.parse('{missing}', {})).toBe(undefined);
+  });
+
+  it('keeps apostrophes in dotted header names outside quote state', () => {
+    expect(
+      stringInterpolator.parse("{$request.headers.x+'tenant->first|uppercase}", {
+        context: { headers: { "x+'tenant": 'acme' } },
+      }),
+    ).toBe('ACME');
+    // Apostrophe in the path must not pair with an apostrophe in `:default` text.
+    expect(
+      stringInterpolator.parse("{$request.headers.x'tenant:it's missing}", {
+        context: { headers: { "x'tenant": 'acme' } },
+      }),
+    ).toEqual(['acme']);
+    expect(
+      stringInterpolator.parse("{$request.headers.x'tenant->first:it's missing}", {
+        context: { headers: {} },
+      }),
+    ).toBe("it's missing");
+  });
+
+  it('applies modifiers after literal legacy defaults that contain apostrophes', () => {
+    expect(stringInterpolator.parse("{missing:Tell 'em|uppercase}", {})).toBe("TELL 'EM");
+  });
+
+  it('keeps paired quotes in legacy defaults that contain pipes', () => {
+    expect(stringInterpolator.parse('{missing:"a|b"}', {})).toBe('"a|b"');
+    expect(stringInterpolator.parse("{missing:'a|b'}", {})).toBe("'a|b'");
+  });
+
+  it('preserves quoted pipes in request header names', () => {
+    expect(
+      stringInterpolator.parse("{$request.headers['x|tenant']->first}", {
+        context: { headers: { 'x|tenant': 'acme' } },
+      }),
+    ).toBe('acme');
+    expect(
+      stringInterpolator.parse("{$request.headers['x|tenant']->first|uppercase}", {
+        context: { headers: { 'x|tenant': 'acme' } },
+      }),
+    ).toBe('ACME');
+  });
+
+  it('joins header lists from the selected fallback branch', () => {
+    expect(
+      stringInterpolator.parse('list={$args.value ?? $request.headers.x-list}', {
+        env: {},
+        args: {},
+        context: { headers: { 'x-list': ['a', 'b'] } },
+      }),
+    ).toBe('list=a, b');
+    // Ordinary argument arrays stay JSON-serialized when embedded.
+    expect(
+      stringInterpolator.parse('list={$args.items}', {
+        env: {},
+        args: { items: ['a', 'b'] },
+      }),
+    ).toBe('list=["a","b"]');
   });
 });

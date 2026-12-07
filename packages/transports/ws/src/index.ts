@@ -2,6 +2,7 @@ import type { Client } from 'graphql-ws';
 import { process } from '@graphql-mesh/cross-helpers';
 import {
   getInterpolatedHeadersFactory,
+  getInterpolatedOptionsFactory,
   getInterpolatedStringFactory,
 } from '@graphql-mesh/string-interpolation';
 import { type DisposableExecutor, type Transport } from '@graphql-mesh/transport-common';
@@ -45,7 +46,7 @@ export default {
       ? getInterpolatedStringFactory(transportEntry.location)
       : undefined;
     const connectionParamsFactory = transportEntry.options?.connectionParams
-      ? getInterpolatedHeadersFactory(transportEntry.options.connectionParams)
+      ? getInterpolatedOptionsFactory(transportEntry.options.connectionParams)
       : undefined;
     const headersFactory = transportEntry.headers
       ? getInterpolatedHeadersFactory(Object.fromEntries(transportEntry.headers))
