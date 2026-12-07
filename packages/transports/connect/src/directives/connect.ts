@@ -569,7 +569,7 @@ function applyQueryParams(
     context: any;
     config?: Record<string, any>;
   },
-  resolveArg?: (argName: string, value: any) => any,
+  resolveArg?: (argName: string, value: any, opts?: { listElement?: boolean }) => any,
 ): string {
   if (!queryParamsSelection) {
     return fullPath;
@@ -608,7 +608,7 @@ function collectQueryParams(
     context: any;
     config?: Record<string, any>;
   },
-  resolveArg?: (argName: string, value: any) => any,
+  resolveArg?: (argName: string, value: any, opts?: { listElement?: boolean }) => any,
 ): Record<string, any> {
   const trimmed = queryParamsSelection.trim();
   // Bare `$args` spreads GraphQL arguments; null/undefined omitted.
@@ -662,14 +662,16 @@ function collectQueryParams(
       value = evalConnectorsExpr(evalExpr, vars);
     }
     if (value == null) continue;
-    // Recover oneOf / sanitized input names only for whole-argument mappings
-    // (`$args.foo` or `$args.foo->jsonStringify()` after peel). Property paths
-    // (`$args.filter.tags`) and selection methods (`$args.items->get(0)`) already
-    // hold the leaf value — re-resolving with the root arg type would drop array
-    // items or re-wrap a selected element as a list.
+    // Recover oneOf / sanitized input names for whole-argument mappings
+    // (`$args.foo` / `$args.foo->jsonStringify()`) and for a selected list
+    // element (`$args.items->get(0)`), using the element input type so we do
+    // not re-wrap the object as a list. Other property paths keep the leaf.
     const wholeArgMatch = /^(?:\$args|\{args)\.(\w+)$/.exec(evalExpr);
+    const listElemMatch = /^(?:\$args|\{args)\.(\w+)->get\(\d+\)$/.exec(evalExpr);
     if (wholeArgMatch && resolveArg) {
       value = resolveArg(wholeArgMatch[1], value);
+    } else if (listElemMatch && resolveArg) {
+      value = resolveArg(listElemMatch[1], value, { listElement: true });
     }
     if (jsonStringify) {
       value = JSON.stringify(value);
@@ -1587,12 +1589,22 @@ export function addConnectFieldResolver(
       ? collapseExtraSlashes(path)
       : joinConnectorUrl(baseURL, path) || path;
 
-    const resolveArg = (argName: string, value: any) => {
+    const resolveArg = (argName: string, value: any, opts?: { listElement?: boolean }) => {
       const argDef = activeField.args?.find(arg => arg.name === argName);
       if (!argDef || value == null || typeof value !== 'object') {
         return value;
       }
-      return resolveDataByUnionInputType(structuredClone(value), argDef.type, activeSchema);
+      let type = argDef.type;
+      if (opts?.listElement) {
+        while (isNonNullType(type)) {
+          type = type.ofType;
+        }
+        if (isListType(type)) {
+          type = type.ofType;
+        }
+      }
+      // queryParams jsonStringify: honor loader-kept meshResolveRootField extensions.
+      return resolveDataByUnionInputType(structuredClone(value), type, activeSchema, true);
     };
     fullPath = applyQueryParams(fullPath, source?.http?.queryParams, vars, resolveArg);
     fullPath = applyQueryParams(fullPath, connectArgs.http?.queryParams, vars, resolveArg);

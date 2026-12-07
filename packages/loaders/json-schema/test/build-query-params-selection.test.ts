@@ -307,6 +307,57 @@ describe('buildQueryParamsSelection', () => {
     );
   });
 
+  it('expands shared sibling schema refs without dropping the second branch', () => {
+    const shared: Record<string, unknown> = {
+      type: 'object',
+      properties: { value: { type: 'string' } },
+    };
+    const selection = buildQueryParamsSelection(
+      { filter: 'filter' },
+      { filter: { deepObject: true, destructObject: true } },
+      {
+        filter: {
+          type: 'object',
+          properties: {
+            left: shared,
+            right: shared,
+          },
+        } as any,
+      },
+    );
+    expect(selection).toContain('"filter[left][value]": $args.filter.left.value');
+    expect(selection).toContain('"filter[right][value]": $args.filter.right.value');
+  });
+
+  it('still unrolls a cycle that starts below the root', () => {
+    const doll: Record<string, unknown> = {
+      type: 'object',
+      properties: { name: { type: 'string' } },
+    };
+    (doll.properties as Record<string, unknown>).nestedDoll = doll;
+    const selection = buildQueryParamsSelection(
+      { filter: 'filter' },
+      { filter: { deepObject: true, destructObject: true } },
+      {
+        filter: {
+          type: 'object',
+          properties: {
+            wrap: {
+              type: 'object',
+              properties: {
+                doll,
+              },
+            },
+          },
+        } as any,
+      },
+    );
+    expect(selection).toContain('"filter[wrap][doll][name]": $args.filter.wrap.doll.name');
+    expect(selection).toContain(
+      '"filter[wrap][doll][nestedDoll][name]": $args.filter.wrap.doll.nestedDoll.name',
+    );
+  });
+
   it('keeps finite deepObject leaves beyond four nested object levels', () => {
     const selection = buildQueryParamsSelection(
       { filter: 'filter' },
@@ -417,6 +468,17 @@ describe('applyStaticQueryParamArgDefaults / mergeUnmappedStaticQueryParams', ()
     ];
     applyStaticQueryParamArgDefaults(ops, { limit: 10, tenant: '$env.TENANT' });
     expect(ops[0].argTypeMap.limit).toEqual({ type: 'integer', default: 10 });
+  });
+
+  it('preserves string argTypeMap $ref when adding a default', () => {
+    const ops = [
+      {
+        queryParamArgMap: { limit: 'limit' },
+        argTypeMap: { limit: '#/definitions/Limit' },
+      },
+    ];
+    applyStaticQueryParamArgDefaults(ops, { limit: 10 });
+    expect(ops[0].argTypeMap.limit).toEqual({ $ref: '#/definitions/Limit', default: 10 });
   });
 
   it('merges static unmapped keys onto connect queryParams', () => {

@@ -650,11 +650,12 @@ function isObjectLikeSchema(
 
 /**
  * Unroll recursive `$ref` deepObject schemas this many times (russianDoll).
+ * Counted separately from root depth so a cycle that starts deep still expands.
  * Finite (acyclic) trees ignore this and expand to their leaves.
  */
 const DEEP_OBJECT_CYCLE_UNROLL_DEPTH = 4;
 
-/** Absolute backstop for pathological acyclic schemas. */
+/** Absolute backstop for pathological acyclic schemas; exceeding throws. */
 const DEEP_OBJECT_ABSOLUTE_MAX_DEPTH = 32;
 
 /**
@@ -669,21 +670,25 @@ function collectDeepObjectEntries(
   schema: { type?: string; properties?: Record<string, any> } | undefined,
   depth = 0,
   ancestors: Set<object> = new Set(),
+  cycleUnrolls = 0,
 ): Array<{ deepKey: string; path: string }> {
   const props = schema?.properties;
   if (!props || typeof props !== 'object') {
     return [];
   }
   const onCycle = Boolean(schema && typeof schema === 'object' && ancestors.has(schema));
-  if (onCycle && depth > DEEP_OBJECT_CYCLE_UNROLL_DEPTH) {
+  if (onCycle && cycleUnrolls >= DEEP_OBJECT_CYCLE_UNROLL_DEPTH) {
     return [];
   }
   if (!onCycle && depth > DEEP_OBJECT_ABSOLUTE_MAX_DEPTH) {
-    return [];
+    throw new Error(
+      `http.queryParams deepObject expansion exceeded max depth ${DEEP_OBJECT_ABSOLUTE_MAX_DEPTH} at "${pathPrefix}"`,
+    );
   }
 
   const nextAncestors =
     schema && typeof schema === 'object' ? new Set(ancestors).add(schema) : ancestors;
+  const nextCycleUnrolls = onCycle ? cycleUnrolls + 1 : cycleUnrolls;
 
   const out: Array<{ deepKey: string; path: string }> = [];
   for (const [prop, raw] of Object.entries(props)) {
@@ -691,7 +696,16 @@ function collectDeepObjectEntries(
     const deepKey = `${keyPrefix}[${prop}]`;
     const path = `${pathPrefix}.${sanitizeNameForGraphQL(prop)}`;
     if (isObjectLikeSchema(propSchema) && propSchema?.properties) {
-      out.push(...collectDeepObjectEntries(deepKey, path, propSchema, depth + 1, nextAncestors));
+      out.push(
+        ...collectDeepObjectEntries(
+          deepKey,
+          path,
+          propSchema,
+          depth + 1,
+          nextAncestors,
+          nextCycleUnrolls,
+        ),
+      );
       continue;
     }
     out.push({ deepKey, path });
@@ -1591,7 +1605,10 @@ export function applyStaticQueryParamArgDefaults(
       if (typeof existing === 'object' && existing && existing.default !== undefined) {
         continue;
       }
-      if (typeof existing === 'object' && existing) {
+      if (typeof existing === 'string') {
+        // Preserve $ref / named schema references; do not replace with a bare string schema.
+        op.argTypeMap[argName] = { $ref: existing, default: value } as JSONSchemaObject;
+      } else if (typeof existing === 'object' && existing) {
         op.argTypeMap[argName] = { ...existing, default: value };
       } else {
         op.argTypeMap[argName] = { type: 'string', default: value };

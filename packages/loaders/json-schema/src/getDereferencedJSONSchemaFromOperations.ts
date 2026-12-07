@@ -5,7 +5,6 @@ import { process } from '@graphql-mesh/cross-helpers';
 import { getInterpolatedHeadersFactory } from '@graphql-mesh/string-interpolation';
 import type { MeshFetch } from '@graphql-mesh/types';
 import { defaultImportFn, readFileOrUrl } from '@graphql-mesh/utils';
-import { applyStaticQueryParamArgDefaults } from './connectAnnotations.js';
 import { getReferencedJSONSchemaFromOperations } from './getReferencedJSONSchemaFromOperations.js';
 import type { JSONSchemaOperationConfig } from './types.js';
 
@@ -30,9 +29,8 @@ export async function getDereferencedJSONSchemaFromOperations({
   operationHeaders: Record<string, string>;
   queryParams: Record<string, string | number | boolean>;
 }): Promise<JSONSchemaObject> {
-  // Apply before schema construction so GraphQL arg defaults land in the
-  // referenced input types (late applyStatic in addExecutionDirectives is too late).
-  applyStaticQueryParamArgDefaults(operations, queryParams);
+  // Static queryParams defaults are applied inside getReferencedJSONSchemaFromOperations
+  // after queryParamsSample creates arg maps and before input schemas are built.
   const referencedJSONSchema = await getReferencedJSONSchemaFromOperations({
     operations,
     cwd,

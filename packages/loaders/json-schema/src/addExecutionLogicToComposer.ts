@@ -793,8 +793,11 @@ ${operationConfig.description || ''}
       next = stripDirectiveFromConfig(next, 'dictionary');
       return next;
     },
+    // Strip input `@resolveRootField` from SDL but keep the upstream wire name in
+    // extensions so Connect `->jsonStringify()` / resolveDataByUnionInputType can
+    // still restore JSON keys without publishing Mesh directives.
     [MapperKind.INPUT_OBJECT_FIELD]: fieldConfig =>
-      stripDirectiveFromConfig(fieldConfig, 'resolveRootField'),
+      stripResolveRootFieldKeepingExtension(fieldConfig),
     [MapperKind.ARGUMENT]: argConfig => stripDirectiveFromConfig(argConfig, 'resolveRootField'),
   });
   // Drop unused Mesh directive definitions when nothing references them.
@@ -986,6 +989,38 @@ function stripDirectiveFromConfig<T extends { extensions?: any; astNode?: any }>
     ...config,
     extensions: { ...ext, directives },
     astNode: undefined,
+  };
+}
+
+/**
+ * Remove `@resolveRootField` from published SDL while retaining the upstream
+ * JSON property name on `extensions.meshResolveRootField` for runtime recovery
+ * (`resolveDataByUnionInputType` / queryParams `->jsonStringify()`).
+ */
+function stripResolveRootFieldKeepingExtension<T extends { extensions?: any; astNode?: any }>(
+  config: T,
+): T {
+  const ext = config.extensions as { directives?: Record<string, any> } | undefined;
+  const fromExt = ext?.directives?.resolveRootField?.[0]?.field;
+  const fromAst = config.astNode?.directives
+    ?.find((d: any) => d.name.value === 'resolveRootField')
+    ?.arguments?.find((a: any) => a.name.value === 'field')?.value;
+  const upstream =
+    typeof fromExt === 'string'
+      ? fromExt
+      : fromAst && fromAst.kind === 'StringValue'
+        ? fromAst.value
+        : undefined;
+  const stripped = stripDirectiveFromConfig(config, 'resolveRootField');
+  if (!upstream) {
+    return stripped;
+  }
+  return {
+    ...stripped,
+    extensions: {
+      ...(stripped.extensions || {}),
+      meshResolveRootField: upstream,
+    },
   };
 }
 

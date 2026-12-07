@@ -3,17 +3,34 @@ import { isInputObjectType, isListType, isNonNullType } from 'graphql';
 import { sanitizeNameForGraphQL } from '@graphql-mesh/utils';
 import { asArray, getDirective } from '@graphql-tools/utils';
 
+/**
+ * Recover upstream JSON property names / oneOf shapes from GraphQL input values.
+ *
+ * When `useMeshResolveRootFieldExtension` is true, also honor
+ * `extensions.meshResolveRootField` left by the loader after stripping
+ * `@resolveRootField` from published SDL (needed for queryParams
+ * `->jsonStringify()`). Body selections bake remaps separately, so the default
+ * path leaves that extension unused to avoid double-remapping.
+ */
 export function resolveDataByUnionInputType(
   data: any,
   type: GraphQLInputType,
   schema: GraphQLSchema,
+  useMeshResolveRootFieldExtension = false,
 ): any {
   if (data) {
     if (isListType(type)) {
-      return asArray(data).map(elem => resolveDataByUnionInputType(elem, type.ofType, schema));
+      return asArray(data).map(elem =>
+        resolveDataByUnionInputType(elem, type.ofType, schema, useMeshResolveRootFieldExtension),
+      );
     }
     if (isNonNullType(type)) {
-      return resolveDataByUnionInputType(data, type.ofType, schema);
+      return resolveDataByUnionInputType(
+        data,
+        type.ofType,
+        schema,
+        useMeshResolveRootFieldExtension,
+      );
     }
     if (isInputObjectType(type)) {
       const typeOneOfDirectives = getDirective(schema, type, 'oneOf');
@@ -25,14 +42,29 @@ export function resolveDataByUnionInputType(
         const field = fieldMap[fieldName];
         if (field) {
           if (isOneOf) {
-            const resolvedData = resolveDataByUnionInputType(data[fieldName], field.type, schema);
+            const resolvedData = resolveDataByUnionInputType(
+              data[fieldName],
+              field.type,
+              schema,
+              useMeshResolveRootFieldExtension,
+            );
             return resolvedData;
           }
           const fieldData = data[fieldName];
           data[fieldName] = undefined;
           const fieldResolveRootFieldDirectives = getDirective(schema, field, 'resolveRootField');
-          const realFieldName = fieldResolveRootFieldDirectives?.[0]?.field || fieldName;
-          data[realFieldName] = resolveDataByUnionInputType(fieldData, field.type, schema);
+          const fromExtension = useMeshResolveRootFieldExtension
+            ? (field.extensions as { meshResolveRootField?: string } | undefined)
+                ?.meshResolveRootField
+            : undefined;
+          const realFieldName =
+            fieldResolveRootFieldDirectives?.[0]?.field || fromExtension || fieldName;
+          data[realFieldName] = resolveDataByUnionInputType(
+            fieldData,
+            field.type,
+            schema,
+            useMeshResolveRootFieldExtension,
+          );
         }
       }
     }

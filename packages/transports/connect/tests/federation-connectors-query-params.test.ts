@@ -609,6 +609,61 @@ describe('Federation Connectors queryParams object mapping', () => {
     expect(decoded).not.toContain('filter=[{"gt":1}]');
   });
 
+  it('jsonStringify of ->get(0) restores upstream field names via resolveRootField', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      directive @resolveRootField(field: String) on INPUT_FIELD_DEFINITION
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      input CreatedInput {
+        created_at: Int @resolveRootField(field: "created-at")
+      }
+
+      type Query {
+        search(items: [CreatedInput]): [Pet]
+          @connect(
+            source: "api"
+            http: {
+              GET: "/search"
+              queryParams: """
+              {
+                filter: $args.items->get(0)->jsonStringify()
+              }
+              """
+            }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([{ name: 'Bob' }]);
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          search(items: [{ created_at: 1 }]) {
+            name
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    const decoded = decodeURIComponent(urls[0]);
+    expect(decoded).toContain('filter={"created-at":1}');
+    expect(decoded).not.toContain('created_at');
+  });
+
   it('encodes baked tags[] keys with UTF-8 percent-encoding', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `

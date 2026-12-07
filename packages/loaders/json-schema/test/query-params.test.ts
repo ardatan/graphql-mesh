@@ -39,6 +39,62 @@ describe('Query Params', () => {
     });
   });
 
+  it('applies static defaults for queryParamsSample-created args', async () => {
+    const urls: string[] = [];
+    const schema = await loadGraphQLSchemaFromJSONSchemas('test', {
+      endpoint: 'http://localhost:3000',
+      queryParams: {
+        limit: 10,
+      },
+      operations: [
+        {
+          type: OperationTypeNode.QUERY,
+          field: 'test',
+          path: '/test',
+          method: 'GET',
+          queryParamsSample: {
+            limit: 1,
+          },
+          responseSample: [{ name: 'ok' }],
+        },
+      ],
+      async fetch(url) {
+        urls.push(String(url));
+        return Response.json([{ name: 'ok' }]);
+      },
+    });
+
+    const sdl = printSchemaWithDirectives(schema);
+    expect(sdl).toMatch(/limit:\s*Int\s*=\s*10/);
+
+    const omitted = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        query {
+          test {
+            name
+          }
+        }
+      `),
+    });
+    expect(omitted).toEqual({ data: { test: [{ name: 'ok' }] } });
+    expect(decodeURIComponent(urls[0])).toContain('limit=10');
+
+    urls.length = 0;
+    const override = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        query {
+          test(limit: 3) {
+            name
+          }
+        }
+      `),
+    });
+    expect(override).toEqual({ data: { test: [{ name: 'ok' }] } });
+    expect(decodeURIComponent(urls[0])).toContain('limit=3');
+  });
+
   it('applies static loader queryParams as GraphQL arg defaults before compose', async () => {
     const urls: string[] = [];
     const schema = await loadGraphQLSchemaFromJSONSchemas('test', {
