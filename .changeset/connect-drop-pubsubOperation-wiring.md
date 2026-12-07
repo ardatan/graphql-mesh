@@ -15,7 +15,7 @@
 
 Connect `processDirectives` no longer installs classic `subscribe` / `resolve` for `@pubsubOperation`, and `ProcessDirectiveArgs` no longer accepts `pubsub`. Gateway Mesh already plans `@pubsubOperation` as a stitch Subscription hop via `context.pubsub`.
 
-Remove the unused `@graphql-hive/pubsub` dependency from the Connect transport.
+The Connect transport no longer depends on `@graphql-hive/pubsub`.
 
 Mesh v0 subscriptions now reach the stitch planner through the stitching merger's schema-bound executor. Single-source bare merging switches to stitching when a source or additional type definitions declare a pubsub subscription. OpenAPI, JSON Schema, and RAML handlers no longer install classic subscribers. Query and Mutation execution, custom subscription resolvers, event errors, aliases, and iterator cancellation retain their behavior.
 
