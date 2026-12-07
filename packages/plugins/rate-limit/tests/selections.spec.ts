@@ -1,3 +1,5 @@
+import * as graphql from 'graphql';
+import { useEngine } from '@envelop/core';
 import InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru';
 import { createQuery } from './helpers.js';
 
@@ -39,6 +41,58 @@ describe.each(['config', 'directive'] as const)('%s response field collection', 
     expect(await execute({}, {}, query)).toEqual({ data: { foo: 'bar' } });
     expect((await execute({}, {}, query)).errors).toHaveLength(1);
   });
+
+  it('preflights only the selected operation in a large document', async () => {
+    using cache = new InMemoryLRUCache();
+    let unselectedSelectionReads = 0;
+    const execute = createQuery({
+      cache,
+      mode,
+      enginePlugin: useEngine({
+        ...graphql,
+        parse(source, options) {
+          const document = graphql.parse(source, options);
+          for (const definition of document.definitions) {
+            if (
+              definition.kind === graphql.Kind.OPERATION_DEFINITION &&
+              definition.name?.value !== 'Q0' &&
+              definition.name?.value !== 'Q19999'
+            ) {
+              const selectionSet = definition.selectionSet;
+              Object.defineProperty(definition, 'selectionSet', {
+                get() {
+                  unselectedSelectionReads++;
+                  return selectionSet;
+                },
+              });
+            }
+          }
+          return document;
+        },
+      }),
+    });
+    const query = [
+      ...Array.from({ length: 20_000 }, (_, index) => `query Q${index} { ...Selected }`),
+      'fragment Selected on Query { ...Nested }',
+      'fragment Nested on Query { foo }',
+      'query Unselected { ...Ignored }',
+      `fragment Ignored on Query { ${'bar '.repeat(10_001)} }`,
+    ].join('\n');
+
+    const start = performance.now();
+    expect(await execute({}, {}, query, 'Q19999')).toEqual({ data: { foo: 'bar' } });
+    expect(unselectedSelectionReads).toBe(0);
+    expect(performance.now() - start).toBeLessThan(5_000);
+
+    // The helper parses a fresh document for each request.
+    const retryStart = performance.now();
+    const limited = await execute({}, {}, query, 'Q0');
+    expect(unselectedSelectionReads).toBe(0);
+    expect(performance.now() - retryStart).toBeLessThan(5_000);
+    expect(limited.errors).toHaveLength(1);
+    expect(limited.errors?.[0]?.path).toEqual(['foo']);
+    expect(await cache.getKeysByPrefix('rate-limit:')).toHaveLength(1);
+  }, 30_000);
 
   it('evaluates fragment inclusion for each request using coerced variables', async () => {
     using cache = new InMemoryLRUCache();

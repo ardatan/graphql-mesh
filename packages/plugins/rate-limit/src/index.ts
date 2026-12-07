@@ -3,7 +3,6 @@ import {
   getOperationAST,
   getVariableValues,
   GraphQLError,
-  separateOperations,
   TypeInfo,
   versionInfo,
   visit,
@@ -11,7 +10,7 @@ import {
 } from 'graphql';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import type { MeshPlugin } from '@graphql-mesh/types';
-import { coerceGetVariableValuesResult, memoize1 } from '@graphql-tools/utils';
+import { coerceGetVariableValuesResult } from '@graphql-tools/utils';
 import { createRateLimiter, getBucketKey } from './bucket.js';
 import { createRateLimitConfigGetter } from './directive-adapter.js';
 import { getExecutionDocument, RateLimitExpansionError } from './execution-document.js';
@@ -20,8 +19,6 @@ import type { RateLimitPluginOptions } from './options.js';
 import { getResponsePath } from './response-path.js';
 
 export type { RateLimitConfig, RateLimitPluginOptions } from './options.js';
-
-const getOperationDocuments = memoize1(separateOperations);
 
 export default function useMeshRateLimit({
   config = [],
@@ -53,10 +50,7 @@ export default function useMeshRateLimit({
       ) as Parameters<typeof getArgumentValues>[2];
       let executionDocument: ReturnType<typeof getExecutionDocument>;
       try {
-        executionDocument = getExecutionDocument(
-          getOperationDocuments(document)[operation.name?.value ?? ''],
-          argumentVariables,
-        );
+        executionDocument = getExecutionDocument(document, operation, argumentVariables);
       } catch (error) {
         if (error instanceof RateLimitExpansionError) {
           setResultAndStopExecution({ errors: [error] });

@@ -6,6 +6,7 @@ import {
   Kind,
   type DocumentNode,
   type FragmentDefinitionNode,
+  type OperationDefinitionNode,
   type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
@@ -21,10 +22,11 @@ export class RateLimitExpansionError extends GraphQLError {
   }
 }
 
-// Inline named fragments so each field is visited at its response ancestry,
-// including when a fragment is reused under different aliases.
+// Expand only the selected operation and its reachable fragments, visiting each
+// field at its response ancestry, including fragments reused under aliases.
 export function getExecutionDocument(
   document: DocumentNode,
+  operation: OperationDefinitionNode,
   variables: Parameters<typeof getDirectiveValues>[2],
 ): DocumentNode {
   const fragments = new Map<string, FragmentDefinitionNode>();
@@ -87,10 +89,6 @@ export function getExecutionDocument(
 
   return {
     ...document,
-    definitions: document.definitions.flatMap(definition =>
-      definition.kind === Kind.OPERATION_DEFINITION
-        ? [{ ...definition, selectionSet: expand(definition.selectionSet, new Set(), []) }]
-        : [],
-    ),
+    definitions: [{ ...operation, selectionSet: expand(operation.selectionSet, new Set(), []) }],
   };
 }
