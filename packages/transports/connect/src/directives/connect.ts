@@ -372,8 +372,9 @@ function resolveTemplate(
   let result = '';
   let lastIndex = 0;
   for (const rule of rules) {
-    const idx = template.indexOf(rule.replace, lastIndex);
-    if (idx < 0) {
+    const idx =
+      typeof rule.index === 'number' ? rule.index : template.indexOf(rule.replace, lastIndex);
+    if (idx < 0 || idx < lastIndex) {
       continue;
     }
     result += stringInterpolator.expandOutsideBraces(template.slice(lastIndex, idx));

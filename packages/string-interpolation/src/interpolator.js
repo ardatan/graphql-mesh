@@ -56,23 +56,46 @@ function matchRequestHeaderName(prop) {
  * `splitArrowMethods` from peeling the key down to a bare header name.
  */
 function matchRequestHeaderPrefix(key) {
-  // Dotted names stop before `->` / `#` so method chains are not part of the header name.
-  const patterns = [
-    /^(\$?request\.headers)\.([^->#[\].]+)(.*)$/,
-    /^(\$?request\.headers)\['([^'[\]]*)'\](.*)$/,
-    /^(\$?request\.headers)\["([^"[\]]*)"\](.*)$/,
-  ];
-  for (const re of patterns) {
-    const m = re.exec(key);
-    if (!m) continue;
-    const name = m[2];
-    const rest = m[3] || '';
-    if (rest && !rest.startsWith('->') && !rest.startsWith('#')) {
-      continue;
-    }
-    return { name, remainder: rest };
+  // Dotted / bracket names stop before `->` / `#`. Header names may include hyphens
+  // (`x-token`); do not treat `-` as a terminator (only the `->` method marker).
+  const root = /^\$?request\.headers/.exec(key);
+  if (!root) {
+    return null;
   }
-  return null;
+  let i = root[0].length;
+  let name;
+  if (key[i] === '.') {
+    i++;
+    const start = i;
+    while (i < key.length && !key.startsWith('->', i) && key[i] !== '#') {
+      if (key[i] === '[' || key[i] === ']') {
+        return null;
+      }
+      i++;
+    }
+    name = key.slice(start, i);
+  } else if (key.startsWith("['", i) || key.startsWith('["', i)) {
+    const quote = key[i + 1];
+    const close = `']`;
+    const closeDq = `"]`;
+    const endToken = quote === "'" ? close : closeDq;
+    const endIdx = key.indexOf(endToken, i + 2);
+    if (endIdx < 0) {
+      return null;
+    }
+    name = key.slice(i + 2, endIdx);
+    i = endIdx + endToken.length;
+  } else {
+    return null;
+  }
+  if (!name) {
+    return null;
+  }
+  const rest = key.slice(i);
+  if (rest && !rest.startsWith('->') && !rest.startsWith('#')) {
+    return null;
+  }
+  return { name, remainder: rest };
 }
 
 function isRequestHeadersKey(key) {
@@ -496,7 +519,7 @@ export class Interpolator {
         const match = str.slice(open, i);
         // Keep empty `{}` / `<<<<>>>>` as literal text (no empty-key rule).
         if (match.length > start.length + end.length) {
-          matches.push(match);
+          matches.push({ match, index: open });
         }
         continue;
       }
@@ -507,7 +530,7 @@ export class Interpolator {
       if (close >= 0) {
         const match = str.slice(open, close + end.length);
         if (match.length > start.length + end.length) {
-          matches.push(match);
+          matches.push({ match, index: open });
         }
         i = close + end.length;
       }
@@ -516,7 +539,7 @@ export class Interpolator {
   }
 
   extractRules(matches) {
-    return matches.map(match => {
+    return matches.map(({ match, index }) => {
       const inner = this.removeDelimiter(match);
       const colonIdx = this.findTopLevelDefaultColon(inner);
       const fallback = splitFallbackOperator(inner);
@@ -540,6 +563,7 @@ export class Interpolator {
         return {
           key,
           replace: match,
+          index,
           modifiers: leftModifiers.length ? leftModifiers : rightModifiers,
           alternativeText: '',
           arrowMethods,
@@ -554,6 +578,7 @@ export class Interpolator {
       return {
         key,
         replace: match,
+        index,
         modifiers,
         alternativeText,
         arrowMethods,
@@ -794,13 +819,14 @@ export class Interpolator {
     if (rules.length === 1 && str === rules[0].replace) {
       return this.applyRule(str, rules[0], data, str);
     }
-    // Multi-placeholder templates: splice replacements from original positions so
-    // inserted values (including text that looks like `{…}`) are never reprocessed.
+    // Multi-placeholder templates: splice from each rule's recorded source index so
+    // a later `{b}` is not confused with `{b}` text inside an earlier `$("a{b}")`.
     let result = '';
     let lastIndex = 0;
     for (const rule of rules) {
-      const idx = str.indexOf(rule.replace, lastIndex);
-      if (idx < 0) {
+      const idx =
+        typeof rule.index === 'number' ? rule.index : str.indexOf(rule.replace, lastIndex);
+      if (idx < 0 || idx < lastIndex) {
         continue;
       }
       result += str.slice(lastIndex, idx);
@@ -897,10 +923,12 @@ export class Interpolator {
           return applyArrowMethods(arrowMethods, value);
         }
         if (prefix.remainder.startsWith('->')) {
-          // Full remaining chain (including methods with args) via evalPath.
-          return evalPath(`$${prefix.remainder}`, value, {
+          // Full remaining chain (including methods with args) via evalPath, then
+          // any trailing no-arg methods peeled by splitArrowMethods (`->first`).
+          const evaluated = evalPath(`$${prefix.remainder}`, value, {
             vars: selectionVarsFromData(data, key),
           });
+          return applyArrowMethods(arrowMethods, evaluated);
         }
         return applyArrowMethods(arrowMethods, value);
       }

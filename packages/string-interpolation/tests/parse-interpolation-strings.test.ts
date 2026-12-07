@@ -354,6 +354,10 @@ describe('parseInterpolationStrings', () => {
     );
     // Expanded `$()` contents are not re-parsed as placeholders.
     expect(stringInterpolator.parse('prefix-$("a{b}")', { b: 'replacement' })).toBe('prefix-a{b}');
+    // A later real `{b}` must not replace `{b}` text inside an earlier `$("a{b}")`.
+    expect(stringInterpolator.parse('prefix-$("a{b}")-{b}', { b: 'replacement' })).toBe(
+      'prefix-a{b}-replacement',
+    );
     expect(stringInterpolator.parse('{$args.missing ?? $( null ) ?? $("default")}', data)).toBe(
       'default',
     );
@@ -391,6 +395,18 @@ describe('parseInterpolationStrings', () => {
     expect(
       stringInterpolator.parse('{$request.headers.authorization->first->split(" ")->get(1)}', {
         context: { request: { headers: new Headers({ authorization: 'Bearer tok' }) } },
+      }),
+    ).toBe('tok');
+    // Peeled trailing ->first after evalPath on the header chain.
+    expect(
+      stringInterpolator.parse('{$request.headers.authorization->first->split(" ")->first}', {
+        context: { request: { headers: new Headers({ authorization: 'Bearer tok' }) } },
+      }),
+    ).toBe('Bearer');
+    // Hyphenated header names resolve before the method chain.
+    expect(
+      stringInterpolator.parse('{$request.headers.x-token->first->split(" ")->get(1)}', {
+        context: { request: { headers: new Headers({ 'x-token': 'Bearer tok' }) } },
       }),
     ).toBe('tok');
     // Dollar-prefixed chain roots prefer `data.$args` like plain lookups.
