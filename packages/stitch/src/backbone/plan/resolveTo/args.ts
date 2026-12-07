@@ -748,7 +748,11 @@ function rewriteInterpolatorPathSuffix(rest: string): string | undefined {
             continue;
           }
           if (c === quote && rest[j + 1] === ']') {
-            out += `["${key.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`;
+            // Simple GraphQL names become dotted path so argsFromParent /
+            // parentPaths scanners recognize `$this.id` (not only `$this["id"]`).
+            out += GRAPHQL_NAME_RE.test(key)
+              ? `.${key}`
+              : `["${key.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`;
             i = j + 2;
             break;
           }
