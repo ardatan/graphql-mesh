@@ -25,7 +25,13 @@ import {
   valueFromAST,
   visit,
 } from 'graphql';
-import { isMeshSpecLinkUrl, MESH_CORE_SPEC_URL, parseMeshSpecUrl } from '@graphql-mesh/utils';
+import {
+  isMeshSpecLinkUrl,
+  MESH_CORE_SPEC_URL,
+  parseMeshSpecUrl,
+  TRANSPORT_DIRECTIVE_DEF,
+  TRANSPORT_DIRECTIVE_DEF_WITHOUT_OPTIONS_SCALAR,
+} from '@graphql-mesh/utils';
 import { astFromValueUntyped } from '@graphql-tools/utils';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 import { prepareJoinDirectiveArgs } from './ast-from-value-block.js';
@@ -49,17 +55,6 @@ const JOIN_DIRECTIVE_DEFS = /* GraphQL */ `
     args: join__DirectiveArguments
   ) repeatable on SCHEMA | OBJECT | INTERFACE | FIELD_DEFINITION
   scalar join__DirectiveArguments
-`;
-
-const DEFAULT_TRANSPORT_DIRECTIVE_SDL = /* GraphQL */ `
-  scalar TransportOptions
-  directive @transport(
-    subgraph: String!
-    kind: String!
-    location: String
-    headers: [[String]]
-    options: TransportOptions
-  ) repeatable on SCHEMA
 `;
 
 const DEFAULT_APOLLO_SOURCE_DIRECTIVE_SDL = /* GraphQL */ `
@@ -321,10 +316,11 @@ export function stampSchemaDirectivesOnSupergraph(
   }
 
   if (stampedTransport && !existingDirectiveNames.has('transport')) {
-    const transportSdl = hasTransportOptions
-      ? DEFAULT_TRANSPORT_DIRECTIVE_SDL.replace(/^\s*scalar TransportOptions\s*$/m, '')
-      : DEFAULT_TRANSPORT_DIRECTIVE_SDL;
-    definitionsToAppend.push(...parse(transportSdl, { noLocation: true }).definitions);
+    definitionsToAppend.push(
+      ...(hasTransportOptions
+        ? TRANSPORT_DIRECTIVE_DEF_WITHOUT_OPTIONS_SCALAR.definitions
+        : TRANSPORT_DIRECTIVE_DEF.definitions),
+    );
     existingDirectiveNames.add('transport');
   }
 

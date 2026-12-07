@@ -1,5 +1,6 @@
 import { GraphQLObjectType, GraphQLSchema } from 'graphql';
 import { createPrefixTransform } from '@graphql-mesh/fusion-composition';
+import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/utils';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { composeAndGetExecutor, composeAndGetPublicSchema, expectTheSchemaSDLToBe } from './utils';
 
@@ -168,8 +169,7 @@ describe('Prefix', () => {
   it('does not prefix ResolveToSourceArgs (shared Mesh @resolveTo arg scalar)', async () => {
     schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        directive @resolveTo(sourceArgs: ResolveToSourceArgs) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         type Query {
           foo: String @resolveTo(sourceArgs: { id: "1" })
         }

@@ -1,4 +1,5 @@
 import { parse } from 'graphql';
+import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/utils';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { extractResolveToResultFromSelection } from '../../../../../../src/backbone/execute/resolveTo/write';
@@ -72,13 +73,7 @@ describe('resolveTo batch-identity', () => {
         },
       ],
       typeDefs: /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          sourceArgs: ResolveToSourceArgs
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         extend type Book {
           author: Author
             @resolveTo(
@@ -185,15 +180,7 @@ describe('resolveTo batch-identity', () => {
         },
       ],
       typeDefs: /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        scalar JSONSelection
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          sourceArgs: ResolveToSourceArgs
-          resultSelection: JSONSelection
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         extend type Book {
           author: Author
             @resolveTo(
@@ -294,15 +281,7 @@ describe('resolveTo batch-identity', () => {
         },
       ],
       typeDefs: /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        scalar JSONSelection
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          sourceArgs: ResolveToSourceArgs
-          resultSelection: JSONSelection
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         extend type Book {
           author: Author
             @resolveTo(
