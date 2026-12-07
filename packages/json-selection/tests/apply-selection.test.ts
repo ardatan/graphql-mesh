@@ -433,8 +433,13 @@ describe('toPubSubTopicKey', () => {
     expect(toPubSubTopicKey('plain')).toBe('plain');
     expect(toPubSubTopicKey(['acme', 'beta'])).toBe('acme, beta');
     expect(toPubSubTopicKey(null)).toBe('');
+    expect(toPubSubTopicKey('')).toBe('');
     expect(toPubSubTopicKey({ id: 1 })).toBe('{"id":1}');
     expect(toPubSubTopicKey(7)).toBe('7');
+  });
+
+  it('keeps unresolved undefined distinct from explicit empty string', () => {
+    expect(toPubSubTopicKey(undefined)).toBeUndefined();
   });
 });
 

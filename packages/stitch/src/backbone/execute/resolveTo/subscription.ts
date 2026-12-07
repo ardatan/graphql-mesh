@@ -127,6 +127,7 @@ function projectPubSubPayload(
     return applyPubSubSelection(node.selection, payload, {
       args,
       context: contextValue,
+      env: typeof process !== 'undefined' ? process.env : {},
     });
   }
   return extractPubSubResult(payload, node.result);
@@ -598,6 +599,15 @@ export function executeSubscription(
       env: typeof process !== 'undefined' ? process.env : {},
     };
     const topic = toPubSubTopicKey(stringInterpolator.parse(node.pubsubTopic, resolverData));
+    if (topic === undefined) {
+      throw new GraphQLError(
+        `pubsubTopic "${node.pubsubTopic}" resolved to undefined; provide the missing args or use an explicit topic string`,
+        {
+          nodes: [node.fieldNode],
+          extensions: { code: 'PUBSUB_TOPIC_UNDEFINED' },
+        },
+      );
+    }
     filterFn = node.filterBy ? compileFilterBy(node.filterBy) : undefined;
     // Acquire the iterator here so a failing subscribe / iterator factory is a
     // request-level failure result, not an error at first consumption.

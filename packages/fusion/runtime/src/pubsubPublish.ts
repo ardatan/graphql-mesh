@@ -10,7 +10,6 @@ import {
   type GraphQLObjectType,
   type GraphQLSchema,
   type OperationDefinitionNode,
-  type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
 import { process } from '@graphql-mesh/cross-helpers';
@@ -24,6 +23,8 @@ import { variableValuesForGetArgumentValues } from '@graphql-mesh/utils';
 import {
   asGetArgumentValuesVariables,
   coerceGetVariableValuesResult,
+  collectFields,
+  collectSubFields,
   getDirectiveExtensions,
   getOperationASTFromRequest,
   isAsyncIterable,
@@ -94,8 +95,9 @@ function fieldArgsQueueKey(typeName: string, fieldName: string): string {
 
 /**
  * Coerced GraphQL field args for each `@pubsubPublish` field occurrence, in
- * visit order (FIFO per type+field). Walks fragments and nested selections so
- * aliased siblings keep separate args.
+ * the same order `visitResult` walks collected fields (FIFO per type+field).
+ * Uses `collectFields` / `collectSubFields` so `@skip`/`@include` and fragment
+ * dedupe match execution; nested list items reuse the last shifted args.
  */
 function collectPublishArgsQueues(
   schema: GraphQLSchema,
@@ -125,6 +127,11 @@ function collectPublishArgsQueues(
     return queues;
   }
   const variableValuesForArgs = variableValuesForGetArgumentValues(normalized);
+  // Match visitResult: directive inclusion uses the request variable bag.
+  const variableValuesForCollect = {
+    coerced: (request.variables ?? {}) as Record<string, unknown>,
+    sources: {},
+  };
 
   const rootTypeName =
     operation.operation === 'mutation'
@@ -168,52 +175,43 @@ function collectPublishArgsQueues(
     }
   };
 
-  const walk = (selections: readonly SelectionNode[], parentType: GraphQLObjectType) => {
-    for (const selection of selections) {
-      switch (selection.kind) {
-        case Kind.FIELD: {
-          const fieldName = selection.name.value;
-          if (fieldName.startsWith('__')) {
-            break;
-          }
-          const fieldDef = parentType.getFields()[fieldName];
-          if (!fieldDef) {
-            break;
-          }
-          pushArgs(parentType, fieldDef, selection);
-          if (selection.selectionSet) {
-            const named = getNamedType(fieldDef.type);
-            if (isObjectType(named)) {
-              walk(selection.selectionSet.selections, named);
-            }
-          }
-          break;
-        }
-        case Kind.INLINE_FRAGMENT: {
-          const typeName = selection.typeCondition?.name.value;
-          const nextType = typeName != null ? schema.getType(typeName) : parentType;
-          if (isObjectType(nextType)) {
-            walk(selection.selectionSet.selections, nextType);
-          }
-          break;
-        }
-        case Kind.FRAGMENT_SPREAD: {
-          const fragment = fragments[selection.name.value];
-          if (!fragment) {
-            break;
-          }
-          const typeName = fragment.typeCondition.name.value;
-          const nextType = schema.getType(typeName);
-          if (isObjectType(nextType)) {
-            walk(fragment.selectionSet.selections, nextType);
-          }
-          break;
-        }
+  const walkCollected = (parentType: GraphQLObjectType, fieldNodeMap: Map<string, FieldNode[]>) => {
+    for (const [, fieldNodes] of fieldNodeMap) {
+      const fieldNode = fieldNodes[0];
+      if (!fieldNode) {
+        continue;
+      }
+      const fieldName = fieldNode.name.value;
+      if (fieldName.startsWith('__')) {
+        continue;
+      }
+      const fieldDef = parentType.getFields()[fieldName];
+      if (!fieldDef) {
+        continue;
+      }
+      pushArgs(parentType, fieldDef, fieldNode);
+      const named = getNamedType(fieldDef.type);
+      if (isObjectType(named)) {
+        const { fields: subFields } = collectSubFields(
+          schema,
+          fragments,
+          variableValuesForCollect,
+          named,
+          fieldNodes,
+        );
+        walkCollected(named, subFields);
       }
     }
   };
 
-  walk(operation.selectionSet.selections, rootType);
+  const { fields } = collectFields(
+    schema,
+    fragments,
+    variableValuesForCollect,
+    rootType,
+    operation.selectionSet,
+  );
+  walkCollected(rootType, fields);
   return queues;
 }
 
@@ -227,6 +225,7 @@ function buildPubsubPublishVisitor(
     return false;
   }
   const argsQueues = collectPublishArgsQueues(schema, request, metadata);
+  const lastArgsByKey = new Map<string, Record<string, unknown>>();
   const pubsubPublishVisitor: ResultVisitorMap = {};
   for (const [typeName, fieldsMap] of metadata) {
     const typeVisitor = (pubsubPublishVisitor[typeName] ||= {}) as Record<string, ValueVisitor>;
@@ -235,7 +234,14 @@ function buildPubsubPublishVisitor(
       typeVisitor[fieldName] = value => {
         try {
           const queue = argsQueues.get(queueKey);
-          const args = queue?.length ? (queue.shift() ?? {}) : {};
+          let args: Record<string, unknown>;
+          if (queue?.length) {
+            args = queue.shift() ?? {};
+            lastArgsByKey.set(queueKey, args);
+          } else {
+            // List items reuse the same selection's args (one queue entry, N visits).
+            args = lastArgsByKey.get(queueKey) ?? {};
+          }
           const resolverData = {
             root: value,
             args,
@@ -243,11 +249,15 @@ function buildPubsubPublishVisitor(
             env: process.env,
           };
           const topic = toPubSubTopicKey(stringInterpolator.parse(pubsubTopic, resolverData));
+          if (topic === undefined) {
+            return value;
+          }
           const payload =
             selection != null && selection !== ''
               ? applyPubSubSelection(selection, value, {
                   args,
                   context: request.context,
+                  env: process.env,
                 })
               : value;
           const maybePromise = pubsub.publish(topic, payload);

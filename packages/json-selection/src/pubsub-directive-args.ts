@@ -23,8 +23,15 @@ export type PubSubOperationDirectiveArgs = PubSubDirectiveArgs & {
 /**
  * Normalize an interpolated pubsub topic into a string Map key.
  * Whole-string `{$request.headers.*}` returns a value list; join like embeds.
+ *
+ * `undefined` (unresolved interpolation such as a missing `{$args.x}`) stays
+ * `undefined` so it is not collapsed onto the explicit empty-string topic.
+ * `null` still maps to `""`.
  */
-export function toPubSubTopicKey(topic: unknown): string {
+export function toPubSubTopicKey(topic: unknown): string | undefined {
+  if (topic === undefined) {
+    return undefined;
+  }
   if (typeof topic === 'string') {
     return topic;
   }
