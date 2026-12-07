@@ -82,6 +82,11 @@ export interface ServeOptions extends ProcOptions {
    * with no Apollo-only rewrite.
    */
   runner?: ServeRunner;
+  /**
+   * Extra YAML appended under the generated Apollo Router config (e.g. `connectors:`
+   * `$config` for Connectors). Ignored for the Hive runner.
+   */
+  apolloRouterYamlExtra?: string;
 }
 
 export interface Serve extends Server {
@@ -263,6 +268,7 @@ export function createTenv(cwd: string): Tenv {
         env,
         args = [],
         runner = 'hive',
+        apolloRouterYamlExtra,
       } = opts || {};
 
       if (runner === 'apollo-router') {
@@ -273,6 +279,7 @@ export function createTenv(cwd: string): Tenv {
           env,
           supergraph,
           tenv,
+          apolloRouterYamlExtra,
         });
       }
 
@@ -757,8 +764,9 @@ async function serveWithApolloRouter(opts: {
   /** Mesh-composed supergraph path or inline SDL (Connectors already `@join__directive`). */
   supergraph?: string;
   tenv: Tenv;
+  apolloRouterYamlExtra?: string;
 }): Promise<Serve> {
-  const { cwd, port, pipeLogs, env, supergraph, tenv } = opts;
+  const { cwd, port, pipeLogs, env, supergraph, tenv, apolloRouterYamlExtra } = opts;
   if (!supergraph) {
     throw new Error('serve({ runner: "apollo-router" }) requires `supergraph` from compose()');
   }
@@ -792,6 +800,7 @@ async function serveWithApolloRouter(opts: {
       'include_subgraph_errors:',
       '  all: true',
       '',
+      ...(apolloRouterYamlExtra ? [apolloRouterYamlExtra.replace(/\s+$/, ''), ''] : []),
     ].join('\n'),
     'utf8',
   );
