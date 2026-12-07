@@ -489,11 +489,7 @@ describe('Federation Connectors $config via transport options', () => {
       ) on SCHEMA
       schema
         @source(name: "api", http: { baseURL: "http://localhost:3000" })
-        @transport(
-          kind: "connect"
-          subgraph: "api"
-          options: { config: { tenant: "from-sdl" } }
-        ) {
+        @transport(kind: "connect", subgraph: "api", options: { config: { tenant: "from-sdl" } }) {
         query: Query
       }
 
@@ -510,14 +506,17 @@ describe('Federation Connectors $config via transport options', () => {
         name: String
       }
     `;
-    const schema = processDirectives(buildSchema(sdl, { assumeValid: true, assumeValidSDL: true }), {
-      // Explicit undefined must not wipe `@transport(options.config)`.
-      config: undefined,
-      globalFetch: (async (url: string) => {
-        urls.push(String(url));
-        return Response.json([{ name: 'Bob' }]);
-      }) as any,
-    });
+    const schema = processDirectives(
+      buildSchema(sdl, { assumeValid: true, assumeValidSDL: true }),
+      {
+        // Explicit undefined must not wipe `@transport(options.config)`.
+        config: undefined,
+        globalFetch: (async (url: string) => {
+          urls.push(String(url));
+          return Response.json([{ name: 'Bob' }]);
+        }) as any,
+      },
+    );
     const result = await execute({
       schema,
       document: parse(/* GraphQL */ `
@@ -597,11 +596,7 @@ describe('Federation Connectors $config via transport options', () => {
 
       type Query {
         settings: JSON
-          @connect(
-            source: "api"
-            http: { GET: "/ignored" }
-            selection: "$config.settings"
-          )
+          @connect(source: "api", http: { GET: "/ignored" }, selection: "$config.settings")
       }
     `;
     const schema = processConnectDirectives(buildSchema(sdl), {
