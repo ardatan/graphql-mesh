@@ -155,9 +155,8 @@ Compose rejects, among other cases:
   maps). Protobuf `selection` accepts GraphQL-field-first and legacy wire-id-first forms.
 - `@transport` on a non-`SCHEMA` location, an unknown `kind` (for example `"postgress"`), an empty
   `subgraph` value, or `headers` entries that are not `[name, value]` string pairs.
-- Invalid `@merge` / `@resolveTo` shapes (including a non-PubSub `@resolveTo` without
-  `sourceFieldName` or `sourceTypeName`), and conflicting or wrongly typed custom `SCHEMA`
-  directives.
+- Invalid `@merge` / `@resolveTo` shapes (including a non-PubSub `@resolveTo` without `coordinate` /
+  `sourceTypeName`+`sourceFieldName`), and conflicting or wrongly typed custom `SCHEMA` directives.
 
 Hand-written SDL must import each Mesh directive from its owning family and supply the required
 arguments. Loader-generated subgraphs already carry those `@link` and `@composeDirective` stamps.

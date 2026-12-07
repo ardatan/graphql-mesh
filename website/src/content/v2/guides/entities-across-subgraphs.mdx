@@ -279,11 +279,9 @@ multi-source walkthrough; this guide only points at it for the `@resolveTo` path
 extend type Book {
   author: authors_v1_Author
     @resolveTo(
-      sourceName: "Authors"
-      sourceTypeName: "Query"
-      sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
-      requiredSelectionSet: "{ authorId }"
-      sourceArgs: """
+      subgraph: "Authors"
+      coordinate: "Query.authors_v1_AuthorsService_GetAuthor"
+      args: """
       input: { id: $this.authorId }
       """
     )

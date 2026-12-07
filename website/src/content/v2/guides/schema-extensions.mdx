@@ -81,11 +81,9 @@ extend type Book {
   # Delegate Book.authorId to Query.authorById on the "authors" subgraph
   author: Author
     @resolveTo(
-      sourceName: "authors"
-      sourceTypeName: "Query"
-      sourceFieldName: "authorById"
-      sourceArgs: "id: $this.authorId"
-      requiredSelectionSet: "{ authorId }"
+      subgraph: "authors"
+      coordinate: "Query.authorById"
+      args: "id: $this.authorId"
     )
 }
 ```

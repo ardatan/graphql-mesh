@@ -1,7 +1,7 @@
 ---
 description:
   Combine Books OpenAPI, Authors gRPC, and Stores GraphQL in GraphQL Mesh -- shape the unified
-  schema and nest stores -> sells -> book -> author with @resolveTo (v0 docs style First Gateway
+  schema and nest stores -> sells -> book -> author with @resolveTo(v0 docs style First Gateway
   chapter 3)
 ---
 
@@ -329,11 +329,9 @@ additionalTypeDefs: /* GraphQL */ `
   extend type Book {
     author: authors_v1_Author
       @resolveTo(
-        sourceName: "Authors"
-        sourceTypeName: "Query"
-        sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
-        requiredSelectionSet: "{ authorId }"
-        sourceArgs: """
+        subgraph: "Authors"
+        coordinate: "Query.authors_v1_AuthorsService_GetAuthor"
+        args: """
         input: { id: $this.authorId }
         """
       )
@@ -341,8 +339,8 @@ additionalTypeDefs: /* GraphQL */ `
 `
 ```
 
-`requiredSelectionSet` ensures `authorId` is selected on `Book` so it can feed `sourceArgs`.
-`sourceName` / `sourceTypeName` / `sourceFieldName` point at the upstream root Mesh should call.
+`$this.authorId` in `args` is enough for Mesh to select `authorId` on `Book` before the hop.
+`subgraph` / `coordinate` point at the upstream root Mesh should call.
 
 Apply the same idea to `Store.bookSells` and `Sells.book`:
 
@@ -354,34 +352,24 @@ export const composeConfig = defineComposeConfig({
 
     extend type Store {
       bookSells: [Sells!]!
-        @resolveTo(
-          sourceName: "Stores"
-          sourceTypeName: "Query"
-          sourceFieldName: "bookSells"
-          requiredSelectionSet: "{ id }"
-          sourceArgs: "storeId: $this.id"
-        )
+        @resolveTo(subgraph: "Stores", coordinate: "Query.bookSells", args: "storeId: $this.id")
     }
 
     extend type Sells {
       book: Book
         @resolveTo(
-          sourceName: "Books"
-          sourceTypeName: "Query"
-          sourceFieldName: "AppController_book"
-          requiredSelectionSet: "{ bookId }"
-          sourceArgs: "id: $this.bookId"
+          subgraph: "Books"
+          coordinate: "Query.AppController_book"
+          args: "id: $this.bookId"
         )
     }
 
     extend type Book {
       author: authors_v1_Author
         @resolveTo(
-          sourceName: "Authors"
-          sourceTypeName: "Query"
-          sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
-          requiredSelectionSet: "{ authorId }"
-          sourceArgs: """
+          subgraph: "Authors"
+          coordinate: "Query.authors_v1_AuthorsService_GetAuthor"
+          args: """
           input: { id: $this.authorId }
           """
         )
@@ -391,7 +379,7 @@ export const composeConfig = defineComposeConfig({
 ```
 
 **Adjust field / type names** to your emit (read subgraph SDL after compose). If you already renamed
-`AppController_book` -> `book` in Books transforms, use `sourceFieldName: "book"` instead.
+`AppController_book` -> `book` in Books transforms, use `coordinate: "Query.book"` instead.
 
 Full directive reference: [Directives: `@resolveTo`](/v2/directives#resolveTo). For entity-style
 joins prefer Federation `@lookup` / `@key` + Connect or protocol maps when you own the SDL
@@ -409,34 +397,20 @@ extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@
 
 extend type Store {
   bookSells: [Sells!]!
-    @resolveTo(
-      sourceName: "Stores"
-      sourceTypeName: "Query"
-      sourceFieldName: "bookSells"
-      requiredSelectionSet: "{ id }"
-      sourceArgs: "storeId: $this.id"
-    )
+    @resolveTo(subgraph: "Stores", coordinate: "Query.bookSells", args: "storeId: $this.id")
 }
 
 extend type Sells {
   book: Book
-    @resolveTo(
-      sourceName: "Books"
-      sourceTypeName: "Query"
-      sourceFieldName: "AppController_book"
-      requiredSelectionSet: "{ bookId }"
-      sourceArgs: "id: $this.bookId"
-    )
+    @resolveTo(subgraph: "Books", coordinate: "Query.AppController_book", args: "id: $this.bookId")
 }
 
 extend type Book {
   author: authors_v1_Author
     @resolveTo(
-      sourceName: "Authors"
-      sourceTypeName: "Query"
-      sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
-      requiredSelectionSet: "{ authorId }"
-      sourceArgs: """
+      subgraph: "Authors"
+      coordinate: "Query.authors_v1_AuthorsService_GetAuthor"
+      args: """
       input: { id: $this.authorId }
       """
     )
@@ -450,8 +424,8 @@ export const composeConfig = defineComposeConfig({
 })
 ```
 
-Compose validates `@resolveTo` `sourceName` / fields the same way for inline `additionalTypeDefs`
-and for a file passed to `additionalTypeDefs`.
+Compose validates `@resolveTo` `subgraph` / fields the same way for inline `additionalTypeDefs` and
+for a file passed to `additionalTypeDefs`.
 
 Programmatic JS resolvers instead of `@resolveTo` (path C): see
 [Extending the Schema](/v2/examples/first-gateway/extending-schema).

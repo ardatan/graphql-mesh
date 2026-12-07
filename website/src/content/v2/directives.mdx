@@ -406,8 +406,8 @@ See [Entity resolution](/v2/concepts/federation/entity-resolution) and
 SDL form of **additional resolvers** / field-level **delegation**: resolve this field by calling
 another subgraph's Query (or type) field, optionally with batched args. Still valid Mesh core; for
 new entity joins prefer Federation `@key` stubs plus Connect / protocol directives, or `@lookup` on
-an entry field that returns one object (Music Store / FHIR). Compose validates `sourceName` / field
-/ arg names at compose time.
+an entry field that returns one object (Music Store / FHIR). Compose validates `subgraph` / field /
+arg names at compose time.
 
 Place `@resolveTo` in Compose `additionalTypeDefs` **or** in a subgraph `.graphql` (extra Compose
 subgraph entry / hand SDL). `additionalTypeDefs` is not required for `@resolveTo`. You can also skip
@@ -421,37 +421,45 @@ Guide: [Schema extensions](/v2/guides/schema-extensions).
 extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
 ```
 
-| Arg                    | Meaning                                                                                             |
-| ---------------------- | --------------------------------------------------------------------------------------------------- |
-| `sourceName`           | Target subgraph name                                                                                |
-| `sourceTypeName`       | Usually `Query`                                                                                     |
-| `sourceFieldName`      | Field to call on that type                                                                          |
-| `sourceArgs`           | String [JSONSelection](#resolveTo-jsonSelection) mapping into source field arguments                |
-| `valueKeyField`        | Batch hops: field on each returned row used to match parents (order match when omitted)             |
-| `resultSelection`      | JSONSelection mapping the subgraph response onto this field (Connectors-style response `selection`) |
-| `requiredSelectionSet` | Parent fields Mesh must select before delegation                                                    |
-| `pubsubTopic`          | Subscription / webhook wiring without a subgraph target                                             |
-| `filterBy`             | Optional JS expression for pubsub payloads (`root`, `args`, `context`, `info`; must be `true`)      |
+| Arg                    | Meaning                                                                                                                          |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `subgraph`             | Target subgraph name (preferred; classic alias `sourceName`)                                                                     |
+| `coordinate`           | Target field as plain `Type.field` (preferred; classic aliases `sourceTypeName` + `sourceFieldName`)                             |
+| `args`                 | String [JSONSelection](#resolveTo-jsonSelection) mapping into the target field arguments (preferred; classic alias `sourceArgs`) |
+| `valueKeyField`        | Batch hops: field on each returned row used to match parents (order match when omitted)                                          |
+| `resultSelection`      | JSONSelection mapping the subgraph response onto this field (Connectors-style response `selection`)                              |
+| `requiredSelectionSet` | Optional. Parent selection Mesh must fetch before the hop when inference is not enough (see note below)                          |
+| `pubsubTopic`          | Subscription / webhook wiring without a subgraph target                                                                          |
+| `filterBy`             | Optional JS expression for pubsub payloads (`root`, `args`, `context`, `info`; must be `true`)                                   |
+
+Do not set a preferred name together with its classic alias (`subgraph` with `sourceName`,
+`coordinate` with `sourceTypeName` / `sourceFieldName`, or `args` with `sourceArgs`).
 
 <a id="resolveTo-jsonSelection" />
 
 ### JSONSelection on `@resolveTo`
 
-`sourceArgs` and `resultSelection` are **string** values written in
+`args` and `resultSelection` are **string** values written in
 [Connectors JSONSelection](https://www.apollographql.com/docs/graphos/connectors/mapping) (same
-dialect as <DirectiveRef name="connect" /> `selection`). Runtime binders on string `sourceArgs` /
+dialect as <DirectiveRef name="connect" /> `selection`). Runtime binders on string `args` /
 `resultSelection`: `$this`, `$args`, `$context`, `$env`, and `$batch` (batch hops only). Full
 variable / `->` method / fallback reference: [Variables and methods](/v2/guides/interpolation).
 
-When the `sourceArgs` string references `$batch`, Mesh plans a **batch hop** (one subgraph call for
-all parents). Using `$this` and `$batch` in the same `sourceArgs` selection is a plan-time error.
+When the `args` string references `$batch`, Mesh plans a **batch hop** (one subgraph call for all
+parents). Using `$this` and `$batch` in the same `args` selection is a plan-time error.
 `valueKeyField` rematches unordered rows onto parents.
 
 For `resultSelection`, the root value is the subgraph delegation payload before GraphQL field
 projection. Selection shapes by protocol: [Selection mapping](/v2/guides/selection-mapping).
 
 Mesh string interpolation (`{$env}`, `{$args}`, `{$context}`, `{$this}`, `{$request.headers...}`)
-covers `pubsubTopic`, Connect paths, `operationHeaders`, and object-form `sourceArgs` values.
+covers `pubsubTopic`, Connect paths, `operationHeaders`, and object-form `args` values.
+
+Plan-time dependency inference already walks `$this` / `$batch` paths in string `args` (and
+`{root.*}` / `$this` leaves in object maps), plus `keyField` when present, so ordinary hops do
+**not** need `requiredSelectionSet`. Add it only when the parent selection must carry field
+arguments, aliases, `@skip` / `@include`, or nested shapes that inference cannot express (and when
+those collide with the client selection, Mesh isolates them under `__mesh_rss_*` aliases).
 
 ### Scenario: single-id delegation
 
@@ -460,38 +468,31 @@ covers `pubsubTopic`, Connect paths, `operationHeaders`, and object-form `source
 ```graphql
 extend type Book {
   author: Author
-    @resolveTo(
-      sourceName: "authors"
-      sourceTypeName: "Query"
-      sourceFieldName: "authorById"
-      sourceArgs: "id: $this.authorId"
-      requiredSelectionSet: "{ authorId }"
-    )
+    @resolveTo(subgraph: "authors", coordinate: "Query.authorById", args: "id: $this.authorId")
 }
 ```
 
 Nested input objects use the same JSONSelection object syntax:
 
 ```graphql
-sourceArgs: """
+args: """
 input: { id: $this.authorId }
 """
 ```
 
 ### Scenario: batch join by foreign key
 
-Books carry `authorId`; Authors expose `authors(ids:)`. Reference `$batch` in `sourceArgs` to fan
-parent keys into one list arg; set `valueKeyField` when returned rows must be matched by a field
-other than list order.
+Books carry `authorId`; Authors expose `authors(ids:)`. Reference `$batch` in `args` to fan parent
+keys into one list arg; set `valueKeyField` when returned rows must be matched by a field other than
+list order.
 
 ```graphql
 extend type Book {
   author: Author
     @resolveTo(
-      sourceName: "authors"
-      sourceTypeName: "Query"
-      sourceFieldName: "authors"
-      sourceArgs: "ids: $batch.authorId"
+      subgraph: "authors"
+      coordinate: "Query.authors"
+      args: "ids: $batch.authorId"
       valueKeyField: "id"
     )
 }
@@ -506,10 +507,9 @@ returned product key field is `SKU` (issue #9607 shape):
 extend type SearchResult {
   strapi_products: [Product!]!
     @resolveTo(
-      sourceName: "strapi"
-      sourceTypeName: "Query"
-      sourceFieldName: "products"
-      sourceArgs: """
+      subgraph: "strapi"
+      coordinate: "Query.products"
+      args: """
       filters: { SKU: { in: $batch.sku } }
       """
       valueKeyField: "SKU"
@@ -521,16 +521,15 @@ extend type SearchResult {
 
 `$request.headers` is a Mesh string-interpolation feature (header value lists). It is not a
 JSONSelection variable root. Pass the first incoming `Authorization` value through a braced template
-on an object-form `sourceArgs` entry:
+on an object-form `args` entry:
 
 ```graphql
 extend type Query {
   me: User
     @resolveTo(
-      sourceName: "users"
-      sourceTypeName: "Query"
-      sourceFieldName: "currentUser"
-      sourceArgs: { token: "{$request.headers.authorization->first}" }
+      subgraph: "users"
+      coordinate: "Query.currentUser"
+      args: { token: "{$request.headers.authorization->first}" }
     )
 }
 ```
@@ -547,12 +546,29 @@ When the source field returns a wrapper object, map it with `resultSelection`:
 extend type Book {
   author: Author
     @resolveTo(
-      sourceName: "authors"
-      sourceTypeName: "Query"
-      sourceFieldName: "authorSearch"
-      sourceArgs: "id: $this.authorId"
+      subgraph: "authors"
+      coordinate: "Query.authorSearch"
+      args: "id: $this.authorId"
       resultSelection: "items { id name }"
-      requiredSelectionSet: "{ authorId }"
+    )
+}
+```
+
+### Scenario: `requiredSelectionSet` when inference is not enough
+
+Use `requiredSelectionSet` when the hop needs a parent field **with arguments** (or an alias /
+directive) that `$this` / `$batch` inference cannot request on its own. Here the join key comes from
+`profile(lang: "tr").id` while the client may select `profile(lang: "en")` separately:
+
+```graphql
+extend type Book {
+  author: Author
+    @resolveTo(
+      subgraph: "authors"
+      coordinate: "Query.authors"
+      args: "ids: $batch.profile.id"
+      valueKeyField: "id"
+      requiredSelectionSet: "{ profile(lang: \"tr\") { id } }"
     )
 }
 ```
