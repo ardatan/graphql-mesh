@@ -1,5 +1,6 @@
 /* eslint-disable import/no-extraneous-dependencies */
-import { envelop, useSchema } from '@envelop/core';
+import * as graphql from 'graphql';
+import { envelop, useEngine, useSchema } from '@envelop/core';
 import InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import useMeshRateLimit from '../src/index.js';
@@ -65,6 +66,32 @@ describe('Rate Limit Plugin', () => {
 
   describe('Mesh identifiers and directive compatibility', () => {
     describe.each(['config', 'directive'] as const)('%s', mode => {
+      it.each([
+        {
+          name: 'GraphQL execution',
+          enginePlugin: useEngine(graphql),
+          error: 'Unknown operation named "Missing".',
+        },
+        {
+          name: 'normalized execution',
+          enginePlugin: graphQLEnginePlugin,
+          error: 'Must provide an operation.',
+        },
+      ])(
+        'preserves unknown operation errors from $name without charging a bucket',
+        async ({ enginePlugin, error }) => {
+          using cache = new InMemoryLRUCache();
+          const execute = createQuery({ cache, mode, enginePlugin });
+          const query = 'query Limited { foo }';
+          const result = await execute({}, {}, query, 'Missing').catch(error => ({
+            errors: [error],
+          }));
+          expect(result.errors?.[0]?.message).toBe(error);
+          expect(await cache.getKeysByPrefix('rate-limit:')).toHaveLength(0);
+          expect(await execute({}, {}, query, 'Limited')).toEqual({ data: { foo: 'bar' } });
+        },
+      );
+
       it.each([
         { name: 'Mesh and legacy context', identifier: '{$context.tenant}:{context.tenant}' },
         { name: 'Mesh and legacy args', identifier: '{$args.id}:{args.id}' },

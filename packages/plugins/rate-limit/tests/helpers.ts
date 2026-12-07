@@ -31,6 +31,7 @@ export function createQuery({
   identifier,
   message,
   identityArgs,
+  enginePlugin = graphQLEnginePlugin,
   type = 'Query',
   field = 'foo',
 }: {
@@ -39,6 +40,7 @@ export function createQuery({
   identifier?: string;
   message?: string;
   identityArgs?: string[];
+  enginePlugin?: typeof graphQLEnginePlugin;
   type?: string;
   field?: string;
 }) {
@@ -60,7 +62,7 @@ export function createQuery({
   });
   const getEnveloped = envelop({
     plugins: [
-      graphQLEnginePlugin,
+      enginePlugin,
       useSchema(schema),
       useMeshRateLimit({
         cache,
@@ -71,13 +73,15 @@ export function createQuery({
   });
   return async (
     context: Record<string, unknown> = {},
-    variableValues: { id?: string; identifier?: string } = {},
+    variableValues: Record<string, unknown> = {},
     query = 'query ($id: ID, $identifier: String) { foo(id: $id, identifier: $identifier) }',
+    operationName?: string,
   ) => {
     const { schema, execute, parse, contextFactory } = getEnveloped(context);
     return execute({
       schema,
       document: parse(query),
+      operationName,
       variableValues,
       contextValue: await contextFactory(),
     });

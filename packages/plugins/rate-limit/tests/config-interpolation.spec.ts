@@ -3,7 +3,7 @@ import { envelop, useSchema } from '@envelop/core';
 import InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import useMeshRateLimit from '../src/index.js';
-import { graphQLEnginePlugin } from './helpers.js';
+import { createQuery, graphQLEnginePlugin } from './helpers.js';
 
 describe('Rate Limit Plugin', () => {
   it('should accept $context identifiers alongside legacy {context.*}', async () => {
@@ -178,5 +178,59 @@ describe('Rate Limit Plugin', () => {
     expect(limitedA.errors?.[0]?.message).toBe('Rate limit of "Query.foo" exceeded');
 
     expect(await executeQuery('b')).toEqual({ data: { foo: 'bar' } });
+  });
+
+  describe.each(['config', 'directive'] as const)('%s variable coercion', mode => {
+    it('uses selected operation defaults for identifier and message interpolation', async () => {
+      using cache = new InMemoryLRUCache();
+      const execute = createQuery({
+        cache,
+        mode,
+        identifier: '{$args.id ?? "missing"}',
+        message: 'Limited {$args.id ?? "missing"}',
+      });
+      const query = /* GraphQL */ `
+        query Other($id: ID = "other") {
+          foo(id: $id)
+        }
+        query Selected($id: ID = "a") {
+          foo(id: $id)
+        }
+      `;
+      expect(await execute({}, {}, query, 'Selected')).toEqual({ data: { foo: 'bar' } });
+      const limited = await execute({}, { id: 'a' }, query, 'Selected');
+      expect(limited.errors?.[0]?.message).toBe('Limited a');
+      expect(limited.errors?.[0]?.path).toEqual(['foo']);
+      expect(await execute({}, { id: 'b' }, query, 'Selected')).toEqual({
+        data: { foo: 'bar' },
+      });
+      expect((await execute({}, {}, query, 'Selected')).errors?.[0]?.message).toBe('Limited a');
+      expect(await cache.getKeysByPrefix('rate-limit:')).toHaveLength(2);
+    });
+
+    it.each([
+      { name: 'missing required variable', variables: {} },
+      { name: 'null required variable', variables: { id: null } },
+      { name: 'invalid ID variable', variables: { id: {} } },
+    ])('preserves GraphQL errors for $name without consuming quota', async ({ variables }) => {
+      using cache = new InMemoryLRUCache();
+      const execute = createQuery({
+        cache,
+        mode,
+        identifier: '{$args.id ?? "missing"}',
+        message: 'Limited {$args.id ?? "missing"}',
+      });
+      const query = 'query Required($id: ID!) { foo(id: $id) }';
+      const invalid = await execute({}, variables, query);
+      expect(invalid.errors).toHaveLength(1);
+      expect(invalid.errors?.[0]?.message).toContain('Variable "$id"');
+      expect(invalid.errors?.[0]?.message).not.toContain('Limited');
+      expect(await cache.getKeysByPrefix('rate-limit:')).toHaveLength(0);
+      expect(await execute({}, { id: 'a' }, query)).toEqual({ data: { foo: 'bar' } });
+      const repeatedInvalid = await execute({}, variables, query);
+      expect(repeatedInvalid.errors?.[0]?.message).toBe(invalid.errors?.[0]?.message);
+      expect(await cache.getKeysByPrefix('rate-limit:')).toHaveLength(1);
+      expect((await execute({}, { id: 'a' }, query)).errors?.[0]?.message).toBe('Limited a');
+    });
   });
 });

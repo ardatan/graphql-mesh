@@ -1,15 +1,17 @@
 import {
   getArgumentValues,
   getOperationAST,
+  getVariableValues,
   GraphQLError,
   separateOperations,
   TypeInfo,
+  versionInfo,
   visit,
   visitWithTypeInfo,
 } from 'graphql';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import type { MeshPlugin } from '@graphql-mesh/types';
-import { asGetArgumentValuesVariables, memoize1 } from '@graphql-tools/utils';
+import { coerceGetVariableValuesResult, memoize1 } from '@graphql-tools/utils';
 import { createRateLimiter } from './bucket.js';
 import { createRateLimitConfigGetter } from './directive-adapter.js';
 import { buildInterpolatorData, defaultIdentify } from './interpolation.js';
@@ -32,9 +34,23 @@ export default function useMeshRateLimit({
     async onExecute({ args, setResultAndStopExecution }) {
       const { schema, document, contextValue: context, variableValues } = args;
       const operation = getOperationAST(document, args.operationName);
-      const executionDocument = operation
-        ? getOperationDocuments(document)[operation.name?.value ?? '']
-        : document;
+      if (!operation) {
+        return;
+      }
+      const coercedVariables = coerceGetVariableValuesResult(
+        getVariableValues(schema, operation.variableDefinitions ?? [], variableValues ?? {}),
+      );
+      if ('errors' in coercedVariables) {
+        // Let execution report its own coercion errors without charging a bucket.
+        return;
+      }
+      // GraphQL 17 also needs source metadata; GraphQL 16 accepts the flat map.
+      const argumentVariables = (
+        versionInfo.major >= 17
+          ? coercedVariables.variableValues
+          : coercedVariables.variableValues.coerced
+      ) as Parameters<typeof getArgumentValues>[2];
+      const executionDocument = getOperationDocuments(document)[operation.name?.value ?? ''];
       const typeInfo = new TypeInfo(schema);
       const checks: (() => Promise<void>)[] = [];
       const errors: GraphQLError[] = [];
@@ -51,11 +67,7 @@ export default function useMeshRateLimit({
             if (!options) {
               return;
             }
-            const fieldArgs = getArgumentValues(
-              field,
-              node,
-              asGetArgumentValuesVariables(variableValues),
-            );
+            const fieldArgs = getArgumentValues(field, node, argumentVariables);
             const data = buildInterpolatorData(context, fieldArgs, {
               root: args.rootValue,
               type,
