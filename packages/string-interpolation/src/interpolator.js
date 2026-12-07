@@ -304,28 +304,80 @@ function rootKeyPrefixed(key, root) {
   );
 }
 
+/**
+ * Relative path after a root prefix (`$args.reference->split` → `reference->split`).
+ * Returns `''` when the key is exactly the root, or null when the root does not match.
+ */
+function relativePathAfterRoot(key, root) {
+  if (key === root) return '';
+  if (key.startsWith(`${root}.`)) return key.slice(root.length + 1);
+  if (key.startsWith(`${root}[`)) return key.slice(root.length);
+  if (key.startsWith(`${root}->`)) return key.slice(root.length);
+  return null;
+}
+
+/** Peel every `->method` suffix (quote-aware) so only the operand path remains. */
+function pathWithoutMethodChain(path) {
+  let cur = path;
+  let split = splitConnectorsMethodCall(cur);
+  while (split) {
+    cur = split.left;
+    split = splitConnectorsMethodCall(cur);
+  }
+  return cur;
+}
+
+/**
+ * Prefer `primary` when the operand leaf under it is defined; otherwise `secondary`.
+ * Mirrors `applyData`'s per-path `$args`/`$this` fallback for method-chain roots.
+ */
+function pickRootByOperandPath(primary, secondary, key, roots) {
+  let rel = null;
+  for (const root of roots) {
+    const after = relativePathAfterRoot(key, root);
+    if (after != null) {
+      rel = after;
+      break;
+    }
+  }
+  if (rel) {
+    const leaf = pathWithoutMethodChain(rel.startsWith('->') ? '' : rel);
+    if (leaf) {
+      if (primary != null && lodashGet(primary, leaf) !== undefined) {
+        return primary;
+      }
+      if (secondary != null && lodashGet(secondary, leaf) !== undefined) {
+        return secondary;
+      }
+    }
+  }
+  return primary ?? secondary;
+}
+
 function selectionVarsFromData(data, exprKey = '') {
   const key = String(exprKey).trim();
   const pick = (plain, dollar) => {
     if (rootKeyPrefixed(key, dollar) || rootKeyPrefixed(key, `$${plain}`)) {
-      return data[dollar] ?? data[plain];
+      return pickRootByOperandPath(data[dollar], data[plain], key, [dollar, `$${plain}`, plain]);
     }
     if (rootKeyPrefixed(key, plain)) {
-      return data[plain] ?? data[dollar];
+      return pickRootByOperandPath(data[plain], data[dollar], key, [plain, dollar, `$${plain}`]);
     }
     return data[plain] ?? data[dollar];
   };
   const pickThis = () => {
     // `$this` matches applyData: explicit `$this`, else Mesh `root` (not `this`).
     if (rootKeyPrefixed(key, '$this')) {
-      return data.$this ?? data.root;
+      return pickRootByOperandPath(data.$this, data.root, key, ['$this']);
     }
     // `root.` matches applyData: prefer Mesh `root`, then `this` / `$this`.
     if (rootKeyPrefixed(key, 'root')) {
-      return data.root ?? data.this ?? data.$this;
+      const fromRoot = pickRootByOperandPath(data.root, data.this, key, ['root']);
+      return fromRoot ?? data.$this;
     }
     if (rootKeyPrefixed(key, 'this')) {
-      return data.this ?? data.root ?? data.$this;
+      const fromThis = pickRootByOperandPath(data.this, data.root, key, ['this']);
+      return fromThis ?? data.$this;
     }
     return data.this ?? data.root ?? data.$this;
   };

@@ -484,6 +484,33 @@ describe('parseInterpolationStrings', () => {
         $args: { reference: 'dollar/x' },
       }),
     ).toBe('plain');
+    // Empty preferred `$args` / `$this` still fall back per path for method chains
+    // (same as unchained `applyData` leaf lookup).
+    expect(
+      stringInterpolator.parse('{$args.reference}', {
+        $args: {},
+        args: { reference: 'Patient/abc' },
+      }),
+    ).toBe('Patient/abc');
+    expect(
+      stringInterpolator.parse('{$args.reference->split("/")->get(0)}', {
+        $args: {},
+        args: { reference: 'Patient/abc' },
+      }),
+    ).toBe('Patient');
+    expect(
+      stringInterpolator.parse('{$this.reference->split("/")->get(0)}', {
+        $this: {},
+        root: { reference: 'Patient/abc' },
+      }),
+    ).toBe('Patient');
+    // Defined preferred leaves still win over fallback roots.
+    expect(
+      stringInterpolator.parse('{$args.reference->split("/")->get(0)}', {
+        $args: { reference: 'Device/xyz' },
+        args: { reference: 'Patient/abc' },
+      }),
+    ).toBe('Device');
 
     // Legacy `:default` keeps `??` text when the colon appears first.
     expect(stringInterpolator.parse('{missing:what ?? now}', {})).toBe('what ?? now');
@@ -587,6 +614,16 @@ describe('parseInterpolationStrings', () => {
         'authorization',
       ),
     ).toBe('from-plain');
+    // Empty plain-request header strings also fall through to context.headers.
+    expect(
+      resolveIncomingHeaderFromContext(
+        {
+          request: { headers: { authorization: '' } },
+          headers: { authorization: 'from-context' },
+        },
+        'authorization',
+      ),
+    ).toBe('from-context');
     expect(toConnectPathTemplate('{args.id}/{root.name}/{request.headers.x}')).toBe(
       '{$args.id}/{$this.name}/{$request.headers.x}',
     );

@@ -157,6 +157,59 @@ describe('Federation Connectors queryParams / qs bake', () => {
     expect(decoded).toContain('src=mesh');
   });
 
+  it('evaluates $() object literals with trailing method chains before Mesh braces', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      type Query {
+        search(id: String): [Pet]
+          @connect(
+            source: "api"
+            http: {
+              GET: "/search"
+              queryParams: """
+              {
+                filter: $({"x":1})->jsonStringify()
+                mixed: $("item")-{$args.id}
+              }
+              """
+            }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([{ name: 'Bob' }]);
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          search(id: "42") {
+            name
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    const decoded = decodeURIComponent(urls[0]);
+    // Complete `$()` + methods must not be treated as Mesh `{…}` placeholders.
+    expect(decoded).toContain('filter={"x":1}');
+    // Mixed `$()` + Mesh braces still go through resolveTemplate.
+    expect(decoded).toContain('mixed=item-42');
+  });
+
   it('evaluates $() object literals and $.fields in match arms before braced templates', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `

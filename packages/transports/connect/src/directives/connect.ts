@@ -29,6 +29,7 @@ import {
   evalConnectorsVarExpr,
   evalPath,
   lookupVar,
+  splitConnectorsMethodCall,
   type ConnectSelectionExtras,
 } from '@graphql-mesh/json-selection';
 import {
@@ -309,17 +310,26 @@ export function encodePathTemplateValue(
 }
 
 /**
- * Stringify an interpolated Connect template value. Header lists from
- * `{$request.headers.*}` join with `", "` (same as getInterpolatedHeadersFactory).
+ * Stringify an interpolated Connect template value when no parse-rule context is
+ * available. Objects/arrays use JSON (same as shared `formatEmbeddedRuleValue`);
+ * callers with a rule should prefer that helper so request-header lists still join.
  */
 function stringifyTemplateValue(value: unknown): string {
   if (value == null) {
     return '';
   }
-  if (Array.isArray(value)) {
-    return value.join(', ');
+  if (typeof value === 'object') {
+    return JSON.stringify(value);
   }
   return String(value);
+}
+
+/** Format one embedded placeholder via the shared interpolator helper. */
+function formatEmbeddedTemplateValue(
+  rule: { key?: string; resolvedSourceKey?: string; replace?: string },
+  value: unknown,
+): string {
+  return stringInterpolator.formatEmbeddedRuleValue(rule, value);
 }
 
 function isEmptyTemplateValue(value: unknown): boolean {
@@ -376,7 +386,12 @@ function resolveTemplate(
       const inner = String(rule.replace).slice(1, -1);
       const { path: cleanPath } = splitPathPreEncodedModifier(inner);
       const value = stringInterpolator.parse(`{${cleanPath}}`, interpolateArgs);
-      result += isEmptyTemplateValue(value) ? '' : stringifyTemplateValue(value);
+      result += isEmptyTemplateValue(value)
+        ? ''
+        : formatEmbeddedTemplateValue(
+            { ...rule, key: cleanPath, resolvedSourceKey: cleanPath },
+            value,
+          );
       lastIndex = idx + String(rule.replace).length;
     }
     result += stringInterpolator.expandOutsideBraces(template.slice(lastIndex));
@@ -418,7 +433,10 @@ function resolveTemplate(
       );
     }
     if (!isEmptyTemplateValue(value)) {
-      const asString = stringifyTemplateValue(value);
+      const asString = formatEmbeddedTemplateValue(
+        { ...rule, key: cleanPath, resolvedSourceKey: cleanPath },
+        value,
+      );
       result += shouldSkipPathEncode(cleanPath, asString, options.skipEncode, { atPathStart })
         ? asString
         : encodePathTemplateValue(asString, { allowPreEncoded });
@@ -442,7 +460,11 @@ const defaultQsOptions: IStringifyOptions = {
   indices: false,
 };
 
-/** True when `expr` is exactly one balanced `$()` literal (not mixed with other text). */
+/**
+ * True when `expr` is exactly one balanced `$()` literal, optionally followed by a
+ * method chain (`$({"x":1})->jsonStringify()`). Mixed Mesh templates such as
+ * `$("item")-{$args.id}` stay false so they hit `resolveTemplate`.
+ */
 function isCompleteConnectorsLiteralExpr(expr: string): boolean {
   if (!expr.startsWith('$(')) {
     return false;
@@ -470,7 +492,23 @@ function isCompleteConnectorsLiteralExpr(expr: string): boolean {
     } else if (c === ')') {
       depth--;
       if (depth === 0) {
-        return i === expr.length - 1;
+        if (i === expr.length - 1) {
+          return true;
+        }
+        const rest = expr.slice(i + 1);
+        if (!rest.startsWith('->')) {
+          return false;
+        }
+        // Confirm the whole expr is `$()` plus method suffixes (quote-aware).
+        let cur = expr;
+        let ultimateLeft: string | null = null;
+        let split = splitConnectorsMethodCall(cur);
+        while (split) {
+          ultimateLeft = split.left;
+          cur = split.left;
+          split = splitConnectorsMethodCall(cur);
+        }
+        return ultimateLeft === expr.slice(0, i + 1);
       }
     }
   }

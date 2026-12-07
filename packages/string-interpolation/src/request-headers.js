@@ -74,7 +74,8 @@ export function resolveIncomingHeaderFromContext(context, headerName) {
     const fromRequestPlain = joinHeaderValues(
       headerValuesFromPlainObject(requestHeaders, headerName),
     );
-    if (fromRequestPlain != null) {
+    // Match Fetch: empty joined strings are absent so context.headers can win.
+    if (fromRequestPlain != null && fromRequestPlain !== '') {
       return fromRequestPlain;
     }
   }
