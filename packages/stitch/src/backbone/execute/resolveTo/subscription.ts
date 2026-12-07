@@ -13,7 +13,7 @@ import {
   type GraphQLResolveInfo,
   type GraphQLSchema,
 } from 'graphql';
-import { applySelection } from '@graphql-mesh/json-selection';
+import { applySelection, toPubSubTopicKey } from '@graphql-mesh/json-selection';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { getGraphQLResolveInfo, type StitchingInfo } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
@@ -604,7 +604,7 @@ export function executeSubscription(
       info,
       env: typeof process !== 'undefined' ? process.env : {},
     };
-    const topic = stringInterpolator.parse(node.pubsubTopic, resolverData);
+    const topic = toPubSubTopicKey(stringInterpolator.parse(node.pubsubTopic, resolverData));
     filterFn = node.filterBy ? compileFilterBy(node.filterBy) : undefined;
     // Acquire the iterator here so a failing subscribe / iterator factory is a
     // request-level failure result, not an error at first consumption.

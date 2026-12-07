@@ -1,4 +1,4 @@
-import { applySelection, type JSONSelectionExtras } from '../src/index.js';
+import { applySelection, toPubSubTopicKey, type JSONSelectionExtras } from '../src/index.js';
 
 function extrasWithArgs(args: Record<string, any> = {}): JSONSelectionExtras {
   return {
@@ -419,5 +419,15 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
 
   it("single-quoted ')' after ?! does not hide ->size", () => {
     expect(applySelection("$($.missing ?! ')')->size", {}, extras)).toBe(1);
+  });
+});
+
+describe('toPubSubTopicKey', () => {
+  it('joins header value lists like embedded interpolation', () => {
+    expect(toPubSubTopicKey('plain')).toBe('plain');
+    expect(toPubSubTopicKey(['acme', 'beta'])).toBe('acme, beta');
+    expect(toPubSubTopicKey(null)).toBe('');
+    expect(toPubSubTopicKey({ id: 1 })).toBe('{"id":1}');
+    expect(toPubSubTopicKey(7)).toBe('7');
   });
 });
