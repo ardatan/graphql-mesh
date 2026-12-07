@@ -439,6 +439,102 @@ describe('pubsub publish key helpers', () => {
     expect(printed).toContain(productIdAlias(inject.keyAliasPrefix));
   });
 
+  it('injects ancestor typename when nested publish lives in a named fragment', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @key(fields: String!) repeatable on OBJECT | INTERFACE
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+
+        interface Node {
+          id: ID!
+          publishProduct(name: String!): Product! @pubsubPublish(pubsubTopic: "product_added")
+        }
+
+        type Product implements Node @key(fields: "id") {
+          id: ID!
+          name: String!
+          meta: JSON
+          publishProduct(name: String!): Product! @pubsubPublish(pubsubTopic: "product_added")
+        }
+
+        type Wrapper {
+          node: Node!
+        }
+
+        scalar JSON
+
+        type Query {
+          hello: String
+        }
+
+        type Mutation {
+          wrapNode: Wrapper!
+        }
+      `,
+      { assumeValid: true },
+    );
+    const map = buildPubSubEntityResolutionMap(schema);
+    const hints = buildPubSubPublishKeyHints(schema, map);
+    // Abstract Node only reaches @pubsubPublish through a named fragment on Product.
+    const document = parse(/* GraphQL */ `
+      mutation {
+        wrapNode {
+          node {
+            ...ProductPublish
+          }
+        }
+      }
+      fragment ProductPublish on Product {
+        publishProduct(name: "Gadget") {
+          name
+          meta
+        }
+      }
+    `);
+    const inject = injectPubSubPublishKeyFields(document, schema, hints);
+    expect(inject.didInject).toBe(true);
+    const printed = print(inject.document);
+    expect(printed).toContain(inject.typenameAlias);
+    expect(printed).toContain(productIdAlias(inject.keyAliasPrefix));
+    // Typename alias must land on the abstract ancestor selection, not only inside the fragment.
+    expect(printed).toMatch(
+      new RegExp(`node\\s*\\{[\\s\\S]*ProductPublish[\\s\\S]*${inject.typenameAlias}`),
+    );
+
+    const injectedAlias = productIdAlias(inject.keyAliasPrefix);
+    const stripped = stripInjectedPubSubKeys(
+      {
+        wrapNode: {
+          node: {
+            [inject.typenameAlias]: 'Product',
+            publishProduct: {
+              name: 'Gadget',
+              [injectedAlias]: '7',
+              meta: { [injectedAlias]: 'business-value' },
+            },
+          },
+        },
+      },
+      {
+        didInject: true,
+        schema,
+        document: inject.document,
+        keyAliasPrefix: inject.keyAliasPrefix,
+        typenameAlias: inject.typenameAlias,
+      },
+    );
+    expect(stripped).toEqual({
+      wrapNode: {
+        node: {
+          publishProduct: {
+            name: 'Gadget',
+            meta: { [injectedAlias]: 'business-value' },
+          },
+        },
+      },
+    });
+  });
+
   it('attaches mutation publish descriptors and injects keys for planning', () => {
     const schema = buildSchema(federationKeySdl, { assumeValid: true });
     const operation = parse(/* GraphQL */ `

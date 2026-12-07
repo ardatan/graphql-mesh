@@ -449,6 +449,121 @@ export function buildPubSubPublishKeyHints(
   return { keyedReturnTypes, extraFieldsByReturnType };
 }
 
+function fieldDefinesPubSubPublish(fieldDef: { name: string } | null | undefined): boolean {
+  if (!fieldDef) {
+    return false;
+  }
+  const publishes = getDirectiveExtensions<{
+    pubsubPublish: { pubsubTopic?: string };
+  }>(fieldDef)?.pubsubPublish;
+  return !!publishes?.some(p => p?.pubsubTopic);
+}
+
+/**
+ * True when a named fragment (transitively) selects a `@pubsubPublish` field.
+ * Used so abstract ancestors that only reach publish via FragmentSpread still
+ * get a typename alias for cleanup.
+ */
+function fragmentTreeHasPubSubPublish(
+  fragName: string,
+  schema: GraphQLSchema,
+  fragments: Map<string, FragmentDefinitionNode>,
+  cache: Map<string, boolean>,
+  stack: Set<string>,
+): boolean {
+  const cached = cache.get(fragName);
+  if (cached != null) {
+    return cached;
+  }
+  if (stack.has(fragName)) {
+    return false;
+  }
+  const frag = fragments.get(fragName);
+  if (!frag?.selectionSet) {
+    cache.set(fragName, false);
+    return false;
+  }
+  stack.add(fragName);
+  const parentType = schema.getType(frag.typeCondition.name.value);
+  const result = selectionsHaveNestedPubSubPublish(
+    frag.selectionSet.selections,
+    parentType,
+    schema,
+    fragments,
+    cache,
+    stack,
+  );
+  stack.delete(fragName);
+  cache.set(fragName, result);
+  return result;
+}
+
+function selectionsHaveNestedPubSubPublish(
+  selections: readonly SelectionNode[],
+  parentType: ReturnType<GraphQLSchema['getType']>,
+  schema: GraphQLSchema,
+  fragments: Map<string, FragmentDefinitionNode>,
+  cache: Map<string, boolean>,
+  stack: Set<string>,
+): boolean {
+  for (const selection of selections) {
+    if (selection.kind === Kind.FIELD) {
+      if (selection.name.value.startsWith('__')) {
+        continue;
+      }
+      if (!parentType || (!isObjectType(parentType) && !isInterfaceType(parentType))) {
+        continue;
+      }
+      const fieldDef = parentType.getFields()[selection.name.value];
+      if (fieldDefinesPubSubPublish(fieldDef)) {
+        return true;
+      }
+      if (selection.selectionSet && fieldDef) {
+        if (
+          selectionsHaveNestedPubSubPublish(
+            selection.selectionSet.selections,
+            getNamedType(fieldDef.type),
+            schema,
+            fragments,
+            cache,
+            stack,
+          )
+        ) {
+          return true;
+        }
+      }
+      continue;
+    }
+    if (selection.kind === Kind.INLINE_FRAGMENT) {
+      if (!selection.selectionSet) {
+        continue;
+      }
+      const narrowed = selection.typeCondition
+        ? schema.getType(selection.typeCondition.name.value)
+        : parentType;
+      if (
+        selectionsHaveNestedPubSubPublish(
+          selection.selectionSet.selections,
+          narrowed,
+          schema,
+          fragments,
+          cache,
+          stack,
+        )
+      ) {
+        return true;
+      }
+      continue;
+    }
+    if (selection.kind === Kind.FRAGMENT_SPREAD) {
+      if (fragmentTreeHasPubSubPublish(selection.name.value, schema, fragments, cache, stack)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Inject aliased entity key fields (and simple selection sources) under
  * `@pubsubPublish` return types so the gateway mutation result carries a
@@ -483,6 +598,14 @@ export function injectPubSubPublishKeyFields(
     typenameAlias = `${PUBSUB_PUBLISH_TYPENAME_ALIAS}_${typenameAliasSuffix}`;
   }
 
+  const fragments = new Map<string, FragmentDefinitionNode>();
+  for (const def of document.definitions) {
+    if (def.kind === Kind.FRAGMENT_DEFINITION) {
+      fragments.set(def.name.value, def);
+    }
+  }
+  const fragmentPubSubCache = new Map<string, boolean>();
+
   const rootTypeNames = new Set<string>();
   const mutationType = schema.getMutationType();
   if (mutationType) rootTypeNames.add(mutationType.name);
@@ -501,6 +624,12 @@ export function injectPubSubPublishKeyFields(
   // so leave injects a collision-safe typename for cleanup.
   let abstractSelectionDepth = 0;
   const abstractDepthsNeedingTypename = new Set<number>();
+
+  const markEnclosingAbstractsForTypename = () => {
+    for (let depth = 1; depth <= abstractSelectionDepth; depth++) {
+      abstractDepthsNeedingTypename.add(depth);
+    }
+  };
 
   const pathsForType = (typeName: string): string[][] => {
     const paths: string[][] = [];
@@ -682,9 +811,7 @@ export function injectPubSubPublishKeyFields(
                   ? schema.getPossibleTypes(returnType).map(t => t.name)
                   : [returnType.name],
               );
-              for (let depth = 1; depth <= abstractSelectionDepth; depth++) {
-                abstractDepthsNeedingTypename.add(depth);
-              }
+              markEnclosingAbstractsForTypename();
             }
           }
           publishReturnStack.push(returns);
@@ -692,6 +819,28 @@ export function injectPubSubPublishKeyFields(
         },
         leave() {
           publishReturnStack.pop();
+          return undefined;
+        },
+      },
+      // Named fragments are visited as top-level defs, so a publish field inside
+      // one does not run under the operation's abstract SelectionSet depth. Mark
+      // enclosing abstracts when a spread targets a fragment that publishes.
+      FragmentSpread: {
+        enter(node) {
+          if (abstractSelectionDepth <= 0) {
+            return undefined;
+          }
+          if (
+            fragmentTreeHasPubSubPublish(
+              node.name.value,
+              schema,
+              fragments,
+              fragmentPubSubCache,
+              new Set(),
+            )
+          ) {
+            markEnclosingAbstractsForTypename();
+          }
           return undefined;
         },
       },
