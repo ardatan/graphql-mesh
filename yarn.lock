@@ -6650,7 +6650,7 @@ __metadata:
     "@apollo/server": "npm:5.5.3"
     "@types/node": "npm:^26.6.11"
     apollo-server-caching: "npm:3.3.0"
-    concurrently: "npm:10.0.7"
+    concurrently: "npm:10.1.0"
     delay-cli: "npm:3.0.0"
     graphql: "npm:^17.1.0"
     jest: "npm:30.4.2"
@@ -6704,7 +6704,7 @@ __metadata:
     "@graphql-mesh/cli": "npm:0.103.4"
     "@graphql-mesh/graphql": "npm:0.107.3"
     "@types/node": "npm:^26.6.11"
-    concurrently: "npm:10.0.7"
+    concurrently: "npm:10.1.0"
     graphql: "npm:17.1.0"
     graphql-yoga: "npm:^6.1.1"
     jest: "npm:30.4.2"
@@ -6725,7 +6725,7 @@ __metadata:
     "@grpc/grpc-js": "npm:1.14.7"
     "@grpc/proto-loader": "npm:0.8.1"
     "@types/node": "npm:^26.6.11"
-    concurrently: "npm:10.0.7"
+    concurrently: "npm:10.1.0"
     google-protobuf: "npm:4.0.3"
     graphql: "npm:17.1.0"
     jest: "npm:30.4.2"
@@ -6745,7 +6745,7 @@ __metadata:
     "@grpc/grpc-js": "npm:1.14.7"
     "@grpc/proto-loader": "npm:0.8.1"
     "@types/node": "npm:^26.6.11"
-    concurrently: "npm:10.0.7"
+    concurrently: "npm:10.1.0"
     google-protobuf: "npm:4.0.3"
     graphql: "npm:17.1.0"
     grpc-node-server-reflection: "npm:1.0.2"
@@ -6842,7 +6842,7 @@ __metadata:
     "@graphql-mesh/cli": "npm:0.103.4"
     "@graphql-mesh/json-schema": "npm:0.112.6"
     "@types/node": "npm:^26.6.11"
-    concurrently: "npm:10.0.7"
+    concurrently: "npm:10.1.0"
     graphql: "npm:17.1.0"
     tsx: "npm:4.23.15"
   languageName: unknown
@@ -6895,7 +6895,7 @@ __metadata:
     "@graphql-mesh/cli": "npm:0.103.4"
     "@graphql-mesh/json-schema": "npm:0.112.6"
     "@types/node": "npm:^26.6.11"
-    concurrently: "npm:10.0.7"
+    concurrently: "npm:10.1.0"
     fets: "npm:0.8.14"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
@@ -6912,7 +6912,7 @@ __metadata:
     "@graphql-mesh/plugin-live-query": "npm:0.107.3"
     "@types/node": "npm:^26.6.11"
     "@whatwg-node/fetch": "npm:^0.12.1"
-    concurrently: "npm:10.0.7"
+    concurrently: "npm:10.1.0"
     fets: "npm:0.8.14"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
@@ -7161,7 +7161,7 @@ __metadata:
     "@graphql-mesh/openapi": "npm:0.112.7"
     "@types/node": "npm:^26.6.11"
     "@whatwg-node/fetch": "npm:^0.12.1"
-    concurrently: "npm:10.0.7"
+    concurrently: "npm:10.1.0"
     fets: "npm:^0.8.14"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
@@ -7235,7 +7235,7 @@ __metadata:
     "@graphql-mesh/openapi": "npm:0.112.7"
     "@sinclair/typebox": "npm:0.34.52"
     "@types/node": "npm:^26.6.11"
-    concurrently: "npm:10.0.7"
+    concurrently: "npm:10.1.0"
     fets: "npm:0.8.14"
     graphql: "npm:17.1.0"
     jest: "npm:30.4.2"
@@ -7324,7 +7324,7 @@ __metadata:
     "@graphql-mesh/thrift": "npm:0.109.3"
     "@types/express": "npm:5.0.6"
     "@types/node": "npm:^26.6.11"
-    concurrently: "npm:10.0.7"
+    concurrently: "npm:10.1.0"
     express: "npm:5.3.0"
     graphql: "npm:17.1.0"
     thrift: "npm:0.25.0"
@@ -23341,10 +23341,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"chalk@npm:5.6.2, chalk@npm:^5.0.0, chalk@npm:^5.3.0, chalk@npm:^5.6.0":
-  version: 5.6.2
-  resolution: "chalk@npm:5.6.2"
-  checksum: 10c0/99a4b0f0e7991796b1e7e3f52dceb9137cae2a9dfc8fc0784a550dc4c558e15ab32ed70b14b21b52beb2679b4892b41a0aa44249bcb996f01e125d58477c6976
+"chalk@npm:6.0.1":
+  version: 6.0.1
+  resolution: "chalk@npm:6.0.1"
+  checksum: 10c0/4c58238fa874f531b5201bf99ebd374742be31f8e306c7783d930856aec305f2dea3e07531a8805b2a7ba92807296e39ced52e9f673703e0264d96e83998a429
   languageName: node
   linkType: hard
 
@@ -23366,6 +23366,13 @@ __metadata:
     ansi-styles: "npm:^4.1.0"
     supports-color: "npm:^7.1.0"
   checksum: 10c0/4a3fef5cc34975c898ffe77141450f679721df9dde00f6c304353fa9c8b571929123b26a0e4617bde5018977eb655b31970c297b91b63ee83bb82aeb04666880
+  languageName: node
+  linkType: hard
+
+"chalk@npm:^5.0.0, chalk@npm:^5.3.0, chalk@npm:^5.6.0":
+  version: 5.6.2
+  resolution: "chalk@npm:5.6.2"
+  checksum: 10c0/99a4b0f0e7991796b1e7e3f52dceb9137cae2a9dfc8fc0784a550dc4c558e15ab32ed70b14b21b52beb2679b4892b41a0aa44249bcb996f01e125d58477c6976
   languageName: node
   linkType: hard
 
@@ -24015,20 +24022,20 @@ __metadata:
   languageName: node
   linkType: hard
 
-"concurrently@npm:10.0.7":
-  version: 10.0.7
-  resolution: "concurrently@npm:10.0.7"
+"concurrently@npm:10.1.0":
+  version: 10.1.0
+  resolution: "concurrently@npm:10.1.0"
   dependencies:
-    chalk: "npm:5.6.2"
+    chalk: "npm:6.0.1"
     rxjs: "npm:7.8.2"
     shell-quote: "npm:1.12.0"
-    supports-color: "npm:10.2.2"
+    supports-color: "npm:11.0.0"
     tree-kill: "npm:1.2.2"
-    yargs: "npm:18.0.0"
+    yargs: "npm:18.2.0"
   bin:
     conc: dist/bin/index.js
     concurrently: dist/bin/index.js
-  checksum: 10c0/f6656fb26c8ee3c4b924c5a62ca9d762220bd3c9c3b43fc75a7014a6c97cc994ed88371a7075d80a0b1b06daf1719a4d7ddd61e4df7fc2f4dabe16e2ace284e4
+  checksum: 10c0/9166c4e58e2d85378a22a28060dba55284cbe85a8e91ba5e80181b5ad2f32d2468aaaa01e8f1463bf59f4575fae55e9a0908b8e98ba4667022568d1e750e7f58
   languageName: node
   linkType: hard
 
@@ -27039,7 +27046,7 @@ __metadata:
     "@graphql-mesh/compose-cli": "npm:1.8.4"
     "@graphql-yoga/plugin-apollo-inline-trace": "npm:4.1.1"
     "@types/node": "npm:^26.6.11"
-    concurrently: "npm:10.0.7"
+    concurrently: "npm:10.1.0"
     esbuild: "npm:^0.28.2"
     graphql: "npm:17.1.0"
     graphql-yoga: "npm:^6.1.1"
@@ -41736,7 +41743,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"supports-color@npm:10.2.2, supports-color@npm:^10.0.0":
+"supports-color@npm:11.0.0":
+  version: 11.0.0
+  resolution: "supports-color@npm:11.0.0"
+  checksum: 10c0/f89d815d18d5508da54db73d762fa6d6418bced383694a4e05a56331075069010d9f501e6755b14617a00317553a498f07281933be72428eff136dbfe6a80128
+  languageName: node
+  linkType: hard
+
+"supports-color@npm:^10.0.0":
   version: 10.2.2
   resolution: "supports-color@npm:10.2.2"
   checksum: 10c0/fb28dd7e0cdf80afb3f2a41df5e068d60c8b4f97f7140de2eaed5b42e075d82a0e980b20a2c0efd2b6d73cfacb55555285d8cc719fa0472220715aefeaa1da7c
@@ -45116,17 +45130,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"yargs@npm:18.0.0, yargs@npm:^18.0.0":
-  version: 18.0.0
-  resolution: "yargs@npm:18.0.0"
+"yargs@npm:18.2.0":
+  version: 18.2.0
+  resolution: "yargs@npm:18.2.0"
   dependencies:
     cliui: "npm:^9.0.1"
     escalade: "npm:^3.1.1"
     get-caller-file: "npm:^2.0.5"
-    string-width: "npm:^7.2.0"
+    string-width: "npm:^8.2.1"
     y18n: "npm:^5.0.5"
     yargs-parser: "npm:^22.0.0"
-  checksum: 10c0/bf290e4723876ea9c638c786a5c42ac28e03c9ca2325e1424bf43b94e5876456292d3ed905b853ebbba6daf43ed29e772ac2a6b3c5fb1b16533245d6211778f3
+  checksum: 10c0/7419338c3c00f9143ec6b6ab168335061c6f5342d161642aec23ff119e28cac1c417e0eca1d7dc82fd084f07207cc5d34c7d8315f605c0e3dbf12c350e405f3f
   languageName: node
   linkType: hard
 
@@ -45172,6 +45186,20 @@ __metadata:
     y18n: "npm:^5.0.5"
     yargs-parser: "npm:^21.1.1"
   checksum: 10c0/ccd7e723e61ad5965fffbb791366db689572b80cca80e0f96aad968dfff4156cd7cd1ad18607afe1046d8241e6fb2d6c08bf7fa7bfb5eaec818735d8feac8f05
+  languageName: node
+  linkType: hard
+
+"yargs@npm:^18.0.0":
+  version: 18.0.0
+  resolution: "yargs@npm:18.0.0"
+  dependencies:
+    cliui: "npm:^9.0.1"
+    escalade: "npm:^3.1.1"
+    get-caller-file: "npm:^2.0.5"
+    string-width: "npm:^7.2.0"
+    y18n: "npm:^5.0.5"
+    yargs-parser: "npm:^22.0.0"
+  checksum: 10c0/bf290e4723876ea9c638c786a5c42ac28e03c9ca2325e1424bf43b94e5876456292d3ed905b853ebbba6daf43ed29e772ac2a6b3c5fb1b16533245d6211778f3
   languageName: node
   linkType: hard
 
