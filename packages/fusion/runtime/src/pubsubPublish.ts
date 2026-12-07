@@ -528,7 +528,6 @@ function createStitchPublishResultCallback(
       operationName: operationName ?? undefined,
       context,
       variables: variableValues,
-      operationType: 'mutation',
     };
     // Publish only; backbone execute strips injected aliases after the callback.
     handleResultWithPubSubPublish(
