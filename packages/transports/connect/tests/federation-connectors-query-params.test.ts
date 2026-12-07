@@ -663,6 +663,70 @@ describe('Federation Connectors queryParams object mapping', () => {
     expect(decoded).not.toContain('min_price');
   });
 
+  it('jsonStringify baked remaps rename fields inside oneOf after unwrap', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      input User_Intent_Input {
+        min_price: Int
+      }
+
+      input Wallet_Intent_Input {
+        wallet_id: String
+      }
+
+      input IntentInput @oneOf {
+        User_Intent_Input: User_Intent_Input
+        Wallet_Intent_Input: Wallet_Intent_Input
+      }
+
+      type Query {
+        search(intent: IntentInput): [Pet]
+          @connect(
+            source: "api"
+            http: {
+              GET: "/search"
+              queryParams: """
+              {
+                intent: $args.intent { "min-price": min_price wallet_id }->jsonStringify()
+              }
+              """
+            }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([{ name: 'Bob' }]);
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          search(intent: { User_Intent_Input: { min_price: 5 } }) {
+            name
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    const decoded = decodeURIComponent(urls[0]);
+    expect(decoded).toContain('intent={"min-price":5}');
+    expect(decoded).not.toContain('min_price');
+    expect(decoded).not.toContain('User_Intent_Input');
+  });
+
   it('jsonStringify of ->get(0) restores upstream field names via resolveRootField', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `

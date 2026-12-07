@@ -783,36 +783,79 @@ function buildFormExplodeOneOfLines(
  * emits upstream JSON names without relying on `@resolveRootField` surviving
  * composition / subgraph extraction.
  */
+type JsonStringifyRemapSchema = {
+  properties?: Record<string, any>;
+  oneOf?: any[];
+  anyOf?: any[];
+};
+
+/**
+ * Collect property remap lines for `->jsonStringify()` selections.
+ * Walks object properties and flattens `@oneOf` / `anyOf` branch properties
+ * (runtime unwraps the selected branch before applySelection, so branch wrapper
+ * field names are not emitted).
+ */
 function buildJsonStringifyRemapSubselection(
-  schema: { properties?: Record<string, any> } | undefined,
+  schema: JsonStringifyRemapSchema | undefined,
   depth = 0,
 ): string | undefined {
-  if (!schema?.properties || typeof schema.properties !== 'object' || depth > 4) {
+  if (!schema || depth > 4) {
     return undefined;
   }
   const lines: string[] = [];
   let hasRemap = false;
-  for (const [jsonName, raw] of Object.entries(schema.properties)) {
-    const gqlName = sanitizeNameForGraphQL(jsonName);
-    if (jsonName !== gqlName) {
-      hasRemap = true;
+  const seen = new Set<string>();
+
+  const addPropertyLines = (properties: Record<string, any> | undefined) => {
+    if (!properties || typeof properties !== 'object') {
+      return;
     }
-    const nested = buildJsonStringifyRemapSubselection(
-      raw as { properties?: Record<string, any> } | undefined,
-      depth + 1,
-    );
-    if (nested) {
-      hasRemap = true;
-    }
-    const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
-    if (nested) {
-      lines.push(
-        jsonName !== gqlName ? `${lhs}: ${gqlName} { ${nested} }` : `${gqlName} { ${nested} }`,
+    for (const [jsonName, raw] of Object.entries(properties)) {
+      if (seen.has(jsonName)) {
+        continue;
+      }
+      seen.add(jsonName);
+      const gqlName = sanitizeNameForGraphQL(jsonName);
+      if (jsonName !== gqlName) {
+        hasRemap = true;
+      }
+      const nested = buildJsonStringifyRemapSubselection(
+        raw as JsonStringifyRemapSchema | undefined,
+        depth + 1,
       );
-    } else if (jsonName !== gqlName) {
-      lines.push(`${lhs}: ${gqlName}`);
-    } else {
-      lines.push(gqlName);
+      if (nested) {
+        hasRemap = true;
+      }
+      const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
+      if (nested) {
+        lines.push(
+          jsonName !== gqlName ? `${lhs}: ${gqlName} { ${nested} }` : `${gqlName} { ${nested} }`,
+        );
+      } else if (jsonName !== gqlName) {
+        lines.push(`${lhs}: ${gqlName}`);
+      } else {
+        lines.push(gqlName);
+      }
+    }
+  };
+
+  addPropertyLines(schema.properties);
+  // Flatten `@oneOf` / `anyOf` branch properties. Runtime unwraps the selected
+  // GraphQL oneOf wrapper before applySelection, so do not emit branch keys.
+  for (const branch of [...(schema.oneOf || []), ...(schema.anyOf || [])]) {
+    const branchSchema = branch as JsonStringifyRemapSchema | undefined;
+    if (branchSchema?.properties) {
+      addPropertyLines(branchSchema.properties);
+      continue;
+    }
+    const nested = buildJsonStringifyRemapSubselection(branchSchema, depth + 1);
+    if (nested) {
+      hasRemap = true;
+      for (const token of nested.split(/\s+/)) {
+        if (token && !lines.includes(token)) {
+          lines.push(token);
+        }
+      }
     }
   }
   return hasRemap ? lines.join(' ') : undefined;
@@ -820,9 +863,11 @@ function buildJsonStringifyRemapSubselection(
 
 function buildJsonStringifyArgExpr(
   argName: string,
-  argSchema: { properties?: Record<string, any>; type?: string } | undefined,
+  argSchema: JsonStringifyRemapSchema | { type?: string } | undefined,
 ): string {
-  const sub = buildJsonStringifyRemapSubselection(argSchema);
+  const sub = buildJsonStringifyRemapSubselection(
+    argSchema as JsonStringifyRemapSchema | undefined,
+  );
   if (sub) {
     return `$args.${argName} { ${sub} }->jsonStringify()`;
   }

@@ -254,7 +254,7 @@ describe('Query Params', () => {
                 {
                   title: 'User Intent',
                   properties: {
-                    user_id: { type: 'string' },
+                    'user-id': { type: 'string' },
                   },
                 },
                 {
@@ -278,8 +278,9 @@ describe('Query Params', () => {
     // Remaps are baked into queryParams so they survive print/parse and composition
     // even when @resolveRootField is dropped from the extracted subgraph.
     expect(sdl).toContain('filter: $args.filter { "min-price": min_price }->jsonStringify()');
-    expect(sdl).toContain('intent: $args.intent->jsonStringify()');
+    expect(sdl).toContain('intent: $args.intent { "user-id": user_id wallet_id }->jsonStringify()');
     expect(sdl).toMatch(/@oneOf/);
+    expect(sdl).not.toMatch(/@resolveRootField/);
 
     const reloaded = processDirectives(
       buildSchema(sdl, { assumeValid: true, assumeValidSDL: true }),
@@ -317,13 +318,14 @@ describe('Query Params', () => {
       `),
     });
     expect(oneOf).toEqual({ data: { search: [{ name: 'ok' }] } });
-    expect(decodeURIComponent(urls[0])).toContain('intent={"user_id":"u1"}');
+    expect(decodeURIComponent(urls[0])).toContain('intent={"user-id":"u1"}');
+    expect(decodeURIComponent(urls[0])).not.toContain('user_id');
     expect(decodeURIComponent(urls[0])).not.toContain('User_Intent_Input');
   });
 
-  it('jsonStringify renamed fields survive compose without resolveRootField', async () => {
+  it('jsonStringify renamed oneOf fields survive compose and Gateway extract', async () => {
     const { composeSubgraphs } = await import('@graphql-mesh/fusion-composition');
-    const urls: string[] = [];
+    const { createGatewayRuntime, useCustomFetch } = await import('@graphql-hive/gateway-runtime');
     const liveSchema = await loadGraphQLSchemaFromJSONSchemas('api', {
       endpoint: 'http://localhost:3000',
       queryStringOptions: {
@@ -336,14 +338,25 @@ describe('Query Params', () => {
           path: '/search',
           method: 'GET',
           queryParamArgMap: {
-            filter: 'filter',
+            intent: 'intent',
           },
           argTypeMap: {
-            filter: {
+            intent: {
               type: 'object',
-              properties: {
-                'min-price': { type: 'integer' },
-              },
+              oneOf: [
+                {
+                  title: 'User Intent',
+                  properties: {
+                    'min-price': { type: 'integer' },
+                  },
+                },
+                {
+                  title: 'Wallet Intent',
+                  properties: {
+                    wallet_id: { type: 'string' },
+                  },
+                },
+              ],
             },
           },
           responseSample: [{ name: 'ok' }],
@@ -356,45 +369,43 @@ describe('Query Params', () => {
 
     const subgraphSdl = printSchemaWithDirectives(liveSchema);
     expect(subgraphSdl).toContain('"min-price": min_price');
+    expect(subgraphSdl).not.toMatch(/@resolveRootField/);
+    expect(subgraphSdl).toMatch(/@oneOf/);
 
     // Compose into a Hive Gateway supergraph; baked remaps must appear in the
-    // join__directive connect graph even if input @resolveRootField is dropped.
+    // join__directive connect graph even if input @resolveRootField is absent.
     const composed = composeSubgraphs([{ name: 'api', schema: liveSchema }]);
     expect(composed.errors).toBeUndefined();
-    // join__directive args JSON-escape quotes; the baked remap must still be present.
     expect(composed.supergraphSdl).toMatch(/min-price/);
     expect(composed.supergraphSdl).toMatch(/min_price/);
     expect(composed.supergraphSdl).toMatch(/jsonStringify\(\)/);
 
-    // Execute after stripping input @resolveRootField usages and the directive
-    // definition to prove baked queryParams remaps do not depend on it.
-    const withoutRrf = subgraphSdl
-      .replace(/^directive @resolveRootField\([^\n]+\n?/gm, '')
-      .replace(/ @resolveRootField\([^)]*\)/g, '');
-    expect(withoutRrf).not.toMatch(/@resolveRootField/);
-    const reloaded = processDirectives(
-      buildSchema(withoutRrf, { assumeValid: true, assumeValidSDL: true }),
-      {
-        globalFetch: (async (url: string) => {
-          urls.push(String(url));
-          return Response.json([{ name: 'ok' }]);
-        }) as any,
-      },
-    );
-
-    const result = await normalizedExecutor({
-      schema: reloaded,
-      document: parse(/* GraphQL */ `
-        query {
-          search(filter: { min_price: 5 }) {
-            name
-          }
-        }
-      `),
+    // Execute through Gateway so the subgraph is extracted from the supergraph
+    // (not the original in-memory schema).
+    const mockFetch = jest.fn(async (url: string) => {
+      void url;
+      return Response.json([{ name: 'ok' }]);
     });
-    expect(result).toEqual({ data: { search: [{ name: 'ok' }] } });
-    expect(decodeURIComponent(urls[0])).toContain('filter={"min-price":5}');
-    expect(decodeURIComponent(urls[0])).not.toContain('min_price');
+    await using runtime = createGatewayRuntime({
+      supergraph: composed.supergraphSdl!,
+      plugins() {
+        return [useCustomFetch(mockFetch)];
+      },
+      logging: false,
+    });
+    const res = await runtime.fetch('/graphql', {
+      method: 'POST',
+      body: JSON.stringify({
+        query: `query { search(intent: { User_Intent_Input: { min_price: 5 } }) { name } }`,
+      }),
+      headers: { 'Content-Type': 'application/json' },
+    });
+    await expect(res.json()).resolves.toEqual({ data: { search: [{ name: 'ok' }] } });
+    expect(mockFetch).toHaveBeenCalled();
+    const calledUrl = String(mockFetch.mock.calls[0][0]);
+    expect(decodeURIComponent(calledUrl)).toContain('intent={"min-price":5}');
+    expect(decodeURIComponent(calledUrl)).not.toContain('min_price');
+    expect(decodeURIComponent(calledUrl)).not.toContain('User_Intent_Input');
   });
 
   it('emits connect queryParams from queryParamArgMap', async () => {

@@ -569,7 +569,11 @@ function applyQueryParams(
     context: any;
     config?: Record<string, any>;
   },
-  resolveArg?: (argName: string, value: any, opts?: { listElement?: boolean }) => any,
+  resolveArg?: (
+    argName: string,
+    value: any,
+    opts?: { listElement?: boolean; remaps?: boolean },
+  ) => any,
 ): string {
   if (!queryParamsSelection) {
     return fullPath;
@@ -608,7 +612,11 @@ function collectQueryParams(
     context: any;
     config?: Record<string, any>;
   },
-  resolveArg?: (argName: string, value: any, opts?: { listElement?: boolean }) => any,
+  resolveArg?: (
+    argName: string,
+    value: any,
+    opts?: { listElement?: boolean; remaps?: boolean },
+  ) => any,
 ): Record<string, any> {
   const trimmed = queryParamsSelection.trim();
   // Bare `$args` spreads GraphQL arguments; null/undefined omitted.
@@ -665,9 +673,13 @@ function collectQueryParams(
     let value: any;
     const argSubMatch = /^(?:\$args|\{args)\.(\w+)\s*\{([\s\S]*)\}$/.exec(evalExpr);
     if (argSubMatch) {
-      // Baked remaps are authoritative (no resolveArg) so composition paths that
-      // drop @resolveRootField still serialize upstream JSON names.
-      const obj = vars.args?.[argSubMatch[1]];
+      // Unwrap @oneOf without name remaps, then apply baked remaps so composition
+      // paths that drop @resolveRootField still serialize upstream JSON names
+      // (including renamed fields inside oneOf branches).
+      let obj = vars.args?.[argSubMatch[1]];
+      if (resolveArg) {
+        obj = resolveArg(argSubMatch[1], obj, { remaps: false });
+      }
       value = applySelection(argSubMatch[2], obj ?? {}, { vars: selectionVars });
     } else if (isCompleteConnectorsLiteralExpr(evalExpr)) {
       value = evalConnectorsExpr(evalExpr, vars);
@@ -1607,7 +1619,11 @@ export function addConnectFieldResolver(
       ? collapseExtraSlashes(path)
       : joinConnectorUrl(baseURL, path) || path;
 
-    const resolveArg = (argName: string, value: any, opts?: { listElement?: boolean }) => {
+    const resolveArg = (
+      argName: string,
+      value: any,
+      opts?: { listElement?: boolean; remaps?: boolean },
+    ) => {
       const argDef = activeField.args?.find(arg => arg.name === argName);
       if (!argDef || value == null || typeof value !== 'object') {
         return value;
@@ -1621,8 +1637,11 @@ export function addConnectFieldResolver(
           type = type.ofType;
         }
       }
-      // queryParams jsonStringify: honor loader-kept meshResolveRootField extensions.
-      return resolveDataByUnionInputType(structuredClone(value), type, activeSchema, true);
+      // Default: honor @resolveRootField / meshResolveRootField for whole-arg
+      // ->jsonStringify(). Baked `$args.foo { … }` selections pass remaps:false so
+      // only @oneOf unwrap runs before applySelection owns the name remaps.
+      const useRemaps = opts?.remaps !== false;
+      return resolveDataByUnionInputType(structuredClone(value), type, activeSchema, useRemaps);
     };
     fullPath = applyQueryParams(fullPath, source?.http?.queryParams, vars, resolveArg);
     fullPath = applyQueryParams(fullPath, connectArgs.http?.queryParams, vars, resolveArg);

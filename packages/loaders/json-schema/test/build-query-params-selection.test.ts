@@ -212,6 +212,38 @@ describe('buildQueryParamsSelection', () => {
     );
   });
 
+  it('bakes renamed fields inside oneOf branches into jsonStringify selections', () => {
+    const selection = buildQueryParamsSelection(
+      { intent: 'intent' },
+      undefined,
+      {
+        intent: {
+          type: 'object',
+          oneOf: [
+            {
+              title: 'User Intent',
+              properties: {
+                'min-price': { type: 'integer' },
+              },
+            },
+            {
+              title: 'Wallet Intent',
+              properties: {
+                wallet_id: { type: 'string' },
+              },
+            },
+          ],
+        },
+      },
+      { jsonStringify: true },
+    );
+    // Flattened remaps (no GraphQL oneOf wrapper keys); runtime unwraps first.
+    expect(selection).toContain(
+      'intent: $args.intent { "min-price": min_price wallet_id }->jsonStringify()',
+    );
+    expect(selection).not.toContain('User_Intent_Input');
+  });
+
   it('sanitizes GraphQL field names in $args while keeping URL keys', () => {
     const selection = buildQueryParamsSelection(
       { filter: 'filter' },
