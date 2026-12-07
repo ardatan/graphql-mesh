@@ -822,20 +822,11 @@ export async function getJSONSchemaOptionsFromOpenAPIOptions(
                     );
                 }
               }
-            } else if (
-              isObjectQueryParamSchema(
-                paramObj.schema || paramObj.content?.['application/json']?.schema,
-              )
-            ) {
-              // No explode/style (incl. content:application/json object params): object
-              // schemas still need bracket keys baked — runtime no longer flattens.
-              operationConfig.queryStringOptionsByParam =
-                operationConfig.queryStringOptionsByParam || {};
-              operationConfig.queryStringOptionsByParam[paramObj.name] =
-                operationConfig.queryStringOptionsByParam[paramObj.name] || {};
-              operationConfig.queryStringOptionsByParam[paramObj.name].destructObject = true;
-              operationConfig.queryStringOptionsByParam[paramObj.name].deepObject = true;
             }
+            // Object query params without explode/style (incl. content:application/json)
+            // are expanded as deepObject brackets at bake time when properties are
+            // known — see buildQueryParamsSelection. Do not stamp deepObject here:
+            // loader-level allowDots (Typesense) must still win for plain objects.
             break;
           case 'path': {
             // If it is in the path, let JSON Schema handler put it.

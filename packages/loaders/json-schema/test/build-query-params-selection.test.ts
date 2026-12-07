@@ -124,6 +124,26 @@ describe('buildQueryParamsSelection', () => {
     );
     expect(selection).toContain('"searchParameters.q": $args.searchParameters.q');
     expect(selection).toContain('"searchParameters.query_by": $args.searchParameters.query_by');
+    expect(selection).not.toContain('"searchParameters[q]"');
+  });
+
+  it('bakes plain object query params as deepObject brackets by default', () => {
+    const selection = buildQueryParamsSelection({ russianDoll: 'russianDoll' }, undefined, {
+      russianDoll: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          nestedDoll: {
+            type: 'object',
+            properties: { name: { type: 'string' } },
+          },
+        },
+      },
+    });
+    expect(selection).toContain('"russianDoll[name]": $args.russianDoll.name');
+    expect(selection).toContain(
+      '"russianDoll[nestedDoll][name]": $args.russianDoll.nestedDoll.name',
+    );
   });
 
   it('keeps joinNotNull for comma arrayFormat', () => {

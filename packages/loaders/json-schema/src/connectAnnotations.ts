@@ -757,7 +757,7 @@ export function buildQueryParamsSelection(
     });
     const arrayFormat = paramOpts?.arrayFormat ?? queryStringOptions?.arrayFormat;
 
-    // Param-level deepObject wins over loader-level allowDots (OpenAPI style).
+    // Explicit OpenAPI deepObject / explode:false objects win over allowDots.
     if (paramOpts?.deepObject) {
       const deepEntries = collectRootDeepObjectEntries(queryParam, argName, argSchema);
       if (deepEntries.length) {
@@ -776,6 +776,23 @@ export function buildQueryParamsSelection(
         lines.push(`  ${formatQueryParamKey(dottedKey)}: ${path}`);
       }
       continue;
+    }
+
+    // Plain object query params (no style / content:application/json): bake
+    // deepObject brackets so runtime need not flatten. Skip when form+explode
+    // will emit sibling keys, or when jsonStringify owns the value.
+    if (
+      !paramOpts?.destructObject &&
+      !queryStringOptions?.jsonStringify &&
+      isObjectLikeSchema(argSchema as { type?: string; properties?: Record<string, unknown> })
+    ) {
+      const deepEntries = collectRootDeepObjectEntries(queryParam, argName, argSchema);
+      if (deepEntries.length) {
+        for (const { deepKey, path } of deepEntries) {
+          lines.push(`  ${formatQueryParamKey(deepKey)}: ${path}`);
+        }
+        continue;
+      }
     }
 
     // OpenAPI form+explode on objects → sibling query keys (not `param[prop]`).
