@@ -4,6 +4,145 @@ import { processConnectDirectives } from '../src/directives/connect.js';
 import { CONNECTOR_DIRECTIVES } from './federation-connectors-helpers.js';
 
 describe('Federation Connectors queryParams / qs bake', () => {
+  it('accepts bare $args, id: $args.ids, limit: $(10); omits nulls; arrays repeat', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      type Query {
+        byArgs(availability: String, limit: Int): [Pet]
+          @connect(
+            source: "api"
+            http: { GET: "/products", queryParams: "$args" }
+            selection: "name"
+          )
+        byIds(ids: [ID!]): [Pet]
+          @connect(
+            source: "api"
+            http: { GET: "/products", queryParams: "id: $args.ids" }
+            selection: "name"
+          )
+        withLimit: [Pet]
+          @connect(
+            source: "api"
+            http: { GET: "/products", queryParams: "limit: $(10)" }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([{ name: 'Bob' }]);
+      }) as any,
+    });
+    await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          byArgs(limit: 10) {
+            name
+          }
+        }
+      `),
+    });
+    expect(decodeURIComponent(urls[0])).toContain('/products?limit=10');
+    expect(decodeURIComponent(urls[0])).not.toContain('availability=');
+
+    urls.length = 0;
+    await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          byIds(ids: ["1", "2", "3"]) {
+            name
+          }
+        }
+      `),
+    });
+    const byIds = decodeURIComponent(urls[0]);
+    expect(byIds).toContain('id=1');
+    expect(byIds).toContain('id=2');
+    expect(byIds).toContain('id=3');
+
+    urls.length = 0;
+    await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          withLimit {
+            name
+          }
+        }
+      `),
+    });
+    expect(decodeURIComponent(urls[0])).toContain('limit=10');
+  });
+
+  it('appends source then connect queryParams without deleting prior keys', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema
+        @source(
+          name: "api"
+          http: {
+            baseURL: "http://localhost:3000/products?shared=from-source"
+            queryParams: "limit: $(10)"
+          }
+        ) {
+        query: Query
+      }
+
+      type Query {
+        appendProbe: [Pet]
+          @connect(
+            source: "api"
+            http: {
+              GET: "/?shared=from-connect-path"
+              queryParams: """
+              shared: $("from-connect-qp")
+              """
+            }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([{ name: 'Bob' }]);
+      }) as any,
+    });
+    await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          appendProbe {
+            name
+          }
+        }
+      `),
+    });
+    const decoded = decodeURIComponent(urls[0]);
+    expect(decoded).toContain('shared=from-source');
+    expect(decoded).toContain('limit=10');
+    expect(decoded).toContain('shared=from-connect-path');
+    expect(decoded).toContain('shared=from-connect-qp');
+    expect((decoded.match(/shared=/g) || []).length).toBeGreaterThanOrEqual(3);
+  });
+
   it('serializes deepObject query params as filter[name]=value', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `
