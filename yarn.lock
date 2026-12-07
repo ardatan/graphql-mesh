@@ -6726,7 +6726,7 @@ __metadata:
     "@grpc/proto-loader": "npm:0.8.1"
     "@types/node": "npm:^26.6.11"
     concurrently: "npm:10.0.7"
-    google-protobuf: "npm:4.0.2"
+    google-protobuf: "npm:4.0.3"
     graphql: "npm:17.1.0"
     jest: "npm:30.4.2"
     ts-jest: "npm:29.4.12"
@@ -6746,7 +6746,7 @@ __metadata:
     "@grpc/proto-loader": "npm:0.8.1"
     "@types/node": "npm:^26.6.11"
     concurrently: "npm:10.0.7"
-    google-protobuf: "npm:4.0.2"
+    google-protobuf: "npm:4.0.3"
     graphql: "npm:17.1.0"
     grpc-node-server-reflection: "npm:1.0.2"
     ts-node: "npm:^10.9.2"
@@ -28457,10 +28457,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"google-protobuf@npm:4.0.2":
-  version: 4.0.2
-  resolution: "google-protobuf@npm:4.0.2"
-  checksum: 10c0/9f1bc666522747610edbe1b7bfaed447b597e6c2f7d9522c98ca4707255d1f4946c4db7e902a5950921090360a28f96d29a4272d6e476f7d33cf9393c861ad98
+"google-protobuf@npm:4.0.3":
+  version: 4.0.3
+  resolution: "google-protobuf@npm:4.0.3"
+  checksum: 10c0/a11d47784da4f773d6611bd8d7d8e7efaefb3e444e1d41291ef5318f6d54bdee7755a39f1e5666e3082d77a6e183866eaf7d3e5a169cad4a96cb100f3a0aa377
   languageName: node
   linkType: hard
 
