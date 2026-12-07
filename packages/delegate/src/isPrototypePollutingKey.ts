@@ -1,11 +1,4 @@
-const prototypePollutingKeys = ['__proto__', 'constructor', 'prototype'] as const;
-
-type PrototypePollutingKey = (typeof prototypePollutingKeys)[number];
-
-export function isPrototypePollutingKey(key: string): key is PrototypePollutingKey {
-  // @ts-expect-error - typings are incorrect
-  return prototypePollutingKeys.includes(key);
-}
+import { isDangerousObjectKey } from '@graphql-tools/utils';
 
 /**
  * Own-property write that cannot pollute Object.prototype.
@@ -17,7 +10,9 @@ export function isPrototypePollutingKey(key: string): key is PrototypePollutingK
  * through the prototype chain).
  */
 export function setOwnProp(obj: Record<PropertyKey, any>, key: PropertyKey, value: unknown): void {
-  if (typeof key === 'string' && key === '__proto__') {
+  // Path-write helpers reject all isDangerousObjectKey names. setOwnProp only
+  // rejects __proto__: defineProperty cannot pollute via constructor/prototype.
+  if (typeof key === 'string' && isDangerousObjectKey(key) && key === '__proto__') {
     return;
   }
   Object.defineProperty(obj, key, {

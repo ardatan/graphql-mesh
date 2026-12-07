@@ -47,6 +47,7 @@ import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import {
   getDefinedRootType,
   getDirectiveExtensions,
+  isDangerousObjectKey,
   mergeDeep,
   relocatedError,
   type ExecutionRequest,
@@ -1663,7 +1664,7 @@ function mergeEntityValues(existing: any, incoming: any): any {
     const rt = right.__typename as string | undefined;
     const out: Record<string, any> = { ...left };
     for (const key of Object.keys(right)) {
-      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      if (isDangerousObjectKey(key)) {
         continue;
       }
       if (key === '__typename') {
@@ -1742,12 +1743,7 @@ function mergeEntityIntoParentOne(
   const resultTypename = resolverResult.__typename as string | undefined;
   if (!hasNested) {
     for (const key in resolverResult) {
-      if (
-        key === '__proto__' ||
-        key === 'constructor' ||
-        key === 'prototype' ||
-        key === '__typename'
-      ) {
+      if (isDangerousObjectKey(key) || key === '__typename') {
         continue;
       }
       parent[key] = resolverResult[key];
@@ -5292,7 +5288,7 @@ export function deepSetPath(obj: Record<string, any>, path: string, value: any):
   let cur: any = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     const seg = parts[i]!;
-    if (seg === '__proto__' || seg === 'constructor' || seg === 'prototype') {
+    if (isDangerousObjectKey(seg)) {
       return;
     }
     const nextSeg = parts[i + 1]!;
@@ -5324,7 +5320,7 @@ export function deepSetPath(obj: Record<string, any>, path: string, value: any):
     cur = cur[seg];
   }
   const last = parts[parts.length - 1]!;
-  if (last === '__proto__' || last === 'constructor' || last === 'prototype') {
+  if (isDangerousObjectKey(last)) {
     return;
   }
   cur[last] = value;

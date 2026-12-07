@@ -14,6 +14,6 @@ export * from './symbols.js';
 export * from './getTypeInfo.js';
 export * from './getCoercedVariableValues.js';
 export * from './getGraphQLResolveInfo.js';
-export * from './isPrototypePollutingKey.js';
+export { setOwnProp } from './isPrototypePollutingKey.js';
 export * from './handleOverrideByDelegation.js';
 export * from './IncrementalReceiver.js';
