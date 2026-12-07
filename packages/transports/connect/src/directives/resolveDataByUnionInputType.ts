@@ -6,11 +6,11 @@ import { asArray, getDirective } from '@graphql-tools/utils';
 /**
  * Recover upstream JSON property names / oneOf shapes from GraphQL input values.
  *
- * When `useMeshResolveRootFieldExtension` is true, also honor
- * `extensions.meshResolveRootField` left by the loader after stripping
- * `@resolveRootField` from published SDL (needed for queryParams
- * `->jsonStringify()`). Body selections bake remaps separately, so the default
- * path leaves that extension unused to avoid double-remapping.
+ * When `useMeshResolveRootFieldExtension` is true (queryParams
+ * `->jsonStringify()`), honor `@resolveRootField` on the field and any
+ * `extensions.meshResolveRootField` fallback. Body selections bake remaps into
+ * `http.body` separately, so the default path skips both sources to avoid
+ * double-remapping after SDL round-trips that keep the directive.
  */
 export function resolveDataByUnionInputType(
   data: any,
@@ -52,7 +52,9 @@ export function resolveDataByUnionInputType(
           }
           const fieldData = data[fieldName];
           data[fieldName] = undefined;
-          const fieldResolveRootFieldDirectives = getDirective(schema, field, 'resolveRootField');
+          const fieldResolveRootFieldDirectives = useMeshResolveRootFieldExtension
+            ? getDirective(schema, field, 'resolveRootField')
+            : undefined;
           const fromExtension = useMeshResolveRootFieldExtension
             ? (field.extensions as { meshResolveRootField?: string } | undefined)
                 ?.meshResolveRootField

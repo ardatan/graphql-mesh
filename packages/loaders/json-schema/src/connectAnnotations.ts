@@ -662,7 +662,8 @@ const DEEP_OBJECT_ABSOLUTE_MAX_DEPTH = 32;
  * deepObject leaf paths: `filter[gt]` / `russianDoll[nestedDoll][name]` → `$args.…`.
  * Recurses into nested object properties so runtime never receives a plain object
  * value. Acyclic schemas keep every leaf; cyclic `$ref` graphs (same schema object
- * on the ancestor path) are unrolled up to `DEEP_OBJECT_CYCLE_UNROLL_DEPTH`.
+ * on the ancestor path) are unrolled up to `DEEP_OBJECT_CYCLE_UNROLL_DEPTH`, then
+ * emit the nested object path so over-limit values throw at serialize time.
  */
 function collectDeepObjectEntries(
   keyPrefix: string,
@@ -678,7 +679,9 @@ function collectDeepObjectEntries(
   }
   const onCycle = Boolean(schema && typeof schema === 'object' && ancestors.has(schema));
   if (onCycle && cycleUnrolls >= DEEP_OBJECT_CYCLE_UNROLL_DEPTH) {
-    return [];
+    // Emit the nested object path itself so over-limit runtime values hit
+    // serializeConnectQueryParams and throw instead of being silently dropped.
+    return [{ deepKey: keyPrefix, path: pathPrefix }];
   }
   if (!onCycle && depth > DEEP_OBJECT_ABSOLUTE_MAX_DEPTH) {
     throw new Error(
@@ -1606,7 +1609,8 @@ export function applyStaticQueryParamArgDefaults(
         continue;
       }
       if (typeof existing === 'string') {
-        // Preserve $ref / named schema references; do not replace with a bare string schema.
+        // Keep $ref + sibling default; dereferenceObject merges siblings onto a
+        // shallow copy so the shared target schema is not mutated.
         op.argTypeMap[argName] = { $ref: existing, default: value } as JSONSchemaObject;
       } else if (typeof existing === 'object' && existing) {
         op.argTypeMap[argName] = { ...existing, default: value };

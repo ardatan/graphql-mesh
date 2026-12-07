@@ -21,6 +21,26 @@ function isRefObject(obj: any): obj is { $ref: string } {
   return typeof obj === 'object' && typeof obj.$ref === 'string';
 }
 
+/**
+ * Re-apply non-`$ref` siblings (e.g. `default`, `title`) onto a resolved schema.
+ * Returns a shallow copy when siblings exist so shared `refMap` entries stay clean.
+ */
+function mergeRefSiblings<T>(refObj: Record<string, any>, resolved: T): T {
+  if (resolved == null || typeof resolved !== 'object') {
+    return resolved;
+  }
+  let copy: Record<string, any> | undefined;
+  for (const key of Object.keys(refObj)) {
+    if (key === '$ref') continue;
+    if ((resolved as Record<string, any>)[key] !== undefined) continue;
+    if (copy === undefined) {
+      copy = { ...(resolved as Record<string, any>) };
+    }
+    copy[key] = refObj[key];
+  }
+  return (copy as T) ?? resolved;
+}
+
 const getAbsolute$Ref = (given$ref: string, baseFilePath: string) => {
   const [givenExternalFileRelativePath, givenRefPath] = given$ref.split('#');
   if (givenExternalFileRelativePath) {
@@ -187,7 +207,7 @@ export async function dereferenceObject<T extends object, TRoot = T>(
     if (isRefObject(obj)) {
       const $ref = obj.$ref;
       if (refMap.has($ref)) {
-        return refMap.get($ref);
+        return mergeRefSiblings(obj, refMap.get($ref));
       } else {
         debugLogFn?.(`Resolving ${$ref}`);
         const [externalRelativeFilePath, refPath] = $ref.split('#');
@@ -200,7 +220,7 @@ export async function dereferenceObject<T extends object, TRoot = T>(
         if (indexedSchema) {
           if (resolvedObjects.has(indexedSchema)) {
             refMap.set($ref, indexedSchema);
-            return indexedSchema;
+            return mergeRefSiblings(obj, indexedSchema);
           }
           const result = await dereferenceObject(indexedSchema, {
             cwd,
@@ -220,7 +240,7 @@ export async function dereferenceObject<T extends object, TRoot = T>(
           if (!result.$resolvedRef && refPath) {
             result.$resolvedRef = refPath;
           }
-          return result;
+          return mergeRefSiblings(obj, result);
         }
         if (externalRelativeFilePath) {
           const externalFilePath = getAbsolutePath(externalRelativeFilePath, cwd);
@@ -281,15 +301,12 @@ export async function dereferenceObject<T extends object, TRoot = T>(
           if (result && !result.$resolvedRef) {
             result.$resolvedRef = refPath;
           }
-          if ((obj as any).title && !result.title) {
-            result.title = (obj as any).title;
-          }
-          return result;
+          return mergeRefSiblings(obj, result);
         } else {
           const resolvedObj = resolvePath(refPath, root);
           if (resolvedObjects.has(resolvedObj)) {
             refMap.set($ref, resolvedObj);
-            return resolvedObj;
+            return mergeRefSiblings(obj, resolvedObj);
           }
           /*
           if (resolvedObj && !resolvedObj.$resolvedRef) {
@@ -314,7 +331,7 @@ export async function dereferenceObject<T extends object, TRoot = T>(
           if (!result.$resolvedRef) {
             result.$resolvedRef = refPath;
           }
-          return result;
+          return mergeRefSiblings(obj, result);
         }
       }
     } else {

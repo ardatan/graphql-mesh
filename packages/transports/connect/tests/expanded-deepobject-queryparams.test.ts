@@ -1,4 +1,5 @@
 import { buildSchema, execute, parse } from 'graphql';
+import { Response } from '@whatwg-node/fetch';
 import { processConnectDirectives } from '../src/directives/connect.js';
 
 const CONNECTOR_DIRECTIVES = /* GraphQL */ `
@@ -66,5 +67,88 @@ describe('expanded deepObject queryParams (loader emit shape)', () => {
     const onlyGt = decodeURIComponent(urls[0]);
     expect(onlyGt).toContain('filter[gt]=1');
     expect(onlyGt).not.toMatch(/filter\[lt\]/);
+  });
+
+  it('rejects cyclic deepObject values past the unroll sentinel path', async () => {
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+      type Query {
+        nested(russianDoll: DollInput): [Pet]
+          @connect(
+            source: "api"
+            http: {
+              GET: "/dolls"
+              queryParams: """
+              {
+                "russianDoll[name]": $args.russianDoll.name
+                "russianDoll[nestedDoll][name]": $args.russianDoll.nestedDoll.name
+                "russianDoll[nestedDoll][nestedDoll][name]": $args.russianDoll.nestedDoll.nestedDoll.name
+                "russianDoll[nestedDoll][nestedDoll][nestedDoll][name]": $args.russianDoll.nestedDoll.nestedDoll.nestedDoll.name
+                "russianDoll[nestedDoll][nestedDoll][nestedDoll][nestedDoll][name]": $args.russianDoll.nestedDoll.nestedDoll.nestedDoll.nestedDoll.name
+                "russianDoll[nestedDoll][nestedDoll][nestedDoll][nestedDoll][nestedDoll]": $args.russianDoll.nestedDoll.nestedDoll.nestedDoll.nestedDoll.nestedDoll
+              }
+              """
+            }
+            selection: "name"
+          )
+      }
+      input DollInput {
+        name: String
+        nestedDoll: DollInput
+      }
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async () => Response.json([{ name: 'x' }])) as any,
+    });
+    const withinLimit = await execute({
+      schema,
+      document: parse(`{
+        nested(russianDoll: {
+          name: "a"
+          nestedDoll: {
+            name: "b"
+            nestedDoll: {
+              name: "c"
+              nestedDoll: {
+                name: "d"
+                nestedDoll: { name: "e" }
+              }
+            }
+          }
+        }) { name }
+      }`),
+    });
+    expect(withinLimit.errors).toBeUndefined();
+
+    const overLimit = await execute({
+      schema,
+      document: parse(`{
+        nested(russianDoll: {
+          name: "a"
+          nestedDoll: {
+            name: "b"
+            nestedDoll: {
+              name: "c"
+              nestedDoll: {
+                name: "d"
+                nestedDoll: {
+                  name: "e"
+                  nestedDoll: { name: "f" }
+                }
+              }
+            }
+          }
+        }) { name }
+      }`),
+    });
+    expect(overLimit.errors?.[0]?.message).toMatch(
+      /http\.queryParams value at "russianDoll\[nestedDoll\]\[nestedDoll\]\[nestedDoll\]\[nestedDoll\]\[nestedDoll\]" evaluated to an object/,
+    );
   });
 });

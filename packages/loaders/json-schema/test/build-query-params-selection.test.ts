@@ -301,7 +301,11 @@ describe('buildQueryParamsSelection', () => {
     expect(selection).toContain(
       '"russianDoll[nestedDoll][nestedDoll][nestedDoll][nestedDoll][name]": $args.russianDoll.nestedDoll.nestedDoll.nestedDoll.nestedDoll.name',
     );
-    // Depth 5 would be the 6th name; cyclic unroll stops after 4 re-entries.
+    // Past the unroll limit, emit the nested object path so over-limit values
+    // throw at serialize time instead of dropping leaves silently.
+    expect(selection).toContain(
+      '"russianDoll[nestedDoll][nestedDoll][nestedDoll][nestedDoll][nestedDoll]": $args.russianDoll.nestedDoll.nestedDoll.nestedDoll.nestedDoll.nestedDoll',
+    );
     expect(selection).not.toContain(
       '"russianDoll[nestedDoll][nestedDoll][nestedDoll][nestedDoll][nestedDoll][name]"',
     );
