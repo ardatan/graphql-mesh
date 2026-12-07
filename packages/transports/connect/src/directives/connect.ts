@@ -1021,7 +1021,8 @@ function evaluateConnectBodySelection(
     // `$args.input { alias: field }` subselection
     const subMatch = trimmed.match(/^\$args\.input\s*\{([\s\S]*)\}$/);
     if (subMatch) {
-      return applySelection(subMatch[1], input, {});
+      // Keep `$config` / `$env` / … available inside the subselection.
+      return applySelection(subMatch[1], input, { vars: selectionVars });
     }
     if (trimmed === '$args.input') {
       return input;
@@ -1032,7 +1033,7 @@ function evaluateConnectBodySelection(
     if (pathMatch) {
       const value = recoverInput(vars.args[pathMatch[1]], pathMatch[1]);
       if (pathMatch[3] != null) {
-        return applySelection(pathMatch[3], value, {});
+        return applySelection(pathMatch[3], value, { vars: selectionVars });
       }
       return value;
     }
@@ -2112,10 +2113,15 @@ function attachResponseMetadata(
     if (obj == null || typeof obj !== 'object') {
       return obj;
     }
+    // Never mutate the selection result in place. Selections can resolve to
+    // transport-owned `$config` (or nested config objects) reused across
+    // requests; defining non-configurable `$url`/… getters on them throws
+    // TypeError on the second call and leaves stale request metadata behind.
+    const target = Array.isArray(obj) ? obj.slice() : { ...obj };
     const requestQuery = meta.query || {};
     // Object.defineProperties defaults enumerable:false - keep Mesh `$…` metadata
     // off JSON / Object.keys (OpenAPI "arbitrary JSON" / no _openAPIToGraphQL).
-    Object.defineProperties(obj, {
+    Object.defineProperties(target, {
       $url: {
         get() {
           return meta.url;
@@ -2147,7 +2153,7 @@ function attachResponseMetadata(
             query: requestQuery,
             // Pathless OpenAPI links use `$request.path.username` where username
             // lives on the parent resource object, not the list query args.
-            path: pathWithObjectFallback(obj),
+            path: pathWithObjectFallback(target),
             header: meta.requestHeaders,
             body: meta.requestBody ?? meta.args?.input,
           };
@@ -2159,12 +2165,12 @@ function attachResponseMetadata(
             header: meta.headers,
             body: meta.responseData,
             query: requestQuery,
-            path: pathWithObjectFallback(obj),
+            path: pathWithObjectFallback(target),
           };
         },
       },
     });
-    return obj;
+    return target;
   };
   if (Array.isArray(selected)) {
     return selected.map(decorate);
