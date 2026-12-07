@@ -11,9 +11,14 @@
       "implementers": "Preserve through composition so Gateway / Connectors selection rewrites can re-apply the path. Treat as structured JSON, not free text."
     },
     "ResolveToSourceArgs": {
-      "summary": "Map of argument name -> value expression (often with `{root...}` / `{args...}` interpolation) forwarded when delegating to a source field.",
-      "authors": "Use object syntax in SDL: `sourceArgs: { id: \"{root.id}\" }`.",
-      "implementers": "Parse as a string-keyed map. Interpolate with the same resolver-data rules as other additional-field binders before calling the source field."
+      "summary": "Arguments forwarded when delegating to a source field. Preferred: a JSONSelection string (`id: $this.id`). Classic equivalent: an object map with `{root...}` / `{args...}` interpolation leaves.",
+      "authors": "Prefer string JSONSelection: `sourceArgs: \"id: $this.id\"`. The classic object form `sourceArgs: { id: \"{root.id}\" }` remains supported and equivalent for simple leaves.",
+      "implementers": "Accept a JSONSelection string or a string-keyed object map. Prefer compiling safe object maps to JSONSelection at plan time so execute and dependency inference share one path; keep mixed interpolator text / arrays / modifiers on the classic interpolator path."
+    },
+    "JSONSelection": {
+      "summary": "Connectors-style JSONSelection expression used by `@resolveTo(resultSelection:)` and string `sourceArgs` / `additionalArgs`.",
+      "authors": "Write selections with `$this`, `$args`, `$batch`, `$context`, and `$env` roots.",
+      "implementers": "Evaluate with `@graphql-mesh/json-selection` (`applySelection`) against resolver-data vars."
     }
   },
   "directives": {
@@ -211,10 +216,10 @@
         },
         "sourceArgs": {
           "defaults": "Optional.",
-          "constraints": "`ResolveToSourceArgs` map; values often use `{root.*}` / `{args.*}` interpolation.",
-          "authors": "Non-batch path only: map values from the from parent / field args into arguments of the to field (e.g. `{ id: \"{root.id}\" }`). When using `keysArg` (batch), `sourceArgs` is ignored; put non-key upstream args in `additionalArgs` instead.",
-          "implementers": "Non-batch (`keysArg` absent): interpolate against parent (`root`) and field `args`, then pass as GraphQL args on the delegated to call. Batch (`keysArg` set): do not read `sourceArgs`; only `keysArg` plus `additionalArgs` build the batched call args.",
-          "example": "sourceArgs: { id: \"{root.id}\" }"
+          "constraints": "`ResolveToSourceArgs`: preferred JSONSelection string, or classic object map with `{root.*}` / `{args.*}` leaves.",
+          "authors": "Preferred: string JSONSelection (`sourceArgs: \"id: $this.id\"`). Classic equivalent: `sourceArgs: { id: \"{root.id}\" }`. When using `keysArg` (batch), put non-key upstream args in `additionalArgs` (or `$batch` in string `sourceArgs`).",
+          "implementers": "String form: evaluate JSONSelection (`$this` / `$args` / `$batch` / `$context` / `$env`). Object form: compile safe leaves to JSONSelection at plan time; otherwise interpolate classic `{root.*}` templates. Batch with `$batch` in string `sourceArgs` plans BatchFetch; classic `keysArg` + `keyField` still works.",
+          "example": "sourceArgs: \"id: $this.id\"\n# classic equivalent:\n# sourceArgs: { id: \"{root.id}\" }"
         },
         "keyField": {
           "defaults": "Optional.",
@@ -250,11 +255,11 @@
           "example": "filterBy: \"root.userId === args.userId\""
         },
         "additionalArgs": {
-          "defaults": "Optional; honored only on the batch path (`keysArg` present).",
-          "constraints": "`ResolveToSourceArgs` map. Without `keysArg`, the non-batch resolver reads only `sourceArgs` and silently ignores `additionalArgs`.",
-          "authors": "Batch path (`keysArg`): map extra to-field arguments beyond the keys list (e.g. `{ lang: \"en\" }`). Non-batch path ignores `additionalArgs` and uses `sourceArgs` only.",
-          "implementers": "When `keysArg` is set: interpolate and merge into the batched args alongside the keys array. Without `keysArg`, the non-batch resolver reads only `sourceArgs` and silently ignores `additionalArgs`.",
-          "example": "additionalArgs: { lang: \"en\" }"
+          "defaults": "Optional; honored on the batch path (`keysArg` or `$batch` in `sourceArgs`).",
+          "constraints": "`ResolveToSourceArgs`: preferred JSONSelection string, or classic object map.",
+          "authors": "Batch path: extra to-field arguments beyond the keys list. Prefer string JSONSelection; classic object map remains equivalent for simple leaves. Non-batch Fetch hops still ignore `additionalArgs` today.",
+          "implementers": "Same evaluation rules as `sourceArgs` (JSONSelection string or compiled/classic object map). Merge with packed `keysArg` when present.",
+          "example": "additionalArgs: \"lang: $context.locale\"\n# classic equivalent:\n# additionalArgs: { lang: \"{context.locale}\" }"
         },
         "result": {
           "defaults": "Optional.",

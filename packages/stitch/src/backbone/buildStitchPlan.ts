@@ -59,7 +59,9 @@ import {
   resolveToWriteNeededParentPaths,
   rootInputSuffixesFromResolveToTemplates,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
+  tryObjectArgsToJsonSelection,
   validateResolveToConfig,
+  type ResolveToArgMap,
   type ResolveToArgValue,
 } from './plan/resolveTo/config.js';
 import {
@@ -3452,15 +3454,31 @@ function planLocalFieldIsland(
         ? validateResolveToConfig(resolveTo, `field ${parentTypeName}.${fieldNode.name.value}`)
         : [];
 
-    const sourceArgsJsonSelection = isResolveToJsonSourceArgs(resolveTo.sourceArgs)
-      ? resolveTo.sourceArgs.trim()
-      : undefined;
+    const sourceArgsWasJsonString = isResolveToJsonSourceArgs(resolveTo.sourceArgs);
+    const sourceArgsJsonSelection = sourceArgsWasJsonString
+      ? String(resolveTo.sourceArgs).trim()
+      : tryObjectArgsToJsonSelection(
+          typeof resolveTo.sourceArgs === 'object' && resolveTo.sourceArgs
+            ? (resolveTo.sourceArgs as ResolveToArgMap)
+            : undefined,
+        );
+    const sourceArgsTranslatedFromObject =
+      !sourceArgsWasJsonString && Boolean(sourceArgsJsonSelection);
     const sourceArgsJsonBatch = Boolean(
-      sourceArgsJsonSelection && resolveToJsonSourceArgsUsesBatch(sourceArgsJsonSelection),
+      sourceArgsWasJsonString &&
+      sourceArgsJsonSelection &&
+      resolveToJsonSourceArgsUsesBatch(sourceArgsJsonSelection),
     );
-    const additionalArgsJsonSelection = isResolveToJsonSourceArgs(resolveTo.additionalArgs)
-      ? resolveTo.additionalArgs.trim()
-      : undefined;
+    const additionalArgsWasJsonString = isResolveToJsonSourceArgs(resolveTo.additionalArgs);
+    const additionalArgsJsonSelection = additionalArgsWasJsonString
+      ? String(resolveTo.additionalArgs).trim()
+      : tryObjectArgsToJsonSelection(
+          typeof resolveTo.additionalArgs === 'object' && resolveTo.additionalArgs
+            ? (resolveTo.additionalArgs as ResolveToArgMap)
+            : undefined,
+        );
+    const additionalArgsTranslatedFromObject =
+      !additionalArgsWasJsonString && Boolean(additionalArgsJsonSelection);
     const isResolveToBatch = Boolean(
       sourceArgsJsonBatch || (resolveTo.keysArg && resolveTo.keyField),
     );
@@ -3508,8 +3526,16 @@ function planLocalFieldIsland(
       );
       const objectArgTemplates = remapRootPathsInResolveToTemplates(
         mergeFlattenedResolveToArgTemplates(
-          typeof resolveTo.sourceArgs === 'object' ? resolveTo.sourceArgs : undefined,
-          typeof resolveTo.additionalArgs === 'object' ? resolveTo.additionalArgs : undefined,
+          sourceArgsTranslatedFromObject
+            ? undefined
+            : typeof resolveTo.sourceArgs === 'object'
+              ? resolveTo.sourceArgs
+              : undefined,
+          additionalArgsTranslatedFromObject
+            ? undefined
+            : typeof resolveTo.additionalArgs === 'object'
+              ? resolveTo.additionalArgs
+              : undefined,
         ),
         rssRemaps,
       );
@@ -3625,14 +3651,15 @@ function planLocalFieldIsland(
         sourceArgsJsonFetch ? sourceArgsJsonSelection : undefined,
         rssRemaps,
       );
-      const flatTemplates = sourceArgsJsonFetch
-        ? undefined
-        : remapRootPathsInResolveToTemplates(
-            flattenSourceArgTemplates(
-              typeof resolveTo.sourceArgs === 'object' ? resolveTo.sourceArgs : undefined,
-            ),
-            rssRemaps,
-          );
+      const flatTemplates =
+        sourceArgsJsonFetch || sourceArgsTranslatedFromObject
+          ? undefined
+          : remapRootPathsInResolveToTemplates(
+              flattenSourceArgTemplates(
+                typeof resolveTo.sourceArgs === 'object' ? resolveTo.sourceArgs : undefined,
+              ),
+              rssRemaps,
+            );
       const argNodes: ArgumentNode[] = [];
       const seenArgNames = new Set<string>();
       const registerArgName = (argName: string) => {
@@ -3699,9 +3726,11 @@ function planLocalFieldIsland(
           argsFromParent: remappedSourceArgs
             ? argsFromParentTemplates(remappedSourceArgs, schema, parentTypeName)
             : argsFromParentFromJsonSelection(remappedSourceArgsJson),
-          argsFromFieldArgs: argsFromFieldArgTemplates(
-            typeof resolveTo.sourceArgs === 'object' ? resolveTo.sourceArgs : undefined,
-          ),
+          argsFromFieldArgs: sourceArgsTranslatedFromObject
+            ? undefined
+            : argsFromFieldArgTemplates(
+                typeof resolveTo.sourceArgs === 'object' ? resolveTo.sourceArgs : undefined,
+              ),
           sourceArgTemplates: remappedSourceArgs,
           sourceArgsJsonSelection: remappedSourceArgsJson,
           clientFieldNode: fieldNode,

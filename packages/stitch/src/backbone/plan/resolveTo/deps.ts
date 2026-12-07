@@ -25,6 +25,8 @@ import {
   RESOLVE_TO_RSS_ALIAS_PREFIX,
   rootPathsFromSourceArgTemplates,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
+  tryObjectArgsToJsonSelection,
+  type ResolveToArgMap,
   type ResolveToArgValue,
   type ResolveToPlanConfig,
 } from './config.js';
@@ -414,20 +416,33 @@ export function ensureResolveToKeyFieldDeps(
       templates: ResolveToPlanConfig['sourceArgs'],
       role: 'sourceArgs' | 'additionalArgs',
     ) => {
-      if (isResolveToJsonSourceArgs(templates)) {
-        if (role === 'sourceArgs' && resolveToJsonSourceArgsUsesBatch(templates)) {
-          for (const path of batchFieldPathsFromJsonSelection(templates)) {
+      const jsonSelection = isResolveToJsonSourceArgs(templates)
+        ? templates
+        : tryObjectArgsToJsonSelection(
+            templates && typeof templates === 'object' ? (templates as ResolveToArgMap) : undefined,
+          );
+      if (jsonSelection) {
+        if (
+          role === 'sourceArgs' &&
+          isResolveToJsonSourceArgs(templates) &&
+          resolveToJsonSourceArgsUsesBatch(jsonSelection)
+        ) {
+          for (const path of batchFieldPathsFromJsonSelection(jsonSelection)) {
             addPath(path);
           }
         }
-        for (const parts of parentPathsFromJsonSelection(templates, schema, typeName)) {
+        for (const parts of parentPathsFromJsonSelection(jsonSelection, schema, typeName)) {
           if (parts.length) {
             addPath(parts.join('.'));
           }
         }
         return;
       }
-      for (const path of rootPathsFromSourceArgTemplates(templates, schema, typeName)) {
+      for (const path of rootPathsFromSourceArgTemplates(
+        templates && typeof templates === 'object' ? (templates as ResolveToArgMap) : undefined,
+        schema,
+        typeName,
+      )) {
         addPath(path);
       }
     };
