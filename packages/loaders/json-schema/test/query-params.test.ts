@@ -277,9 +277,7 @@ describe('Query Params', () => {
     const sdl = printSchemaWithDirectives(liveSchema);
     // Remaps are baked into queryParams so they survive print/parse and composition
     // even when @resolveRootField is dropped from the extracted subgraph.
-    expect(sdl).toContain(
-      'filter: $args.filter { "min-price": min_price }->jsonStringify()',
-    );
+    expect(sdl).toContain('filter: $args.filter { "min-price": min_price }->jsonStringify()');
     expect(sdl).toContain('intent: $args.intent->jsonStringify()');
     expect(sdl).toMatch(/@oneOf/);
 

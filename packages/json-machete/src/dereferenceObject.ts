@@ -22,23 +22,22 @@ function isRefObject(obj: any): obj is { $ref: string } {
 }
 
 /**
- * Re-apply non-`$ref` siblings (e.g. `default`, `title`) onto a resolved schema.
- * Returns a shallow copy when siblings exist so shared `refMap` entries stay clean.
+ * Re-apply a sibling `default` onto a resolved `$ref` schema.
+ * Only `default` is merged: copying arbitrary siblings (description, etc.) would
+ * break shared schema identity (e.g. FHIR ResourceList reuse across fields).
+ * Returns a shallow copy when `default` is present so shared `refMap` entries stay clean.
  */
 function mergeRefSiblings<T>(refObj: Record<string, any>, resolved: T): T {
   if (resolved == null || typeof resolved !== 'object') {
     return resolved;
   }
-  let copy: Record<string, any> | undefined;
-  for (const key of Object.keys(refObj)) {
-    if (key === '$ref') continue;
-    if ((resolved as Record<string, any>)[key] !== undefined) continue;
-    if (copy === undefined) {
-      copy = { ...(resolved as Record<string, any>) };
-    }
-    copy[key] = refObj[key];
+  if (refObj.default === undefined) {
+    return resolved;
   }
-  return (copy as T) ?? resolved;
+  if ((resolved as Record<string, any>).default !== undefined) {
+    return resolved;
+  }
+  return { ...(resolved as Record<string, any>), default: refObj.default } as T;
 }
 
 const getAbsolute$Ref = (given$ref: string, baseFilePath: string) => {

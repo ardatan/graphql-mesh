@@ -807,9 +807,7 @@ function buildJsonStringifyRemapSubselection(
     const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
     if (nested) {
       lines.push(
-        jsonName !== gqlName
-          ? `${lhs}: ${gqlName} { ${nested} }`
-          : `${gqlName} { ${nested} }`,
+        jsonName !== gqlName ? `${lhs}: ${gqlName} { ${nested} }` : `${gqlName} { ${nested} }`,
       );
     } else if (jsonName !== gqlName) {
       lines.push(`${lhs}: ${gqlName}`);

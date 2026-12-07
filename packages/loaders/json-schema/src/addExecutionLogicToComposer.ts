@@ -793,10 +793,12 @@ ${operationConfig.description || ''}
       next = stripDirectiveFromConfig(next, 'dictionary');
       return next;
     },
-    // Keep input `@resolveRootField` in published SDL so queryParams
-    // `->jsonStringify()` can restore wire names after an SDL round-trip.
-    // Body remaps are baked into `http.body`; resolveDataByUnionInputType only
-    // reads this directive on the queryParams path to avoid double-remapping.
+    // Strip input `@resolveRootField` from published SDL. queryParams
+    // `->jsonStringify()` remaps are baked into the selection; body remaps are
+    // baked into `http.body`. resolveDataByUnionInputType only reads this
+    // directive on the queryParams path (hand-written SDL) to avoid double-remap.
+    [MapperKind.INPUT_OBJECT_FIELD]: fieldConfig =>
+      stripDirectiveFromConfig(fieldConfig, 'resolveRootField'),
     [MapperKind.ARGUMENT]: argConfig => stripDirectiveFromConfig(argConfig, 'resolveRootField'),
   });
   // Drop unused Mesh directive definitions when nothing references them.
