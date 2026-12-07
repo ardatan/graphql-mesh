@@ -244,6 +244,46 @@ describe('buildQueryParamsSelection', () => {
     expect(selection).not.toContain('User_Intent_Input');
   });
 
+  it('merges nested remaps for shared object properties across oneOf branches', () => {
+    const selection = buildQueryParamsSelection(
+      { intent: 'intent' },
+      undefined,
+      {
+        intent: {
+          type: 'object',
+          oneOf: [
+            {
+              title: 'Label Intent',
+              properties: {
+                details: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string' },
+                  },
+                },
+              },
+            },
+            {
+              title: 'Price Intent',
+              properties: {
+                details: {
+                  type: 'object',
+                  properties: {
+                    'min-price': { type: 'integer' },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+      { jsonStringify: true },
+    );
+    expect(selection).toContain(
+      'intent: $args.intent { details { label "min-price": min_price } }->jsonStringify()',
+    );
+  });
+
   it('sanitizes GraphQL field names in $args while keeping URL keys', () => {
     const selection = buildQueryParamsSelection(
       { filter: 'filter' },

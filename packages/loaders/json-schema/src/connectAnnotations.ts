@@ -790,72 +790,120 @@ type JsonStringifyRemapSchema = {
 };
 
 /**
+ * Merge two JSON Schema fragments for remap baking so shared property names
+ * across `@oneOf` / `anyOf` branches keep nested remaps from every branch
+ * (e.g. `details.label` in one branch and `details.min-price` in another).
+ */
+function mergeJsonStringifyRemapSchemas(
+  a: JsonStringifyRemapSchema | undefined,
+  b: JsonStringifyRemapSchema | undefined,
+): JsonStringifyRemapSchema | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  const properties: Record<string, any> = { ...(a.properties || {}) };
+  for (const [key, value] of Object.entries(b.properties || {})) {
+    properties[key] =
+      key in properties
+        ? (mergeJsonStringifyRemapSchemas(
+            properties[key] as JsonStringifyRemapSchema,
+            value as JsonStringifyRemapSchema,
+          ) ?? value)
+        : value;
+  }
+  const oneOf = [...(a.oneOf || []), ...(b.oneOf || [])];
+  const anyOf = [...(a.anyOf || []), ...(b.anyOf || [])];
+  const out: JsonStringifyRemapSchema = {};
+  if (Object.keys(properties).length) {
+    out.properties = properties;
+  }
+  if (oneOf.length) {
+    out.oneOf = oneOf;
+  }
+  if (anyOf.length) {
+    out.anyOf = anyOf;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * Flatten object / `@oneOf` / `anyOf` properties, merging same-named properties
+ * across branches so nested remaps are not dropped by a first-seen skip.
+ */
+function collectMergedJsonStringifyProperties(
+  schema: JsonStringifyRemapSchema | undefined,
+  depth = 0,
+): Record<string, any> | undefined {
+  if (!schema || depth > 4) {
+    return undefined;
+  }
+  const merged: Record<string, any> = {};
+  const mergeProp = (jsonName: string, raw: any) => {
+    merged[jsonName] =
+      jsonName in merged
+        ? (mergeJsonStringifyRemapSchemas(
+            merged[jsonName] as JsonStringifyRemapSchema,
+            raw as JsonStringifyRemapSchema,
+          ) ?? raw)
+        : raw;
+  };
+  if (schema.properties && typeof schema.properties === 'object') {
+    for (const [jsonName, raw] of Object.entries(schema.properties)) {
+      mergeProp(jsonName, raw);
+    }
+  }
+  for (const branch of [...(schema.oneOf || []), ...(schema.anyOf || [])]) {
+    const fromBranch = collectMergedJsonStringifyProperties(
+      branch as JsonStringifyRemapSchema | undefined,
+      depth + 1,
+    );
+    if (!fromBranch) {
+      continue;
+    }
+    for (const [jsonName, raw] of Object.entries(fromBranch)) {
+      mergeProp(jsonName, raw);
+    }
+  }
+  return Object.keys(merged).length ? merged : undefined;
+}
+
+/**
  * Collect property remap lines for `->jsonStringify()` selections.
  * Walks object properties and flattens `@oneOf` / `anyOf` branch properties
  * (runtime unwraps the selected branch before applySelection, so branch wrapper
- * field names are not emitted).
+ * field names are not emitted). Same-named properties across branches are merged
+ * so nested remaps from later branches are preserved.
  */
 function buildJsonStringifyRemapSubselection(
   schema: JsonStringifyRemapSchema | undefined,
   depth = 0,
 ): string | undefined {
-  if (!schema || depth > 4) {
+  const properties = collectMergedJsonStringifyProperties(schema, depth);
+  if (!properties) {
     return undefined;
   }
   const lines: string[] = [];
   let hasRemap = false;
-  const seen = new Set<string>();
-
-  const addPropertyLines = (properties: Record<string, any> | undefined) => {
-    if (!properties || typeof properties !== 'object') {
-      return;
+  for (const [jsonName, raw] of Object.entries(properties)) {
+    const gqlName = sanitizeNameForGraphQL(jsonName);
+    if (jsonName !== gqlName) {
+      hasRemap = true;
     }
-    for (const [jsonName, raw] of Object.entries(properties)) {
-      if (seen.has(jsonName)) {
-        continue;
-      }
-      seen.add(jsonName);
-      const gqlName = sanitizeNameForGraphQL(jsonName);
-      if (jsonName !== gqlName) {
-        hasRemap = true;
-      }
-      const nested = buildJsonStringifyRemapSubselection(
-        raw as JsonStringifyRemapSchema | undefined,
-        depth + 1,
-      );
-      if (nested) {
-        hasRemap = true;
-      }
-      const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
-      if (nested) {
-        lines.push(
-          jsonName !== gqlName ? `${lhs}: ${gqlName} { ${nested} }` : `${gqlName} { ${nested} }`,
-        );
-      } else if (jsonName !== gqlName) {
-        lines.push(`${lhs}: ${gqlName}`);
-      } else {
-        lines.push(gqlName);
-      }
-    }
-  };
-
-  addPropertyLines(schema.properties);
-  // Flatten `@oneOf` / `anyOf` branch properties. Runtime unwraps the selected
-  // GraphQL oneOf wrapper before applySelection, so do not emit branch keys.
-  for (const branch of [...(schema.oneOf || []), ...(schema.anyOf || [])]) {
-    const branchSchema = branch as JsonStringifyRemapSchema | undefined;
-    if (branchSchema?.properties) {
-      addPropertyLines(branchSchema.properties);
-      continue;
-    }
-    const nested = buildJsonStringifyRemapSubselection(branchSchema, depth + 1);
+    const nested = buildJsonStringifyRemapSubselection(
+      raw as JsonStringifyRemapSchema | undefined,
+      depth + 1,
+    );
     if (nested) {
       hasRemap = true;
-      for (const token of nested.split(/\s+/)) {
-        if (token && !lines.includes(token)) {
-          lines.push(token);
-        }
-      }
+    }
+    const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
+    if (nested) {
+      lines.push(
+        jsonName !== gqlName ? `${lhs}: ${gqlName} { ${nested} }` : `${gqlName} { ${nested} }`,
+      );
+    } else if (jsonName !== gqlName) {
+      lines.push(`${lhs}: ${gqlName}`);
+    } else {
+      lines.push(gqlName);
     }
   }
   return hasRemap ? lines.join(' ') : undefined;

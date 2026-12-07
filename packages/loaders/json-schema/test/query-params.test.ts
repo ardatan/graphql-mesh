@@ -408,6 +408,92 @@ describe('Query Params', () => {
     expect(decodeURIComponent(calledUrl)).not.toContain('User_Intent_Input');
   });
 
+  it('jsonStringify shared nested oneOf remaps survive Gateway extract', async () => {
+    const { composeSubgraphs } = await import('@graphql-mesh/fusion-composition');
+    const { createGatewayRuntime, useCustomFetch } = await import('@graphql-hive/gateway-runtime');
+    const liveSchema = await loadGraphQLSchemaFromJSONSchemas('api', {
+      endpoint: 'http://localhost:3000',
+      queryStringOptions: {
+        jsonStringify: true,
+      },
+      operations: [
+        {
+          type: OperationTypeNode.QUERY,
+          field: 'search',
+          path: '/search',
+          method: 'GET',
+          queryParamArgMap: {
+            intent: 'intent',
+          },
+          argTypeMap: {
+            intent: {
+              type: 'object',
+              oneOf: [
+                {
+                  title: 'Label Intent',
+                  properties: {
+                    details: {
+                      type: 'object',
+                      properties: {
+                        label: { type: 'string' },
+                      },
+                    },
+                  },
+                },
+                {
+                  title: 'Price Intent',
+                  properties: {
+                    details: {
+                      type: 'object',
+                      properties: {
+                        'min-price': { type: 'integer' },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+          responseSample: [{ name: 'ok' }],
+        },
+      ],
+      async fetch() {
+        return Response.json([{ name: 'ok' }]);
+      },
+    });
+
+    const subgraphSdl = printSchemaWithDirectives(liveSchema);
+    expect(subgraphSdl).toContain('details { label "min-price": min_price }');
+    expect(subgraphSdl).not.toMatch(/@resolveRootField/);
+
+    const composed = composeSubgraphs([{ name: 'api', schema: liveSchema }]);
+    expect(composed.errors).toBeUndefined();
+    expect(composed.supergraphSdl).toMatch(/min-price/);
+
+    const mockFetch = jest.fn(async () => Response.json([{ name: 'ok' }]));
+    await using runtime = createGatewayRuntime({
+      supergraph: composed.supergraphSdl!,
+      plugins() {
+        return [useCustomFetch(mockFetch)];
+      },
+      logging: false,
+    });
+    const res = await runtime.fetch('/graphql', {
+      method: 'POST',
+      body: JSON.stringify({
+        query: `query {
+          search(intent: { Price_Intent_Input: { details: { min_price: 9 } } }) { name }
+        }`,
+      }),
+      headers: { 'Content-Type': 'application/json' },
+    });
+    await expect(res.json()).resolves.toEqual({ data: { search: [{ name: 'ok' }] } });
+    const calledUrl = String(mockFetch.mock.calls[0][0]);
+    expect(decodeURIComponent(calledUrl)).toContain('intent={"details":{"min-price":9}}');
+    expect(decodeURIComponent(calledUrl)).not.toContain('min_price');
+    expect(decodeURIComponent(calledUrl)).not.toContain('Price_Intent_Input');
+  });
+
   it('emits connect queryParams from queryParamArgMap', async () => {
     const schema = await loadGraphQLSchemaFromJSONSchemas('test', {
       endpoint: 'http://localhost:3000',
