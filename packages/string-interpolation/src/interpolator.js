@@ -158,8 +158,10 @@ function asHeaderValueList(value) {
 /**
  * Case-insensitive header lookup from Fetch `Headers` (`context.request.headers`)
  * or a legacy plain-object `context.headers`. Always returns an array of values.
+ * Connect `from:` reuses the Fetch → plain-request → plain-context chain via the
+ * exported `headerValuesFrom*` helpers (empty Fetch strings fall through there).
  */
-function getRequestHeaderValues(data, name) {
+export function getRequestHeaderValues(data, name) {
   // Exact `$request…` on resolver data wins (same as `$env` / `$context` overrides).
   const explicit = lodashGet(data, `$request.headers`);
   if (explicit != null) {
@@ -401,12 +403,21 @@ function needsConnectorsPathEval(key) {
 }
 
 /** Fetch `Headers.get()` is case-insensitive; wrap the joined string as a one-element list. */
-function headerValuesFromFetchHeaders(headers, name) {
-  const value = headers.get(name);
+export function headerValuesFromFetchHeaders(headers, name) {
+  let value;
+  try {
+    value = headers.get(name);
+  } catch {
+    // Invalid Fetch header names (e.g. JSON Pointer suffix) are missing.
+    return [];
+  }
   return value == null ? [] : [value];
 }
 
-function headerValuesFromPlainObject(headers, name) {
+export function headerValuesFromPlainObject(headers, name) {
+  if (headers == null || typeof headers !== 'object') {
+    return [];
+  }
   if (Object.prototype.hasOwnProperty.call(headers, name)) {
     return asHeaderValueList(headers[name]);
   }

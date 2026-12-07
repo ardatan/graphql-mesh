@@ -19,6 +19,7 @@ import {
   formatEntityStubSelection,
   inferEntityRefFromParentFkNames,
 } from '@graphql-mesh/fusion-composition';
+import { toConnectPathTemplate as sharedToConnectPathTemplate } from '@graphql-mesh/string-interpolation';
 import {
   CONNECT_LINK_URL,
   ConnectDirective,
@@ -154,18 +155,10 @@ export function flushConnectSelectionPassthroughWarnings(
 
 /**
  * Mesh path templates use `{args.foo}`; Connectors use `{$args.foo}`.
+ * Re-export shared helper so existing `@omnigraph/json-schema` callers keep working.
  */
 export function toConnectPathTemplate(path: string | undefined | null): string {
-  if (path == null) {
-    return '';
-  }
-  return String(path)
-    .replace(/\{args\./g, '{$args.')
-    .replace(/\{root\./g, '{$this.')
-    .replace(/\{this\./g, '{$this.')
-    .replace(/\{env\./g, '{$env.')
-    .replace(/\{context\./g, '{$context.')
-    .replace(/\{request\./g, '{$request.');
+  return sharedToConnectPathTemplate(path);
 }
 
 /**

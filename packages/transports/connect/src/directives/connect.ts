@@ -30,7 +30,11 @@ import {
   lookupVar,
   type ConnectSelectionExtras,
 } from '@graphql-mesh/json-selection';
-import { stringInterpolator } from '@graphql-mesh/string-interpolation';
+import {
+  headerValuesFromFetchHeaders,
+  headerValuesFromPlainObject,
+  stringInterpolator,
+} from '@graphql-mesh/string-interpolation';
 import type { MeshFetch, MeshFetchRequestInit } from '@graphql-mesh/types';
 import { getHeadersObj, installQueryField } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, memoize1 } from '@graphql-tools/utils';
@@ -598,7 +602,8 @@ function evalQueryParamExpr(
  * Resolve Connect `from:` header names in the same order as Mesh
  * `{$request.headers.*}` interpolation: Fetch `context.request.headers` first,
  * then plain-object `context.request.headers`, then plain `context.headers`
- * (case-insensitive for plain objects).
+ * (case-insensitive for plain objects). Uses shared SI header helpers; empty
+ * Fetch strings still fall through (Connect `from:` treats them as missing).
  */
 function resolveIncomingHeaderFromContext(context: any, headerName: string): string | undefined {
   if (context == null || typeof context !== 'object') {
@@ -606,56 +611,27 @@ function resolveIncomingHeaderFromContext(context: any, headerName: string): str
   }
   const requestHeaders = context.request?.headers;
   if (requestHeaders != null && typeof requestHeaders.get === 'function') {
-    let fromFetch: string | null = null;
-    try {
-      fromFetch = requestHeaders.get(headerName);
-    } catch {
-      // Invalid Fetch header names (for example a JSON Pointer suffix) are missing.
-      fromFetch = null;
-    }
-    if (fromFetch != null && fromFetch !== '') {
-      return String(fromFetch);
+    const fromFetch = headerValuesFromFetchHeaders(requestHeaders, headerName);
+    const joined = joinHeaderValues(fromFetch);
+    // Empty string from Fetch is missing — fall through to plain context.headers.
+    if (joined != null && joined !== '') {
+      return joined;
     }
   } else if (requestHeaders != null && typeof requestHeaders === 'object') {
-    const fromRequestPlain = lookupPlainHeader(requestHeaders, headerName);
+    const fromRequestPlain = joinHeaderValues(headerValuesFromPlainObject(requestHeaders, headerName));
     if (fromRequestPlain != null) {
       return fromRequestPlain;
     }
   }
-  return lookupPlainHeader(context.headers, headerName);
-}
-
-function lookupPlainHeader(
-  headers: Record<string, unknown> | null | undefined,
-  headerName: string,
-): string | undefined {
-  if (headers == null || typeof headers !== 'object') {
-    return undefined;
-  }
-  if (Object.prototype.hasOwnProperty.call(headers, headerName)) {
-    return plainHeaderToString(headers[headerName]);
-  }
-  const lower = headerName.toLowerCase();
-  for (const key of Object.keys(headers)) {
-    if (key.toLowerCase() === lower) {
-      return plainHeaderToString(headers[key]);
-    }
-  }
-  return undefined;
+  return joinHeaderValues(headerValuesFromPlainObject(context.headers, headerName));
 }
 
 /** Match Mesh header-list stringifying: join with `", "`; empty lists are missing. */
-function plainHeaderToString(value: unknown): string | undefined {
-  if (value == null) {
+function joinHeaderValues(values: unknown[]): string | undefined {
+  if (!Array.isArray(values) || values.length === 0) {
     return undefined;
   }
-  if (Array.isArray(value)) {
-    if (value.length === 0) {
-      return undefined;
-    }
-    return value.join(', ');
-  }
-  return String(value);
+  return values.join(', ');
 }
 
 function applyHeaders(

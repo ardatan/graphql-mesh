@@ -31,6 +31,23 @@ describe('splitArrowMethods / applyArrowMethods', () => {
   });
 });
 
+describe('evalPath / evalConnectorsVarExpr shared methods', () => {
+  it('routes varExpr method chains through evalPath including ->last', async () => {
+    const { evalConnectorsVarExpr, evalPath } = await import('../src/selection.js');
+    const vars = {
+      args: { ids: [1, null, 2], arr: [10, 20], flag: true },
+      thisValue: {},
+      env: {},
+      context: {},
+    };
+    expect(evalConnectorsVarExpr('$args.ids->joinNotNull(",")', vars)).toBe('1,2');
+    expect(evalPath('$args.arr->last', {}, { vars })).toBe(20);
+    expect(evalConnectorsVarExpr('$args.arr->last', vars)).toBe(20);
+    expect(evalConnectorsVarExpr('$args.flag->jsonStringify()', vars)).toBe('true');
+    expect(evalConnectorsVarExpr('$args.arr->toString()', vars)).toBe('10,20');
+  });
+});
+
 describe('splitFallbackOperator / applyFallbackOperator', () => {
   it('splits top-level ?? and ?! with quote and depth awareness', () => {
     expect(splitFallbackOperator('$env.API_HOST ?? "localhost"')).toEqual({

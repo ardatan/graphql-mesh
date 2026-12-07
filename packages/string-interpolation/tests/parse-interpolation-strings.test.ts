@@ -1,4 +1,10 @@
-import { Interpolator, stringInterpolator } from '../src/index.js';
+import {
+  getRequestHeaderValues,
+  headerValuesFromPlainObject,
+  Interpolator,
+  stringInterpolator,
+  toConnectPathTemplate,
+} from '../src/index.js';
 
 describe('parseInterpolationStrings', () => {
   it('interpolates falsy values', () => {
@@ -531,5 +537,17 @@ describe('parseInterpolationStrings', () => {
         args: { items: ['a', 'b'] },
       }),
     ).toBe('list=["a","b"]');
+  });
+
+  it('exports shared header lookup and Connect path-template helpers', () => {
+    expect(headerValuesFromPlainObject({ Authorization: 'Bearer x' }, 'authorization')).toEqual([
+      'Bearer x',
+    ]);
+    expect(
+      getRequestHeaderValues({ context: { headers: { 'x-tenant': ['a', 'b'] } } }, 'x-tenant'),
+    ).toEqual(['a', 'b']);
+    expect(toConnectPathTemplate('{args.id}/{root.name}/{request.headers.x}')).toBe(
+      '{$args.id}/{$this.name}/{$request.headers.x}',
+    );
   });
 });

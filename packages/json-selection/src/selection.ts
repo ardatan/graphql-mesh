@@ -3,6 +3,7 @@
  * and string-interpolation arrow helpers.
  */
 
+import { applyArrowMethods } from './arrow-methods.js';
 import { applyFallbackOperator, splitFallbackOperator } from './fallback-operators.js';
 import type { JSONSelectionExtras, JSONSelectionVars } from './types.js';
 
@@ -15,36 +16,9 @@ export function evalConnectorsVarExpr(expr: string, vars: JSONSelectionVars): an
       return trimmed.slice(2, -1);
     }
   }
-  // Linear method split (not nested-quantifier regex) - CodeQL js/polynomial-redos.
-  // Only `->method(...)` with parentheses (same as the previous regex).
-  const methodCall = splitConnectorsMethodCall(trimmed);
-  if (methodCall) {
-    const afterMethod = trimmed.slice(methodCall.left.length + 2 + methodCall.method.length);
-    if (afterMethod.startsWith('(') && afterMethod.endsWith(')')) {
-      const left = evalConnectorsVarExpr(methodCall.left.trim(), vars);
-      const method = methodCall.method;
-      const rawArgs = methodCall.args.trim();
-      if (method === 'match') {
-        // Prefer `$args`/`$this` lookup for match-arm values (e.g. `[@, $args.agent]`).
-        // Do not use `thisValue || args` - an empty `{}` thisValue is truthy and hides args.
-        return evalMatchMethod(left, rawArgs, vars.thisValue ?? {}, {}, vars);
-      }
-      if (method === 'get') {
-        return evalGetMethod(left, rawArgs);
-      }
-      if (method === 'joinNotNull') {
-        if (!Array.isArray(left)) return left;
-        const sepMatch = rawArgs.match(/^["'](.*)["']$/);
-        const sep = sepMatch ? sepMatch[1] : ',';
-        return left.filter(v => v != null).join(sep);
-      }
-      if (method === 'jsonStringify') {
-        return JSON.stringify(left);
-      }
-      if (method === 'toString') {
-        return left == null ? '' : String(left);
-      }
-    }
+  // Method chains share `evalPath` (match / get / joinNotNull / jsonStringify / toString / …).
+  if (splitConnectorsMethodCall(trimmed)) {
+    return evalPath(trimmed, vars.thisValue ?? {}, { vars });
   }
   if (trimmed.startsWith('$')) {
     return lookupVar(trimmed, vars);
@@ -243,14 +217,9 @@ export function evalPath(path: string, root: any, extras: JSONSelectionExtras): 
     const left = evalPath(methodCall.left.trim(), root, extras);
     const method = methodCall.method;
     const rawArgs = methodCall.args.trim();
-    if (method === 'first') {
-      return Array.isArray(left) ? left[0] : left;
-    }
-    if (method === 'size') {
-      if (Array.isArray(left)) return left.length;
-      if (left && typeof left === 'object') return Object.keys(left).length;
-      if (typeof left === 'string') return left.length;
-      return 0;
+    // `->first` / `->last` / `->size` (with or without `()`) share applyArrowMethods.
+    if (method === 'first' || method === 'last' || method === 'size') {
+      return applyArrowMethods([method], left);
     }
     if (method === 'slice') {
       if (!Array.isArray(left) && typeof left !== 'string') return left;

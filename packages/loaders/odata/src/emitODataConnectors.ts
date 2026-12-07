@@ -7,6 +7,7 @@ import type {
   UnionTypeComposer,
 } from 'graphql-compose';
 import type { Logger } from '@graphql-hive/logger';
+import { toConnectPathTemplate } from '@graphql-mesh/string-interpolation';
 import {
   CONNECT_LINK_URL,
   ConnectDirective,
@@ -19,16 +20,6 @@ import {
 } from './odataConnectors.js';
 import type { ODataFieldEmit } from './types.js';
 
-/** Mesh `{env.X}` / `{args.X}` → Connectors `{$env.X}` / `{$args.X}`. */
-function toConnectHeaderValue(value: string): string {
-  return String(value)
-    .replace(/\{env\./g, '{$env.')
-    .replace(/\{args\./g, '{$args.')
-    .replace(/\{context\./g, '{$context.')
-    .replace(/\{request\./g, '{$request.')
-    .replace(/\{this\./g, '{$this.');
-}
-
 function headersToConnectMappings(
   headers?: Record<string, string> | [string, string][],
 ): Array<{ name: string; value: string }> | undefined {
@@ -37,7 +28,7 @@ function headersToConnectMappings(
   if (!entries.length) return undefined;
   return entries.map(([name, value]) => ({
     name,
-    value: toConnectHeaderValue(String(value)),
+    value: toConnectPathTemplate(String(value)),
   }));
 }
 
