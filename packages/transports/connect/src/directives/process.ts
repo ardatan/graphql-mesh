@@ -39,10 +39,13 @@ import { coerceXmlLeafForGraphQLType, unwrapXmlScalarLeaf } from './xmlCodec.js'
  * import { processDirectives } from '@graphql-mesh/transport-connect';
  *
  * // HTTP base URL / headers / query come from `@source` / `@connect` on the schema.
- * // processDirectives forwards timeout + queryStringOptions (+ odata opts) only.
+ * // processDirectives forwards timeout + queryStringOptions + config (+ odata opts).
+ * // Prefer setting `config` via `@transport(options: { config })` so Hive Gateway
+ * // and Mesh share the same transport-entry path (`transportEntry.options`).
  * const executable = processDirectives(schema, {
  *   globalFetch: fetch,
  *   timeout: 30_000,
+ *   config: { tenant: 'acme' },
  * });
  * ```
  */
@@ -89,6 +92,17 @@ export interface ProcessDirectiveArgs {
    * @example { arrayFormat: 'repeat' }
    */
   queryStringOptions?: any;
+  /**
+   * Arbitrary map exposed as `$config` in Connect HTTP templates and JSON Selection
+   * (`$config` / `config.`).
+   *
+   * Hive Gateway / Mesh users set this on the subgraph transport entry —
+   * `@transport(kind: "connect", options: { config: { … } })` — which
+   * `getSubgraphExecutor` spreads from `transportEntry.options` into this call.
+   *
+   * @example { tenant: 'acme' }
+   */
+  config?: Record<string, any>;
 }
 
 export function processDirectives(
@@ -140,6 +154,7 @@ export function processDirectives(
     queryParams: transportOpts.queryParams,
     queryStringOptions: transportOpts.queryStringOptions,
     timeout: transportOpts.timeout,
+    config: transportOpts.config,
     ...extraGlobalOptions,
   };
   // Wire @connect resolvers (Federation Connectors).
@@ -164,6 +179,8 @@ export function processDirectives(
     log,
     timeout: globalOptions.timeout,
     queryStringOptions: globalOptions.queryStringOptions,
+    // `$config` from `@transport(options: { config })` / transportEntry.options.config
+    config: globalOptions.config,
     preserveExistingFieldResolvers,
     // Mirror `@transport(options: { odata: … })` under connect opts.
     // Batch root URL comes from `@source` http.baseURL (see processConnectDirectives).

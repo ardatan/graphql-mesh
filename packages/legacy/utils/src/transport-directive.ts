@@ -75,6 +75,13 @@ export type ConnectTransportDirectiveOptions = {
   timeout?: number;
   queryParams?: Record<string, string>;
   queryStringOptions?: Record<string, any>;
+  /**
+   * Arbitrary map exposed as `$config` in Connect HTTP templates and JSON Selection.
+   * Set via `@transport(kind: "connect", options: { config: { … } })` on the
+   * Supergraph / gateway transport entry (Hive Gateway and Mesh both read
+   * `transportEntry.options.config`).
+   */
+  config?: Record<string, any>;
   /** Present when the subgraph was loaded from OData. */
   odata?: ODataTransportOptions;
 };
