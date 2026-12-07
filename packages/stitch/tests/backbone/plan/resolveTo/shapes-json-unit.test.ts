@@ -31,5 +31,4 @@ describe('resolveTo json-unit', () => {
     });
     expect(mapped).toEqual({ id: 'p9', locale: 'de' });
   });
-
 });

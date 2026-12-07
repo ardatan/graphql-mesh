@@ -3,10 +3,7 @@ import {
   rootInputSuffixesFromResolveToTemplates,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
 } from './config.js';
-import {
-  batchFieldPathsFromJsonSelection,
-  parentPathsFromJsonSelection,
-} from './jsonSelection.js';
+import { batchFieldPathsFromJsonSelection, parentPathsFromJsonSelection } from './jsonSelection.js';
 
 export { wireResolveToBatchArgDeps } from './planBatchWire.js';
 

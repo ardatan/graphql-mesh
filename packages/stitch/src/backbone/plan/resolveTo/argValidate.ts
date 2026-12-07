@@ -1,3 +1,12 @@
+import { getInterpolationKeys } from '@graphql-mesh/string-interpolation';
+import { isPlainObject } from './argFlatten.js';
+import {
+  normalizeInterpolationAliasKey,
+  normalizePrefixedBrackets,
+  parseResolveToArgPath,
+  RESOLVE_TO_INTERPOLATION_ROOTS,
+  type ResolveToArgMap,
+} from './argPath.js';
 import type { ResolveToPlanConfig } from './config.js';
 import {
   isResolveToJsonSourceArgs,
@@ -6,15 +15,6 @@ import {
   resolveToJsonSourceArgsUsesThis,
   validateResolveToJsonSourceArgsMix,
 } from './jsonSelection.js';
-import { getInterpolationKeys } from '@graphql-mesh/string-interpolation';
-import {
-  normalizeInterpolationAliasKey,
-  normalizePrefixedBrackets,
-  parseResolveToArgPath,
-  RESOLVE_TO_INTERPOLATION_ROOTS,
-  type ResolveToArgMap,
-} from './argPath.js';
-import { isPlainObject } from './argFlatten.js';
 
 const ALLOWED_ROOTS_LABEL = 'root, args, context, env, info, request';
 

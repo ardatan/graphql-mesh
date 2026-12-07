@@ -1,7 +1,4 @@
-import {
-  consumeJsonSelectionRhsExpr,
-  skipJsonSelectionWs,
-} from './jsonSelectionBrace.js';
+import { consumeJsonSelectionRhsExpr, skipJsonSelectionWs } from './jsonSelectionBrace.js';
 import { isResolveToDottedResultSelection } from './jsonSelectionDetect.js';
 import { blankQuotedRegions } from './jsonSelectionQuote.js';
 

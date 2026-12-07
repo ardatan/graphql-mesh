@@ -1,13 +1,10 @@
-import type { ResolveToPlanConfig } from './config.js';
 import {
   mergeFlattenedResolveToArgTemplates,
   tryObjectArgsToJsonSelection,
   type ResolveToArgMap,
 } from './args.js';
-import {
-  isResolveToJsonSourceArgs,
-  resolveToJsonSourceArgsUsesBatch,
-} from './jsonSelection.js';
+import type { ResolveToPlanConfig } from './config.js';
+import { isResolveToJsonSourceArgs, resolveToJsonSourceArgsUsesBatch } from './jsonSelection.js';
 
 export type CompiledResolveToJsonArgs = {
   sourceArgsObject: ResolveToArgMap | undefined;
@@ -24,7 +21,9 @@ export type CompiledResolveToJsonArgs = {
  * Compile `@resolveTo` sourceArgs / additionalArgs into JSONSelection strings
  * when object maps translate safely, and detect `$batch` / classic batch hops.
  */
-export function compileResolveToJsonArgs(resolveTo: ResolveToPlanConfig): CompiledResolveToJsonArgs {
+export function compileResolveToJsonArgs(
+  resolveTo: ResolveToPlanConfig,
+): CompiledResolveToJsonArgs {
   const sourceArgsWasJsonString = isResolveToJsonSourceArgs(resolveTo.sourceArgs);
   const additionalArgsWasJsonString = isResolveToJsonSourceArgs(resolveTo.additionalArgs);
   const sourceArgsObject =
@@ -66,8 +65,8 @@ export function compileResolveToJsonArgs(resolveTo: ResolveToPlanConfig): Compil
   }
   const sourceArgsJsonBatch = Boolean(
     sourceArgsWasJsonString &&
-      sourceArgsJsonSelection &&
-      resolveToJsonSourceArgsUsesBatch(sourceArgsJsonSelection),
+    sourceArgsJsonSelection &&
+    resolveToJsonSourceArgsUsesBatch(sourceArgsJsonSelection),
   );
   const isResolveToBatch = Boolean(
     sourceArgsJsonBatch || (resolveTo.keysArg && resolveTo.keyField),

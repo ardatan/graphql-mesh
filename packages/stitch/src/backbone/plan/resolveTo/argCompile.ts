@@ -1,4 +1,5 @@
 import { isDangerousObjectKey } from '@graphql-tools/utils';
+import { isPlainObject } from './argFlatten.js';
 import {
   GRAPHQL_NAME_RE,
   normalizeInterpolationAliasKey,
@@ -6,7 +7,6 @@ import {
   type ResolveToArgMap,
   type ResolveToArgValue,
 } from './argPath.js';
-import { isPlainObject } from './argFlatten.js';
 
 const PURE_PLACEHOLDER_RE = /^\s*\{([^{}]+)\}\s*$/;
 

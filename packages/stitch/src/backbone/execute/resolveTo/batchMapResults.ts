@@ -101,11 +101,7 @@ export function mapResolveToBatchResults({
         extractResolveToResultFromSelection(item, resultSelection, selectionResolverData),
       );
     } else {
-      payload = extractResolveToResultFromSelection(
-        raw,
-        resultSelection,
-        selectionResolverData,
-      );
+      payload = extractResolveToResultFromSelection(raw, resultSelection, selectionResolverData);
     }
   } else if (resultSelection) {
     payload = extractResolveToResultFromSelection(raw, resultSelection, selectionResolverData);
@@ -157,17 +153,11 @@ export function mapResolveToBatchResults({
     if (keyedMapped) {
       for (const entry of keyedMapped) {
         if (entry.value instanceof Error) {
-          const gqlErr = errorFromFetchThrow(
-            entry.value,
-            node.subschema,
-            responseKey,
-            sourceField,
-          );
+          const gqlErr = errorFromFetchThrow(entry.value, node.subschema, responseKey, sourceField);
           ctx.errors.push(
             new GraphQLError(gqlErr.message, {
               originalError:
-                gqlErr.originalError ??
-                (entry.value instanceof Error ? entry.value : undefined),
+                gqlErr.originalError ?? (entry.value instanceof Error ? entry.value : undefined),
               nodes: gqlErr.nodes,
               source: gqlErr.source,
               positions: gqlErr.positions,

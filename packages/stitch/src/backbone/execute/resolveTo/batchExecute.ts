@@ -1,9 +1,4 @@
-import {
-  getArgumentValues,
-  isInterfaceType,
-  isObjectType,
-  type GraphQLOutputType,
-} from 'graphql';
+import { getArgumentValues, isInterfaceType, isObjectType, type GraphQLOutputType } from 'graphql';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import { isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { asGetArgumentValuesVariables } from '../../../variableValues.js';

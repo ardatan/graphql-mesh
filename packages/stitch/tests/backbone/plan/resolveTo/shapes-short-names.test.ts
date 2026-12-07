@@ -2,10 +2,7 @@ import { parse } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { extractResolveToResultFromSelection } from '../../../../src/backbone/execute/resolveTo/write';
-import {
-  buildStitchPlan,
-  getBackboneExecutorBySchema,
-} from '../../../../src/backbone/index';
+import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../src/backbone/index';
 import {
   normalizePrefixedBrackets,
   parseResolveToArgPath,
@@ -102,4 +99,3 @@ describe('short @resolveTo names (subgraph/coordinate/args)', () => {
     }
   });
 });
-

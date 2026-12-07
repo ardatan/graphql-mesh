@@ -13,14 +13,9 @@ describe('resolveTo JSONSelection helpers (#10023)', () => {
     resolveToBatchVar,
     resolveToJsonSourceArgsUsesBatch,
   } = jest.requireActual('../src/backbone/plan/resolveTo/jsonSelection.js');
-  const {
-    jsonBatchParentIdentity,
-    peelJsonResultSelectionListEnvelope,
-    stableBatchArgsIdentity,
-  } = jest.requireActual('../src/backbone/execute/resolveTo/batch.js');
-  const { validateResolveToConfig } = jest.requireActual(
-    '../src/backbone/plan/resolveTo/args.js',
-  );
+  const { jsonBatchParentIdentity, peelJsonResultSelectionListEnvelope, stableBatchArgsIdentity } =
+    jest.requireActual('../src/backbone/execute/resolveTo/batch.js');
+  const { validateResolveToConfig } = jest.requireActual('../src/backbone/plan/resolveTo/args.js');
 
   it('treats quoted $batch as a literal, not a namespace', () => {
     expect(resolveToJsonSourceArgsUsesBatch('label: "$batch"')).toBe(false);
@@ -28,12 +23,13 @@ describe('resolveTo JSONSelection helpers (#10023)', () => {
   });
 
   it('collects every $batch field path for plan deps', () => {
-    expect(
-      batchFieldPathsFromJsonSelection('ids: $batch.authorId regions: $batch.region'),
-    ).toEqual(['authorId', 'region']);
-    expect(batchFieldPathsFromJsonSelection('inputs: $batch { authorId locale }').sort()).toEqual(
-      ['authorId', 'locale'],
+    expect(batchFieldPathsFromJsonSelection('ids: $batch.authorId regions: $batch.region')).toEqual(
+      ['authorId', 'region'],
     );
+    expect(batchFieldPathsFromJsonSelection('inputs: $batch { authorId locale }').sort()).toEqual([
+      'authorId',
+      'locale',
+    ]);
     expect(batchFieldPathsFromJsonSelection('inputs: $batch.author { id name }').sort()).toEqual([
       'author',
       'author.id',
@@ -167,9 +163,7 @@ describe('resolveTo JSONSelection helpers (#10023)', () => {
       nestedResultSelectionForField,
       parentPathsFromJsonSelection,
     } = jest.requireActual('../src/backbone/plan/resolveTo/jsonSelection.js');
-    expect(remoteFieldPathsFromResultJsonSelection('name: displayName')).toEqual([
-      ['displayName'],
-    ]);
+    expect(remoteFieldPathsFromResultJsonSelection('name: displayName')).toEqual([['displayName']]);
     expect(
       remoteFieldPathsFromResultJsonSelection('profile: account { name: displayName }'),
     ).toEqual([['account', 'displayName']]);
@@ -233,9 +227,7 @@ describe('resolveTo JSONSelection helpers (#10023)', () => {
     ]);
     expect(parentPathsFromJsonSelection('marker: "$this.preferences.locale"')).toEqual([]);
     expect(
-      parentPathsFromJsonSelection(
-        'locale: $this.preferences.locale marker: "$this.ignored.path"',
-      ),
+      parentPathsFromJsonSelection('locale: $this.preferences.locale marker: "$this.ignored.path"'),
     ).toEqual([['preferences', 'locale']]);
     // Bracket keys are quoted; blanking must not drop the live `$this[...]` dep.
     expect(parentPathsFromJsonSelection('id: $this["profile"]')).toEqual([['profile']]);
@@ -319,4 +311,3 @@ locale: $this.locale
     expect(mapped).toEqual({ inputs: [{ map: 'a' }, { map: 'b' }] });
   });
 });
-

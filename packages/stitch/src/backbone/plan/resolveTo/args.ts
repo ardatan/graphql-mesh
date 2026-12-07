@@ -1,8 +1,4 @@
-export type {
-  ResolveToArgPrimitive,
-  ResolveToArgValue,
-  ResolveToArgMap,
-} from './argPath.js';
+export type { ResolveToArgPrimitive, ResolveToArgValue, ResolveToArgMap } from './argPath.js';
 export {
   RESOLVE_TO_INTERPOLATION_ROOTS,
   normalizeInterpolationAliasKey,
@@ -16,8 +12,5 @@ export {
   templatesNeedFieldArgs,
   evaluateResolveToArgValue,
 } from './argFlatten.js';
-export {
-  validateResolveToConfig,
-  sourceArgsSupportedByResolveToWrite,
-} from './argValidate.js';
+export { validateResolveToConfig, sourceArgsSupportedByResolveToWrite } from './argValidate.js';
 export { tryObjectArgsToJsonSelection } from './argCompile.js';

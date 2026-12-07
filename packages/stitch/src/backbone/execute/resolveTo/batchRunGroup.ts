@@ -21,7 +21,6 @@ import {
   resolveToJsonSourceArgsUsesBatch,
 } from '../../plan/resolveTo/jsonSelection.js';
 import type { BackboneExecutionContext } from '../../types.js';
-import { resolveToHopReturnType } from './write.js';
 import {
   clonePlainBatchArgs,
   jsonBatchParentIdentity,
@@ -29,6 +28,7 @@ import {
 } from './batchIdentity.js';
 import { mapResolveToBatchResults } from './batchMapResults.js';
 import type { BatchArgGroup, ResolveToBatchNode, ResolveToBatchParent } from './batchTypes.js';
+import { resolveToHopReturnType } from './write.js';
 
 export type RunResolveToBatchGroupArgs = {
   group: BatchArgGroup;
