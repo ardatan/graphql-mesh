@@ -1,3 +1,4 @@
+import type { JSONSchemaObject } from 'json-machete';
 import {
   applyStaticQueryParamArgDefaults,
   buildQueryParamsSelection,
@@ -320,7 +321,7 @@ describe('applyStaticQueryParamArgDefaults / mergeUnmappedStaticQueryParams', ()
     const ops = [
       {
         queryParamArgMap: { limit: 'limit' },
-        argTypeMap: { limit: { type: 'integer' } },
+        argTypeMap: { limit: { type: 'integer' } as JSONSchemaObject },
       },
     ];
     applyStaticQueryParamArgDefaults(ops, { limit: 10, tenant: '$env.TENANT' });

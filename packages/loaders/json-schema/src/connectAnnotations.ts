@@ -14,6 +14,7 @@ import {
   type GraphQLOutputType,
   type GraphQLUnionType,
 } from 'graphql';
+import type { JSONSchemaObject } from 'json-machete';
 import { type Logger } from '@graphql-hive/logger';
 import {
   formatEntityStubSelection,
@@ -1524,10 +1525,7 @@ export function isStaticQueryParamOptionValue(
 export function applyStaticQueryParamArgDefaults(
   operations: ReadonlyArray<{
     queryParamArgMap?: Record<string, string>;
-    argTypeMap?: Record<
-      string,
-      string | { type?: string; default?: unknown; [k: string]: unknown }
-    >;
+    argTypeMap?: Record<string, string | JSONSchemaObject>;
   }>,
   queryParams?: Record<string, string | number | boolean>,
 ): void {
