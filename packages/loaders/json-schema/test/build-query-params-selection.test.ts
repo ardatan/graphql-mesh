@@ -281,6 +281,32 @@ describe('buildQueryParamsSelection', () => {
     expect(selection).not.toContain('"filter[nested]": $args.filter.Branch_Input.nested\n');
   });
 
+  it('unrolls cyclic deepObject $ref schemas to a fixed depth', () => {
+    const doll: Record<string, unknown> = {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+      },
+    };
+    (doll.properties as Record<string, unknown>).nestedDoll = doll;
+    const selection = buildQueryParamsSelection(
+      { russianDoll: 'russianDoll' },
+      { russianDoll: { deepObject: true, destructObject: true } },
+      { russianDoll: doll as any },
+    );
+    expect(selection).toContain('"russianDoll[name]": $args.russianDoll.name');
+    expect(selection).toContain(
+      '"russianDoll[nestedDoll][name]": $args.russianDoll.nestedDoll.name',
+    );
+    expect(selection).toContain(
+      '"russianDoll[nestedDoll][nestedDoll][nestedDoll][nestedDoll][name]": $args.russianDoll.nestedDoll.nestedDoll.nestedDoll.nestedDoll.name',
+    );
+    // Depth 5 would be the 6th name; cyclic unroll stops after 4 re-entries.
+    expect(selection).not.toContain(
+      '"russianDoll[nestedDoll][nestedDoll][nestedDoll][nestedDoll][nestedDoll][name]"',
+    );
+  });
+
   it('keeps finite deepObject leaves beyond four nested object levels', () => {
     const selection = buildQueryParamsSelection(
       { filter: 'filter' },

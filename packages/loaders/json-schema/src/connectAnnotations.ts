@@ -649,34 +649,41 @@ function isObjectLikeSchema(
 }
 
 /**
- * Absolute backstop for pathological schemas. Finite trees expand fully;
- * recursive `$ref` graphs stop via `seen` identity instead of truncating leaves.
+ * Unroll recursive `$ref` deepObject schemas this many times (russianDoll).
+ * Finite (acyclic) trees ignore this and expand to their leaves.
  */
+const DEEP_OBJECT_CYCLE_UNROLL_DEPTH = 4;
+
+/** Absolute backstop for pathological acyclic schemas. */
 const DEEP_OBJECT_ABSOLUTE_MAX_DEPTH = 32;
 
 /**
  * deepObject leaf paths: `filter[gt]` / `russianDoll[nestedDoll][name]` → `$args.…`.
  * Recurses into nested object properties so runtime never receives a plain object
- * value. Cycles (shared schema objects after `$ref` dereference) are skipped via
- * `seen`; finite schemas keep every leaf.
+ * value. Acyclic schemas keep every leaf; cyclic `$ref` graphs (same schema object
+ * on the ancestor path) are unrolled up to `DEEP_OBJECT_CYCLE_UNROLL_DEPTH`.
  */
 function collectDeepObjectEntries(
   keyPrefix: string,
   pathPrefix: string,
   schema: { type?: string; properties?: Record<string, any> } | undefined,
   depth = 0,
-  seen: Set<object> = new Set(),
+  ancestors: Set<object> = new Set(),
 ): Array<{ deepKey: string; path: string }> {
   const props = schema?.properties;
-  if (!props || typeof props !== 'object' || depth > DEEP_OBJECT_ABSOLUTE_MAX_DEPTH) {
+  if (!props || typeof props !== 'object') {
     return [];
   }
-  if (schema && typeof schema === 'object') {
-    if (seen.has(schema)) {
-      return [];
-    }
-    seen.add(schema);
+  const onCycle = Boolean(schema && typeof schema === 'object' && ancestors.has(schema));
+  if (onCycle && depth > DEEP_OBJECT_CYCLE_UNROLL_DEPTH) {
+    return [];
   }
+  if (!onCycle && depth > DEEP_OBJECT_ABSOLUTE_MAX_DEPTH) {
+    return [];
+  }
+
+  const nextAncestors =
+    schema && typeof schema === 'object' ? new Set(ancestors).add(schema) : ancestors;
 
   const out: Array<{ deepKey: string; path: string }> = [];
   for (const [prop, raw] of Object.entries(props)) {
@@ -684,7 +691,7 @@ function collectDeepObjectEntries(
     const deepKey = `${keyPrefix}[${prop}]`;
     const path = `${pathPrefix}.${sanitizeNameForGraphQL(prop)}`;
     if (isObjectLikeSchema(propSchema) && propSchema?.properties) {
-      out.push(...collectDeepObjectEntries(deepKey, path, propSchema, depth + 1, seen));
+      out.push(...collectDeepObjectEntries(deepKey, path, propSchema, depth + 1, nextAncestors));
       continue;
     }
     out.push({ deepKey, path });
