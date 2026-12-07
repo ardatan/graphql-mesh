@@ -2073,13 +2073,25 @@ describe('example_api', () => {
     });
 
     it('Query string arguments append after values from queryParams option', async () => {
-      // Source/static queryParams and field `$args` both emit `limit`; append-only merge
-      // keeps both keys. The mock uses the last repeated value (GraphQL arg = 2).
+      // Append-only merge keeps both source queryParams and field `$args` keys. The shared
+      // example_api mock only accepts a single string `limit`, so this test records the
+      // raw URL (duplicate limits) then collapses to the last value for the upstream call.
+      const seenUrls: string[] = [];
       const options: OpenAPILoaderOptions = {
         endpoint,
         source: './fixtures/example_oas.json',
         cwd: __dirname,
-        fetch: exampleApi.fetch as any,
+        fetch: ((url: RequestInfo | URL, init?: RequestInit) => {
+          const raw = String(url);
+          seenUrls.push(raw);
+          const parsed = new URL(raw);
+          const limits = parsed.searchParams.getAll('limit');
+          if (limits.length > 1) {
+            parsed.searchParams.delete('limit');
+            parsed.searchParams.set('limit', limits[limits.length - 1]);
+          }
+          return exampleApi.fetch(parsed.toString(), init as any);
+        }) as any,
         queryParams: {
           limit: 1,
         },
@@ -2099,6 +2111,12 @@ describe('example_api', () => {
         schema,
         document,
       });
+      expect(seenUrls.length).toBeGreaterThan(0);
+      const withLimits = seenUrls.find(u => {
+        const params = new URL(u).searchParams.getAll('limit');
+        return params.includes('1') && params.includes('2');
+      });
+      expect(withLimits).toBeDefined();
       expect(result).toEqual({
         data: {
           getUsers: [
