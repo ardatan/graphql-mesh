@@ -1,0 +1,506 @@
+import { buildSchema, execute, parse } from 'graphql';
+import { Response } from '@whatwg-node/fetch';
+import { processConnectDirectives } from '../src/directives/connect.js';
+import { CONNECTOR_DIRECTIVES } from './federation-connectors-helpers.js';
+
+describe('Federation Connectors entities / virtual', () => {
+  it('evaluates multi-field virtual connector selections with $args', async () => {
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema {
+        query: Query
+      }
+
+      type Query {
+        rename(id: ID!): Renamed @connect(selection: "id: $args.id")
+      }
+
+      type Renamed {
+        id: ID
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {});
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          rename(id: "abc") {
+            id
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ rename: { id: 'abc' } });
+  });
+
+  it('applies selection methods on virtual $args paths (ids->first)', async () => {
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema {
+        query: Query
+      }
+
+      type Query {
+        firstId(ids: [ID!]!): Renamed @connect(selection: "id: $args.ids->first")
+      }
+
+      type Renamed {
+        id: ID
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {});
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          firstId(ids: ["a", "b"]) {
+            id
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ firstId: { id: 'a' } });
+  });
+
+  it('exposes Query._entities from entity:true and type-level @connect (Hive path)', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "ecomm", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        user(id: ID!): User
+          @connect(
+            source: "ecomm"
+            http: { GET: "/users/{$args.id}" }
+            selection: "id name"
+            entity: true
+          )
+      }
+
+      type User @key(fields: "id") {
+        id: ID!
+        name: String
+      }
+
+      type Product
+        @key(fields: "id")
+        @connect(source: "ecomm", http: { GET: "/products/{$this.id}" }, selection: "id title") {
+        id: ID!
+        title: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        if (String(url).includes('/users/')) {
+          return Response.json({ id: '5', name: 'Ada' });
+        }
+        return Response.json({ id: '9', title: 'Widget' });
+      }) as any,
+    });
+
+    expect(schema.getQueryType()?.getFields()._entities).toBeDefined();
+    expect(schema.getType('_Entity')).toBeDefined();
+
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($representations: [_Any!]!) {
+          _entities(representations: $representations) {
+            ... on User {
+              id
+              name
+            }
+            ... on Product {
+              id
+              title
+            }
+          }
+        }
+      `),
+      variableValues: {
+        representations: [
+          { __typename: 'User', id: '5' },
+          { __typename: 'Product', id: '9' },
+        ],
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      _entities: [
+        { id: '5', name: 'Ada' },
+        { id: '9', title: 'Widget' },
+      ],
+    });
+    expect(urls).toEqual(['https://api.example.com/users/5', 'https://api.example.com/products/9']);
+  });
+
+  it('fills missing fields on entity stubs via resolveReference (Hive same-subgraph path)', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "billing", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        getCustomer(id: ID!): Customer
+          @connect(
+            source: "billing"
+            http: { GET: "/customers/{$args.id}" }
+            selection: "id name"
+            entity: true
+          )
+        getInvoice(id: ID!): Invoice
+          @connect(
+            source: "billing"
+            http: { GET: "/invoices/{$args.id}" }
+            selection: "id customerId customer: { __typename: $(\\"Customer\\") id: customerId }"
+          )
+      }
+
+      type Customer @key(fields: "id") {
+        id: ID!
+        name: String
+      }
+
+      type Invoice {
+        id: ID!
+        customerId: ID!
+        customer: Customer
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        if (String(url).includes('/customers/')) {
+          return Response.json({ id: 'c1', name: 'Ada Lovelace' });
+        }
+        return Response.json({ id: 'inv1', customerId: 'c1' });
+      }) as any,
+    });
+
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query {
+          getInvoice(id: "inv1") {
+            id
+            customerId
+            customer {
+              id
+              name
+            }
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      getInvoice: {
+        id: 'inv1',
+        customerId: 'c1',
+        customer: { id: 'c1', name: 'Ada Lovelace' },
+      },
+    });
+    expect(urls).toEqual([
+      'https://api.example.com/invoices/inv1',
+      'https://api.example.com/customers/c1',
+    ]);
+  });
+
+  it('keeps connector arg metadata when a same-named entity field is hydrated', async () => {
+    // Query.product and Product.product share a field name. Stub hydration forwards
+    // Product.product's info into resolveReference → Query.product; activeField must
+    // compare the full coordinate or the connector's `id` arg metadata is lost.
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "shop", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        product(id: ID!): Product
+          @connect(
+            source: "shop"
+            http: { GET: "/products/{$args.id}" }
+            selection: "id name product"
+            entity: true
+          )
+      }
+
+      type Product @key(fields: "id") {
+        id: ID!
+        name: String
+        product: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json({
+          id: 'p1',
+          name: 'Widget',
+          product: 'SKU-1',
+        });
+      }) as any,
+    });
+
+    const productType = schema.getType('Product') as any;
+    expect(typeof productType.resolveReference).toBe('function');
+    // Simulate Hive stub hydration: missing Product.product forwards that field's info.
+    const productFields = productType.getFields();
+    const productFieldInfo = {
+      fieldName: 'product',
+      parentType: productType,
+      schema,
+      returnType: productFields.product.type,
+      path: { key: 'product', typename: 'Product' },
+      fragments: {},
+      graphQLErrors: [],
+      rootValue: null,
+      operation: null,
+      variableValues: {},
+    } as any;
+    const full = await productType.resolveReference({ id: 'p1' }, {}, productFieldInfo);
+    expect(full).toMatchObject({ id: 'p1', name: 'Widget', product: 'SKU-1' });
+    expect(urls).toEqual(['https://api.example.com/products/p1']);
+  });
+
+  it('promotes bare resolveReference into extensions before _entities mapSchema rebuild', async () => {
+    // preserveExistingFieldResolvers accepts a bare Product.resolveReference and skips
+    // replacement. Without promoting into Apollo extensions first, installQueryField's
+    // mapSchema drops the bare property and remirror cannot restore it — stub hydration
+    // then skips the type and missing fields stay null.
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "shop", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        product(id: ID!): Product
+          @connect(
+            source: "shop"
+            http: { GET: "/products/{$args.id}" }
+            selection: "id name"
+            entity: true
+          )
+      }
+
+      type Product @key(fields: "id") {
+        id: ID!
+        name: String
+      }
+    `;
+    const schema = buildSchema(sdl);
+    const productBefore = schema.getType('Product') as any;
+    const bareResolveReference = (ref: { id: string }) => ({
+      id: ref.id,
+      name: 'from-bare',
+    });
+    productBefore.resolveReference = bareResolveReference;
+    expect(productBefore.extensions?.apollo?.subgraph?.resolveReference).toBeUndefined();
+
+    const out = processConnectDirectives(schema, {
+      preserveExistingFieldResolvers: true,
+      globalFetch: (async () => Response.json({ id: 'p1', name: 'ignored' })) as any,
+    });
+    const productAfter = out.getType('Product') as any;
+    expect(typeof productAfter.resolveReference).toBe('function');
+    expect(typeof productAfter.extensions?.apollo?.subgraph?.resolveReference).toBe('function');
+    expect(productAfter.resolveReference).toBe(
+      productAfter.extensions.apollo.subgraph.resolveReference,
+    );
+
+    const result = await execute({
+      schema: out,
+      document: parse(/* GraphQL */ `
+        {
+          _entities(representations: [{ __typename: "Product", id: "p1" }]) {
+            ... on Product {
+              id
+              name
+            }
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      _entities: [{ id: 'p1', name: 'from-bare' }],
+    });
+  });
+
+  it('repairs bare Federation-extracted Query._entities (Hive subgraph path)', async () => {
+    // Hive extracts subgraph SDL from the supergraph - Query already has `_entities`
+    // with no resolver. processConnectDirectives must install resolveReference dispatch
+    // instead of early-returning (otherwise defaultFieldResolver → null → NonNull error).
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      scalar _Any
+      union _Entity = Airline
+      schema @source(name: "Trippin", http: { baseURL: "https://odata.example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        _entities(representations: [_Any!]!): [_Entity]!
+        AirlinesByAirlineCode(AirlineCode: String!): Airline
+          @connect(
+            source: "Trippin"
+            http: { GET: "/Airlines/{$args.AirlineCode}/" }
+            selection: "AirlineCode Name"
+            entity: true
+          )
+      }
+
+      type Airline
+        @key(fields: "AirlineCode")
+        @connect(
+          source: "Trippin"
+          http: { GET: "/Airlines/{$this.AirlineCode}/" }
+          selection: "AirlineCode Name"
+          entity: true
+        ) {
+        AirlineCode: String!
+        Name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json({ AirlineCode: 'AA', Name: 'American Airlines' });
+      }) as any,
+    });
+
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($representations: [_Any!]!) {
+          _entities(representations: $representations) {
+            ... on Airline {
+              AirlineCode
+              Name
+            }
+          }
+        }
+      `),
+      variableValues: {
+        representations: [{ __typename: 'Airline', AirlineCode: 'AA' }],
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      _entities: [{ AirlineCode: 'AA', Name: 'American Airlines' }],
+    });
+    expect(urls).toEqual(['https://odata.example.com/Airlines/AA/']);
+  });
+
+  it('resolves OData-shaped Airline/Person via Query._entities (no Mesh @merge)', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema
+        @source(
+          name: "Trippin"
+          http: {
+            baseURL: "https://odata.example.com"
+            headers: [{ name: "Accept", value: "application/json;odata.metadata=minimal" }]
+          }
+        ) {
+        query: Query
+      }
+
+      type Query {
+        AirlinesByAirlineCode(AirlineCode: String!): Airline
+          @connect(
+            source: "Trippin"
+            http: { GET: "/Airlines/{$args.AirlineCode}/" }
+            selection: "AirlineCode Name"
+            entity: true
+          )
+      }
+
+      type Airline
+        @key(fields: "AirlineCode")
+        @connect(
+          source: "Trippin"
+          http: { GET: "/Airlines/{$this.AirlineCode}/" }
+          selection: "AirlineCode Name"
+          entity: true
+        ) {
+        AirlineCode: String!
+        Name: String
+      }
+
+      type Person
+        @key(fields: "UserName")
+        @connect(
+          source: "Trippin"
+          http: { GET: "/People/{$this.UserName}/" }
+          selection: "UserName FirstName"
+          entity: true
+        ) {
+        UserName: String!
+        FirstName: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        if (String(url).includes('/Airlines/')) {
+          return Response.json({ AirlineCode: 'AA', Name: 'American Airlines' });
+        }
+        return Response.json({ UserName: 'russellwhyte', FirstName: 'Russell' });
+      }) as any,
+    });
+
+    expect(schema.getQueryType()?.getFields()._entities).toBeDefined();
+    const entityUnion = schema.getType('_Entity') as { getTypes?: () => { name: string }[] };
+    const entityNames = (entityUnion.getTypes?.() || []).map(t => t.name).sort();
+    expect(entityNames).toEqual(['Airline', 'Person']);
+
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($representations: [_Any!]!) {
+          _entities(representations: $representations) {
+            ... on Airline {
+              AirlineCode
+              Name
+            }
+            ... on Person {
+              UserName
+              FirstName
+            }
+          }
+        }
+      `),
+      variableValues: {
+        representations: [
+          { __typename: 'Airline', AirlineCode: 'AA' },
+          { __typename: 'Person', UserName: 'russellwhyte' },
+        ],
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      _entities: [
+        { AirlineCode: 'AA', Name: 'American Airlines' },
+        { UserName: 'russellwhyte', FirstName: 'Russell' },
+      ],
+    });
+    expect(urls).toEqual([
+      'https://odata.example.com/Airlines/AA/',
+      'https://odata.example.com/People/russellwhyte/',
+    ]);
+  });
+});

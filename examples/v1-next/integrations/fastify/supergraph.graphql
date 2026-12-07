@@ -1,4 +1,10 @@
-schema @link(url: "https://specs.apollo.dev/link/v1.0") @link(url: "https://specs.apollo.dev/join/v0.5", for: EXECUTION) @link(url: "https://specs.apollo.dev/connect/v0.4", for: EXECUTION) @join__directive(graphs: [PETS], name: "link", args: {url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"]}) @join__directive(graphs: [PETS], name: "source", args: {name: "Pets", http: {baseURL: "http://localhost:{$context.headers['x-upstream-port']:4001}"}}) {
+schema @link(url: "https://specs.apollo.dev/link/v1.0") @link(url: "https://specs.apollo.dev/join/v0.5", for: EXECUTION) @link(url: "https://specs.apollo.dev/connect/v0.4", for: EXECUTION) @join__directive(graphs: [PETS], name: "link", args: {
+  url: "https://specs.apollo.dev/connect/v0.4"
+  import: ["@connect", "@source"]
+}) @join__directive(graphs: [PETS], name: "source", args: {
+  name: "Pets"
+  http: { baseURL: "http://localhost:{$request.headers['x-upstream-port']->first ?? 4001}" }
+}) {
   query: Query
 }
 
@@ -32,14 +38,14 @@ enum link__Purpose {
 }
 
 enum join__Graph {
-  PETS @join__graph(name: "Pets", url: "http://localhost:{$context.headers['x-upstream-port']:4001}")
+  PETS @join__graph(name: "Pets", url: "http://localhost:{$request.headers['x-upstream-port']->first ?? 4001}")
 }
 
 type Query @join__type(graph: PETS) {
   pet_by_petId(
     """ID of pet to return"""
     petId: String!
-  ): Pet @join__directive(graphs: [PETS], name: "connect", args: {source: "Pets", http: {GET: "/pet/{$args.petId}"}, selection: "name"})
+  ): Pet @join__directive(graphs: [PETS], name: "connect", args: { source: "Pets", http: { GET: "/pet/{$args.petId}" }, selection: "name" })
 }
 
 type Pet @join__type(graph: PETS) {

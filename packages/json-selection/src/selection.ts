@@ -3,53 +3,77 @@
  * and string-interpolation arrow helpers.
  */
 
+import { applyArrowMethods } from './arrow-methods.js';
 import { applyFallbackOperator, splitFallbackOperator } from './fallback-operators.js';
 import type { JSONSelectionExtras, JSONSelectionVars } from './types.js';
 
 export function evalConnectorsVarExpr(expr: string, vars: JSONSelectionVars): any {
   const trimmed = expr.trim();
-  if (trimmed.startsWith('$(') && trimmed.endsWith(')')) {
-    try {
-      return JSON.parse(trimmed.slice(2, -1));
-    } catch {
-      return trimmed.slice(2, -1);
+  // Only a complete `$()` literal (balanced paren is the whole expr). Chains such as
+  // `$("mesh")->jsonStringify()` must fall through to method handling.
+  if (trimmed.startsWith('$(')) {
+    const closed = findBalancedParenClose(trimmed, 1);
+    if (closed === trimmed.length - 1) {
+      try {
+        return JSON.parse(trimmed.slice(2, -1));
+      } catch {
+        return trimmed.slice(2, -1);
+      }
     }
   }
-  // Linear method split (not nested-quantifier regex) - CodeQL js/polynomial-redos.
-  // Only `->method(...)` with parentheses (same as the previous regex).
-  const methodCall = splitConnectorsMethodCall(trimmed);
-  if (methodCall) {
-    const afterMethod = trimmed.slice(methodCall.left.length + 2 + methodCall.method.length);
-    if (afterMethod.startsWith('(') && afterMethod.endsWith(')')) {
-      const left = evalConnectorsVarExpr(methodCall.left.trim(), vars);
-      const method = methodCall.method;
-      const rawArgs = methodCall.args.trim();
-      if (method === 'match') {
-        // Prefer `$args`/`$this` lookup for match-arm values (e.g. `[@, $args.agent]`).
-        // Do not use `thisValue || args` - an empty `{}` thisValue is truthy and hides args.
-        return evalMatchMethod(left, rawArgs, vars.thisValue ?? {}, {}, vars);
-      }
-      if (method === 'get') {
-        return evalGetMethod(left, rawArgs);
-      }
-      if (method === 'joinNotNull') {
-        if (!Array.isArray(left)) return left;
-        const sepMatch = rawArgs.match(/^["'](.*)["']$/);
-        const sep = sepMatch ? sepMatch[1] : ',';
-        return left.filter(v => v != null).join(sep);
-      }
-      if (method === 'jsonStringify') {
-        return JSON.stringify(left);
-      }
-      if (method === 'toString') {
-        return left == null ? '' : String(left);
-      }
-    }
+  // Method chains share `evalPath` (match / get / joinNotNull / jsonStringify / toString / …).
+  // `$` / `$.x` in match arms use the same root as the left operand (`$args…` -> args,
+  // `$this…` -> thisValue).
+  if (splitConnectorsMethodCall(trimmed)) {
+    const root = trimmed.startsWith('$args')
+      ? (vars.args ?? {})
+      : trimmed.startsWith('$this')
+        ? (vars.thisValue ?? {})
+        : (vars.thisValue ?? vars.args ?? {});
+    return evalPath(trimmed, root, { vars });
   }
   if (trimmed.startsWith('$')) {
     return lookupVar(trimmed, vars);
   }
   return trimmed;
+}
+
+/**
+ * Unbraced Connectors / queryParams expression entry:
+ * `$args.x`, `$args.ids->joinNotNull(",")`, `$("lit")`, or a quoted/bare static literal.
+ * Braced Mesh templates (`{$args.x}`) stay with string-interpolation / Connect resolveTemplate.
+ */
+export function evalConnectorsExpr(expr: string, vars: JSONSelectionVars): any {
+  const trimmed = expr.trim();
+  if (trimmed.startsWith('$')) {
+    return evalConnectorsVarExpr(trimmed, vars);
+  }
+  // Leading quoted literal with one or more methods: `"mesh"->toString()->jsonStringify()`.
+  // Do not use last-arrow split here; that would leave `"mesh"->toString()` as the left
+  // operand and fail the quote check. Wrap only the leading literal in `$()`.
+  if (trimmed.startsWith('"') || trimmed.startsWith("'")) {
+    const quote = trimmed[0];
+    let i = 1;
+    while (i < trimmed.length) {
+      if (trimmed[i] === '\\' && i + 1 < trimmed.length) {
+        i += 2;
+        continue;
+      }
+      if (trimmed[i] === quote) {
+        break;
+      }
+      i++;
+    }
+    if (i < trimmed.length) {
+      const lit = trimmed.slice(0, i + 1);
+      // Allow `"mesh" ->jsonStringify()` (space before the first arrow).
+      const rest = trimmed.slice(i + 1).trimStart();
+      if (rest.startsWith('->')) {
+        return evalConnectorsVarExpr(`$(${lit})${rest}`, vars);
+      }
+    }
+  }
+  return trimmed.replace(/^["']|["']$/g, '');
 }
 
 export function lookupVar(path: string, vars: JSONSelectionVars): any {
@@ -213,10 +237,11 @@ export function evalPath(path: string, root: any, extras: JSONSelectionExtras): 
   if (path === '$status') return extras.status;
   // Bare `$args.x` / `$this.y` (no `->method`) - look up via vars. Method chains like
   // `$args.ids->first` fall through so `first`/`map`/`filter` handlers below still run;
-  // their left operand then hits this branch.
+  // their left operand then hits this branch. Ignore `->` inside quoted keys
+  // (`$args.input["a->b"]`) so those still resolve via vars.
   if (
     extras.vars &&
-    !path.includes('->') &&
+    !splitConnectorsMethodCall(path) &&
     /^\$args\b|^\$this\b|^\$env\b|^\$context\b|^\$batch\b|^\$config\b/.test(path)
   ) {
     return evalConnectorsVarExpr(path, extras.vars);
@@ -243,14 +268,9 @@ export function evalPath(path: string, root: any, extras: JSONSelectionExtras): 
     const left = evalPath(methodCall.left.trim(), root, extras);
     const method = methodCall.method;
     const rawArgs = methodCall.args.trim();
-    if (method === 'first') {
-      return Array.isArray(left) ? left[0] : left;
-    }
-    if (method === 'size') {
-      if (Array.isArray(left)) return left.length;
-      if (left && typeof left === 'object') return Object.keys(left).length;
-      if (typeof left === 'string') return left.length;
-      return 0;
+    // `->first` / `->last` / `->size` (with or without `()`) share applyArrowMethods.
+    if (method === 'first' || method === 'last' || method === 'size') {
+      return applyArrowMethods([method], left);
     }
     if (method === 'slice') {
       if (!Array.isArray(left) && typeof left !== 'string') return left;

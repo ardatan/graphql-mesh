@@ -1,0 +1,383 @@
+import { buildSchema, execute, parse } from 'graphql';
+import { Response } from '@whatwg-node/fetch';
+import { processConnectDirectives } from '../src/directives/connect.js';
+import { processDirectives } from '../src/directives/process.js';
+import transport from '../src/index.js';
+import { CONNECTOR_DIRECTIVES } from './federation-connectors-helpers.js';
+
+describe('Federation Connectors misc HTTP / federation', () => {
+  it('bakes Mesh _response with Apollo-portable selection + runtime url/statusText/headers', async () => {
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      scalar JSON
+      schema @source(name: "meta", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+      type Query {
+        thing: Thing
+          @connect(
+            source: "meta"
+            http: { GET: "/thing" }
+            selection: """
+            $ _response: { method: $("GET") status: $status body: $ }
+            """
+          )
+      }
+      type Thing {
+        id: ID
+        _response: ResponseMetadata
+      }
+      type ResponseMetadata {
+        url: String
+        method: String
+        status: Int
+        statusText: String
+        headers: JSON
+        body: JSON
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async () =>
+        Response.json(
+          { id: '1' },
+          { status: 201, statusText: 'Created', headers: { 'x-trace': 'abc' } },
+        )) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          thing {
+            id
+            _response {
+              url
+              method
+              status
+              statusText
+              headers
+              body
+            }
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      thing: {
+        id: '1',
+        _response: {
+          url: 'https://api.example.com/thing',
+          method: 'GET',
+          status: 201,
+          statusText: 'Created',
+          headers: expect.objectContaining({ 'x-trace': 'abc' }),
+          body: { id: '1' },
+        },
+      },
+    });
+  });
+
+  it('merges baked requestBaseBody literals under $args.input in http.body', async () => {
+    const bodies: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "API", http: { baseURL: "http://localhost" }) {
+        query: Query
+      }
+
+      type Query {
+        create(input: CreateInput!): Ok
+          @connect(
+            source: "API"
+            http: {
+              POST: "/items"
+              body: """
+              {
+                api_key: $("secret")
+                ...$args.input
+              }
+              """
+            }
+            selection: "ok"
+          )
+      }
+
+      input CreateInput {
+        name: String
+      }
+
+      type Ok {
+        ok: Boolean
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (_url: string, init?: RequestInit) => {
+        bodies.push(String(init?.body ?? ''));
+        return Response.json({ ok: true });
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          create(input: { name: "Ada" }) {
+            ok
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(JSON.parse(bodies[0])).toEqual({ api_key: 'secret', name: 'Ada' });
+  });
+
+  it('preserves literal ampersands in connector path segments under url-join@6', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "API", http: { baseURL: "https://example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        item: Ok @connect(source: "API", http: { GET: "/a&b" }, selection: "ok")
+      }
+
+      type Ok {
+        ok: Boolean
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(url);
+        return Response.json({ ok: true });
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          item {
+            ok
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(urls).toEqual(['https://example.com/a&b']);
+  });
+
+  it.each([
+    ['/users:lookup', 'users:lookup'],
+    ['users:lookup', 'users:lookup'],
+    ['/pets/1', 'pets/1'],
+    ['pets/1', 'pets/1'],
+    ['/', '/'],
+  ])('keeps relative connector path %s relative when no baseURL is set', async (path, expected) => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "API", http: { baseURL: "", headers: [] }) {
+        query: Query
+      }
+
+      type Query {
+        item: Ok @connect(source: "API", http: { GET: ${JSON.stringify(path)} }, selection: "ok")
+      }
+
+      type Ok {
+        ok: Boolean
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(url);
+        return Response.json({ ok: true });
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          item {
+            ok
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(urls).toEqual([expected]);
+  });
+
+  it('rejects core/v0.1 pubsub imports in transport-connect getSubgraphExecutor and accepts pubsub/v0.1', () => {
+    const makeSubgraph = (linkUrl: string, importArg: string) =>
+      buildSchema(
+        /* GraphQL */ `
+          ${CONNECTOR_DIRECTIVES}
+          directive @pubsubOperation(subgraph: String, pubsubTopic: String) on FIELD_DEFINITION
+          extend schema @link(url: "${linkUrl}", import: ${importArg})
+
+          type Query {
+            ok: String
+          }
+          type Subscription {
+            itemCreated: String @pubsubOperation(pubsubTopic: "item_created")
+          }
+        `,
+        { assumeValid: true, assumeValidSDL: true },
+      );
+
+    expect(() =>
+      transport.getSubgraphExecutor({
+        subgraphName: 'events',
+        transportEntry: { kind: 'connect', subgraph: 'events' },
+        subgraph: makeSubgraph('https://specs.graphql-mesh.dev/core/v0.1', '["@pubsubOperation"]'),
+        getTransportExecutor: () => {
+          throw new Error('unused');
+        },
+        log: console as any,
+      }),
+    ).toThrow(
+      /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
+
+    expect(() =>
+      transport.getSubgraphExecutor({
+        subgraphName: 'events',
+        transportEntry: { kind: 'connect', subgraph: 'events' },
+        subgraph: makeSubgraph('https://specs.graphql-mesh.dev/core/v0.1', '"@pubsubOperation"'),
+        getTransportExecutor: () => {
+          throw new Error('unused');
+        },
+        log: console as any,
+      }),
+    ).toThrow(
+      /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
+    );
+
+    expect(() =>
+      transport.getSubgraphExecutor({
+        subgraphName: 'events',
+        transportEntry: { kind: 'connect', subgraph: 'events' },
+        subgraph: makeSubgraph(
+          'https://specs.graphql-mesh.dev/pubsub/v0.1',
+          '["@pubsubOperation"]',
+        ),
+        getTransportExecutor: () => {
+          throw new Error('unused');
+        },
+        log: console as any,
+      }),
+    ).not.toThrow();
+  });
+
+  it('sends explicitly empty string args in both {args.*} and {$args.*} connect headers', async () => {
+    const seenHeaders: Array<Record<string, string>> = [];
+    const schema = buildSchema(/* GraphQL */ `
+      directive @source(name: String!, http: SourceHTTP!) repeatable on SCHEMA
+      directive @connect(
+        source: String
+        http: ConnectHTTP
+        selection: String!
+      ) repeatable on FIELD_DEFINITION
+      input SourceHTTP {
+        baseURL: String!
+      }
+      input HTTPHeaderMapping {
+        name: String!
+        value: String
+        from: String
+      }
+      input ConnectHTTP {
+        GET: String
+        headers: [HTTPHeaderMapping!]
+      }
+      extend schema @source(name: "api", http: { baseURL: "https://api.example.test" })
+      type Query {
+        ping(legacyToken: String, dollarToken: String): String
+          @connect(
+            source: "api"
+            http: {
+              GET: "/ping"
+              headers: [
+                { name: "x-legacy", value: "{args.legacyToken}" }
+                { name: "x-dollar", value: "{$args.dollarToken}" }
+              ]
+            }
+            selection: "$.ok"
+          )
+      }
+    `);
+    const executable = processDirectives(schema, {
+      globalFetch: async (_url, init) => {
+        seenHeaders.push(Object.fromEntries(new Headers(init?.headers).entries()));
+        return Response.json({ ok: 'yes' });
+      },
+    });
+    const res = await execute({
+      schema: executable,
+      document: parse('{ ping(legacyToken: "", dollarToken: "") }'),
+    });
+    expect(res.errors).toBeUndefined();
+    expect(res.data).toEqual({ ping: 'yes' });
+    expect(seenHeaders[0]).toMatchObject({ 'x-legacy': '', 'x-dollar': '' });
+  });
+
+  it('skips empty nested-arg headers when the leaf path is missing', async () => {
+    const seenHeaders: Array<Record<string, string>> = [];
+    const schema = buildSchema(/* GraphQL */ `
+      directive @source(name: String!, http: SourceHTTP!) repeatable on SCHEMA
+      directive @connect(
+        source: String
+        http: ConnectHTTP
+        selection: String!
+      ) repeatable on FIELD_DEFINITION
+      input SourceHTTP {
+        baseURL: String!
+      }
+      input HTTPHeaderMapping {
+        name: String!
+        value: String
+        from: String
+      }
+      input ConnectHTTP {
+        GET: String
+        headers: [HTTPHeaderMapping!]
+      }
+      input AuthInput {
+        token: String
+      }
+      extend schema @source(name: "api", http: { baseURL: "https://api.example.test" })
+      type Query {
+        ping(input: AuthInput): String
+          @connect(
+            source: "api"
+            http: {
+              GET: "/ping"
+              headers: [{ name: "authorization", value: "{args.input.token}" }]
+            }
+            selection: "$.ok"
+          )
+      }
+    `);
+    const executable = processDirectives(schema, {
+      globalFetch: async (_url, init) => {
+        seenHeaders.push(Object.fromEntries(new Headers(init?.headers).entries()));
+        return Response.json({ ok: 'yes' });
+      },
+    });
+    const missing = await execute({
+      schema: executable,
+      document: parse('{ ping(input: {}) }'),
+    });
+    expect(missing.errors).toBeUndefined();
+    expect(seenHeaders[0]?.authorization).toBeUndefined();
+
+    seenHeaders.length = 0;
+    const empty = await execute({
+      schema: executable,
+      document: parse('{ ping(input: { token: "" }) }'),
+    });
+    expect(empty.errors).toBeUndefined();
+    expect(seenHeaders[0]).toMatchObject({ authorization: '' });
+  });
+});

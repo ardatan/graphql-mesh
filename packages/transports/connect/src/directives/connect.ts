@@ -25,13 +25,17 @@ import { Logger, type Logger as HiveLogger } from '@graphql-hive/logger';
 import { process } from '@graphql-mesh/cross-helpers';
 import {
   applySelection,
+  evalConnectorsExpr,
   evalConnectorsVarExpr,
-  evalMatchMethod,
   evalPath,
   lookupVar,
+  splitConnectorsMethodCall,
   type ConnectSelectionExtras,
 } from '@graphql-mesh/json-selection';
-import { stringInterpolator } from '@graphql-mesh/string-interpolation';
+import {
+  resolveIncomingHeaderFromContext,
+  stringInterpolator,
+} from '@graphql-mesh/string-interpolation';
 import type { MeshFetch, MeshFetchRequestInit } from '@graphql-mesh/types';
 import { getHeadersObj, installQueryField } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, memoize1 } from '@graphql-tools/utils';
@@ -238,13 +242,22 @@ export function getConnectArgsFromNode(node: {
  * expression value is percent-encoded - Apollo URLPathTemplate semantics - so
  * values like `1?admin=true` cannot break out of a path segment. Leave
  * `encodeValues` off for `@source` baseURL (host/port) and header values.
+ *
+ * Absolute `http(s)://` values are left raw only when they supply the request
+ * target at the start of the path template (e.g. OData `@odata.id` follow-ups
+ * in `{$this._odataId}/children`). Query / mid-path inserts stay percent-encoded
+ * so URL delimiters in values cannot break out of a component.
  */
-function shouldSkipPathEncode(path: string, skipEncode?: (path: string) => boolean): boolean {
+function shouldSkipPathEncode(
+  path: string,
+  value: string,
+  skipEncode?: (path: string) => boolean,
+  options: { atPathStart?: boolean } = {},
+): boolean {
   if (skipEncode?.(path)) {
     return true;
   }
-  // `_odataId` holds a full URL / entity id path - must not be percent-encoded.
-  return /^(this|root)\._odataId\b/.test(path) || /^(this|root)\[['"]_odataId['"]\]/.test(path);
+  return !!options.atPathStart && /^https?:\/\//i.test(value);
 }
 
 /** Mesh / Connectors path modifier: `{args.title|preEncoded}` / `{$args.title|preEncoded}`. */
@@ -296,6 +309,41 @@ export function encodePathTemplateValue(
   }
 }
 
+/**
+ * Stringify an interpolated Connect template value when no parse-rule context is
+ * available. Objects/arrays use JSON (same as shared `formatEmbeddedRuleValue`);
+ * callers with a rule should prefer that helper so request-header lists still join.
+ */
+function stringifyTemplateValue(value: unknown): string {
+  if (value == null) {
+    return '';
+  }
+  if (typeof value === 'object') {
+    return JSON.stringify(value);
+  }
+  return String(value);
+}
+
+/** Format one embedded placeholder via the shared interpolator helper. */
+function formatEmbeddedTemplateValue(
+  rule: { key?: string; resolvedSourceKey?: string; replace?: string },
+  value: unknown,
+): string {
+  return stringInterpolator.formatEmbeddedRuleValue(rule, value);
+}
+
+function isEmptyTemplateValue(value: unknown): boolean {
+  return value == null || value === '' || (Array.isArray(value) && value.length === 0);
+}
+
+/**
+ * Resolve a Connectors / Mesh `{…}` HTTP template via shared string interpolation.
+ *
+ * Evaluation of `{$args…}`, `{$env…}`, `{$context…}`, `{$this…}`, `{$request.headers…}`,
+ * `??` / `?!`, quoted literals, and method chains (`->split` / `->get` / `->match` / …)
+ * lives in `@graphql-mesh/string-interpolation`. This wrapper only applies Connect
+ * path/query percent-encoding and the `|preEncoded` opt-in.
+ */
 function resolveTemplate(
   template: string,
   vars: {
@@ -310,55 +358,6 @@ function resolveTemplate(
   if (!template) {
     return '';
   }
-  // Expand Connectors literals: $("Charles"), $(true), $(42)
-  let resolved = template.replace(/\$\(\s*(["'])(.*?)\1\s*\)/g, (_, _q, value: string) => value);
-  resolved = resolved.replace(
-    /\$\(\s*(true|false|null|-?\d+(?:\.\d+)?)\s*\)/g,
-    (_, value: string) => value,
-  );
-  // `{$args.x->match(...)}` / `{$this["a.b"]}` - evaluate as Connectors exprs (Apollo parity).
-  // Mesh `:default` after a path (e.g. `{$context.headers['x-port']:4001}`) is not Connectors
-  // syntax; strip it for eval and apply when the looked-up value is empty.
-  resolved = resolved.replace(/\{\$([^{}]+)\}/g, (full, expr: string) => {
-    const { path: exprWithDefault, defaultValue } = splitMeshTemplateDefault(expr);
-    const { path: exprPath, allowPreEncoded } = splitPathPreEncodedModifier(exprWithDefault);
-    if (!exprPath.includes('->') && !exprPath.includes('[')) {
-      return full;
-    }
-    // Method chains (`->split` / `->get`) need the full evaluator - var-only
-    // lookup ignores method suffixes and would leave `Patient/id` as one segment.
-    const value = exprPath.includes('->')
-      ? evalPath(`$${exprPath}`, vars.thisValue ?? {}, {
-          vars: {
-            args: vars.args,
-            thisValue: vars.thisValue,
-            env: vars.env,
-            context: vars.context,
-            config: vars.config || {},
-          },
-        })
-      : evalConnectorsVarExpr(`$${exprPath}`, vars);
-    if (value == null || value === '') {
-      if (defaultValue != null) {
-        if (!options.encodeValues || shouldSkipPathEncode(exprPath, options.skipEncode)) {
-          return defaultValue;
-        }
-        return encodePathTemplateValue(defaultValue, { allowPreEncoded });
-      }
-      return '';
-    }
-    if (!options.encodeValues || shouldSkipPathEncode(exprPath, options.skipEncode)) {
-      return String(value);
-    }
-    return encodePathTemplateValue(String(value), { allowPreEncoded });
-  });
-  // Normalize remaining Connectors `{$args.x|base64}` / `{$context.headers['x-port']:4001}` to Mesh
-  // `{args.x|base64}` / `{context.headers['x-port']:4001}` so stringInterpolator modifiers work.
-  // Use `[^{}]+` (not `\w` only) so bracket accessors and `:default` values are preserved.
-  const meshForm = resolved.replace(/\{\$([^{}]+)\}/g, (_, path: string) => {
-    const normalized = path.replace(/^root\b/, 'this');
-    return `{${normalized}}`;
-  });
   const interpolateArgs = {
     args: vars.args,
     context: vars.context,
@@ -368,71 +367,84 @@ function resolveTemplate(
     config: vars.config,
   };
   if (!options.encodeValues) {
-    // Drop Mesh `|preEncoded` before interpolator (unknown modifier); encoding is off.
-    const withoutPreEncoded = meshForm.replace(
-      new RegExp(`\\|${PATH_PRE_ENCODED_MODIFIER}(?=[}:]|$)`, 'g'),
-      '',
-    );
-    const interpolated = stringInterpolator.parse(withoutPreEncoded, interpolateArgs);
-    return interpolated == null ? '' : String(interpolated);
-  }
-  // Encode each `{expr}` replacement individually (not the whole URL).
-  // Absolute `@odata.id` follow-ups keep `_odataId` as a raw URL segment; other
-  // interpolations in the same template (e.g. `{$args.id}`) stay percent-encoded.
-  // `|preEncoded` opts into Wiki-style keep-if-already-encoded; default is Apollo encode.
-  return meshForm.replace(/\{([^{}]+)\}/g, (_match, path: string) => {
-    const { path: cleanPath, allowPreEncoded } = splitPathPreEncodedModifier(path);
-    const value = stringInterpolator.parse(`{${cleanPath}}`, interpolateArgs);
-    if (value == null || value === '') {
-      return '';
+    // Strip Connect-only `|preEncoded` only from `{…}` placeholder inners so quoted
+    // literals such as `$("a|preEncoded}")` stay intact.
+    const rules = stringInterpolator.parseRules(template);
+    if (!rules.length) {
+      const interpolated = stringInterpolator.parse(template, interpolateArgs);
+      return isEmptyTemplateValue(interpolated) ? '' : stringifyTemplateValue(interpolated);
     }
-    return shouldSkipPathEncode(cleanPath, options.skipEncode)
-      ? String(value)
-      : encodePathTemplateValue(String(value), { allowPreEncoded });
-  });
-}
-
-/**
- * Split Mesh `{path:default}` suffix from a Connectors `{$…}` body.
- * Uses the first top-level `:` so defaults like `https://example.com:8443` keep their colons.
- * Does not treat `->method(...)` colons inside args as defaults.
- */
-function splitMeshTemplateDefault(expr: string): { path: string; defaultValue?: string } {
-  if (expr.includes('->')) {
-    return { path: expr };
-  }
-  let depth = 0;
-  let inQuote: string | null = null;
-  for (let i = 0; i < expr.length; i++) {
-    const c = expr[i];
-    if (inQuote) {
-      if (c === '\\' && i + 1 < expr.length) {
-        i++;
+    let result = '';
+    let lastIndex = 0;
+    for (const rule of rules) {
+      const idx =
+        typeof rule.index === 'number' ? rule.index : template.indexOf(rule.replace, lastIndex);
+      if (idx < 0 || idx < lastIndex) {
         continue;
       }
-      if (c === inQuote) inQuote = null;
-      continue;
+      result += stringInterpolator.expandOutsideBraces(template.slice(lastIndex, idx));
+      const inner = String(rule.replace).slice(1, -1);
+      const { path: cleanPath } = splitPathPreEncodedModifier(inner);
+      const value = stringInterpolator.parse(`{${cleanPath}}`, interpolateArgs);
+      result += isEmptyTemplateValue(value)
+        ? ''
+        : formatEmbeddedTemplateValue(
+            { ...rule, key: cleanPath, resolvedSourceKey: cleanPath },
+            value,
+          );
+      lastIndex = idx + String(rule.replace).length;
     }
-    if (c === '"' || c === "'") {
-      inQuote = c;
-      continue;
-    }
-    if (c === '[' || c === '(') {
-      depth++;
-      continue;
-    }
-    if (c === ']' || c === ')') {
-      depth = Math.max(0, depth - 1);
-      continue;
-    }
-    if (c === ':' && depth === 0) {
-      return {
-        path: expr.slice(0, i),
-        defaultValue: expr.slice(i + 1),
-      };
-    }
+    result += stringInterpolator.expandOutsideBraces(template.slice(lastIndex));
+    return result;
   }
-  return { path: expr };
+  // Encode each `{expr}` replacement individually (not the whole URL).
+  // Parse rules on the raw template so `$("a{b}")` literals are not treated as
+  // placeholders; expand standalone `$()` only in the literal segments.
+  const rules = stringInterpolator.parseRules(template);
+  if (!rules.length) {
+    return stringInterpolator.expandOutsideBraces(template);
+  }
+  let result = '';
+  let lastIndex = 0;
+  for (const rule of rules) {
+    const idx =
+      typeof rule.index === 'number' ? rule.index : template.indexOf(rule.replace, lastIndex);
+    if (idx < 0 || idx < lastIndex) {
+      continue;
+    }
+    result += stringInterpolator.expandOutsideBraces(template.slice(lastIndex, idx));
+    const atPathStart = lastIndex === 0 && idx === 0 && result.length === 0;
+    const inner = String(rule.replace).slice(1, -1);
+    const { path: cleanPath, allowPreEncoded } = splitPathPreEncodedModifier(inner);
+    const placeholder = allowPreEncoded ? `{${cleanPath}}` : rule.replace;
+    let value = stringInterpolator.parse(placeholder, interpolateArgs);
+    // Connect path `:default`: null / "" select the default (Mesh sole-placeholder
+    // keeps typed null; empty args without a default still stay empty). Apply the
+    // original rule modifiers so `|uppercase` matches the shared undefined path.
+    if (
+      (value === null || value === '') &&
+      rule.alternativeText != null &&
+      rule.alternativeText !== ''
+    ) {
+      value = stringInterpolator.applyModifiers(
+        rule.modifiers,
+        stringInterpolator.expandDefaultText(rule.alternativeText),
+        interpolateArgs,
+      );
+    }
+    if (!isEmptyTemplateValue(value)) {
+      const asString = formatEmbeddedTemplateValue(
+        { ...rule, key: cleanPath, resolvedSourceKey: cleanPath },
+        value,
+      );
+      result += shouldSkipPathEncode(cleanPath, asString, options.skipEncode, { atPathStart })
+        ? asString
+        : encodePathTemplateValue(asString, { allowPreEncoded });
+    }
+    lastIndex = idx + rule.replace.length;
+  }
+  result += stringInterpolator.expandOutsideBraces(template.slice(lastIndex));
+  return result;
 }
 
 type MeshQsOptions = IStringifyOptions & { jsonStringify?: boolean };
@@ -447,6 +459,61 @@ type MeshQsOptions = IStringifyOptions & { jsonStringify?: boolean };
 const defaultQsOptions: IStringifyOptions = {
   indices: false,
 };
+
+/**
+ * True when `expr` is exactly one balanced `$()` literal, optionally followed by a
+ * method chain (`$({"x":1})->jsonStringify()`). Mixed Mesh templates such as
+ * `$("item")-{$args.id}` stay false so they hit `resolveTemplate`.
+ */
+function isCompleteConnectorsLiteralExpr(expr: string): boolean {
+  if (!expr.startsWith('$(')) {
+    return false;
+  }
+  let depth = 0;
+  let inQuote: '"' | "'" | null = null;
+  for (let i = 1; i < expr.length; i++) {
+    const c = expr[i];
+    if (inQuote) {
+      if (c === '\\' && i + 1 < expr.length) {
+        i++;
+        continue;
+      }
+      if (c === inQuote) {
+        inQuote = null;
+      }
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      inQuote = c;
+      continue;
+    }
+    if (c === '(') {
+      depth++;
+    } else if (c === ')') {
+      depth--;
+      if (depth === 0) {
+        if (i === expr.length - 1) {
+          return true;
+        }
+        const rest = expr.slice(i + 1);
+        if (!rest.startsWith('->')) {
+          return false;
+        }
+        // Confirm the whole expr is `$()` plus method suffixes (quote-aware).
+        let cur = expr;
+        let ultimateLeft: string | null = null;
+        let split = splitConnectorsMethodCall(cur);
+        while (split) {
+          ultimateLeft = split.left;
+          cur = split.left;
+          split = splitConnectorsMethodCall(cur);
+        }
+        return ultimateLeft === expr.slice(0, i + 1);
+      }
+    }
+  }
+  return false;
+}
 
 /**
  * Minimal queryParams mapping.
@@ -476,7 +543,18 @@ function applyQueryParams(
   const entries = parseQueryParamsEntries(queryParamsSelection);
   const params: Record<string, any> = {};
   for (const [key, expr] of entries) {
-    let value = evalQueryParamExpr(expr, vars);
+    const trimmed = expr.trim();
+    // Complete `$()` literals (incl. `$({"x":1})`) must hit evalConnectorsExpr before
+    // the braced-template check; mixed values like `$("item")-{$args.id}` stay on
+    // resolveTemplate. Mesh `{…}` placeholders also use resolveTemplate.
+    let value: any;
+    if (isCompleteConnectorsLiteralExpr(trimmed)) {
+      value = evalConnectorsExpr(trimmed, vars);
+    } else if (trimmed.includes('{')) {
+      value = resolveTemplate(trimmed, { ...vars, config: {} });
+    } else {
+      value = evalConnectorsExpr(trimmed, vars);
+    }
     if (value == null) continue;
     // Recover oneOf / sanitized input shapes before serializing
     const argNameMatch = expr.match(/(?:\$args|\{args)\.(\w+)/);
@@ -586,58 +664,6 @@ function parseQueryParamsEntries(selection: string): Array<[string, string]> {
   return entries;
 }
 
-function evalQueryParamExpr(
-  expr: string,
-  vars: {
-    args: Record<string, any>;
-    thisValue: any;
-    env: Record<string, string | undefined>;
-    context: any;
-  },
-): any {
-  if (expr.startsWith('$(') && expr.endsWith(')')) {
-    try {
-      return JSON.parse(expr.slice(2, -1));
-    } catch {
-      return expr.slice(2, -1);
-    }
-  }
-  // Mesh / Connectors templates: `{root.$request.query.x}`, `{$this.id}`, …
-  if (expr.includes('{')) {
-    return resolveTemplate(expr, { ...vars, config: {} });
-  }
-  // Support a small method subset used in emitted Connectors mappings, e.g.
-  // `$args.id__in->joinNotNull(",")`
-  const methodMatch = expr.match(/^(.*?)->([A-Za-z_][\w]*)\((.*)\)$/);
-  if (methodMatch) {
-    const left = evalQueryParamExpr(methodMatch[1].trim(), vars);
-    const method = methodMatch[2];
-    const rawArgs = methodMatch[3].trim();
-    if (method === 'match') {
-      return evalMatchMethod(left, rawArgs, vars.args || {}, {});
-    }
-    if (method === 'joinNotNull') {
-      // Only arrays are joined; objects fall through for qs object serialization.
-      if (!Array.isArray(left)) {
-        return left;
-      }
-      const sepMatch = rawArgs.match(/^["'](.*)["']$/);
-      const sep = sepMatch ? sepMatch[1] : ',';
-      return left.filter(v => v != null).join(sep);
-    }
-    if (method === 'jsonStringify') {
-      return JSON.stringify(left);
-    }
-    if (method === 'toString') {
-      return left == null ? '' : String(left);
-    }
-  }
-  if (expr.startsWith('$')) {
-    return lookupVar(expr, vars);
-  }
-  return expr.replace(/^["']|["']$/g, '');
-}
-
 function applyHeaders(
   headers: Record<string, string>,
   mappings: Array<{ name: string; value?: string; from?: string }> | undefined,
@@ -651,12 +677,9 @@ function applyHeaders(
   if (!mappings) return;
   for (const mapping of mappings) {
     if (mapping.from) {
-      const incoming =
-        vars.context?.headers?.[mapping.from] ??
-        vars.context?.request?.headers?.get?.(mapping.from) ??
-        vars.context?.headers?.[mapping.from.toLowerCase()];
+      const incoming = resolveIncomingHeaderFromContext(vars.context, mapping.from);
       if (incoming != null) {
-        headers[mapping.name.toLowerCase()] = String(incoming);
+        headers[mapping.name.toLowerCase()] = incoming;
       }
     } else if (mapping.value != null) {
       const resolved = resolveTemplate(mapping.value, {
@@ -1498,7 +1521,7 @@ export function addConnectFieldResolver(
     // `{$this._odataId}/Nav` when `@odata.id` has a trailing slash → `…//Nav`.
     // Collapse those (keep `https://`).
     const collapseExtraSlashes = (u: string) => u.replace(/([^:])\/{2,}/g, '$1/');
-    // Path templates percent-encode expression values; `_odataId` stays raw (full URL).
+    // Path templates percent-encode segment values; absolute http(s) inserts stay raw.
     // Absolute connector URLs skip baseURL join.
     // Match Mesh httpOperation (`urlJoin(base, path)`): empty base keeps relative paths
     // so test mocks like `fetch('pets/1')` keep working.

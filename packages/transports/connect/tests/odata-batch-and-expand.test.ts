@@ -561,8 +561,8 @@ describe('rebuildOpenInputObjects', () => {
   });
 });
 
-describe('OData path encode mix (_odataId raw, args encoded)', () => {
-  it('keeps _odataId unencoded while encoding sibling {$args} in absolute templates', async () => {
+describe('OData path encode mix (absolute URL raw, args encoded)', () => {
+  it('keeps absolute entity URL unencoded while encoding sibling {$args}', async () => {
     const sdl = /* GraphQL */ `
       ${CONNECTOR_DIRECTIVES}
 
@@ -632,13 +632,12 @@ describe('OData path encode mix (_odataId raw, args encoded)', () => {
     expect(result.errors).toBeUndefined();
     const follow = urls.find(u => u.includes('/Items('));
     expect(follow).toBeTruthy();
-    // Args stay percent-encoded as one segment; `_odataId` is not left unencoded as a
-    // break-out (URL serializers may turn spaces into %20 after template resolve).
+    // Absolute `@odata.id` replaces the path (not appended under baseURL as one
+    // percent-encoded segment). Sibling args stay Apollo-encoded.
+    expect(follow!).toMatch(/^https:\/\/odata\.example\.com\/People\/a(?:%20|\+| )b\/Items\(/);
+    expect(follow!).not.toContain(encodeURIComponent('https://odata.example.com/People/'));
     expect(follow!).toContain(encodeURIComponent('a/b?x=1'));
     expect(follow!).not.toContain("/Items('a/b?x=1')");
-    expect(decodeURIComponent(follow!.replace(/\+/g, ' '))).toContain(
-      'https://odata.example.com/People/a b/Items(',
-    );
   });
 });
 
