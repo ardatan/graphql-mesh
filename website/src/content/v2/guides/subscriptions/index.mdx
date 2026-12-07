@@ -107,9 +107,8 @@ export const composeConfig = defineComposeConfig({
       subscription: Subscription
     }
     type Subscription {
-      newProduct: Product! @resolveTo(pubsubTopic: "new_product")
-      productUpdated(id: ID!): Product!
-        @resolveTo(pubsubTopic: "product_updated", filterBy: "root.id === args.id")
+      productAdded: Product! @resolveTo(pubsubTopic: "product_added")
+      productUpdated(id: ID!): Product! @resolveTo(pubsubTopic: "product_updated.{$args.id}")
     }
   `
 })

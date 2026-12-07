@@ -643,8 +643,10 @@ directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
 
 ### Scenario: EDFS subscribe + publish on one subgraph
 
-Mutation publishes the created `Product`; subscription listens on the same topic. Hive Gateway
-hydrates missing fields from the best subgraph for the event payload:
+Static topic `product_added`: the mutation publishes after `createProduct`, and `productAdded`
+listens on the same topic. `Product` is keyed so Hive Gateway can put a key stub on the bus and
+hydrate subscriber fields through entity resolution (even when the mutation client selected only
+`name`):
 
 ```graphql
 extend schema
@@ -668,17 +670,34 @@ directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
 type Product @key(fields: "id") {
   id: ID!
   name: String!
-  price: Float!
+  description: String
 }
 
 type Mutation {
-  # After createProduct resolves, publish the Product to new_product
-  createProduct(name: String!, price: Float!): Product! @pubsubPublish(pubsubTopic: "new_product")
+  createProduct(name: String!): Product! @pubsubPublish(pubsubTopic: "product_added")
 }
 
 type Subscription {
-  # Clients subscribe here; gateway listens on new_product
-  newProduct: Product! @pubsubOperation(pubsubTopic: "new_product")
+  productAdded: Product! @pubsubOperation(pubsubTopic: "product_added")
+}
+```
+
+Guide with key inject, hydration, and dynamic topics:
+[Event-Driven Federated Subscriptions](/v2/guides/subscriptions/edfs).
+
+### Scenario: dynamic topic without `filterBy`
+
+Interpolate `{$args.id}` into `pubsubTopic` on both sides. The topic already filters, so omit
+`filterBy`:
+
+```graphql
+type Mutation {
+  updateProduct(id: ID!, name: String!): Product!
+    @pubsubPublish(pubsubTopic: "product_updated.{$args.id}")
+}
+
+type Subscription {
+  productUpdated(id: ID!): Product! @pubsubOperation(pubsubTopic: "product_updated.{$args.id}")
 }
 ```
 
