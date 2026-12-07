@@ -235,10 +235,19 @@ it('routes productUpdated by topic id without filterBy and hydrates description'
   const consumer = await serveGateway(products);
   const producer = await serveGateway(products);
 
+  let resolveClientConnected!: () => void;
+  const clientConnected = new Promise<void>(resolve => {
+    resolveClientConnected = resolve;
+  });
   const client = createClient({
     url: `http://0.0.0.0:${consumer.port}/graphql`,
     fetchFn: fetch,
     retryAttempts: 0,
+    on: {
+      connected() {
+        resolveClientConnected();
+      },
+    },
   });
 
   let matchingMsg: any = null;
@@ -248,15 +257,6 @@ it('routes productUpdated by topic id without filterBy and hydrates description'
   let mutRes: any = null;
 
   try {
-    let resolveMatchingConnected!: () => void;
-    let resolveOtherConnected!: () => void;
-    const matchingConnected = new Promise<void>(resolve => {
-      resolveMatchingConnected = resolve;
-    });
-    const otherConnected = new Promise<void>(resolve => {
-      resolveOtherConnected = resolve;
-    });
-
     const matchingSub = client.iterate({
       query: /* GraphQL */ `
         subscription {
@@ -265,11 +265,6 @@ it('routes productUpdated by topic id without filterBy and hydrates description'
           }
         }
       `,
-      on: {
-        connected() {
-          resolveMatchingConnected();
-        },
-      },
     });
     const otherSub = client.iterate({
       query: /* GraphQL */ `
@@ -279,11 +274,6 @@ it('routes productUpdated by topic id without filterBy and hydrates description'
           }
         }
       `,
-      on: {
-        connected() {
-          resolveOtherConnected();
-        },
-      },
     });
 
     const matchingWait = (async () => {
@@ -313,8 +303,10 @@ it('routes productUpdated by topic id without filterBy and hydrates description'
     await using natsHandle = await connectNats();
     const busOne = natsHandle.nats.subscribe('my-shared-gateways:product_updated.1');
     const busTwo = natsHandle.nats.subscribe('my-shared-gateways:product_updated.2');
-    // Wait until both SSE subscriptions are registered before publishing.
-    await Promise.all([matchingConnected, otherConnected]);
+    // graphql-sse uses one client connection for both ops; wait for connect,
+    // then a short settle so both subscriptions are registered before publish.
+    await clientConnected;
+    await setTimeout(300);
     mutRes = await producer.execute({
       query: /* GraphQL */ `
         mutation {
