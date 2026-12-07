@@ -749,6 +749,10 @@ describe('CodeRabbit stitch regressions', () => {
       // Bracket keys are quoted; blanking must not drop the live `$this[...]` dep.
       expect(parentPathsFromJsonSelection('id: $this["profile"]')).toEqual([['profile']]);
       expect(parentPathsFromJsonSelection("id: $this['profile']")).toEqual([['profile']]);
+      expect(parentPathsFromJsonSelection('id: $this["profile"].id')).toEqual([['profile', 'id']]);
+      expect(parentPathsFromJsonSelection("id: $this['profile'].nested.id")).toEqual([
+        ['profile', 'nested', 'id'],
+      ]);
       expect(parentPathsFromJsonSelection('marker: "$this[\'profile\']"')).toEqual([]);
       expect(
         parentPathsFromJsonSelection('id: $this["profile"] marker: "$this[\'ignored\']"'),

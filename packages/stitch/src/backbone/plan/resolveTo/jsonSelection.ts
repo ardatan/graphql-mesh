@@ -9,7 +9,9 @@ import {
 import { parentFieldPathFromRootInterpolationKey } from './config.js';
 
 const THIS_DOT_PATH = /\$this\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
-const THIS_BRACKET_PATH = /\$this\[["']([A-Za-z_][\w]*)["']\]/g;
+// Capture dotted suffix after a quoted bracket key (`$this["profile"].id`).
+const THIS_BRACKET_PATH =
+  /\$this\[["']([A-Za-z_][\w]*)["']\]((?:\.[A-Za-z_][\w]*)*)/g;
 const BATCH_DOT_PATH = /\$batch\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
 const THIS_PATH_AFTER_COLON = /^\$this\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/;
 const TOP_LEVEL_ARG_NAME = /^([_A-Za-z][_0-9A-Za-z]*)/;
@@ -869,7 +871,7 @@ export function parentPathsFromJsonSelection(
   // then keep only hits whose `$` survived masking (outside string literals).
   for (const m of selection.matchAll(THIS_BRACKET_PATH)) {
     if (m.index != null && unquoted[m.index] === '$') {
-      addPath(m[1]!);
+      addPath(`${m[1]!}${m[2] ?? ''}`);
     }
   }
   for (const inner of thisInlineSelectionBodies(unquoted)) {

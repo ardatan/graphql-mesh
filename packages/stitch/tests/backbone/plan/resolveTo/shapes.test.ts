@@ -2061,6 +2061,107 @@ describe('resolveTo arg shapes and validation', () => {
     expect(received[0]?.locales).toEqual(['en', 'fr']);
   });
 
+  it('errors when multi-field $batch duplicate keys get too few rows', async () => {
+    const authorsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          authors(ids: [ID!]!, locales: [String!]!): [Author]!
+        }
+        type Author {
+          id: ID!
+          locale: String!
+          name: String!
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: (_root, args: { ids: string[]; locales: string[] }) => {
+            // Only the second composite parent gets a row.
+            return [{ id: args.ids[1]!, locale: args.locales[1]!, name: 'only-fr' }];
+          },
+        },
+      },
+    });
+    const booksSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          books: [Book!]!
+        }
+        type Book {
+          id: ID!
+          authorId: ID!
+          locale: String!
+        }
+      `,
+      resolvers: {
+        Query: {
+          books: () => [
+            { id: 'b1', authorId: 'a1', locale: 'en' },
+            { id: 'b2', authorId: 'a1', locale: 'fr' },
+          ],
+        },
+      },
+    });
+    const stitched = stitchSchemas({
+      subschemas: [
+        { name: 'Books', schema: booksSchema, executor: createDefaultExecutor(booksSchema) },
+        {
+          name: 'Authors',
+          schema: authorsSchema,
+          executor: createDefaultExecutor(authorsSchema),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        scalar ResolveToSourceArgs
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          sourceArgs: ResolveToSourceArgs
+          keyField: String
+          keysArg: String
+          valueKeyField: String
+        ) on FIELD_DEFINITION
+        extend type Book {
+          author: Author
+            @resolveTo(
+              sourceName: "Authors"
+              sourceTypeName: "Query"
+              sourceFieldName: "authors"
+              sourceArgs: """
+              {
+                ids: $batch.authorId
+                locales: $batch.locale
+              }
+              """
+              valueKeyField: "id"
+            )
+        }
+        type Author {
+          id: ID!
+          locale: String!
+          name: String!
+        }
+      `,
+    });
+    const document = parse(/* GraphQL */ `
+      query {
+        books {
+          id
+          author {
+            name
+          }
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(stitched);
+    const res = await exec(executor, { document });
+    expect(res.errors?.length).toBeGreaterThan(0);
+    expect(res.errors?.some(e => /too few items for duplicate join keys/i.test(e.message))).toBe(
+      true,
+    );
+  });
+
   it('keeps concrete resultSelection when absorbing overlapping interface hop', async () => {
     // Different resultSelection on interface vs concrete → distinct contract keys →
     // unionAbstractResolveToSelectionsOntoConcrete absorbs selections onto the

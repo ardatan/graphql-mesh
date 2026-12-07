@@ -764,7 +764,19 @@ export function executeResolveToBatchFetch(
       // successive same-key rows in response order.
       const multiFieldBatchIdentity =
         batchFieldPathsFromJsonSelection(sourceArgsJsonSelection).length > 1;
-      if (valueKeyField) {
+      const keyCounts = new Map<any, number>();
+      for (const key of keys) {
+        keyCounts.set(key, (keyCounts.get(key) ?? 0) + 1);
+      }
+      const hasDuplicateJoinKeys = [...keyCounts.values()].some(count => count > 1);
+      // Raw null rows have no valueKeyField; dropping them would shift duplicate
+      // key consumption. Keep index alignment for that ambiguous case.
+      const rawNullShiftsDuplicateKeys =
+        multiFieldBatchIdentity &&
+        hasDuplicateJoinKeys &&
+        !keyedMapped &&
+        items.some(item => item == null && !(item instanceof Error));
+      if (valueKeyField && !rawNullShiftsDuplicateKeys) {
         const matchesByKey = new Map<any, any[]>();
         if (keyedMapped) {
           for (const entry of keyedMapped) {
@@ -789,9 +801,10 @@ export function executeResolveToBatchFetch(
               );
               continue;
             }
-            if (entry.value == null || entry.key == null) {
+            if (entry.key == null) {
               continue;
             }
+            // Keep null mapped values so duplicate-key slots stay aligned.
             const bucket = matchesByKey.get(entry.key);
             if (bucket) {
               bucket.push(entry.value);
@@ -831,17 +844,44 @@ export function executeResolveToBatchFetch(
             }
           }
         }
-        const keyCounts = new Map<any, number>();
-        for (const key of keys) {
-          keyCounts.set(key, (keyCounts.get(key) ?? 0) + 1);
+        const incompleteDuplicateKeys = new Set<any>();
+        if (multiFieldBatchIdentity && hasDuplicateJoinKeys) {
+          for (const [key, count] of keyCounts) {
+            if (count > 1 && (matchesByKey.get(key)?.length ?? 0) < count) {
+              incompleteDuplicateKeys.add(key);
+            }
+          }
         }
+        const dupKeyMismatch =
+          incompleteDuplicateKeys.size > 0
+            ? new GraphQLError(
+                `Batch @resolveTo field "${responseKey}" returned too few items for duplicate join keys`,
+                { path: [responseKey] },
+              )
+            : null;
         const consumedByKey = new Map<any, number>();
         perKey = keys.map(key => {
-          const matches = matchesByKey.get(key);
-          if (listReturnType) {
-            return matches ?? [];
+          if (dupKeyMismatch && incompleteDuplicateKeys.has(key)) {
+            return dupKeyMismatch;
           }
-          if (!multiFieldBatchIdentity || (keyCounts.get(key) ?? 0) <= 1) {
+          const matches = matchesByKey.get(key);
+          const duplicateComposite =
+            multiFieldBatchIdentity && (keyCounts.get(key) ?? 0) > 1;
+          if (listReturnType) {
+            if (!duplicateComposite) {
+              // Classic keyed lists: every match for this join key.
+              return matches ?? [];
+            }
+            // One same-key row per composite parent (response order).
+            const idx = consumedByKey.get(key) ?? 0;
+            consumedByKey.set(key, idx + 1);
+            const one = matches?.[idx];
+            if (one == null) {
+              return [];
+            }
+            return Array.isArray(one) ? one : [one];
+          }
+          if (!duplicateComposite) {
             return matches?.[0] ?? null;
           }
           // Duplicate join keys: assign the next unmatched same-key row.
