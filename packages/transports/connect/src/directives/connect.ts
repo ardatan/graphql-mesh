@@ -558,6 +558,7 @@ function applyQueryParams(
     thisValue: any;
     env: Record<string, string | undefined>;
     context: any;
+    config?: Record<string, any>;
   },
   resolveArg?: (argName: string, value: any) => any,
 ): string {
@@ -596,6 +597,7 @@ function collectQueryParams(
     thisValue: any;
     env: Record<string, string | undefined>;
     context: any;
+    config?: Record<string, any>;
   },
   resolveArg?: (argName: string, value: any) => any,
 ): Record<string, any> {
@@ -626,7 +628,7 @@ function collectQueryParams(
     if (isCompleteConnectorsLiteralExpr(exprTrimmed)) {
       value = evalConnectorsExpr(exprTrimmed, vars);
     } else if (exprTrimmed.includes('{')) {
-      value = resolveTemplate(exprTrimmed, { ...vars, config: {} });
+      value = resolveTemplate(exprTrimmed, vars);
     } else {
       value = evalConnectorsExpr(exprTrimmed, vars);
     }
@@ -679,6 +681,7 @@ function applyHeaders(
     thisValue: any;
     env: Record<string, string | undefined>;
     context: any;
+    config?: Record<string, any>;
   },
 ) {
   if (!mappings) return;
@@ -689,10 +692,7 @@ function applyHeaders(
         headers[mapping.name.toLowerCase()] = incoming;
       }
     } else if (mapping.value != null) {
-      const resolved = resolveTemplate(mapping.value, {
-        ...vars,
-        config: {},
-      });
+      const resolved = resolveTemplate(mapping.value, vars);
       if (resolved == null) {
         continue;
       }
@@ -949,6 +949,7 @@ function evaluateConnectBodySelection(
     thisValue: any;
     env: Record<string, string | undefined>;
     context: any;
+    config?: Record<string, any>;
   },
   opts: {
     schema?: GraphQLSchema;
@@ -983,7 +984,7 @@ function evaluateConnectBodySelection(
     thisValue: vars.thisValue,
     env: vars.env,
     context: vars.context,
-    config: {},
+    config: vars.config || {},
   };
   // Object body with baked base literals + `...$args.input` (Connectors-friendly merge).
   if (trimmed.startsWith('{') && trimmed.includes('$args')) {
@@ -1028,7 +1029,8 @@ function evaluateConnectBodySelection(
     // `$args.input { alias: field }` subselection
     const subMatch = trimmed.match(/^\$args\.input\s*\{([\s\S]*)\}$/);
     if (subMatch) {
-      return applySelection(subMatch[1], input, {});
+      // Keep `$config` / `$env` / … available inside the subselection.
+      return applySelection(subMatch[1], input, { vars: selectionVars });
     }
     if (trimmed === '$args.input') {
       return input;
@@ -1039,7 +1041,7 @@ function evaluateConnectBodySelection(
     if (pathMatch) {
       const value = recoverInput(vars.args[pathMatch[1]], pathMatch[1]);
       if (pathMatch[3] != null) {
-        return applySelection(pathMatch[3], value, {});
+        return applySelection(pathMatch[3], value, { vars: selectionVars });
       }
       return value;
     }
@@ -1079,6 +1081,12 @@ export type ConnectFieldResolverOptions = {
   timeout?: number;
   queryStringOptions?: MeshQsOptions;
   odata?: ConnectODataOptions;
+  /**
+   * Arbitrary map exposed as `$config` / `{$config…}` in Connect HTTP templates
+   * and JSON Selection. Forwarded from `ConnectTransportOptions.config` /
+   * `transportEntry.options.config` via `processDirectives`.
+   */
+  config?: Record<string, any>;
   /**
    * When true, skip installing `@connect` resolvers on fields that already have
    * a `resolve` function (e.g. wrapSchema rename proxies). Used by the
@@ -1335,6 +1343,7 @@ function buildBody(
     thisValue: any;
     env: Record<string, string | undefined>;
     context: any;
+    config?: Record<string, any>;
   },
   opts: {
     schema?: GraphQLSchema;
@@ -1450,6 +1459,7 @@ export function addConnectFieldResolver(
           thisValue: root,
           env: process.env as Record<string, string>,
           context: context || {},
+          config: opts.config || {},
         },
       };
       // Expanded nav is a raw entity/array; `$.value { ... }` selections need a wrapper.
@@ -1482,13 +1492,13 @@ export function addConnectFieldResolver(
           { extensions: { code: 'CONNECTOR_VALIDATE' } },
         );
       }
-      // `$this` / `$args` - single expr (`$this["TLSv1.3"]`) or multi-field (`id: $args.id`).
+      // `$this` / `$args` / `$config` - single expr or multi-field mapping.
       const vars = {
         args: args || {},
         thisValue: root,
         env: process.env,
         context: context || {},
-        config: {},
+        config: opts.config || {},
       };
       const trimmedSel = selection.trim();
       const isSingleVarExpr =
@@ -1521,7 +1531,7 @@ export function addConnectFieldResolver(
       thisValue: root,
       env: process.env,
       context: context || {},
-      config: {},
+      config: opts.config || {},
     };
 
     const baseURL = resolveTemplate(source?.http?.baseURL || '', vars);
@@ -1732,6 +1742,13 @@ export function addConnectFieldResolver(
     const selectionExtras: ConnectSelectionExtras = {
       status: response.status,
       responseHeaders: response.headers,
+      vars: {
+        args: vars.args,
+        thisValue: vars.thisValue,
+        env: vars.env as Record<string, string>,
+        context: vars.context,
+        config: vars.config || {},
+      },
     };
     // Mesh OpenAPI status unions put `$status` in selection; treat as success so mapping runs.
     const handlesStatus = connectArgs.selection?.includes('$status');
@@ -2092,10 +2109,15 @@ function attachResponseMetadata(
     if (obj == null || typeof obj !== 'object') {
       return obj;
     }
+    // Never mutate the selection result in place. Selections can resolve to
+    // transport-owned `$config` (or nested config objects) reused across
+    // requests; defining non-configurable `$url`/… getters on them throws
+    // TypeError on the second call and leaves stale request metadata behind.
+    const target = Array.isArray(obj) ? obj.slice() : { ...obj };
     const requestQuery = meta.query || {};
     // Object.defineProperties defaults enumerable:false - keep Mesh `$…` metadata
     // off JSON / Object.keys (OpenAPI "arbitrary JSON" / no _openAPIToGraphQL).
-    Object.defineProperties(obj, {
+    Object.defineProperties(target, {
       $url: {
         get() {
           return meta.url;
@@ -2127,7 +2149,7 @@ function attachResponseMetadata(
             query: requestQuery,
             // Pathless OpenAPI links use `$request.path.username` where username
             // lives on the parent resource object, not the list query args.
-            path: pathWithObjectFallback(obj),
+            path: pathWithObjectFallback(target),
             header: meta.requestHeaders,
             body: meta.requestBody ?? meta.args?.input,
           };
@@ -2139,12 +2161,12 @@ function attachResponseMetadata(
             header: meta.headers,
             body: meta.responseData,
             query: requestQuery,
-            path: pathWithObjectFallback(obj),
+            path: pathWithObjectFallback(target),
           };
         },
       },
     });
-    return obj;
+    return target;
   };
   if (Array.isArray(selected)) {
     return selected.map(decorate);

@@ -381,3 +381,242 @@ describe('Federation Connectors misc HTTP / federation', () => {
     expect(seenHeaders[0]).toMatchObject({ authorization: '' });
   });
 });
+
+describe('Federation Connectors $config via transport options', () => {
+  it('interpolates $config in headers, queryParams, and path from processConnectDirectives', async () => {
+    const urls: string[] = [];
+    const seenHeaders: Array<Record<string, string>> = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      type Query {
+        withConfig: [Pet]
+          @connect(
+            source: "api"
+            http: {
+              GET: "/{$config.tenant}/items"
+              headers: [{ name: "x-api-key", value: "{$config.apiKey}" }]
+              queryParams: "tenant: $config.tenant"
+            }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      config: { tenant: 'acme', apiKey: 'secret' },
+      globalFetch: (async (url: string, init?: RequestInit) => {
+        urls.push(String(url));
+        seenHeaders.push(Object.fromEntries(new Headers(init?.headers).entries()));
+        return Response.json([{ name: 'Bob' }]);
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          withConfig {
+            name
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    const decoded = decodeURIComponent(urls[0]);
+    expect(decoded).toContain('/acme/items');
+    expect(decoded).toContain('tenant=acme');
+    expect(seenHeaders[0]).toMatchObject({ 'x-api-key': 'secret' });
+  });
+
+  it('reads config from processDirectives / ConnectTransportOptions shape', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      type Query {
+        withConfig: [Pet]
+          @connect(
+            source: "api"
+            http: { GET: "/items", queryParams: "tenant: $config.tenant" }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processDirectives(buildSchema(sdl), {
+      config: { tenant: 'from-transport' },
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([{ name: 'Bob' }]);
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          withConfig {
+            name
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(decodeURIComponent(urls[0])).toContain('tenant=from-transport');
+  });
+
+  it('keeps @transport config when processDirectives config arg is undefined', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      scalar ObjMap
+      directive @transport(
+        subgraph: String
+        kind: String
+        location: String
+        options: ObjMap
+      ) on SCHEMA
+      schema
+        @source(name: "api", http: { baseURL: "http://localhost:3000" })
+        @transport(kind: "connect", subgraph: "api", options: { config: { tenant: "from-sdl" } }) {
+        query: Query
+      }
+
+      type Query {
+        withConfig: [Pet]
+          @connect(
+            source: "api"
+            http: { GET: "/items", queryParams: "tenant: $config.tenant" }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processDirectives(
+      buildSchema(sdl, { assumeValid: true, assumeValidSDL: true }),
+      {
+        // Explicit undefined must not wipe `@transport(options.config)`.
+        config: undefined,
+        globalFetch: (async (url: string) => {
+          urls.push(String(url));
+          return Response.json([{ name: 'Bob' }]);
+        }) as any,
+      },
+    );
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          withConfig {
+            name
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(decodeURIComponent(urls[0])).toContain('tenant=from-sdl');
+  });
+
+  it('resolves $config inside $args.input { … } body subselections', async () => {
+    const bodies: unknown[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      type Query {
+        create(input: PetInput!): Pet
+          @connect(
+            source: "api"
+            http: {
+              POST: "/items"
+              body: """
+              $args.input {
+                name
+                tenant: $config.tenant
+              }
+              """
+            }
+            selection: "name"
+          )
+      }
+
+      input PetInput {
+        name: String!
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      config: { tenant: 'acme' },
+      globalFetch: (async (_url: string, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ name: 'Bob' });
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          create(input: { name: "Bob" }) {
+            name
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(bodies[0]).toEqual({ name: 'Bob', tenant: 'acme' });
+  });
+
+  it('does not mutate transport config when selection returns $config', async () => {
+    const config = { settings: { tenant: 'acme' } };
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      scalar JSON
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      type Query {
+        settings: JSON
+          @connect(source: "api", http: { GET: "/ignored" }, selection: "$config.settings")
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      config,
+      globalFetch: (async () => Response.json({})) as any,
+    });
+    const doc = parse(/* GraphQL */ `
+      {
+        settings
+      }
+    `);
+    const first = await execute({ schema, document: doc });
+    expect(first.errors).toBeUndefined();
+    expect(first.data).toEqual({ settings: { tenant: 'acme' } });
+    // Second call must not throw TypeError from redefining non-configurable getters
+    // on the shared transport config object.
+    const second = await execute({ schema, document: doc });
+    expect(second.errors).toBeUndefined();
+    expect(second.data).toEqual({ settings: { tenant: 'acme' } });
+    expect(Object.getOwnPropertyDescriptor(config.settings, '$url')).toBeUndefined();
+    expect(config.settings).toEqual({ tenant: 'acme' });
+  });
+});
