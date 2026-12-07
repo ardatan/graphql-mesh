@@ -470,7 +470,10 @@ describe('Query Params', () => {
     expect(composed.errors).toBeUndefined();
     expect(composed.supergraphSdl).toMatch(/min-price/);
 
-    const mockFetch = jest.fn(async () => Response.json([{ name: 'ok' }]));
+    const mockFetch = jest.fn(async (url: string) => {
+      void url;
+      return Response.json([{ name: 'ok' }]);
+    });
     await using runtime = createGatewayRuntime({
       supergraph: composed.supergraphSdl!,
       plugins() {
