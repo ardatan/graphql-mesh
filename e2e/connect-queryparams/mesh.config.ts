@@ -12,8 +12,10 @@ const upstreamPort = opts.getServicePort('upstream');
  * parity. baseURL embeds a shared query param so append-only / no-dedupe can be
  * observed.
  *
- * Covered forms: `$args`, `id: $args.ids`, `limit: $(10)`. Nested-object /
- * OData `@alias` cases stay in the suite as explicit known Mesh/Router differences.
+ * Covered forms: `$args`, `id: $args.ids`, `limit: $(10)`, plus shared static
+ * URL / queryParams literals for deepObject-looking keys and OData `@alias`
+ * repeats (Router rejects object-valued `$args` mappings and Mesh JSON-stringifies
+ * `@` arrays, so those dynamic forms are covered in unit tests instead).
  */
 const SDL = /* GraphQL */ `
   extend schema
@@ -54,17 +56,26 @@ const SDL = /* GraphQL */ `
     withLimit: [Pet]
       @connect(source: "api", http: { GET: "/", queryParams: "limit: $(10)" }, selection: "name")
 
-    nested(filter: FilterInput): [Pet]
+    # Shared on both runners: static bracket keys (not filter: $args.filter).
+    nestedStatic: [Pet]
       @connect(
         source: "api"
-        http: { GET: "/", queryParams: "filter: $args.filter" }
+        http: {
+          GET: "/"
+          queryParams: """
+            "filter[gt]": $(1)
+            "filter[lt]": $(9)
+          """
+        }
         selection: "name"
       )
 
-    odataColors(colors: [String]): [Pet]
+    # Shared on both runners: repeated @alias values in the path query string
+    # (not "@colors": $args.colors, which Mesh JSON.stringifies and Router repeats).
+    odataColorsStatic: [Pet]
       @connect(
         source: "api"
-        http: { GET: "/", queryParams: """"@colors": $args.colors""" }
+        http: { GET: "/?@colors=red&@colors=blue" }
         selection: "name"
       )
 
@@ -77,11 +88,6 @@ const SDL = /* GraphQL */ `
         }
         selection: "name"
       )
-  }
-
-  input FilterInput {
-    gt: Int
-    lt: Int
   }
 
   type Pet {

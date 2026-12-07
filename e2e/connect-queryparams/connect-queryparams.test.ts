@@ -4,9 +4,11 @@ import { fetch } from '@whatwg-node/fetch';
 /**
  * Side-by-side Hive Gateway and Apollo Router for Connect `http.queryParams`.
  *
- * Cases where Mesh and Router encode differently are asserted per-runner as
- * explicit known differences (not skipped silently): nested object encoding
- * and OData `@alias` JSON.stringify.
+ * Shared assertions only: dynamic nested-object and OData `@alias` array mappings
+ * diverge (Router rejects object-valued expressions; Mesh JSON.stringifies `@`
+ * arrays while Router repeats). Those Mesh-only behaviors stay in unit tests;
+ * this suite pins URL-literal / static queryParams forms both runners encode the
+ * same way.
  */
 describe('Connect queryParams Hive vs Apollo Router', () => {
   jest.retryTimes(1);
@@ -115,68 +117,42 @@ describe('Connect queryParams Hive vs Apollo Router', () => {
       expect(sharedCount).toBeGreaterThanOrEqual(3);
     });
 
-    it('nested object queryParams (KNOWN DIFF: Mesh deepObject vs Router)', async () => {
+    it('static filter[gt]/filter[lt] queryParams match on both runners', async () => {
       await resetUrls();
       const { execute } = await boot();
       const result = await execute({
         query: /* GraphQL */ `
           {
-            nested(filter: { gt: 1, lt: 9 }) {
+            nestedStatic {
               name
             }
           }
         `,
       });
+      expect(result.errors).toBeFalsy();
       const decoded = decodeURIComponent((await urls())[0] || '');
-      if (runner === 'hive') {
-        // Mesh qs deepObject (OpenAPI-style); Router may encode nested objects differently.
-        expect(result.errors).toBeFalsy();
-        expect(decoded).toContain('filter[gt]=1');
-        expect(decoded).toContain('filter[lt]=9');
-      } else {
-        // Record Apollo Router's actual encoding (may differ or error).
-        if (result.errors?.length) {
-          // eslint-disable-next-line no-console
-          console.info('[KNOWN DIFF nested] Apollo Router errors:', result.errors);
-          expect(result.errors.length).toBeGreaterThan(0);
-        } else {
-          // eslint-disable-next-line no-console
-          console.info('[KNOWN DIFF nested] Apollo Router URL:', decoded);
-          expect(decoded.includes('filter')).toBe(true);
-        }
-      }
+      expect(decoded).toContain('filter[gt]=1');
+      expect(decoded).toContain('filter[lt]=9');
     });
 
-    it('OData @alias array (KNOWN DIFF: Mesh JSON.stringify vs Router repeat)', async () => {
+    it('static repeated @colors path query matches on both runners', async () => {
       await resetUrls();
       const { execute } = await boot();
       const result = await execute({
         query: /* GraphQL */ `
           {
-            odataColors(colors: ["red", "blue"]) {
+            odataColorsStatic {
               name
             }
           }
         `,
       });
+      expect(result.errors).toBeFalsy();
       const decoded = decodeURIComponent((await urls())[0] || '');
-      if (runner === 'hive') {
-        expect(result.errors).toBeFalsy();
-        // Mesh special-cases @ keys as a single JSON value.
-        // `decoded` is already decodeURIComponent'd, so expect `[` not `%5B`.
-        expect(decoded).toMatch(/@colors=/);
-        expect(decoded).toContain('[');
-      } else {
-        if (result.errors?.length) {
-          // eslint-disable-next-line no-console
-          console.info('[KNOWN DIFF @alias] Apollo Router errors:', result.errors);
-        } else {
-          // eslint-disable-next-line no-console
-          console.info('[KNOWN DIFF @alias] Apollo Router URL:', decoded);
-          // Router would typically repeat: @colors=red&@colors=blue
-          expect(decoded.includes('@colors') || decoded.includes('%40colors')).toBe(true);
-        }
-      }
+      expect(decoded).toContain('@colors=red');
+      expect(decoded).toContain('@colors=blue');
+      const colorCount = (decoded.match(/@colors=/g) || []).length;
+      expect(colorCount).toBe(2);
     });
   });
 });
