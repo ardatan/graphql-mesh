@@ -1,4 +1,4 @@
-import { skipQuotedStringEnd } from './refsQuotes.js';
+import { skipQuotedStringEnd } from './quotes.js';
 
 /** Peel one balanced outer `{ … }` wrapper when it spans the whole selection. */
 function peelOuterJsonSelectionObject(selection: string): string {

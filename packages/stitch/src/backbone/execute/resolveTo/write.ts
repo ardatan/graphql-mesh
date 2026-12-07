@@ -16,7 +16,7 @@ import {
 import {
   applyResolveToJsonSelection,
   isResolveToDottedResultSelection,
-} from '../../plan/resolveTo/jsonSelection.js';
+} from '../../plan/resolveTo/jsonSelection/index.js';
 
 /**
  * Return type for `@resolveTo` hops that call `delegateToSchema` with a

@@ -35,7 +35,7 @@ import {
   isResolveToJsonSourceArgs,
   parentPathsFromJsonSelection,
   resolveToJsonSourceArgsUsesBatch,
-} from './jsonSelection.js';
+} from './jsonSelection/index.js';
 
 /**
  * Explicit planning bag for one `buildStitchPlan` call. Threaded into planners

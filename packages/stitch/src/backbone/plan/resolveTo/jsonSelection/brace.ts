@@ -1,4 +1,4 @@
-import { blankQuotedRegions, skipJsonQuotedString } from './jsonSelectionQuote.js';
+import { blankQuotedRegions, skipJsonQuotedString } from './quote.js';
 
 export type VarBraceSelection = {
   varName: '$this' | '$batch';

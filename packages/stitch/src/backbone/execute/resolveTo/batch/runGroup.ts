@@ -15,20 +15,20 @@ import {
   isGraphQLErrorLike,
   maybeAbortMutationAfterNullifiedRoot,
   responsePathFromSegments,
-} from '../../executeStitchPlan.js';
+} from '../../../executeStitchPlan.js';
 import {
   applyResolveToJsonSelection,
   resolveToJsonSourceArgsUsesBatch,
-} from '../../plan/resolveTo/jsonSelection.js';
-import type { BackboneExecutionContext } from '../../types.js';
+} from '../../../plan/resolveTo/jsonSelection/index.js';
+import type { BackboneExecutionContext } from '../../../types.js';
+import { resolveToHopReturnType } from '../write.js';
 import {
   clonePlainBatchArgs,
   jsonBatchParentIdentity,
   stableBatchArgsIdentity,
-} from './batchIdentity.js';
-import { mapResolveToBatchResults } from './batchMapResults.js';
-import type { BatchArgGroup, ResolveToBatchNode, ResolveToBatchParent } from './batchTypes.js';
-import { resolveToHopReturnType } from './write.js';
+} from './identity.js';
+import { mapResolveToBatchResults } from './mapResults.js';
+import type { BatchArgGroup, ResolveToBatchNode, ResolveToBatchParent } from './types.js';
 
 export type RunResolveToBatchGroupArgs = {
   group: BatchArgGroup;

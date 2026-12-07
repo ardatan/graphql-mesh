@@ -67,7 +67,7 @@ import {
 } from './contextArguments.js';
 import { defineDataProperty } from './execute/hydrateEventPayload.js';
 import { planHasActiveConcreteResolveToWrite } from './execute/resolveTo/activeConcreteHop.js';
-import { executeResolveToBatchFetch } from './execute/resolveTo/batch.js';
+import { executeResolveToBatchFetch } from './execute/resolveTo/batch/index.js';
 import { executeSubscription, findRootSubscription } from './execute/resolveTo/subscription.js';
 import {
   coerceProjectedResolveToLeaf,
@@ -87,12 +87,12 @@ import {
   evaluateResolveToArgValue,
   parseResolveToArgPath,
   templatesNeedFieldArgs,
-} from './plan/resolveTo/args.js';
+} from './plan/resolveTo/arg/index.js';
 import {
   applyResolveToJsonSelection,
   isResolveToDottedResultSelection,
   resolveToJsonSelectionsNeedFieldArgs,
-} from './plan/resolveTo/jsonSelection.js';
+} from './plan/resolveTo/jsonSelection/index.js';
 import {
   copyPlanResolvedFields,
   isPlanResolvedField,

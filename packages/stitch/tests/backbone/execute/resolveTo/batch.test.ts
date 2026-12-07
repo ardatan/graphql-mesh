@@ -10,7 +10,7 @@ import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { RenameRootFields } from '@graphql-tools/wrap';
-import { executeResolveToBatchFetch } from '../../../../src/backbone/execute/resolveTo/batch';
+import { executeResolveToBatchFetch } from '../../../../src/backbone/execute/resolveTo/batch/index';
 import {
   buildPlanSchedule,
   buildStitchPlan,

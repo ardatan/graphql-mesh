@@ -1,6 +1,6 @@
-import { consumeJsonSelectionRhsExpr, skipJsonSelectionWs } from './jsonSelectionBrace.js';
-import { isResolveToDottedResultSelection } from './jsonSelectionDetect.js';
-import { blankQuotedRegions } from './jsonSelectionQuote.js';
+import { consumeJsonSelectionRhsExpr, skipJsonSelectionWs } from './brace.js';
+import { isResolveToDottedResultSelection } from './detect.js';
+import { blankQuotedRegions } from './quote.js';
 
 const PAYLOAD_DOLLAR_PATH = /(?:\$\.|\$root\.)([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
 

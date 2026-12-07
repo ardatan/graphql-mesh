@@ -1,5 +1,5 @@
 import type { FieldNode, GraphQLNamedType, OperationTypeNode } from 'graphql';
-import type { BackboneExecutionContext, StitchPlanNode } from '../../types.js';
+import type { BackboneExecutionContext, StitchPlanNode } from '../../../types.js';
 
 export type ResolveToBatchParent = {
   parent: Record<string, any>;

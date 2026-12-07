@@ -2,9 +2,12 @@ import {
   mergeFlattenedResolveToArgTemplates,
   tryObjectArgsToJsonSelection,
   type ResolveToArgMap,
-} from './args.js';
+} from './arg/index.js';
 import type { ResolveToPlanConfig } from './config.js';
-import { isResolveToJsonSourceArgs, resolveToJsonSourceArgsUsesBatch } from './jsonSelection.js';
+import {
+  isResolveToJsonSourceArgs,
+  resolveToJsonSourceArgsUsesBatch,
+} from './jsonSelection/index.js';
 
 export type CompiledResolveToJsonArgs = {
   sourceArgsObject: ResolveToArgMap | undefined;

@@ -1,4 +1,7 @@
-import { joinKeyFieldFromBatchJsonSelection, topLevelJsonSelectionArgNames } from '../src/refs.js';
+import {
+  joinKeyFieldFromBatchJsonSelection,
+  topLevelJsonSelectionArgNames,
+} from '../src/refs/index.js';
 
 describe('topLevelJsonSelectionArgNames', () => {
   it('extracts keys from braced and unbraced selections', () => {

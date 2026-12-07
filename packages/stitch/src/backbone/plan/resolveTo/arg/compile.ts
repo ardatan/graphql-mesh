@@ -1,12 +1,12 @@
 import { isDangerousObjectKey } from '@graphql-tools/utils';
-import { isPlainObject } from './argFlatten.js';
+import { isPlainObject } from './flatten.js';
 import {
   GRAPHQL_NAME_RE,
   normalizeInterpolationAliasKey,
   parseResolveToArgPath,
   type ResolveToArgMap,
   type ResolveToArgValue,
-} from './argPath.js';
+} from './path.js';
 
 const PURE_PLACEHOLDER_RE = /^\s*\{([^{}]+)\}\s*$/;
 

@@ -3,7 +3,7 @@
  * and string-interpolation arrow helpers.
  */
 
-import { applyArrowMethods } from './arrow-methods.js';
+import { applyArrowMethod, hasArrowMethod, type ArrowMethodContext } from './arrow-methods.js';
 import { applyFallbackOperator, splitFallbackOperator } from './fallback-operators.js';
 import type { JSONSelectionExtras, JSONSelectionVars } from './types.js';
 
@@ -269,103 +269,20 @@ export function evalPath(path: string, root: any, extras: JSONSelectionExtras): 
     const left = evalPath(methodCall.left.trim(), root, extras);
     const method = methodCall.method;
     const rawArgs = methodCall.args.trim();
-    // `->first` / `->last` / `->size` (with or without `()`) share applyArrowMethods.
-    if (method === 'first' || method === 'last' || method === 'size') {
-      return applyArrowMethods([method], left);
-    }
-    if (method === 'slice') {
-      if (!Array.isArray(left) && typeof left !== 'string') return left;
-      const parts = rawArgs.split(',').map(s => s.trim());
-      const start = parts[0] ? Number(parts[0]) : 0;
-      const end = parts[1] != null && parts[1] !== '' ? Number(parts[1]) : undefined;
-      return (left as any).slice(start, end);
-    }
-    // Apollo Connectors string `->split(sep, limit?)` (Router 2.15+ / connect mapping).
-    if (method === 'split') {
-      if (typeof left !== 'string') return left;
-      // Keep quoted commas inside the separator (`","`) via lit-aware split.
-      const parts = splitConnectorsLitItems(rawArgs);
-      const sep = String(parseConnectorsLiteralArg(parts[0] ?? '""'));
-      const limit =
-        parts[1] != null && parts[1] !== ''
-          ? Number(parseConnectorsLiteralArg(parts[1]))
-          : undefined;
-      return Number.isFinite(limit) ? left.split(sep, limit) : left.split(sep);
-    }
-    if (method === 'match') {
-      return evalMatchMethod(left, rawArgs, root, extras);
-    }
-    if (method === 'get') {
-      return evalGetMethod(left, rawArgs);
-    }
-    // Object → `[{ key, value }, …]` (Apollo Connectors; replaces Mesh `@dictionary`).
-    if (method === 'entries') {
-      if (left == null || typeof left !== 'object' || Array.isArray(left)) return [];
-      return Object.keys(left).map(key => ({ key, value: left[key] }));
-    }
-    // Keep list elements for which `expr` is truthy (`@.key->ne("fixed")`).
-    // `@` is each element; `$` stays the enclosing selection root.
-    if (method === 'filter') {
-      if (!Array.isArray(left)) return left;
-      const elementExpr = rawArgs.trim();
-      return left.filter(item => Boolean(evalAtBoundExpr(elementExpr, root, item, extras)));
-    }
-    if (method === 'ne') {
-      const right = parseConnectorsLiteralArg(rawArgs);
-      // Connectors None/null: treat null and undefined as equal for `ne(null)`.
-      if (right === null) return left != null;
-      return left !== right;
-    }
-    if (method === 'eq') {
-      const right = parseConnectorsLiteralArg(rawArgs);
-      if (right === null) return left == null;
-      return left === right;
-    }
-    // `$obj->has("0")` - Mesh helper (Apollo `has` is still future/non-public).
-    if (method === 'has') {
-      if (left == null || typeof left !== 'object') return false;
-      const key = String(parseConnectorsLiteralArg(rawArgs));
-      return Object.prototype.hasOwnProperty.call(left, key) || key in (left as object);
-    }
-    // `$->eq(2)->and($->get(4)->get("0")->ne(null))` - combine booleans; arg eval against root.
-    if (method === 'and') {
-      let arg = rawArgs.trim();
-      if (arg.startsWith('(') && arg.endsWith(')')) {
-        arg = arg.slice(1, -1).trim();
-      }
-      return Boolean(left) && Boolean(evalPath(arg, root, extras));
-    }
-    // `$arr->contains("0")` - Apollo-public membership check.
-    if (method === 'contains') {
-      if (!Array.isArray(left)) return false;
-      return left.includes(parseConnectorsLiteralArg(rawArgs));
-    }
-    // `$->map(@->match(...))` / `$->map(@.id)` / `$->map(@->{ ... })` - element transform.
-    // `@` is each element; `$` stays the enclosing selection root (not rebound).
-    if (method === 'map') {
-      if (!Array.isArray(left)) return left;
-      const elementExpr = rawArgs.trim();
-      return left.map(item => evalAtBoundExpr(elementExpr, root, item, extras));
-    }
-    if (method === 'joinNotNull') {
-      if (!Array.isArray(left)) return left;
-      const sepMatch = rawArgs.match(/^["'](.*)["']$/);
-      const sep = sepMatch ? sepMatch[1] : ',';
-      return left.filter(v => v != null).join(sep);
-    }
-    // `$([a, b])->concat($args.ids)` - append array elements (TJSON list/set envelopes).
-    // Prefer over LitArray `...` spreads (Apollo LitArray grammar has no spread).
-    if (method === 'concat') {
-      const right = evalConnectorsLitExpr(rawArgs.trim(), root, extras);
-      const leftArr = Array.isArray(left) ? left : left == null ? [] : [left];
-      const rightArr = Array.isArray(right) ? right : right == null ? [] : [right];
-      return leftArr.concat(rightArr);
-    }
-    if (method === 'jsonStringify') {
-      return JSON.stringify(left);
-    }
-    if (method === 'toString') {
-      return left == null ? '' : String(left);
+    // All Connectors arrow methods share one registry (see arrow-methods.ts).
+    if (hasArrowMethod(method)) {
+      const ctx: ArrowMethodContext = {
+        root,
+        extras,
+        evalPath,
+        evalAtBoundExpr,
+        evalMatchMethod,
+        evalGetMethod,
+        evalConnectorsLitExpr,
+        parseConnectorsLiteralArg,
+        splitConnectorsLitItems,
+      };
+      return applyArrowMethod(method, left, rawArgs, ctx);
     }
   }
   // `@.id` / `@["k"]` - property walk from the method-bound `@` value.

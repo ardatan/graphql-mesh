@@ -1,11 +1,11 @@
-import type { PathSegment, StitchPlanNode } from '../../types.js';
-import type { ResolveToArgValue } from './args.js';
+import type { PathSegment, StitchPlanNode } from '../../../types.js';
+import type { ResolveToArgValue } from '../arg/index.js';
 import {
   rootInputSuffixesFromResolveToTemplates,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
-} from './config.js';
-import { parentPathsFromJsonSelection } from './jsonSelection.js';
-import { resolveToBatchInputPathSuffixes } from './planBatchDeps.js';
+} from '../config.js';
+import { parentPathsFromJsonSelection } from '../jsonSelection/index.js';
+import { resolveToBatchInputPathSuffixes } from './deps.js';
 
 function fetchFlattenPaths(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): PathSegment[][] {
   if (!node.flattenPaths?.length) {

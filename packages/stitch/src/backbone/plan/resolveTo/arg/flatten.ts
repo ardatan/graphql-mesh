@@ -3,7 +3,7 @@ import {
   normalizeInterpolationAliasKey,
   type ResolveToArgMap,
   type ResolveToArgValue,
-} from './argPath.js';
+} from './path.js';
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (value == null || typeof value !== 'object' || Array.isArray(value)) {

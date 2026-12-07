@@ -3,22 +3,22 @@ import {
   errorFromFetchThrow,
   errorPathSuffixUnder,
   isLeafOutputType,
-} from '../../executeStitchPlan.js';
+} from '../../../executeStitchPlan.js';
 import {
   batchFieldPathsFromJsonSelection,
   isResolveToDottedResultSelection,
-} from '../../plan/resolveTo/jsonSelection.js';
-import type { BackboneExecutionContext, StitchPlanNode } from '../../types.js';
-import { harvestBatchResolveToErrors } from './batchErrors.js';
-import { deepGetPath, peelJsonResultSelectionListEnvelope } from './batchIdentity.js';
-import type { ResolveToBatchParent } from './batchTypes.js';
+} from '../../../plan/resolveTo/jsonSelection/index.js';
+import type { BackboneExecutionContext, StitchPlanNode } from '../../../types.js';
 import {
   coerceProjectedResolveToLeaf,
   extractResolveToResult,
   extractResolveToResultFromSelection,
   parseResolveToResultSegments,
   prepareResolveToWriteValue,
-} from './write.js';
+} from '../write.js';
+import { harvestBatchResolveToErrors } from './errors.js';
+import { deepGetPath, peelJsonResultSelectionListEnvelope } from './identity.js';
+import type { ResolveToBatchParent } from './types.js';
 
 export type MapResolveToBatchResultsArgs = {
   raw: any;

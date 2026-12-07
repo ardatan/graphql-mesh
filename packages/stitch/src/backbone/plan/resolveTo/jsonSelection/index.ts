@@ -7,20 +7,20 @@ export {
   resolveToJsonSelectionsNeedFieldArgs,
   isResolveToDottedResultSelection,
   validateResolveToJsonSourceArgsMix,
-} from './jsonSelectionDetect.js';
-export { remapJsonSelectionParentRefs } from './jsonSelectionRemap.js';
+} from './detect.js';
+export { remapJsonSelectionParentRefs } from './remap.js';
 export {
   topLevelResultFieldMappings,
   remoteFieldPathsFromResultJsonSelection,
   nestedResultSelectionForField,
-} from './jsonSelectionResult.js';
+} from './result.js';
 export {
   subgraphArgNamesFromJsonSelection,
   argsFromParentFromJsonSelection,
   parentPathsFromJsonSelection,
-} from './jsonSelectionPaths.js';
+} from './paths.js';
 export {
   resolveToBatchVar,
   resolveToSelectionVars,
   applyResolveToJsonSelection,
-} from './jsonSelectionEvaluate.js';
+} from './evaluate.js';

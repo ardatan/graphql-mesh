@@ -12,11 +12,11 @@ describe('resolveTo JSONSelection helpers (#10023)', () => {
     remapJsonSelectionParentRefs,
     resolveToBatchVar,
     resolveToJsonSourceArgsUsesBatch,
-  } = jest.requireActual('../../../src/backbone/plan/resolveTo/jsonSelection.js');
+  } = jest.requireActual('../../../src/backbone/plan/resolveTo/jsonSelection/index.js');
   const { jsonBatchParentIdentity, peelJsonResultSelectionListEnvelope, stableBatchArgsIdentity } =
-    jest.requireActual('../../../src/backbone/execute/resolveTo/batch.js');
+    jest.requireActual('../../../src/backbone/execute/resolveTo/batch/index.js');
   const { validateResolveToConfig } = jest.requireActual(
-    '../../../src/backbone/plan/resolveTo/args.js',
+    '../../../src/backbone/plan/resolveTo/arg/index.js',
   );
 
   it('treats quoted $batch as a literal, not a namespace', () => {
@@ -164,7 +164,7 @@ describe('resolveTo JSONSelection helpers (#10023)', () => {
       topLevelResultFieldMappings,
       nestedResultSelectionForField,
       parentPathsFromJsonSelection,
-    } = jest.requireActual('../../../src/backbone/plan/resolveTo/jsonSelection.js');
+    } = jest.requireActual('../../../src/backbone/plan/resolveTo/jsonSelection/index.js');
     expect(remoteFieldPathsFromResultJsonSelection('name: displayName')).toEqual([['displayName']]);
     expect(
       remoteFieldPathsFromResultJsonSelection('profile: account { name: displayName }'),
@@ -291,7 +291,7 @@ locale: $this.locale
 
   it('clones $batch arrays without calling a projected map field', () => {
     const { clonePlainBatchArgs } = jest.requireActual(
-      '../../../src/backbone/execute/resolveTo/batch.js',
+      '../../../src/backbone/execute/resolveTo/batch/index.js',
     );
     const parents = [{ map: 'x' }, { map: 'y' }];
     const batch = resolveToBatchVar(parents);

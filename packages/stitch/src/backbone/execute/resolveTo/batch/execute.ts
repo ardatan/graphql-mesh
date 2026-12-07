@@ -1,7 +1,7 @@
 import { getArgumentValues, isInterfaceType, isObjectType, type GraphQLOutputType } from 'graphql';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import { isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import { asGetArgumentValuesVariables } from '../../../variableValues.js';
+import { asGetArgumentValuesVariables } from '../../../../variableValues.js';
 import {
   collectEntitiesWithAncestorsAtPath,
   collectUsedVariableNames,
@@ -11,25 +11,28 @@ import {
   mergeRootValues,
   parentMatchesIslandType,
   responsePathFromSegments,
-} from '../../executeStitchPlan.js';
-import { evaluateResolveToArgValue, templatesNeedFieldArgs } from '../../plan/resolveTo/args.js';
+} from '../../../executeStitchPlan.js';
+import {
+  evaluateResolveToArgValue,
+  templatesNeedFieldArgs,
+} from '../../../plan/resolveTo/arg/index.js';
 import {
   applyResolveToJsonSelection,
   resolveToJsonSelectionsNeedFieldArgs,
   resolveToJsonSourceArgsUsesBatch,
-} from '../../plan/resolveTo/jsonSelection.js';
-import { isPlanResolvedField, markPlanResolvedField } from '../../planResolvedFields.js';
-import type { BackboneExecutionContext, StitchPlanNode } from '../../types.js';
-import { defineDataProperty } from '../hydrateEventPayload.js';
-import { parentAndAncestorsMatchTypeGuards } from '../typeGuards.js';
+} from '../../../plan/resolveTo/jsonSelection/index.js';
+import { isPlanResolvedField, markPlanResolvedField } from '../../../planResolvedFields.js';
+import type { BackboneExecutionContext, StitchPlanNode } from '../../../types.js';
+import { defineDataProperty } from '../../hydrateEventPayload.js';
+import { parentAndAncestorsMatchTypeGuards } from '../../typeGuards.js';
 import {
   clonePlainBatchArgs,
   deepGetPath,
   jsonBatchParentIdentity,
   stableBatchArgsIdentity,
-} from './batchIdentity.js';
-import { runResolveToBatchGroup } from './batchRunGroup.js';
-import type { BatchArgGroup, ResolveToBatchParent } from './batchTypes.js';
+} from './identity.js';
+import { runResolveToBatchGroup } from './runGroup.js';
+import type { BatchArgGroup, ResolveToBatchParent } from './types.js';
 
 /**
  * `@resolveTo` keysArg/keyField batch: one subgraph root-field call for all

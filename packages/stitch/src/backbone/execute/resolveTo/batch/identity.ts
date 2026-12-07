@@ -1,6 +1,6 @@
 import { isDangerousObjectKey } from '@graphql-tools/utils';
-import { batchFieldPathsFromJsonSelection } from '../../plan/resolveTo/jsonSelection.js';
-import { parseResolveToResultSegments } from './write.js';
+import { batchFieldPathsFromJsonSelection } from '../../../plan/resolveTo/jsonSelection/index.js';
+import { parseResolveToResultSegments } from '../write.js';
 
 /**
  * Peel `$.rows { … }` / `$root.rows { … }` envelope selections so valueKeyField

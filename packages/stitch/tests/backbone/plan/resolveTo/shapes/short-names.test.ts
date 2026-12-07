@@ -6,9 +6,9 @@ import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../../src
 import {
   normalizePrefixedBrackets,
   parseResolveToArgPath,
-} from '../../../../../src/backbone/plan/resolveTo/args';
+} from '../../../../../src/backbone/plan/resolveTo/arg/index';
 import { remapRootPathsInResolveToTemplates } from '../../../../../src/backbone/plan/resolveTo/deps';
-import { applyResolveToJsonSelection } from '../../../../../src/backbone/plan/resolveTo/jsonSelection';
+import { applyResolveToJsonSelection } from '../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../src/stitchSchemas';
 import { exec, findResolveToHop, makeTargetSchema } from './helpers';
 

@@ -9,7 +9,7 @@ import type {
   SelectionSetNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
-import type { ResolveToArgValue } from './plan/resolveTo/args.js';
+import type { ResolveToArgValue } from './plan/resolveTo/arg/index.js';
 
 export type PathSegment = string | number;
 

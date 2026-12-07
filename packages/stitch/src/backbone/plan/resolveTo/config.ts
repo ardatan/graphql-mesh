@@ -35,7 +35,7 @@ import {
   type ResolveToArgMap,
   type ResolveToArgPrimitive,
   type ResolveToArgValue,
-} from './args.js';
+} from './arg/index.js';
 import {
   argsFromParentFromJsonSelection,
   isResolveToDottedResultSelection,
@@ -43,7 +43,7 @@ import {
   parentPathsFromJsonSelection,
   remoteFieldPathsFromResultJsonSelection,
   topLevelResultFieldMappings,
-} from './jsonSelection.js';
+} from './jsonSelection/index.js';
 
 export {
   collectResolveToArgStrings,

@@ -1,5 +1,5 @@
 import { extractResolveToResultFromSelection } from '../../../../../../src/backbone/execute/resolveTo/write';
-import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection';
+import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 
 describe('resolveTo json-unit', () => {
   it('extractResolveToResultFromSelection supports dotted paths', () => {

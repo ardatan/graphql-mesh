@@ -1,12 +1,12 @@
 import type { GraphQLSchema } from 'graphql';
 import { topLevelJsonSelectionArgNames } from '@graphql-mesh/json-selection';
-import { parentFieldPathFromRootInterpolationKey } from './config.js';
+import { parentFieldPathFromRootInterpolationKey } from '../config.js';
 import {
   collectLeafPathsFromInlineBody,
   collectVarBraceSelections,
   peelOuterJsonSelectionObjectLocal,
-} from './jsonSelectionBrace.js';
-import { blankQuotedRegions, skipJsonQuotedString } from './jsonSelectionQuote.js';
+} from './brace.js';
+import { blankQuotedRegions, skipJsonQuotedString } from './quote.js';
 
 const THIS_DOT_PATH = /\$this\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
 // Capture dotted suffix after a quoted bracket key (`$this["profile"].id`).

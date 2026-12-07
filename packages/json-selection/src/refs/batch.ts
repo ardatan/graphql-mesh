@@ -1,4 +1,4 @@
-import { stripQuotedRegions } from './refsQuotes.js';
+import { stripQuotedRegions } from './quotes.js';
 
 const BATCH_SIMPLE_PATH = /\$batch\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
 

@@ -1,6 +1,6 @@
 import { jsonSelectionReferencesOutsideQuotes } from '@graphql-mesh/json-selection';
-import { collectLeafPathsFromInlineBody, collectVarBraceSelections } from './jsonSelectionBrace.js';
-import { blankQuotedRegions } from './jsonSelectionQuote.js';
+import { collectLeafPathsFromInlineBody, collectVarBraceSelections } from './brace.js';
+import { blankQuotedRegions } from './quote.js';
 
 const BATCH_DOT_PATH = /\$batch\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
 

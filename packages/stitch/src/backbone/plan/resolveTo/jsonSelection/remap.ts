@@ -1,4 +1,4 @@
-import { skipJsonQuotedString } from './jsonSelectionQuote.js';
+import { skipJsonQuotedString } from './quote.js';
 
 /**
  * Rewrite `$this` / `$batch` parent field heads onto `__mesh_rss_*` aliases after

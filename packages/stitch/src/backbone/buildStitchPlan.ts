@@ -70,15 +70,15 @@ import {
   resolveToRssRemapsForField,
   type PlanCtx,
 } from './plan/resolveTo/deps.js';
+import { compileResolveToJsonArgs } from './plan/resolveTo/jsonArgs.js';
 import {
   argsFromParentFromJsonSelection,
   joinKeyFieldFromBatchSourceArgs,
   remapJsonSelectionParentRefs,
   subgraphArgNamesFromJsonSelection,
-} from './plan/resolveTo/jsonSelection.js';
-import { resolveToBatchInputPathSuffixes } from './plan/resolveTo/planBatchDeps.js';
-import { wireResolveToBatchArgDeps } from './plan/resolveTo/planBatchWire.js';
-import { compileResolveToJsonArgs } from './plan/resolveTo/planJsonArgs.js';
+} from './plan/resolveTo/jsonSelection/index.js';
+import { resolveToBatchInputPathSuffixes } from './plan/resolveTo/planBatch/deps.js';
+import { wireResolveToBatchArgDeps } from './plan/resolveTo/planBatch/wire.js';
 import { readPubSubTopicConfig } from './plan/resolveTo/pubsubTopic.js';
 import {
   ancestorTypeGuardsCanOverlap,

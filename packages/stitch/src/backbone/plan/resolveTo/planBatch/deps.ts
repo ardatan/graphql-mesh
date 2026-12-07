@@ -1,11 +1,14 @@
-import type { PathSegment, StitchPlanNode } from '../../types.js';
+import type { PathSegment, StitchPlanNode } from '../../../types.js';
 import {
   rootInputSuffixesFromResolveToTemplates,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
-} from './config.js';
-import { batchFieldPathsFromJsonSelection, parentPathsFromJsonSelection } from './jsonSelection.js';
+} from '../config.js';
+import {
+  batchFieldPathsFromJsonSelection,
+  parentPathsFromJsonSelection,
+} from '../jsonSelection/index.js';
 
-export { wireResolveToBatchArgDeps } from './planBatchWire.js';
+export { wireResolveToBatchArgDeps } from './wire.js';
 
 type ResolveToBatch = NonNullable<
   Extract<StitchPlanNode, { kind: 'BatchFetch' }>['resolveToBatch']
