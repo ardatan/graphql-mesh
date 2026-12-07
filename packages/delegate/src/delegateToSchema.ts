@@ -17,6 +17,7 @@ import {
   getDefinedRootType,
   getOperationASTFromRequest,
   isAsyncIterable,
+  isSafeObjectKey,
   memoize1,
   mergeDeep,
   type ExecutionResult,
@@ -731,7 +732,7 @@ function setObjectKeyPath(obj: Record<string, any>, path: Array<string | number>
   let current = obj;
   for (let i = 0; i < path.length - 1; i++) {
     const key = path[i];
-    if (key == null || key === '__proto__' || key === 'constructor' || key === 'prototype') {
+    if (!isSafeObjectKey(key)) {
       return;
     }
     // path segments are client response keys (aliases), so only follow own props.
@@ -742,12 +743,7 @@ function setObjectKeyPath(obj: Record<string, any>, path: Array<string | number>
     current = current[key];
   }
   const lastKey = path[path.length - 1];
-  if (
-    lastKey == null ||
-    lastKey === '__proto__' ||
-    lastKey === 'constructor' ||
-    lastKey === 'prototype'
-  ) {
+  if (!isSafeObjectKey(lastKey)) {
     return;
   }
   // same deal for the leaf, never merge into an inherited value

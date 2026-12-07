@@ -7,14 +7,10 @@ import {
   type GraphQLError,
   type SelectionSetNode,
 } from 'graphql';
-import {
-  isPrototypePollutingKey,
-  setOwnProp,
-  type DelegationContext,
-  type Transform,
-} from '@graphql-tools/delegate';
+import { setOwnProp, type DelegationContext, type Transform } from '@graphql-tools/delegate';
 import {
   getOperationASTFromRequest,
+  isDangerousObjectKey,
   relocatedError,
   type ExecutionRequest,
   type ExecutionResult,
@@ -63,7 +59,7 @@ export default class TransformQuery<TContext = Record<string, any>> implements T
     fragments?: Record<string, FragmentDefinitionNode>;
   }) {
     this.path = path;
-    const pollutingKeys = this.path.filter(isPrototypePollutingKey);
+    const pollutingKeys = this.path.filter(isDangerousObjectKey);
     if (pollutingKeys.length > 0) {
       throw new TypeError(
         `Invalid path - cannot be a prototype polluting keys: ${pollutingKeys.join('.')}`,

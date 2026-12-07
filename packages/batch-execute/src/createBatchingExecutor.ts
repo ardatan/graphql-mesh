@@ -2,6 +2,7 @@ import DataLoader from 'dataloader';
 import {
   getOperationASTFromRequest,
   isAsyncIterable,
+  isDangerousObjectKey,
   type ExecutionRequest,
   type ExecutionResult,
   type Executor,
@@ -114,10 +115,6 @@ async function collectExecutionResult(
   return merged;
 }
 
-function isUnsafeKey(key: string | number): boolean {
-  return key === '__proto__' || key === 'constructor' || key === 'prototype';
-}
-
 function setAtPath(
   root: Record<string, any>,
   path: ReadonlyArray<string | number>,
@@ -126,7 +123,7 @@ function setAtPath(
   let current: any = root;
   for (let i = 0; i < path.length; i++) {
     const key = path[i]!;
-    if (isUnsafeKey(key)) {
+    if (isDangerousObjectKey(key)) {
       return;
     }
     if (i === path.length - 1) {
@@ -158,7 +155,7 @@ function setItemsAtPath(
   let parent: any = root;
   for (let i = 0; i < listPath.length; i++) {
     const key = listPath[i]!;
-    if (isUnsafeKey(key)) {
+    if (isDangerousObjectKey(key)) {
       return;
     }
     if (parent[key] == null || typeof parent[key] !== 'object') {
