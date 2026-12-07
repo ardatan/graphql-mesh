@@ -1,11 +1,10 @@
 import { Kind, visit, type FieldNode, type SelectionNode, type SelectionSetNode } from 'graphql';
+import { setOwnProp, type DelegationContext, type Transform } from '@graphql-tools/delegate';
 import {
-  isPrototypePollutingKey,
-  setOwnProp,
-  type DelegationContext,
-  type Transform,
-} from '@graphql-tools/delegate';
-import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
+  isDangerousObjectKey,
+  type ExecutionRequest,
+  type ExecutionResult,
+} from '@graphql-tools/utils';
 
 export type QueryWrapper = (subtree: SelectionSetNode) => SelectionNode | SelectionSetNode;
 
@@ -22,7 +21,7 @@ export default class WrapQuery<TContext = Record<string, any>> implements Transf
     private readonly wrapper: QueryWrapper,
     private readonly extractor: (result: any) => any,
   ) {
-    const pollutingKeys = this.path.filter(isPrototypePollutingKey);
+    const pollutingKeys = this.path.filter(isDangerousObjectKey);
     if (pollutingKeys.length > 0) {
       throw new TypeError(
         `Invalid path - cannot be a prototype polluting keys: ${pollutingKeys.join('.')}`,

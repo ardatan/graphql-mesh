@@ -1,6 +1,6 @@
 // adapted from https://github.com/gatsbyjs/gatsby/blob/master/packages/gatsby-source-graphql/src/batching/merge-queries.js
 
-import { relocatedError, type ExecutionResult } from '@graphql-tools/utils';
+import { isDangerousObjectKey, relocatedError, type ExecutionResult } from '@graphql-tools/utils';
 import { parseKey, parseKeyFromPath } from './prefix.js';
 
 /**
@@ -14,11 +14,7 @@ export function splitResult(
 
   if (data) {
     for (const prefixedKey in data) {
-      if (
-        prefixedKey === '__proto__' ||
-        prefixedKey === 'constructor' ||
-        prefixedKey === 'prototype'
-      ) {
+      if (isDangerousObjectKey(prefixedKey)) {
         continue;
       }
       const { index, originalKey } = parseKey(prefixedKey);
