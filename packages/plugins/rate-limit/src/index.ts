@@ -14,6 +14,7 @@ import type { MeshPlugin } from '@graphql-mesh/types';
 import { coerceGetVariableValuesResult, memoize1 } from '@graphql-tools/utils';
 import { createRateLimiter } from './bucket.js';
 import { createRateLimitConfigGetter } from './directive-adapter.js';
+import { getExecutionDocument } from './execution-document.js';
 import { buildInterpolatorData, defaultIdentify } from './interpolation.js';
 import type { RateLimitPluginOptions } from './options.js';
 import { getResponsePath } from './response-path.js';
@@ -50,10 +51,13 @@ export default function useMeshRateLimit({
           ? coercedVariables.variableValues
           : coercedVariables.variableValues.coerced
       ) as Parameters<typeof getArgumentValues>[2];
-      const executionDocument = getOperationDocuments(document)[operation.name?.value ?? ''];
+      const executionDocument = getExecutionDocument(
+        getOperationDocuments(document)[operation.name?.value ?? ''],
+        argumentVariables,
+      );
       const typeInfo = new TypeInfo(schema);
-      const checks: (() => Promise<void>)[] = [];
-      const errors: GraphQLError[] = [];
+      const checks: (() => Promise<GraphQLError | undefined>)[] = [];
+      const seenFields = new Set<string>();
       visit(
         executionDocument,
         visitWithTypeInfo(typeInfo, {
@@ -67,6 +71,17 @@ export default function useMeshRateLimit({
             if (!options) {
               return;
             }
+            const responsePath = getResponsePath(
+              schema,
+              executionDocument,
+              path,
+              args.operationName,
+            );
+            const responseKey = JSON.stringify([type.name, field.name, responsePath]);
+            if (seenFields.has(responseKey)) {
+              return;
+            }
+            seenFields.add(responseKey);
             const fieldArgs = getArgumentValues(field, node, argumentVariables);
             const data = buildInterpolatorData(context, fieldArgs, {
               root: args.rootValue,
@@ -83,12 +98,6 @@ export default function useMeshRateLimit({
                 data,
               ),
             );
-            const responsePath = getResponsePath(
-              schema,
-              executionDocument,
-              path,
-              args.operationName,
-            );
             checks.push(async () => {
               const error = await checkRateLimit(
                 `${type.name}.${field.name}`,
@@ -103,27 +112,26 @@ export default function useMeshRateLimit({
                 },
               );
               if (error) {
-                errors.push(
-                  new GraphQLError(error, {
-                    nodes: [node],
-                    path: responsePath,
-                    extensions: {
-                      http: {
-                        status: 429,
-                        ...(options.window ? { headers: { 'Retry-After': options.window } } : {}),
-                      },
+                return new GraphQLError(error, {
+                  nodes: [node],
+                  path: responsePath,
+                  extensions: {
+                    http: {
+                      status: 429,
+                      ...(options.window ? { headers: { 'Retry-After': options.window } } : {}),
                     },
-                  }),
-                );
+                  },
+                });
               }
             });
           },
         }),
       );
-      // Bucket queues also serialize read/write pairs across concurrent requests.
-      for (const check of checks) {
-        await check();
-      }
+      // Bucket queues serialize shared keys; independent checks run concurrently.
+      // Promise.all retains visit order even if cache requests finish out of order.
+      const errors = (await Promise.all(checks.map(check => check()))).filter(
+        (error): error is GraphQLError => error !== undefined,
+      );
       if (errors.length) {
         setResultAndStopExecution({ errors });
       }

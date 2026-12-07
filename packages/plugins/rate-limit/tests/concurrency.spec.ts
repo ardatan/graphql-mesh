@@ -4,9 +4,57 @@ import { envelop, useSchema } from '@envelop/core';
 import InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import useMeshRateLimit from '../src/index.js';
-import { graphQLEnginePlugin } from './helpers.js';
+import { createQuery, graphQLEnginePlugin } from './helpers.js';
 
 describe('Rate Limit Plugin', () => {
+  it('runs independent buckets concurrently and retains visit order for errors', async () => {
+    using cache = new InMemoryLRUCache();
+    const execute = createQuery({ cache, mode: 'config', field: '*', identifier: 'viewer' });
+    expect(await execute({}, {}, '{ foo }')).toEqual({ data: { foo: 'bar' } });
+    const [fooKey] = await cache.getKeysByPrefix('rate-limit:');
+    expect(await execute({}, {}, '{ bar }')).toEqual({ data: { bar: 'baz' } });
+    const originalGet = cache.get.bind(cache);
+    const firstRead = Promise.withResolvers<void>();
+    let reads = 0;
+    let readsAtRelease = 0;
+    let fooStarted = false;
+    let barStarted = false;
+    let released = false;
+    const release = () => {
+      if (!released) {
+        released = true;
+        readsAtRelease = reads;
+        firstRead.resolve();
+      }
+    };
+    jest.spyOn(cache, 'get').mockImplementation(async key => {
+      reads++;
+      if (key === fooKey) {
+        fooStarted = true;
+        if (barStarted) {
+          setImmediate(release);
+        }
+        await firstRead.promise;
+      } else {
+        barStarted = true;
+        if (fooStarted) {
+          setImmediate(release);
+        }
+      }
+      return originalGet(key);
+    });
+    // Avoid leaving a blocked read if concurrency regresses.
+    const fallback = setTimeout(release, 5_000);
+    try {
+      const limited = await execute({}, {}, '{ foo bar }');
+      expect(readsAtRelease).toBe(2);
+      expect(limited.errors?.map(error => error.path)).toEqual([['foo'], ['bar']]);
+    } finally {
+      clearTimeout(fallback);
+      release();
+    }
+  }, 10_000);
+
   it.each([false, true])(
     'enforces a shared bucket across concurrent requests with async cache %j',
     async asyncCache => {

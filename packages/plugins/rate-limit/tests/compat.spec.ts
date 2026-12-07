@@ -7,8 +7,10 @@ import useMeshRateLimit from '../src/index.js';
 import { contextFor, createQuery, graphQLEnginePlugin } from './helpers.js';
 
 describe('Rate Limit Plugin', () => {
-  it('should return other fields even if one of them has fails', async () => {
+  it('rejects the whole operation before running resolvers when a field is limited', async () => {
     using cache = new InMemoryLRUCache();
+    const foo = jest.fn(() => 'FOO');
+    const bar = jest.fn(() => 'BAR');
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Query {
@@ -18,8 +20,8 @@ describe('Rate Limit Plugin', () => {
       `,
       resolvers: {
         Query: {
-          foo: () => 'FOO',
-          bar: () => 'BAR',
+          foo,
+          bar,
         },
       },
     });
@@ -59,9 +61,12 @@ describe('Rate Limit Plugin', () => {
       });
     };
 
-    await executeQuery();
+    expect(await executeQuery()).toEqual({ data: { foo: 'FOO', bar: 'BAR' } });
     const result = await executeQuery();
     expect(result.errors?.[0]?.message).toBe('Rate limit of "Query.foo" exceeded');
+    expect(result.data).toBeUndefined();
+    expect(foo).toHaveBeenCalledTimes(1);
+    expect(bar).toHaveBeenCalledTimes(1);
   });
 
   describe('Mesh identifiers and directive compatibility', () => {
