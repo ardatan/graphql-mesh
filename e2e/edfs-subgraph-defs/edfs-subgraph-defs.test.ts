@@ -247,78 +247,82 @@ it('routes productUpdated by topic id without filterBy and hydrates description'
   let busOnTwo: Record<string, unknown> | null = null;
   let mutRes: any = null;
 
+  const matchingSub = client.iterate({
+    query: /* GraphQL */ `
+      subscription {
+        productUpdated(id: "1") {
+          description
+        }
+      }
+    `,
+  });
+  const otherSub = client.iterate({
+    query: /* GraphQL */ `
+      subscription {
+        productUpdated(id: "2") {
+          description
+        }
+      }
+    `,
+  });
+
+  const matchingWait = (async () => {
+    for await (const msg of matchingSub) {
+      matchingMsg = msg;
+      break;
+    }
+  })();
+
+  // Keep the wrong-topic read pending; start its timeout only after publish.
+  let releaseOtherTimeout: (() => void) | undefined;
+  const otherTimeoutGate = new Promise<void>(resolve => {
+    releaseOtherTimeout = resolve;
+  });
+  const otherWait = (async () => {
+    otherMsg = await Promise.race([
+      (async () => {
+        for await (const msg of otherSub) {
+          return msg;
+        }
+        return null;
+      })(),
+      otherTimeoutGate.then(() => setTimeout(2_500)).then(() => null),
+    ]);
+  })();
+
+  await using natsHandle = await connectNats();
+  const busOne = natsHandle.nats.subscribe('my-shared-gateways:product_updated.1');
+  const busTwo = natsHandle.nats.subscribe('my-shared-gateways:product_updated.2');
+  await setTimeout(400);
+  mutRes = await producer.execute({
+    query: /* GraphQL */ `
+      mutation {
+        updateProduct(id: "1", name: "Gadget") {
+          name
+        }
+      }
+    `,
+  });
+  releaseOtherTimeout?.();
+
   await Promise.all([
+    matchingWait,
+    otherWait,
     (async () => {
-      const sub = client.iterate({
-        query: /* GraphQL */ `
-          subscription {
-            productUpdated(id: "1") {
-              description
-            }
-          }
-        `,
-      });
-      for await (const msg of sub) {
-        matchingMsg = msg;
+      for await (const msg of busOne) {
+        busOnOne = msg.json();
         break;
       }
     })(),
     (async () => {
-      const sub = client.iterate({
-        query: /* GraphQL */ `
-          subscription {
-            productUpdated(id: "2") {
-              description
-            }
-          }
-        `,
-      });
-      try {
-        otherMsg = await Promise.race([
-          (async () => {
-            for await (const msg of sub) {
-              return msg;
-            }
-            return null;
-          })(),
-          setTimeout(2_500).then(() => null),
-        ]);
-      } finally {
-        // drop the wrong-topic subscriber once the race settles
-      }
-    })(),
-    (async () => {
-      await using natsHandle = await connectNats();
-      const busOne = natsHandle.nats.subscribe('my-shared-gateways:product_updated.1');
-      const busTwo = natsHandle.nats.subscribe('my-shared-gateways:product_updated.2');
-      await setTimeout(400);
-      mutRes = await producer.execute({
-        query: /* GraphQL */ `
-          mutation {
-            updateProduct(id: "1", name: "Gadget") {
-              name
-            }
-          }
-        `,
-      });
-      await Promise.all([
+      busOnTwo = await Promise.race([
         (async () => {
-          for await (const msg of busOne) {
-            busOnOne = msg.json();
-            break;
+          for await (const msg of busTwo) {
+            return msg.json();
           }
+          return null;
         })(),
-        (async () => {
-          busOnTwo = await Promise.race([
-            (async () => {
-              for await (const msg of busTwo) {
-                return msg.json();
-              }
-              return null;
-            })(),
-            setTimeout(1_500).then(() => null),
-          ]);
-        })(),
+        setTimeout(1_500).then(() => null),
       ]);
     })(),
   ]);

@@ -38,6 +38,20 @@ export type InjectPubSubPublishKeysResult = {
   typenameAlias: string;
 };
 
+function mergeFieldSelectionNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
+  if (!existing.selectionSet && !incoming.selectionSet) {
+    return incoming;
+  }
+  const sets = [existing.selectionSet, incoming.selectionSet].filter(
+    (set): set is SelectionSetNode => set != null,
+  );
+  const mergedSet = mergeSelectionSets(sets);
+  return {
+    ...incoming,
+    ...(mergedSet ? { selectionSet: mergedSet } : {}),
+  };
+}
+
 function mergeSelectionSets(sets: SelectionSetNode[]): SelectionSetNode | undefined {
   if (!sets.length) {
     return undefined;
@@ -45,11 +59,47 @@ function mergeSelectionSets(sets: SelectionSetNode[]): SelectionSetNode | undefi
   if (sets.length === 1) {
     return sets[0];
   }
-  const selections: SelectionNode[] = [];
+  const fieldByResponseKey = new Map<string, FieldNode>();
+  const otherSelections: SelectionNode[] = [];
   for (const set of sets) {
-    selections.push(...set.selections);
+    for (const sel of set.selections) {
+      if (sel.kind === Kind.FIELD) {
+        const responseKey = sel.alias?.value ?? sel.name.value;
+        const prev = fieldByResponseKey.get(responseKey);
+        fieldByResponseKey.set(responseKey, prev ? mergeFieldSelectionNodes(prev, sel) : sel);
+      } else {
+        otherSelections.push(sel);
+      }
+    }
   }
-  return { kind: Kind.SELECTION_SET, selections };
+  return {
+    kind: Kind.SELECTION_SET,
+    selections: [...fieldByResponseKey.values(), ...otherSelections],
+  };
+}
+
+/** Deep-merge plain objects; `incoming` wins on scalar / conflicting leaves. */
+export function mergePreferIncoming(existing: unknown, incoming: unknown): unknown {
+  if (Array.isArray(existing) || Array.isArray(incoming)) {
+    return incoming;
+  }
+  if (
+    existing &&
+    incoming &&
+    typeof existing === 'object' &&
+    typeof incoming === 'object' &&
+    Object.getPrototypeOf(existing) === Object.prototype &&
+    Object.getPrototypeOf(incoming) === Object.prototype
+  ) {
+    const left = existing as Record<string, unknown>;
+    const right = incoming as Record<string, unknown>;
+    const out: Record<string, unknown> = { ...left };
+    for (const key of Object.keys(right)) {
+      out[key] = key in left ? mergePreferIncoming(left[key], right[key]) : right[key];
+    }
+    return out;
+  }
+  return incoming;
 }
 
 function selectionSetFromKeyFields(fields: string): SelectionSetNode | undefined {
@@ -323,16 +373,25 @@ export function buildPubSubPublishKeyHints(
         if (!pub?.pubsubTopic) {
           continue;
         }
-        const returnTypeName = getNamedType(fieldDef.type).name;
-        const entityInfo = entityResolutionMap.get(returnTypeName);
-        const keySet = unionEntityKeySelectionSet(entityInfo);
-        if (keySet) {
-          keyedReturnTypes.set(returnTypeName, keySet);
-        }
-        const extras = sourceFieldsFromPubSubSelection(pub.selection);
-        if (extras.length) {
-          const prev = extraFieldsByReturnType.get(returnTypeName) ?? [];
-          extraFieldsByReturnType.set(returnTypeName, [...new Set([...prev, ...extras])]);
+        const returnType = getNamedType(fieldDef.type);
+        const concreteNames = isAbstractType(returnType)
+          ? schema.getPossibleTypes(returnType).map(t => t.name)
+          : [returnType.name];
+        for (const concreteName of concreteNames) {
+          const entityInfo = entityResolutionMap.get(concreteName);
+          const keySet = unionEntityKeySelectionSet(entityInfo);
+          if (keySet) {
+            const prev = keyedReturnTypes.get(concreteName);
+            keyedReturnTypes.set(
+              concreteName,
+              prev ? (mergeSelectionSets([prev, keySet]) ?? keySet) : keySet,
+            );
+          }
+          const extras = sourceFieldsFromPubSubSelection(pub.selection);
+          if (extras.length) {
+            const prev = extraFieldsByReturnType.get(concreteName) ?? [];
+            extraFieldsByReturnType.set(concreteName, [...new Set([...prev, ...extras])]);
+          }
         }
       }
     }
@@ -369,8 +428,10 @@ export function injectPubSubPublishKeyFields(
   const clientKeys = collectClientResponseKeys(document);
   const keyAliasPrefix = allocateNonConflictingPrefix(clientKeys, PUBSUB_PUBLISH_KEY_ALIAS_PREFIX);
   let typenameAlias = PUBSUB_PUBLISH_TYPENAME_ALIAS;
-  if (clientKeys.has(typenameAlias)) {
-    typenameAlias = `${PUBSUB_PUBLISH_TYPENAME_ALIAS}_${keyAliasPrefix.length}`;
+  let typenameAliasSuffix = 0;
+  while (clientKeys.has(typenameAlias)) {
+    typenameAliasSuffix += 1;
+    typenameAlias = `${PUBSUB_PUBLISH_TYPENAME_ALIAS}_${typenameAliasSuffix}`;
   }
 
   const rootTypeNames = new Set<string>();
@@ -534,9 +595,13 @@ export function materializeInjectedPubSubKeys(
     const rest = key.slice(keyAliasPrefix.length);
     const sep = rest.indexOf('__');
     const fieldName = sep >= 0 ? rest.slice(sep + 2) : rest;
-    if (fieldName && out[fieldName] === undefined) {
-      out[fieldName] = out[key];
+    if (!fieldName) {
+      continue;
     }
+    // Injected key leaves win over client aliases (e.g. `id: name`) and merge
+    // into existing composite selections (e.g. organization { name } + key id).
+    out[fieldName] =
+      out[fieldName] === undefined ? out[key] : mergePreferIncoming(out[fieldName], out[key]);
   }
   return out;
 }
@@ -580,15 +645,23 @@ function projectSelectionSetLocal(data: unknown, selectionSet: SelectionSetNode)
       const responseKey = selection.alias?.value || selection.name.value;
       if (!Object.prototype.hasOwnProperty.call(record, responseKey)) {
         if (Object.prototype.hasOwnProperty.call(record, fieldName)) {
-          projected[fieldName] = selection.selectionSet
+          const nextValue = selection.selectionSet
             ? projectSelectionSetLocal(record[fieldName], selection.selectionSet)
             : record[fieldName];
+          projected[fieldName] =
+            projected[fieldName] === undefined
+              ? nextValue
+              : mergePreferIncoming(projected[fieldName], nextValue);
         }
         continue;
       }
-      projected[fieldName] = selection.selectionSet
+      const nextValue = selection.selectionSet
         ? projectSelectionSetLocal(record[responseKey], selection.selectionSet)
         : record[responseKey];
+      projected[fieldName] =
+        projected[fieldName] === undefined
+          ? nextValue
+          : mergePreferIncoming(projected[fieldName], nextValue);
     } else if (selection.kind === Kind.INLINE_FRAGMENT) {
       if (
         selection.typeCondition &&
@@ -599,7 +672,9 @@ function projectSelectionSetLocal(data: unknown, selectionSet: SelectionSetNode)
       }
       const nested = projectSelectionSetLocal(record, selection.selectionSet);
       if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
-        Object.assign(projected, nested);
+        for (const [k, v] of Object.entries(nested as Record<string, unknown>)) {
+          projected[k] = projected[k] === undefined ? v : mergePreferIncoming(projected[k], v);
+        }
       }
     }
   }

@@ -1,19 +1,43 @@
 import {
+  getNullableType,
+  getOperationAST,
+  isAbstractType,
+  isLeafType,
+  isListType,
+  isObjectType,
+  Kind,
+  type DocumentNode,
+  type GraphQLObjectType,
+  type GraphQLOutputType,
+  type GraphQLSchema,
+  type SelectionNode,
+} from 'graphql';
+import {
   PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
   PUBSUB_PUBLISH_TYPENAME_ALIAS,
 } from '../plan/pubsubPublishKeys.js';
 
+export type StripInjectedPubSubKeysOptions = {
+  didInject?: boolean;
+  keyAliasPrefix?: string;
+  typenameAlias?: string;
+  /** When set with `document`, scalar / enum leaves are opaque (no deep strip). */
+  schema?: GraphQLSchema;
+  document?: DocumentNode;
+  operationName?: string | null;
+};
+
 /**
  * Drop gateway-injected `@pubsubPublish` key aliases from the mutation
  * response so the client only sees fields they selected.
+ *
+ * With `schema` + `document`, cleanup follows GraphQL selection shape and does
+ * not recurse into custom scalar / leaf values. Without them, every plain
+ * object is walked (legacy behavior).
  */
 export function stripInjectedPubSubKeys<T>(
   data: T,
-  options: {
-    didInject?: boolean;
-    keyAliasPrefix?: string;
-    typenameAlias?: string;
-  } = {},
+  options: StripInjectedPubSubKeysOptions = {},
 ): T {
   const didInject = options.didInject ?? false;
   if (!didInject) {
@@ -22,27 +46,188 @@ export function stripInjectedPubSubKeys<T>(
   const keyAliasPrefix = options.keyAliasPrefix ?? PUBSUB_PUBLISH_KEY_ALIAS_PREFIX;
   const typenameAlias = options.typenameAlias ?? PUBSUB_PUBLISH_TYPENAME_ALIAS;
 
-  const walk = (value: unknown): unknown => {
-    if (Array.isArray(value)) {
-      return value.map(walk);
+  if (options.schema && options.document) {
+    const operation = getOperationAST(options.document, options.operationName ?? undefined);
+    const rootType =
+      operation?.operation === 'mutation'
+        ? options.schema.getMutationType()
+        : operation?.operation === 'query'
+          ? options.schema.getQueryType()
+          : operation?.operation === 'subscription'
+            ? options.schema.getSubscriptionType()
+            : null;
+    if (operation?.selectionSet && rootType && isObjectType(rootType)) {
+      return stripAlongSelection(
+        data,
+        options.schema,
+        rootType,
+        operation.selectionSet.selections,
+        keyAliasPrefix,
+        typenameAlias,
+      ) as T;
     }
-    if (typeof value !== 'object' || value == null) {
-      return value;
-    }
-    const proto = Object.getPrototypeOf(value);
-    if (proto != null && proto !== Object.prototype) {
-      return value;
-    }
-    const record = value as Record<string, unknown>;
-    const cleaned: Record<string, unknown> = {};
-    for (const key of Object.keys(record)) {
-      if (key === typenameAlias || key.startsWith(keyAliasPrefix)) {
-        continue;
-      }
-      cleaned[key] = walk(record[key]);
-    }
-    return cleaned;
-  };
+  }
 
-  return walk(data) as T;
+  return walkAllPlainObjects(data, keyAliasPrefix, typenameAlias) as T;
+}
+
+function isInjectedKey(key: string, keyAliasPrefix: string, typenameAlias: string): boolean {
+  return key === typenameAlias || key.startsWith(keyAliasPrefix);
+}
+
+function walkAllPlainObjects(
+  value: unknown,
+  keyAliasPrefix: string,
+  typenameAlias: string,
+): unknown {
+  if (Array.isArray(value)) {
+    return value.map(entry => walkAllPlainObjects(entry, keyAliasPrefix, typenameAlias));
+  }
+  if (typeof value !== 'object' || value == null) {
+    return value;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto != null && proto !== Object.prototype) {
+    return value;
+  }
+  const record = value as Record<string, unknown>;
+  const cleaned: Record<string, unknown> = {};
+  for (const key of Object.keys(record)) {
+    if (isInjectedKey(key, keyAliasPrefix, typenameAlias)) {
+      continue;
+    }
+    cleaned[key] = walkAllPlainObjects(record[key], keyAliasPrefix, typenameAlias);
+  }
+  return cleaned;
+}
+
+function stripAlongSelection(
+  value: unknown,
+  schema: GraphQLSchema,
+  parentType: GraphQLObjectType | null,
+  selections: readonly SelectionNode[],
+  keyAliasPrefix: string,
+  typenameAlias: string,
+): unknown {
+  if (Array.isArray(value)) {
+    return value.map(entry =>
+      stripAlongSelection(entry, schema, parentType, selections, keyAliasPrefix, typenameAlias),
+    );
+  }
+  if (typeof value !== 'object' || value == null || !parentType) {
+    return value;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto != null && proto !== Object.prototype) {
+    return value;
+  }
+  const record = value as Record<string, unknown>;
+  const cleaned: Record<string, unknown> = {};
+
+  for (const key of Object.keys(record)) {
+    if (isInjectedKey(key, keyAliasPrefix, typenameAlias)) {
+      continue;
+    }
+    cleaned[key] = record[key];
+  }
+
+  for (const selection of selections) {
+    if (selection.kind === Kind.INLINE_FRAGMENT && selection.selectionSet) {
+      const typeCond = selection.typeCondition?.name.value;
+      const narrowed =
+        typeCond && isObjectType(schema.getType(typeCond))
+          ? (schema.getType(typeCond) as GraphQLObjectType)
+          : parentType;
+      const nested = stripAlongSelection(
+        cleaned,
+        schema,
+        narrowed,
+        selection.selectionSet.selections,
+        keyAliasPrefix,
+        typenameAlias,
+      );
+      if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+        Object.assign(cleaned, nested);
+      }
+      continue;
+    }
+    if (selection.kind !== Kind.FIELD) {
+      continue;
+    }
+    if (selection.name.value.startsWith('__')) {
+      continue;
+    }
+    const responseKey = selection.alias?.value ?? selection.name.value;
+    if (!(responseKey in cleaned)) {
+      continue;
+    }
+    const fieldDef = parentType.getFields()[selection.name.value];
+    if (!fieldDef) {
+      continue;
+    }
+    cleaned[responseKey] = stripValueForOutputType(
+      cleaned[responseKey],
+      schema,
+      fieldDef.type,
+      selection.selectionSet?.selections,
+      keyAliasPrefix,
+      typenameAlias,
+    );
+  }
+
+  return cleaned;
+}
+
+function stripValueForOutputType(
+  value: unknown,
+  schema: GraphQLSchema,
+  outputType: GraphQLOutputType,
+  selections: readonly SelectionNode[] | undefined,
+  keyAliasPrefix: string,
+  typenameAlias: string,
+): unknown {
+  if (value == null) {
+    return value;
+  }
+  const nullable = getNullableType(outputType);
+  if (isListType(nullable)) {
+    if (!Array.isArray(value)) {
+      return value;
+    }
+    return value.map(entry =>
+      stripValueForOutputType(
+        entry,
+        schema,
+        nullable.ofType,
+        selections,
+        keyAliasPrefix,
+        typenameAlias,
+      ),
+    );
+  }
+  if (isLeafType(nullable)) {
+    // Custom scalars / enums / leaves stay opaque.
+    return value;
+  }
+  if (isAbstractType(nullable)) {
+    if (!selections?.length) {
+      return walkAllPlainObjects(value, keyAliasPrefix, typenameAlias);
+    }
+    const typename =
+      value && typeof value === 'object'
+        ? (value as { __typename?: string }).__typename
+        : undefined;
+    const concrete =
+      typeof typename === 'string' && isObjectType(schema.getType(typename))
+        ? (schema.getType(typename) as GraphQLObjectType)
+        : null;
+    return stripAlongSelection(value, schema, concrete, selections, keyAliasPrefix, typenameAlias);
+  }
+  if (isObjectType(nullable)) {
+    if (!selections?.length) {
+      return walkAllPlainObjects(value, keyAliasPrefix, typenameAlias);
+    }
+    return stripAlongSelection(value, schema, nullable, selections, keyAliasPrefix, typenameAlias);
+  }
+  return value;
 }

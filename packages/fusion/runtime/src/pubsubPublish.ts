@@ -49,6 +49,8 @@ import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 
 export type PubsubPublishMetadata = PubSubDirectiveArgs & {
   entityInfo?: Record<string, SelectionSetNode>;
+  /** Concrete `__typename` -> keys when the publish field returns an abstract type. */
+  entityInfoByTypename?: Map<string, Record<string, SelectionSetNode>>;
 };
 
 type PubSubLike = {
@@ -91,9 +93,22 @@ export function getPubsubPublishMetadata(
           typeMap = new Map<string, PubsubPublishMetadata>();
           pubsubPublishMetadataMap.set(typeName, typeMap);
         }
-        const returnTypeName = getNamedType(fieldDef.type).name;
-        const entityInfo = entityResolutionMap.get(returnTypeName);
-        typeMap.set(fieldName, { pubsubTopic, selection, entityInfo });
+        const returnType = getNamedType(fieldDef.type);
+        const entityInfo = entityResolutionMap.get(returnType.name);
+        let entityInfoByTypename: Map<string, Record<string, SelectionSetNode>> | undefined;
+        if (isAbstractType(returnType)) {
+          entityInfoByTypename = new Map();
+          for (const concrete of schema.getPossibleTypes(returnType)) {
+            const concreteInfo = entityResolutionMap.get(concrete.name);
+            if (concreteInfo && Object.keys(concreteInfo).length) {
+              entityInfoByTypename.set(concrete.name, concreteInfo);
+            }
+          }
+          if (!entityInfoByTypename.size) {
+            entityInfoByTypename = undefined;
+          }
+        }
+        typeMap.set(fieldName, { pubsubTopic, selection, entityInfo, entityInfoByTypename });
       }
     }
   }
@@ -157,17 +172,27 @@ function firePubSubPublish(
         context: request.context,
         env: process.env,
       });
-    } else if (meta.entityInfo && Object.keys(meta.entityInfo).length) {
-      // Gateway keys-only stub when selection is omitted and keys are known.
-      // Subscribe hydrateEventPayload fills the rest on the stitch backbone.
-      payload = projectPubSubKeyStub(
-        materialized,
-        meta.entityInfo,
-        injectCtx.keyAliasPrefix,
-        injectCtx.typenameAlias,
-      );
     } else {
-      payload = materialized;
+      const typename =
+        materialized && typeof materialized === 'object'
+          ? ((materialized as { __typename?: string }).__typename ??
+            (materialized as Record<string, unknown>)[injectCtx.typenameAlias])
+          : undefined;
+      const entityInfo =
+        (typeof typename === 'string' ? meta.entityInfoByTypename?.get(typename) : undefined) ??
+        meta.entityInfo;
+      if (entityInfo && Object.keys(entityInfo).length) {
+        // Gateway keys-only stub when selection is omitted and keys are known.
+        // Subscribe hydrateEventPayload fills the rest on the stitch backbone.
+        payload = projectPubSubKeyStub(
+          materialized,
+          entityInfo,
+          injectCtx.keyAliasPrefix,
+          injectCtx.typenameAlias,
+        );
+      } else {
+        payload = materialized;
+      }
     }
     const maybePromise = pubsub.publish(topic, payload);
     if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
@@ -361,87 +386,89 @@ export function handleResultWithPubSubPublish(
     typenameAlias: '__pubsubPublishTypename',
   },
 ) {
+  if (!isMutationRequest(request) || result.data == null) {
+    return result;
+  }
+
   const pubsub = (request.context as { pubsub?: PubSubLike } | undefined)?.pubsub;
-  if (!isMutationRequest(request) || result.data == null || pubsub == null) {
-    return result;
-  }
-  if (!metadata.size) {
-    return result;
-  }
+  if (pubsub != null && metadata.size) {
+    const operation = getOperationASTFromRequest(request) as OperationDefinitionNode | null;
+    if (operation?.selectionSet) {
+      const fragments: Record<string, FragmentDefinitionNode> = Object.create(null);
+      for (const def of request.document.definitions) {
+        if (def.kind === Kind.FRAGMENT_DEFINITION) {
+          fragments[def.name.value] = def;
+        }
+      }
 
-  const operation = getOperationASTFromRequest(request) as OperationDefinitionNode | null;
-  if (!operation?.selectionSet) {
-    return result;
-  }
-
-  const fragments: Record<string, FragmentDefinitionNode> = Object.create(null);
-  for (const def of request.document.definitions) {
-    if (def.kind === Kind.FRAGMENT_DEFINITION) {
-      fragments[def.name.value] = def;
-    }
-  }
-
-  let requestForWalk = request;
-  let variableValuesForCollect: any = {
-    coerced: (request.variables ?? {}) as Record<string, unknown>,
-    sources: Object.create(null),
-  };
-  let variableValuesForArgs: unknown = request.variables ?? {};
-  let resolveFieldArgs = false;
-
-  if (metadataNeedsFieldArgs(metadata)) {
-    const coercedVariables = getVariableValues(
-      schema,
-      operation.variableDefinitions || [],
-      request.variables || {},
-    );
-    const normalized = coerceGetVariableValuesResult(coercedVariables);
-    if (!('errors' in normalized)) {
-      const flatCoerced = normalized.variableValues.coerced as Record<string, unknown>;
-      // collectFields / @include/@skip need defaults applied like execution.
-      requestForWalk = { ...request, variables: flatCoerced };
-      variableValuesForCollect = {
-        coerced: flatCoerced,
-        sources: normalized.variableValues.sources ?? Object.create(null),
+      let requestForWalk = request;
+      let variableValuesForCollect: any = {
+        coerced: (request.variables ?? {}) as Record<string, unknown>,
+        sources: Object.create(null),
       };
-      variableValuesForArgs = variableValuesForGetArgumentValues(normalized);
-      resolveFieldArgs = true;
+      let variableValuesForArgs: unknown = request.variables ?? {};
+      let resolveFieldArgs = false;
+
+      if (metadataNeedsFieldArgs(metadata)) {
+        const coercedVariables = getVariableValues(
+          schema,
+          operation.variableDefinitions || [],
+          request.variables || {},
+        );
+        const normalized = coerceGetVariableValuesResult(coercedVariables);
+        if (!('errors' in normalized)) {
+          const flatCoerced = normalized.variableValues.coerced as Record<string, unknown>;
+          // collectFields / @include/@skip need defaults applied like execution.
+          requestForWalk = { ...request, variables: flatCoerced };
+          variableValuesForCollect = {
+            coerced: flatCoerced,
+            sources: normalized.variableValues.sources ?? Object.create(null),
+          };
+          variableValuesForArgs = variableValuesForGetArgumentValues(normalized);
+          resolveFieldArgs = true;
+        }
+      }
+
+      // Publish walks the original client document so injected aliases are not
+      // treated as publish fields; values still carry injected keys for stubs.
+      const walkDocument = inject.didInject
+        ? { ...requestForWalk, document: request.document }
+        : requestForWalk;
+
+      publishAlongResult(
+        {
+          schema,
+          fragments,
+          variableValuesForCollect,
+          variableValuesForArgs,
+          resolveFieldArgs,
+          metadata,
+          pubsub,
+          request: walkDocument,
+          injectCtx: {
+            keyAliasPrefix: inject.keyAliasPrefix,
+            typenameAlias: inject.typenameAlias,
+          },
+        },
+        result.data as Record<string, unknown>,
+      );
     }
   }
 
-  // Publish walks the original client document so injected aliases are not
-  // treated as publish fields; values still carry injected keys for stubs.
-  const walkDocument = inject.didInject
-    ? { ...requestForWalk, document: request.document }
-    : requestForWalk;
-
-  publishAlongResult(
-    {
-      schema,
-      fragments,
-      variableValuesForCollect,
-      variableValuesForArgs,
-      resolveFieldArgs,
-      metadata,
-      pubsub,
-      request: walkDocument,
-      injectCtx: {
-        keyAliasPrefix: inject.keyAliasPrefix,
-        typenameAlias: inject.typenameAlias,
-      },
-    },
-    result.data as Record<string, unknown>,
-  );
-
-  if (!inject.didInject || result.data == null) {
+  if (!inject.didInject) {
     return result;
   }
+  // Strip injected aliases even when `pubsub` was absent so clients never see
+  // gateway-only key aliases.
   return {
     ...result,
     data: stripInjectedPubSubKeys(result.data, {
       didInject: true,
       keyAliasPrefix: inject.keyAliasPrefix,
       typenameAlias: inject.typenameAlias,
+      schema,
+      document: inject.document,
+      operationName: request.operationName,
     }) as ExecutionResult['data'],
   };
 }
@@ -463,6 +490,11 @@ export function wrapExecutorWithPubsubPublish(schema: GraphQLSchema, executor: E
     return executor;
   }
   return function pubsubPublishExecutor(request) {
+    const pubsub = (request.context as { pubsub?: PubSubLike } | undefined)?.pubsub;
+    // No pubsub: keep the client document unchanged (no key aliases to strip).
+    if (pubsub == null) {
+      return executor(request);
+    }
     const { request: prepared, inject } = preparePubSubPublishRequest(
       schema,
       request,
