@@ -185,7 +185,10 @@ describe('getMesh', () => {
     },
   );
 
-  it('preserves custom additional subscription resolvers on annotated fields', async () => {
+  it.each([
+    { result: 'text', selection: undefined },
+    { result: 'missing', selection: '$.text' },
+  ])('preserves custom additional subscription resolvers with %j', async mapping => {
     await using mesh = await getMesh({
       cache,
       pubsub,
@@ -208,7 +211,7 @@ describe('getMesh', () => {
         targetFieldName: 'event',
         pubsubTopic: 'custom',
         filterBy: 'root.visible',
-        result: 'text',
+        ...mapping,
       }),
     });
     const subscribe = jest.spyOn(pubsub, 'subscribe');

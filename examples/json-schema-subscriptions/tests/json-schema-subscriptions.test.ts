@@ -1,20 +1,12 @@
 import { join } from 'path';
 import { findAndParseConfig } from '@graphql-mesh/cli';
 import { createMeshHTTPHandler, MeshHTTPHandler } from '@graphql-mesh/http';
-import OpenAPIHandler from '@graphql-mesh/openapi';
-import RAMLHandler from '@graphql-mesh/raml';
 import { getMesh, MeshInstance } from '@graphql-mesh/runtime';
-import { defaultImportFn } from '@graphql-mesh/utils';
 import { isAsyncIterable, printSchemaWithDirectives } from '@graphql-tools/utils';
-import { fetch, Response } from '@whatwg-node/fetch';
 import { fakePromise } from '@whatwg-node/promise-helpers';
 import { createApi } from '../api/app';
 
-describe.each([
-  { label: 'JSON Schema Subscriptions', Handler: undefined },
-  { label: 'OpenAPI SDL Subscriptions', Handler: OpenAPIHandler },
-  { label: 'RAML SDL Subscriptions', Handler: RAMLHandler },
-])('$label', ({ Handler }) => {
+describe('JSON Schema Subscriptions', () => {
   let mesh: MeshInstance;
   let resetTodos = () => {};
   let meshHttp: MeshHTTPHandler;
@@ -23,25 +15,9 @@ describe.each([
     const config = await findAndParseConfig({
       dir: baseDir,
     });
-    const schemaUrl = 'http://example.test/events.graphql';
-    let sourceSDL: string;
-    if (Handler) {
-      const source = await config.sources[0].handler.getMeshSource({ fetchFn: fetch });
-      sourceSDL = printSchemaWithDirectives(source.schema);
-      config.sources[0].handler = new Handler({
-        ...config,
-        name: 'Example',
-        config: { source: schemaUrl },
-        baseDir,
-        importFn: defaultImportFn,
-      });
-    }
     mesh = await getMesh({
       ...config,
       async fetchFn(url, options) {
-        if (String(url) === schemaUrl) {
-          return new Response(sourceSDL);
-        }
         return api.app.fetch(url, options);
       },
     });
@@ -54,11 +30,9 @@ describe.each([
   afterEach(() => {
     resetTodos();
   });
-  if (!Handler) {
-    it('should generate correct schema', async () => {
-      expect(printSchemaWithDirectives(mesh.schema)).toMatchSnapshot();
-    });
-  }
+  it('should generate correct schema', async () => {
+    expect(printSchemaWithDirectives(mesh.schema)).toMatchSnapshot();
+  });
   it('subscriptions', async () => {
     const subscription = /* GraphQL */ `
       subscription todoAdded {

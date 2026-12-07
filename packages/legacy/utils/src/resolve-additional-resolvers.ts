@@ -435,6 +435,7 @@ export function resolveAdditionalResolversWithoutImport(
         pubsub,
         filterBy: additionalResolver.filterBy,
         result: additionalResolver.result,
+        selection: additionalResolver.selection,
       },
       baseOptions.valuesFromResults,
     );
