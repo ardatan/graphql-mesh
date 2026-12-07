@@ -402,9 +402,7 @@ describe('buildSubgraphSchema pubsub option', () => {
         },
         { skipTransports: true, pubsub },
       ),
-    ).toThrow(
-      /Argument "@pubsubPublish\(pubsubTopic:\)" of required type "String!" was not provided/,
-    );
+    ).toThrow(/pubsubTopic.*required type "String!" was not provided/);
   });
 
   it('rejects core/v0.1 links importing @pubsubOperation or @pubsubPublish', async () => {
