@@ -13,7 +13,7 @@ import type {
   MeshSource,
   YamlConfig,
 } from '@graphql-mesh/types';
-import { processPubSubOperationDirectives, readFileOrUrl } from '@graphql-mesh/utils';
+import { readFileOrUrl } from '@graphql-mesh/utils';
 import { loadNonExecutableGraphQLSchemaFromRAML, processDirectives } from '@omnigraph/raml';
 
 export default class RAMLHandler implements MeshHandler {
@@ -88,14 +88,11 @@ export default class RAMLHandler implements MeshHandler {
     this.log.debug('Getting the schema with annotations');
     const nonExecutableSchema = await this.getNonExecutableSchema();
     this.log.info(`Processing annotations for the execution layer`);
-    const schemaWithDirectives = processPubSubOperationDirectives(
-      processDirectives(nonExecutableSchema, {
-        ...this.config,
-        log: this.log,
-        globalFetch: fetchFn,
-      }),
-      this.pubsub,
-    );
+    const schemaWithDirectives = processDirectives(nonExecutableSchema, {
+      ...this.config,
+      log: this.log,
+      globalFetch: fetchFn,
+    });
     return {
       schema: schemaWithDirectives,
     };

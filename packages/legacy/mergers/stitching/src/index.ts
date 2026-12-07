@@ -8,7 +8,7 @@ import type {
 } from '@graphql-mesh/types';
 import { omitIntrospectionTypes } from '@graphql-mesh/utils';
 import type { StitchingInfo } from '@graphql-tools/delegate';
-import { stitchSchemas, ValidationLevel } from '@graphql-tools/stitch';
+import { getBackboneExecutorBySchema, stitchSchemas, ValidationLevel } from '@graphql-tools/stitch';
 
 export default class StitchingMerger implements MeshMerger {
   name = 'stitching';
@@ -95,6 +95,9 @@ export default class StitchingMerger implements MeshMerger {
     });
     return {
       schema: unifiedSchema,
+      // wrapSchema delegates subscriptions here too, before graphql-js tries
+      // a source subscriber. Custom subscribers keep the executor's fallback.
+      executor: getBackboneExecutorBySchema(unifiedSchema),
     };
   }
 }
