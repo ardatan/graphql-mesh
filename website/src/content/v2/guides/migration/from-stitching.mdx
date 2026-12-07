@@ -271,14 +271,14 @@ Prefer Federation `@key` + `@lookup` / Connect / protocol joins for **entity** h
 Use `@resolveTo` when you still need an explicit field-level delegation (gateway
 `additionalTypeDefs`, or a join that is not a clean entity entry).
 
-| Stitching (`delegateToSchema`)                        | Mesh (`@resolveTo`)                                  |
-| ----------------------------------------------------- | ---------------------------------------------------- |
-| `schema` / subschema config                           | `sourceName` (Compose subgraph name)                 |
-| `operation: 'query'` + parent type                    | `sourceTypeName` (usually `Query`)                   |
-| `fieldName`                                           | `sourceFieldName`                                    |
-| `args: { id: parent.authorId }`                       | `sourceArgs: { id: "{$this.authorId}" }`             |
-| `selectionSet: '{ authorId }'` on the stitching field | `requiredSelectionSet: "{ authorId }"`               |
-| Batch `argsFromKeys` / list arg + DataLoader          | `keyField` / `keysArg` plus optional `valueKeyField` |
+| Stitching (`delegateToSchema`)                        | Mesh (`@resolveTo`)                                           |
+| ----------------------------------------------------- | ------------------------------------------------------------- |
+| `schema` / subschema config                           | `sourceName` (Compose subgraph name)                          |
+| `operation: 'query'` + parent type                    | `sourceTypeName` (usually `Query`)                            |
+| `fieldName`                                           | `sourceFieldName`                                             |
+| `args: { id: parent.authorId }`                       | `sourceArgs: "id: $this.authorId"`                            |
+| `selectionSet: '{ authorId }'` on the stitching field | `requiredSelectionSet: "{ authorId }"`                        |
+| Batch `argsFromKeys` / list arg + DataLoader          | `sourceArgs` with `$batch.<fk>` plus optional `valueKeyField` |
 
 ### Single-id hop
 
@@ -319,7 +319,7 @@ extend type Book {
       sourceName: "authors"
       sourceTypeName: "Query"
       sourceFieldName: "authorById"
-      sourceArgs: { id: "{$this.authorId}" }
+      sourceArgs: "id: $this.authorId"
       requiredSelectionSet: "{ authorId }"
     )
 }
@@ -341,7 +341,7 @@ delegateToSchema({
 })
 ```
 
-After -- `keyField` / `keysArg` (Compose validates subgraph / field / arg names at compose time):
+After -- `$batch` in `sourceArgs` (Compose validates subgraph / field / arg names at compose time):
 
 {/* prettier-ignore */}
 ```graphql
@@ -351,8 +351,7 @@ extend type Book {
       sourceName: "authors"
       sourceTypeName: "Query"
       sourceFieldName: "authors"
-      keyField: "authorId"
-      keysArg: "ids"
+      sourceArgs: "ids: $batch.authorId"
       valueKeyField: "id"
     )
 }
@@ -373,7 +372,7 @@ When the upstream returns rows out of key order (or keyed by a different field),
 +   sourceName: "authors"
 +   sourceTypeName: "Query"
 +   sourceFieldName: "authorById"
-+   sourceArgs: { id: "{$this.authorId}" }
++   sourceArgs: "id: $this.authorId"
 +   requiredSelectionSet: "{ authorId }"
 + )
 ```

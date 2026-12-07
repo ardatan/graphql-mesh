@@ -333,7 +333,9 @@ additionalTypeDefs: /* GraphQL */ `
         sourceTypeName: "Query"
         sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
         requiredSelectionSet: "{ authorId }"
-        sourceArgs: { input: { id: "{$this.authorId}" } }
+        sourceArgs: """
+        input: { id: $this.authorId }
+        """
       )
   }
 `
@@ -357,7 +359,7 @@ export const composeConfig = defineComposeConfig({
           sourceTypeName: "Query"
           sourceFieldName: "bookSells"
           requiredSelectionSet: "{ id }"
-          sourceArgs: { storeId: "{$this.id}" }
+          sourceArgs: "storeId: $this.id"
         )
     }
 
@@ -368,7 +370,7 @@ export const composeConfig = defineComposeConfig({
           sourceTypeName: "Query"
           sourceFieldName: "AppController_book"
           requiredSelectionSet: "{ bookId }"
-          sourceArgs: { id: "{$this.bookId}" }
+          sourceArgs: "id: $this.bookId"
         )
     }
 
@@ -379,7 +381,9 @@ export const composeConfig = defineComposeConfig({
           sourceTypeName: "Query"
           sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
           requiredSelectionSet: "{ authorId }"
-          sourceArgs: { input: { id: "{$this.authorId}" } }
+          sourceArgs: """
+          input: { id: $this.authorId }
+          """
         )
     }
   `
@@ -410,7 +414,7 @@ extend type Store {
       sourceTypeName: "Query"
       sourceFieldName: "bookSells"
       requiredSelectionSet: "{ id }"
-      sourceArgs: { storeId: "{$this.id}" }
+      sourceArgs: "storeId: $this.id"
     )
 }
 
@@ -421,7 +425,7 @@ extend type Sells {
       sourceTypeName: "Query"
       sourceFieldName: "AppController_book"
       requiredSelectionSet: "{ bookId }"
-      sourceArgs: { id: "{$this.bookId}" }
+      sourceArgs: "id: $this.bookId"
     )
 }
 
@@ -432,7 +436,9 @@ extend type Book {
       sourceTypeName: "Query"
       sourceFieldName: "authors_v1_AuthorsService_GetAuthor"
       requiredSelectionSet: "{ authorId }"
-      sourceArgs: { input: { id: "{$this.authorId}" } }
+      sourceArgs: """
+      input: { id: $this.authorId }
+      """
     )
 }
 ```

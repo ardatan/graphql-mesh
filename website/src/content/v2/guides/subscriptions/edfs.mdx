@@ -144,11 +144,6 @@ Where it runs changes what is published:
 | Hive Gateway          | Mutation operations only              | The field value in the response (client selection) | Ignored like a rejected promise (sync throw or rejection); the mutation result is returned as is and the response is not delayed |
 | `buildSubgraphSchema` | Any operation that resolves the field | The value the resolver returned                    | The field fails with the error                                                                                                   |
 
-That Hive Gateway publish-failure row is for builds that include
-[#10008](https://github.com/ardatan/graphql-mesh/pull/10008). Published
-`@graphql-mesh/fusion-runtime` `2.0.0` (and Hive Gateway releases that still ship it) still
-propagates a synchronous `pubsub.publish()` throw; rejected promises are ignored either way.
-
 On the gateway, select the entity key (`id`) in the mutation so the event can be hydrated for
 subscribers.
 

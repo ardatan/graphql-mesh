@@ -84,7 +84,7 @@ extend type Book {
       sourceName: "authors"
       sourceTypeName: "Query"
       sourceFieldName: "authorById"
-      sourceArgs: { id: "{$this.authorId}" }
+      sourceArgs: "id: $this.authorId"
       requiredSelectionSet: "{ authorId }"
     )
 }
