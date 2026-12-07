@@ -590,7 +590,7 @@ function applyQueryParams(
   if (!serialized) {
     return fullPath;
   }
-  // Apollo combines source/connect queryParams in order and never deduplicates.
+  // Source then connect queryParams append in order; duplicate keys are kept.
   const abs = /^https?:\/\//i.test(fullPath);
   const url = abs ? new URL(fullPath) : new URL(fullPath, 'http://mesh.local/');
   const existing = url.search.startsWith('?') ? url.search.slice(1) : url.search;
