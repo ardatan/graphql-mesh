@@ -449,13 +449,13 @@ export function buildPubSubPublishKeyHints(
   return { keyedReturnTypes, extraFieldsByReturnType };
 }
 
-function fieldDefinesPubSubPublish(fieldDef: { name: string } | null | undefined): boolean {
-  if (!fieldDef) {
+function fieldDefinesPubSubPublish(fieldDef: unknown): boolean {
+  if (!fieldDef || typeof fieldDef !== 'object') {
     return false;
   }
   const publishes = getDirectiveExtensions<{
     pubsubPublish: { pubsubTopic?: string };
-  }>(fieldDef)?.pubsubPublish;
+  }>(fieldDef as Parameters<typeof getDirectiveExtensions>[0])?.pubsubPublish;
   return !!publishes?.some(p => p?.pubsubTopic);
 }
 
