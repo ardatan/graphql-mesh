@@ -50,3 +50,9 @@ separate quotas in the template. Without `identifier`, existing caller identific
 
 Stored cache keys now use SHA-256 digests so authorization credentials are not stored in plain text.
 Existing counters start fresh on upgrade and old entries expire with their configured TTL.
+
+Rate limit preflight now inspects at most 10000 selections while expanding fragments.
+Requests exceeding this budget return `RATE_LIMIT_QUERY_TOO_COMPLEX` with HTTP status 400
+before any resolver runs or quota is charged. Split such operations into smaller requests.
+Repeated response fields are deduplicated by their resolved bucket identity, argument cost and
+response path, so different argument buckets cannot bypass their limits.

@@ -30,6 +30,15 @@ class RateLimitMeshStore extends Store {
   }
 }
 
+export function getBucketKey(
+  fieldName: string,
+  identifier: string,
+  args: Record<string, unknown>,
+  identityArgs?: readonly string[] | null,
+) {
+  return JSON.stringify([identifier, getFieldIdentity(fieldName, identityArgs ?? [], args)]);
+}
+
 export function createRateLimiter(cache: KeyValueCache) {
   const rateLimiterFn = getGraphQLRateLimiter({
     identifyContext: identity => identity,
@@ -37,10 +46,7 @@ export function createRateLimiter(cache: KeyValueCache) {
   });
   const pendingBuckets = new Map<string, Promise<string | undefined>>();
   const checkRateLimit: typeof rateLimiterFn = (fieldName, params, options) => {
-    const bucket = JSON.stringify([
-      params.context,
-      getFieldIdentity(fieldName, options.identityArgs ?? [], params.args),
-    ]);
+    const bucket = getBucketKey(fieldName, params.context, params.args, options.identityArgs);
     const previous = pendingBuckets.get(bucket) ?? Promise.resolve(undefined);
     const current = previous
       .catch(() => undefined)

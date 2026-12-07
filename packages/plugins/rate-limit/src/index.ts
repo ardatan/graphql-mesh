@@ -12,9 +12,9 @@ import {
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import type { MeshPlugin } from '@graphql-mesh/types';
 import { coerceGetVariableValuesResult, memoize1 } from '@graphql-tools/utils';
-import { createRateLimiter } from './bucket.js';
+import { createRateLimiter, getBucketKey } from './bucket.js';
 import { createRateLimitConfigGetter } from './directive-adapter.js';
-import { getExecutionDocument } from './execution-document.js';
+import { getExecutionDocument, RateLimitExpansionError } from './execution-document.js';
 import { buildInterpolatorData, defaultIdentify } from './interpolation.js';
 import type { RateLimitPluginOptions } from './options.js';
 import { getResponsePath } from './response-path.js';
@@ -51,10 +51,19 @@ export default function useMeshRateLimit({
           ? coercedVariables.variableValues
           : coercedVariables.variableValues.coerced
       ) as Parameters<typeof getArgumentValues>[2];
-      const executionDocument = getExecutionDocument(
-        getOperationDocuments(document)[operation.name?.value ?? ''],
-        argumentVariables,
-      );
+      let executionDocument: ReturnType<typeof getExecutionDocument>;
+      try {
+        executionDocument = getExecutionDocument(
+          getOperationDocuments(document)[operation.name?.value ?? ''],
+          argumentVariables,
+        );
+      } catch (error) {
+        if (error instanceof RateLimitExpansionError) {
+          setResultAndStopExecution({ errors: [error] });
+          return;
+        }
+        throw error;
+      }
       const typeInfo = new TypeInfo(schema);
       const checks: (() => Promise<GraphQLError | undefined>)[] = [];
       const seenFields = new Set<string>();
@@ -77,11 +86,6 @@ export default function useMeshRateLimit({
               path,
               args.operationName,
             );
-            const responseKey = JSON.stringify([type.name, field.name, responsePath]);
-            if (seenFields.has(responseKey)) {
-              return;
-            }
-            seenFields.add(responseKey);
             const fieldArgs = getArgumentValues(field, node, argumentVariables);
             const data = buildInterpolatorData(context, fieldArgs, {
               root: args.rootValue,
@@ -92,6 +96,23 @@ export default function useMeshRateLimit({
               options.identifier != null
                 ? String(stringInterpolator.parse(options.identifier, data) ?? '')
                 : String(defaultIdentify(context));
+            const fieldName = `${type.name}.${field.name}`;
+            const identityArgs = options.identifier != null ? [] : options.identityArgs;
+            // Capture argument effects without requiring JSON serializable scalar values.
+            const cost =
+              (options.arrayLengthField &&
+                (fieldArgs[options.arrayLengthField] as { length?: unknown } | null | undefined)
+                  ?.length) ||
+              1;
+            const responseKey = JSON.stringify([
+              responsePath,
+              getBucketKey(fieldName, identifier, fieldArgs, identityArgs),
+              String(cost),
+            ]);
+            if (seenFields.has(responseKey)) {
+              return;
+            }
+            seenFields.add(responseKey);
             const message = String(
               stringInterpolator.parse(
                 options.message ?? `Rate limit of "${type.name}.${field.name}" exceeded`,
@@ -100,14 +121,14 @@ export default function useMeshRateLimit({
             );
             checks.push(async () => {
               const error = await checkRateLimit(
-                `${type.name}.${field.name}`,
+                fieldName,
                 { args: fieldArgs, context: identifier },
                 {
                   ...options,
                   max: Number(options.max),
                   // An explicit identifier is the complete key. Only the legacy
                   // path appends identityArgs to the default viewer identity.
-                  identityArgs: options.identifier != null ? [] : options.identityArgs,
+                  identityArgs,
                   message,
                 },
               );

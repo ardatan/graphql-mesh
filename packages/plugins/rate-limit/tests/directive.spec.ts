@@ -1,10 +1,10 @@
 /* eslint-disable import/no-extraneous-dependencies */
-import { parse } from 'graphql';
+import { parse, validate } from 'graphql';
 import { envelop, useSchema } from '@envelop/core';
 import InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import useMeshRateLimit from '../src/index.js';
-import { contextFor, createQuery, graphQLEnginePlugin } from './helpers.js';
+import { contextFor, createQuery, directiveSDL, graphQLEnginePlugin } from './helpers.js';
 
 describe('Rate Limit Plugin', () => {
   describe('Mesh identifiers and directive compatibility', () => {
@@ -108,5 +108,48 @@ describe('Rate Limit Plugin', () => {
     expect(limited.errors?.[0]?.message).toBe('Query.foo:catalog:absent');
     expect(limited.errors?.[0]?.path).toEqual(['aliased']);
     expect(await executeOperation('Unrelated')).toEqual({ data: { bar: 'baz' } });
+  });
+
+  it('does not deduplicate different argument costs sharing a bucket and response path', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        ${directiveSDL}
+        type Query { node: Node }
+        union Node = Decoy | Target
+        type Decoy { common: Common }
+        type Target { common: Common }
+        type Common {
+          foo(ids: [ID!]!): String
+            @rateLimit(max: 4, window: "1m", identifier: "shared", arrayLengthField: "ids")
+        }
+      `,
+      resolvers: {
+        Query: { node: () => ({ __typename: 'Target', common: {} }) },
+        Common: { foo: () => 'bar' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache })],
+    });
+    const run = async (query: string) => {
+      const document = parse(query);
+      expect(validate(schema, document)).toEqual([]);
+      const { execute, contextFactory } = getEnveloped({});
+      return execute({ schema, document, contextValue: await contextFactory() });
+    };
+    expect(
+      await run(`{
+      node {
+        ... on Decoy { common { foo(ids: ["decoy"]) } }
+        ... on Target { common { foo(ids: ["a", "b", "c"]) } }
+      }
+    }`),
+    ).toEqual({ data: { node: { common: { foo: 'bar' } } } });
+    const limited = await run(`{
+      node { ... on Target { common { foo(ids: ["a", "b", "c"]) } } }
+    }`);
+    expect(limited.errors?.[0]?.message).toBe('Rate limit of "Common.foo" exceeded');
+    expect(limited.errors?.[0]?.path).toEqual(['node', 'common', 'foo']);
   });
 });
