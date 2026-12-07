@@ -2,7 +2,7 @@
 
 exports[`Type Merging and Batching Example should generate correct schema 1`] = `
 schema {query:Query}
-directive @resolveTo(additionalArgs:ResolveToSourceArgs filterBy:String keyField:String keysArg:String pubsubTopic:String requiredSelectionSet:String result:String resultType:String sourceArgs:ResolveToSourceArgs sourceFieldName:String sourceName:String sourceSelectionSet:String sourceTypeName:String valueKeyField:String) on FIELD_DEFINITION
+directive @resolveTo(additionalArgs:ResolveToSourceArgs args:ResolveToSourceArgs coordinate:String filterBy:String keyField:String keysArg:String pubsubTopic:String requiredSelectionSet:String result:String resultType:String sourceArgs:ResolveToSourceArgs sourceFieldName:String sourceName:String sourceSelectionSet:String sourceTypeName:String subgraph:String valueKeyField:String) on FIELD_DEFINITION
 type Author {books:[Book] id:ID name:String}
 type Book {author:Author @resolveTo(sourceName:"AuthorService" sourceTypeName:"Query" sourceFieldName:"authors" keyField:"authorId" keysArg:"ids") authorId:ID id:ID title:String}
 type Query {author(id:ID):Author @merge(keyField:"id") authors(ids:[ID]):[Author] @merge(keyField:"id") book(id:ID):Book @merge(keyField:"id") books:[Book]}
