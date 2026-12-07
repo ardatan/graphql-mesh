@@ -29,6 +29,24 @@ function mimeType(contentType: string): string {
   return contentType.split(';')[0].trim().toLowerCase();
 }
 
+/** True when a query param schema should bake as deepObject bracket keys. */
+function isObjectQueryParamSchema(schema: unknown): boolean {
+  if (!schema || typeof schema !== 'object') {
+    return false;
+  }
+  const s = schema as {
+    type?: string | string[];
+    properties?: Record<string, unknown>;
+  };
+  if (s.properties && typeof s.properties === 'object') {
+    return true;
+  }
+  if (s.type === 'object') {
+    return true;
+  }
+  return Array.isArray(s.type) && s.type.includes('object');
+}
+
 function cleanDescription(description?: string | null): string | undefined {
   if (typeof description !== 'string') {
     return undefined;
@@ -767,8 +785,7 @@ export async function getJSONSchemaOptionsFromOpenAPIOptions(
               operationConfig.queryStringOptionsByParam[paramObj.name] =
                 operationConfig.queryStringOptionsByParam[paramObj.name] || {};
               if (paramObj.style === 'deepObject') {
-                // OpenAPI deepObject → `filter[name]=…`. Emit expands known
-                // properties; runtime still flattens via destructObject+deepObject.
+                // OpenAPI deepObject → `filter[name]=…`. Loader expands known props.
                 operationConfig.queryStringOptionsByParam[paramObj.name].arrayFormat = 'repeat';
                 operationConfig.queryStringOptionsByParam[paramObj.name].destructObject = true;
                 operationConfig.queryStringOptionsByParam[paramObj.name].deepObject = true;
@@ -780,6 +797,17 @@ export async function getJSONSchemaOptionsFromOpenAPIOptions(
                   case 'form':
                   case 'simple': // simple is not intended for a query param but seems to be used in some APIs
                     operationConfig.queryStringOptionsByParam[paramObj.name].arrayFormat = 'comma';
+                    // Objects historically serialized as param[prop]=… (qs deepObject);
+                    // bake that into the selection rather than at runtime.
+                    if (
+                      isObjectQueryParamSchema(
+                        paramObj.schema || paramObj.content?.['application/json']?.schema,
+                      )
+                    ) {
+                      operationConfig.queryStringOptionsByParam[paramObj.name].destructObject =
+                        true;
+                      operationConfig.queryStringOptionsByParam[paramObj.name].deepObject = true;
+                    }
                     break;
                   default:
                     if (paramObj.style === undefined && paramObj.schema.type === 'array') {
@@ -794,6 +822,19 @@ export async function getJSONSchemaOptionsFromOpenAPIOptions(
                     );
                 }
               }
+            } else if (
+              isObjectQueryParamSchema(
+                paramObj.schema || paramObj.content?.['application/json']?.schema,
+              )
+            ) {
+              // No explode/style (incl. content:application/json object params): object
+              // schemas still need bracket keys baked — runtime no longer flattens.
+              operationConfig.queryStringOptionsByParam =
+                operationConfig.queryStringOptionsByParam || {};
+              operationConfig.queryStringOptionsByParam[paramObj.name] =
+                operationConfig.queryStringOptionsByParam[paramObj.name] || {};
+              operationConfig.queryStringOptionsByParam[paramObj.name].destructObject = true;
+              operationConfig.queryStringOptionsByParam[paramObj.name].deepObject = true;
             }
             break;
           case 'path': {

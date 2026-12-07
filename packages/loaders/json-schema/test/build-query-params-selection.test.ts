@@ -22,6 +22,39 @@ describe('buildQueryParamsSelection', () => {
     expect(selection).toContain('"created[lt]": $args.created.lt');
   });
 
+  it('recurses nested deepObject properties', () => {
+    const selection = buildQueryParamsSelection(
+      { russianDoll: 'russianDoll' },
+      { russianDoll: { deepObject: true, destructObject: true } },
+      {
+        russianDoll: {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            nestedDoll: {
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                nestedDoll: {
+                  type: 'object',
+                  properties: { name: { type: 'string' } },
+                },
+              },
+            },
+          },
+        },
+      },
+    );
+    expect(selection).toContain('"russianDoll[name]": $args.russianDoll.name');
+    expect(selection).toContain(
+      '"russianDoll[nestedDoll][name]": $args.russianDoll.nestedDoll.name',
+    );
+    expect(selection).toContain(
+      '"russianDoll[nestedDoll][nestedDoll][name]": $args.russianDoll.nestedDoll.nestedDoll.name',
+    );
+    expect(selection).not.toContain('"russianDoll[nestedDoll]": $args.russianDoll.nestedDoll\n');
+  });
+
   it('expands form explode objects to top-level keys', () => {
     const selection = buildQueryParamsSelection(
       { parameters: 'parameters' },

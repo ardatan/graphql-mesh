@@ -631,6 +631,69 @@ function collectPropertyPaths(
   return paths;
 }
 
+function isObjectLikeSchema(
+  schema: { type?: string; properties?: Record<string, unknown> } | undefined,
+): boolean {
+  return Boolean(
+    schema &&
+    (schema.type === 'object' || (schema.properties && typeof schema.properties === 'object')),
+  );
+}
+
+/** Cap recursive deepObject expansion for circular schemas (e.g. russianDoll). */
+const DEEP_OBJECT_MAX_DEPTH = 4;
+
+/**
+ * deepObject leaf paths: `filter[gt]` / `russianDoll[nestedDoll][name]` → `$args.…`.
+ * Recurses into nested object properties so runtime never receives a plain object
+ * value. Depth-capped for recursive `$ref` schemas.
+ */
+function collectDeepObjectEntries(
+  keyPrefix: string,
+  pathPrefix: string,
+  schema: { type?: string; properties?: Record<string, any> } | undefined,
+  depth = 0,
+): Array<{ deepKey: string; path: string }> {
+  const props = schema?.properties;
+  if (!props || typeof props !== 'object' || depth > DEEP_OBJECT_MAX_DEPTH) {
+    return [];
+  }
+
+  const out: Array<{ deepKey: string; path: string }> = [];
+  for (const [prop, raw] of Object.entries(props)) {
+    const propSchema = raw as { type?: string; properties?: Record<string, any> } | undefined;
+    const deepKey = `${keyPrefix}[${prop}]`;
+    const path = `${pathPrefix}.${sanitizeNameForGraphQL(prop)}`;
+    if (isObjectLikeSchema(propSchema) && propSchema?.properties) {
+      out.push(...collectDeepObjectEntries(deepKey, path, propSchema, depth + 1));
+      continue;
+    }
+    out.push({ deepKey, path });
+  }
+  return out;
+}
+
+/**
+ * Root deepObject entries: prefer nested property expansion; for `@oneOf` /
+ * `anyOf` without direct properties, keep branch-aware one-level paths.
+ */
+function collectRootDeepObjectEntries(
+  queryParam: string,
+  argName: string,
+  argSchema:
+    { type?: string; properties?: Record<string, any>; anyOf?: any[]; oneOf?: any[] } | undefined,
+): Array<{ deepKey: string; path: string }> {
+  const nested = collectDeepObjectEntries(queryParam, `$args.${argName}`, argSchema);
+  if (nested.length) {
+    return nested;
+  }
+  // oneOf / anyOf args historically used one-level branch paths.
+  return collectPropertyPaths(argName, argSchema).map(({ prop, path }) => ({
+    deepKey: `${queryParam}[${prop}]`,
+    path,
+  }));
+}
+
 /**
  * form+explode on a `@oneOf` / `anyOf` object: emit every branch property as a
  * sibling query key via `$args.arg.Branch_Input.prop`. Null paths are omitted at
@@ -695,12 +758,15 @@ export function buildQueryParamsSelection(
     const arrayFormat = paramOpts?.arrayFormat ?? queryStringOptions?.arrayFormat;
 
     // Param-level deepObject wins over loader-level allowDots (OpenAPI style).
-    if (paramOpts?.deepObject && propPaths.length) {
-      for (const { prop, path } of propPaths) {
-        const deepKey = `${queryParam}[${prop}]`;
-        lines.push(`  ${formatQueryParamKey(deepKey)}: ${path}`);
+    if (paramOpts?.deepObject) {
+      const deepEntries = collectRootDeepObjectEntries(queryParam, argName, argSchema);
+      if (deepEntries.length) {
+        for (const { deepKey, path } of deepEntries) {
+          lines.push(`  ${formatQueryParamKey(deepKey)}: ${path}`);
+        }
+        continue;
       }
-      continue;
+      // Fall through when no known props (open object) — cannot bake brackets.
     }
 
     // Loader-level allowDots → dotted keys on the URL (Typesense-style).
