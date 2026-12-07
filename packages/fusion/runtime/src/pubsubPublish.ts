@@ -1,13 +1,25 @@
 import {
+  getArgumentValues,
   getNamedType,
+  getVariableValues,
+  isObjectType,
   Kind,
+  versionInfo,
   type FieldNode,
+  type FragmentDefinitionNode,
+  type GraphQLField,
+  type GraphQLObjectType,
   type GraphQLSchema,
   type OperationDefinitionNode,
+  type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
 import { process } from '@graphql-mesh/cross-helpers';
-import { applySelection, type PubSubDirectiveArgs } from '@graphql-mesh/json-selection';
+import {
+  applySelection,
+  toPubSubTopicKey,
+  type PubSubDirectiveArgs,
+} from '@graphql-mesh/json-selection';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import {
   getDirectiveExtensions,
@@ -74,42 +86,188 @@ export function getPubsubPublishMetadata(
   return pubsubPublishMetadataMap;
 }
 
-function collectOperationFieldArgs(
+function emptySources(): Record<string, unknown> {
+  return Object.create(null);
+}
+
+/** GraphQL 16 wants a flat map; GraphQL 17 wants `{ coerced, sources }`. */
+function asGetArgumentValuesVariables(variableValues: any): any {
+  if (variableValues == null) {
+    return undefined;
+  }
+  if (versionInfo.major >= 17 && !('coerced' in variableValues)) {
+    return {
+      coerced: variableValues,
+      sources: emptySources(),
+    };
+  }
+  return variableValues;
+}
+
+function coerceGetVariableValuesResult(result: {
+  errors?: readonly any[];
+  coerced?: Record<string, any>;
+  variableValues?: { coerced: Record<string, any>; sources?: any };
+}): any {
+  if (result.errors != null && result.errors.length > 0) {
+    return { errors: result.errors };
+  }
+  if (result.variableValues != null) {
+    return {
+      variableValues: {
+        coerced: result.variableValues.coerced,
+        sources: result.variableValues.sources ?? emptySources(),
+      },
+    };
+  }
+  if (result.coerced != null) {
+    return {
+      variableValues: {
+        coerced: result.coerced,
+        sources: emptySources(),
+      },
+    };
+  }
+  return {
+    variableValues: {
+      coerced: Object.create(null),
+      sources: emptySources(),
+    },
+  };
+}
+
+function fieldArgsQueueKey(typeName: string, fieldName: string): string {
+  return `${typeName}\0${fieldName}`;
+}
+
+/**
+ * Coerced GraphQL field args for each `@pubsubPublish` field occurrence, in
+ * visit order (FIFO per type+field). Walks fragments and nested selections so
+ * aliased siblings keep separate args.
+ */
+function collectPublishArgsQueues(
+  schema: GraphQLSchema,
   request: ExecutionRequest,
-): Map<string, Record<string, unknown>> {
-  const argsByFieldName = new Map<string, Record<string, unknown>>();
+  metadata: Map<string, Map<string, PubsubPublishMetadata>>,
+): Map<string, Array<Record<string, unknown>>> {
+  const queues = new Map<string, Array<Record<string, unknown>>>();
   const operation = getOperationASTFromRequest(request) as OperationDefinitionNode | null;
   if (!operation?.selectionSet) {
-    return argsByFieldName;
+    return queues;
   }
-  const variables = request.variables ?? {};
-  for (const selection of operation.selectionSet.selections) {
-    if (selection.kind !== Kind.FIELD) {
-      continue;
+
+  const fragments: Record<string, FragmentDefinitionNode> = Object.create(null);
+  for (const def of request.document.definitions) {
+    if (def.kind === Kind.FRAGMENT_DEFINITION) {
+      fragments[def.name.value] = def;
     }
-    const fieldNode = selection as FieldNode;
-    const fieldName = fieldNode.name.value;
-    const args: Record<string, unknown> = {};
-    for (const arg of fieldNode.arguments ?? []) {
-      const name = arg.name.value;
-      if (arg.value.kind === Kind.VARIABLE) {
-        args[name] = variables[arg.value.name.value];
-      } else if (arg.value.kind === Kind.STRING || arg.value.kind === Kind.ENUM) {
-        args[name] = arg.value.value;
-      } else if (arg.value.kind === Kind.INT || arg.value.kind === Kind.FLOAT) {
-        args[name] = Number(arg.value.value);
-      } else if (arg.value.kind === Kind.BOOLEAN) {
-        args[name] = arg.value.value;
-      } else if (arg.value.kind === Kind.NULL) {
-        args[name] = null;
+  }
+
+  const coercedVariables = getVariableValues(
+    schema,
+    operation.variableDefinitions || [],
+    request.variables || {},
+  );
+  const normalized = coerceGetVariableValuesResult(coercedVariables);
+  if ('errors' in normalized) {
+    return queues;
+  }
+  const variableValuesForArgs =
+    versionInfo.major >= 17 ? normalized.variableValues : normalized.variableValues.coerced;
+
+  const rootTypeName =
+    operation.operation === 'mutation'
+      ? schema.getMutationType()?.name
+      : operation.operation === 'subscription'
+        ? schema.getSubscriptionType()?.name
+        : schema.getQueryType()?.name;
+  if (!rootTypeName) {
+    return queues;
+  }
+  const rootType = schema.getType(rootTypeName);
+  if (!isObjectType(rootType)) {
+    return queues;
+  }
+
+  const pushArgs = (
+    parentType: GraphQLObjectType,
+    fieldDef: GraphQLField<any, any>,
+    fieldNode: FieldNode,
+  ) => {
+    const typeMeta = metadata.get(parentType.name);
+    if (!typeMeta?.has(fieldNode.name.value)) {
+      return;
+    }
+    const key = fieldArgsQueueKey(parentType.name, fieldNode.name.value);
+    let queue = queues.get(key);
+    if (!queue) {
+      queue = [];
+      queues.set(key, queue);
+    }
+    try {
+      queue.push(
+        getArgumentValues(
+          fieldDef,
+          fieldNode,
+          asGetArgumentValuesVariables(variableValuesForArgs),
+        ) as Record<string, unknown>,
+      );
+    } catch {
+      queue.push({});
+    }
+  };
+
+  const walk = (selections: readonly SelectionNode[], parentType: GraphQLObjectType) => {
+    for (const selection of selections) {
+      switch (selection.kind) {
+        case Kind.FIELD: {
+          const fieldName = selection.name.value;
+          if (fieldName.startsWith('__')) {
+            break;
+          }
+          const fieldDef = parentType.getFields()[fieldName];
+          if (!fieldDef) {
+            break;
+          }
+          pushArgs(parentType, fieldDef, selection);
+          if (selection.selectionSet) {
+            const named = getNamedType(fieldDef.type);
+            if (isObjectType(named)) {
+              walk(selection.selectionSet.selections, named);
+            }
+          }
+          break;
+        }
+        case Kind.INLINE_FRAGMENT: {
+          const typeName = selection.typeCondition?.name.value;
+          const nextType = typeName != null ? schema.getType(typeName) : parentType;
+          if (isObjectType(nextType)) {
+            walk(selection.selectionSet.selections, nextType);
+          }
+          break;
+        }
+        case Kind.FRAGMENT_SPREAD: {
+          const fragment = fragments[selection.name.value];
+          if (!fragment) {
+            break;
+          }
+          const typeName = fragment.typeCondition.name.value;
+          const nextType = schema.getType(typeName);
+          if (isObjectType(nextType)) {
+            walk(fragment.selectionSet.selections, nextType);
+          }
+          break;
+        }
       }
     }
-    argsByFieldName.set(fieldName, args);
-  }
-  return argsByFieldName;
+  };
+
+  walk(operation.selectionSet.selections, rootType);
+  return queues;
 }
 
 function buildPubsubPublishVisitor(
+  schema: GraphQLSchema,
   metadata: Map<string, Map<string, PubsubPublishMetadata>>,
   pubsub: PubSubLike,
   request: ExecutionRequest,
@@ -117,21 +275,23 @@ function buildPubsubPublishVisitor(
   if (!metadata.size) {
     return false;
   }
-  const fieldArgs = collectOperationFieldArgs(request);
+  const argsQueues = collectPublishArgsQueues(schema, request, metadata);
   const pubsubPublishVisitor: ResultVisitorMap = {};
   for (const [typeName, fieldsMap] of metadata) {
     const typeVisitor = (pubsubPublishVisitor[typeName] ||= {}) as Record<string, ValueVisitor>;
     for (const [fieldName, { pubsubTopic, selection }] of fieldsMap) {
+      const queueKey = fieldArgsQueueKey(typeName, fieldName);
       typeVisitor[fieldName] = value => {
         try {
-          const args = fieldArgs.get(fieldName) ?? {};
+          const queue = argsQueues.get(queueKey);
+          const args = queue?.length ? (queue.shift() ?? {}) : {};
           const resolverData = {
             root: value,
             args,
             context: request.context,
             env: process.env,
           };
-          const topic = stringInterpolator.parse(pubsubTopic, resolverData) as string;
+          const topic = toPubSubTopicKey(stringInterpolator.parse(pubsubTopic, resolverData));
           const payload =
             selection != null && selection !== ''
               ? applySelection(selection, value, {
@@ -181,7 +341,7 @@ export function handleResultWithPubSubPublish(
   if (!isMutationRequest(request) || result.data == null || pubsub == null) {
     return result;
   }
-  const pubsubPublishVisitor = buildPubsubPublishVisitor(metadata, pubsub, request);
+  const pubsubPublishVisitor = buildPubsubPublishVisitor(schema, metadata, pubsub, request);
   if (pubsubPublishVisitor) {
     return visitResult(result, request, schema, pubsubPublishVisitor);
   }

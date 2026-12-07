@@ -514,4 +514,95 @@ describe('buildSubgraphSchema pubsub option', () => {
       productUpdated: { id: '42', title: 'Lamp' },
     });
   }, 15_000);
+
+  it('normalizes whole-string header topic lists to string keys', async () => {
+    await using pubsub = new MemPubSub();
+    const typeDefsWithHeaderTopic = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+          import: ["@pubsubOperation", "@pubsubPublish"]
+        )
+
+      type Query {
+        hello: String!
+      }
+
+      type Mutation {
+        createProduct(name: String!): Product!
+          @pubsubPublish(pubsubTopic: "{$request.headers.x-tenant}")
+      }
+
+      type Subscription {
+        newProduct: Product! @pubsubOperation(pubsubTopic: "{$request.headers.x-tenant}")
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs: typeDefsWithHeaderTopic,
+        resolvers: {
+          Query: { hello: () => 'world' },
+          Mutation: {
+            createProduct: (_r, { name }) => ({ id: '3', name }),
+          },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const request = {
+      headers: {
+        get(name: string) {
+          return name.toLowerCase() === 'x-tenant' ? 'acme' : null;
+        },
+      },
+    };
+
+    const subResult = await subscribe({
+      schema,
+      document: parse(/* GraphQL */ `
+        subscription {
+          newProduct {
+            id
+            name
+          }
+        }
+      `),
+      contextValue: { request },
+    });
+    expect(Symbol.asyncIterator in Object(subResult)).toBe(true);
+    const iter = (subResult as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const nextPromise = iter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const mutation = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        mutation {
+          createProduct(name: "Sofa") {
+            id
+            name
+          }
+        }
+      `),
+      contextValue: { request },
+    });
+    expect(mutation.errors).toBeUndefined();
+    expect(mutation.data).toEqual({
+      createProduct: { id: '3', name: 'Sofa' },
+    });
+
+    const next = await nextPromise;
+    expect(next.done).toBe(false);
+    expect(next.value.data).toEqual({
+      newProduct: { id: '3', name: 'Sofa' },
+    });
+  }, 15_000);
 });

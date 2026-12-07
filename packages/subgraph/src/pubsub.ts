@@ -1,6 +1,10 @@
 import { defaultFieldResolver, type GraphQLFieldConfig, type GraphQLSchema } from 'graphql';
 import type { PubSub } from '@graphql-hive/pubsub';
-import { applySelection, type PubSubDirectiveArgs } from '@graphql-mesh/json-selection';
+import {
+  applySelection,
+  toPubSubTopicKey,
+  type PubSubDirectiveArgs,
+} from '@graphql-mesh/json-selection';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { getResolverForPubSubOperation } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, MapperKind, mapSchema } from '@graphql-tools/utils';
@@ -99,7 +103,9 @@ function wireFieldPubSub(
               env: processEnv,
             };
             for (const pub of publishArgs) {
-              const topic = stringInterpolator.parse(pub.pubsubTopic, resolverData) as string;
+              const topic = toPubSubTopicKey(
+                stringInterpolator.parse(pub.pubsubTopic, resolverData),
+              );
               const published = pub.selection
                 ? applySelection(pub.selection, payload, {
                     vars: {

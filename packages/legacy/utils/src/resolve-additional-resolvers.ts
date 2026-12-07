@@ -20,7 +20,11 @@ import lodashGet from 'lodash.get';
 import toPath from 'lodash.topath';
 import type { PubSub } from '@graphql-hive/pubsub';
 import { process } from '@graphql-mesh/cross-helpers';
-import { applySelection, type PubSubDirectiveArgs } from '@graphql-mesh/json-selection';
+import {
+  applySelection,
+  toPubSubTopicKey,
+  type PubSubDirectiveArgs,
+} from '@graphql-mesh/json-selection';
 import type { MeshContext } from '@graphql-mesh/runtime';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { type ImportFn, type YamlConfig } from '@graphql-mesh/types';
@@ -340,7 +344,7 @@ export function getResolverForPubSubOperation(
     info: GraphQLResolveInfo,
   ): MaybePromise<AsyncIterator<any>> {
     const resolverData = { root, args, context, info, env: process.env };
-    const topic = stringInterpolator.parse(pubsubTopic, resolverData);
+    const topic = toPubSubTopicKey(stringInterpolator.parse(pubsubTopic, resolverData));
     const ps = context?.pubsub || opts?.pubsub;
     return ps.subscribe(topic)[Symbol.asyncIterator]();
   };
