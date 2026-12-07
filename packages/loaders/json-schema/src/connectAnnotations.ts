@@ -190,6 +190,10 @@ export function tryPromoteIncomingHeaderFromTemplate(interpolated: string): stri
       name.includes(':') ||
       name.includes('|') ||
       name.includes('->') ||
+      // Fallback operators must stay `value:` templates (Connect `from:` is a
+      // plain header name lookup and would not evaluate `??` / `?!`).
+      name.includes('??') ||
+      name.includes('?!') ||
       // `#/0` is a JSON Pointer suffix, not part of the header name.
       name.includes('#')
     ) {

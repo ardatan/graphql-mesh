@@ -30,6 +30,7 @@ describe('Federation Connectors annotations', () => {
         'x-default': '{$request.headers.authorization:anon}',
         'x-modifier': '{$request.headers.authorization|uppercase}',
         'x-pointer': '{$request.headers.x-list#/0}',
+        'x-fallback': '{$request.headers.x ?? $args.token}',
       }),
     ).toEqual([
       { name: 'authorization', from: 'authorization' },
@@ -41,6 +42,7 @@ describe('Federation Connectors annotations', () => {
       { name: 'x-default', value: '{$request.headers.authorization:anon}' },
       { name: 'x-modifier', value: '{$request.headers.authorization|uppercase}' },
       { name: 'x-pointer', value: '{$request.headers.x-list#/0}' },
+      { name: 'x-fallback', value: '{$request.headers.x ?? $args.token}' },
     ]);
   });
 

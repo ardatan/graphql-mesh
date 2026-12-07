@@ -352,7 +352,16 @@ describe('parseInterpolationStrings', () => {
     expect(stringInterpolator.parse('prefix-$("Charles")-suffix', data)).toBe(
       'prefix-Charles-suffix',
     );
-    expect(stringInterpolator.parse('{$request.headers.missing:$(4001)}', data)).toBe('4001');
+    // Expanded `$()` contents are not re-parsed as placeholders.
+    expect(stringInterpolator.parse('prefix-$("a{b}")', { b: 'replacement' })).toBe('prefix-a{b}');
+    expect(stringInterpolator.parse('{$args.missing ?? $( null ) ?? $("default")}', data)).toBe(
+      'default',
+    );
+    expect(stringInterpolator.parse('{$args.missing ?? $("9007199254740993")}', data)).toBe(
+      '9007199254740993',
+    );
+    expect(stringInterpolator.parse('{$args.missing ?? $(42)}', data)).toBe(42);
+    expect(stringInterpolator.parse('{$request.headers.missing:$(4001)}', data)).toBe(4001);
     expect(
       stringInterpolator.parse("{$request.headers['x-tenant']:public}", {
         context: { headers: {} },
@@ -366,6 +375,11 @@ describe('parseInterpolationStrings', () => {
       }),
     ).toBe('abc');
     expect(
+      stringInterpolator.parse('{$args.reference->split("/")->first}', {
+        args: { reference: 'Patient/abc' },
+      }),
+    ).toBe('Patient');
+    expect(
       stringInterpolator.parse(
         '/{$args.reference->split("/")->get(0)}/{$args.reference->split("/")->get(1)}',
         {
@@ -373,6 +387,25 @@ describe('parseInterpolationStrings', () => {
         },
       ),
     ).toBe('/Patient/abc');
+    // Header lookup then full remaining chain (methods with args).
+    expect(
+      stringInterpolator.parse('{$request.headers.authorization->first->split(" ")->get(1)}', {
+        context: { request: { headers: new Headers({ authorization: 'Bearer tok' }) } },
+      }),
+    ).toBe('tok');
+    // Dollar-prefixed chain roots prefer `data.$args` like plain lookups.
+    expect(
+      stringInterpolator.parse('{$args.reference->split("/")->get(0)}', {
+        args: { reference: 'plain/x' },
+        $args: { reference: 'dollar/x' },
+      }),
+    ).toBe('dollar');
+    expect(
+      stringInterpolator.parse('{args.reference->split("/")->get(0)}', {
+        args: { reference: 'plain/x' },
+        $args: { reference: 'dollar/x' },
+      }),
+    ).toBe('plain');
 
     // Legacy `:default` keeps `??` text when the colon appears first.
     expect(stringInterpolator.parse('{missing:what ?? now}', {})).toBe('what ?? now');

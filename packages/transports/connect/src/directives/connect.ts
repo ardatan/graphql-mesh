@@ -239,19 +239,21 @@ export function getConnectArgsFromNode(node: {
  * values like `1?admin=true` cannot break out of a path segment. Leave
  * `encodeValues` off for `@source` baseURL (host/port) and header values.
  *
- * Absolute `http(s)://` values are request targets (e.g. OData `@odata.id`
- * follow-ups in `{$this._odataId}/children`), not path segments - leave them
- * raw so they are not percent-encoded under the source baseURL.
+ * Absolute `http(s)://` values are left raw only when they supply the request
+ * target at the start of the path template (e.g. OData `@odata.id` follow-ups
+ * in `{$this._odataId}/children`). Query / mid-path inserts stay percent-encoded
+ * so URL delimiters in values cannot break out of a component.
  */
 function shouldSkipPathEncode(
   path: string,
   value: string,
   skipEncode?: (path: string) => boolean,
+  options: { atPathStart?: boolean } = {},
 ): boolean {
   if (skipEncode?.(path)) {
     return true;
   }
-  return /^https?:\/\//i.test(value);
+  return !!options.atPathStart && /^https?:\/\//i.test(value);
 }
 
 /** Mesh / Connectors path modifier: `{args.title|preEncoded}` / `{$args.title|preEncoded}`. */
@@ -361,33 +363,43 @@ function resolveTemplate(
     return isEmptyTemplateValue(interpolated) ? '' : stringifyTemplateValue(interpolated);
   }
   // Encode each `{expr}` replacement individually (not the whole URL).
-  // Absolute http(s) values stay raw so they can replace the request URL.
-  const expanded = stringInterpolator.expandOutsideBraces(template);
-  const rules = stringInterpolator.parseRules(expanded);
+  // Parse rules on the raw template so `$("a{b}")` literals are not treated as
+  // placeholders; expand standalone `$()` only in the literal segments.
+  const rules = stringInterpolator.parseRules(template);
   if (!rules.length) {
-    return expanded;
+    return stringInterpolator.expandOutsideBraces(template);
   }
   let result = '';
   let lastIndex = 0;
   for (const rule of rules) {
-    const idx = expanded.indexOf(rule.replace, lastIndex);
+    const idx = template.indexOf(rule.replace, lastIndex);
     if (idx < 0) {
       continue;
     }
-    result += expanded.slice(lastIndex, idx);
+    result += stringInterpolator.expandOutsideBraces(template.slice(lastIndex, idx));
+    const atPathStart = lastIndex === 0 && idx === 0 && result.length === 0;
     const inner = String(rule.replace).slice(1, -1);
     const { path: cleanPath, allowPreEncoded } = splitPathPreEncodedModifier(inner);
     const placeholder = allowPreEncoded ? `{${cleanPath}}` : rule.replace;
-    const value = stringInterpolator.parse(placeholder, interpolateArgs);
+    let value = stringInterpolator.parse(placeholder, interpolateArgs);
+    // Connect path `:default`: null / "" select the default (Mesh sole-placeholder
+    // keeps typed null; empty args without a default still stay empty).
+    if (
+      (value === null || value === '') &&
+      rule.alternativeText != null &&
+      rule.alternativeText !== ''
+    ) {
+      value = stringInterpolator.parse(`{__mesh_missing:${rule.alternativeText}}`, {});
+    }
     if (!isEmptyTemplateValue(value)) {
       const asString = stringifyTemplateValue(value);
-      result += shouldSkipPathEncode(cleanPath, asString, options.skipEncode)
+      result += shouldSkipPathEncode(cleanPath, asString, options.skipEncode, { atPathStart })
         ? asString
         : encodePathTemplateValue(asString, { allowPreEncoded });
     }
     lastIndex = idx + rule.replace.length;
   }
-  result += expanded.slice(lastIndex);
+  result += stringInterpolator.expandOutsideBraces(template.slice(lastIndex));
   return result;
 }
 

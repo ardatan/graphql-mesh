@@ -661,6 +661,58 @@ describe('Federation Connectors HTTP / templates', () => {
     expect(urls[1]).not.toContain('http://127.0.0.1:9999/http');
   });
 
+  it('percent-encodes absolute URLs in query values but not request-target path starts', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "Api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      type Query {
+        lookup(url: String!): String
+          @connect(source: "Api", http: { GET: "/lookup?url={$args.url}" }, selection: "$")
+        item(id: String): String
+          @connect(source: "Api", http: { GET: "/items/{$args.id:unknown}" }, selection: "$")
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return new Response('ok', { headers: { 'content-type': 'text/plain' } });
+      }) as any,
+    });
+    const lookup = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          lookup(url: "https://x/a?b=1&admin=true")
+        }
+      `),
+    });
+    expect(lookup.errors).toBeUndefined();
+    expect(urls[0]).toBe(
+      `http://localhost:3000/lookup?url=${encodeURIComponent('https://x/a?b=1&admin=true')}`,
+    );
+    expect(urls[0]).not.toContain('admin=true');
+
+    urls.length = 0;
+    for (const id of [null, '']) {
+      const result = await execute({
+        schema,
+        document: parse(/* GraphQL */ `
+          query ($id: String) {
+            item(id: $id)
+          }
+        `),
+        variableValues: { id },
+      });
+      expect(result.errors).toBeUndefined();
+    }
+    // null / "" with `:unknown` default still resolve to the default segment.
+    expect(urls.filter(u => u.endsWith('/items/unknown'))).toHaveLength(2);
+  });
+
   it('does not double-encode already percent-encoded path segments when |preEncoded', async () => {
     // Opt-in only: Wiki OpenAPI stamps `|preEncoded` for URI-encoded article titles.
     // Default Apollo encode would turn `%3F` into `%253F`.

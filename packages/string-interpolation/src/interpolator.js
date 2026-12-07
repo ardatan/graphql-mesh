@@ -50,6 +50,31 @@ function matchRequestHeaderName(prop) {
   return null;
 }
 
+/**
+ * Match a `$request.headers…` / `request.headers…` prefix and optional remainder
+ * (`->…` method chain or `#/pointer`). Used when methods with args prevent
+ * `splitArrowMethods` from peeling the key down to a bare header name.
+ */
+function matchRequestHeaderPrefix(key) {
+  // Dotted names stop before `->` / `#` so method chains are not part of the header name.
+  const patterns = [
+    /^(\$?request\.headers)\.([^->#[\].]+)(.*)$/,
+    /^(\$?request\.headers)\['([^'[\]]*)'\](.*)$/,
+    /^(\$?request\.headers)\["([^"[\]]*)"\](.*)$/,
+  ];
+  for (const re of patterns) {
+    const m = re.exec(key);
+    if (!m) continue;
+    const name = m[2];
+    const rest = m[3] || '';
+    if (rest && !rest.startsWith('->') && !rest.startsWith('#')) {
+      continue;
+    }
+    return { name, remainder: rest };
+  }
+  return null;
+}
+
 function isRequestHeadersKey(key) {
   return /^\$?request\.headers(?:\.|\[|$)/.test(key);
 }
@@ -188,7 +213,10 @@ function expandConnectorsLiteralsOutsideBraces(template) {
   return out;
 }
 
-/** `openParen` is the index of `(` in `$(...)`. Returns null when it is not a literal. */
+/**
+ * `openParen` is the index of `(` in `$(...)`. Returns null when it is not a literal.
+ * `quoted` is true for `$("…")` / `$('…')` so numeric contents stay strings.
+ */
 function readConnectorsLiteral(template, openParen) {
   let i = openParen + 1;
   while (isTemplateSpace(template[i])) i++;
@@ -213,13 +241,13 @@ function readConnectorsLiteral(template, openParen) {
     }
     while (isTemplateSpace(template[i])) i++;
     if (template[i] !== ')') return null;
-    return { value, next: i + 1 };
+    return { value, next: i + 1, quoted: true };
   }
   for (const word of ['true', 'false', 'null']) {
     if (!template.startsWith(word, i)) continue;
     let j = i + word.length;
     while (isTemplateSpace(template[j])) j++;
-    if (template[j] === ')') return { value: word, next: j + 1 };
+    if (template[j] === ')') return { value: word, next: j + 1, quoted: false };
   }
   let j = i;
   if (template[j] === '-') j++;
@@ -244,12 +272,13 @@ function readConnectorsLiteral(template, openParen) {
   let end = j;
   while (isTemplateSpace(template[end])) end++;
   if (template[end] !== ')') return null;
-  return { value: template.slice(i, j), next: end + 1 };
+  return { value: template.slice(i, j), next: end + 1, quoted: false };
 }
 
 /**
  * Expand a whole-string `$("x")` / `$(4001)` literal (Mesh `:default` values, fallback RHS).
- * Returns null when `text` is not a single Connectors literal.
+ * Returns null when `text` is not a single Connectors literal; otherwise
+ * `{ value, quoted }` so callers can keep quoted numerics as strings.
  */
 function expandWholeConnectorsLiteral(text) {
   if (text == null) return null;
@@ -257,18 +286,65 @@ function expandWholeConnectorsLiteral(text) {
   if (!trimmed.startsWith('$(')) return null;
   const expanded = readConnectorsLiteral(trimmed, 1);
   if (!expanded || expanded.next !== trimmed.length) return null;
-  return expanded.value;
+  return { value: expanded.value, quoted: !!expanded.quoted };
 }
 
-/** Build JSONSelection vars from Mesh interpolator data. */
-function selectionVarsFromData(data) {
+/**
+ * Typed value for a whole-string Connectors `$()` literal used as a fallback RHS.
+ * Quoted contents stay strings; unquoted null/booleans/numbers use JSON types.
+ */
+function typedConnectorsLiteral(lit) {
+  if (lit.quoted) {
+    return lit.value;
+  }
+  if (lit.value === 'null') return null;
+  if (lit.value === 'true') return true;
+  if (lit.value === 'false') return false;
+  if (JSON_NUMBER_RE.test(lit.value)) return Number(lit.value);
+  return lit.value;
+}
+
+/**
+ * Build JSONSelection vars from Mesh interpolator data.
+ * Dollar-prefixed expressions (`$args…`) prefer `data.$args` then `data.args`
+ * (same as plain lookups); unprefixed `args…` prefer the unprefixed root.
+ */
+function rootKeyPrefixed(key, root) {
+  return (
+    key === root ||
+    key.startsWith(`${root}.`) ||
+    key.startsWith(`${root}[`) ||
+    key.startsWith(`${root}->`)
+  );
+}
+
+function selectionVarsFromData(data, exprKey = '') {
+  const key = String(exprKey).trim();
+  const pick = (plain, dollar) => {
+    if (rootKeyPrefixed(key, dollar) || rootKeyPrefixed(key, `$${plain}`)) {
+      return data[dollar] ?? data[plain];
+    }
+    if (rootKeyPrefixed(key, plain)) {
+      return data[plain] ?? data[dollar];
+    }
+    return data[plain] ?? data[dollar];
+  };
+  const pickThis = () => {
+    if (rootKeyPrefixed(key, '$this')) {
+      return data.$this ?? data.this ?? data.root;
+    }
+    if (rootKeyPrefixed(key, 'this') || rootKeyPrefixed(key, 'root')) {
+      return data.this ?? data.root ?? data.$this;
+    }
+    return data.this ?? data.root ?? data.$this;
+  };
   return {
-    args: data.args ?? data.$args ?? {},
-    thisValue: data.this ?? data.root ?? data.$this,
-    env: data.env ?? data.$env ?? {},
-    context: data.context ?? data.$context,
-    config: data.config ?? data.$config ?? {},
-    batch: data.batch ?? data.$batch,
+    args: pick('args', '$args') ?? {},
+    thisValue: pickThis(),
+    env: pick('env', '$env') ?? {},
+    context: pick('context', '$context'),
+    config: pick('config', '$config') ?? {},
+    batch: pick('batch', '$batch'),
   };
 }
 
@@ -364,11 +440,20 @@ export class Interpolator {
     // Depth and quote aware delimiter scan so braces inside fallback literals
     // (`{$args.v ?? "a{b"}`) and JSON object RHS values stay inside one match.
     // Start/end may be multi-character custom delimiters (`<<` / `>>`).
+    // Skip Connectors `$("…")` / `$(n)` spans so braces inside them are not
+    // treated as Mesh placeholders (`prefix-$("a{b}")` stays literal).
     const start = this.delimiterStart();
     const end = this.delimiterEnd();
     const matches = [];
     let i = 0;
     while (i < str.length) {
+      if (str[i] === '$' && str[i + 1] === '(') {
+        const lit = readConnectorsLiteral(str, i + 1);
+        if (lit) {
+          i = lit.next;
+          continue;
+        }
+      }
       if (!str.startsWith(start, i)) {
         i++;
         continue;
@@ -694,14 +779,14 @@ export class Interpolator {
     if (str == null) {
       return str;
     }
-    // Standalone `$("…")` / `$(42)` outside braces (Connectors path literals).
-    // Literals inside `{…}` stay for `??` / `?!` / `:default` evaluation.
-    const expanded = this.expandOutsideBraces(str);
-    const rules = this.parseRules(expanded);
+    // Parse braced rules on the original string first so `$("a{b}")` contents
+    // are not treated as placeholders. Expand standalone `$()` afterward.
+    const rules = this.parseRules(str);
     if (rules && rules.length > 0) {
-      return this.parseFromRules(expanded, data, rules);
+      const out = this.parseFromRules(str, data, rules);
+      return typeof out === 'string' ? this.expandOutsideBraces(out) : out;
     }
-    return expanded;
+    return this.expandOutsideBraces(str);
   }
 
   parseFromRules(str, data, rules) {
@@ -763,7 +848,7 @@ export class Interpolator {
   /** Expand `$("x")` / `$(4001)` Mesh `:default` text; otherwise return as-is. */
   expandDefaultText(text) {
     const expanded = expandWholeConnectorsLiteral(text);
-    return expanded != null ? expanded : text;
+    return expanded != null ? typedConnectorsLiteral(expanded) : text;
   }
 
   /**
@@ -791,12 +876,42 @@ export class Interpolator {
     if (rule) {
       rule.resolvedSourceKey = key;
     }
-    if (isRequestHeadersKey(key) || matchRequestHeaderName(key) != null) {
-      return applyArrowMethods(arrowMethods, this.applyData(key, data));
+    if (isRequestHeadersKey(key)) {
+      const prefix = matchRequestHeaderPrefix(key);
+      if (prefix) {
+        if (rule) {
+          // Keep header-list formatting for embeds even after method chains.
+          rule.resolvedSourceKey = key.slice(0, key.length - prefix.remainder.length);
+        }
+        let value = getRequestHeaderValues(data, prefix.name);
+        if (prefix.remainder.startsWith('#')) {
+          try {
+            value = JsonPointer.get(value, prefix.remainder.slice(1));
+          } catch (e) {
+            if (e.message.startsWith('Invalid reference')) {
+              value = undefined;
+            } else {
+              throw e;
+            }
+          }
+          return applyArrowMethods(arrowMethods, value);
+        }
+        if (prefix.remainder.startsWith('->')) {
+          // Full remaining chain (including methods with args) via evalPath.
+          return evalPath(`$${prefix.remainder}`, value, {
+            vars: selectionVarsFromData(data, key),
+          });
+        }
+        return applyArrowMethods(arrowMethods, value);
+      }
+      if (matchRequestHeaderName(key) != null) {
+        return applyArrowMethods(arrowMethods, this.applyData(key, data));
+      }
     }
     if (needsConnectorsPathEval(key)) {
-      const vars = selectionVarsFromData(data);
-      return evalPath(toConnectorsEvalPath(key), vars.thisValue ?? {}, { vars });
+      const vars = selectionVarsFromData(data, key);
+      const evaluated = evalPath(toConnectorsEvalPath(key), vars.thisValue ?? {}, { vars });
+      return applyArrowMethods(arrowMethods, evaluated);
     }
     return applyArrowMethods(arrowMethods, this.applyData(key, data));
   }
@@ -823,13 +938,7 @@ export class Interpolator {
       if (rule) {
         rule.resolvedSourceKey = undefined;
       }
-      // Numeric / boolean / null words from `$(…)` stay as their literal text for
-      // embeds; whole-string placeholders may still return typed JSON via below.
-      if (trimmed === '$(null)') return null;
-      if (trimmed === '$(true)') return true;
-      if (trimmed === '$(false)') return false;
-      if (JSON_NUMBER_RE.test(dollarLiteral)) return Number(dollarLiteral);
-      return dollarLiteral;
+      return typedConnectorsLiteral(dollarLiteral);
     }
     // Quoted / JSON literals share parseConnectorsLiteralArg with JSONSelection.
     if (isFallbackLiteral(trimmed)) {
@@ -844,7 +953,7 @@ export class Interpolator {
 
   /**
    * Selection keys referenced from a fallback RHS (and nested coalesce arms),
-   * excluding quoted / JSON literals. Used by getInterpolationKeys.
+   * excluding quoted / JSON / Connectors `$()` literals. Used by getInterpolationKeys.
    */
   collectFallbackSelectionKeys(right) {
     const keys = [];
@@ -856,7 +965,7 @@ export class Interpolator {
         return;
       }
       const trimmed = this.stripPipeModifiers(expr).trim();
-      if (!trimmed || isFallbackLiteral(trimmed)) {
+      if (!trimmed || isFallbackLiteral(trimmed) || expandWholeConnectorsLiteral(trimmed) != null) {
         return;
       }
       const { key } = splitArrowMethods(trimmed);

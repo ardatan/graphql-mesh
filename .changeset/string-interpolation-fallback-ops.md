@@ -23,7 +23,7 @@ X-Tenant: {$request.headers.x-tenant->first:default}
 
 # After (preferred)
 http://{$env.API_HOST ?? "localhost"}
-http://localhost:{$context.headers['x-upstream-port'] ?? 4001}
+http://localhost:{$request.headers['x-upstream-port']->first ?? 4001}
 X-Tenant: {$request.headers.x-tenant->first ?? "default"}
 ```
 

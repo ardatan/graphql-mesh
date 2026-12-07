@@ -74,4 +74,4 @@ token: '{$request.headers.authorization->first}'
 sessionId: '{$request.headers.test->first}'
 ```
 
-OpenAPI / Connect header maps that are a single unmodified dotted `{$request.headers.X}` (or legacy `{context.headers.X}`) promote to Connect `from: "X"`; compound templates, brackets, arrows, `:default`, `|modifier`, and JSON Pointer suffixes stay as `value:` templates. `$response`, `$status`, and `$config` are not supported in Mesh string interpolation.
+OpenAPI / Connect header maps that are a single unmodified dotted `{$request.headers.X}` (or legacy `{context.headers.X}`) promote to Connect `from: "X"`; compound templates, brackets, arrows, `:default`, `|modifier`, `??` / `?!`, and JSON Pointer suffixes stay as `value:` templates. `$response`, `$status`, and `$config` are not supported in Mesh string interpolation.
