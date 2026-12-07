@@ -22,6 +22,8 @@ import {
 } from '@graphql-mesh/json-selection';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import {
+  asGetArgumentValuesVariables,
+  coerceGetVariableValuesResult,
   getDirectiveExtensions,
   getOperationASTFromRequest,
   isAsyncIterable,
@@ -84,56 +86,6 @@ export function getPubsubPublishMetadata(
     }
   }
   return pubsubPublishMetadataMap;
-}
-
-function emptySources(): Record<string, unknown> {
-  return Object.create(null);
-}
-
-/** GraphQL 16 wants a flat map; GraphQL 17 wants `{ coerced, sources }`. */
-function asGetArgumentValuesVariables(variableValues: any): any {
-  if (variableValues == null) {
-    return undefined;
-  }
-  if (versionInfo.major >= 17 && !('coerced' in variableValues)) {
-    return {
-      coerced: variableValues,
-      sources: emptySources(),
-    };
-  }
-  return variableValues;
-}
-
-function coerceGetVariableValuesResult(result: {
-  errors?: readonly any[];
-  coerced?: Record<string, any>;
-  variableValues?: { coerced: Record<string, any>; sources?: any };
-}): any {
-  if (result.errors != null && result.errors.length > 0) {
-    return { errors: result.errors };
-  }
-  if (result.variableValues != null) {
-    return {
-      variableValues: {
-        coerced: result.variableValues.coerced,
-        sources: result.variableValues.sources ?? emptySources(),
-      },
-    };
-  }
-  if (result.coerced != null) {
-    return {
-      variableValues: {
-        coerced: result.coerced,
-        sources: emptySources(),
-      },
-    };
-  }
-  return {
-    variableValues: {
-      coerced: Object.create(null),
-      sources: emptySources(),
-    },
-  };
 }
 
 function fieldArgsQueueKey(typeName: string, fieldName: string): string {
@@ -209,7 +161,8 @@ function collectPublishArgsQueues(
         getArgumentValues(
           fieldDef,
           fieldNode,
-          asGetArgumentValuesVariables(variableValuesForArgs),
+          // Flat map (GraphQL 16) or `{ coerced, sources }` (GraphQL 17).
+          asGetArgumentValuesVariables(variableValuesForArgs as Record<string, unknown>),
         ) as Record<string, unknown>,
       );
     } catch {

@@ -31,13 +31,13 @@ import {
   UNPATHED_ERRORS_SYMBOL,
 } from '@graphql-tools/delegate';
 import {
+  asGetArgumentValuesVariables,
   collectFields,
   getDefinedRootType,
   isDangerousObjectKey,
   shouldIncludeNode,
   type ExecutionResult,
 } from '@graphql-tools/utils';
-import { asGetArgumentValuesVariables } from '../variableValues.js';
 import { getHydratedSlotSource } from './execute/hydrateEventPayload.js';
 import { resolveAbstractObjectTypeSync } from './execute/resolveAbstractType.js';
 import {

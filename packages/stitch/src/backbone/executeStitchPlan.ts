@@ -45,6 +45,7 @@ import {
 // annotateExternalObject's Object.defineProperties on large entity lists.
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import {
+  asGetArgumentValuesVariables,
   getDefinedRootType,
   getDirectiveExtensions,
   isDangerousObjectKey,
@@ -55,7 +56,6 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../getStitchingInfo.js';
-import { asGetArgumentValuesVariables } from '../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import {
   bindContextSelectionPathForFlattenPath,

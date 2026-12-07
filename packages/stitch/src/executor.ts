@@ -13,6 +13,7 @@ import {
 import { delegateToSchema, getVariableValues, isSubschemaConfig } from '@graphql-tools/delegate';
 import { getFragmentsFromDocument } from '@graphql-tools/executor';
 import {
+  asGetArgumentValuesVariables,
   collectFields,
   getDefinedRootType,
   getOperationASTFromRequest,
@@ -20,7 +21,6 @@ import {
   type ExecutionRequest,
 } from '@graphql-tools/utils';
 import { getStitchingInfo } from './getStitchingInfo.js';
-import { asGetArgumentValuesVariables } from './variableValues.js';
 
 /**
  * Creates an executor that uses the schema created by stitching together multiple subschemas.
