@@ -4,7 +4,6 @@ import {
   getVariableValues,
   isObjectType,
   Kind,
-  versionInfo,
   type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLField,
@@ -16,11 +15,12 @@ import {
 } from 'graphql';
 import { process } from '@graphql-mesh/cross-helpers';
 import {
-  applySelection,
+  applyPubSubSelection,
   toPubSubTopicKey,
   type PubSubDirectiveArgs,
 } from '@graphql-mesh/json-selection';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
+import { variableValuesForGetArgumentValues } from '@graphql-mesh/utils';
 import {
   asGetArgumentValuesVariables,
   coerceGetVariableValuesResult,
@@ -124,8 +124,7 @@ function collectPublishArgsQueues(
   if ('errors' in normalized) {
     return queues;
   }
-  const variableValuesForArgs =
-    versionInfo.major >= 17 ? normalized.variableValues : normalized.variableValues.coerced;
+  const variableValuesForArgs = variableValuesForGetArgumentValues(normalized);
 
   const rootTypeName =
     operation.operation === 'mutation'
@@ -161,7 +160,6 @@ function collectPublishArgsQueues(
         getArgumentValues(
           fieldDef,
           fieldNode,
-          // Flat map (GraphQL 16) or `{ coerced, sources }` (GraphQL 17).
           asGetArgumentValuesVariables(variableValuesForArgs as Record<string, unknown>),
         ) as Record<string, unknown>,
       );
@@ -247,13 +245,9 @@ function buildPubsubPublishVisitor(
           const topic = toPubSubTopicKey(stringInterpolator.parse(pubsubTopic, resolverData));
           const payload =
             selection != null && selection !== ''
-              ? applySelection(selection, value, {
-                  vars: {
-                    args,
-                    thisValue: value,
-                    env: process.env as Record<string, string | undefined>,
-                    context: request.context,
-                  },
+              ? applyPubSubSelection(selection, value, {
+                  args,
+                  context: request.context,
                 })
               : value;
           const maybePromise = pubsub.publish(topic, payload);

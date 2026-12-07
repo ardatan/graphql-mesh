@@ -1,15 +1,12 @@
 import type { GraphQLField } from 'graphql';
 import type { PubSub } from '@graphql-hive/pubsub';
-import type { PubSubDirectiveArgs } from '@graphql-mesh/json-selection';
+import type { PubSubOperationDirectiveArgs } from '@graphql-mesh/json-selection';
 import { getResolverForPubSubOperation } from '@graphql-mesh/utils';
 
 type ProcessPubSubOperationAnnotationsOpts = {
   field: GraphQLField<any, any>;
   globalPubsub: PubSub;
-} & PubSubDirectiveArgs & {
-    filterBy?: string;
-    result?: string;
-  };
+} & PubSubOperationDirectiveArgs;
 
 export function processPubSubOperationAnnotations({
   field,

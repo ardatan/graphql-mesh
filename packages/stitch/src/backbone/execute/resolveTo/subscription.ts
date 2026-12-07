@@ -13,7 +13,7 @@ import {
   type GraphQLResolveInfo,
   type GraphQLSchema,
 } from 'graphql';
-import { applySelection, toPubSubTopicKey } from '@graphql-mesh/json-selection';
+import { applyPubSubSelection, toPubSubTopicKey } from '@graphql-mesh/json-selection';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { getGraphQLResolveInfo, type StitchingInfo } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
@@ -124,16 +124,9 @@ function projectPubSubPayload(
   contextValue: unknown,
 ): unknown {
   if (node.selection) {
-    return applySelection(node.selection, payload, {
-      vars: {
-        args,
-        thisValue: payload,
-        env: (typeof process !== 'undefined' ? process.env : {}) as Record<
-          string,
-          string | undefined
-        >,
-        context: contextValue,
-      },
+    return applyPubSubSelection(node.selection, payload, {
+      args,
+      context: contextValue,
     });
   }
   return extractPubSubResult(payload, node.result);

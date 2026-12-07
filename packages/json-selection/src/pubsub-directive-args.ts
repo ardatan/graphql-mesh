@@ -1,12 +1,23 @@
+import { applySelection } from './selection.js';
+import type { JSONSelectionExtras } from './types.js';
+
 /**
  * Args shared by Mesh `@pubsubOperation` and `@pubsubPublish`
  * (required `pubsubTopic`, optional `subgraph`, optional JSONSelection `selection`).
- * Legacy `filterBy` / `result` stay on the operation helpers that still read them.
  */
 export type PubSubDirectiveArgs = {
   pubsubTopic: string;
   subgraph?: string;
   selection?: string;
+};
+
+/**
+ * Operation / topic-transport args: shared directive fields plus legacy
+ * `@pubsubOperation` / `@resolveTo(pubsubTopic:)` `filterBy` and `result`.
+ */
+export type PubSubOperationDirectiveArgs = PubSubDirectiveArgs & {
+  filterBy?: string;
+  result?: string;
 };
 
 /**
@@ -27,4 +38,43 @@ export function toPubSubTopicKey(topic: unknown): string {
     return JSON.stringify(topic);
   }
   return String(topic);
+}
+
+function defaultPubSubEnv(): Record<string, string | undefined> {
+  return typeof process !== 'undefined' ? (process.env as Record<string, string | undefined>) : {};
+}
+
+/**
+ * JSONSelection extras for pubsub `selection` (publish payload or subscribe
+ * resolve): `$args`, `$this` = payload, `$env`, `$context`.
+ */
+export function pubSubSelectionExtras(
+  payload: unknown,
+  opts: {
+    args?: Record<string, any> | null;
+    context?: unknown;
+    env?: Record<string, string | undefined>;
+  } = {},
+): JSONSelectionExtras {
+  return {
+    vars: {
+      args: opts.args ?? {},
+      thisValue: payload,
+      env: opts.env ?? defaultPubSubEnv(),
+      context: opts.context,
+    },
+  };
+}
+
+/** Apply a pubsub JSONSelection `selection` string to a bus / field payload. */
+export function applyPubSubSelection(
+  selection: string,
+  payload: unknown,
+  opts?: {
+    args?: Record<string, any> | null;
+    context?: unknown;
+    env?: Record<string, string | undefined>;
+  },
+): unknown {
+  return applySelection(selection, payload, pubSubSelectionExtras(payload, opts));
 }

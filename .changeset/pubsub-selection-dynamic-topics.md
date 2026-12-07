@@ -13,7 +13,8 @@ Add optional JSONSelection `selection` on `@pubsubPublish` / `@pubsubOperation`,
 ### What changed
 
 - Spec `pubsub/v0.1`: both directives take required `pubsubTopic: String!` and optional `selection: String` (and optional `subgraph`).
-- Shared `PubSubDirectiveArgs` (`pubsubTopic`, `subgraph?`, `selection?`) lives in `@graphql-mesh/json-selection` and is imported by utils / subgraph / stitch / connect / Mesh runtime.
+- Shared `PubSubDirectiveArgs` / `PubSubOperationDirectiveArgs` and `applyPubSubSelection` / `toPubSubTopicKey` live in `@graphql-mesh/json-selection` and are imported by utils / subgraph / stitch / connect / Mesh runtime.
+- Mesh utils export `variableValuesForGetArgumentValues` for the shared GraphQL 16/17 `getArgumentValues` shaping used by root-field arg collection and Mesh runtime publish (GQL16 stays a flat map).
 - `@pubsubPublish`: after the field resolves, optional `selection` shapes the bus payload; `pubsubTopic` is interpolated with Mesh string templates (`{$args}`, `{$context}`, `{$env}`, `{$request.headers}`, `??` / `?!`). The GraphQL response still returns the original field value.
 - `@pubsubOperation`: optional `selection` maps the bus payload to the field value (wins over legacy `result` when both are set). Topic interpolation is unchanged.
 - Runtime paths: Mesh utils `getResolverForPubSubOperation`, subgraph `wirePubSubDirectives`, Mesh runtime publish wrap, Connect transport, and stitch Subscription hops.

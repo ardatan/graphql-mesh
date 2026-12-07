@@ -1,25 +1,15 @@
 import { defaultFieldResolver, type GraphQLFieldConfig, type GraphQLSchema } from 'graphql';
 import type { PubSub } from '@graphql-hive/pubsub';
 import {
-  applySelection,
+  applyPubSubSelection,
   toPubSubTopicKey,
   type PubSubDirectiveArgs,
+  type PubSubOperationDirectiveArgs,
 } from '@graphql-mesh/json-selection';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { getResolverForPubSubOperation } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, MapperKind, mapSchema } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
-
-const processEnv =
-  typeof process !== 'undefined'
-    ? (process.env as Record<string, string | undefined>)
-    : ({} as Record<string, string | undefined>);
-
-/** Operation-only legacy args still read by `getResolverForPubSubOperation`. */
-type PubSubFieldDirectiveArgs = PubSubDirectiveArgs & {
-  filterBy?: string;
-  result?: string;
-};
 
 /**
  * Wire Mesh `@pubsubOperation` / `@pubsubPublish` when a `pubsub` instance is
@@ -57,7 +47,7 @@ function wireFieldPubSub(
   pubsub: PubSub,
 ): GraphQLFieldConfig<any, any> {
   const dirs = getDirectiveExtensions<{
-    pubsubOperation: PubSubFieldDirectiveArgs;
+    pubsubOperation: PubSubOperationDirectiveArgs;
     pubsubPublish: PubSubDirectiveArgs;
   }>(fieldConfig, schema);
 
@@ -100,21 +90,14 @@ function wireFieldPubSub(
               args,
               context,
               info,
-              env: processEnv,
+              env: typeof process !== 'undefined' ? process.env : {},
             };
             for (const pub of publishArgs) {
               const topic = toPubSubTopicKey(
                 stringInterpolator.parse(pub.pubsubTopic, resolverData),
               );
               const published = pub.selection
-                ? applySelection(pub.selection, payload, {
-                    vars: {
-                      args: args ?? {},
-                      thisValue: payload,
-                      env: processEnv,
-                      context,
-                    },
-                  })
+                ? applyPubSubSelection(pub.selection, payload, { args, context })
                 : payload;
               const job = pubsub.publish(topic, published);
               if (isPromise(job)) {

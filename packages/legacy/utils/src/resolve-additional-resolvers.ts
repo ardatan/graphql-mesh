@@ -21,9 +21,9 @@ import toPath from 'lodash.topath';
 import type { PubSub } from '@graphql-hive/pubsub';
 import { process } from '@graphql-mesh/cross-helpers';
 import {
-  applySelection,
+  applyPubSubSelection,
   toPubSubTopicKey,
-  type PubSubDirectiveArgs,
+  type PubSubOperationDirectiveArgs,
 } from '@graphql-mesh/json-selection';
 import type { MeshContext } from '@graphql-mesh/runtime';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
@@ -297,10 +297,8 @@ function generateValuesFromResultsByKey(
   };
 }
 
-export interface PubSubOperationOptions extends PubSubDirectiveArgs {
+export interface PubSubOperationOptions extends PubSubOperationDirectiveArgs {
   pubsub?: PubSub;
-  filterBy?: string;
-  result?: string;
 }
 
 /**
@@ -317,13 +315,9 @@ export function mapPubSubPayload(
   },
 ): unknown {
   if (opts.selection) {
-    return applySelection(opts.selection, payload, {
-      vars: {
-        args: opts.args ?? {},
-        thisValue: payload,
-        env: process.env as Record<string, string | undefined>,
-        context: opts.context,
-      },
+    return applyPubSubSelection(opts.selection, payload, {
+      args: opts.args,
+      context: opts.context,
     });
   }
   if (opts.valuesFromResults) {
