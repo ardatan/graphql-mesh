@@ -13,11 +13,12 @@ import { processDirectives, type ProcessDirectiveArgs } from './directives/proce
  *
  * @example
  * ```ts
- * // timeout + queryStringOptions reach `@connect` resolvers via processDirectives.
- * // Prefer baking query params into `@source` / field mappings; see `queryParams`.
+ * // timeout + queryStringOptions + config reach `@connect` via processDirectives.
+ * // Prefer baking static query params into `@source` / field mappings; see `queryParams`.
  * {
  *   timeout: 30_000,
  *   queryStringOptions: { arrayFormat: 'repeat' },
+ *   config: { tenant: 'acme' },
  * }
  * ```
  */
@@ -42,6 +43,16 @@ export interface ConnectTransportOptions {
    * @example { arrayFormat: 'brackets', allowDots: true }
    */
   queryStringOptions?: any;
+  /**
+   * Arbitrary map exposed as `$config` in Connect HTTP templates and JSON Selection.
+   * Use `$config.tenant` (with the `$`); bare `config.tenant` reads a response-body
+   * field named `config`, not this map. Read from `transportEntry.options.config`.
+   * Prefer the runtime transport entry for secrets — `@transport(options: { config })`
+   * literals are serialized into composed supergraph SDL.
+   *
+   * @example { tenant: 'acme' }
+   */
+  config?: Record<string, any>;
 }
 
 const transport: Transport<ConnectTransportOptions> = {

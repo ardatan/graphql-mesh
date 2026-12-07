@@ -39,10 +39,14 @@ import { coerceXmlLeafForGraphQLType, unwrapXmlScalarLeaf } from './xmlCodec.js'
  * import { processDirectives } from '@graphql-mesh/transport-connect';
  *
  * // HTTP base URL / headers / query come from `@source` / `@connect` on the schema.
- * // processDirectives forwards timeout + queryStringOptions (+ odata opts) only.
+ * // processDirectives forwards timeout + queryStringOptions + config (+ odata opts).
+ * // Non-secret `config` values can live on `@transport(options: { config })`, but
+ * // literal directive options are serialized into composed supergraph SDL — put
+ * // secrets on the runtime transport entry (`transportEntry.options.config`) instead.
  * const executable = processDirectives(schema, {
  *   globalFetch: fetch,
  *   timeout: 30_000,
+ *   config: { tenant: 'acme' },
  * });
  * ```
  */
@@ -89,6 +93,19 @@ export interface ProcessDirectiveArgs {
    * @example { arrayFormat: 'repeat' }
    */
   queryStringOptions?: any;
+  /**
+   * Arbitrary map exposed as `$config` in Connect HTTP templates and JSON Selection.
+   * Use `$config.tenant` (with the `$`); bare `config.tenant` reads a `config` field
+   * from the response / selection root, not this map.
+   *
+   * Hive Gateway / Mesh users typically set non-secret values on the subgraph
+   * transport entry (`transportEntry.options.config`). Prefer that runtime path for
+   * secrets: `@transport(options: { config })` literals are serialized into composed
+   * supergraph SDL. `getSubgraphExecutor` spreads `transportEntry.options` into this call.
+   *
+   * @example { tenant: 'acme' }
+   */
+  config?: Record<string, any>;
 }
 
 export function processDirectives(
@@ -134,14 +151,20 @@ export function processDirectives(
   // Options arrive via join / Mesh `@transport(options:)` or `extraGlobalOptions`
   // from getSubgraphExecutor / loadGraphQLSchema* (bare connect has no transport).
   const transportOpts = getTransportOptions<ConnectTransportDirectiveOptions>(currDirective);
+  // Do not let an explicit `config: undefined` from process args wipe `@transport` config.
+  const { config: processConfig, ...restExtraGlobalOptions } = extraGlobalOptions;
   const globalOptions = {
     endpoint: sourceDirective?.http?.baseURL ?? currDirective?.location,
     operationHeaders: sourceHeaders ?? currDirective?.headers,
     queryParams: transportOpts.queryParams,
     queryStringOptions: transportOpts.queryStringOptions,
     timeout: transportOpts.timeout,
-    ...extraGlobalOptions,
+    config: transportOpts.config,
+    ...restExtraGlobalOptions,
   };
+  if (processConfig !== undefined) {
+    globalOptions.config = processConfig;
+  }
   // Wire @connect resolvers (Federation Connectors).
   // HTTP headers come from `@source` / `@connect` only (WSDL emit already bakes yaml
   // operationHeaders into `@source`); no separate runtime header bag.
@@ -164,6 +187,8 @@ export function processDirectives(
     log,
     timeout: globalOptions.timeout,
     queryStringOptions: globalOptions.queryStringOptions,
+    // `$config` from `@transport(options: { config })` / transportEntry.options.config
+    config: globalOptions.config,
     preserveExistingFieldResolvers,
     // Mirror `@transport(options: { odata: … })` under connect opts.
     // Batch root URL comes from `@source` http.baseURL (see processConnectDirectives).

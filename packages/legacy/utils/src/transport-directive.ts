@@ -75,6 +75,13 @@ export type ConnectTransportDirectiveOptions = {
   timeout?: number;
   queryParams?: Record<string, string>;
   queryStringOptions?: Record<string, any>;
+  /**
+   * Arbitrary map exposed as `$config` in Connect HTTP templates and JSON Selection
+   * (use `$config.…`; bare `config.…` is a response-body path). Prefer runtime
+   * `transportEntry.options.config` for secrets — `@transport(options: { config })`
+   * literals are serialized into composed supergraph SDL.
+   */
+  config?: Record<string, any>;
   /** Present when the subgraph was loaded from OData. */
   odata?: ODataTransportOptions;
 };
