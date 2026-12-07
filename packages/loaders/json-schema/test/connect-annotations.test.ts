@@ -31,6 +31,7 @@ describe('Federation Connectors annotations', () => {
         'x-modifier': '{$request.headers.authorization|uppercase}',
         'x-pointer': '{$request.headers.x-list#/0}',
         'x-fallback': '{$request.headers.x ?? $args.token}',
+        'x-padded': '{$request.headers.authorization }',
       }),
     ).toEqual([
       { name: 'authorization', from: 'authorization' },
@@ -43,6 +44,7 @@ describe('Federation Connectors annotations', () => {
       { name: 'x-modifier', value: '{$request.headers.authorization|uppercase}' },
       { name: 'x-pointer', value: '{$request.headers.x-list#/0}' },
       { name: 'x-fallback', value: '{$request.headers.x ?? $args.token}' },
+      { name: 'x-padded', value: '{$request.headers.authorization }' },
     ]);
   });
 

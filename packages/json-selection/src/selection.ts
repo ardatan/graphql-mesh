@@ -17,8 +17,15 @@ export function evalConnectorsVarExpr(expr: string, vars: JSONSelectionVars): an
     }
   }
   // Method chains share `evalPath` (match / get / joinNotNull / jsonStringify / toString / …).
+  // `$` / `$.x` in match arms use the same root as the left operand (`$args…` → args,
+  // `$this…` → thisValue) so queryParams keep historical `$.field` semantics.
   if (splitConnectorsMethodCall(trimmed)) {
-    return evalPath(trimmed, vars.thisValue ?? {}, { vars });
+    const root = trimmed.startsWith('$args')
+      ? (vars.args ?? {})
+      : trimmed.startsWith('$this')
+        ? (vars.thisValue ?? {})
+        : (vars.thisValue ?? vars.args ?? {});
+    return evalPath(trimmed, root, { vars });
   }
   if (trimmed.startsWith('$')) {
     return lookupVar(trimmed, vars);
@@ -200,10 +207,11 @@ export function evalPath(path: string, root: any, extras: JSONSelectionExtras): 
   if (path === '$status') return extras.status;
   // Bare `$args.x` / `$this.y` (no `->method`) - look up via vars. Method chains like
   // `$args.ids->first` fall through so `first`/`map`/`filter` handlers below still run;
-  // their left operand then hits this branch.
+  // their left operand then hits this branch. Ignore `->` inside quoted keys
+  // (`$args.input["a->b"]`) so those still resolve via vars.
   if (
     extras.vars &&
-    !path.includes('->') &&
+    !splitConnectorsMethodCall(path) &&
     /^\$args\b|^\$this\b|^\$env\b|^\$context\b|^\$batch\b|^\$config\b/.test(path)
   ) {
     return evalConnectorsVarExpr(path, extras.vars);

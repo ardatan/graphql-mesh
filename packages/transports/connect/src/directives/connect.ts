@@ -32,8 +32,7 @@ import {
   type ConnectSelectionExtras,
 } from '@graphql-mesh/json-selection';
 import {
-  headerValuesFromFetchHeaders,
-  headerValuesFromPlainObject,
+  resolveIncomingHeaderFromContext,
   stringInterpolator,
 } from '@graphql-mesh/string-interpolation';
 import type { MeshFetch, MeshFetchRequestInit } from '@graphql-mesh/types';
@@ -335,15 +334,6 @@ function isEmptyTemplateValue(value: unknown): boolean {
  * lives in `@graphql-mesh/string-interpolation`. This wrapper only applies Connect
  * path/query percent-encoding and the `|preEncoded` opt-in.
  */
-/**
- * Connect HTTP templates historically accepted `{$root…}` as the parent object
- * (same as `{$this…}`). Shared interpolator treats `$this` / `root` only — rewrite
- * `$root` before evaluation so existing connectors keep working.
- */
-function normalizeConnectRootAlias(template: string): string {
-  return template.replace(/\{\$root\b/g, '{$this');
-}
-
 function resolveTemplate(
   template: string,
   vars: {
@@ -358,7 +348,6 @@ function resolveTemplate(
   if (!template) {
     return '';
   }
-  const normalizedTemplate = normalizeConnectRootAlias(template);
   const interpolateArgs = {
     args: vars.args,
     context: vars.context,
@@ -369,7 +358,7 @@ function resolveTemplate(
   };
   if (!options.encodeValues) {
     // Drop Connect-only `|preEncoded` before the shared interpolator (unknown modifier).
-    const withoutPreEncoded = normalizedTemplate.replace(
+    const withoutPreEncoded = template.replace(
       new RegExp(`\\|${PATH_PRE_ENCODED_MODIFIER}(?=[}:]|$)`, 'g'),
       '',
     );
@@ -379,21 +368,19 @@ function resolveTemplate(
   // Encode each `{expr}` replacement individually (not the whole URL).
   // Parse rules on the raw template so `$("a{b}")` literals are not treated as
   // placeholders; expand standalone `$()` only in the literal segments.
-  const rules = stringInterpolator.parseRules(normalizedTemplate);
+  const rules = stringInterpolator.parseRules(template);
   if (!rules.length) {
-    return stringInterpolator.expandOutsideBraces(normalizedTemplate);
+    return stringInterpolator.expandOutsideBraces(template);
   }
   let result = '';
   let lastIndex = 0;
   for (const rule of rules) {
     const idx =
-      typeof rule.index === 'number'
-        ? rule.index
-        : normalizedTemplate.indexOf(rule.replace, lastIndex);
+      typeof rule.index === 'number' ? rule.index : template.indexOf(rule.replace, lastIndex);
     if (idx < 0 || idx < lastIndex) {
       continue;
     }
-    result += stringInterpolator.expandOutsideBraces(normalizedTemplate.slice(lastIndex, idx));
+    result += stringInterpolator.expandOutsideBraces(template.slice(lastIndex, idx));
     const atPathStart = lastIndex === 0 && idx === 0 && result.length === 0;
     const inner = String(rule.replace).slice(1, -1);
     const { path: cleanPath, allowPreEncoded } = splitPathPreEncodedModifier(inner);
@@ -421,7 +408,7 @@ function resolveTemplate(
     }
     lastIndex = idx + rule.replace.length;
   }
-  result += stringInterpolator.expandOutsideBraces(normalizedTemplate.slice(lastIndex));
+  result += stringInterpolator.expandOutsideBraces(template.slice(lastIndex));
   return result;
 }
 
@@ -467,11 +454,16 @@ function applyQueryParams(
   const params: Record<string, any> = {};
   for (const [key, expr] of entries) {
     const trimmed = expr.trim();
-    // Braced Mesh templates need Connect resolveTemplate (`$root`, `:default`);
-    // unbraced `$args…` / quoted statics share json-selection `evalConnectorsExpr`.
-    let value = trimmed.includes('{')
-      ? resolveTemplate(trimmed, { ...vars, config: {} })
-      : evalConnectorsExpr(trimmed, vars);
+    // Complete `$()` literals (incl. `$({"x":1})`) must hit evalConnectorsExpr before
+    // the braced-template check; Mesh `{…}` placeholders stay on resolveTemplate.
+    let value: any;
+    if (trimmed.startsWith('$(')) {
+      value = evalConnectorsExpr(trimmed, vars);
+    } else if (trimmed.includes('{')) {
+      value = resolveTemplate(trimmed, { ...vars, config: {} });
+    } else {
+      value = evalConnectorsExpr(trimmed, vars);
+    }
     if (value == null) continue;
     // Recover oneOf / sanitized input shapes before serializing
     const argNameMatch = expr.match(/(?:\$args|\{args)\.(\w+)/);
@@ -579,42 +571,6 @@ function parseQueryParamsEntries(selection: string): Array<[string, string]> {
     entries.push([key, expr]);
   }
   return entries;
-}
-
-/**
- * Resolve Connect `from:` header names in the same order as Mesh
- * `{$request.headers.*}` interpolation: Fetch `context.request.headers` first,
- * then plain-object `context.request.headers`, then plain `context.headers`
- * (case-insensitive for plain objects). Uses shared SI header helpers; empty
- * Fetch strings still fall through (Connect `from:` treats them as missing).
- */
-function resolveIncomingHeaderFromContext(context: any, headerName: string): string | undefined {
-  if (context == null || typeof context !== 'object') {
-    return undefined;
-  }
-  const requestHeaders = context.request?.headers;
-  if (requestHeaders != null && typeof requestHeaders.get === 'function') {
-    const fromFetch = headerValuesFromFetchHeaders(requestHeaders, headerName);
-    const joined = joinHeaderValues(fromFetch);
-    // Empty string from Fetch is missing — fall through to plain context.headers.
-    if (joined != null && joined !== '') {
-      return joined;
-    }
-  } else if (requestHeaders != null && typeof requestHeaders === 'object') {
-    const fromRequestPlain = joinHeaderValues(headerValuesFromPlainObject(requestHeaders, headerName));
-    if (fromRequestPlain != null) {
-      return fromRequestPlain;
-    }
-  }
-  return joinHeaderValues(headerValuesFromPlainObject(context.headers, headerName));
-}
-
-/** Match Mesh header-list stringifying: join with `", "`; empty lists are missing. */
-function joinHeaderValues(values: unknown[]): string | undefined {
-  if (!Array.isArray(values) || values.length === 0) {
-    return undefined;
-  }
-  return values.join(', ');
 }
 
 function applyHeaders(

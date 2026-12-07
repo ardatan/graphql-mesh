@@ -36,4 +36,6 @@ export {
   getRequestHeaderValues,
   headerValuesFromFetchHeaders,
   headerValuesFromPlainObject,
-} from './interpolator.js';
+  joinHeaderValues,
+  resolveIncomingHeaderFromContext,
+} from './request-headers.js';

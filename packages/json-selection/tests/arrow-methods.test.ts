@@ -33,9 +33,8 @@ describe('splitArrowMethods / applyArrowMethods', () => {
 
 describe('evalPath / evalConnectorsVarExpr shared methods', () => {
   it('routes varExpr method chains through evalPath including ->last', async () => {
-    const { evalConnectorsExpr, evalConnectorsVarExpr, evalPath } = await import(
-      '../src/selection.js'
-    );
+    const { evalConnectorsExpr, evalConnectorsVarExpr, evalPath } =
+      await import('../src/selection.js');
     const vars = {
       args: { ids: [1, null, 2], arr: [10, 20], flag: true },
       thisValue: {},
@@ -51,6 +50,23 @@ describe('evalPath / evalConnectorsVarExpr shared methods', () => {
     expect(evalConnectorsExpr('"static"', vars)).toBe('static');
     expect(evalConnectorsExpr("'static'", vars)).toBe('static');
     expect(evalConnectorsExpr('bare', vars)).toBe('bare');
+  });
+
+  it('preserves quoted -> inside variable keys and match-arm $ root for $args', async () => {
+    const { evalConnectorsExpr, evalConnectorsVarExpr, evalPath } =
+      await import('../src/selection.js');
+    const vars = {
+      args: { input: { 'a->b': ['x', 'y'] }, flag: true, agent: 'alice' },
+      thisValue: {},
+      env: {},
+      context: {},
+    };
+    expect(evalPath('$args.input["a->b"]', {}, { vars })).toEqual(['x', 'y']);
+    expect(evalConnectorsVarExpr('$args.input["a->b"]->joinNotNull(",")', vars)).toBe('x,y');
+    expect(evalConnectorsExpr('$args.flag->match([true, $.agent], [@, "none"])', vars)).toBe(
+      'alice',
+    );
+    expect(evalConnectorsExpr('$({"x":1})', vars)).toEqual({ x: 1 });
   });
 });
 

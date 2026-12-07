@@ -2,6 +2,7 @@ import {
   getRequestHeaderValues,
   headerValuesFromPlainObject,
   Interpolator,
+  resolveIncomingHeaderFromContext,
   stringInterpolator,
   toConnectPathTemplate,
 } from '../src/index.js';
@@ -366,12 +367,12 @@ describe('parseInterpolationStrings', () => {
     );
     // Inserted values that look like `$()` stay literal; only template-authored
     // spans outside braces expand.
-    expect(
-      stringInterpolator.parse('{$args.token}', { args: { token: '$("42")' } }),
-    ).toBe('$("42")');
-    expect(
-      stringInterpolator.parse('Bearer {$args.token}', { args: { token: '$("42")' } }),
-    ).toBe('Bearer $("42")');
+    expect(stringInterpolator.parse('{$args.token}', { args: { token: '$("42")' } })).toBe(
+      '$("42")',
+    );
+    expect(stringInterpolator.parse('Bearer {$args.token}', { args: { token: '$("42")' } })).toBe(
+      'Bearer $("42")',
+    );
     expect(stringInterpolator.parse('prefix-$("pet")', {})).toBe('prefix-pet');
     expect(stringInterpolator.parse('{$args.missing ?? $( null ) ?? $("default")}', data)).toBe(
       'default',
@@ -394,15 +395,30 @@ describe('parseInterpolationStrings', () => {
         args: { ids: ['a', null, 'b'] },
       }),
     ).toBe('a,b');
-    expect(stringInterpolator.parse('{$args.flag->jsonStringify()}', { args: { flag: true } })).toBe(
-      'true',
-    );
+    expect(
+      stringInterpolator.parse('{$args.flag->jsonStringify()}', { args: { flag: true } }),
+    ).toBe('true');
     expect(stringInterpolator.parse('{$args.n->toString()}', { args: { n: 7 } })).toBe('7');
     expect(
       stringInterpolator.parse('{$args.flag->match([true, "yes"], [@, "no"])}', {
         args: { flag: false },
       }),
     ).toBe('no');
+    // `$this` method chains must use the same parent as unchained `$this` (Mesh `root`).
+    expect(
+      stringInterpolator.parse('{$this.reference}', {
+        root: { reference: 'Patient/abc' },
+        this: { reference: 'Device/xyz' },
+      }),
+    ).toBe('Patient/abc');
+    expect(
+      stringInterpolator.parse('{$this.reference->split("/")->get(0)}', {
+        root: { reference: 'Patient/abc' },
+        this: { reference: 'Device/xyz' },
+      }),
+    ).toBe('Patient');
+    // Double-quoted Connectors literals decode JSON escapes (shared with JSONSelection).
+    expect(stringInterpolator.parse('{$args.missing ?? $("a\\u0062")}', {})).toBe('ab');
     expect(
       stringInterpolator.parse('{$args.reference->split("/")->get(1)}', {
         args: { reference: 'Patient/abc' },
@@ -546,6 +562,15 @@ describe('parseInterpolationStrings', () => {
     expect(
       getRequestHeaderValues({ context: { headers: { 'x-tenant': ['a', 'b'] } } }, 'x-tenant'),
     ).toEqual(['a', 'b']);
+    expect(
+      resolveIncomingHeaderFromContext(
+        {
+          request: { headers: new Headers({ authorization: '' }) },
+          headers: { authorization: 'from-plain' },
+        },
+        'authorization',
+      ),
+    ).toBe('from-plain');
     expect(toConnectPathTemplate('{args.id}/{root.name}/{request.headers.x}')).toBe(
       '{$args.id}/{$this.name}/{$request.headers.x}',
     );

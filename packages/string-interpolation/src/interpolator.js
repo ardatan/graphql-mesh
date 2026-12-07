@@ -10,6 +10,11 @@ import {
   splitFallbackOperator,
 } from '@graphql-mesh/json-selection';
 import { defaultModifiers } from './modifiers/index.js';
+import {
+  getRequestHeaderValues,
+  headerValuesFromFetchHeaders,
+  headerValuesFromPlainObject,
+} from './request-headers.js';
 import { defaultOptions } from './statics/DefaultOptions.js';
 
 /** JSON number including optional fraction and exponent (`1e3`, `-2.5E+1`). */
@@ -144,63 +149,6 @@ function splitKeyAndJsonPointer(key) {
   return [key, undefined];
 }
 
-/** Normalize a header value into a multi-value array (`[]` when missing). */
-function asHeaderValueList(value) {
-  if (value == null) {
-    return [];
-  }
-  if (Array.isArray(value)) {
-    return value;
-  }
-  return [value];
-}
-
-/**
- * Case-insensitive header lookup from Fetch `Headers` (`context.request.headers`)
- * or a legacy plain-object `context.headers`. Always returns an array of values.
- * Connect `from:` reuses the Fetch → plain-request → plain-context chain via the
- * exported `headerValuesFrom*` helpers (empty Fetch strings fall through there).
- */
-export function getRequestHeaderValues(data, name) {
-  // Exact `$request…` on resolver data wins (same as `$env` / `$context` overrides).
-  const explicit = lodashGet(data, `$request.headers`);
-  if (explicit != null) {
-    if (typeof explicit.get === 'function') {
-      return headerValuesFromFetchHeaders(explicit, name);
-    }
-    if (typeof explicit === 'object') {
-      return headerValuesFromPlainObject(explicit, name);
-    }
-  }
-
-  const context = data.context ?? data.$context;
-  if (context == null || typeof context !== 'object') {
-    return [];
-  }
-
-  const requestHeaders = context.request?.headers;
-  if (requestHeaders != null && typeof requestHeaders.get === 'function') {
-    const fromFetch = headerValuesFromFetchHeaders(requestHeaders, name);
-    if (fromFetch.length > 0) {
-      return fromFetch;
-    }
-    // Fall through: gateways often set plain `context.headers` while
-    // `context.request` is a Fetch Request whose Headers bag may omit values
-    // that were copied onto the plain object (e.g. WS upgrade / plugin inject).
-  } else if (requestHeaders != null && typeof requestHeaders === 'object') {
-    const fromRequestPlain = headerValuesFromPlainObject(requestHeaders, name);
-    if (fromRequestPlain.length > 0) {
-      return fromRequestPlain;
-    }
-  }
-
-  if (context.headers != null && typeof context.headers === 'object') {
-    return headerValuesFromPlainObject(context.headers, name);
-  }
-
-  return [];
-}
-
 function isTemplateSpace(ch) {
   return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
 }
@@ -249,20 +197,32 @@ function readConnectorsLiteral(template, openParen) {
   const quote = template[i];
   if (quote === '"' || quote === "'") {
     i++;
-    let value = '';
+    const rawStart = i;
     while (i < template.length) {
       const ch = template[i];
       if (ch === '\\' && i + 1 < template.length) {
-        value += template[i + 1];
         i += 2;
         continue;
       }
       if (ch === quote) {
-        i++;
         break;
       }
-      value += ch;
       i++;
+    }
+    if (template[i] !== quote) return null;
+    const raw = template.slice(rawStart, i);
+    i++;
+    let value;
+    if (quote === '"') {
+      // Match JSONSelection: decode JSON string escapes (`\u0062` → `b`).
+      try {
+        value = JSON.parse(`"${raw}"`);
+      } catch {
+        value = raw.replace(/\\(.)/g, '$1');
+      }
+    } else {
+      // Single-quoted Connectors literals: strip one escape level only.
+      value = raw.replace(/\\(.)/g, '$1');
     }
     while (isTemplateSpace(template[i])) i++;
     if (template[i] !== ')') return null;
@@ -355,8 +315,9 @@ function selectionVarsFromData(data, exprKey = '') {
     return data[plain] ?? data[dollar];
   };
   const pickThis = () => {
+    // `$this` matches applyData: explicit `$this`, else Mesh `root` (not `this`).
     if (rootKeyPrefixed(key, '$this')) {
-      return data.$this ?? data.this ?? data.root;
+      return data.$this ?? data.root;
     }
     if (rootKeyPrefixed(key, 'this') || rootKeyPrefixed(key, 'root')) {
       return data.this ?? data.root ?? data.$this;
@@ -400,34 +361,6 @@ function toConnectorsEvalPath(key) {
  */
 function needsConnectorsPathEval(key) {
   return typeof key === 'string' && key.includes('->');
-}
-
-/** Fetch `Headers.get()` is case-insensitive; wrap the joined string as a one-element list. */
-export function headerValuesFromFetchHeaders(headers, name) {
-  let value;
-  try {
-    value = headers.get(name);
-  } catch {
-    // Invalid Fetch header names (e.g. JSON Pointer suffix) are missing.
-    return [];
-  }
-  return value == null ? [] : [value];
-}
-
-export function headerValuesFromPlainObject(headers, name) {
-  if (headers == null || typeof headers !== 'object') {
-    return [];
-  }
-  if (Object.prototype.hasOwnProperty.call(headers, name)) {
-    return asHeaderValueList(headers[name]);
-  }
-  const lower = name.toLowerCase();
-  for (const key of Object.keys(headers)) {
-    if (key.toLowerCase() === lower) {
-      return asHeaderValueList(headers[key]);
-    }
-  }
-  return [];
 }
 
 export class Interpolator {

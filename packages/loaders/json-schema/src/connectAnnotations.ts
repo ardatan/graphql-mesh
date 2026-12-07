@@ -176,6 +176,10 @@ export function tryPromoteIncomingHeaderFromTemplate(interpolated: string): stri
     const name = interpolated.slice(prefix.length, -1);
     if (
       name.length === 0 ||
+      // Padded names (`authorization `) must stay `value:` so shared interpolation
+      // can trim; Connect `from:` would look up the padded name and miss.
+      name !== name.trim() ||
+      /\s/.test(name) ||
       name.includes('[') ||
       name.includes(']') ||
       name.includes('{') ||
