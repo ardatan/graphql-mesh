@@ -865,8 +865,7 @@ export function executeResolveToBatchFetch(
             return dupKeyMismatch;
           }
           const matches = matchesByKey.get(key);
-          const duplicateComposite =
-            multiFieldBatchIdentity && (keyCounts.get(key) ?? 0) > 1;
+          const duplicateComposite = multiFieldBatchIdentity && (keyCounts.get(key) ?? 0) > 1;
           if (listReturnType) {
             if (!duplicateComposite) {
               // Classic keyed lists: every match for this join key.

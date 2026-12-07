@@ -726,6 +726,20 @@ describe('CodeRabbit stitch regressions', () => {
         ['active'],
         ['enabled'],
       ]);
+      // Element-scoped methods read `$` from each receiver element, so the
+      // outer selection only needs the list field (not a root `name`).
+      expect(remoteFieldPathsFromResultJsonSelection('names: items->map($.name)')).toEqual([
+        ['items'],
+      ]);
+      expect(remoteFieldPathsFromResultJsonSelection('names: $.items->map($.name)')).toEqual([
+        ['items'],
+      ]);
+      expect(remoteFieldPathsFromResultJsonSelection('kept: users->filter($.active)')).toEqual([
+        ['users'],
+      ]);
+      expect(
+        remoteFieldPathsFromResultJsonSelection('label: title->and($.items->map($.name))'),
+      ).toEqual([['title'], ['items']]);
       expect(topLevelResultFieldMappings('name profile { name: displayName displayName }')).toEqual(
         {},
       );
