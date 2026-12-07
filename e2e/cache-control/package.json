@@ -4,7 +4,7 @@
   "dependencies": {
     "@apollo/server": "^5.5.3",
     "@apollo/subgraph": "^2.17.0",
-    "@graphql-hive/gateway": "^3.0.0",
+    "@graphql-hive/gateway": "^3.0.1",
     "@graphql-mesh/cache-upstash-redis": "^0.4.3",
     "@graphql-mesh/compose-cli": "^1.8.4",
     "@graphql-mesh/plugin-http-cache": "^0.108.3",
