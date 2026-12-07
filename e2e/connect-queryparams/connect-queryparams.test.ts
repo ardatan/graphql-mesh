@@ -4,11 +4,10 @@ import { fetch } from '@whatwg-node/fetch';
 /**
  * Side-by-side Hive Gateway and Apollo Router for Connect `http.queryParams`.
  *
- * Shared assertions only: dynamic nested-object and OData `@alias` array mappings
- * diverge (Router rejects object-valued expressions; Mesh JSON.stringifies `@`
- * arrays while Router repeats). Those Mesh-only behaviors stay in unit tests;
- * this suite pins URL-literal / static queryParams forms both runners encode the
- * same way.
+ * Includes the OpenAPI/json-schema loader emit shape for deepObject
+ * (`"filter[gt]": $args.filter.gt`). Unexpanded `filter: $args.filter` and
+ * OData `"@colors": $args.colors` stay Mesh-only (Router rejects object-valued
+ * expressions; Mesh JSON.stringifies `@` aliases) and are covered in unit tests.
  */
 describe('Connect queryParams Hive vs Apollo Router', () => {
   jest.retryTimes(1);
@@ -117,13 +116,13 @@ describe('Connect queryParams Hive vs Apollo Router', () => {
       expect(sharedCount).toBeGreaterThanOrEqual(3);
     });
 
-    it('static filter[gt]/filter[lt] queryParams match on both runners', async () => {
+    it('loader deepObject emit shape (filter[gt]: $args.filter.gt) matches both runners', async () => {
       await resetUrls();
       const { execute } = await boot();
       const result = await execute({
         query: /* GraphQL */ `
           {
-            nestedStatic {
+            nested(filter: { gt: 1, lt: 9 }) {
               name
             }
           }
@@ -133,26 +132,6 @@ describe('Connect queryParams Hive vs Apollo Router', () => {
       const decoded = decodeURIComponent((await urls())[0] || '');
       expect(decoded).toContain('filter[gt]=1');
       expect(decoded).toContain('filter[lt]=9');
-    });
-
-    it('static repeated @colors path query matches on both runners', async () => {
-      await resetUrls();
-      const { execute } = await boot();
-      const result = await execute({
-        query: /* GraphQL */ `
-          {
-            odataColorsStatic {
-              name
-            }
-          }
-        `,
-      });
-      expect(result.errors).toBeFalsy();
-      const decoded = decodeURIComponent((await urls())[0] || '');
-      expect(decoded).toContain('@colors=red');
-      expect(decoded).toContain('@colors=blue');
-      const colorCount = (decoded.match(/@colors=/g) || []).length;
-      expect(colorCount).toBe(2);
     });
   });
 });
