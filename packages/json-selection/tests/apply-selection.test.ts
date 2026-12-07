@@ -449,7 +449,7 @@ describe('applyPubSubSelection', () => {
     expect(extras.vars?.args).toEqual({ id: '1' });
     expect(extras.vars?.thisValue).toEqual({ id: '1', name: 'Lamp' });
     expect(
-      applyPubSubSelection('{ id, title: name }', { id: '1', name: 'Lamp' }, { args: { id: '1' } }),
+      applyPubSubSelection('{ id title: name }', { id: '1', name: 'Lamp' }, { args: { id: '1' } }),
     ).toEqual({ id: '1', title: 'Lamp' });
   });
 });

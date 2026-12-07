@@ -1383,7 +1383,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
               productUpdated(id: ID!): ProductPayload!
                 @pubsubOperation(
                   pubsubTopic: "product_updated.{$args.id}"
-                  selection: "{ id, title: name, want: $args.id, tenant: $context.tenant, fromEnv: $env.PUBSUB_SELECTION_TEST_FLAG }"
+                  selection: "{ id title: name want: $args.id tenant: $context.tenant fromEnv: $env.PUBSUB_SELECTION_TEST_FLAG }"
                   result: "item"
                 )
             }
@@ -1409,7 +1409,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
           kind: 'Subscription',
           pubsubTopic: 'product_updated.{$args.id}',
           selection:
-            '{ id, title: name, want: $args.id, tenant: $context.tenant, fromEnv: $env.PUBSUB_SELECTION_TEST_FLAG }',
+            '{ id title: name want: $args.id tenant: $context.tenant fromEnv: $env.PUBSUB_SELECTION_TEST_FLAG }',
           result: 'item',
         });
 

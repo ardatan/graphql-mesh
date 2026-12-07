@@ -36,12 +36,12 @@ productUpdated(id: ID!): Product!
 updateProduct(id: ID!, name: String!): Product!
   @pubsubPublish(
     pubsubTopic: "product_updated.{$args.id}"
-    selection: "{ id, title: name }"
+    selection: "{ id title: name }"
   )
 
 productUpdated(id: ID!): ProductPayload!
   @pubsubOperation(
     pubsubTopic: "product_updated.{$args.id}"
-    selection: "{ id, title }"
+    selection: "{ id title }"
   )
 ```
