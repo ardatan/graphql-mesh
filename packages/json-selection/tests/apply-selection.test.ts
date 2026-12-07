@@ -146,6 +146,29 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
     expect(applySelection('$.items->map(@->[@])', { items: [7] }, extras)).toEqual([[7]]);
   });
 
+  it('keeps $ as the enclosing root inside map and filter args', () => {
+    const payload = {
+      title: 'root-title',
+      items: [{ name: 'a' }, { name: 'b' }],
+      users: [{ active: true }, { active: false }],
+    };
+    expect(applySelection('$.items->map({ n: @.name, t: $.title })', payload, extras)).toEqual([
+      { n: 'a', t: 'root-title' },
+      { n: 'b', t: 'root-title' },
+    ]);
+    expect(applySelection('$.items->map($.title)', payload, extras)).toEqual([
+      'root-title',
+      'root-title',
+    ]);
+    expect(applySelection('$.users->filter($.title)', payload, extras)).toEqual([
+      { active: true },
+      { active: false },
+    ]);
+    expect(applySelection('$.users->filter(@.active)', payload, extras)).toEqual([
+      { active: true },
+    ]);
+  });
+
   it('struct union field0 is false when reply has no success field', () => {
     const sel = `$({
   field0: $->get(4)->get("0")->ne(null),

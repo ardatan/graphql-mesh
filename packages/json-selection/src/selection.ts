@@ -209,6 +209,7 @@ function hasNonEmptyBraceBlock(s: string): boolean {
 
 export function evalPath(path: string, root: any, extras: JSONSelectionExtras): any {
   if (path === '$' || path === '$root') return root;
+  if (path === '@') return extras.at;
   if (path === '$status') return extras.status;
   // Bare `$args.x` / `$this.y` (no `->method`) - look up via vars. Method chains like
   // `$args.ids->first` fall through so `first`/`map`/`filter` handlers below still run;
@@ -283,16 +284,11 @@ export function evalPath(path: string, root: any, extras: JSONSelectionExtras): 
       return Object.keys(left).map(key => ({ key, value: left[key] }));
     }
     // Keep list elements for which `expr` is truthy (`@.key->ne("fixed")`).
+    // `@` is each element; `$` stays the enclosing selection root.
     if (method === 'filter') {
       if (!Array.isArray(left)) return left;
       const elementExpr = rawArgs.trim();
-      return left.filter(item => {
-        if (elementExpr === '@') return Boolean(item);
-        if (elementExpr.startsWith('@')) {
-          return Boolean(evalPath(rewriteAtToDollar(elementExpr), item, extras));
-        }
-        return Boolean(evalPath(elementExpr, item, extras));
-      });
+      return left.filter(item => Boolean(evalAtBoundExpr(elementExpr, root, item, extras)));
     }
     if (method === 'ne') {
       const right = parseConnectorsLiteralArg(rawArgs);
@@ -325,31 +321,11 @@ export function evalPath(path: string, root: any, extras: JSONSelectionExtras): 
       return left.includes(parseConnectorsLiteralArg(rawArgs));
     }
     // `$->map(@->match(...))` / `$->map(@.id)` / `$->map(@->{ ... })` - element transform.
-    // Nested maps: outer `rewriteAtToDollar` turns inner `@->{…}` into `$->{…}`; accept both.
+    // `@` is each element; `$` stays the enclosing selection root (not rebound).
     if (method === 'map') {
       if (!Array.isArray(left)) return left;
       const elementExpr = rawArgs.trim();
-      return left.map(item => {
-        if (elementExpr === '@' || elementExpr === '$') return item;
-        if (
-          elementExpr.startsWith('@') ||
-          elementExpr.startsWith('$->{') ||
-          elementExpr.startsWith('$->[')
-        ) {
-          const afterSigil = elementExpr.slice(1);
-          // `@->{ ... }` / `$->{ ... }` / `@->[ ... ]` - lit with element as root.
-          if (afterSigil.startsWith('->{') || afterSigil.startsWith('->[')) {
-            const lit = afterSigil.slice(2);
-            return evalConnectorsLitExpr(rewriteAtToDollar(lit), item, extras);
-          }
-          if (afterSigil.startsWith('{') || afterSigil.startsWith('[')) {
-            return evalConnectorsLitExpr(rewriteAtToDollar(afterSigil), item, extras);
-          }
-          // `@->match(...)` / `@.id` - treat `@` as the element root.
-          return evalPath(rewriteAtToDollar(elementExpr), item, extras);
-        }
-        return evalPath(elementExpr, item, extras);
-      });
+      return left.map(item => evalAtBoundExpr(elementExpr, root, item, extras));
     }
     if (method === 'joinNotNull') {
       if (!Array.isArray(left)) return left;
@@ -371,6 +347,11 @@ export function evalPath(path: string, root: any, extras: JSONSelectionExtras): 
     if (method === 'toString') {
       return left == null ? '' : String(left);
     }
+  }
+  // `@.id` / `@["k"]` - property walk from the method-bound `@` value.
+  if (path.startsWith('@.') || path.startsWith('@[')) {
+    if (extras.at === undefined) return undefined;
+    return evalPath(`$${path.slice(1)}`, extras.at, extras);
   }
   // `$["TLSv1.3"]` / `$.foo["bar"]` - bracket keys (dots / reserved chars in JSON names).
   if (/^\$(\.|\[)/.test(path) || path === '$') {
@@ -398,64 +379,28 @@ export function evalPath(path: string, root: any, extras: JSONSelectionExtras): 
 }
 
 /**
- * Rewrite `@` / `@.x` element aliases to `$` / `$.x` for lit/path eval against the item.
- * Leaves `@` inside quoted strings alone (e.g. emails).
- * Preserves bare `@` match / pass-through wildcards in list arms (`[@, "other"]`, `[@, @]`).
+ * Evaluate a `->map` / `->filter` argument with `@` bound to `at` and `$` as the
+ * enclosing selection root (unchanged). Lit forms `@->{…}` / `@{…}` build from `$`.
  */
-function rewriteAtToDollar(expr: string): string {
-  let out = '';
-  let i = 0;
-  while (i < expr.length) {
-    const c = expr[i];
-    if (c === '"' || c === "'") {
-      const q = c;
-      out += c;
-      i++;
-      while (i < expr.length && expr[i] !== q) {
-        if (expr[i] === '\\') {
-          out += expr[i++];
-          if (i < expr.length) out += expr[i++];
-          continue;
-        }
-        out += expr[i++];
-      }
-      if (i < expr.length) out += expr[i++];
-      continue;
-    }
-    if (c === '@' && expr[i + 1] === '.') {
-      out += '$.';
-      i += 2;
-      continue;
-    }
-    if (c === '@' && expr[i + 1] === '-' && expr[i + 2] === '>') {
-      out += '$->';
-      i += 3;
-      continue;
-    }
-    if (c === '@') {
-      // Preserve bare `@` only in real match arms (`[@, "other"]`, `[@, @]`), not
-      // ordinary lit arrays like `[@]` / `@->[@]` where `@` is the element root.
-      let prev = out.length - 1;
-      while (prev >= 0 && /\s/.test(out[prev])) prev--;
-      let next = i + 1;
-      while (next < expr.length && /\s/.test(expr[next])) next++;
-      const prevCh = prev >= 0 ? out[prev] : '';
-      const nextCh = next < expr.length ? expr[next] : '';
-      const matchArmFirst = prevCh === '[' && nextCh === ',';
-      const matchArmRest = prevCh === ',' && (nextCh === ',' || nextCh === ']' || nextCh === '');
-      if (matchArmFirst || matchArmRest) {
-        out += '@';
-        i++;
-        continue;
-      }
-      out += '$';
-      i++;
-      continue;
-    }
-    out += c;
-    i++;
+function evalAtBoundExpr(expr: string, root: any, at: any, extras: JSONSelectionExtras): any {
+  const boundExtras: JSONSelectionExtras = { ...extras, at };
+  const trimmed = expr.trim();
+  if (trimmed === '@') return at;
+  if (trimmed === '$' || trimmed === '$root') return root;
+  if (trimmed.startsWith('@->{') || trimmed.startsWith('@->[')) {
+    return evalConnectorsLitExpr(trimmed.slice(3), root, boundExtras);
   }
-  return out;
+  if (trimmed.startsWith('@{') || trimmed.startsWith('@[')) {
+    return evalConnectorsLitExpr(trimmed.slice(1), root, boundExtras);
+  }
+  // Legacy rewritten nested-map form still accepted as an `@`-bound lit.
+  if (trimmed.startsWith('$->{') || trimmed.startsWith('$->[')) {
+    return evalConnectorsLitExpr(trimmed.slice(3), root, boundExtras);
+  }
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    return evalConnectorsLitExpr(trimmed, root, boundExtras);
+  }
+  return evalPath(trimmed, root, boundExtras);
 }
 
 /** Index of the `)` that closes `s[openIdx]` (`(`), or -1. */
@@ -572,7 +517,12 @@ function evalConnectorsLitExpr(expr: string, root: any, extras: JSONSelectionExt
       return evalPath(trimmed, root, extras);
     }
   }
-  if (trimmed.startsWith('$') || trimmed.includes('->')) {
+  if (
+    trimmed === '@' ||
+    trimmed.startsWith('@') ||
+    trimmed.startsWith('$') ||
+    trimmed.includes('->')
+  ) {
     return evalPath(trimmed, root, extras);
   }
   if (/^-?\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);

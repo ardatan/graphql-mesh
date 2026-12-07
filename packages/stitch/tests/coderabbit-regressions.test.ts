@@ -726,20 +726,32 @@ describe('CodeRabbit stitch regressions', () => {
         ['active'],
         ['enabled'],
       ]);
-      // Element-scoped methods read `$` from each receiver element, so the
-      // outer selection only needs the list field (not a root `name`).
+      // `$` inside `->map` / `->filter` stays the enclosing payload; `@` is the
+      // element and does not add an outer remote field.
       expect(remoteFieldPathsFromResultJsonSelection('names: items->map($.name)')).toEqual([
         ['items'],
+        ['name'],
       ]);
       expect(remoteFieldPathsFromResultJsonSelection('names: $.items->map($.name)')).toEqual([
+        ['items'],
+        ['name'],
+      ]);
+      expect(remoteFieldPathsFromResultJsonSelection('names: items->map(@.name)')).toEqual([
         ['items'],
       ]);
       expect(remoteFieldPathsFromResultJsonSelection('kept: users->filter($.active)')).toEqual([
         ['users'],
+        ['active'],
+      ]);
+      expect(remoteFieldPathsFromResultJsonSelection('kept: users->filter(@.active)')).toEqual([
+        ['users'],
       ]);
       expect(
+        remoteFieldPathsFromResultJsonSelection('pairs: items->map({ n: @.name, t: $.title })'),
+      ).toEqual([['items'], ['title']]);
+      expect(
         remoteFieldPathsFromResultJsonSelection('label: title->and($.items->map($.name))'),
-      ).toEqual([['title'], ['items']]);
+      ).toEqual([['title'], ['items'], ['name']]);
       expect(topLevelResultFieldMappings('name profile { name: displayName displayName }')).toEqual(
         {},
       );

@@ -17,4 +17,9 @@ export type JSONSelectionExtras = {
   responseHeaders?: Headers;
   /** Virtual connectors / path templates: resolve `$args` / `$this` in selections. */
   vars?: JSONSelectionVars;
+  /**
+   * Value bound to `@` inside a method argument (`->map`, `->filter`, `->echo`, …).
+   * `$` stays the enclosing selection root / parent; only `@` moves with the method.
+   */
+  at?: any;
 };

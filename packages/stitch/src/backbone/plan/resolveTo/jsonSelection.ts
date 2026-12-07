@@ -341,21 +341,16 @@ export function remoteFieldPathsFromResultJsonSelection(selection: string | unde
 }
 
 const PAYLOAD_DOLLAR_PATH = /(?:\$\.|\$root\.)([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
-/**
- * Methods whose argument is evaluated against each receiver element (`$` / `@`
- * inside `->map` / `->filter` / `->find`). Sibling methods such as `->and`
- * still read `$` from the current payload.
- */
-const ELEMENT_SCOPED_METHODS = new Set(['map', 'filter', 'find']);
 
 /**
  * `$.enabled` / `$root.enabled` payload paths inside an RHS expression.
- * Paths inside element-scoped method arguments are properties of each element,
- * not extra root fields, so they are omitted here.
+ * Method args bind `@` to the transformed value (`->map`, `->filter`, …) while
+ * `$` stays the enclosing payload, so `$` paths here remain outer dependencies.
+ * `@` / `@.field` never match this scanner and do not add remote fields.
  */
 function payloadDollarPathsInExpr(expr: string, prefix: string[]): string[][] {
   const out: string[][] = [];
-  const stripped = blankElementScopedMethodArgs(blankQuotedRegions(expr));
+  const stripped = blankQuotedRegions(expr);
   for (const m of stripped.matchAll(PAYLOAD_DOLLAR_PATH)) {
     const parts = m[1]!.split('.').filter(Boolean);
     if (parts.length) {
@@ -363,55 +358,6 @@ function payloadDollarPathsInExpr(expr: string, prefix: string[]): string[][] {
     }
   }
   return out;
-}
-
-/** Blank argument text of `->map(...)` / `->filter(...)` / `->find(...)`. */
-function blankElementScopedMethodArgs(expr: string): string {
-  let out = '';
-  let i = 0;
-  while (i < expr.length) {
-    if (expr.startsWith('->', i)) {
-      const nameMatch = /^([A-Za-z_][\w]*)/.exec(expr.slice(i + 2));
-      if (nameMatch && ELEMENT_SCOPED_METHODS.has(nameMatch[1]!)) {
-        let j = i + 2 + nameMatch[1]!.length;
-        while (j < expr.length && /\s/.test(expr[j]!)) {
-          j++;
-        }
-        if (expr[j] === '(') {
-          const close = indexOfMatchingParen(expr, j);
-          out += expr.slice(i, j + 1);
-          const blankEnd = close < 0 ? expr.length : close;
-          out += ' '.repeat(blankEnd - (j + 1));
-          if (close >= 0) {
-            out += ')';
-            i = close + 1;
-          } else {
-            i = expr.length;
-          }
-          continue;
-        }
-      }
-    }
-    out += expr[i]!;
-    i++;
-  }
-  return out;
-}
-
-function indexOfMatchingParen(expr: string, openIdx: number): number {
-  let depth = 0;
-  for (let i = openIdx; i < expr.length; i++) {
-    const c = expr[i]!;
-    if (c === '(') {
-      depth++;
-    } else if (c === ')') {
-      depth--;
-      if (depth === 0) {
-        return i;
-      }
-    }
-  }
-  return -1;
 }
 
 function collectResultJsonSourcePaths(body: string, prefix: string[]): string[][] {
