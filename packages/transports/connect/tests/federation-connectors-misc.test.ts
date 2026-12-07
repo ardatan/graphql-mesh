@@ -176,7 +176,7 @@ describe('Federation Connectors misc HTTP / federation', () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `
       ${CONNECTOR_DIRECTIVES}
-      schema @source(name: "API", http: { headers: [] }) {
+      schema @source(name: "API", http: { baseURL: "", headers: [] }) {
         query: Query
       }
 

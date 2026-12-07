@@ -88,6 +88,22 @@ describe('parseInterpolationStrings', () => {
     ).toBe('');
   });
 
+  it('resolves root. before this. for method chains when both exist', () => {
+    const data = {
+      root: { reference: 'Patient/1' },
+      this: { reference: 'Other/9' },
+    };
+    expect(stringInterpolator.parse('{root.reference}', data)).toBe('Patient/1');
+    expect(stringInterpolator.parse('{root.reference->split("/")->get(0)}', data)).toBe('Patient');
+  });
+
+  it('keeps arrows inside quoted keys as property lookups', () => {
+    const data = {
+      user: { 'a->b': ['x'] },
+    };
+    expect(stringInterpolator.parse('{user["a->b"]->first}', data)).toBe('x');
+  });
+
   it('supports $env and $args aliases alongside env and args', () => {
     const data = {
       env: { API_HOST: 'api.example.com', TOKEN: 'secret' },

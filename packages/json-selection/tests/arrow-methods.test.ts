@@ -50,6 +50,8 @@ describe('evalPath / evalConnectorsVarExpr shared methods', () => {
     expect(evalConnectorsExpr('"static"', vars)).toBe('static');
     expect(evalConnectorsExpr("'static'", vars)).toBe('static');
     expect(evalConnectorsExpr('bare', vars)).toBe('bare');
+    // Quoted static left operand keeps JSON quotes through jsonStringify.
+    expect(evalConnectorsExpr('"mesh"->jsonStringify()', vars)).toBe('"mesh"');
   });
 
   it('preserves quoted -> inside variable keys and match-arm $ root for $args', async () => {

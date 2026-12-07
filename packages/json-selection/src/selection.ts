@@ -9,16 +9,21 @@ import type { JSONSelectionExtras, JSONSelectionVars } from './types.js';
 
 export function evalConnectorsVarExpr(expr: string, vars: JSONSelectionVars): any {
   const trimmed = expr.trim();
-  if (trimmed.startsWith('$(') && trimmed.endsWith(')')) {
-    try {
-      return JSON.parse(trimmed.slice(2, -1));
-    } catch {
-      return trimmed.slice(2, -1);
+  // Only a complete `$()` literal (balanced paren is the whole expr). Chains such as
+  // `$("mesh")->jsonStringify()` must fall through to method handling.
+  if (trimmed.startsWith('$(')) {
+    const closed = findBalancedParenClose(trimmed, 1);
+    if (closed === trimmed.length - 1) {
+      try {
+        return JSON.parse(trimmed.slice(2, -1));
+      } catch {
+        return trimmed.slice(2, -1);
+      }
     }
   }
   // Method chains share `evalPath` (match / get / joinNotNull / jsonStringify / toString / …).
-  // `$` / `$.x` in match arms use the same root as the left operand (`$args…` → args,
-  // `$this…` → thisValue) so queryParams keep historical `$.field` semantics.
+  // `$` / `$.x` in match arms use the same root as the left operand (`$args…` -> args,
+  // `$this…` -> thisValue).
   if (splitConnectorsMethodCall(trimmed)) {
     const root = trimmed.startsWith('$args')
       ? (vars.args ?? {})
@@ -42,6 +47,18 @@ export function evalConnectorsExpr(expr: string, vars: JSONSelectionVars): any {
   const trimmed = expr.trim();
   if (trimmed.startsWith('$')) {
     return evalConnectorsVarExpr(trimmed, vars);
+  }
+  // Static operand with methods: `"mesh"->jsonStringify()` (preserve quotes for JSON.stringify).
+  const methodCall = splitConnectorsMethodCall(trimmed);
+  if (methodCall) {
+    const leftRaw = methodCall.left.trim();
+    if (
+      (leftRaw.startsWith('"') && leftRaw.endsWith('"')) ||
+      (leftRaw.startsWith("'") && leftRaw.endsWith("'"))
+    ) {
+      const rest = trimmed.slice(methodCall.left.length);
+      return evalConnectorsVarExpr(`$(${leftRaw})${rest}`, vars);
+    }
   }
   return trimmed.replace(/^["']|["']$/g, '');
 }

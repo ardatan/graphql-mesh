@@ -357,13 +357,30 @@ function resolveTemplate(
     config: vars.config,
   };
   if (!options.encodeValues) {
-    // Drop Connect-only `|preEncoded` before the shared interpolator (unknown modifier).
-    const withoutPreEncoded = template.replace(
-      new RegExp(`\\|${PATH_PRE_ENCODED_MODIFIER}(?=[}:]|$)`, 'g'),
-      '',
-    );
-    const interpolated = stringInterpolator.parse(withoutPreEncoded, interpolateArgs);
-    return isEmptyTemplateValue(interpolated) ? '' : stringifyTemplateValue(interpolated);
+    // Strip Connect-only `|preEncoded` only from `{…}` placeholder inners so quoted
+    // literals such as `$("a|preEncoded}")` stay intact.
+    const rules = stringInterpolator.parseRules(template);
+    if (!rules.length) {
+      const interpolated = stringInterpolator.parse(template, interpolateArgs);
+      return isEmptyTemplateValue(interpolated) ? '' : stringifyTemplateValue(interpolated);
+    }
+    let result = '';
+    let lastIndex = 0;
+    for (const rule of rules) {
+      const idx =
+        typeof rule.index === 'number' ? rule.index : template.indexOf(rule.replace, lastIndex);
+      if (idx < 0 || idx < lastIndex) {
+        continue;
+      }
+      result += stringInterpolator.expandOutsideBraces(template.slice(lastIndex, idx));
+      const inner = String(rule.replace).slice(1, -1);
+      const { path: cleanPath } = splitPathPreEncodedModifier(inner);
+      const value = stringInterpolator.parse(`{${cleanPath}}`, interpolateArgs);
+      result += isEmptyTemplateValue(value) ? '' : stringifyTemplateValue(value);
+      lastIndex = idx + String(rule.replace).length;
+    }
+    result += stringInterpolator.expandOutsideBraces(template.slice(lastIndex));
+    return result;
   }
   // Encode each `{expr}` replacement individually (not the whole URL).
   // Parse rules on the raw template so `$("a{b}")` literals are not treated as
@@ -425,6 +442,41 @@ const defaultQsOptions: IStringifyOptions = {
   indices: false,
 };
 
+/** True when `expr` is exactly one balanced `$()` literal (not mixed with other text). */
+function isCompleteConnectorsLiteralExpr(expr: string): boolean {
+  if (!expr.startsWith('$(')) {
+    return false;
+  }
+  let depth = 0;
+  let inQuote: '"' | "'" | null = null;
+  for (let i = 1; i < expr.length; i++) {
+    const c = expr[i];
+    if (inQuote) {
+      if (c === '\\' && i + 1 < expr.length) {
+        i++;
+        continue;
+      }
+      if (c === inQuote) {
+        inQuote = null;
+      }
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      inQuote = c;
+      continue;
+    }
+    if (c === '(') {
+      depth++;
+    } else if (c === ')') {
+      depth--;
+      if (depth === 0) {
+        return i === expr.length - 1;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Minimal queryParams mapping.
  * Supports:
@@ -455,9 +507,10 @@ function applyQueryParams(
   for (const [key, expr] of entries) {
     const trimmed = expr.trim();
     // Complete `$()` literals (incl. `$({"x":1})`) must hit evalConnectorsExpr before
-    // the braced-template check; Mesh `{…}` placeholders stay on resolveTemplate.
+    // the braced-template check; mixed values like `$("item")-{$args.id}` stay on
+    // resolveTemplate. Mesh `{…}` placeholders also use resolveTemplate.
     let value: any;
-    if (trimmed.startsWith('$(')) {
+    if (isCompleteConnectorsLiteralExpr(trimmed)) {
       value = evalConnectorsExpr(trimmed, vars);
     } else if (trimmed.includes('{')) {
       value = resolveTemplate(trimmed, { ...vars, config: {} });

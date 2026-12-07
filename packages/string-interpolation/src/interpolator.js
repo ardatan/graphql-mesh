@@ -7,6 +7,7 @@ import {
   needsFallback,
   parseConnectorsLiteralArg,
   splitArrowMethods,
+  splitConnectorsMethodCall,
   splitFallbackOperator,
 } from '@graphql-mesh/json-selection';
 import { defaultModifiers } from './modifiers/index.js';
@@ -319,7 +320,11 @@ function selectionVarsFromData(data, exprKey = '') {
     if (rootKeyPrefixed(key, '$this')) {
       return data.$this ?? data.root;
     }
-    if (rootKeyPrefixed(key, 'this') || rootKeyPrefixed(key, 'root')) {
+    // `root.` matches applyData: prefer Mesh `root`, then `this` / `$this`.
+    if (rootKeyPrefixed(key, 'root')) {
+      return data.root ?? data.this ?? data.$this;
+    }
+    if (rootKeyPrefixed(key, 'this')) {
       return data.this ?? data.root ?? data.$this;
     }
     return data.this ?? data.root ?? data.$this;
@@ -358,9 +363,10 @@ function toConnectorsEvalPath(key) {
 /**
  * Whether the key still needs the full JSONSelection evaluator (method chains with
  * args such as `->split` / `->get` / `->match`, not only peeled `->first|last|size`).
+ * Quote-aware: `user["a->b"]` is a key lookup, not a method chain.
  */
 function needsConnectorsPathEval(key) {
-  return typeof key === 'string' && key.includes('->');
+  return typeof key === 'string' && Boolean(splitConnectorsMethodCall(key));
 }
 
 export class Interpolator {
