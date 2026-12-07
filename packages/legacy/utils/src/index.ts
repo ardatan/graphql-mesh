@@ -6,6 +6,7 @@ export * from './fs-operations.js';
 export * from './getHeadersObj.js';
 export * from './getOperationsAndFragments.js';
 export * from './getRootFieldsWithArgs.js';
+export * from './variableValuesForArgs.js';
 export * from './global-lru-cache.js';
 export * from './group-transforms.js';
 export * from './load-from-module-export-expression.js';
