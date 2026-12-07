@@ -1,5 +1,6 @@
 import {
   getInterpolatedHeadersFactory,
+  getInterpolatedOptionsFactory,
   parseInterpolationStrings,
 } from '../src/resolver-data-factory.js';
 
@@ -132,6 +133,36 @@ describe('getInterpolatedHeadersFactory', () => {
     ).toEqual({
       authorization: 'Bearer tok',
       'x-list': 'a, b',
+    });
+  });
+
+  it('preserves typed connectionParams values via getInterpolatedOptionsFactory', () => {
+    const optionsFactory = getInterpolatedOptionsFactory({
+      auth: '{context.auth}',
+      tenant: '{$args.tenant}',
+    });
+    expect(
+      optionsFactory({
+        env: {},
+        args: { tenant: 'acme' },
+        context: { auth: { token: 'secret' } },
+      }),
+    ).toEqual({
+      auth: { token: 'secret' },
+      tenant: 'acme',
+    });
+
+    // HTTP headers still stringify objects.
+    const headersFactory = getInterpolatedHeadersFactory({
+      auth: '{context.auth}',
+    });
+    expect(
+      headersFactory({
+        env: {},
+        context: { auth: { token: 'secret' } },
+      }),
+    ).toEqual({
+      auth: '[object Object]',
     });
   });
 });

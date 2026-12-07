@@ -199,19 +199,20 @@ export class Interpolator {
   }
 
   parseRules(str) {
-    // Depth and quote aware `{…}` scan so braces inside fallback literals
+    // Depth and quote aware delimiter scan so braces inside fallback literals
     // (`{$args.v ?? "a{b"}`) and JSON object RHS values stay inside one match.
+    // Start/end may be multi-character custom delimiters (`<<` / `>>`).
     const start = this.delimiterStart();
     const end = this.delimiterEnd();
     const matches = [];
     let i = 0;
     while (i < str.length) {
-      if (str[i] !== start) {
+      if (!str.startsWith(start, i)) {
         i++;
         continue;
       }
       const open = i;
-      i++;
+      i += start.length;
       let depth = 1;
       let inQuote = null;
       while (i < str.length && depth > 0) {
@@ -232,23 +233,35 @@ export class Interpolator {
           i++;
           continue;
         }
-        if (c === start) {
+        if (str.startsWith(start, i)) {
           depth++;
-        } else if (c === end) {
+          i += start.length;
+          continue;
+        }
+        if (str.startsWith(end, i)) {
           depth--;
+          i += end.length;
+          continue;
         }
         i++;
       }
       if (depth === 0) {
-        matches.push(str.slice(open, i));
+        const match = str.slice(open, i);
+        // Keep empty `{}` / `<<<<>>>>` as literal text (no empty-key rule).
+        if (match.length > start.length + end.length) {
+          matches.push(match);
+        }
         continue;
       }
-      // Unclosed quote / nested brace: still surface through the first `}` so
-      // malformed templates like `{args['x}` stay visible to validators via
-      // getInterpolationKeys (same span the legacy `[^}]+` regex matched).
+      // Unclosed quote / nested brace: still surface through the first end
+      // delimiter so malformed templates like `{args['x}` stay visible to
+      // validators via getInterpolationKeys (same span the legacy regex matched).
       const close = str.indexOf(end, open + start.length);
       if (close >= 0) {
-        matches.push(str.slice(open, close + end.length));
+        const match = str.slice(open, close + end.length);
+        if (match.length > start.length + end.length) {
+          matches.push(match);
+        }
         i = close + end.length;
       }
     }
@@ -283,9 +296,10 @@ export class Interpolator {
           fallbackRight: rightBody,
         };
       }
-      const alternativeText = this.getAlternativeText(match);
-      const modifiers = this.getModifiers(match);
-      const { key, arrowMethods } = splitArrowMethods(this.getKeyFromMatch(match));
+      // Quote-aware `:default` / `|modifier` so `|` inside `['x|tenant']` stays in the key.
+      const alternativeText = this.getAlternativeTextFromBody(inner);
+      const modifiers = this.getModifiersFromBody(inner);
+      const { key, arrowMethods } = splitArrowMethods(this.getKeyFromBody(inner));
       return {
         key,
         replace: match,
@@ -359,14 +373,35 @@ export class Interpolator {
     return [];
   }
 
+  /** Key body before a top-level `:default` or `|modifier` (quote / depth aware). */
+  getKeyFromBody(inner) {
+    const colonIdx = this.findTopLevelDefaultColon(inner);
+    const pipeIdx = this.findPipeModifierIndex(inner);
+    let end = inner.length;
+    if (colonIdx >= 0) {
+      end = Math.min(end, colonIdx);
+    }
+    if (pipeIdx >= 0) {
+      end = Math.min(end, pipeIdx);
+    }
+    return inner.slice(0, end).trim();
+  }
+
   getKeyFromMatch(match) {
-    const removeReservedSymbols = [':', '|'];
-    return this.removeDelimiter(
-      removeReservedSymbols.reduce(
-        (val, sym) => (val.indexOf(sym) > 0 ? this.removeAfter(val, sym) : val),
-        match,
-      ),
-    );
+    return this.getKeyFromBody(this.removeDelimiter(match));
+  }
+
+  getAlternativeTextFromBody(inner) {
+    const colonIdx = this.findTopLevelDefaultColon(inner);
+    if (colonIdx < 0) {
+      return '';
+    }
+    let alt = inner.slice(colonIdx + 1);
+    const pipeIdx = this.findPipeModifierIndex(alt);
+    if (pipeIdx > 0) {
+      alt = alt.slice(0, pipeIdx);
+    }
+    return alt;
   }
 
   removeDelimiter(val) {
@@ -392,24 +427,11 @@ export class Interpolator {
   }
 
   getAlternativeText(str) {
-    if (str.indexOf(':') > 0) {
-      const altText = this.removeDelimiter(this.extractAfter(str, ':'));
-      if (altText.indexOf('|') > 0) {
-        return this.removeAfter(altText, '|');
-      }
-      return altText;
-    }
-
-    return '';
+    return this.getAlternativeTextFromBody(this.removeDelimiter(str));
   }
 
   getModifiers(str) {
-    if (str.indexOf('|') > 0) {
-      const strModifiers = this.removeDelimiter(this.extractAfter(str, '|')).split(',');
-      return strModifiers.map(modifier => this.getModifier(modifier.toLowerCase()));
-    }
-
-    return [];
+    return this.getModifiersFromBody(this.removeDelimiter(str));
   }
 
   parse(str, data = {}) {
@@ -470,32 +492,43 @@ export class Interpolator {
   resolveSelectionValue(rule, data) {
     const left = applyArrowMethods(rule.arrowMethods || [], this.applyData(rule.key, data));
     if (!rule.fallbackOp) {
+      rule.resolvedSourceKey = rule.key;
       return left;
     }
     if (!needsFallback(rule.fallbackOp, left)) {
+      rule.resolvedSourceKey = rule.key;
       return left;
     }
-    return this.evalFallbackRight(rule.fallbackRight, data);
+    return this.evalFallbackRight(rule.fallbackRight, data, rule);
   }
 
-  evalFallbackRight(right, data) {
+  evalFallbackRight(right, data, rule) {
     if (right == null || right === '') {
+      if (rule) {
+        rule.resolvedSourceKey = undefined;
+      }
       return undefined;
     }
     const nested = splitFallbackOperator(right);
     if (nested) {
-      const leftVal = this.evalFallbackRight(nested.left, data);
+      const leftVal = this.evalFallbackRight(nested.left, data, rule);
       if (!needsFallback(nested.op, leftVal)) {
         return leftVal;
       }
-      return this.evalFallbackRight(nested.right, data);
+      return this.evalFallbackRight(nested.right, data, rule);
     }
     const trimmed = right.trim();
     // Quoted / JSON literals share parseConnectorsLiteralArg with JSONSelection.
     if (isFallbackLiteral(trimmed)) {
+      if (rule) {
+        rule.resolvedSourceKey = undefined;
+      }
       return parseConnectorsLiteralArg(trimmed);
     }
     const { key, arrowMethods } = splitArrowMethods(trimmed);
+    if (rule) {
+      rule.resolvedSourceKey = key;
+    }
     return applyArrowMethods(arrowMethods, this.applyData(key, data));
   }
 
@@ -529,7 +562,10 @@ export class Interpolator {
     if (value === undefined) {
       return '';
     }
-    if (Array.isArray(value) && isRequestHeadersKey(rule.key)) {
+    // Join header lists from the selected branch (left or fallback RHS), not
+    // only when rule.key itself is a `$request.headers…` path.
+    const sourceKey = rule.resolvedSourceKey ?? rule.key;
+    if (Array.isArray(value) && isRequestHeadersKey(sourceKey)) {
       return value.join(', ');
     }
     if (typeof value === 'object' && value !== null) {

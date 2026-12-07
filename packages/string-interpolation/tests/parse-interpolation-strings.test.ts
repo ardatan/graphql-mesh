@@ -1,4 +1,4 @@
-import { stringInterpolator } from '../src/index.js';
+import { Interpolator, stringInterpolator } from '../src/index.js';
 
 describe('parseInterpolationStrings', () => {
   it('interpolates falsy values', () => {
@@ -348,5 +348,46 @@ describe('parseInterpolationStrings', () => {
     expect(rules).toHaveLength(1);
     expect(rules[0].key).toBe("args['x");
     expect(rules[0].replace).toBe("{args['x}");
+  });
+
+  it('matches multi-character custom delimiters', () => {
+    const interpolator = new Interpolator({ delimiter: ['<<', '>>'] });
+    expect(interpolator.parse('hello <<name>>', { name: 'world' })).toBe('hello world');
+  });
+
+  it('keeps empty braces as literal text', () => {
+    expect(stringInterpolator.parse('{}', {})).toBe('{}');
+    expect(stringInterpolator.parse('payload={}', {})).toBe('payload={}');
+    expect(stringInterpolator.parse('{missing}', {})).toBe(undefined);
+  });
+
+  it('preserves quoted pipes in request header names', () => {
+    expect(
+      stringInterpolator.parse("{$request.headers['x|tenant']->first}", {
+        context: { headers: { 'x|tenant': 'acme' } },
+      }),
+    ).toBe('acme');
+    expect(
+      stringInterpolator.parse("{$request.headers['x|tenant']->first|uppercase}", {
+        context: { headers: { 'x|tenant': 'acme' } },
+      }),
+    ).toBe('ACME');
+  });
+
+  it('joins header lists from the selected fallback branch', () => {
+    expect(
+      stringInterpolator.parse('list={$args.value ?? $request.headers.x-list}', {
+        env: {},
+        args: {},
+        context: { headers: { 'x-list': ['a', 'b'] } },
+      }),
+    ).toBe('list=a, b');
+    // Ordinary argument arrays stay JSON-serialized when embedded.
+    expect(
+      stringInterpolator.parse('list={$args.items}', {
+        env: {},
+        args: { items: ['a', 'b'] },
+      }),
+    ).toBe('list=["a","b"]');
   });
 });

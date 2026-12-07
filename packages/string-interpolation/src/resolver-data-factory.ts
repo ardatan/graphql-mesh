@@ -118,3 +118,27 @@ export function getInterpolatedHeadersFactory(
     return headers;
   };
 }
+
+/**
+ * Interpolate a string-keyed option map while preserving typed placeholder
+ * results (objects, arrays, numbers, booleans). Use this for WebSocket
+ * `connectionParams` and similar non-HTTP maps. Prefer
+ * {@link getInterpolatedHeadersFactory} when every value must be an HTTP header string.
+ */
+export function getInterpolatedOptionsFactory(
+  nonInterpolatedOptions: Record<string, string> = {},
+): ResolverDataBasedFactory<Record<string, any>> {
+  return resolverData => {
+    const options: Record<string, any> = {};
+    for (const optionName in nonInterpolatedOptions) {
+      const optionValue = nonInterpolatedOptions[optionName];
+      if (optionValue) {
+        const interpolatedValue = stringInterpolator.parse(optionValue, resolverData);
+        if (interpolatedValue !== undefined && interpolatedValue !== '') {
+          options[optionName] = interpolatedValue;
+        }
+      }
+    }
+    return options;
+  };
+}
