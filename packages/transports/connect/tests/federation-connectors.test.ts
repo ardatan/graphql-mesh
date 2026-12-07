@@ -521,7 +521,7 @@ describe('Federation Connectors queryParams / qs bake', () => {
       }
 
       type Query {
-        search(ids: [String], flag: Boolean, n: Int): [Pet]
+        search(ids: [String], flag: Boolean, n: Int, q: String): [Pet]
           @connect(
             source: "api"
             http: {
@@ -532,6 +532,8 @@ describe('Federation Connectors queryParams / qs bake', () => {
                   flag: $args.flag->jsonStringify()
                   n: $args.n->toString()
                   label: $args.flag->match([true, "yes"], [@, "no"])
+                  q: {$args.q}
+                  src: "mesh"
                 }
               """
             }
@@ -553,7 +555,7 @@ describe('Federation Connectors queryParams / qs bake', () => {
       schema,
       document: parse(/* GraphQL */ `
         {
-          search(ids: ["a", null, "b"], flag: true, n: 7) {
+          search(ids: ["a", null, "b"], flag: true, n: 7, q: "hi") {
             name
           }
         }
@@ -565,6 +567,8 @@ describe('Federation Connectors queryParams / qs bake', () => {
     expect(decoded).toContain('flag=true');
     expect(decoded).toContain('n=7');
     expect(decoded).toContain('label=yes');
+    expect(decoded).toContain('q=hi');
+    expect(decoded).toContain('src=mesh');
   });
 
   it('preserves qs charset for pre-bracketed keys', async () => {

@@ -4,6 +4,7 @@ export {
   evalPath,
   evalMatchMethod,
   evalConnectorsVarExpr,
+  evalConnectorsExpr,
   lookupVar,
   parseConnectorsLiteralArg,
 } from './selection.js';

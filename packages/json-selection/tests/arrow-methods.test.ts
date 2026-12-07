@@ -33,7 +33,9 @@ describe('splitArrowMethods / applyArrowMethods', () => {
 
 describe('evalPath / evalConnectorsVarExpr shared methods', () => {
   it('routes varExpr method chains through evalPath including ->last', async () => {
-    const { evalConnectorsVarExpr, evalPath } = await import('../src/selection.js');
+    const { evalConnectorsExpr, evalConnectorsVarExpr, evalPath } = await import(
+      '../src/selection.js'
+    );
     const vars = {
       args: { ids: [1, null, 2], arr: [10, 20], flag: true },
       thisValue: {},
@@ -45,6 +47,10 @@ describe('evalPath / evalConnectorsVarExpr shared methods', () => {
     expect(evalConnectorsVarExpr('$args.arr->last', vars)).toBe(20);
     expect(evalConnectorsVarExpr('$args.flag->jsonStringify()', vars)).toBe('true');
     expect(evalConnectorsVarExpr('$args.arr->toString()', vars)).toBe('10,20');
+    expect(evalConnectorsExpr('$args.ids->joinNotNull(",")', vars)).toBe('1,2');
+    expect(evalConnectorsExpr('"static"', vars)).toBe('static');
+    expect(evalConnectorsExpr("'static'", vars)).toBe('static');
+    expect(evalConnectorsExpr('bare', vars)).toBe('bare');
   });
 });
 

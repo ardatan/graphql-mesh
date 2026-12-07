@@ -26,6 +26,19 @@ export function evalConnectorsVarExpr(expr: string, vars: JSONSelectionVars): an
   return trimmed;
 }
 
+/**
+ * Unbraced Connectors / queryParams expression entry:
+ * `$args.x`, `$args.ids->joinNotNull(",")`, `$("lit")`, or a quoted/bare static literal.
+ * Braced Mesh templates (`{$args.x}`) stay with string-interpolation / Connect resolveTemplate.
+ */
+export function evalConnectorsExpr(expr: string, vars: JSONSelectionVars): any {
+  const trimmed = expr.trim();
+  if (trimmed.startsWith('$')) {
+    return evalConnectorsVarExpr(trimmed, vars);
+  }
+  return trimmed.replace(/^["']|["']$/g, '');
+}
+
 export function lookupVar(path: string, vars: JSONSelectionVars): any {
   const rootMatch = path.match(/^(\$[A-Za-z_][\w]*)([\s\S]*)$/);
   if (!rootMatch) {

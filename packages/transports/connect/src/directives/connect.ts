@@ -25,6 +25,7 @@ import { Logger, type Logger as HiveLogger } from '@graphql-hive/logger';
 import { process } from '@graphql-mesh/cross-helpers';
 import {
   applySelection,
+  evalConnectorsExpr,
   evalConnectorsVarExpr,
   evalPath,
   lookupVar,
@@ -465,7 +466,12 @@ function applyQueryParams(
   const entries = parseQueryParamsEntries(queryParamsSelection);
   const params: Record<string, any> = {};
   for (const [key, expr] of entries) {
-    let value = evalQueryParamExpr(expr, vars);
+    const trimmed = expr.trim();
+    // Braced Mesh templates need Connect resolveTemplate (`$root`, `:default`);
+    // unbraced `$args…` / quoted statics share json-selection `evalConnectorsExpr`.
+    let value = trimmed.includes('{')
+      ? resolveTemplate(trimmed, { ...vars, config: {} })
+      : evalConnectorsExpr(trimmed, vars);
     if (value == null) continue;
     // Recover oneOf / sanitized input shapes before serializing
     const argNameMatch = expr.match(/(?:\$args|\{args)\.(\w+)/);
@@ -573,29 +579,6 @@ function parseQueryParamsEntries(selection: string): Array<[string, string]> {
     entries.push([key, expr]);
   }
   return entries;
-}
-
-function evalQueryParamExpr(
-  expr: string,
-  vars: {
-    args: Record<string, any>;
-    thisValue: any;
-    env: Record<string, string | undefined>;
-    context: any;
-  },
-): any {
-  const trimmed = expr.trim();
-  // Mesh / Connectors braced templates: Connect `resolveTemplate` (shared
-  // interpolator + optional path encoding). Unbraced `$args…->joinNotNull` /
-  // `->match` / `->jsonStringify` / `->toString` share json-selection.
-  if (trimmed.includes('{')) {
-    return resolveTemplate(trimmed, { ...vars, config: {} });
-  }
-  if (trimmed.startsWith('$')) {
-    return evalConnectorsVarExpr(trimmed, vars);
-  }
-  // Static query param literals may be quoted in emitted mappings.
-  return trimmed.replace(/^["']|["']$/g, '');
 }
 
 /**
