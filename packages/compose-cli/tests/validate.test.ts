@@ -413,7 +413,7 @@ describe('validateSupergraphSdl', () => {
       const errors = validateSupergraphSdl(supergraphSdl, [subgraph]);
       expect(errors).toHaveLength(1);
       expect(errors[0].message).toContain(
-        '@resolveTo on field Book.author specifies keyField without keysArg; batch @resolveTo requires both keyField and keysArg',
+        '@resolveTo on field Book.author specifies a batch join key without keysArg; batch @resolveTo requires keysArg',
       );
     });
 
@@ -457,7 +457,7 @@ describe('validateSupergraphSdl', () => {
       const errors = validateSupergraphSdl(supergraphSdl, [subgraph]);
       expect(errors).toHaveLength(1);
       expect(errors[0].message).toContain(
-        '@resolveTo on field Book.author specifies keysArg without keyField; batch @resolveTo requires both keyField and keysArg',
+        '@resolveTo on field Book.author specifies keysArg without keyField; batch @resolveTo requires a join key',
       );
     });
 
@@ -500,7 +500,7 @@ describe('validateSupergraphSdl', () => {
       const errors = validateSupergraphSdl(supergraphSdl, [subgraph]);
       expect(errors).toHaveLength(1);
       expect(errors[0].message).toContain(
-        '@resolveTo on field Book.author specifies valueKeyField without keyField and keysArg; valueKeyField requires a batch @resolveTo',
+        '@resolveTo on field Book.author specifies valueKeyField without a batch @resolveTo configuration',
       );
     });
 

@@ -1484,7 +1484,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
       if (badResolveTo.type === 'failure') {
         expect(badResolveTo.result.errors[0].source).toBe('composition');
         expect(badResolveTo.result.errors[0].message).toContain(
-          'specifies keyField without keysArg',
+          'specifies a batch join key without keysArg',
         );
       }
     });

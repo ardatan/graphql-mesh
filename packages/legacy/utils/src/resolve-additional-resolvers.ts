@@ -28,6 +28,7 @@ import { parseSelectionSet } from '@graphql-tools/utils';
 import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { loadFromModuleExportExpression } from './load-from-module-export-expression.js';
+import { normalizeResolveToArgs } from './resolve-to-normalize.js';
 import { withFilter } from './with-filter.js';
 
 function getTypeByPath(type: GraphQLType, path: string[]): GraphQLNamedType {
@@ -340,6 +341,43 @@ export function resolveAdditionalResolversWithoutImport(
     | YamlConfig.AdditionalStitchingBatchResolverObject,
   pubsub?: PubSub,
 ): IResolvers {
+  if (
+    !('pubsubTopic' in additionalResolver) ||
+    additionalResolver.sourceName ||
+    (additionalResolver as { subgraph?: string }).subgraph
+  ) {
+    const locationLabel = `field ${additionalResolver.targetTypeName}.${additionalResolver.targetFieldName}`;
+    const { config, errors } = normalizeResolveToArgs(
+      additionalResolver as unknown as Record<string, unknown>,
+      locationLabel,
+    );
+    if (errors.length) {
+      throw new Error(errors.join('\n'));
+    }
+    if (config) {
+      // Only overlay defined normalized fields. Assigning `keysArg: undefined`
+      // would make `'keysArg' in additionalResolver` true and take the batch path.
+      const overlay: Record<string, unknown> = {};
+      const setIfDefined = (key: string, value: unknown) => {
+        if (value !== undefined) {
+          overlay[key] = value;
+        }
+      };
+      setIfDefined('sourceName', config.sourceName);
+      setIfDefined('sourceTypeName', config.sourceTypeName);
+      setIfDefined('sourceFieldName', config.sourceFieldName);
+      setIfDefined('sourceArgs', config.sourceArgs);
+      setIfDefined('additionalArgs', config.additionalArgs);
+      setIfDefined('result', config.result);
+      setIfDefined('resultType', config.resultType);
+      setIfDefined('sourceSelectionSet', config.sourceSelectionSet);
+      setIfDefined('requiredSelectionSet', config.requiredSelectionSet);
+      setIfDefined('keyField', config.keyField);
+      setIfDefined('keysArg', config.keysArg);
+      setIfDefined('valueKeyField', config.valueKeyField);
+      additionalResolver = { ...additionalResolver, ...overlay } as typeof additionalResolver;
+    }
+  }
   const baseOptions: any = {
     valuesFromResults: additionalResolver.result
       ? generateValuesFromResults(additionalResolver.result)

@@ -1,5 +1,10 @@
 export type { JSONSelectionExtras, JSONSelectionVars } from './types.js';
 export {
+  joinKeyFieldFromBatchJsonSelection,
+  jsonSelectionReferencesOutsideQuotes,
+  topLevelJsonSelectionArgNames,
+} from './refs/index.js';
+export {
   applySelection,
   evalPath,
   evalMatchMethod,
@@ -9,7 +14,16 @@ export {
   parseConnectorsLiteralArg,
   splitConnectorsMethodCall,
 } from './selection.js';
-export { NO_ARG_ARROW_METHODS, splitArrowMethods, applyArrowMethods } from './arrow-methods.js';
+export {
+  ARROW_METHOD_HANDLERS,
+  NO_ARG_ARROW_METHODS,
+  applyArrowMethod,
+  applyArrowMethods,
+  hasArrowMethod,
+  splitArrowMethods,
+  type ArrowMethodContext,
+  type ArrowMethodHandler,
+} from './arrow-methods.js';
 export {
   canStartStringLiteral,
   splitFallbackOperator,

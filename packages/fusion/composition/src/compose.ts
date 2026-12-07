@@ -59,6 +59,7 @@ import {
 import { validateFederationLookupDirectives } from './validate-federation-lookup.js';
 import {
   assertValidTransportArgs,
+  ensureMeshDirectiveCompanionScalars,
   validateAnnotatedSubgraphs,
   validateSupergraphSdl,
 } from './validate/index.js';
@@ -1111,7 +1112,7 @@ export function composeAnnotatedSubgraphs(
       annotatedSubgraphs,
     };
   }
-  const finalSupergraphSdl = cacheTagStamped.supergraphSdl;
+  const finalSupergraphSdl = ensureMeshDirectiveCompanionScalars(cacheTagStamped.supergraphSdl);
   // Run shared post-composition validation (@merge, @resolveTo, native @lookup/@is/@internal).
   const supergraphValidationErrors = options.skipSupergraphValidation
     ? []

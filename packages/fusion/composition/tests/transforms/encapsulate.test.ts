@@ -10,6 +10,7 @@ import {
   createPrefixTransform,
   createRenameTypeTransform,
 } from '../../src/transforms';
+import { resolveToDirectiveForSchema } from '../../src/transforms/encapsulate.js';
 import {
   composeAndGetExecutor,
   composeAndGetPublicSchema,
@@ -498,5 +499,22 @@ describe('encapsulate', () => {
     expect(sdl).toMatch(/\bscalar ResolveToSourceArgs\b/);
     expect(sdl).not.toMatch(/SubgraphAResolveToSourceArgs|SubgraphBResolveToSourceArgs/);
     expect(sdl).toMatch(/directive @resolveTo\([^)]*sourceArgs: ResolveToSourceArgs/);
+  });
+
+  it('keeps an application JSONSelection object type when adding @resolveTo', () => {
+    const withObject = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type JSONSelection {
+          path: String
+        }
+        type Query {
+          selection: JSONSelection
+        }
+      `,
+    });
+    expect(() => resolveToDirectiveForSchema(withObject)).not.toThrow();
+    const directive = resolveToDirectiveForSchema(withObject);
+    expect(directive.args.find(a => a.name === 'resultSelection')?.type.toString()).toBe('String');
+    expect(withObject.getTypeMap().JSONSelection).toBeDefined();
   });
 });

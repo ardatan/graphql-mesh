@@ -25,8 +25,17 @@ import {
   RESOLVE_TO_RSS_ALIAS_PREFIX,
   rootPathsFromSourceArgTemplates,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
+  tryObjectArgsToJsonSelection,
+  type ResolveToArgMap,
   type ResolveToArgValue,
+  type ResolveToPlanConfig,
 } from './config.js';
+import {
+  batchFieldPathsFromJsonSelection,
+  isResolveToJsonSourceArgs,
+  parentPathsFromJsonSelection,
+  resolveToJsonSourceArgsUsesBatch,
+} from './jsonSelection/index.js';
 
 /**
  * Explicit planning bag for one `buildStitchPlan` call. Threaded into planners
@@ -402,19 +411,43 @@ export function ensureResolveToKeyFieldDeps(
     if (resolveTo.keyField) {
       addPath(resolveTo.keyField);
     }
-    // Batch `{root…}` additionalArgs/sourceArgs need the parent fields present
-    // after projection so execute can group by evaluated args. Collect every
-    // `root.*` placeholder in a template (`{root.a}-{root.b}`), not only the first.
-    for (const path of rootPathsFromSourceArgTemplates(
-      resolveTo.additionalArgs,
-      schema,
-      typeName,
-    )) {
-      addPath(path);
-    }
-    for (const path of rootPathsFromSourceArgTemplates(resolveTo.sourceArgs, schema, typeName)) {
-      addPath(path);
-    }
+    // Batch `{root…}` / JSONSelection `$this` deps need parent fields after projection.
+    const collectResolveToArgDepPaths = (
+      templates: ResolveToPlanConfig['sourceArgs'],
+      role: 'sourceArgs' | 'additionalArgs',
+    ) => {
+      const jsonSelection = isResolveToJsonSourceArgs(templates)
+        ? templates
+        : tryObjectArgsToJsonSelection(
+            templates && typeof templates === 'object' ? (templates as ResolveToArgMap) : undefined,
+          );
+      if (jsonSelection) {
+        if (
+          role === 'sourceArgs' &&
+          isResolveToJsonSourceArgs(templates) &&
+          resolveToJsonSourceArgsUsesBatch(jsonSelection)
+        ) {
+          for (const path of batchFieldPathsFromJsonSelection(jsonSelection)) {
+            addPath(path);
+          }
+        }
+        for (const parts of parentPathsFromJsonSelection(jsonSelection, schema, typeName)) {
+          if (parts.length) {
+            addPath(parts.join('.'));
+          }
+        }
+        return;
+      }
+      for (const path of rootPathsFromSourceArgTemplates(
+        templates && typeof templates === 'object' ? (templates as ResolveToArgMap) : undefined,
+        schema,
+        typeName,
+      )) {
+        addPath(path);
+      }
+    };
+    collectResolveToArgDepPaths(resolveTo.additionalArgs, 'additionalArgs');
+    collectResolveToArgDepPaths(resolveTo.sourceArgs, 'sourceArgs');
     const requiredFieldsRaw = resolveTo.requiredSelectionSet
       ? collectTopLevelFieldsFromSelectionSet(parseSelectionSet(resolveTo.requiredSelectionSet))
       : [];

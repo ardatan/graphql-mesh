@@ -59,6 +59,9 @@
         "./packages/hive-external-composition/src/index.ts"
       ],
       "@graphql-mesh/subgraph": ["./packages/subgraph/src/index.ts"],
+      "@graphql-mesh/transport-connect/selection": [
+        "./packages/transports/connect/src/selection.ts"
+      ],
       "@graphql-mesh/transport-*": ["./packages/transports/*/src/index.ts"],
       "@graphql-mesh/transport-protobuf": ["./packages/transports/protobuf/src/index.ts"],
       "@omnigraph/protobuf": ["./packages/loaders/protobuf/src/index.ts"],

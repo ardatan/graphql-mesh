@@ -1722,12 +1722,26 @@ export interface MergedRootFieldConfig {
   argsExpr?: string;
 }
 export interface AdditionalStitchingResolverObject {
-  sourceName: string;
-  sourceTypeName: string;
-  sourceFieldName: string;
+  sourceName?: string;
+  sourceTypeName?: string;
+  sourceFieldName?: string;
+  /**
+   * Alias of sourceName (preferred short form for @resolveTo).
+   */
+  subgraph?: string;
+  /**
+   * Schema coordinate Type.field; alias of sourceTypeName + sourceFieldName.
+   */
+  coordinate?: string;
   sourceSelectionSet?: string;
   requiredSelectionSet?: string;
   sourceArgs?: {
+    [k: string]: any;
+  };
+  /**
+   * Alias of sourceArgs (preferred short form for @resolveTo).
+   */
+  args?: {
     [k: string]: any;
   };
   targetTypeName: string;
@@ -1743,9 +1757,17 @@ export interface AdditionalStitchingResolverObject {
   resultType?: string;
 }
 export interface AdditionalStitchingBatchResolverObject {
-  sourceName: string;
-  sourceTypeName: string;
-  sourceFieldName: string;
+  sourceName?: string;
+  sourceTypeName?: string;
+  sourceFieldName?: string;
+  /**
+   * Alias of sourceName (preferred short form for @resolveTo).
+   */
+  subgraph?: string;
+  /**
+   * Schema coordinate Type.field; alias of sourceTypeName + sourceFieldName.
+   */
+  coordinate?: string;
   sourceSelectionSet?: string;
   requiredSelectionSet?: string;
   keyField: string;
