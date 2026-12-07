@@ -458,10 +458,11 @@ extend type Book {
 }
 ```
 
-Nested input objects use dotted keys or nested objects in the same map:
+Nested input objects use a nested object in the same map (GraphQL SDL does not allow quoted dotted
+keys such as `"input.id"`):
 
 ```graphql
-sourceArgs: { "input.id": "{$this.authorId}" }
+sourceArgs: { input: { id: "{$this.authorId}" } }
 ```
 
 ### Scenario: batch join by foreign key
