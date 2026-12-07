@@ -12,13 +12,21 @@ export type ResolverData<TParent = any, TArgs = any, TContext = any, TResult = a
 export type ResolverDataBasedFactory<T> = (data: ResolverData) => T;
 
 export function getInterpolationKeys(...interpolationStrings: string[]) {
-  return interpolationStrings.reduce(
-    (keys, str) => [
-      ...keys,
-      ...(str ? stringInterpolator.parseRules(str).map((match: any) => match.key) : []),
-    ],
-    [] as string[],
-  );
+  return interpolationStrings.reduce((keys, str) => {
+    if (!str) {
+      return keys;
+    }
+    for (const rule of stringInterpolator.parseRules(str) as Array<{
+      key: string;
+      fallbackRight?: string;
+    }>) {
+      keys.push(rule.key);
+      if (rule.fallbackRight) {
+        keys.push(...stringInterpolator.collectFallbackSelectionKeys(rule.fallbackRight));
+      }
+    }
+    return keys;
+  }, [] as string[]);
 }
 
 export function parseInterpolationStrings(
@@ -31,14 +39,20 @@ export function parseInterpolationStrings(
   const contextVariables: Record<string, string> = {};
 
   for (const interpolationKey of interpolationKeys) {
-    // Bracket-form `$args["tenantId"]` / `$context['a.b']` / `$this["x"]` must not
-    // split on `.` inside the quoted key (would drop the extracted name).
-    const bracketMatch = /^(\$?(?:args|context|this|root))\[(["'])([^"'[\]]+)\2\]$/.exec(
+    // Bracket-form `$args["tenantId"]` / `$context['a.b']` / `$this["x"]` /
+    // `$request.headers["x-tenant"]` / `request.headers["x-tenant"]` must not
+    // split on `.` inside the quoted key.
+    const rootBracketMatch = /^(\$?(?:args|context|this|root))\[(["'])([^"'[\]]+)\2\]$/.exec(
       interpolationKey,
     );
-    const interpolationKeyParts = bracketMatch
-      ? [bracketMatch[1], bracketMatch[3]]
-      : interpolationKey.split('.');
+    const requestHeadersBracketMatch =
+      /^(\$?request\.headers)\['([^'[\]]*)'\]$/.exec(interpolationKey) ||
+      /^(\$?request\.headers)\["([^"[\]]*)"\]$/.exec(interpolationKey);
+    const interpolationKeyParts = rootBracketMatch
+      ? [rootBracketMatch[1], rootBracketMatch[3]]
+      : requestHeadersBracketMatch
+        ? [requestHeadersBracketMatch[1], requestHeadersBracketMatch[2]]
+        : interpolationKey.split('.');
     const varName = interpolationKeyParts[interpolationKeyParts.length - 1];
     const initialObject = interpolationKeyParts[0];
     const argType =
@@ -60,7 +74,12 @@ export function parseInterpolationStrings(
         break;
       case 'root':
       case '$this':
-        // Parent-object keys are not GraphQL field args or Mesh context variables.
+      case 'request':
+      case '$request':
+      case 'request.headers':
+      case '$request.headers':
+        // Parent-object / incoming-request keys are not GraphQL field args or
+        // Mesh context variables.
         break;
     }
   }
@@ -86,11 +105,40 @@ export function getInterpolatedHeadersFactory(
       const headerValue = nonInterpolatedHeaders[headerName];
       if (headerValue) {
         const interpolatedValue = stringInterpolator.parse(headerValue, resolverData);
-        if (interpolatedValue) {
-          headers[headerName] = interpolatedValue;
+        // `$request.headers.x` parses to a list; headers must be strings. Join with
+        // ", " and omit empty lists so missing headers are not sent as `[]`.
+        const normalizedValue = Array.isArray(interpolatedValue)
+          ? interpolatedValue.join(', ')
+          : interpolatedValue;
+        if (normalizedValue) {
+          headers[headerName] = String(normalizedValue);
         }
       }
     }
     return headers;
+  };
+}
+
+/**
+ * Interpolate a string-keyed option map while preserving typed placeholder
+ * results (objects, arrays, numbers, booleans). Use this for WebSocket
+ * `connectionParams` and similar non-HTTP maps. Prefer
+ * {@link getInterpolatedHeadersFactory} when every value must be an HTTP header string.
+ */
+export function getInterpolatedOptionsFactory(
+  nonInterpolatedOptions: Record<string, string> = {},
+): ResolverDataBasedFactory<Record<string, any>> {
+  return resolverData => {
+    const options: Record<string, any> = {};
+    for (const optionName in nonInterpolatedOptions) {
+      const optionValue = nonInterpolatedOptions[optionName];
+      if (optionValue) {
+        const interpolatedValue = stringInterpolator.parse(optionValue, resolverData);
+        if (interpolatedValue !== undefined && interpolatedValue !== '') {
+          options[optionName] = interpolatedValue;
+        }
+      }
+    }
+    return options;
   };
 }

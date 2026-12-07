@@ -17,6 +17,7 @@ import type { StoreProxy } from '@graphql-mesh/store';
 import { PredefinedProxyOptions, ValidationError } from '@graphql-mesh/store';
 import {
   getInterpolatedHeadersFactory,
+  getInterpolatedOptionsFactory,
   getInterpolatedStringFactory,
   parseInterpolationStrings,
   stringInterpolator,
@@ -139,7 +140,7 @@ export default class GraphQLHandler implements MeshHandler {
           env: process.env,
         })
       : undefined;
-    const connectionParamsFactory = getInterpolatedHeadersFactory(connectionParams);
+    const connectionParamsFactory = getInterpolatedOptionsFactory(connectionParams);
     const executor = this.urlLoader.getExecutorAsync(endpoint, {
       ...httpSourceConfig,
       subscriptionsEndpoint,

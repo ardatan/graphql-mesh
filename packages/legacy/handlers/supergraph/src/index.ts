@@ -6,6 +6,7 @@ import type { StoreProxy } from '@graphql-mesh/store';
 import { PredefinedProxyOptions } from '@graphql-mesh/store';
 import {
   getInterpolatedHeadersFactory,
+  getInterpolatedOptionsFactory,
   getInterpolatedStringFactory,
   stringInterpolator,
 } from '@graphql-mesh/string-interpolation';
@@ -125,7 +126,7 @@ export default class SupergraphHandler implements MeshHandler {
         };
         nonInterpolatedEndpoint = subgraphConfiguration.endpoint || nonInterpolatedEndpoint;
         const endpointFactory = getInterpolatedStringFactory(nonInterpolatedEndpoint);
-        const connectionParamsFactory = getInterpolatedHeadersFactory(
+        const connectionParamsFactory = getInterpolatedOptionsFactory(
           subgraphConfiguration.connectionParams,
         );
 
