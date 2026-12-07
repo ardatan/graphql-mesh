@@ -1637,6 +1637,41 @@ export function bakeInputBodySelection(
   return `$args.input { ${sub} }`;
 }
 
+/**
+ * Loader `queryParams` option keys that operations already map to `$args.*` must
+ * not also be stamped on `@source(http.queryParams)` as static literals.
+ * Connect appends source then connect queryParams without deleting duplicates
+ * (Apollo URL order). For an OpenAPI/JSON Schema query arg, the Mesh option means
+ * a GraphQL default the field arg can override — not a second repeated key.
+ * Interpolated option values (`{env.X}` / `$env.X`) stay on `@source`.
+ */
+export function queryParamsForSourceDirective(
+  queryParams: Record<string, string | number | boolean> | undefined,
+  operations: ReadonlyArray<{ queryParamArgMap?: Record<string, string> } | object>,
+): Record<string, string | number | boolean> | undefined {
+  if (!queryParams || !Object.keys(queryParams).length) {
+    return undefined;
+  }
+  const argMapped = new Set<string>();
+  for (const op of operations) {
+    const map =
+      op && typeof op === 'object' && 'queryParamArgMap' in op
+        ? (op as { queryParamArgMap?: Record<string, string> }).queryParamArgMap
+        : undefined;
+    for (const key of Object.keys(map || {})) {
+      argMapped.add(key);
+    }
+  }
+  const filtered: Record<string, string | number | boolean> = {};
+  for (const [key, value] of Object.entries(queryParams)) {
+    if (argMapped.has(key) && !(typeof value === 'string' && /[{$]/.test(value))) {
+      continue;
+    }
+    filtered[key] = value;
+  }
+  return Object.keys(filtered).length ? filtered : undefined;
+}
+
 export function buildSourceDirectiveArgs(opts: {
   name: string;
   endpoint: string;

@@ -749,8 +749,15 @@ export async function getJSONSchemaOptionsFromOpenAPIOptions(
                 paramObj.required = false;
                 paramObj.schema.nullable = true;
                 const valueFromQueryParams = queryParams[paramObj.name];
-                if (valueFromQueryParams === 'string' && !valueFromQueryParams.includes('{')) {
-                  paramObj.schema.default = queryParams[paramObj.name];
+                // Static option values become GraphQL arg defaults so overlapping
+                // keys need not also be stamped on `@source` queryParams.
+                if (
+                  (typeof valueFromQueryParams === 'string' &&
+                    !valueFromQueryParams.includes('{')) ||
+                  typeof valueFromQueryParams === 'number' ||
+                  typeof valueFromQueryParams === 'boolean'
+                ) {
+                  paramObj.schema.default = valueFromQueryParams;
                 }
               }
             }
