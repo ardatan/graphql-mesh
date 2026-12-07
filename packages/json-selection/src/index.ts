@@ -1,4 +1,10 @@
 export type { JSONSelectionExtras, JSONSelectionVars } from './types.js';
+export type { PubSubDirectiveArgs, PubSubOperationDirectiveArgs } from './pubsub-directive-args.js';
+export {
+  applyPubSubSelection,
+  pubSubSelectionExtras,
+  toPubSubTopicKey,
+} from './pubsub-directive-args.js';
 export {
   joinKeyFieldFromBatchJsonSelection,
   jsonSelectionReferencesOutsideQuotes,

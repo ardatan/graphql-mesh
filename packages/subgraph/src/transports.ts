@@ -115,10 +115,11 @@ export function applyTransportExecution(
   }
 
   if (kind === 'connect') {
+    // `@pubsubOperation` is wired later by `wirePubSubDirectives` in
+    // `buildSubgraphSchema` finalize (not via Connect processDirectives).
     return processDirectives(schema, {
       globalFetch: options.fetch,
       log: options.log,
-      pubsub: options.pubsub,
       ...(entry?.options || {}),
     });
   }

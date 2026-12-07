@@ -28,8 +28,9 @@ const PUBSUB_DIRECTIVES = /* GraphQL */ `
     pubsubTopic: String!
     filterBy: String
     result: String
+    selection: String
   ) on FIELD_DEFINITION
-  directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
+  directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
 `;
 
 describe('buildSubgraphSchema Mesh @source transforms', () => {
@@ -83,7 +84,7 @@ describe('buildSubgraphSchema Mesh @source transforms', () => {
     // Resolvers are authored against the public stamped names (as a subgraph host would).
     const schema = await buildSubgraphSchema(
       {
-        typeDefs: typeDefs,
+        typeDefs,
         resolvers: {
           Query: {
             user: () => ({ user_id: 'u1' }),
@@ -202,7 +203,7 @@ describe('buildSubgraphSchema Mesh @source transforms', () => {
 
     const schema = await buildSubgraphSchema(
       {
-        typeDefs: typeDefs,
+        typeDefs,
         resolvers: {
           Query: {
             user: () => ({ user_id: 'u1' }),
@@ -270,7 +271,7 @@ describe('buildSubgraphSchema pubsub option', () => {
   it('no-ops @pubsubOperation / @pubsubPublish when pubsub is omitted', async () => {
     const schema = await buildSubgraphSchema(
       {
-        typeDefs: typeDefs,
+        typeDefs,
         resolvers: {
           Query: { hello: () => 'world' },
           Mutation: {
@@ -306,7 +307,7 @@ describe('buildSubgraphSchema pubsub option', () => {
     await using pubsub = new MemPubSub();
     const schema = await buildSubgraphSchema(
       {
-        typeDefs: typeDefs,
+        typeDefs,
         resolvers: {
           Query: { hello: () => 'world' },
           Mutation: {
@@ -361,6 +362,49 @@ describe('buildSubgraphSchema pubsub option', () => {
     });
   }, 15_000);
 
+  it('rejects @pubsubPublish / @pubsubOperation without pubsubTopic', async () => {
+    await using pubsub = new MemPubSub();
+    const missingTopic = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+          import: ["@pubsubOperation", "@pubsubPublish"]
+        )
+
+      type Query {
+        hello: String!
+      }
+
+      type Mutation {
+        createProduct(name: String!): Product! @pubsubPublish
+      }
+
+      type Subscription {
+        newProduct: Product! @pubsubOperation
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+      }
+    `;
+    expect(() =>
+      buildSubgraphSchema(
+        {
+          typeDefs: missingTopic,
+          resolvers: {
+            Query: { hello: () => 'world' },
+            Mutation: {
+              createProduct: (_r, { name }) => ({ id: '1', name }),
+            },
+          },
+        },
+        { skipTransports: true, pubsub },
+      ),
+    ).toThrow(/pubsubTopic.*required type "String!" was not provided/);
+  });
+
   it('rejects core/v0.1 links importing @pubsubOperation or @pubsubPublish', async () => {
     await using pubsub = new MemPubSub();
     expect(() =>
@@ -380,4 +424,182 @@ describe('buildSubgraphSchema pubsub option', () => {
       /@pubsubOperation belongs to https:\/\/specs\.graphql-mesh\.dev\/pubsub\/v0\.1, not core\/v0\.1/,
     );
   });
+
+  it('supports selection and pubsubTopic interpolation on publish and subscribe', async () => {
+    await using pubsub = new MemPubSub();
+    const typeDefsWithSelection = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+          import: ["@pubsubOperation", "@pubsubPublish"]
+        )
+
+      type Query {
+        hello: String!
+      }
+
+      type Mutation {
+        updateProduct(id: ID!, name: String!): Product!
+          @pubsubPublish(pubsubTopic: "product_updated.{$args.id}", selection: "{ id title: name }")
+      }
+
+      type Subscription {
+        productUpdated(id: ID!): ProductPayload!
+          @pubsubOperation(pubsubTopic: "product_updated.{$args.id}", selection: "{ id title }")
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+      }
+
+      type ProductPayload {
+        id: ID!
+        title: String!
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs: typeDefsWithSelection,
+        resolvers: {
+          Query: { hello: () => 'world' },
+          Mutation: {
+            updateProduct: (_r, { id, name }) => ({ id, name }),
+          },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const subResult = await subscribe({
+      schema,
+      document: parse(/* GraphQL */ `
+        subscription {
+          productUpdated(id: "42") {
+            id
+            title
+          }
+        }
+      `),
+    });
+    expect(Symbol.asyncIterator in Object(subResult)).toBe(true);
+    const iter = (subResult as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const nextPromise = iter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const mutation = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        mutation {
+          updateProduct(id: "42", name: "Lamp") {
+            id
+            name
+          }
+        }
+      `),
+    });
+    expect(mutation.errors).toBeUndefined();
+    expect(mutation.data).toEqual({
+      updateProduct: { id: '42', name: 'Lamp' },
+    });
+
+    const next = await nextPromise;
+    expect(next.done).toBe(false);
+    expect(next.value.data).toEqual({
+      productUpdated: { id: '42', title: 'Lamp' },
+    });
+  }, 15_000);
+
+  it('normalizes whole-string header topic lists to string keys', async () => {
+    await using pubsub = new MemPubSub();
+    const typeDefsWithHeaderTopic = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+          import: ["@pubsubOperation", "@pubsubPublish"]
+        )
+
+      type Query {
+        hello: String!
+      }
+
+      type Mutation {
+        createProduct(name: String!): Product!
+          @pubsubPublish(pubsubTopic: "{$request.headers.x-tenant}")
+      }
+
+      type Subscription {
+        newProduct: Product! @pubsubOperation(pubsubTopic: "{$request.headers.x-tenant}")
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs: typeDefsWithHeaderTopic,
+        resolvers: {
+          Query: { hello: () => 'world' },
+          Mutation: {
+            createProduct: (_r, { name }) => ({ id: '3', name }),
+          },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const request = {
+      headers: {
+        get(name: string) {
+          return name.toLowerCase() === 'x-tenant' ? 'acme' : null;
+        },
+      },
+    };
+
+    const subResult = await subscribe({
+      schema,
+      document: parse(/* GraphQL */ `
+        subscription {
+          newProduct {
+            id
+            name
+          }
+        }
+      `),
+      contextValue: { request },
+    });
+    expect(Symbol.asyncIterator in Object(subResult)).toBe(true);
+    const iter = (subResult as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const nextPromise = iter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const mutation = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        mutation {
+          createProduct(name: "Sofa") {
+            id
+            name
+          }
+        }
+      `),
+      contextValue: { request },
+    });
+    expect(mutation.errors).toBeUndefined();
+    expect(mutation.data).toEqual({
+      createProduct: { id: '3', name: 'Sofa' },
+    });
+
+    const next = await nextPromise;
+    expect(next.done).toBe(false);
+    expect(next.value.data).toEqual({
+      newProduct: { id: '3', name: 'Sofa' },
+    });
+  }, 15_000);
 });

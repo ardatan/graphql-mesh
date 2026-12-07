@@ -20,6 +20,11 @@ import lodashGet from 'lodash.get';
 import toPath from 'lodash.topath';
 import type { PubSub } from '@graphql-hive/pubsub';
 import { process } from '@graphql-mesh/cross-helpers';
+import {
+  applyPubSubSelection,
+  toPubSubTopicKey,
+  type PubSubOperationDirectiveArgs,
+} from '@graphql-mesh/json-selection';
 import type { MeshContext } from '@graphql-mesh/runtime';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { type ImportFn, type YamlConfig } from '@graphql-mesh/types';
@@ -292,11 +297,35 @@ function generateValuesFromResultsByKey(
   };
 }
 
-export interface PubSubOperationOptions {
-  pubsubTopic: string;
+export interface PubSubOperationOptions extends PubSubOperationDirectiveArgs {
   pubsub?: PubSub;
-  filterBy?: string;
-  result?: string;
+}
+
+/**
+ * Map a pubsub bus payload with optional JSONSelection (`selection`) or legacy
+ * dotted `result` path (`valuesFromResults`). `selection` wins when both are set.
+ */
+export function mapPubSubPayload(
+  payload: unknown,
+  opts: {
+    selection?: string;
+    valuesFromResults?: (result: any) => any;
+    args?: Record<string, any>;
+    context?: unknown;
+    env?: Record<string, string | undefined>;
+  },
+): unknown {
+  if (opts.selection) {
+    return applyPubSubSelection(opts.selection, payload, {
+      args: opts.args,
+      context: opts.context,
+      env: opts.env ?? process.env,
+    });
+  }
+  if (opts.valuesFromResults) {
+    return opts.valuesFromResults(payload);
+  }
+  return payload;
 }
 
 export function getResolverForPubSubOperation(
@@ -304,6 +333,10 @@ export function getResolverForPubSubOperation(
   valuesFromResults?: (result: any) => any,
 ) {
   const pubsubTopic = opts.pubsubTopic;
+  // Prefer an explicit mapper; otherwise build the legacy dotted `result` path
+  // so Connect / subgraph callers that only set `opts.result` still project.
+  const resolveFromResults =
+    valuesFromResults ?? (opts.result ? generateValuesFromResults(opts.result) : undefined);
   let subscribeFn = function subscriber(
     root: any,
     args: Record<string, any>,
@@ -311,7 +344,12 @@ export function getResolverForPubSubOperation(
     info: GraphQLResolveInfo,
   ): MaybePromise<AsyncIterator<any>> {
     const resolverData = { root, args, context, info, env: process.env };
-    const topic = stringInterpolator.parse(pubsubTopic, resolverData);
+    const topic = toPubSubTopicKey(stringInterpolator.parse(pubsubTopic, resolverData));
+    if (topic === undefined) {
+      throw new Error(
+        `pubsubTopic "${pubsubTopic}" resolved to undefined; provide the missing args or use an explicit topic string`,
+      );
+    }
     const ps = context?.pubsub || opts?.pubsub;
     return ps.subscribe(topic)[Symbol.asyncIterator]();
   };
@@ -330,7 +368,14 @@ export function getResolverForPubSubOperation(
 
   return {
     subscribe: subscribeFn,
-    resolve: (payload: any) => (valuesFromResults ? valuesFromResults(payload) : payload),
+    resolve: (payload: any, args?: Record<string, any>, context?: unknown) =>
+      mapPubSubPayload(payload, {
+        selection: opts.selection,
+        valuesFromResults: resolveFromResults,
+        args,
+        context,
+        env: process.env,
+      }),
   };
 }
 
@@ -390,6 +435,7 @@ export function resolveAdditionalResolversWithoutImport(
         pubsub,
         filterBy: additionalResolver.filterBy,
         result: additionalResolver.result,
+        selection: additionalResolver.selection,
       },
       baseOptions.valuesFromResults,
     );

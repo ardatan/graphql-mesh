@@ -1355,6 +1355,102 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       });
       await iter.return?.();
     });
+
+    it('prefers selection over result and maps args/context/env on events', async () => {
+      await using pubsub = new MemPubSub();
+      const prevFlag = process.env.PUBSUB_SELECTION_TEST_FLAG;
+      process.env.PUBSUB_SELECTION_TEST_FLAG = 'from-env';
+      try {
+        const products = makeExecutableSchema({
+          typeDefs: /* GraphQL */ `
+            directive @pubsubOperation(
+              pubsubTopic: String!
+              filterBy: String
+              result: String
+              selection: String
+            ) on FIELD_DEFINITION
+            type ProductPayload {
+              id: ID!
+              title: String!
+              want: ID!
+              tenant: String
+              fromEnv: String
+            }
+            type Query {
+              _empty: String
+            }
+            type Subscription {
+              productUpdated(id: ID!): ProductPayload!
+                @pubsubOperation(
+                  pubsubTopic: "product_updated.{$args.id}"
+                  selection: "{ id title: name want: $args.id tenant: $context.tenant fromEnv: $env.PUBSUB_SELECTION_TEST_FLAG }"
+                  result: "item"
+                )
+            }
+          `,
+        });
+        const schema = stitchSchemas({
+          subschemas: [{ schema: products, name: 'products' }],
+        });
+        const document = parse(/* GraphQL */ `
+          subscription ($id: ID!) {
+            productUpdated(id: $id) {
+              id
+              title
+              want
+              tenant
+              fromEnv
+            }
+          }
+        `);
+        const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
+        const plan = buildStitchPlan(schema, operation, {});
+        expect(findRootSubscription(plan.root)).toMatchObject({
+          kind: 'Subscription',
+          pubsubTopic: 'product_updated.{$args.id}',
+          selection:
+            '{ id title: name want: $args.id tenant: $context.tenant fromEnv: $env.PUBSUB_SELECTION_TEST_FLAG }',
+          result: 'item',
+        });
+
+        const result = await getBackboneExecutorBySchema(schema)({
+          document,
+          variables: { id: '42' },
+          context: { pubsub, tenant: 'acme' },
+        });
+        assertAsyncIterable<ExecutionResult>(result);
+        const iter = result[Symbol.asyncIterator]();
+        setTimeout(() => {
+          // `item` would win under legacy result; selection reads top-level fields instead.
+          pubsub.publish('product_updated.42', {
+            item: { id: 'wrong', name: 'Ignored' },
+            id: '42',
+            name: 'Lamp',
+          });
+        }, 0);
+        await expect(iter.next()).resolves.toMatchObject({
+          done: false,
+          value: {
+            data: {
+              productUpdated: {
+                id: '42',
+                title: 'Lamp',
+                want: '42',
+                tenant: 'acme',
+                fromEnv: 'from-env',
+              },
+            },
+          },
+        });
+        await iter.return?.();
+      } finally {
+        if (prevFlag === undefined) {
+          delete process.env.PUBSUB_SELECTION_TEST_FLAG;
+        } else {
+          process.env.PUBSUB_SELECTION_TEST_FLAG = prevFlag;
+        }
+      }
+    });
   });
 
   describe('request variables, factory errors and cancellation', () => {

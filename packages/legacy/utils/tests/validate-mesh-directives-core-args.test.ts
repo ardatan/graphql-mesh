@@ -8,6 +8,9 @@ describe('validateMeshDirectives: core args', () => {
         type Query {
           ok: String
         }
+        type Mutation {
+          create: String
+        }
         type Subscription {
           events: String
         }
@@ -15,7 +18,10 @@ describe('validateMeshDirectives: core args', () => {
       (pubsubSchema.extensions as any) = {
         directives: {
           link: [
-            { url: 'https://specs.graphql-mesh.dev/pubsub/v0.1', import: ['@pubsubOperation'] },
+            {
+              url: 'https://specs.graphql-mesh.dev/pubsub/v0.1',
+              import: ['@pubsubOperation', '@pubsubPublish'],
+            },
           ],
         },
       };
@@ -24,6 +30,23 @@ describe('validateMeshDirectives: core args', () => {
       };
       expect(() => validateMeshDirectives(pubsubSchema)).toThrow(
         /@pubsubOperation\.pubsubTopic is required and must be a non-empty string on field "Subscription\.events"/,
+      );
+
+      (pubsubSchema.getType('Subscription') as any).getFields().events.extensions = {
+        directives: { pubsubOperation: [{ pubsubTopic: 'events' }] },
+      };
+      (pubsubSchema.getType('Mutation') as any).getFields().create.extensions = {
+        directives: { pubsubPublish: [{ pubsubTopic: '' }] },
+      };
+      expect(() => validateMeshDirectives(pubsubSchema)).toThrow(
+        /@pubsubPublish\.pubsubTopic is required and must be a non-empty string on field "Mutation\.create"/,
+      );
+
+      (pubsubSchema.getType('Mutation') as any).getFields().create.extensions = {
+        directives: { pubsubPublish: [{}] },
+      };
+      expect(() => validateMeshDirectives(pubsubSchema)).toThrow(
+        /@pubsubPublish\.pubsubTopic is required and must be a non-empty string on field "Mutation\.create"/,
       );
 
       const hoistSchema = buildSchema(/* GraphQL */ `

@@ -52,7 +52,6 @@ export async function loadGraphQLSchemaFromJSONSchemas(
     ...options,
     operationHeaders: typeof options.operationHeaders === 'object' ? options.operationHeaders : {},
     globalFetch: options.fetch || fetch,
-    pubsub: options.pubsub,
     log: options.log,
   });
 }

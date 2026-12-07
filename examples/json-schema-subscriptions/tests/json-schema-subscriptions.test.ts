@@ -95,7 +95,5 @@ describe('JSON Schema Subscriptions', () => {
       },
     });
   });
-  afterAll(() => {
-    mesh.destroy();
-  });
+  afterAll(() => mesh.destroy());
 });

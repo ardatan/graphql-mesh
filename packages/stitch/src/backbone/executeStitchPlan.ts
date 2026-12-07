@@ -45,6 +45,8 @@ import {
 // annotateExternalObject's Object.defineProperties on large entity lists.
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import {
+  asGetArgumentValuesVariables,
+  coerceGetVariableValuesResult,
   getDefinedRootType,
   getDirectiveExtensions,
   isDangerousObjectKey,
@@ -55,7 +57,6 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../getStitchingInfo.js';
-import { asGetArgumentValuesVariables } from '../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import {
   bindContextSelectionPathForFlattenPath,
@@ -5596,20 +5597,12 @@ export function buildDualVariableBags(
   }
 
   const coercedResult = coerceVariableValues(schema, varDefs, wire, { maxErrors: 50 });
-  if (coercedResult.errors != null) {
-    return { ok: false, errors: [...coercedResult.errors] };
+  const normalized = coerceGetVariableValuesResult(coercedResult);
+  if ('errors' in normalized) {
+    return { ok: false, errors: [...normalized.errors] };
   }
-  // graphql 16: `{ coerced }`; graphql 17: `{ variableValues: { coerced, sources } }`
-  const coercedAny = coercedResult as {
-    coerced?: Record<string, unknown>;
-    variableValues?: { coerced: Record<string, unknown>; sources?: Record<string, unknown> };
-  };
-  const coerced = {
-    ...((coercedAny.variableValues != null
-      ? coercedAny.variableValues.coerced
-      : coercedAny.coerced) as Record<string, any>),
-  };
-  return { ok: true, wire, coerced, sources: coercedAny.variableValues?.sources };
+  const coerced = { ...normalized.variableValues.coerced };
+  return { ok: true, wire, coerced, sources: normalized.variableValues.sources };
 }
 
 export function executeStitchPlan(

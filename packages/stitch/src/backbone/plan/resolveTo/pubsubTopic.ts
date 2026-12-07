@@ -1,14 +1,6 @@
+import type { PubSubOperationDirectiveArgs } from '@graphql-mesh/json-selection';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
 import type { ResolveToPlanConfig } from './config.js';
-
-/** Topic transport args shared by `@resolveTo(pubsubTopic: …)` and `@pubsubOperation` (not the Subscription hop itself). */
-export type PubSubTopicConfig = {
-  pubsubTopic: string;
-  filterBy?: string;
-  result?: string;
-};
-
-type PubSubTopicDirectiveArgs = { pubsubTopic?: string; filterBy?: string; result?: string };
 
 /**
  * Read the pubsub topic transport config for a Subscription hop from
@@ -18,13 +10,13 @@ type PubSubTopicDirectiveArgs = { pubsubTopic?: string; filterBy?: string; resul
  */
 export function readPubSubTopicConfig(
   field: { extensions?: unknown; astNode?: unknown } | undefined,
-): PubSubTopicConfig | undefined {
+): PubSubOperationDirectiveArgs | undefined {
   if (field == null) {
     return undefined;
   }
   const dirs = getDirectiveExtensions<{
-    resolveTo: ResolveToPlanConfig & PubSubTopicDirectiveArgs;
-    pubsubOperation: PubSubTopicDirectiveArgs;
+    resolveTo: ResolveToPlanConfig & PubSubOperationDirectiveArgs;
+    pubsubOperation: PubSubOperationDirectiveArgs;
   }>(field as any);
   const first = [dirs?.resolveTo?.[0], dirs?.pubsubOperation?.[0]].find(d => d?.pubsubTopic);
   if (!first?.pubsubTopic) {
@@ -34,5 +26,6 @@ export function readPubSubTopicConfig(
     pubsubTopic: first.pubsubTopic,
     filterBy: first.filterBy,
     result: first.result,
+    selection: first.selection,
   };
 }

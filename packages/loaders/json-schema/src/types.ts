@@ -124,7 +124,10 @@ export interface JSONSchemaLoaderOptions extends BaseLoaderOptions {
   errorMessage?: string;
   /** Logger instance. */
   log?: Logger;
-  /** PubSub for Subscription operations. */
+  /**
+   * @deprecated Pass PubSub to the Mesh or Gateway runtime instead.
+   * Loaders retain directives without installing subscription resolvers.
+   */
   pubsub?: PubSub;
   /** Fetch implementation. */
   fetch?: MeshFetch;
