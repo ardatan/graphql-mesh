@@ -1,5 +1,6 @@
 import { GraphQLError, Kind, parse, type ASTNode, type FieldDefinitionNode } from 'graphql';
 import { topLevelJsonSelectionArgNames } from '@graphql-mesh/json-selection';
+import { normalizeResolveToArgs } from '@graphql-mesh/utils';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 import { suggestionList } from '../suggestionList/index.js';
 import { validateResolveToShape } from './resolve-to-args.js';
@@ -19,35 +20,44 @@ export type ResolveToLike = {
   valueKeyField?: string;
   /** PubSub / webhook subscription wiring - no subgraph sourceName required. */
   pubsubTopic?: string;
+  filterBy?: string;
+  requiredSelectionSet?: string;
+  sourceSelectionSet?: string;
+  resultType?: string;
 };
 
-export function collectResolveToLike(
+/** Collect raw `@resolveTo` / `join__directive(name:"resolveTo")` argument bags. */
+export function collectResolveToRaw(
   directives: Record<string, Array<Record<string, unknown>>> | undefined,
-): ResolveToLike[] {
-  const out: ResolveToLike[] = [];
+): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
   for (const d of directives?.resolveTo || []) {
-    out.push(d as ResolveToLike);
+    out.push(d);
   }
   // Finalized Mesh Compose: `@join__directive(name: "resolveTo", args:)`
   for (const d of directives?.join__directive || []) {
     if (d?.name === 'resolveTo') {
       const args = (d.args && typeof d.args === 'object' ? d.args : {}) as Record<string, unknown>;
-      out.push({
-        sourceName: typeof args.sourceName === 'string' ? args.sourceName : undefined,
-        sourceTypeName: typeof args.sourceTypeName === 'string' ? args.sourceTypeName : undefined,
-        sourceFieldName:
-          typeof args.sourceFieldName === 'string' ? args.sourceFieldName : undefined,
-        sourceArgs: args.sourceArgs,
-        additionalArgs: args.additionalArgs,
-        result: typeof args.result === 'string' ? args.result : undefined,
-        resultSelection:
-          typeof args.resultSelection === 'string' ? args.resultSelection : undefined,
-        keyField: typeof args.keyField === 'string' ? args.keyField : undefined,
-        keysArg: typeof args.keysArg === 'string' ? args.keysArg : undefined,
-        valueKeyField: typeof args.valueKeyField === 'string' ? args.valueKeyField : undefined,
-        pubsubTopic: typeof args.pubsubTopic === 'string' ? args.pubsubTopic : undefined,
-      });
+      out.push(args);
     }
+  }
+  return out;
+}
+
+/**
+ * Collect normalized `@resolveTo` configs (classic field names). Alias conflicts
+ * are dropped here; call `validateResolveToDirectives` for diagnostics.
+ */
+export function collectResolveToLike(
+  directives: Record<string, Array<Record<string, unknown>>> | undefined,
+): ResolveToLike[] {
+  const out: ResolveToLike[] = [];
+  for (const raw of collectResolveToRaw(directives)) {
+    const { config, errors } = normalizeResolveToArgs(raw, 'field');
+    if (errors.length || !config) {
+      continue;
+    }
+    out.push(config);
   }
   return out;
 }
@@ -55,12 +65,28 @@ export function collectResolveToLike(
 export function validateResolveToDirectives(opts: {
   errors: GraphQLError[];
   locationLabel: string;
-  resolveToDirectives: ResolveToLike[];
+  resolveToDirectives: ResolveToLike[] | Record<string, unknown>[];
   subgraphs: ServiceDefinition[];
   astNode?: ASTNode | null;
 }): void {
   const { errors, locationLabel, resolveToDirectives, subgraphs, astNode } = opts;
-  for (const resolveToDirective of resolveToDirectives) {
+  for (const entry of resolveToDirectives) {
+    const { config, errors: normErrors } = normalizeResolveToArgs(
+      entry as Record<string, unknown>,
+      locationLabel,
+    );
+    for (const msg of normErrors) {
+      errors.push(
+        new GraphQLError(msg, {
+          nodes: astNode ?? undefined,
+          extensions: { code: 'INVALID_RESOLVE_TO_DIRECTIVE' },
+        }),
+      );
+    }
+    if (!config) {
+      continue;
+    }
+    const resolveToDirective = config;
     const subgraphName = resolveToDirective.sourceName;
     // `@resolveTo(pubsubTopic:)` is valid Mesh subscription wiring (no subgraph target).
     if (!subgraphName && resolveToDirective.pubsubTopic) {

@@ -477,8 +477,11 @@ export async function processConfig(
           sourceName: String
           sourceTypeName: String
           sourceFieldName: String
+          subgraph: String
+          coordinate: String
           sourceSelectionSet: String
           sourceArgs: ResolveToSourceArgs
+          args: ResolveToSourceArgs
           keyField: String
           keysArg: String
           valueKeyField: String

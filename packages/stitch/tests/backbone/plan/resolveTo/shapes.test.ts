@@ -453,6 +453,94 @@ describe('resolveTo arg shapes and validation', () => {
     });
   });
 
+  describe('short @resolveTo names (subgraph/coordinate/args)', () => {
+    it('plans the short form like the classic sourceName/sourceTypeName/sourceFieldName/sourceArgs form', () => {
+      const classic = makeTargetSchema({
+        sourceName: 'Subgraph1',
+        sourceTypeName: 'Query',
+        sourceFieldName: 'complexData',
+        sourceArgs: { id: '{root.id}' },
+      });
+      const short = makeTargetSchema({
+        subgraph: 'Subgraph1',
+        coordinate: 'Query.complexData',
+        args: { id: '{root.id}' },
+      });
+      const document = parse('{ targets { id complexDataItem { key } } }');
+      const classicPlan = buildStitchPlan(classic, document.definitions[0] as any, {}, undefined);
+      const shortPlan = buildStitchPlan(short, document.definitions[0] as any, {}, undefined);
+      expect(shortPlan.incompleteReasons).toEqual([]);
+      expect(classicPlan.incompleteReasons).toEqual([]);
+      const classicHop = findResolveToHop(classicPlan.root, 'complexDataItem', 'Target');
+      const shortHop = findResolveToHop(shortPlan.root, 'complexDataItem', 'Target');
+      expect(shortHop?.kind).toBe('Fetch');
+      expect(classicHop?.kind).toBe('Fetch');
+      if (shortHop?.kind === 'Fetch' && classicHop?.kind === 'Fetch') {
+        expect(shortHop.subgraphName).toBe(classicHop.subgraphName);
+        expect(shortHop.resolveToWrite?.sourceArgsJsonSelection).toBe(
+          classicHop.resolveToWrite?.sourceArgsJsonSelection,
+        );
+      }
+    });
+
+    it('reports conflict when both subgraph and sourceName are set', () => {
+      const schema = makeTargetSchema({
+        subgraph: 'Subgraph1',
+        sourceName: 'Subgraph1',
+        sourceTypeName: 'Query',
+        sourceFieldName: 'complexData',
+      });
+      const document = parse('{ targets { id complexDataItem { key } } }');
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([
+        '@resolveTo on field Target.complexDataItem sets both subgraph and sourceName; use one',
+      ]);
+    });
+
+    it('reports conflict when coordinate is mixed with sourceTypeName/sourceFieldName', () => {
+      const schema = makeTargetSchema({
+        sourceName: 'Subgraph1',
+        coordinate: 'Query.complexData',
+        sourceTypeName: 'Query',
+        sourceFieldName: 'complexData',
+      });
+      const document = parse('{ targets { id complexDataItem { key } } }');
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([
+        '@resolveTo on field Target.complexDataItem sets both coordinate and sourceTypeName/sourceFieldName; use one',
+      ]);
+    });
+
+    it('reports conflict when both args and sourceArgs are set', () => {
+      const schema = makeTargetSchema({
+        sourceName: 'Subgraph1',
+        sourceTypeName: 'Query',
+        sourceFieldName: 'complexData',
+        args: { id: '{root.id}' },
+        sourceArgs: { id: '{root.id}' },
+      });
+      const document = parse('{ targets { id complexDataItem { key } } }');
+      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incompleteReasons).toEqual([
+        '@resolveTo on field Target.complexDataItem sets both args and sourceArgs; use one',
+      ]);
+    });
+
+    it('rejects bare Type, Type.field(arg:), and @directive coordinates', () => {
+      for (const coordinate of ['Query', 'Query.complexData(id:)', '@resolveTo']) {
+        const schema = makeTargetSchema({
+          subgraph: 'Subgraph1',
+          coordinate,
+        });
+        const document = parse('{ targets { id complexDataItem { key } } }');
+        const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+        expect(plan.incompleteReasons).toEqual([
+          `@resolveTo on field Target.complexDataItem has invalid coordinate "${coordinate}"; expected Type.field`,
+        ]);
+      }
+    });
+  });
+
   describe('rejected invalid shapes report clear diagnostics', () => {
     it('reports keyField without keysArg', () => {
       const schema = makeTargetSchema({

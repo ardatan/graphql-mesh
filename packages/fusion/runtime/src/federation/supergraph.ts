@@ -71,8 +71,11 @@ const RESOLVE_TO_DIRECTIVE_DEF: DocumentNode = parse(/* GraphQL */ `
     sourceName: String
     sourceTypeName: String
     sourceFieldName: String
+    subgraph: String
+    coordinate: String
     sourceSelectionSet: String
     sourceArgs: ResolveToSourceArgs
+    args: ResolveToSourceArgs
     keyField: String
     keysArg: String
     valueKeyField: String

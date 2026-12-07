@@ -17,7 +17,7 @@ import {
   withCompositionErrorCode,
 } from './federation-lookup-document.js';
 import { collectMergeLike, validateMergeDirectives } from './merge.js';
-import { collectResolveToLike, validateResolveToDirectives } from './resolve-to.js';
+import { collectResolveToRaw, validateResolveToDirectives } from './resolve-to.js';
 
 function supergraphDefinesTypeName(sdl: string, name: string): boolean {
   return new RegExp(`\\b(?:type|scalar|input|enum|interface|union)\\s+${name}\\b`).test(sdl);
@@ -88,7 +88,7 @@ export function validateSupergraphSdl(
     validateResolveToDirectives({
       errors,
       locationLabel: `type ${typeName}`,
-      resolveToDirectives: collectResolveToLike(typeDirectives),
+      resolveToDirectives: collectResolveToRaw(typeDirectives),
       subgraphs,
       astNode: type.astNode,
     });
@@ -113,7 +113,7 @@ export function validateSupergraphSdl(
       validateResolveToDirectives({
         errors,
         locationLabel: `field ${typeName}.${fieldName}`,
-        resolveToDirectives: collectResolveToLike(fieldDirectives),
+        resolveToDirectives: collectResolveToRaw(fieldDirectives),
         subgraphs,
         astNode: field.astNode,
       });

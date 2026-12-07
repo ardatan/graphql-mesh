@@ -7,6 +7,7 @@ import type {
 import { Kind, visit } from 'graphql';
 import type { YamlConfig } from '@graphql-mesh/types';
 import type { resolveAdditionalResolvers } from './resolve-additional-resolvers.js';
+import { normalizeResolveToArgs } from './resolve-to-normalize.js';
 
 function parseObject(ast: ConstObjectValueNode): any {
   const value = Object.create(null);
@@ -47,16 +48,21 @@ export function getAdditionalResolversFromTypeDefs(
     if (fieldNode.directives?.length) {
       const resolveToDef = fieldNode.directives.find(d => d.name.value === 'resolveTo');
       if (resolveToDef != null) {
-        const resolveToArgumentMap: any = {};
-        for (const resolveToArg of resolveToDef.arguments) {
+        const resolveToArgumentMap: Record<string, unknown> = {};
+        for (const resolveToArg of resolveToDef.arguments ?? []) {
           const resolveToArgName = resolveToArg.name.value;
           resolveToArgumentMap[resolveToArgName] = parseLiteral(resolveToArg.value);
+        }
+        const locationLabel = `field ${targetTypeName}.${fieldNode.name.value}`;
+        const { config, errors } = normalizeResolveToArgs(resolveToArgumentMap, locationLabel);
+        if (errors.length) {
+          throw new Error(errors.join('\n'));
         }
         additionalResolversFromTypeDefs.push({
           targetTypeName,
           targetFieldName: fieldNode.name.value,
-          ...resolveToArgumentMap,
-        });
+          ...(config ?? resolveToArgumentMap),
+        } as any);
       }
     }
   }

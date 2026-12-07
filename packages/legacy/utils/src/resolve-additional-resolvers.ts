@@ -28,6 +28,7 @@ import { parseSelectionSet } from '@graphql-tools/utils';
 import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { loadFromModuleExportExpression } from './load-from-module-export-expression.js';
+import { normalizeResolveToArgs } from './resolve-to-normalize.js';
 import { withFilter } from './with-filter.js';
 
 function getTypeByPath(type: GraphQLType, path: string[]): GraphQLNamedType {
@@ -340,6 +341,39 @@ export function resolveAdditionalResolversWithoutImport(
     | YamlConfig.AdditionalStitchingBatchResolverObject,
   pubsub?: PubSub,
 ): IResolvers {
+  if (
+    !('pubsubTopic' in additionalResolver) ||
+    additionalResolver.sourceName ||
+    (additionalResolver as { subgraph?: string }).subgraph
+  ) {
+    const locationLabel = `field ${additionalResolver.targetTypeName}.${additionalResolver.targetFieldName}`;
+    const { config, errors } = normalizeResolveToArgs(
+      additionalResolver as unknown as Record<string, unknown>,
+      locationLabel,
+    );
+    if (errors.length) {
+      throw new Error(errors.join('\n'));
+    }
+    if (config) {
+      additionalResolver = {
+        ...additionalResolver,
+        sourceName: config.sourceName ?? (additionalResolver as any).sourceName,
+        sourceTypeName: config.sourceTypeName ?? (additionalResolver as any).sourceTypeName,
+        sourceFieldName: config.sourceFieldName ?? (additionalResolver as any).sourceFieldName,
+        sourceArgs: config.sourceArgs ?? (additionalResolver as any).sourceArgs,
+        additionalArgs: config.additionalArgs ?? (additionalResolver as any).additionalArgs,
+        result: config.result ?? additionalResolver.result,
+        resultType: config.resultType ?? (additionalResolver as any).resultType,
+        sourceSelectionSet:
+          config.sourceSelectionSet ?? (additionalResolver as any).sourceSelectionSet,
+        requiredSelectionSet:
+          config.requiredSelectionSet ?? (additionalResolver as any).requiredSelectionSet,
+        keyField: config.keyField ?? (additionalResolver as any).keyField,
+        keysArg: config.keysArg ?? (additionalResolver as any).keysArg,
+        valueKeyField: config.valueKeyField ?? (additionalResolver as any).valueKeyField,
+      } as typeof additionalResolver;
+    }
+  }
   const baseOptions: any = {
     valuesFromResults: additionalResolver.result
       ? generateValuesFromResults(additionalResolver.result)

@@ -264,6 +264,8 @@ export function resolveToDirectiveForSchema(schema: GraphQLSchema): GraphQLDirec
     locations: [DirectiveLocation.FIELD_DEFINITION],
     args: {
       additionalArgs: { type: resolveToSourceArgs },
+      args: { type: resolveToSourceArgs },
+      coordinate: { type: GraphQLString },
       filterBy: { type: GraphQLString },
       keyField: { type: GraphQLString },
       keysArg: { type: GraphQLString },
@@ -277,6 +279,7 @@ export function resolveToDirectiveForSchema(schema: GraphQLSchema): GraphQLDirec
       sourceName: { type: GraphQLString },
       sourceSelectionSet: { type: GraphQLString },
       sourceTypeName: { type: GraphQLString },
+      subgraph: { type: GraphQLString },
       valueKeyField: { type: GraphQLString },
     },
   });

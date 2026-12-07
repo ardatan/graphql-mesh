@@ -1,6 +1,10 @@
 import { parse, type GraphQLError } from 'graphql';
 import { composeAnnotatedSubgraphs, validateSupergraphSdl } from '../src/index.js';
-import { collectResolveToLike, validateResolveToDirectives } from '../src/validate/resolve-to.js';
+import {
+  collectResolveToLike,
+  collectResolveToRaw,
+  validateResolveToDirectives,
+} from '../src/validate/resolve-to.js';
 
 describe('shared supergraph validation', () => {
   it('validates Federation @lookup and supergraph @merge/@resolveTo in composeAnnotatedSubgraphs', () => {
@@ -287,6 +291,99 @@ describe('shared supergraph validation', () => {
     expect(
       result.errors?.some(e =>
         e.message.includes('references unknown argument missing in field authors'),
+      ),
+    ).toBe(true);
+  });
+
+  it('accepts short @resolveTo names (subgraph/coordinate/args) and rejects alias conflicts', () => {
+    const shortOk = composeAnnotatedSubgraphs([
+      {
+        name: 'books',
+        url: 'http://books/graphql',
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+            @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
+            @composeDirective(name: "@resolveTo")
+          scalar ResolveToSourceArgs
+          directive @resolveTo(
+            subgraph: String
+            coordinate: String
+            args: ResolveToSourceArgs
+            sourceName: String
+            sourceTypeName: String
+            sourceFieldName: String
+            sourceArgs: ResolveToSourceArgs
+          ) on FIELD_DEFINITION
+          type Query {
+            books: [Book]
+            author(id: ID!): String
+          }
+          type Book {
+            authorId: ID!
+            author: String
+              @resolveTo(subgraph: "books", coordinate: "Query.author", args: "id: $this.authorId")
+          }
+        `),
+      },
+    ]);
+    expect(shortOk.errors).toBeUndefined();
+    expect(shortOk.supergraphSdl).toBeDefined();
+
+    const conflictErrors: GraphQLError[] = [];
+    validateResolveToDirectives({
+      errors: conflictErrors,
+      locationLabel: 'field Book.author',
+      resolveToDirectives: collectResolveToRaw({
+        resolveTo: [
+          {
+            subgraph: 'books',
+            sourceName: 'books',
+            coordinate: 'Query.author',
+          },
+        ],
+      }),
+      subgraphs: [
+        {
+          name: 'books',
+          typeDefs: parse(/* GraphQL */ `
+            type Query {
+              author(id: ID!): String
+            }
+          `),
+        },
+      ],
+    });
+    expect(
+      conflictErrors.some(e => e.message.includes('sets both subgraph and sourceName; use one')),
+    ).toBe(true);
+
+    const badCoordinate: GraphQLError[] = [];
+    validateResolveToDirectives({
+      errors: badCoordinate,
+      locationLabel: 'field Book.author',
+      resolveToDirectives: collectResolveToRaw({
+        resolveTo: [
+          {
+            subgraph: 'books',
+            coordinate: 'Query.author(id:)',
+          },
+        ],
+      }),
+      subgraphs: [
+        {
+          name: 'books',
+          typeDefs: parse(/* GraphQL */ `
+            type Query {
+              author(id: ID!): String
+            }
+          `),
+        },
+      ],
+    });
+    expect(
+      badCoordinate.some(e =>
+        e.message.includes('has invalid coordinate "Query.author(id:)"; expected Type.field'),
       ),
     ).toBe(true);
   });

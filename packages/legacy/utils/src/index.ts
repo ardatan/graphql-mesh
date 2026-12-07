@@ -35,6 +35,7 @@ export * from './mongo-binder-syntax.js';
 export * from './thrift-binder-syntax.js';
 export * from './protobuf-binder-syntax.js';
 export * from './mesh-directive-arg-validators.js';
+export * from './resolve-to-normalize.js';
 export * from './validate-mesh-directives.js';
 export * from './extend-schema.js';
 export * from './omit-introspection-types.js';

@@ -53,6 +53,7 @@ import {
   parseResolveToArgPath,
   readResolveToConfig,
   remoteFieldNameForResolveTo,
+  resolveToAliasErrors,
   resolveToBatchSourceSelection,
   resolveToHopSourceSchema,
   resolveToSourceSelection,
@@ -3347,7 +3348,12 @@ function planLocalFieldIsland(
   // Nested locals keep flattenPaths: [parentPath].
   const islandFlattenPaths = flattenPath.length ? [flattenPath] : undefined;
 
-  const resolveTo = readResolveToConfig(field);
+  const resolveToLocationLabel = `field ${parentTypeName}.${fieldNode.name.value}`;
+  const resolveToAliasMsgs = field ? resolveToAliasErrors(field, resolveToLocationLabel) : [];
+  if (resolveToAliasMsgs.length) {
+    incompleteReasons.push(...resolveToAliasMsgs);
+  }
+  const resolveTo = readResolveToConfig(field, resolveToLocationLabel);
   if (resolveTo && resolveTo.sourceFieldName === '__typename') {
     const continuePlan = field
       ? planContinueAfterLocalField(

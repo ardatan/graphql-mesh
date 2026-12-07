@@ -17,6 +17,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { getInterpolationKeys } from '@graphql-mesh/string-interpolation';
+import { normalizeResolveToArgs } from '@graphql-mesh/utils';
 import type { Subschema } from '@graphql-tools/delegate';
 import { getDirectiveExtensions, parseSelectionSet } from '@graphql-tools/utils';
 import type { StitchPlanNode } from '../../types.js';
@@ -96,16 +97,60 @@ export interface ResolveToPlanConfig {
   valueKeyField?: string;
 }
 
-export function readResolveToConfig(
+/** Raw `@resolveTo` argument bag from directive extensions (old and/or new names). */
+export function readResolveToDirectiveArgs(
   field: { extensions?: unknown; astNode?: unknown } | undefined,
-): ResolveToPlanConfig | undefined {
+): Record<string, unknown> | undefined {
   if (field == null) {
     return undefined;
   }
-  const dirs = getDirectiveExtensions<{ resolveTo: ResolveToPlanConfig }>(field as any);
-  const first = dirs?.resolveTo?.[0];
-  if (first?.sourceName && first?.sourceTypeName && first?.sourceFieldName) {
-    return first;
+  const dirs = getDirectiveExtensions<{ resolveTo: Record<string, unknown> }>(field as any);
+  return dirs?.resolveTo?.[0];
+}
+
+/**
+ * Alias / coordinate diagnostics for a field's `@resolveTo` (empty when clean).
+ * Prefer this before planning so conflict errors are not silent.
+ */
+export function resolveToAliasErrors(
+  field: { extensions?: unknown; astNode?: unknown } | undefined,
+  locationLabel: string,
+): string[] {
+  const raw = readResolveToDirectiveArgs(field);
+  if (!raw) {
+    return [];
+  }
+  return normalizeResolveToArgs(raw, locationLabel).errors;
+}
+
+export function readResolveToConfig(
+  field: { extensions?: unknown; astNode?: unknown } | undefined,
+  locationLabel = 'field',
+): ResolveToPlanConfig | undefined {
+  const raw = readResolveToDirectiveArgs(field);
+  if (!raw) {
+    return undefined;
+  }
+  const { config, errors } = normalizeResolveToArgs(raw, locationLabel);
+  if (errors.length || !config) {
+    return undefined;
+  }
+  if (config.sourceName && config.sourceTypeName && config.sourceFieldName) {
+    return {
+      sourceName: config.sourceName,
+      sourceTypeName: config.sourceTypeName,
+      sourceFieldName: config.sourceFieldName,
+      sourceArgs: config.sourceArgs as ResolveToPlanConfig['sourceArgs'],
+      additionalArgs: config.additionalArgs as ResolveToPlanConfig['additionalArgs'],
+      result: config.result,
+      resultSelection: config.resultSelection,
+      sourceSelectionSet: config.sourceSelectionSet,
+      requiredSelectionSet: config.requiredSelectionSet,
+      resultType: config.resultType,
+      keyField: config.keyField,
+      keysArg: config.keysArg,
+      valueKeyField: config.valueKeyField,
+    };
   }
   return undefined;
 }
