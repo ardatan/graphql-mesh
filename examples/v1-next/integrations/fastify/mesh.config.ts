@@ -6,7 +6,7 @@ export const composeConfig = defineConfig({
     {
       sourceHandler: loadOpenAPISubgraph('Pets', {
         source: './swagger/pets.json',
-        endpoint: `http://localhost:{context.headers['x-upstream-port']:4001}`,
+        endpoint: `http://localhost:{$context.headers['x-upstream-port'] ?? 4001}`,
       }),
     },
   ],

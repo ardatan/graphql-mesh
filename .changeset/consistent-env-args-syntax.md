@@ -62,4 +62,16 @@ type Book {
 }
 ```
 
-`$context` is the Mesh GraphQL execution context (request headers, cookies, and any values you put on the context object). Prefer `{$request.headers.<name>->first}` when you need a single incoming request header value (`$request.headers` resolves as a value list; use `->first` for one entry). `$response`, `$status`, and `$config` are not supported in Mesh string interpolation.
+`$context` is the Mesh GraphQL execution context (request headers, cookies, and any values you put on the context object). Prefer `{$request.headers.<name>->first}` when you need a single incoming request header value (`$request.headers` resolves as a value list; use `->first` for one entry):
+
+```text
+# Before (still supported via context.headers)
+token: '{context.headers.authorization}'
+sessionId: '{context.headers.test}'
+
+# After (preferred; Fetch request headers first, then plain context.headers)
+token: '{$request.headers.authorization->first}'
+sessionId: '{$request.headers.test->first}'
+```
+
+OpenAPI / Connect header maps that are a single unmodified dotted `{$request.headers.X}` (or legacy `{context.headers.X}`) promote to Connect `from: "X"`; compound templates, brackets, arrows, `:default`, `|modifier`, and JSON Pointer suffixes stay as `value:` templates. `$response`, `$status`, and `$config` are not supported in Mesh string interpolation.
