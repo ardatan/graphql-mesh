@@ -1,142 +1,24 @@
-import type { DocumentNode, GraphQLField, GraphQLNamedOutputType, GraphQLSchema } from 'graphql';
 import {
   getArgumentValues,
-  getNamedType,
   getOperationAST,
   GraphQLError,
-  isAbstractType,
-  isListType,
-  isObjectType,
   separateOperations,
   TypeInfo,
   visit,
   visitWithTypeInfo,
 } from 'graphql';
-import picomatch from 'picomatch';
-import { Store, type GraphQLRateLimitDirectiveArgs, type Identity } from '@envelop/rate-limiter';
-import {
-  getFieldIdentity,
-  getGraphQLRateLimiter,
-} from '@envelop/rate-limiter/get-graphql-rate-limiter';
-import { process } from '@graphql-mesh/cross-helpers';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
-import type { KeyValueCache, MeshPlugin } from '@graphql-mesh/types';
-import {
-  asGetArgumentValuesVariables,
-  getDefinedRootType,
-  getDirectiveExtensions,
-  memoize1,
-  memoize3,
-} from '@graphql-tools/utils';
+import type { MeshPlugin } from '@graphql-mesh/types';
+import { asGetArgumentValuesVariables, memoize1 } from '@graphql-tools/utils';
+import { createRateLimiter } from './bucket.js';
+import { createRateLimitConfigGetter } from './directive-adapter.js';
+import { buildInterpolatorData, defaultIdentify } from './interpolation.js';
+import type { RateLimitPluginOptions } from './options.js';
+import { getResponsePath } from './response-path.js';
+
+export type { RateLimitConfig, RateLimitPluginOptions } from './options.js';
 
 const getOperationDocuments = memoize1(separateOperations);
-
-export interface RateLimitConfig {
-  type: string;
-  field: string;
-  max: number;
-  ttl: number;
-  /** Mesh template for the whole bucket key, including viewer identity when needed. */
-  identifier?: string;
-  /** Client-facing Mesh template. Select explicit safe fields, not secret headers. */
-  message?: string;
-}
-
-export interface RateLimitPluginOptions {
-  config?: RateLimitConfig[];
-  cache: KeyValueCache;
-}
-
-type RateLimitDirectiveArgs = GraphQLRateLimitDirectiveArgs & { identifier?: string };
-
-class RateLimitMeshStore extends Store {
-  constructor(private cache: KeyValueCache) {
-    super();
-  }
-
-  private async getCacheKey(identity: Identity): Promise<string> {
-    const bytes = new TextEncoder().encode(
-      JSON.stringify([identity.contextIdentity, identity.fieldIdentity]),
-    );
-    const digest = await crypto.subtle.digest('SHA-256', bytes);
-    const hash = Array.from(new Uint8Array(digest), byte =>
-      byte.toString(16).padStart(2, '0'),
-    ).join('');
-    return `rate-limit:sha256:${hash}`;
-  }
-
-  async getForIdentity(identity: Identity): Promise<number[]> {
-    return (await this.cache.get(await this.getCacheKey(identity))) || [];
-  }
-
-  async setForIdentity(identity: Identity, timestamps: number[], windowMs: number) {
-    await this.cache.set(await this.getCacheKey(identity), timestamps, { ttl: windowMs / 1000 });
-  }
-}
-
-function defaultIdentify(context: any = {}): string {
-  return (
-    context?.headers?.authorization ||
-    context?.request?.headers?.get?.('authorization') ||
-    context?.req?.socket?.remoteAddress ||
-    context?.req?.connection?.remoteAddress ||
-    context?.req?.ip ||
-    context?.request?.headers?.get?.('x-forwarded-for') ||
-    context?.headers?.['x-forwarded-for'] ||
-    context?.headers?.host ||
-    'unknown'
-  );
-}
-
-function buildInterpolatorData(
-  context: any,
-  args: Record<string, unknown>,
-  metadata: { root?: unknown; type?: GraphQLNamedOutputType; field?: GraphQLField<any, any> },
-) {
-  return {
-    ...metadata,
-    context,
-    env: process.env,
-    args,
-  };
-}
-
-function getResponsePath(
-  schema: GraphQLSchema,
-  document: DocumentNode,
-  path: readonly (string | number)[],
-  operationName?: string,
-) {
-  const responsePath: string[] = [];
-  let node: any = document;
-  const operation = getOperationAST(document, operationName);
-  let type: GraphQLNamedOutputType = getDefinedRootType(schema, operation.operation);
-  for (const part of path) {
-    node = node[part];
-    if (node?.kind === 'Field') {
-      const fieldName = node.name.value;
-      let field: GraphQLField<any, any>;
-      if (isObjectType(type)) {
-        field = type.getFields()[fieldName];
-      } else if (isAbstractType(type)) {
-        for (const possibleType of schema.getPossibleTypes(type)) {
-          field = possibleType.getFields()[fieldName];
-          if (field) {
-            break;
-          }
-        }
-      }
-      if (isListType(field?.type)) {
-        responsePath.push('@');
-      }
-      responsePath.push(node.alias?.value ?? fieldName);
-      if (field?.type) {
-        type = getNamedType(field.type);
-      }
-    }
-  }
-  return responsePath;
-}
 
 export default function useMeshRateLimit({
   config = [],
@@ -144,56 +26,8 @@ export default function useMeshRateLimit({
 }: RateLimitPluginOptions): MeshPlugin<any> {
   // Keep the shared limiter's window, cost and store behavior, but adapt Mesh
   // templates here so its synthetic identifier argument never reaches messages.
-  const rateLimiterFn = getGraphQLRateLimiter({
-    identifyContext: identity => identity,
-    store: new RateLimitMeshStore(cache),
-  });
-  const pendingBuckets = new Map<string, Promise<string | undefined>>();
-  const checkRateLimit: typeof rateLimiterFn = (fieldName, params, options) => {
-    const bucket = JSON.stringify([
-      params.context,
-      getFieldIdentity(fieldName, options.identityArgs ?? [], params.args),
-    ]);
-    const previous = pendingBuckets.get(bucket) ?? Promise.resolve(undefined);
-    const current = previous
-      .catch(() => undefined)
-      .then(() => rateLimiterFn(fieldName, params, options));
-    pendingBuckets.set(bucket, current);
-    return current.finally(() => {
-      if (pendingBuckets.get(bucket) === current) {
-        pendingBuckets.delete(bucket);
-      }
-    });
-  };
-  const fieldConfigs = config.map(({ type, field, ttl, ...options }) => ({
-    ...options,
-    window: `${ttl}ms`,
-    matchesType: picomatch(type),
-    matchesField: picomatch(field),
-  }));
-  const getRateLimitConfig = memoize3(
-    (
-      schema: GraphQLSchema,
-      type: GraphQLNamedOutputType,
-      field: GraphQLField<any, any>,
-    ): RateLimitDirectiveArgs | undefined => {
-      const matches = fieldConfigs.filter(
-        config => config.matchesType(type.name) && config.matchesField(field.name),
-      );
-      if (matches.length > 1) {
-        throw new Error(
-          `Config error: field '${type.name}.${field.name}' has multiple matching configuration`,
-        );
-      }
-      const directive = getDirectiveExtensions(field, schema).rateLimit?.[0];
-      if (directive && matches.length) {
-        throw new Error(
-          `Config error: field '${type.name}.${field.name}' has both a configuration and a directive`,
-        );
-      }
-      return directive || matches[0];
-    },
-  );
+  const checkRateLimit = createRateLimiter(cache);
+  const getRateLimitConfig = createRateLimitConfigGetter(config);
   return {
     async onExecute({ args, setResultAndStopExecution }) {
       const { schema, document, contextValue: context, variableValues } = args;
