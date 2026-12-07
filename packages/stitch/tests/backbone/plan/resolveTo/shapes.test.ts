@@ -476,7 +476,7 @@ describe('resolveTo arg shapes and validation', () => {
       expect(shortHop?.kind).toBe('Fetch');
       expect(classicHop?.kind).toBe('Fetch');
       if (shortHop?.kind === 'Fetch' && classicHop?.kind === 'Fetch') {
-        expect(shortHop.subgraphName).toBe(classicHop.subgraphName);
+        expect(shortHop.subschema.name).toBe(classicHop.subschema.name);
         expect(shortHop.resolveToWrite?.sourceArgsJsonSelection).toBe(
           classicHop.resolveToWrite?.sourceArgsJsonSelection,
         );

@@ -355,23 +355,27 @@ export function resolveAdditionalResolversWithoutImport(
       throw new Error(errors.join('\n'));
     }
     if (config) {
-      additionalResolver = {
-        ...additionalResolver,
-        sourceName: config.sourceName ?? (additionalResolver as any).sourceName,
-        sourceTypeName: config.sourceTypeName ?? (additionalResolver as any).sourceTypeName,
-        sourceFieldName: config.sourceFieldName ?? (additionalResolver as any).sourceFieldName,
-        sourceArgs: config.sourceArgs ?? (additionalResolver as any).sourceArgs,
-        additionalArgs: config.additionalArgs ?? (additionalResolver as any).additionalArgs,
-        result: config.result ?? additionalResolver.result,
-        resultType: config.resultType ?? (additionalResolver as any).resultType,
-        sourceSelectionSet:
-          config.sourceSelectionSet ?? (additionalResolver as any).sourceSelectionSet,
-        requiredSelectionSet:
-          config.requiredSelectionSet ?? (additionalResolver as any).requiredSelectionSet,
-        keyField: config.keyField ?? (additionalResolver as any).keyField,
-        keysArg: config.keysArg ?? (additionalResolver as any).keysArg,
-        valueKeyField: config.valueKeyField ?? (additionalResolver as any).valueKeyField,
-      } as typeof additionalResolver;
+      // Only overlay defined normalized fields. Assigning `keysArg: undefined`
+      // would make `'keysArg' in additionalResolver` true and take the batch path.
+      const overlay: Record<string, unknown> = {};
+      const setIfDefined = (key: string, value: unknown) => {
+        if (value !== undefined) {
+          overlay[key] = value;
+        }
+      };
+      setIfDefined('sourceName', config.sourceName);
+      setIfDefined('sourceTypeName', config.sourceTypeName);
+      setIfDefined('sourceFieldName', config.sourceFieldName);
+      setIfDefined('sourceArgs', config.sourceArgs);
+      setIfDefined('additionalArgs', config.additionalArgs);
+      setIfDefined('result', config.result);
+      setIfDefined('resultType', config.resultType);
+      setIfDefined('sourceSelectionSet', config.sourceSelectionSet);
+      setIfDefined('requiredSelectionSet', config.requiredSelectionSet);
+      setIfDefined('keyField', config.keyField);
+      setIfDefined('keysArg', config.keysArg);
+      setIfDefined('valueKeyField', config.valueKeyField);
+      additionalResolver = { ...additionalResolver, ...overlay } as typeof additionalResolver;
     }
   }
   const baseOptions: any = {
