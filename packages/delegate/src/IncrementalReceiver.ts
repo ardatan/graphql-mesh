@@ -1,7 +1,7 @@
 import { GraphQLError, responsePathAsArray, type GraphQLResolveInfo } from 'graphql';
-import type { ExecutionResult } from '@graphql-tools/utils';
+import { isDangerousObjectKey, type ExecutionResult } from '@graphql-tools/utils';
 import { createDeferredPromise, fakePromise } from '@whatwg-node/promise-helpers';
-import { isPrototypePollutingKey, setOwnProp } from './isPrototypePollutingKey.js';
+import { setOwnProp } from './isPrototypePollutingKey.js';
 import { annotateExternalObject, isExternalObject } from './mergeFields.js';
 import { RECEIVER_SYMBOL } from './symbols.js';
 import { type DelegationContext } from './types.js';
@@ -312,13 +312,7 @@ export class IncrementalReceiver {
         let cursor: any = this.rootObject;
         for (let i = 0; i < listPath.length - 1; i++) {
           const segment = listPath[i]!;
-          if (
-            typeof segment === 'string' &&
-            (segment === '__proto__' ||
-              segment === 'constructor' ||
-              segment === 'prototype' ||
-              isPrototypePollutingKey(segment))
-          ) {
+          if (typeof segment === 'string' && isDangerousObjectKey(segment)) {
             return;
           }
           if (cursor[segment] == null || typeof cursor[segment] !== 'object') {
@@ -327,13 +321,7 @@ export class IncrementalReceiver {
           cursor = cursor[segment];
         }
         const lastSegment = listPath[listPath.length - 1]!;
-        if (
-          typeof lastSegment === 'string' &&
-          (lastSegment === '__proto__' ||
-            lastSegment === 'constructor' ||
-            lastSegment === 'prototype' ||
-            isPrototypePollutingKey(lastSegment))
-        ) {
+        if (typeof lastSegment === 'string' && isDangerousObjectKey(lastSegment)) {
           return;
         }
         setOwnProp(cursor, lastSegment, parent);
@@ -437,13 +425,7 @@ export class IncrementalReceiver {
   ): void {
     let target = root;
     for (const segment of relPath) {
-      if (
-        typeof segment === 'string' &&
-        (segment === '__proto__' ||
-          segment === 'constructor' ||
-          segment === 'prototype' ||
-          isPrototypePollutingKey(segment))
-      ) {
+      if (typeof segment === 'string' && isDangerousObjectKey(segment)) {
         return;
       }
       if (target[segment] == null || typeof target[segment] !== 'object') {
@@ -454,13 +436,7 @@ export class IncrementalReceiver {
     }
 
     for (const key of Object.keys(data)) {
-      // Inline dangerous-key check so CodeQL treats the later assignments as safe.
-      if (
-        key === '__proto__' ||
-        key === 'constructor' ||
-        key === 'prototype' ||
-        isPrototypePollutingKey(key)
-      ) {
+      if (isDangerousObjectKey(key)) {
         continue;
       }
       const value = data[key];

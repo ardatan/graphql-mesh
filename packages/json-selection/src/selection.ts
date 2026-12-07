@@ -3,6 +3,7 @@
  * and string-interpolation arrow helpers.
  */
 
+import { applyFallbackOperator, splitFallbackOperator } from './fallback-operators.js';
 import type { JSONSelectionExtras, JSONSelectionVars } from './types.js';
 
 export function evalConnectorsVarExpr(expr: string, vars: JSONSelectionVars): any {
@@ -428,7 +429,7 @@ export function findBalancedParenClose(s: string, openIdx: number): number {
 
 /**
  * Connectors `$()` body: JSON literal, path/`->` expr, or `a ?? b` / `a ?! b`
- * (Apollo nullish coalescing - required before `->match` when `get` may be None).
+ * (`??` / `?!` fallbacks - required before `->match` when `get` may be missing).
  */
 function evalConnectorsDollarParen(inner: string, root: any, extras: JSONSelectionExtras): any {
   const trimmed = inner.trim();
@@ -438,36 +439,14 @@ function evalConnectorsDollarParen(inner: string, root: any, extras: JSONSelecti
   } catch {
     // not a JSON literal
   }
-  // Top-level `??` / `?!` (Apollo: `??` coalesces null|None; `?!` only None).
-  let depth = 0;
-  for (let i = 0; i < trimmed.length; i++) {
-    const c = trimmed[i];
-    if (c === '"' || c === "'") {
-      const q = c;
-      i++;
-      while (i < trimmed.length && trimmed[i] !== q) {
-        if (trimmed[i] === '\\') i++;
-        i++;
-      }
-      continue;
-    }
-    if (c === '(' || c === '[' || c === '{') depth++;
-    else if (c === ')' || c === ']' || c === '}') depth--;
-    else if (depth === 0 && c === '?') {
-      const op = trimmed.slice(i, i + 2);
-      if (op === '??' || op === '?!') {
-        const left = evalPath(trimmed.slice(0, i).trim(), root, extras);
-        const rightRaw = trimmed.slice(i + 2).trim();
-        const right = evalConnectorsDollarParen(rightRaw, root, extras);
-        if (op === '??') {
-          return left == null ? right : left;
-        }
-        // `?!` - only missing/None (undefined), not JSON null.
-        return left === undefined ? right : left;
-      }
-    }
+  // Top-level `??` / `?!` (`??` coalesces null|undefined; `?!` only undefined).
+  const fallback = splitFallbackOperator(trimmed);
+  if (fallback) {
+    const left = evalPath(fallback.left, root, extras);
+    const right = evalConnectorsDollarParen(fallback.right, root, extras);
+    return applyFallbackOperator(fallback.op, left, right);
   }
-  // Apollo LitArray / LitObject with embedded `$args` / paths (e.g. TJSON envelopes).
+  // LitArray / LitObject with embedded `$args` / paths (e.g. TJSON envelopes).
   if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
     try {
       return evalConnectorsLitExpr(trimmed, root, extras);

@@ -37,6 +37,7 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
+    "@graphql-mesh/json-selection": "workspace:*",
     "dayjs": "^1.11.23",
     "json-pointer": "^0.6.2",
     "lodash.get": "^4.4.2",
