@@ -180,6 +180,15 @@ describe('parseInterpolationStrings', () => {
     expect(stringInterpolator.parse('{$request.headers.authorization}', legacy)).toEqual([
       'legacy-tok',
     ]);
+    // Empty Fetch Headers must not hide plain context.headers (gateway inject).
+    expect(
+      stringInterpolator.parse('{$request.headers.authorization->first}', {
+        context: {
+          request: { headers: new Headers() },
+          headers: { authorization: 'from-plain' },
+        },
+      }),
+    ).toBe('from-plain');
     expect(stringInterpolator.parse('{$request.headers.x-list}', legacy)).toEqual([
       'first',
       'second',
@@ -336,6 +345,34 @@ describe('parseInterpolationStrings', () => {
     // Braces inside quoted fallback literals stay intact.
     expect(stringInterpolator.parse('{$args.missing ?? "a{b"}', data)).toBe('a{b');
     expect(stringInterpolator.parse('{$args.missing ?? {"a":1}}', data)).toEqual({ a: 1 });
+
+    // Connectors `$("…")` / `$(n)` literals in `??` RHS and Mesh `:default`.
+    expect(stringInterpolator.parse('{$args.missing ?? $("unknown")}', data)).toBe('unknown');
+    expect(stringInterpolator.parse('{$args.missing ?? $("a{b}")}', data)).toBe('a{b}');
+    expect(stringInterpolator.parse('prefix-$("Charles")-suffix', data)).toBe(
+      'prefix-Charles-suffix',
+    );
+    expect(stringInterpolator.parse('{$request.headers.missing:$(4001)}', data)).toBe('4001');
+    expect(
+      stringInterpolator.parse("{$request.headers['x-tenant']:public}", {
+        context: { headers: {} },
+      }),
+    ).toBe('public');
+
+    // Full method chains share JSONSelection `evalPath` (not only ->first/last/size).
+    expect(
+      stringInterpolator.parse('{$args.reference->split("/")->get(1)}', {
+        args: { reference: 'Patient/abc' },
+      }),
+    ).toBe('abc');
+    expect(
+      stringInterpolator.parse(
+        '/{$args.reference->split("/")->get(0)}/{$args.reference->split("/")->get(1)}',
+        {
+          args: { reference: 'Patient/abc' },
+        },
+      ),
+    ).toBe('/Patient/abc');
 
     // Legacy `:default` keeps `??` text when the colon appears first.
     expect(stringInterpolator.parse('{missing:what ?? now}', {})).toBe('what ?? now');

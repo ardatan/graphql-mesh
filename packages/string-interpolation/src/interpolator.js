@@ -3,6 +3,7 @@ import lodashGet from 'lodash.get';
 import {
   applyArrowMethods,
   canStartStringLiteral,
+  evalPath,
   needsFallback,
   parseConnectorsLiteralArg,
   splitArrowMethods,
@@ -129,7 +130,18 @@ function getRequestHeaderValues(data, name) {
 
   const requestHeaders = context.request?.headers;
   if (requestHeaders != null && typeof requestHeaders.get === 'function') {
-    return headerValuesFromFetchHeaders(requestHeaders, name);
+    const fromFetch = headerValuesFromFetchHeaders(requestHeaders, name);
+    if (fromFetch.length > 0) {
+      return fromFetch;
+    }
+    // Fall through: gateways often set plain `context.headers` while
+    // `context.request` is a Fetch Request whose Headers bag may omit values
+    // that were copied onto the plain object (e.g. WS upgrade / plugin inject).
+  } else if (requestHeaders != null && typeof requestHeaders === 'object') {
+    const fromRequestPlain = headerValuesFromPlainObject(requestHeaders, name);
+    if (fromRequestPlain.length > 0) {
+      return fromRequestPlain;
+    }
   }
 
   if (context.headers != null && typeof context.headers === 'object') {
@@ -137,6 +149,156 @@ function getRequestHeaderValues(data, name) {
   }
 
   return [];
+}
+
+function isTemplateSpace(ch) {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+}
+
+/**
+ * Expand standalone Connectors literals outside `{...}`: `$("Charles")`, `$(true)`, `$(42)`.
+ * Quoted `$("...")` inside braced templates stays for expression evaluation so
+ * `{$args.id ?? $("unknown")}` is not turned into a bare identifier lookup.
+ */
+function expandConnectorsLiteralsOutsideBraces(template) {
+  let out = '';
+  let depth = 0;
+  for (let i = 0; i < template.length; i++) {
+    const ch = template[i];
+    if (ch === '{') {
+      depth++;
+      out += ch;
+      continue;
+    }
+    if (ch === '}' && depth > 0) {
+      depth--;
+      out += ch;
+      continue;
+    }
+    if (depth === 0 && ch === '$' && template[i + 1] === '(') {
+      const expanded = readConnectorsLiteral(template, i + 1);
+      if (expanded) {
+        out += expanded.value;
+        i = expanded.next - 1;
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/** `openParen` is the index of `(` in `$(...)`. Returns null when it is not a literal. */
+function readConnectorsLiteral(template, openParen) {
+  let i = openParen + 1;
+  while (isTemplateSpace(template[i])) i++;
+  if (i >= template.length) return null;
+  const quote = template[i];
+  if (quote === '"' || quote === "'") {
+    i++;
+    let value = '';
+    while (i < template.length) {
+      const ch = template[i];
+      if (ch === '\\' && i + 1 < template.length) {
+        value += template[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === quote) {
+        i++;
+        break;
+      }
+      value += ch;
+      i++;
+    }
+    while (isTemplateSpace(template[i])) i++;
+    if (template[i] !== ')') return null;
+    return { value, next: i + 1 };
+  }
+  for (const word of ['true', 'false', 'null']) {
+    if (!template.startsWith(word, i)) continue;
+    let j = i + word.length;
+    while (isTemplateSpace(template[j])) j++;
+    if (template[j] === ')') return { value: word, next: j + 1 };
+  }
+  let j = i;
+  if (template[j] === '-') j++;
+  const digitsStart = j;
+  let sawDigit = false;
+  let sawDot = false;
+  while (j < template.length) {
+    const ch = template[j];
+    if (ch >= '0' && ch <= '9') {
+      sawDigit = true;
+      j++;
+      continue;
+    }
+    if (ch === '.' && !sawDot && sawDigit) {
+      sawDot = true;
+      j++;
+      continue;
+    }
+    break;
+  }
+  if (!sawDigit || j === digitsStart || template[j - 1] === '.') return null;
+  let end = j;
+  while (isTemplateSpace(template[end])) end++;
+  if (template[end] !== ')') return null;
+  return { value: template.slice(i, j), next: end + 1 };
+}
+
+/**
+ * Expand a whole-string `$("x")` / `$(4001)` literal (Mesh `:default` values, fallback RHS).
+ * Returns null when `text` is not a single Connectors literal.
+ */
+function expandWholeConnectorsLiteral(text) {
+  if (text == null) return null;
+  const trimmed = String(text).trim();
+  if (!trimmed.startsWith('$(')) return null;
+  const expanded = readConnectorsLiteral(trimmed, 1);
+  if (!expanded || expanded.next !== trimmed.length) return null;
+  return expanded.value;
+}
+
+/** Build JSONSelection vars from Mesh interpolator data. */
+function selectionVarsFromData(data) {
+  return {
+    args: data.args ?? data.$args ?? {},
+    thisValue: data.this ?? data.root ?? data.$this,
+    env: data.env ?? data.$env ?? {},
+    context: data.context ?? data.$context,
+    config: data.config ?? data.$config ?? {},
+    batch: data.batch ?? data.$batch,
+  };
+}
+
+/**
+ * Map a Mesh braced selection key onto a Connectors `$…` path for `evalPath`.
+ * `root` / `this` become `$this`; other known roots get a `$` prefix.
+ */
+function toConnectorsEvalPath(key) {
+  const trimmed = key.trim();
+  if (!trimmed) return trimmed;
+  if (trimmed.startsWith('$')) return trimmed;
+  if (/^root(?:[.[\->]|$)/.test(trimmed)) {
+    return `$this${trimmed.slice(4)}`;
+  }
+  if (/^this(?:[.[\->]|$)/.test(trimmed)) {
+    return `$this${trimmed.slice(4)}`;
+  }
+  if (/^(args|env|context|config|batch)(?:[.[\->]|$)/.test(trimmed)) {
+    return `$${trimmed}`;
+  }
+  // Relative path on `$this` / parent object (e.g. `reference->split("/")->get(1)`).
+  return `$.${trimmed}`;
+}
+
+/**
+ * Whether the key still needs the full JSONSelection evaluator (method chains with
+ * args such as `->split` / `->get` / `->match`, not only peeled `->first|last|size`).
+ */
+function needsConnectorsPathEval(key) {
+  return typeof key === 'string' && key.includes('->');
 }
 
 /** Fetch `Headers.get()` is case-insensitive; wrap the joined string as a one-element list. */
@@ -517,15 +679,29 @@ export class Interpolator {
     return this.getModifiersFromBody(this.removeDelimiter(str));
   }
 
+  /**
+   * Expand standalone `$("…")` / `$(42)` outside braces. Braced templates keep
+   * inner `$()` for `??` / `?!` / `:default` evaluation.
+   */
+  expandOutsideBraces(str) {
+    if (str == null) {
+      return str;
+    }
+    return expandConnectorsLiteralsOutsideBraces(String(str));
+  }
+
   parse(str, data = {}) {
     if (str == null) {
       return str;
     }
-    const rules = this.parseRules(str);
+    // Standalone `$("…")` / `$(42)` outside braces (Connectors path literals).
+    // Literals inside `{…}` stay for `??` / `?!` / `:default` evaluation.
+    const expanded = this.expandOutsideBraces(str);
+    const rules = this.parseRules(expanded);
     if (rules && rules.length > 0) {
-      return this.parseFromRules(str, data, rules);
+      return this.parseFromRules(expanded, data, rules);
     }
-    return str;
+    return expanded;
   }
 
   parseFromRules(str, data, rules) {
@@ -553,10 +729,27 @@ export class Interpolator {
   resolveRuleValue(rule, data) {
     const dataToReplace = this.resolveSelectionValue(rule, data);
     if (dataToReplace !== undefined) {
+      // Empty `$request.headers` lists are "missing" for Mesh `:default`.
+      if (
+        Array.isArray(dataToReplace) &&
+        dataToReplace.length === 0 &&
+        rule.alternativeText &&
+        isRequestHeadersKey(rule.key)
+      ) {
+        return this.applyModifiers(
+          rule.modifiers,
+          this.expandDefaultText(rule.alternativeText),
+          data,
+        );
+      }
       return this.applyModifiers(rule.modifiers, dataToReplace, data);
     }
     if (rule.alternativeText) {
-      return this.applyModifiers(rule.modifiers, rule.alternativeText, data);
+      return this.applyModifiers(
+        rule.modifiers,
+        this.expandDefaultText(rule.alternativeText),
+        data,
+      );
     }
     // Missing `$request.headers…->first` (etc.) must stay empty in embeds; do not
     // fall through to modifying the lookup key text (`|uppercase` on the path).
@@ -567,22 +760,45 @@ export class Interpolator {
     return defaultModifier === rule.key ? undefined : defaultModifier;
   }
 
+  /** Expand `$("x")` / `$(4001)` Mesh `:default` text; otherwise return as-is. */
+  expandDefaultText(text) {
+    const expanded = expandWholeConnectorsLiteral(text);
+    return expanded != null ? expanded : text;
+  }
+
   /**
    * Look up the left-hand selection (with `->` methods), then apply `??` / `?!`
    * when present. RHS may be a literal or another selection (including nested
    * fallbacks), evaluated via the same helpers as JSONSelection `$()`.
    */
   resolveSelectionValue(rule, data) {
-    const left = applyArrowMethods(rule.arrowMethods || [], this.applyData(rule.key, data));
+    const left = this.evalSelectionKey(rule.key, rule.arrowMethods || [], data, rule);
     if (!rule.fallbackOp) {
-      rule.resolvedSourceKey = rule.key;
       return left;
     }
     if (!needsFallback(rule.fallbackOp, left)) {
-      rule.resolvedSourceKey = rule.key;
       return left;
     }
     return this.evalFallbackRight(rule.fallbackRight, data, rule);
+  }
+
+  /**
+   * Resolve a selection key. `$request.headers…` and simple paths use Mesh lookup;
+   * remaining `->` method chains (`->split` / `->get` / `->match`, …) use shared
+   * JSONSelection `evalPath` so Connect HTTP templates and Mesh templates share one path.
+   */
+  evalSelectionKey(key, arrowMethods, data, rule) {
+    if (rule) {
+      rule.resolvedSourceKey = key;
+    }
+    if (isRequestHeadersKey(key) || matchRequestHeaderName(key) != null) {
+      return applyArrowMethods(arrowMethods, this.applyData(key, data));
+    }
+    if (needsConnectorsPathEval(key)) {
+      const vars = selectionVarsFromData(data);
+      return evalPath(toConnectorsEvalPath(key), vars.thisValue ?? {}, { vars });
+    }
+    return applyArrowMethods(arrowMethods, this.applyData(key, data));
   }
 
   evalFallbackRight(right, data, rule) {
@@ -601,6 +817,20 @@ export class Interpolator {
       return this.evalFallbackRight(nested.right, data, rule);
     }
     const trimmed = right.trim();
+    // `$("unknown")` / `$(4001)` Connectors literals (kept intact inside `{…}`).
+    const dollarLiteral = expandWholeConnectorsLiteral(trimmed);
+    if (dollarLiteral != null) {
+      if (rule) {
+        rule.resolvedSourceKey = undefined;
+      }
+      // Numeric / boolean / null words from `$(…)` stay as their literal text for
+      // embeds; whole-string placeholders may still return typed JSON via below.
+      if (trimmed === '$(null)') return null;
+      if (trimmed === '$(true)') return true;
+      if (trimmed === '$(false)') return false;
+      if (JSON_NUMBER_RE.test(dollarLiteral)) return Number(dollarLiteral);
+      return dollarLiteral;
+    }
     // Quoted / JSON literals share parseConnectorsLiteralArg with JSONSelection.
     if (isFallbackLiteral(trimmed)) {
       if (rule) {
@@ -609,10 +839,7 @@ export class Interpolator {
       return parseConnectorsLiteralArg(trimmed);
     }
     const { key, arrowMethods } = splitArrowMethods(trimmed);
-    if (rule) {
-      rule.resolvedSourceKey = key;
-    }
-    return applyArrowMethods(arrowMethods, this.applyData(key, data));
+    return this.evalSelectionKey(key, arrowMethods, data, rule);
   }
 
   /**
@@ -662,17 +889,27 @@ export class Interpolator {
     const isSoleOriginalPlaceholder = originalStr === rule.replace;
     // Explicit `null` keeps returning `null` (pre-existing sole-placeholder
     // behavior). Only `undefined` missing selections honor `:default`.
-    if (dataToReplace === null && isSoleOriginalPlaceholder) {
+    // Empty `$request.headers` lists are also "missing" for Mesh `:default`.
+    const emptyRequestHeaders =
+      Array.isArray(dataToReplace) &&
+      dataToReplace.length === 0 &&
+      isRequestHeadersKey(rule.key) &&
+      !!rule.alternativeText;
+    if (dataToReplace === null && isSoleOriginalPlaceholder && !emptyRequestHeaders) {
       return dataToReplace;
     }
-    if (dataToReplace == null && isSoleOriginalPlaceholder) {
+    if ((dataToReplace == null || emptyRequestHeaders) && isSoleOriginalPlaceholder) {
       // Whole-string missing selection: honor `:default` when present.
       if (rule.alternativeText) {
-        return this.applyModifiers(rule.modifiers, rule.alternativeText, data);
+        return this.applyModifiers(
+          rule.modifiers,
+          this.expandDefaultText(rule.alternativeText),
+          data,
+        );
       }
       return dataToReplace;
     }
-    if (dataToReplace !== undefined) {
+    if (dataToReplace !== undefined && !emptyRequestHeaders) {
       const modifiedData = this.applyModifiers(rule.modifiers, dataToReplace, data);
       // If the original template was just this placeholder, return the value
       if (isSoleOriginalPlaceholder) {
@@ -681,7 +918,7 @@ export class Interpolator {
       return str.replace(rule.replace, () => this.formatEmbeddedRuleValue(rule, modifiedData));
     } else if (rule.alternativeText) {
       return str.replace(rule.replace, () =>
-        this.applyModifiers(rule.modifiers, rule.alternativeText, data),
+        this.applyModifiers(rule.modifiers, this.expandDefaultText(rule.alternativeText), data),
       );
     }
 
