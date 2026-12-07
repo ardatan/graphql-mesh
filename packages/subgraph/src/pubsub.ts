@@ -1,8 +1,8 @@
 import { defaultFieldResolver, type GraphQLFieldConfig, type GraphQLSchema } from 'graphql';
 import type { PubSub } from '@graphql-hive/pubsub';
-import { applySelection } from '@graphql-mesh/json-selection';
+import { applySelection, type PubSubDirectiveArgs } from '@graphql-mesh/json-selection';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
-import { getResolverForPubSubOperation, type PubSubDirectiveArgs } from '@graphql-mesh/utils';
+import { getResolverForPubSubOperation } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, MapperKind, mapSchema } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 
