@@ -76,10 +76,10 @@ export type ConnectTransportDirectiveOptions = {
   queryParams?: Record<string, string>;
   queryStringOptions?: Record<string, any>;
   /**
-   * Arbitrary map exposed as `$config` in Connect HTTP templates and JSON Selection.
-   * Set via `@transport(kind: "connect", options: { config: { … } })` on the
-   * Supergraph / gateway transport entry (Hive Gateway and Mesh both read
-   * `transportEntry.options.config`).
+   * Arbitrary map exposed as `$config` in Connect HTTP templates and JSON Selection
+   * (use `$config.…`; bare `config.…` is a response-body path). Prefer runtime
+   * `transportEntry.options.config` for secrets — `@transport(options: { config })`
+   * literals are serialized into composed supergraph SDL.
    */
   config?: Record<string, any>;
   /** Present when the subgraph was loaded from OData. */

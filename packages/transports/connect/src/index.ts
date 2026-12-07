@@ -44,12 +44,13 @@ export interface ConnectTransportOptions {
    */
   queryStringOptions?: any;
   /**
-   * Arbitrary map exposed as `$config` in Connect HTTP templates and JSON Selection
-   * (`$config` / `config.`). Read from
-   * `transportEntry.options.config` — e.g.
-   * `@transport(kind: "connect", options: { config: { tenant: "acme" } })`.
+   * Arbitrary map exposed as `$config` in Connect HTTP templates and JSON Selection.
+   * Use `$config.tenant` (with the `$`); bare `config.tenant` reads a response-body
+   * field named `config`, not this map. Read from `transportEntry.options.config`.
+   * Prefer the runtime transport entry for secrets — `@transport(options: { config })`
+   * literals are serialized into composed supergraph SDL.
    *
-   * @example { tenant: 'acme', apiKey: '…' }
+   * @example { tenant: 'acme' }
    */
   config?: Record<string, any>;
 }

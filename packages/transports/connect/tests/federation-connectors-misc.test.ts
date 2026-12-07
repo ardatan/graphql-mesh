@@ -476,6 +476,62 @@ describe('Federation Connectors $config via transport options', () => {
     expect(decodeURIComponent(urls[0])).toContain('tenant=from-transport');
   });
 
+  it('keeps @transport config when processDirectives config arg is undefined', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      scalar ObjMap
+      directive @transport(
+        subgraph: String
+        kind: String
+        location: String
+        options: ObjMap
+      ) on SCHEMA
+      schema
+        @source(name: "api", http: { baseURL: "http://localhost:3000" })
+        @transport(
+          kind: "connect"
+          subgraph: "api"
+          options: { config: { tenant: "from-sdl" } }
+        ) {
+        query: Query
+      }
+
+      type Query {
+        withConfig: [Pet]
+          @connect(
+            source: "api"
+            http: { GET: "/items", queryParams: "tenant: $config.tenant" }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processDirectives(buildSchema(sdl, { assumeValid: true, assumeValidSDL: true }), {
+      // Explicit undefined must not wipe `@transport(options.config)`.
+      config: undefined,
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([{ name: 'Bob' }]);
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          withConfig {
+            name
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(decodeURIComponent(urls[0])).toContain('tenant=from-sdl');
+  });
+
   it('resolves $config inside $args.input { … } body subselections', async () => {
     const bodies: unknown[] = [];
     const sdl = /* GraphQL */ `
