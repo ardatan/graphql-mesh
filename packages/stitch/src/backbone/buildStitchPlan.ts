@@ -45,6 +45,7 @@ import {
 } from './contextArguments.js';
 import { isLocalField } from './localFields.js';
 import { getBatchedMergeEntry, inferMergeArgName } from './mergeEntry.js';
+import { prepareMutationPubSubPublishPlan } from './plan/pubsubPublishPlan.js';
 import {
   argsFromFieldArgTemplates,
   argsFromParentTemplates,
@@ -7327,6 +7328,12 @@ export function buildStitchPlan(
     };
   }
 
+  // Mutation `@pubsubPublish`: collect plan descriptors + inject entity keys
+  // into the planning operation (hop documents). Client request doc stays as is.
+  const preparedPublish = prepareMutationPubSubPublishPlan(schema, operation, fragments);
+  const planningOperation = preparedPublish.planningOperation;
+  const planningFragments = preparedPublish.planningFragments;
+
   // Subscription `@resolveTo(pubsubTopic:)` is planned as Subscription;
   // other subscription roots still fall back to schema execute in the executor.
 
@@ -7342,33 +7349,38 @@ export function buildStitchPlan(
       [OVERRIDE_LABELS_CONTEXT_KEY]: activeLabels != null ? activeLabels : new Set<string>(),
     },
     planVars: Object.create(null),
-    operation,
-    fragments,
+    operation: planningOperation,
+    fragments: planningFragments,
     fieldNodesByFieldOverlay: Object.create(null),
     resolveToRssRemaps: new Map(),
   };
   try {
-    return buildCompletePlan(
+    const plan = buildCompletePlan(
       schema,
       stitchingInfo,
-      operation,
-      fragments,
+      planningOperation,
+      planningFragments,
       {},
       incompleteReasons,
       planCtx,
     );
+    if (preparedPublish.publish) {
+      plan.publish = preparedPublish.publish;
+    }
+    return plan;
   } catch (err) {
     const reason =
       err instanceof Error
         ? `Plan build failed: ${err.message}`
         : `Plan build failed: ${String(err)}`;
     return {
-      operation,
-      fragments,
+      operation: planningOperation,
+      fragments: planningFragments,
       root: EMPTY_PARALLEL,
-      variableDefaults: collectVariableDefaults(operation, schema),
+      variableDefaults: collectVariableDefaults(planningOperation, schema),
       incomplete: true,
       incompleteReasons: incompleteReasons.length ? incompleteReasons : [reason],
+      ...(preparedPublish.publish ? { publish: preparedPublish.publish } : {}),
     };
   }
 }

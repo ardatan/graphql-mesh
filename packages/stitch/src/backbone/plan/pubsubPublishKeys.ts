@@ -496,6 +496,11 @@ export function injectPubSubPublishKeyFields(
   // Only inject keys for the concrete return types of the current
   // `@pubsubPublish` field (not nested entity selections under that return).
   const publishReturnStack: Array<Set<string> | null> = [];
+  // Depth of abstract selection sets enclosing the current position. When a
+  // `@pubsubPublish` field is entered, every enclosing abstract depth is marked
+  // so leave injects a collision-safe typename for cleanup.
+  let abstractSelectionDepth = 0;
+  const abstractDepthsNeedingTypename = new Set<number>();
 
   const pathsForType = (typeName: string): string[][] => {
     const paths: string[][] = [];
@@ -521,6 +526,20 @@ export function injectPubSubPublishKeyFields(
     return null;
   };
 
+  const typenameFieldNode = (): FieldNode => ({
+    kind: Kind.FIELD,
+    alias: { kind: Kind.NAME, value: typenameAlias },
+    name: { kind: Kind.NAME, value: '__typename' },
+  });
+
+  const hasTypenameAlias = (selections: readonly SelectionNode[]): boolean =>
+    selections.some(
+      sel =>
+        sel.kind === Kind.FIELD &&
+        (sel.alias?.value === typenameAlias ||
+          (!sel.alias && sel.name.value === '__typename' && typenameAlias === '__typename')),
+    );
+
   const nextDoc = visit(
     document,
     visitWithTypeInfo(typeInfo, {
@@ -530,6 +549,122 @@ export function injectPubSubPublishKeyFields(
             return false;
           }
           return undefined;
+        },
+      },
+      SelectionSet: {
+        enter() {
+          const parentType = typeInfo.getParentType();
+          if (parentType && isAbstractType(parentType) && !rootTypeNames.has(parentType.name)) {
+            abstractSelectionDepth += 1;
+          }
+          return undefined;
+        },
+        leave(node) {
+          const allowedReturns = currentPublishReturns();
+          const parentType = typeInfo.getParentType();
+          const leavingAbstract =
+            !!parentType && isAbstractType(parentType) && !rootTypeNames.has(parentType.name);
+          const needsAncestorTypename =
+            leavingAbstract && abstractDepthsNeedingTypename.has(abstractSelectionDepth);
+
+          if (!parentType || rootTypeNames.has(parentType.name)) {
+            if (leavingAbstract) {
+              abstractDepthsNeedingTypename.delete(abstractSelectionDepth);
+              abstractSelectionDepth -= 1;
+            }
+            return undefined;
+          }
+
+          let nextSelections = node.selections;
+          let replaced = false;
+
+          if (isObjectType(parentType)) {
+            if (allowedReturns && allowedReturns.has(parentType.name)) {
+              const neededPaths = pathsForType(parentType.name).filter(path => {
+                if (
+                  path.length === 1 &&
+                  hasUnconditionalUnaliasedField(node.selections, path[0]!)
+                ) {
+                  return false;
+                }
+                return true;
+              });
+              if (neededPaths.length) {
+                const existingAliases = new Set<string>();
+                for (const sel of node.selections) {
+                  if (sel.kind === Kind.FIELD && sel.alias) {
+                    existingAliases.add(sel.alias.value);
+                  }
+                }
+                const injectedFields = buildKeyPathFieldNodes(
+                  neededPaths,
+                  parentType.name,
+                  keyAliasPrefix,
+                  existingAliases,
+                );
+                if (injectedFields.length) {
+                  nextSelections = [...nextSelections, ...injectedFields];
+                  replaced = true;
+                }
+              }
+            }
+          } else if (isAbstractType(parentType)) {
+            const extraFragments: InlineFragmentNode[] = [];
+            if (allowedReturns) {
+              const possibleTypes = schema.getPossibleTypes(parentType);
+              for (const concrete of possibleTypes) {
+                if (!allowedReturns.has(concrete.name)) {
+                  continue;
+                }
+                const neededPaths = pathsForType(concrete.name);
+                if (!neededPaths.length) {
+                  continue;
+                }
+                const fragSelections: SelectionNode[] = [
+                  typenameFieldNode(),
+                  ...buildKeyPathFieldNodes(neededPaths, concrete.name, keyAliasPrefix),
+                ];
+                extraFragments.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  selectionSet: {
+                    kind: Kind.SELECTION_SET,
+                    selections: fragSelections,
+                  },
+                });
+              }
+            }
+
+            if (extraFragments.length) {
+              nextSelections = [...nextSelections, ...extraFragments];
+              replaced = true;
+            }
+
+            if (
+              (needsAncestorTypename || extraFragments.length > 0) &&
+              !hasTypenameAlias(nextSelections)
+            ) {
+              nextSelections = [...nextSelections, typenameFieldNode()];
+              replaced = true;
+            }
+          }
+
+          if (leavingAbstract) {
+            abstractDepthsNeedingTypename.delete(abstractSelectionDepth);
+            abstractSelectionDepth -= 1;
+          }
+
+          if (!replaced) {
+            return undefined;
+          }
+          changed = true;
+          return {
+            ...node,
+            selections: nextSelections,
+          };
         },
       },
       Field: {
@@ -547,6 +682,9 @@ export function injectPubSubPublishKeyFields(
                   ? schema.getPossibleTypes(returnType).map(t => t.name)
                   : [returnType.name],
               );
+              for (let depth = 1; depth <= abstractSelectionDepth; depth++) {
+                abstractDepthsNeedingTypename.add(depth);
+              }
             }
           }
           publishReturnStack.push(returns);
@@ -554,96 +692,6 @@ export function injectPubSubPublishKeyFields(
         },
         leave() {
           publishReturnStack.pop();
-          return undefined;
-        },
-      },
-      SelectionSet: {
-        leave(node) {
-          const allowedReturns = currentPublishReturns();
-          if (!allowedReturns) {
-            return undefined;
-          }
-          const parentType = typeInfo.getParentType();
-          if (!parentType || rootTypeNames.has(parentType.name)) {
-            return undefined;
-          }
-
-          if (isObjectType(parentType)) {
-            if (!allowedReturns.has(parentType.name)) {
-              return undefined;
-            }
-            const neededPaths = pathsForType(parentType.name).filter(path => {
-              if (path.length === 1 && hasUnconditionalUnaliasedField(node.selections, path[0]!)) {
-                return false;
-              }
-              return true;
-            });
-            if (!neededPaths.length) {
-              return undefined;
-            }
-            const existingAliases = new Set<string>();
-            for (const sel of node.selections) {
-              if (sel.kind === Kind.FIELD && sel.alias) {
-                existingAliases.add(sel.alias.value);
-              }
-            }
-            const injectedFields = buildKeyPathFieldNodes(
-              neededPaths,
-              parentType.name,
-              keyAliasPrefix,
-              existingAliases,
-            );
-            if (!injectedFields.length) {
-              return undefined;
-            }
-            changed = true;
-            return {
-              ...node,
-              selections: [...node.selections, ...injectedFields],
-            };
-          }
-
-          if (isAbstractType(parentType)) {
-            const possibleTypes = schema.getPossibleTypes(parentType);
-            const extraFragments: InlineFragmentNode[] = [];
-            for (const concrete of possibleTypes) {
-              if (!allowedReturns.has(concrete.name)) {
-                continue;
-              }
-              const neededPaths = pathsForType(concrete.name);
-              if (!neededPaths.length) {
-                continue;
-              }
-              const fragSelections: SelectionNode[] = [
-                {
-                  kind: Kind.FIELD,
-                  alias: { kind: Kind.NAME, value: typenameAlias },
-                  name: { kind: Kind.NAME, value: '__typename' },
-                },
-                ...buildKeyPathFieldNodes(neededPaths, concrete.name, keyAliasPrefix),
-              ];
-              extraFragments.push({
-                kind: Kind.INLINE_FRAGMENT,
-                typeCondition: {
-                  kind: Kind.NAMED_TYPE,
-                  name: { kind: Kind.NAME, value: concrete.name },
-                },
-                selectionSet: {
-                  kind: Kind.SELECTION_SET,
-                  selections: fragSelections,
-                },
-              });
-            }
-            if (!extraFragments.length) {
-              return undefined;
-            }
-            changed = true;
-            return {
-              ...node,
-              selections: [...node.selections, ...extraFragments],
-            };
-          }
-
           return undefined;
         },
       },
@@ -709,6 +757,7 @@ export function projectPubSubKeyStub(
   entityInfo: Record<string, SelectionSetNode> | undefined,
   keyAliasPrefix: string,
   typenameAlias: string,
+  options?: { retainTypename?: boolean },
 ): unknown {
   if (value == null) {
     return value;
@@ -716,9 +765,40 @@ export function projectPubSubKeyStub(
   const materialized = materializeInjectedPubSubKeys(value, keyAliasPrefix, typenameAlias);
   const keySet = unionEntityKeySelectionSet(entityInfo);
   if (!keySet) {
-    return materialized;
+    return omitTopLevelTypename(materialized);
   }
-  return projectSelectionSetLocal(materialized, keySet);
+  const projected = projectSelectionSetLocal(materialized, keySet);
+  // Abstract publishes need `__typename` on the stub (injected alias or runtime
+  // typename). Concrete keyed stubs stay keys-only.
+  if (
+    options?.retainTypename &&
+    projected &&
+    typeof projected === 'object' &&
+    !Array.isArray(projected)
+  ) {
+    const record = materialized as Record<string, unknown>;
+    const fromAlias =
+      value &&
+      typeof value === 'object' &&
+      typeof (value as Record<string, unknown>)[typenameAlias] === 'string'
+        ? ((value as Record<string, unknown>)[typenameAlias] as string)
+        : undefined;
+    const typename =
+      fromAlias ?? (typeof record.__typename === 'string' ? record.__typename : undefined);
+    if (typename) {
+      (projected as Record<string, unknown>).__typename = typename;
+    }
+  }
+  return projected;
+}
+
+/** Drop a top-level gateway `__typename` from a full publish payload. */
+function omitTopLevelTypename(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return value;
+  }
+  const { __typename: _ignored, ...rest } = value as Record<string, unknown>;
+  return rest;
 }
 
 function projectSelectionSetLocal(data: unknown, selectionSet: SelectionSetNode): unknown {
@@ -733,9 +813,10 @@ function projectSelectionSetLocal(data: unknown, selectionSet: SelectionSetNode)
   }
   const record = data as Record<string, unknown>;
   const projected: Record<string, unknown> = {};
-  if (typeof record.__typename === 'string') {
-    projected.__typename = record.__typename;
-  }
+  // Use runtime typename for inline-fragment matching only; do not copy it onto
+  // key stubs unless the key selection set itself asks for `__typename`.
+  const runtimeTypename =
+    typeof record.__typename === 'string' ? (record.__typename as string) : undefined;
   for (const selection of selectionSet.selections) {
     if (selection.kind === Kind.FIELD) {
       const fieldName = selection.name.value;
@@ -762,8 +843,8 @@ function projectSelectionSetLocal(data: unknown, selectionSet: SelectionSetNode)
     } else if (selection.kind === Kind.INLINE_FRAGMENT) {
       if (
         selection.typeCondition &&
-        projected.__typename != null &&
-        projected.__typename !== selection.typeCondition.name.value
+        runtimeTypename != null &&
+        runtimeTypename !== selection.typeCondition.name.value
       ) {
         continue;
       }

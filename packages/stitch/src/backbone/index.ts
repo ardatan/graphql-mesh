@@ -30,6 +30,8 @@ export { BackboneStatus, getBackboneStatus, setBackboneStatus } from './backbone
 export {
   type StitchPlan,
   type StitchPlanNode,
+  type StitchPlanPublish,
+  type StitchPlanPublishField,
   type StitchPlanSchedule,
   type StitchRunIf,
   type StitchRunIfClause,
@@ -57,3 +59,15 @@ export {
   type PubSubPublishKeyHints,
 } from './plan/pubsubPublishKeys.js';
 export { stripInjectedPubSubKeys } from './execute/stripInjectedPubsubKeys.js';
+export {
+  isStitchPublishDone,
+  markStitchPublishDone,
+  runStitchPlanPublish,
+} from './execute/pubsubPublish.js';
+export {
+  prepareMutationPubSubPublishPlan,
+  STITCH_PUBLISH_DONE,
+  STITCH_PUBLISH_RESULT,
+  type StitchPublishResultArgs,
+  type StitchPublishResultFn,
+} from './plan/pubsubPublishPlan.js';

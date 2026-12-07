@@ -26,12 +26,15 @@ import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { variableValuesForGetArgumentValues } from '@graphql-mesh/utils';
 import {
   buildPubSubEntityResolutionMap,
+  isStitchPublishDone,
   materializeInjectedPubSubKeys,
   preparePubSubPublishRequest,
   projectPubSubKeyStub,
+  STITCH_PUBLISH_RESULT,
   stripInjectedPubSubKeys,
   type InjectPubSubPublishKeysResult,
   type PubSubEntityResolutionMap,
+  type StitchPublishResultFn,
 } from '@graphql-tools/stitch';
 import {
   asGetArgumentValuesVariables,
@@ -166,6 +169,8 @@ function projectKeyedPublishPayload(
     return value.map(entry => projectKeyedPublishPayload(meta, entry, injectCtx));
   }
   const typename = resolvePublishTypename(value, injectCtx.typenameAlias);
+  const fromAbstractMap =
+    typeof typename === 'string' && !!meta.entityInfoByTypename?.get(typename);
   const entityInfo =
     (typeof typename === 'string' ? meta.entityInfoByTypename?.get(typename) : undefined) ??
     meta.entityInfo;
@@ -177,9 +182,27 @@ function projectKeyedPublishPayload(
       entityInfo,
       injectCtx.keyAliasPrefix,
       injectCtx.typenameAlias,
+      { retainTypename: fromAbstractMap },
     );
   }
-  return materializeInjectedPubSubKeys(value, injectCtx.keyAliasPrefix, injectCtx.typenameAlias);
+  const materialized = materializeInjectedPubSubKeys(
+    value,
+    injectCtx.keyAliasPrefix,
+    injectCtx.typenameAlias,
+  );
+  // Full-value fallback: drop gateway `__typename` so bus payloads stay shaped
+  // like the client-selected field value (keys-only stubs keep typename only
+  // when an injected typename alias was present for abstract returns).
+  if (
+    materialized &&
+    typeof materialized === 'object' &&
+    !Array.isArray(materialized) &&
+    Object.prototype.hasOwnProperty.call(materialized, '__typename')
+  ) {
+    const { __typename: _ignored, ...rest } = materialized as Record<string, unknown>;
+    return rest;
+  }
+  return materialized;
 }
 
 function firePubSubPublish(
@@ -491,31 +514,112 @@ export function handleResultWithPubSubPublish(
   };
 }
 
+function createStitchPublishResultCallback(
+  schema: GraphQLSchema,
+  metadata: Map<string, Map<string, PubsubPublishMetadata>>,
+): StitchPublishResultFn {
+  return ({ data, publish, requestDocument, operationName, context, variableValues }) => {
+    const pubsub = (context as { pubsub?: PubSubLike } | undefined)?.pubsub;
+    if (pubsub == null || !metadata.size) {
+      return;
+    }
+    const request: ExecutionRequest = {
+      document: requestDocument,
+      operationName: operationName ?? undefined,
+      context,
+      variables: variableValues,
+      operationType: 'mutation',
+    };
+    // Publish only; backbone execute strips injected aliases after the callback.
+    handleResultWithPubSubPublish(
+      schema,
+      metadata,
+      request,
+      { data },
+      {
+        document: requestDocument,
+        didInject: false,
+        keyAliasPrefix: publish.keyAliasPrefix,
+        typenameAlias: publish.typenameAlias,
+      },
+    );
+  };
+}
+
+export type WrapPubsubPublishOptions = {
+  /**
+   * When true, the wrapped executor is the stitch backbone: key inject + strip
+   * + publish timing live in the plan/execute path. This wrap only attaches the
+   * publisher callback. When false (default executor fallback), keep the legacy
+   * prepare/walk/strip path.
+   */
+  backbonePlanPublish?: boolean;
+};
+
 /**
  * Wrap a unified-graph executor so Mutation results fire `@pubsubPublish`.
  * No-op when the schema has no such directive.
  *
- * When stitch merge / Federation `@key` metadata is present, the gateway
- * injects missing key fields into the mutation selection, publishes a key stub
- * (or an explicit `selection` over the materialized result), then strips
- * injected aliases from the client response. Subscribe hydration fills the
- * rest via the stitch backbone.
+ * Backbone path (`backbonePlanPublish: true`): stitch plan records publish
+ * descriptors and injects entity keys; execute calls the injected callback then
+ * strips aliases. This wrap only attaches {@link STITCH_PUBLISH_RESULT}.
+ *
+ * Fallback path: inject via `preparePubSubPublishRequest`, walk/publish/strip
+ * after the executor returns (unchanged for non-backbone executors).
  */
-export function wrapExecutorWithPubsubPublish(schema: GraphQLSchema, executor: Executor): Executor {
+export function wrapExecutorWithPubsubPublish(
+  schema: GraphQLSchema,
+  executor: Executor,
+  options?: WrapPubsubPublishOptions,
+): Executor {
   const entityResolutionMap = buildPubSubEntityResolutionMap(schema);
   const metadata = getPubsubPublishMetadata(schema, entityResolutionMap);
   if (!metadata.size) {
     return executor;
   }
+  const publishCallback = createStitchPublishResultCallback(schema, metadata);
+  const backbonePlanPublish = options?.backbonePlanPublish === true;
+
   return function pubsubPublishExecutor(request) {
     const pubsub = (request.context as { pubsub?: PubSubLike } | undefined)?.pubsub;
     // No pubsub: keep the client document unchanged (no key aliases to strip).
     if (pubsub == null) {
       return executor(request);
     }
+
+    const baseContext =
+      request.context != null && typeof request.context === 'object'
+        ? request.context
+        : Object.create(null);
+    const context = Object.assign(Object.create(Object.getPrototypeOf(baseContext)), baseContext, {
+      [STITCH_PUBLISH_RESULT]: publishCallback,
+    });
+
+    if (backbonePlanPublish) {
+      return handleMaybePromise(
+        () => executor({ ...request, context }),
+        result => {
+          if (isAsyncIterable(result)) {
+            return result;
+          }
+          // Backbone marked publish+strip when the plan had `@pubsubPublish`.
+          if (isStitchPublishDone(result)) {
+            return result;
+          }
+          // Plan had no publish sites (or incomplete fallback): legacy walk.
+          return handleResultWithPubSubPublish(schema, metadata, { ...request, context }, result, {
+            document: request.document,
+            didInject: false,
+            keyAliasPrefix: '__pubsubPublishKey_',
+            typenameAlias: '__pubsubPublishTypename',
+          });
+        },
+      );
+    }
+
     const { request: prepared, inject } = preparePubSubPublishRequest(
       schema,
-      request,
+      { ...request, context },
       entityResolutionMap,
     );
     return handleMaybePromise(
@@ -526,7 +630,13 @@ export function wrapExecutorWithPubsubPublish(schema: GraphQLSchema, executor: E
         }
         // Walk uses the caller's original document (client selection), while
         // execution used the injected document on `prepared`.
-        return handleResultWithPubSubPublish(schema, metadata, request, result, inject);
+        return handleResultWithPubSubPublish(
+          schema,
+          metadata,
+          { ...request, context },
+          result,
+          inject,
+        );
       },
     );
   };

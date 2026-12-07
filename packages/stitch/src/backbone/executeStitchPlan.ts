@@ -67,6 +67,7 @@ import {
   stableStringifyContext,
 } from './contextArguments.js';
 import { defineDataProperty } from './execute/hydrateEventPayload.js';
+import { markStitchPublishDone, runStitchPlanPublish } from './execute/pubsubPublish.js';
 import { planHasActiveConcreteResolveToWrite } from './execute/resolveTo/activeConcreteHop.js';
 import { executeResolveToBatchFetch } from './execute/resolveTo/batch/index.js';
 import { executeSubscription, findRootSubscription } from './execute/resolveTo/subscription.js';
@@ -5679,7 +5680,17 @@ export function executeStitchPlan(
   setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
   return handleMaybePromise(
     () => executeDataflowPlan(plan.root, ctx, plan.schedule),
-    () => finalizeRootResult(ctx),
+    () =>
+      handleMaybePromise(
+        () => runStitchPlanPublish(plan, ctx, request),
+        () => {
+          const result = finalizeRootResult(ctx);
+          if (plan.publish) {
+            markStitchPublishDone(result);
+          }
+          return result;
+        },
+      ),
     undefined,
     () => {
       // Transition even when the plan rejects so later field wrappers do not

@@ -2,12 +2,14 @@ import {
   getNullableType,
   getOperationAST,
   isAbstractType,
+  isInterfaceType,
   isLeafType,
   isListType,
   isObjectType,
   Kind,
   type DocumentNode,
   type FragmentDefinitionNode,
+  type GraphQLInterfaceType,
   type GraphQLObjectType,
   type GraphQLOutputType,
   type GraphQLSchema,
@@ -27,6 +29,8 @@ export type StripInjectedPubSubKeysOptions = {
   document?: DocumentNode;
   operationName?: string | null;
 };
+
+type StripParentType = GraphQLObjectType | GraphQLInterfaceType;
 
 /**
  * Drop gateway-injected `@pubsubPublish` key aliases from the mutation
@@ -123,10 +127,23 @@ function resolveConcreteTypename(value: unknown, typenameAlias: string): string 
   return undefined;
 }
 
+function asStripParent(type: unknown): StripParentType | null {
+  if (type && (isObjectType(type) || isInterfaceType(type))) {
+    return type as StripParentType;
+  }
+  return null;
+}
+
+/**
+ * Selection-shaped cleanup. `parentType` may be null for a union value that
+ * has no runtime typename: injected keys are still dropped, and typed inline
+ * fragments / fragment spreads continue so nested publish aliases are removed
+ * without walking opaque custom scalar leaves.
+ */
 function stripAlongSelection(
   value: unknown,
   schema: GraphQLSchema,
-  parentType: GraphQLObjectType | null,
+  parentType: StripParentType | null,
   selections: readonly SelectionNode[],
   keyAliasPrefix: string,
   typenameAlias: string,
@@ -145,7 +162,7 @@ function stripAlongSelection(
       ),
     );
   }
-  if (typeof value !== 'object' || value == null || !parentType) {
+  if (typeof value !== 'object' || value == null) {
     return value;
   }
   const proto = Object.getPrototypeOf(value);
@@ -169,10 +186,7 @@ function stripAlongSelection(
         continue;
       }
       const typeCond = frag.typeCondition?.name.value;
-      const narrowed =
-        typeCond && isObjectType(schema.getType(typeCond))
-          ? (schema.getType(typeCond) as GraphQLObjectType)
-          : parentType;
+      const narrowed = typeCond ? asStripParent(schema.getType(typeCond)) : parentType;
       const nested = stripAlongSelection(
         cleaned,
         schema,
@@ -189,10 +203,7 @@ function stripAlongSelection(
     }
     if (selection.kind === Kind.INLINE_FRAGMENT && selection.selectionSet) {
       const typeCond = selection.typeCondition?.name.value;
-      const narrowed =
-        typeCond && isObjectType(schema.getType(typeCond))
-          ? (schema.getType(typeCond) as GraphQLObjectType)
-          : parentType;
+      const narrowed = typeCond ? asStripParent(schema.getType(typeCond)) : parentType;
       const nested = stripAlongSelection(
         cleaned,
         schema,
@@ -215,6 +226,12 @@ function stripAlongSelection(
     }
     const responseKey = selection.alias?.value ?? selection.name.value;
     if (!(responseKey in cleaned)) {
+      continue;
+    }
+    if (!parentType) {
+      // Union (or unknown) without typename: cannot resolve field output types
+      // safely. Leave the selected value as-is (injected keys already dropped
+      // at this level; typed fragments above handle concrete nests).
       continue;
     }
     const fieldDef = parentType.getFields()[selection.name.value];
@@ -273,14 +290,25 @@ function stripValueForOutputType(
       return walkAllPlainObjects(value, keyAliasPrefix, typenameAlias);
     }
     const typename = resolveConcreteTypename(value, typenameAlias);
-    const concrete =
-      typeof typename === 'string' && isObjectType(schema.getType(typename))
-        ? (schema.getType(typename) as GraphQLObjectType)
-        : null;
+    const concrete = typename ? asStripParent(schema.getType(typename)) : null;
+    if (concrete && isObjectType(concrete)) {
+      return stripAlongSelection(
+        value,
+        schema,
+        concrete,
+        selections,
+        keyAliasPrefix,
+        typenameAlias,
+        fragments,
+      );
+    }
+    // No runtime typename: interfaces still expose shared fields; unions rely
+    // on typed inline fragments. Never return early with injected aliases.
+    const abstractParent = isInterfaceType(nullable) ? nullable : null;
     return stripAlongSelection(
       value,
       schema,
-      concrete,
+      abstractParent,
       selections,
       keyAliasPrefix,
       typenameAlias,

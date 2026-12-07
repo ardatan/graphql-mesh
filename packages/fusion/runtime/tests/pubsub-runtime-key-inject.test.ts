@@ -323,7 +323,9 @@ describe('gateway @pubsubPublish key inject (GM-183)', () => {
       `),
       context: {},
     });
-    expect(seenDocument).not.toContain('__pubsubPublishKey_');
+    // Backbone plan injects keys into hop documents even without pubsub; execute
+    // still strips aliases so the client response stays clean.
+    expect(seenDocument).toContain('__pubsubPublishKey_');
     expect(mutRes).toEqual({ data: { createProduct: { name: 'Gadget' } } });
     expect(JSON.stringify(mutRes)).not.toContain('__pubsubPublishKey_');
   });
