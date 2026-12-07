@@ -172,6 +172,7 @@ type AdditionalSubscriptionObject {
   targetFieldName: String!
   pubsubTopic: String!
   result: String
+  selection: String
   filterBy: String
   sourceName: String
 }
