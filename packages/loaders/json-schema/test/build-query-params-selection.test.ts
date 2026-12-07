@@ -1,4 +1,7 @@
-import { buildQueryParamsSelection } from '../src/connectAnnotations.js';
+import {
+  buildQueryParamsSelection,
+  queryParamsForSourceDirective,
+} from '../src/connectAnnotations.js';
 
 describe('buildQueryParamsSelection', () => {
   it('expands deepObject params with known properties', () => {
@@ -168,5 +171,23 @@ describe('buildQueryParamsSelection', () => {
     );
     expect(selection).toContain('"intent[idtype]": $args.intent.User_Intent_Input.idtype');
     expect(selection).toContain('"intent[wallet_id]": $args.intent.Wallet_Intent_Input.wallet_id');
+  });
+});
+
+describe('queryParamsForSourceDirective', () => {
+  it('omits static keys that operations already map to $args queryParams', () => {
+    expect(
+      queryParamsForSourceDirective({ limit: 1, api_key: 'secret', tenant: '{env.TENANT}' }, [
+        { queryParamArgMap: { limit: 'limit' } },
+      ]),
+    ).toEqual({ api_key: 'secret', tenant: '{env.TENANT}' });
+  });
+
+  it('keeps interpolated overlapping keys on @source', () => {
+    expect(
+      queryParamsForSourceDirective({ limit: '{env.LIMIT}' }, [
+        { queryParamArgMap: { limit: 'limit' } },
+      ]),
+    ).toEqual({ limit: '{env.LIMIT}' });
   });
 });

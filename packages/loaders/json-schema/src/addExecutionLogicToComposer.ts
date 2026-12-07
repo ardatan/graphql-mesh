@@ -42,6 +42,7 @@ import {
   flushConnectSelectionPassthroughWarnings,
   inferBodySelection,
   LinkDirective,
+  queryParamsForSourceDirective,
   resolveConnectSelectionLimit,
   rewriteConnectPathEnumArgs,
   SourceDirective,
@@ -720,7 +721,9 @@ ${operationConfig.description || ''}
         typeof operationHeaders === 'object' && operationHeaders
           ? (operationHeaders as Record<string, string>)
           : undefined,
-      queryParams,
+      // Static option keys that operations already emit as `$args.*` stay off
+      // `@source` so Connect append does not repeat them (defaults live on args).
+      queryParams: queryParamsForSourceDirective(queryParams, operations),
     }),
   ];
   schemaExtensions.directives.link = [

@@ -9,7 +9,7 @@ import {
   validate,
 } from 'graphql';
 import 'json-bigint-patch';
-import { printSchemaWithDirectives } from '@graphql-tools/utils';
+import { getDirectiveExtensions, printSchemaWithDirectives } from '@graphql-tools/utils';
 import type { OpenAPILoaderOptions } from '../src/index.js';
 import { loadGraphQLSchemaFromOpenAPI } from '../src/loadGraphQLSchemaFromOpenAPI.js';
 import { exampleApi } from './example_api_server.js';
@@ -2072,31 +2072,26 @@ describe('example_api', () => {
       });
     });
 
-    it('Query string arguments append after values from queryParams option', async () => {
-      // Append-only merge keeps both source queryParams and field `$args` keys. The shared
-      // example_api mock only accepts a single string `limit`, so this test records the
-      // raw URL (duplicate limits) then collapses to the last value for the upstream call.
-      const seenUrls: string[] = [];
+    it('Query string arguments override the values provided through queryParams option', async () => {
+      // Overlapping static option keys become GraphQL arg defaults and are omitted
+      // from `@source` queryParams so Connect append does not emit duplicates.
       const options: OpenAPILoaderOptions = {
         endpoint,
         source: './fixtures/example_oas.json',
         cwd: __dirname,
-        fetch: ((url: RequestInfo | URL, init?: RequestInit) => {
-          const raw = String(url);
-          seenUrls.push(raw);
-          const parsed = new URL(raw);
-          const limits = parsed.searchParams.getAll('limit');
-          if (limits.length > 1) {
-            parsed.searchParams.delete('limit');
-            parsed.searchParams.set('limit', limits[limits.length - 1]);
-          }
-          return exampleApi.fetch(parsed.toString(), init as any);
-        }) as any,
+        fetch: exampleApi.fetch as any,
         queryParams: {
           limit: 1,
         },
       };
       const schema = await loadGraphQLSchemaFromOpenAPI('example_api', options);
+      const limitArg = schema
+        .getQueryType()!
+        .getFields()
+        .getUsers.args.find(a => a.name === 'limit');
+      expect(limitArg?.defaultValue).toBe(1);
+      const sourceQp = getDirectiveExtensions(schema)?.source?.[0]?.http?.queryParams;
+      expect(String(sourceQp ?? '')).not.toMatch(/\blimit\b/);
       const query = /* GraphQL */ `
         {
           getUsers(limit: 2) {
@@ -2111,12 +2106,6 @@ describe('example_api', () => {
         schema,
         document,
       });
-      expect(seenUrls.length).toBeGreaterThan(0);
-      const withLimits = seenUrls.find(u => {
-        const params = new URL(u).searchParams.getAll('limit');
-        return params.includes('1') && params.includes('2');
-      });
-      expect(withLimits).toBeDefined();
       expect(result).toEqual({
         data: {
           getUsers: [
