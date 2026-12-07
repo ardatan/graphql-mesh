@@ -1,0 +1,246 @@
+import { buildSchema, parse } from 'graphql';
+import { handleFederationSupergraph } from '../src/federation/supergraph.js';
+
+describe('gateway @pubsubPublish key inject (GM-183)', () => {
+  it('publishes a key stub and strips injected aliases when the client omits keys', async () => {
+    const supergraphSdl = /* GraphQL */ `
+      schema
+        @link(url: "https://specs.apollo.dev/link/v1.0")
+        @link(url: "https://specs.apollo.dev/join/v0.5", for: EXECUTION)
+        @link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubPublish"]) {
+        query: Query
+        mutation: Mutation
+      }
+
+      directive @join__graph(name: String!, url: String!) on ENUM_VALUE
+      directive @join__type(
+        graph: join__Graph!
+        key: join__FieldSet
+        extension: Boolean! = false
+        resolvable: Boolean! = true
+        isInterfaceObject: Boolean! = false
+      ) repeatable on OBJECT | INTERFACE
+      directive @join__directive(
+        graphs: [join__Graph!]
+        name: String!
+        args: join__DirectiveArguments
+      ) repeatable on FIELD_DEFINITION
+      directive @link(url: String, import: [link__Import]) repeatable on SCHEMA
+
+      scalar join__FieldSet
+      scalar join__DirectiveArguments
+      scalar link__Import
+      enum join__Graph {
+        EVENTS @join__graph(name: "events", url: "http://localhost:4001/graphql")
+      }
+
+      type Query @join__type(graph: EVENTS) {
+        hello: String
+      }
+
+      type Mutation @join__type(graph: EVENTS) {
+        createProduct(name: String!): Product!
+          @join__directive(
+            graphs: [EVENTS]
+            name: "pubsubPublish"
+            args: { pubsubTopic: "product_added" }
+          )
+      }
+
+      type Product @join__type(graph: EVENTS, key: "id") {
+        id: ID!
+        name: String!
+        description: String
+      }
+    `;
+    const unifiedGraph = buildSchema(supergraphSdl, { assumeValid: true, assumeValidSDL: true });
+    const published: Array<{ topic: string; payload: unknown }> = [];
+    const pubsub = {
+      publish(topic: string, payload: unknown) {
+        published.push({ topic, payload });
+      },
+      subscribe: () => (async function* () {})(),
+    };
+    const { executor } = handleFederationSupergraph({
+      unifiedGraph,
+      getUnifiedGraphSDL: () => supergraphSdl,
+      onSubgraphExecute(_name, execReq) {
+        // Subgraph returns the product including id even when the client only
+        // asked for name; the gateway maps injected aliases from this payload.
+        void execReq;
+        return {
+          data: {
+            createProduct: { id: '7', name: 'Gadget' },
+          },
+        };
+      },
+    });
+
+    const mutRes = await executor({
+      document: parse(/* GraphQL */ `
+        mutation {
+          createProduct(name: "Gadget") {
+            name
+          }
+        }
+      `),
+      context: { pubsub },
+    });
+    expect(mutRes).toEqual({ data: { createProduct: { name: 'Gadget' } } });
+    expect(JSON.stringify(mutRes)).not.toContain('__pubsubPublishKey_');
+    expect(published).toEqual([{ topic: 'product_added', payload: { id: '7' } }]);
+  });
+
+  it('keeps the full field value when the return type has no discoverable keys', async () => {
+    const supergraphSdl = /* GraphQL */ `
+      schema
+        @link(url: "https://specs.apollo.dev/link/v1.0")
+        @link(url: "https://specs.apollo.dev/join/v0.5", for: EXECUTION)
+        @link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubPublish"]) {
+        query: Query
+        mutation: Mutation
+      }
+
+      directive @join__graph(name: String!, url: String!) on ENUM_VALUE
+      directive @join__type(graph: join__Graph!) repeatable on OBJECT
+      directive @join__directive(
+        graphs: [join__Graph!]
+        name: String!
+        args: join__DirectiveArguments
+      ) repeatable on FIELD_DEFINITION
+      directive @link(url: String, import: [link__Import]) repeatable on SCHEMA
+
+      scalar join__DirectiveArguments
+      scalar link__Import
+      enum join__Graph {
+        EVENTS @join__graph(name: "events", url: "http://localhost:4001/graphql")
+      }
+
+      type Query @join__type(graph: EVENTS) {
+        hello: String
+      }
+
+      type Mutation @join__type(graph: EVENTS) {
+        updateItem: Item!
+          @join__directive(
+            graphs: [EVENTS]
+            name: "pubsubPublish"
+            args: { pubsubTopic: "item_updated" }
+          )
+      }
+
+      type Item @join__type(graph: EVENTS) {
+        id: ID!
+        name: String!
+      }
+    `;
+    const unifiedGraph = buildSchema(supergraphSdl, { assumeValid: true, assumeValidSDL: true });
+    const published: Array<{ topic: string; payload: unknown }> = [];
+    const pubsub = {
+      publish(topic: string, payload: unknown) {
+        published.push({ topic, payload });
+      },
+      subscribe: () => (async function* () {})(),
+    };
+    const { executor } = handleFederationSupergraph({
+      unifiedGraph,
+      getUnifiedGraphSDL: () => supergraphSdl,
+      onSubgraphExecute() {
+        return { data: { updateItem: { id: '1', name: 'One' } } };
+      },
+    });
+
+    await executor({
+      document: parse(/* GraphQL */ `
+        mutation {
+          updateItem {
+            id
+            name
+          }
+        }
+      `),
+      context: { pubsub },
+    });
+    expect(published).toEqual([{ topic: 'item_updated', payload: { id: '1', name: 'One' } }]);
+  });
+
+  it('applies explicit selection over injected key and source fields', async () => {
+    const supergraphSdl = /* GraphQL */ `
+      schema
+        @link(url: "https://specs.apollo.dev/link/v1.0")
+        @link(url: "https://specs.apollo.dev/join/v0.5", for: EXECUTION)
+        @link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubPublish"]) {
+        query: Query
+        mutation: Mutation
+      }
+
+      directive @join__graph(name: String!, url: String!) on ENUM_VALUE
+      directive @join__type(
+        graph: join__Graph!
+        key: join__FieldSet
+        extension: Boolean! = false
+        resolvable: Boolean! = true
+        isInterfaceObject: Boolean! = false
+      ) repeatable on OBJECT | INTERFACE
+      directive @join__directive(
+        graphs: [join__Graph!]
+        name: String!
+        args: join__DirectiveArguments
+      ) repeatable on FIELD_DEFINITION
+      directive @link(url: String, import: [link__Import]) repeatable on SCHEMA
+
+      scalar join__FieldSet
+      scalar join__DirectiveArguments
+      scalar link__Import
+      enum join__Graph {
+        EVENTS @join__graph(name: "events", url: "http://localhost:4001/graphql")
+      }
+
+      type Query @join__type(graph: EVENTS) {
+        hello: String
+      }
+
+      type Mutation @join__type(graph: EVENTS) {
+        createProduct: Product!
+          @join__directive(
+            graphs: [EVENTS]
+            name: "pubsubPublish"
+            args: { pubsubTopic: "product_added", selection: "{ id title: name }" }
+          )
+      }
+
+      type Product @join__type(graph: EVENTS, key: "id") {
+        id: ID!
+        name: String!
+      }
+    `;
+    const unifiedGraph = buildSchema(supergraphSdl, { assumeValid: true, assumeValidSDL: true });
+    const published: Array<{ topic: string; payload: unknown }> = [];
+    const pubsub = {
+      publish(topic: string, payload: unknown) {
+        published.push({ topic, payload });
+      },
+      subscribe: () => (async function* () {})(),
+    };
+    const { executor } = handleFederationSupergraph({
+      unifiedGraph,
+      getUnifiedGraphSDL: () => supergraphSdl,
+      onSubgraphExecute() {
+        return { data: { createProduct: { id: '9', name: 'Lamp' } } };
+      },
+    });
+
+    const mutRes = await executor({
+      document: parse(/* GraphQL */ `
+        mutation {
+          createProduct {
+            id
+          }
+        }
+      `),
+      context: { pubsub },
+    });
+    expect(mutRes).toEqual({ data: { createProduct: { id: '9' } } });
+    expect(published).toEqual([{ topic: 'product_added', payload: { id: '9', title: 'Lamp' } }]);
+  });
+});
