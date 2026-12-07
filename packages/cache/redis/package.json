@@ -72,7 +72,7 @@
     "@aws-sdk/credential-providers": "^3.1161.0",
     "@aws-sdk/util-format-url": "^3.972.62",
     "@smithy/protocol-http": "^5.6.2",
-    "@smithy/signature-v4": "^5.7.5",
+    "@smithy/signature-v4": "^5.7.6",
     "@types/ioredis-mock": "8.2.8",
     "graphql": "17.1.0"
   },
