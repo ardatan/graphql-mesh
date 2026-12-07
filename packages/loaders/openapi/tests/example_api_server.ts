@@ -428,8 +428,11 @@ export const exampleApi = createRouter({
     method: 'GET',
     path: '/api/users',
     handler: req => {
-      const limit = req.query.limit;
-      if (typeof limit === 'string') {
+      // Repeated `limit` keys (append-only source/connect queryParams) arrive as an array;
+      // use the last value (connect / GraphQL arg applied after source).
+      const limitRaw = req.query.limit;
+      const limit = Array.isArray(limitRaw) ? limitRaw[limitRaw.length - 1] : limitRaw;
+      if (typeof limit === 'string' || typeof limit === 'number') {
         const results = Object.values(Users).slice(0, Number(limit));
         return Response.json(results);
       } else {

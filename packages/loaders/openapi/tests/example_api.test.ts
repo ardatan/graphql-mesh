@@ -2072,7 +2072,9 @@ describe('example_api', () => {
       });
     });
 
-    it('Query string arguments override the values provided through queryParams option', async () => {
+    it('Query string arguments append after values from queryParams option', async () => {
+      // Source/static queryParams and field `$args` both emit `limit`; append-only merge
+      // keeps both keys. The mock uses the last repeated value (GraphQL arg = 2).
       const options: OpenAPILoaderOptions = {
         endpoint,
         source: './fixtures/example_oas.json',
