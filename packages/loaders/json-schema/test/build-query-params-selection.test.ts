@@ -192,6 +192,26 @@ describe('buildQueryParamsSelection', () => {
     expect(selection).toContain('foo: $args.foo->jsonStringify()');
   });
 
+  it('bakes sanitized property remaps into jsonStringify selections', () => {
+    const selection = buildQueryParamsSelection(
+      { filter: 'filter' },
+      undefined,
+      {
+        filter: {
+          type: 'object',
+          properties: {
+            'min-price': { type: 'integer' },
+            other: { type: 'integer' },
+          },
+        },
+      },
+      { jsonStringify: true },
+    );
+    expect(selection).toContain(
+      'filter: $args.filter { "min-price": min_price other }->jsonStringify()',
+    );
+  });
+
   it('sanitizes GraphQL field names in $args while keeping URL keys', () => {
     const selection = buildQueryParamsSelection(
       { filter: 'filter' },

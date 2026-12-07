@@ -275,10 +275,11 @@ describe('Query Params', () => {
     });
 
     const sdl = printSchemaWithDirectives(liveSchema);
-    // Serializable metadata: input @resolveRootField survives print/parse so
-    // queryParams ->jsonStringify() can restore wire names after reload.
-    expect(sdl).toMatch(/@resolveRootField\([^)]*field:\s*"min-price"/);
-    expect(sdl).toContain('filter: $args.filter->jsonStringify()');
+    // Remaps are baked into queryParams so they survive print/parse and composition
+    // even when @resolveRootField is dropped from the extracted subgraph.
+    expect(sdl).toContain(
+      'filter: $args.filter { "min-price": min_price }->jsonStringify()',
+    );
     expect(sdl).toContain('intent: $args.intent->jsonStringify()');
     expect(sdl).toMatch(/@oneOf/);
 
@@ -320,6 +321,82 @@ describe('Query Params', () => {
     expect(oneOf).toEqual({ data: { search: [{ name: 'ok' }] } });
     expect(decodeURIComponent(urls[0])).toContain('intent={"user_id":"u1"}');
     expect(decodeURIComponent(urls[0])).not.toContain('User_Intent_Input');
+  });
+
+  it('jsonStringify renamed fields survive compose without resolveRootField', async () => {
+    const { composeSubgraphs } = await import('@graphql-mesh/fusion-composition');
+    const urls: string[] = [];
+    const liveSchema = await loadGraphQLSchemaFromJSONSchemas('api', {
+      endpoint: 'http://localhost:3000',
+      queryStringOptions: {
+        jsonStringify: true,
+      },
+      operations: [
+        {
+          type: OperationTypeNode.QUERY,
+          field: 'search',
+          path: '/search',
+          method: 'GET',
+          queryParamArgMap: {
+            filter: 'filter',
+          },
+          argTypeMap: {
+            filter: {
+              type: 'object',
+              properties: {
+                'min-price': { type: 'integer' },
+              },
+            },
+          },
+          responseSample: [{ name: 'ok' }],
+        },
+      ],
+      async fetch() {
+        return Response.json([{ name: 'ok' }]);
+      },
+    });
+
+    const subgraphSdl = printSchemaWithDirectives(liveSchema);
+    expect(subgraphSdl).toContain('"min-price": min_price');
+
+    // Compose into a Hive Gateway supergraph; baked remaps must appear in the
+    // join__directive connect graph even if input @resolveRootField is dropped.
+    const composed = composeSubgraphs([{ name: 'api', schema: liveSchema }]);
+    expect(composed.errors).toBeUndefined();
+    // join__directive args JSON-escape quotes; the baked remap must still be present.
+    expect(composed.supergraphSdl).toMatch(/min-price/);
+    expect(composed.supergraphSdl).toMatch(/min_price/);
+    expect(composed.supergraphSdl).toMatch(/jsonStringify\(\)/);
+
+    // Execute after stripping input @resolveRootField usages and the directive
+    // definition to prove baked queryParams remaps do not depend on it.
+    const withoutRrf = subgraphSdl
+      .replace(/^directive @resolveRootField\([^\n]+\n?/gm, '')
+      .replace(/ @resolveRootField\([^)]*\)/g, '');
+    expect(withoutRrf).not.toMatch(/@resolveRootField/);
+    const reloaded = processDirectives(
+      buildSchema(withoutRrf, { assumeValid: true, assumeValidSDL: true }),
+      {
+        globalFetch: (async (url: string) => {
+          urls.push(String(url));
+          return Response.json([{ name: 'ok' }]);
+        }) as any,
+      },
+    );
+
+    const result = await normalizedExecutor({
+      schema: reloaded,
+      document: parse(/* GraphQL */ `
+        query {
+          search(filter: { min_price: 5 }) {
+            name
+          }
+        }
+      `),
+    });
+    expect(result).toEqual({ data: { search: [{ name: 'ok' }] } });
+    expect(decodeURIComponent(urls[0])).toContain('filter={"min-price":5}');
+    expect(decodeURIComponent(urls[0])).not.toContain('min_price');
   });
 
   it('emits connect queryParams from queryParamArgMap', async () => {

@@ -644,17 +644,32 @@ function collectQueryParams(
       continue;
     }
     const exprTrimmed = expr.trim();
-    // Peel trailing `->jsonStringify()` so resolveArg can restore upstream
-    // names / unwrap oneOf on the object before JSON conversion.
+    // Peel trailing `->jsonStringify()` so resolveArg / baked remaps can restore
+    // upstream names / unwrap oneOf on the object before JSON conversion.
     const jsonStringify = exprTrimmed.endsWith('->jsonStringify()');
     const evalExpr = jsonStringify
       ? exprTrimmed.slice(0, -'->jsonStringify()'.length).trim()
       : exprTrimmed;
+    const selectionVars = {
+      args: vars.args,
+      thisValue: vars.thisValue,
+      env: vars.env,
+      context: vars.context,
+      config: vars.config || {},
+    };
     // Complete `$()` literals (incl. `$({"x":1})`) must hit evalConnectorsExpr before
     // the braced-template check; mixed values like `$("item")-{$args.id}` stay on
     // resolveTemplate. Mesh `{…}` placeholders also use resolveTemplate.
+    // Loader-baked `$args.foo { "min-price": min_price }` remaps use applySelection
+    // on the arg object so they survive SDL / composition without @resolveRootField.
     let value: any;
-    if (isCompleteConnectorsLiteralExpr(evalExpr)) {
+    const argSubMatch = /^(?:\$args|\{args)\.(\w+)\s*\{([\s\S]*)\}$/.exec(evalExpr);
+    if (argSubMatch) {
+      // Baked remaps are authoritative (no resolveArg) so composition paths that
+      // drop @resolveRootField still serialize upstream JSON names.
+      const obj = vars.args?.[argSubMatch[1]];
+      value = applySelection(argSubMatch[2], obj ?? {}, { vars: selectionVars });
+    } else if (isCompleteConnectorsLiteralExpr(evalExpr)) {
       value = evalConnectorsExpr(evalExpr, vars);
     } else if (evalExpr.includes('{')) {
       value = resolveTemplate(evalExpr, vars);
@@ -666,8 +681,11 @@ function collectQueryParams(
     // (`$args.foo` / `$args.foo->jsonStringify()`) and for a selected list
     // element (`$args.items->get(0)`), using the element input type so we do
     // not re-wrap the object as a list. Other property paths keep the leaf.
-    const wholeArgMatch = /^(?:\$args|\{args)\.(\w+)$/.exec(evalExpr);
-    const listElemMatch = /^(?:\$args|\{args)\.(\w+)->get\(\d+\)$/.exec(evalExpr);
+    // Skip when a baked `$args.foo { … }` subselection already ran above.
+    const wholeArgMatch = !argSubMatch ? /^(?:\$args|\{args)\.(\w+)$/.exec(evalExpr) : null;
+    const listElemMatch = !argSubMatch
+      ? /^(?:\$args|\{args)\.(\w+)->get\(\d+\)$/.exec(evalExpr)
+      : null;
     if (wholeArgMatch && resolveArg) {
       value = resolveArg(wholeArgMatch[1], value);
     } else if (listElemMatch && resolveArg) {

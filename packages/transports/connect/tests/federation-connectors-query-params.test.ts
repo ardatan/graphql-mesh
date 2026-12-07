@@ -609,6 +609,60 @@ describe('Federation Connectors queryParams object mapping', () => {
     expect(decoded).not.toContain('filter=[{"gt":1}]');
   });
 
+  it('jsonStringify with baked remap subselection does not need resolveRootField', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      input FilterInput {
+        min_price: Int
+      }
+
+      type Query {
+        search(filter: FilterInput): [Pet]
+          @connect(
+            source: "api"
+            http: {
+              GET: "/search"
+              queryParams: """
+              {
+                filter: $args.filter { "min-price": min_price }->jsonStringify()
+              }
+              """
+            }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([{ name: 'Bob' }]);
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          search(filter: { min_price: 5 }) {
+            name
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    const decoded = decodeURIComponent(urls[0]);
+    expect(decoded).toContain('filter={"min-price":5}');
+    expect(decoded).not.toContain('min_price');
+  });
+
   it('jsonStringify of ->get(0) restores upstream field names via resolveRootField', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `

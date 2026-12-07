@@ -778,6 +778,60 @@ function buildFormExplodeOneOfLines(
 }
 
 /**
+ * When object properties need GraphQL name sanitization (`min-price` → `min_price`),
+ * bake an `$args.foo { "min-price": min_price … }` subselection so `->jsonStringify()`
+ * emits upstream JSON names without relying on `@resolveRootField` surviving
+ * composition / subgraph extraction.
+ */
+function buildJsonStringifyRemapSubselection(
+  schema: { properties?: Record<string, any> } | undefined,
+  depth = 0,
+): string | undefined {
+  if (!schema?.properties || typeof schema.properties !== 'object' || depth > 4) {
+    return undefined;
+  }
+  const lines: string[] = [];
+  let hasRemap = false;
+  for (const [jsonName, raw] of Object.entries(schema.properties)) {
+    const gqlName = sanitizeNameForGraphQL(jsonName);
+    if (jsonName !== gqlName) {
+      hasRemap = true;
+    }
+    const nested = buildJsonStringifyRemapSubselection(
+      raw as { properties?: Record<string, any> } | undefined,
+      depth + 1,
+    );
+    if (nested) {
+      hasRemap = true;
+    }
+    const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
+    if (nested) {
+      lines.push(
+        jsonName !== gqlName
+          ? `${lhs}: ${gqlName} { ${nested} }`
+          : `${gqlName} { ${nested} }`,
+      );
+    } else if (jsonName !== gqlName) {
+      lines.push(`${lhs}: ${gqlName}`);
+    } else {
+      lines.push(gqlName);
+    }
+  }
+  return hasRemap ? lines.join(' ') : undefined;
+}
+
+function buildJsonStringifyArgExpr(
+  argName: string,
+  argSchema: { properties?: Record<string, any>; type?: string } | undefined,
+): string {
+  const sub = buildJsonStringifyRemapSubselection(argSchema);
+  if (sub) {
+    return `$args.${argName} { ${sub} }->jsonStringify()`;
+  }
+  return `$args.${argName}->jsonStringify()`;
+}
+
+/**
  * Build Connectors `http.queryParams` mapping from Mesh queryParamArgMap.
  *
  * Bake OpenAPI/qs options into the mapping (no runtime per-param options):
@@ -788,6 +842,7 @@ function buildFormExplodeOneOfLines(
  * - arrayFormat:comma (param or loader-level) → `->joinNotNull(",")`
  * - arrayFormat:brackets (param or loader-level) → `"ids[]": $args.ids`
  * - jsonStringify (loader-level) on object/array args → `->jsonStringify()`
+ *   (with baked `"wire-name": gql_name` remaps when properties need sanitization)
  *
  * Remaining scalar / array args emit `$args.name` (runtime repeats arrays).
  * Open deepObject without known properties cannot expand bracket keys at
@@ -882,7 +937,9 @@ export function buildQueryParamsSelection(
     // Loader-level comma + jsonStringify keeps a single JSON string value.
     if (arrayFormat === 'comma' && argType === 'array') {
       if (queryStringOptions?.jsonStringify && paramOpts?.arrayFormat !== 'comma') {
-        lines.push(`  ${formatQueryParamKey(queryParam)}: $args.${argName}->jsonStringify()`);
+        lines.push(
+          `  ${formatQueryParamKey(queryParam)}: ${buildJsonStringifyArgExpr(argName, argSchema)}`,
+        );
       } else {
         lines.push(`  ${formatQueryParamKey(queryParam)}: $args.${argName}->joinNotNull(",")`);
       }
@@ -893,7 +950,7 @@ export function buildQueryParamsSelection(
     if (arrayFormat === 'brackets' && argType === 'array') {
       if (queryStringOptions?.jsonStringify) {
         lines.push(
-          `  ${formatQueryParamKey(`${queryParam}[]`)}: $args.${argName}->jsonStringify()`,
+          `  ${formatQueryParamKey(`${queryParam}[]`)}: ${buildJsonStringifyArgExpr(argName, argSchema)}`,
         );
       } else {
         lines.push(`  ${formatQueryParamKey(`${queryParam}[]`)}: $args.${argName}`);
@@ -907,7 +964,9 @@ export function buildQueryParamsSelection(
         argType === 'array' ||
         (!argType && (propPaths.length || directPropNames.length)))
     ) {
-      lines.push(`  ${formatQueryParamKey(queryParam)}: $args.${argName}->jsonStringify()`);
+      lines.push(
+        `  ${formatQueryParamKey(queryParam)}: ${buildJsonStringifyArgExpr(argName, argSchema)}`,
+      );
       continue;
     }
     lines.push(`  ${formatQueryParamKey(queryParam)}: $args.${argName}`);
