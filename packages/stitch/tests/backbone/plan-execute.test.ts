@@ -1,4 +1,5 @@
 import { GraphQLError, Kind, OperationTypeNode, parse, print } from 'graphql';
+import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/utils';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
@@ -15,26 +16,8 @@ import {
 import { getStitchingInfo } from '../../src/getStitchingInfo';
 import { stitchSchemas } from '../../src/stitchSchemas';
 
-/** Mesh `@resolveTo` directive + scalar for typeDefs-based plan-execute cases. */
-const RESOLVE_TO_TYPEDEFS = /* GraphQL */ `
-  scalar ResolveToSourceArgs
-  directive @resolveTo(
-    requiredSelectionSet: String
-    sourceName: String
-    sourceTypeName: String
-    sourceFieldName: String
-    sourceSelectionSet: String
-    sourceArgs: ResolveToSourceArgs
-    keyField: String
-    keysArg: String
-    valueKeyField: String
-    pubsubTopic: String
-    filterBy: String
-    additionalArgs: ResolveToSourceArgs
-    result: String
-    resultType: String
-  ) on FIELD_DEFINITION
-`;
+/** Mesh `@resolveTo` directive + scalars for typeDefs-based plan-execute cases. */
+const RESOLVE_TO_TYPEDEFS = RESOLVE_TO_DIRECTIVE_SDL;
 
 async function exec(
   executor: ReturnType<typeof getBackboneExecutorBySchema>,

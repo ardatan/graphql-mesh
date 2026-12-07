@@ -16,7 +16,7 @@
     "graphql": "17.1.0"
   },
   "devDependencies": {
-    "concurrently": "10.0.7",
+    "concurrently": "10.1.0",
     "ts-node": "^10.9.2",
     "ts-node-dev": "2.0.0",
     "typescript": "^7.0.2"

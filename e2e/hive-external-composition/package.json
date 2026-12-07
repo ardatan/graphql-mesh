@@ -3,7 +3,7 @@
   "private": true,
   "dependencies": {
     "@graphql-hive/cli": "0.69.0",
-    "@graphql-hive/gateway": "3.0.0",
+    "@graphql-hive/gateway": "3.0.1",
     "@graphql-mesh/transport-connect": "workspace:*",
     "@graphql-mesh/transport-http": "workspace:*",
     "@graphql-mesh/transport-protobuf": "workspace:*",

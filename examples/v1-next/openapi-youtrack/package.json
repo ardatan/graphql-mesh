@@ -7,7 +7,7 @@
     "start": "npx hive-gateway"
   },
   "dependencies": {
-    "@graphql-hive/gateway": "^3.0.0",
+    "@graphql-hive/gateway": "^3.0.1",
     "@graphql-mesh/compose-cli": "workspace:^",
     "@omnigraph/openapi": "workspace:^",
     "graphql": "^17.1.0"

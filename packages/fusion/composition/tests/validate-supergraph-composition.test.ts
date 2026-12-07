@@ -1,4 +1,5 @@
 import { parse, type GraphQLError } from 'graphql';
+import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/utils';
 import { composeAnnotatedSubgraphs, validateSupergraphSdl } from '../src/index.js';
 import {
   collectResolveToLike,
@@ -73,13 +74,7 @@ describe('shared supergraph validation', () => {
             @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
             @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
             @composeDirective(name: "@resolveTo")
-          directive @resolveTo(
-            sourceName: String
-            sourceTypeName: String
-            sourceFieldName: String
-            keyField: String
-            keysArg: String
-          ) on FIELD_DEFINITION
+          ${RESOLVE_TO_DIRECTIVE_SDL}
           type Query {
             books: [Book]
           }
@@ -108,11 +103,7 @@ describe('shared supergraph validation', () => {
       @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
       @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
       @composeDirective(name: "@resolveTo")
-    directive @resolveTo(
-      sourceName: String
-      sourceTypeName: String
-      sourceFieldName: String
-    ) on FIELD_DEFINITION
+    ${RESOLVE_TO_DIRECTIVE_SDL}
     type Query {
       books: [Book]
     }
@@ -160,12 +151,7 @@ describe('shared supergraph validation', () => {
             @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
             @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
             @composeDirective(name: "@resolveTo")
-          directive @resolveTo(
-            sourceName: String
-            sourceTypeName: String
-            sourceFieldName: String
-            sourceArgs: String
-          ) on FIELD_DEFINITION
+          ${RESOLVE_TO_DIRECTIVE_SDL}
           type Query {
             books: [Book]
             author(id: ID!): String
@@ -262,13 +248,7 @@ describe('shared supergraph validation', () => {
             @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
             @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
             @composeDirective(name: "@resolveTo")
-          directive @resolveTo(
-            sourceName: String
-            sourceTypeName: String
-            sourceFieldName: String
-            keyField: String
-            keysArg: String
-          ) on FIELD_DEFINITION
+          ${RESOLVE_TO_DIRECTIVE_SDL}
           type Query {
             books: [Book]
             authors(ids: [ID!]!): [String]
@@ -305,16 +285,7 @@ describe('shared supergraph validation', () => {
             @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
             @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
             @composeDirective(name: "@resolveTo")
-          scalar ResolveToSourceArgs
-          directive @resolveTo(
-            subgraph: String
-            coordinate: String
-            args: ResolveToSourceArgs
-            sourceName: String
-            sourceTypeName: String
-            sourceFieldName: String
-            sourceArgs: ResolveToSourceArgs
-          ) on FIELD_DEFINITION
+          ${RESOLVE_TO_DIRECTIVE_SDL}
           type Query {
             books: [Book]
             author(id: ID!): String

@@ -1,42 +1,22 @@
 import {
-  DirectiveLocation,
-  GraphQLDirective,
-  GraphQLList,
-  GraphQLNonNull,
-  GraphQLScalarType,
-  GraphQLString,
+  buildASTSchema,
+  Kind,
+  parse,
+  type DirectiveDefinitionNode,
+  type DocumentNode,
+  type GraphQLScalarType,
+  type ObjectTypeDefinitionNode,
+  type ScalarTypeDefinitionNode,
 } from 'graphql';
 
 /**
- * Kind-specific transport config bag (REST qs/timeout, gRPC ssl, Neo4j auth, …).
- * Matches Hive `TransportEntry.options`.
- */
-export const TransportOptionsScalar = new GraphQLScalarType({
-  name: 'TransportOptions',
-});
-
-/**
- * Shared Mesh `@transport` directive — same shape for every loader/transport.
+ * Shared Mesh `@transport` directive SDL (core/v0.1), including companion
+ * scalar. Top-level args mirror Hive `TransportEntry` (`kind`, `subgraph`,
+ * `location`, `headers`). Kind-specific fields belong in `options`.
  *
- * Top-level args mirror Hive `TransportEntry` (`kind`, `subgraph`, `location`,
- * `headers`). Kind-specific fields belong in `options`, not as sibling args.
+ * Parsed once at module load; prefer {@link TRANSPORT_DIRECTIVE_DEF} /
+ * {@link TransportDirective} over re-parsing this string.
  */
-export const TransportDirective = new GraphQLDirective({
-  name: 'transport',
-  isRepeatable: true,
-  locations: [DirectiveLocation.SCHEMA],
-  args: {
-    subgraph: { type: new GraphQLNonNull(GraphQLString) },
-    kind: { type: new GraphQLNonNull(GraphQLString) },
-    location: { type: GraphQLString },
-    // List-of-pairs matches `TransportEntry.headers`; ObjMap consumers still work
-    // via schema.extensions / JSON round-trip in many loaders.
-    headers: { type: new GraphQLList(new GraphQLList(GraphQLString)) },
-    options: { type: TransportOptionsScalar },
-  },
-});
-
-/** SDL form for typeDefs that cannot import the GraphQLDirective instance. */
 export const TRANSPORT_DIRECTIVE_SDL = /* GraphQL */ `
   scalar TransportOptions
   directive @transport(
@@ -47,6 +27,67 @@ export const TRANSPORT_DIRECTIVE_SDL = /* GraphQL */ `
     options: TransportOptions
   ) repeatable on SCHEMA
 `;
+
+/** Once-parsed {@link TRANSPORT_DIRECTIVE_SDL}. */
+export const TRANSPORT_DIRECTIVE_DEF: DocumentNode = parse(TRANSPORT_DIRECTIVE_SDL, {
+  noLocation: true,
+});
+
+export const transportOptionsScalarDefinitionNode = TRANSPORT_DIRECTIVE_DEF.definitions.find(
+  (d): d is ScalarTypeDefinitionNode =>
+    d.kind === Kind.SCALAR_TYPE_DEFINITION && d.name.value === 'TransportOptions',
+)!;
+
+export const transportDirectiveDefinitionNode = TRANSPORT_DIRECTIVE_DEF.definitions.find(
+  (d): d is DirectiveDefinitionNode =>
+    d.kind === Kind.DIRECTIVE_DEFINITION && d.name.value === 'transport',
+)!;
+
+/**
+ * Same AST nodes as {@link TRANSPORT_DIRECTIVE_DEF} without the companion
+ * scalar (when the host document already defines `TransportOptions`).
+ */
+export const TRANSPORT_DIRECTIVE_DEF_WITHOUT_OPTIONS_SCALAR: DocumentNode = {
+  kind: Kind.DOCUMENT,
+  definitions: [transportDirectiveDefinitionNode],
+};
+
+const bootstrapQueryType: ObjectTypeDefinitionNode = {
+  kind: Kind.OBJECT_TYPE_DEFINITION,
+  name: { kind: Kind.NAME, value: 'Query' },
+  fields: [
+    {
+      kind: Kind.FIELD_DEFINITION,
+      name: { kind: Kind.NAME, value: '_' },
+      type: {
+        kind: Kind.NAMED_TYPE,
+        name: { kind: Kind.NAME, value: 'String' },
+      },
+    },
+  ],
+};
+
+const transportBootstrapSchema = buildASTSchema(
+  {
+    kind: Kind.DOCUMENT,
+    definitions: [...TRANSPORT_DIRECTIVE_DEF.definitions, bootstrapQueryType],
+  },
+  { assumeValid: true, assumeValidSDL: true },
+);
+
+/**
+ * Kind-specific transport config bag (REST qs/timeout, gRPC ssl, Neo4j auth, …).
+ * Matches Hive `TransportEntry.options`. Derived once from {@link TRANSPORT_DIRECTIVE_DEF}.
+ */
+export const TransportOptionsScalar = transportBootstrapSchema.getType(
+  'TransportOptions',
+) as GraphQLScalarType;
+
+/**
+ * Shared Mesh `@transport` GraphQLDirective derived once from
+ * {@link TRANSPORT_DIRECTIVE_DEF}.
+ */
+export const TransportDirective = transportBootstrapSchema.getDirective('transport')!;
 
 export type TransportDirectiveArgs<Options extends Record<string, unknown> = Record<string, any>> =
   {

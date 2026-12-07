@@ -1,4 +1,5 @@
 import { parse } from 'graphql';
+import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/utils';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { extractResolveToResultFromSelection } from '../../../../../../src/backbone/execute/resolveTo/write';
@@ -72,15 +73,7 @@ describe('resolveTo batch-nested-key', () => {
         },
       ],
       typeDefs: /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          sourceArgs: ResolveToSourceArgs
-          keyField: String
-          valueKeyField: String
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         extend type Book {
           profile: Author
             @resolveTo(
@@ -185,14 +178,7 @@ describe('resolveTo batch-nested-key', () => {
         },
       ],
       typeDefs: /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        directive @resolveTo(
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          sourceArgs: ResolveToSourceArgs
-          valueKeyField: String
-        ) on FIELD_DEFINITION
+        ${RESOLVE_TO_DIRECTIVE_SDL}
         extend type Book {
           author: Author
             @resolveTo(

@@ -21,7 +21,8 @@ import {
   FEDERATION_LOOKUP_DIRECTIVES_SDL,
   importFederationLookupDirectives,
   MESH_SUPPORTED_SPEC_VERSIONS,
-  TRANSPORT_DIRECTIVE_SDL,
+  TRANSPORT_DIRECTIVE_DEF,
+  TRANSPORT_DIRECTIVE_DEF_WITHOUT_OPTIONS_SCALAR,
   validateMeshDirectives,
 } from '@graphql-mesh/utils';
 import { stitchingDirectives } from '@graphql-tools/stitching-directives';
@@ -935,10 +936,12 @@ export function getAnnotatedSubgraphs(
         const hasTransportOptions = subgraphAST.definitions.some(
           d => d.kind === 'ScalarTypeDefinition' && d.name.value === 'TransportOptions',
         );
-        const transportSdl = hasTransportOptions
-          ? TRANSPORT_DIRECTIVE_SDL.replace(/^\s*scalar TransportOptions\s*/m, '')
-          : TRANSPORT_DIRECTIVE_SDL;
-        subgraphAST = concatAST([subgraphAST, parse(transportSdl, { noLocation: true })]);
+        subgraphAST = concatAST([
+          subgraphAST,
+          hasTransportOptions
+            ? TRANSPORT_DIRECTIVE_DEF_WITHOUT_OPTIONS_SCALAR
+            : TRANSPORT_DIRECTIVE_DEF,
+        ]);
       }
     }
 
