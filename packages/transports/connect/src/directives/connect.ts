@@ -516,14 +516,15 @@ function isCompleteConnectorsLiteralExpr(expr: string): boolean {
 }
 
 /**
- * Minimal queryParams mapping.
- * Supports:
- * - object literal: `{ "foo:bar": $args.foo_bar, limit: $args.limit }`
- * - line form: `limit: $args.limit`
- * Null values are omitted. Array/object encoding follows Hive qs options.
+ * Connect `http.queryParams` object mapping:
+ * - bare `$args` (spread GraphQL args; null omitted)
+ * - named fields: `id: $args.ids`, `limit: $(10)`
+ * - object / line literals used by OpenAPI emit
  *
- * OpenAPI styles (deepObject / form explode / comma) are baked into
- * `queryParams` at emit time - no per-param runtime options.
+ * Null values are omitted. Arrays repeat the parameter name (`id=1&id=2`).
+ * Source then connect queryParams append in order without deleting prior keys.
+ * OpenAPI styles (deepObject / form explode / comma / pre-bracketed `[]`) stay
+ * Mesh extensions on top of that object.
  */
 function applyQueryParams(
   fullPath: string,
@@ -540,34 +541,7 @@ function applyQueryParams(
   if (!queryParamsSelection) {
     return fullPath;
   }
-  const entries = parseQueryParamsEntries(queryParamsSelection);
-  const params: Record<string, any> = {};
-  for (const [key, expr] of entries) {
-    const trimmed = expr.trim();
-    // Complete `$()` literals (incl. `$({"x":1})`) must hit evalConnectorsExpr before
-    // the braced-template check; mixed values like `$("item")-{$args.id}` stay on
-    // resolveTemplate. Mesh `{…}` placeholders also use resolveTemplate.
-    let value: any;
-    if (isCompleteConnectorsLiteralExpr(trimmed)) {
-      value = evalConnectorsExpr(trimmed, vars);
-    } else if (trimmed.includes('{')) {
-      value = resolveTemplate(trimmed, { ...vars, config: {} });
-    } else {
-      value = evalConnectorsExpr(trimmed, vars);
-    }
-    if (value == null) continue;
-    // Recover oneOf / sanitized input shapes before serializing
-    const argNameMatch = expr.match(/(?:\$args|\{args)\.(\w+)/);
-    if (argNameMatch && resolveArg) {
-      value = resolveArg(argNameMatch[1], value);
-    }
-    // OData parameter aliases (`@colors`, `@address`) must be one JSON value -
-    // default qs repeat-style would emit `@colors=red&@colors=blue`.
-    if (key.startsWith('@') && value != null && typeof value === 'object') {
-      value = JSON.stringify(value);
-    }
-    params[key] = value;
-  }
+  const params = collectQueryParams(queryParamsSelection, vars, resolveArg);
   if (!Object.keys(params).length) {
     return fullPath;
   }
@@ -616,12 +590,9 @@ function applyQueryParams(
   if (!serialized) {
     return fullPath;
   }
-  // Field-level queryParams override source/global keys (Mesh httpOperation semantics).
+  // Apollo combines source/connect queryParams in order and never deduplicates.
   const abs = /^https?:\/\//i.test(fullPath);
   const url = abs ? new URL(fullPath) : new URL(fullPath, 'http://mesh.local/');
-  for (const key of Object.keys(params)) {
-    url.searchParams.delete(key);
-  }
   const existing = url.search.startsWith('?') ? url.search.slice(1) : url.search;
   url.search = existing ? `?${existing}&${serialized}` : `?${serialized}`;
   if (abs) {
@@ -634,6 +605,63 @@ function applyQueryParams(
     pathPart = pathPart.slice(1);
   }
   return `${pathPart}${url.search}`;
+}
+
+function collectQueryParams(
+  queryParamsSelection: string,
+  vars: {
+    args: Record<string, any>;
+    thisValue: any;
+    env: Record<string, string | undefined>;
+    context: any;
+  },
+  resolveArg?: (argName: string, value: any) => any,
+): Record<string, any> {
+  const trimmed = queryParamsSelection.trim();
+  // Bare `$args` spreads GraphQL arguments; null/undefined omitted.
+  if (trimmed === '$args' || trimmed === '{$args}') {
+    const params: Record<string, any> = {};
+    for (const [key, raw] of Object.entries(vars.args ?? {})) {
+      let value = raw;
+      if (value == null) continue;
+      if (resolveArg) {
+        value = resolveArg(key, value);
+      }
+      if (value == null) continue;
+      params[key] = value;
+    }
+    return params;
+  }
+
+  const entries = parseQueryParamsEntries(queryParamsSelection);
+  const params: Record<string, any> = {};
+  for (const [key, expr] of entries) {
+    const exprTrimmed = expr.trim();
+    // Complete `$()` literals (incl. `$({"x":1})`) must hit evalConnectorsExpr before
+    // the braced-template check; mixed values like `$("item")-{$args.id}` stay on
+    // resolveTemplate. Mesh `{…}` placeholders also use resolveTemplate.
+    let value: any;
+    if (isCompleteConnectorsLiteralExpr(exprTrimmed)) {
+      value = evalConnectorsExpr(exprTrimmed, vars);
+    } else if (exprTrimmed.includes('{')) {
+      value = resolveTemplate(exprTrimmed, { ...vars, config: {} });
+    } else {
+      value = evalConnectorsExpr(exprTrimmed, vars);
+    }
+    if (value == null) continue;
+    // Recover oneOf / sanitized input shapes before serializing
+    const argNameMatch = expr.match(/(?:\$args|\{args)\.(\w+)/);
+    if (argNameMatch && resolveArg) {
+      value = resolveArg(argNameMatch[1], value);
+    }
+    // OData parameter aliases (`@colors`, `@address`) must be one JSON value -
+    // default qs repeat-style would emit `@colors=red&@colors=blue`.
+    if (key.startsWith('@') && value != null && typeof value === 'object') {
+      value = JSON.stringify(value);
+    }
+    params[key] = value;
+  }
+  return params;
 }
 
 function parseQueryParamsEntries(selection: string): Array<[string, string]> {
