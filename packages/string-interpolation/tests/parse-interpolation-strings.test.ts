@@ -318,6 +318,8 @@ describe('parseInterpolationStrings', () => {
     expect(stringInterpolator.parse('{$env.MISSING ?? "hi"|uppercase}', data)).toBe('HI');
     expect(stringInterpolator.parse('{$env.MISSING ?? "a|b"|uppercase}', data)).toBe('A|B');
     expect(stringInterpolator.parse("{$env.MISSING ?? 'a|b'|uppercase}", data)).toBe('A|B');
+    // Nested coalesce before a single-quoted literal still hides `|` inside quotes.
+    expect(stringInterpolator.parse("{$args.a ?? $args.b ?? 'a|b'|uppercase}", data)).toBe('A|B');
 
     // Apostrophe in a dotted header name does not open quote state before `??`.
     expect(
@@ -373,6 +375,11 @@ describe('parseInterpolationStrings', () => {
 
   it('applies modifiers after literal legacy defaults that contain apostrophes', () => {
     expect(stringInterpolator.parse("{missing:Tell 'em|uppercase}", {})).toBe("TELL 'EM");
+  });
+
+  it('keeps paired quotes in legacy defaults that contain pipes', () => {
+    expect(stringInterpolator.parse('{missing:"a|b"}', {})).toBe('"a|b"');
+    expect(stringInterpolator.parse("{missing:'a|b'}", {})).toBe("'a|b'");
   });
 
   it('preserves quoted pipes in request header names', () => {

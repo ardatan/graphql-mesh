@@ -314,14 +314,47 @@ export class Interpolator {
   }
 
   /**
+   * Index of a matching unescaped closer for a quote that opens at `openIdx`,
+   * or -1 when the quote is unpaired.
+   */
+  findMatchingQuoteCloser(body, openIdx) {
+    const q = body[openIdx];
+    for (let j = openIdx + 1; j < body.length; j++) {
+      if (body[j] === '\\') {
+        j++;
+        continue;
+      }
+      if (body[j] === q) {
+        return j;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * Whether `'` can open a string literal on a fallback RHS path expression.
+   * Allows `'a|b'` after `??` / `?!` (and optional spaces), but not dotted
+   * apostrophes such as `x+'tenant`.
+   */
+  canStartFallbackSingleQuotedLiteral(prev) {
+    if (prev == null || /\s/.test(prev)) {
+      return true;
+    }
+    // After fallback ops / grouping / separators; exclude path punctuation like `+`.
+    return '([{,:=!?'.includes(prev);
+  }
+
+  /**
    * Index of the first top-level `ch` (`:` or `|`).
    *
    * quoteMode:
-   * - `brackets`: quotes count only inside `[...]` (selection paths and legacy
-   *   `:default` text). Dotted apostrophes (`x+'tenant`, `Tell 'em`) stay literal.
-   * - `paths`: `"` opens a literal when it can start one; `'` only inside `[...]`.
-   *   Fallback RHS paths keep dotted apostrophes, while `"a|b"|uppercase` still works.
-   * - `literals`: both quotes open when they can start a literal (single-quoted RHS).
+   * - `brackets`: quotes inside `[...]` always count; outside brackets, only
+   *   paired quote spans are skipped (so `"a|b"` stays intact while unpaired
+   *   `Tell 'em|uppercase` still sees `|`).
+   * - `paths`: `"` opens when it can start a literal; `'` opens after fallback
+   *   ops / whitespace (nested `?? 'a|b'|mod`) but not after path punctuation
+   *   such as `+` in `x+'tenant`.
+   * - `literals`: both quotes open when they can start a literal.
    */
   findTopLevelChar(body, ch, quoteMode) {
     let depth = 0;
@@ -329,24 +362,29 @@ export class Interpolator {
     for (let i = 0; i < body.length; i++) {
       const c = body[i];
       const prev = i > 0 ? body[i - 1] : undefined;
-      let openQuote = false;
       if (c === '"' || c === "'") {
+        let openQuote = false;
         if (quoteMode === 'brackets') {
-          openQuote = bracketDepth > 0;
+          // Inside `[...]`, quotes always delimit. Outside, only paired spans are
+          // skipped so `"a|b"` keeps its pipe while unpaired `Tell 'em|mod` does not.
+          openQuote = bracketDepth > 0 || this.findMatchingQuoteCloser(body, i) >= 0;
         } else if (quoteMode === 'paths') {
-          openQuote = bracketDepth > 0 || (c === '"' && canStartStringLiteral(prev));
+          openQuote =
+            bracketDepth > 0 ||
+            (c === '"' && canStartStringLiteral(prev)) ||
+            (c === "'" && this.canStartFallbackSingleQuotedLiteral(prev));
         } else {
           openQuote = bracketDepth > 0 || canStartStringLiteral(prev);
         }
-      }
-      if (openQuote) {
-        const q = c;
-        i++;
-        while (i < body.length && body[i] !== q) {
-          if (body[i] === '\\') i++;
-          i++;
+        if (openQuote) {
+          const closer = this.findMatchingQuoteCloser(body, i);
+          if (closer >= 0) {
+            i = closer;
+            continue;
+          }
+          // Declared open but unpaired: skip this character and keep scanning.
+          continue;
         }
-        continue;
       }
       if (c === '(' || c === '[' || c === '{') {
         depth++;
