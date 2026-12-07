@@ -657,13 +657,15 @@ function buildFormExplodeOneOfLines(
  * - form explode (destructObject, not deepObject) + known props → top-level keys
  * - form explode + `@oneOf` → `$args.arg.Branch_Input.prop` siblings (nulls omitted)
  * - allowDots + known props → `"param.prop": $args.param.prop`
- * - arrayFormat:comma → `->joinNotNull(",")`
- * - arrayFormat:brackets → `"ids[]": $args.ids` (qs defaults keep empty brackets)
+ * - arrayFormat:comma (param or loader-level) → `->joinNotNull(",")`
+ * - arrayFormat:brackets (param or loader-level) → `"ids[]": $args.ids`
+ * - jsonStringify (loader-level) on object/array args → `->jsonStringify()`
  *
- * Remaining plain objects / arrays rely on connect runtime qs defaults
- * (`indices: false` → deepObject brackets + arrayFormat repeat).
- * Schema-level `queryStringOptions` (e.g. indices) flow via options-only
- * `@transport(options:)` when set; bare connect omits `@transport`.
+ * Remaining scalar / array args emit `$args.name` (runtime repeats arrays).
+ * Open deepObject without known properties cannot expand bracket keys at
+ * generation time; leave `$args.name` and document regeneration when props exist.
+ * Schema-level `queryStringOptions` may still stamp options-only `@transport`
+ * for form-urlencoded bodies; queryParams no longer read those at runtime.
  */
 export function buildQueryParamsSelection(
   queryParamArgMap?: Record<string, string>,
@@ -675,7 +677,7 @@ export function buildQueryParamsSelection(
     string,
     { type?: string; properties?: Record<string, unknown>; anyOf?: any[]; oneOf?: any[] }
   >,
-  queryStringOptions?: { allowDots?: boolean },
+  queryStringOptions?: { allowDots?: boolean; arrayFormat?: string; jsonStringify?: boolean },
 ): string | undefined {
   if (!queryParamArgMap || !Object.keys(queryParamArgMap).length) {
     return undefined;
@@ -690,6 +692,7 @@ export function buildQueryParamsSelection(
     const directPropNames = collectObjectPropertyNames(argSchema, {
       includeUnionBranches: false,
     });
+    const arrayFormat = paramOpts?.arrayFormat ?? queryStringOptions?.arrayFormat;
 
     // Param-level deepObject wins over loader-level allowDots (OpenAPI style).
     if (paramOpts?.deepObject && propPaths.length) {
@@ -726,19 +729,29 @@ export function buildQueryParamsSelection(
       }
     }
 
-    // Federation Connectors: explode:false / form style arrays → comma-joined list
-    if (paramOpts?.arrayFormat === 'comma' && argType === 'array') {
+    // explode:false / form style arrays → comma-joined list
+    if (arrayFormat === 'comma' && argType === 'array') {
       lines.push(`  ${formatQueryParamKey(queryParam)}: $args.${argName}->joinNotNull(",")`);
       continue;
     }
-    // qs `arrayFormat: 'brackets'` → bake empty brackets into the key.
-    if (paramOpts?.arrayFormat === 'brackets' && argType === 'array') {
+    // `arrayFormat: 'brackets'` → bake empty brackets into the key.
+    if (arrayFormat === 'brackets' && argType === 'array') {
       lines.push(`  ${formatQueryParamKey(`${queryParam}[]`)}: $args.${argName}`);
+      continue;
+    }
+    // Loader-level jsonStringify → one JSON string value (objects / arrays).
+    if (
+      queryStringOptions?.jsonStringify &&
+      (argType === 'object' ||
+        argType === 'array' ||
+        (!argType && (propPaths.length || directPropNames.length)))
+    ) {
+      lines.push(`  ${formatQueryParamKey(queryParam)}: $args.${argName}->jsonStringify()`);
       continue;
     }
     lines.push(`  ${formatQueryParamKey(queryParam)}: $args.${argName}`);
   }
-  // Newlines required: Hive `parseQueryParamsEntries` splits on `\n` (Apollo accepts both).
+  // Newlines required: Hive `parseQueryParamsEntries` splits on `\n`.
   return `{\n${lines.join('\n')}\n}`;
 }
 
@@ -1407,7 +1420,7 @@ export function buildConnectHttpArgs(opts: {
     | Record<string, unknown>
   >;
   argTypeMap?: Record<string, { type?: string }>;
-  queryStringOptions?: { allowDots?: boolean };
+  queryStringOptions?: { allowDots?: boolean; arrayFormat?: string; jsonStringify?: boolean };
   bodySelection?: string;
 }): Record<string, unknown> {
   const method = opts.httpMethod.toUpperCase();
@@ -1640,9 +1653,9 @@ export function bakeInputBodySelection(
 /**
  * Loader `queryParams` option keys that operations already map to `$args.*` must
  * not also be stamped on `@source(http.queryParams)` as static literals.
- * Connect appends source then connect queryParams without deleting duplicates
- * (Apollo URL order). For an OpenAPI/JSON Schema query arg, the Mesh option means
- * a GraphQL default the field arg can override — not a second repeated key.
+ * Connect appends source then connect queryParams without deleting duplicates.
+ * For an OpenAPI/JSON Schema query arg, the Mesh option means a GraphQL default
+ * the field arg can override — not a second repeated key.
  * Interpolated option values (`{env.X}` / `$env.X`) stay on `@source`.
  */
 export function queryParamsForSourceDirective(

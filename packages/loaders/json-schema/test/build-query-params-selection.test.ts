@@ -111,6 +111,31 @@ describe('buildQueryParamsSelection', () => {
     expect(selection).toContain('"ids[]": $args.ids');
   });
 
+  it('bakes loader-level arrayFormat brackets into the query key', () => {
+    const selection = buildQueryParamsSelection(
+      { foo: 'foo' },
+      undefined,
+      { foo: { type: 'array' } },
+      { arrayFormat: 'brackets' },
+    );
+    expect(selection).toContain('"foo[]": $args.foo');
+  });
+
+  it('bakes loader-level jsonStringify onto object args', () => {
+    const selection = buildQueryParamsSelection(
+      { foo: 'foo' },
+      undefined,
+      {
+        foo: {
+          type: 'object',
+          properties: { bar: { type: 'string' } },
+        },
+      },
+      { jsonStringify: true },
+    );
+    expect(selection).toContain('foo: $args.foo->jsonStringify()');
+  });
+
   it('sanitizes GraphQL field names in $args while keeping URL keys', () => {
     const selection = buildQueryParamsSelection(
       { filter: 'filter' },

@@ -1,16 +1,23 @@
 ---
 '@graphql-mesh/transport-connect': minor
-'@omnigraph/json-schema': patch
-'@omnigraph/openapi': patch
+'@omnigraph/json-schema': minor
+'@omnigraph/openapi': minor
+'@omnigraph/odata': minor
 ---
 
 Connect `http.queryParams` evaluates as an object mapping: bare `$args`, named fields such as `id: $args.ids` and `limit: $(10)`, null omit, repeated array params, and append-only merge of source then connect queryParams (duplicate keys are kept).
 
-OpenAPI / JSON Schema loaders omit loader `queryParams` option keys that an operation already maps to `$args` from `@source`, and set GraphQL argument defaults for those static overlaps so omitted args still send the default without duplicate query keys.
+Runtime serialization is scalars and repeated arrays only. Nested object flattening (`deepObject` / `allowDots`), global `jsonStringify`, OData `@alias` auto-JSON, qs `charset` / `indices` / `arrayFormat` for queryParams are no longer applied in the transport. OpenAPI / JSON Schema / OData loaders bake those shapes into the selection instead (`"filter[gt]": $args.filter.gt`, `"ids[]": $args.ids`, `->joinNotNull(",")`, `->jsonStringify()`).
+
+Loaders also omit loader `queryParams` option keys that an operation already maps to `$args` from `@source`, and set GraphQL argument defaults for those static overlaps so omitted args still send the default without duplicate query keys.
 
 ### Migration
 
-Update Connect `queryParams` selections that relied on field-level keys replacing earlier source keys. Matching keys from source and connect now both appear in the URL. Prefer:
+0.x: this is a breaking behavior change on a minor.
+
+1. Regenerate subgraphs from OpenAPI / JSON Schema / OData so queryParams selections carry expanded keys and methods. Hand-written SDL that relied on runtime deepObject flatten, `@alias` JSON, or `queryStringOptions` for queryParams must be updated the same way.
+
+2. Update Connect `queryParams` selections that relied on field-level keys replacing earlier source keys. Matching keys from source and connect now both appear in the URL. Prefer:
 
 ```graphql
 @connect(
@@ -32,4 +39,26 @@ Bare `$args` spreads GraphQL arguments (nulls omitted):
 http: { GET: "/products", queryParams: "$args" }
 ```
 
+Loader deepObject with known properties:
+
+```graphql
+http: {
+  GET: "/products"
+  queryParams: """
+    "filter[gt]": $args.filter.gt
+    "filter[lt]": $args.filter.lt
+  """
+}
+```
+
+OData parameter aliases:
+
+```graphql
+queryParams: """
+  "@colors": $args.colors->jsonStringify()
+"""
+```
+
 When a loader option and an operation both set the same query key (for example static `limit` plus `$args.limit`), only the `$args` mapping is stamped on `@source` / `@connect`; use the GraphQL argument (or its default) for that value.
+
+Open deepObject parameters without known schema properties cannot be expanded at generation time; define properties (or use `->jsonStringify()` when a JSON value is intended). `queryStringOptions.indices` no longer produces `foo[0]=` query keys — arrays repeat (`foo=a&foo=b`) unless brackets/comma are baked into the selection.

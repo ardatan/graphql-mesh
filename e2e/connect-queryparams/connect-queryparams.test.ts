@@ -4,10 +4,10 @@ import { fetch } from '@whatwg-node/fetch';
 /**
  * Side-by-side Hive Gateway and Apollo Router for Connect `http.queryParams`.
  *
- * Includes the OpenAPI/json-schema loader emit shape for deepObject
- * (`"filter[gt]": $args.filter.gt`). Unexpanded `filter: $args.filter` and
- * OData `"@colors": $args.colors` stay Mesh-only (Router rejects object-valued
- * expressions; Mesh JSON.stringifies `@` aliases) and are covered in unit tests.
+ * Covers `$args`, named mappings, append-only merge, and the OpenAPI/json-schema
+ * loader emit shape for deepObject (`"filter[gt]": $args.filter.gt`). Unexpanded
+ * `filter: $args.filter` and OData `"@colors": $args.colors` are covered in unit
+ * tests instead.
  */
 describe('Connect queryParams Hive vs Apollo Router', () => {
   jest.retryTimes(1);
@@ -116,7 +116,7 @@ describe('Connect queryParams Hive vs Apollo Router', () => {
       expect(sharedCount).toBeGreaterThanOrEqual(3);
     });
 
-    it('loader deepObject emit shape (filter[gt]: $args.filter.gt) matches both runners', async () => {
+    it('loader deepObject emit shape (filter[gt]: $args.filter.gt) on Hive Gateway and Apollo Router', async () => {
       await resetUrls();
       const { execute } = await boot();
       const result = await execute({

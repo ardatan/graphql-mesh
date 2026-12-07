@@ -9,13 +9,12 @@ const upstreamPort = opts.getServicePort('upstream');
 
 /**
  * Hand-written Connect subgraph for Hive Gateway and Apollo Router queryParams
- * parity. baseURL embeds a shared query param so append-only / no-dedupe can be
+ * e2e. baseURL embeds a shared query param so append-only / no-dedupe can be
  * observed.
  *
  * Covered forms: `$args`, `id: $args.ids`, `limit: $(10)`, and the loader emit
- * shape for OpenAPI deepObject (`"filter[gt]": $args.filter.gt`). OData `@alias`
- * JSON encoding is Mesh-only (OData loader); OpenAPI explode arrays are covered
- * by `id: $args.ids`.
+ * shape for OpenAPI deepObject (`"filter[gt]": $args.filter.gt`). OpenAPI
+ * explode arrays are covered by `id: $args.ids`.
  */
 const SDL = /* GraphQL */ `
   extend schema
@@ -57,7 +56,7 @@ const SDL = /* GraphQL */ `
       @connect(source: "api", http: { GET: "/", queryParams: "limit: $(10)" }, selection: "name")
 
     # Same shape OpenAPI/json-schema loaders emit for deepObject + known props
-    # (not the unexpanded fallback `filter: $args.filter`, which Router rejects).
+    # (expanded keys, not unexpanded filter: $args.filter).
     nested(filter: FilterInput): [Pet]
       @connect(
         source: "api"

@@ -2,7 +2,7 @@ import http from 'node:http';
 import { Opts } from '@e2e/opts';
 
 /**
- * Records every request URL for Hive vs Apollo Router queryParams comparison.
+ * Records every request URL for Hive Gateway and Apollo Router queryParams e2e.
  * GET /_urls → JSON list of path+search strings; POST /_reset clears the list.
  */
 const opts = Opts(process.argv);

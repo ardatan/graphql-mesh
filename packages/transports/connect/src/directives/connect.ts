@@ -450,15 +450,39 @@ function resolveTemplate(
 type MeshQsOptions = IStringifyOptions & { jsonStringify?: boolean };
 
 /**
- * Connectors qs defaults match OpenAPI explode / deepObject:
- * - `indices: false` → arrays as `a=1&a=2` (repeat-style)
- * - plain objects → `a[b]=1` (deepObject brackets) unless `allowDots`
- * Form-urlencoded bodies reuse the same defaults.
- * Do not set `arrayFormat` here - it would override loader `indices: true`.
+ * Form-urlencoded bodies still use qs. Query params use
+ * `serializeConnectQueryParams` (scalars + repeated arrays only); nested object
+ * flattening is not applied here — loaders bake deepObject / brackets / JSON
+ * into `http.queryParams`.
  */
 const defaultQsOptions: IStringifyOptions = {
   indices: false,
 };
+
+/**
+ * `http.queryParams` wire encoding: scalars as `k=v`, arrays as repeated `k=v`,
+ * null/undefined omitted. Plain objects are skipped (no deepObject / allowDots /
+ * auto-JSON); loaders must expand keys or emit `->jsonStringify()` in the
+ * selection.
+ */
+function serializeConnectQueryParams(params: Record<string, any>): string {
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(params)) {
+    if (value == null) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item == null || typeof item === 'object') continue;
+        parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`);
+      }
+      continue;
+    }
+    if (typeof value === 'object') {
+      continue;
+    }
+    parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+  }
+  return parts.join('&');
+}
 
 /**
  * True when `expr` is exactly one balanced `$()` literal, optionally followed by a
@@ -519,12 +543,12 @@ function isCompleteConnectorsLiteralExpr(expr: string): boolean {
  * Connect `http.queryParams` object mapping:
  * - bare `$args` (spread GraphQL args; null omitted)
  * - named fields: `id: $args.ids`, `limit: $(10)`
- * - object / line literals used by OpenAPI emit
+ * - object / line literals used by OpenAPI / OData emit
  *
  * Null values are omitted. Arrays repeat the parameter name (`id=1&id=2`).
  * Source then connect queryParams append in order without deleting prior keys.
- * OpenAPI styles (deepObject / form explode / comma / pre-bracketed `[]`) stay
- * Mesh extensions on top of that object.
+ * OpenAPI styles (deepObject / brackets / comma / JSON) must already be baked
+ * into the selection by loaders — this path does not apply queryStringOptions.
  */
 function applyQueryParams(
   fullPath: string,
@@ -535,7 +559,6 @@ function applyQueryParams(
     env: Record<string, string | undefined>;
     context: any;
   },
-  qsOptions: MeshQsOptions = {},
   resolveArg?: (argName: string, value: any) => any,
 ): string {
   if (!queryParamsSelection) {
@@ -545,48 +568,7 @@ function applyQueryParams(
   if (!Object.keys(params).length) {
     return fullPath;
   }
-  const { jsonStringify: globalJsonStringify, ...restQs } = qsOptions;
-  if (globalJsonStringify) {
-    for (const key of Object.keys(params)) {
-      const value = params[key];
-      if (value != null && typeof value === 'object') {
-        params[key] = JSON.stringify(value);
-      }
-    }
-  }
-  // Keys already baked with a `[]` suffix (per-param arrayFormat:brackets) must
-  // stringify as repeat without indices - otherwise global `arrayFormat:'brackets'`
-  // / `indices:true` produce `ids[][]` or `ids[][0]`.
-  const preBracketed: Record<string, any> = {};
-  const regular: Record<string, any> = {};
-  for (const [key, value] of Object.entries(params)) {
-    if (key.endsWith('[]')) {
-      preBracketed[key] = value;
-    } else {
-      regular[key] = value;
-    }
-  }
-  const parts: string[] = [];
-  if (Object.keys(regular).length) {
-    parts.push(
-      qsStringify(regular, {
-        ...defaultQsOptions,
-        ...restQs,
-      }),
-    );
-  }
-  if (Object.keys(preBracketed).length) {
-    parts.push(
-      qsStringify(preBracketed, {
-        ...defaultQsOptions,
-        ...restQs,
-        // Override only array encoding so baked `[]` keys are not doubled.
-        indices: false,
-        arrayFormat: 'repeat',
-      }),
-    );
-  }
-  const serialized = parts.filter(Boolean).join('&');
+  const serialized = serializeConnectQueryParams(params);
   if (!serialized) {
     return fullPath;
   }
@@ -654,11 +636,8 @@ function collectQueryParams(
     if (argNameMatch && resolveArg) {
       value = resolveArg(argNameMatch[1], value);
     }
-    // OData parameter aliases (`@colors`, `@address`) must be one JSON value -
-    // default qs repeat-style would emit `@colors=red&@colors=blue`.
-    if (key.startsWith('@') && value != null && typeof value === 'object') {
-      value = JSON.stringify(value);
-    }
+    // OData `@alias` JSON encoding is baked by the OData loader as
+    // `"@colors": $args.colors->jsonStringify()` — no transport special case.
     params[key] = value;
   }
   return params;
@@ -1565,20 +1544,8 @@ export function addConnectFieldResolver(
       }
       return resolveDataByUnionInputType(structuredClone(value), argDef.type, activeSchema);
     };
-    fullPath = applyQueryParams(
-      fullPath,
-      source?.http?.queryParams,
-      vars,
-      queryStringOptions,
-      resolveArg,
-    );
-    fullPath = applyQueryParams(
-      fullPath,
-      connectArgs.http?.queryParams,
-      vars,
-      queryStringOptions,
-      resolveArg,
-    );
+    fullPath = applyQueryParams(fullPath, source?.http?.queryParams, vars, resolveArg);
+    fullPath = applyQueryParams(fullPath, connectArgs.http?.queryParams, vars, resolveArg);
     const requestUrlForMeta = (() => {
       try {
         const abs = /^https?:\/\//i.test(fullPath)

@@ -183,7 +183,7 @@ describe('Execution', () => {
               },
             },
             responseSample: {
-              url: 'http://localhost:3000/test?foo[0]=bar&foo[1]=baz',
+              url: 'http://localhost:3000/test?foo=bar&foo=baz',
             },
           },
         ],
@@ -199,12 +199,11 @@ describe('Execution', () => {
         schema,
         document: parse(query),
       });
+      // queryStringOptions.indices is not applied to queryParams; arrays repeat.
       expect(result).toEqual({
         data: {
           test: {
-            url: `http://localhost:3000/test?foo${encodeURIComponent(
-              '[0]',
-            )}=bar&foo${encodeURIComponent('[1]')}=baz`,
+            url: 'http://localhost:3000/test?foo=bar&foo=baz',
           },
         },
       });

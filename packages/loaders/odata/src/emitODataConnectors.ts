@@ -520,11 +520,11 @@ function odataCallArgsParts(
     if (bindingParameterName && name === bindingParameterName) continue;
     const argTypeName = argTypeNameOf(argConfig);
     // Collection(Edm.String) / [String] - keep list via alias; bare unwrap loses [].
-    // Runtime JSON-encodes `@…` query values (one `@colors=["red","blue"]`, not repeats).
+    // Bake `->jsonStringify()` so `@colors` is one JSON value (not repeated keys).
     if (isListArgType(argConfig) || isInputObjectArgType(schemaComposer, argTypeName)) {
-      // Alias: Function(colors=@colors)?@colors={$args.colors}
+      // Alias: Function(colors=@colors)?@colors=$args.colors->jsonStringify()
       parts.push(`${name}=@${name}`);
-      aliasQueryParams[`@${name}`] = `$args.${name}`;
+      aliasQueryParams[`@${name}`] = `$args.${name}->jsonStringify()`;
       continue;
     }
     const isStringish =

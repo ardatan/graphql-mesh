@@ -4,8 +4,13 @@ import { processConnectDirectives } from '../src/directives/connect.js';
 const CONNECTOR_DIRECTIVES = /* GraphQL */ `
   directive @source(name: String!, http: SourceHTTP) on SCHEMA
   directive @connect(source: String, http: ConnectHTTP, selection: String!) on FIELD_DEFINITION
-  input SourceHTTP { baseURL: String }
-  input ConnectHTTP { GET: String, queryParams: String }
+  input SourceHTTP {
+    baseURL: String
+  }
+  input ConnectHTTP {
+    GET: String
+    queryParams: String
+  }
 `;
 
 describe('expanded deepObject queryParams (loader emit shape)', () => {
@@ -23,17 +28,22 @@ describe('expanded deepObject queryParams (loader emit shape)', () => {
             http: {
               GET: "/products"
               queryParams: """
-                {
-                  "filter[gt]": $args.filter.gt
-                  "filter[lt]": $args.filter.lt
-                }
+              {
+                "filter[gt]": $args.filter.gt
+                "filter[lt]": $args.filter.lt
+              }
               """
             }
             selection: "name"
           )
       }
-      input FilterInput { gt: Int, lt: Int }
-      type Pet { name: String }
+      input FilterInput {
+        gt: Int
+        lt: Int
+      }
+      type Pet {
+        name: String
+      }
     `;
     const schema = processConnectDirectives(buildSchema(sdl), {
       globalFetch: (async (url: string) => {

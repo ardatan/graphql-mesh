@@ -3,7 +3,7 @@ import { Response } from '@whatwg-node/fetch';
 import { processConnectDirectives } from '../src/directives/connect.js';
 import { CONNECTOR_DIRECTIVES } from './federation-connectors-helpers.js';
 
-describe('Federation Connectors queryParams / qs bake', () => {
+describe('Federation Connectors queryParams object mapping', () => {
   it('accepts bare $args, id: $args.ids, limit: $(10); omits nulls; arrays repeat', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `
@@ -143,7 +143,62 @@ describe('Federation Connectors queryParams / qs bake', () => {
     expect((decoded.match(/shared=/g) || []).length).toBeGreaterThanOrEqual(3);
   });
 
-  it('serializes deepObject query params as filter[name]=value', async () => {
+  it('uses loader-expanded deepObject keys filter[name]=value', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      type Query {
+        search(created: CreatedInput): [Pet]
+          @connect(
+            source: "api"
+            http: {
+              GET: "/search"
+              queryParams: """
+              {
+                "created[gt]": $args.created.gt
+                "created[lt]": $args.created.lt
+              }
+              """
+            }
+            selection: "name"
+          )
+      }
+
+      input CreatedInput {
+        gt: Int
+        lt: Int
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([{ name: 'Bob' }]);
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          search(created: { gt: 1, lt: 10 }) {
+            name
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(urls[0]).toContain('created%5Bgt%5D=1');
+    expect(urls[0]).toContain('created%5Blt%5D=10');
+  });
+
+  it('omits unexpanded object queryParams values', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `
       ${CONNECTOR_DIRECTIVES}
@@ -169,7 +224,6 @@ describe('Federation Connectors queryParams / qs bake', () => {
         name: String
       }
     `;
-    // Nested object query values stringify as deepObject via qs defaults.
     const schema = processConnectDirectives(buildSchema(sdl), {
       globalFetch: (async (url: string) => {
         urls.push(String(url));
@@ -187,11 +241,12 @@ describe('Federation Connectors queryParams / qs bake', () => {
       `),
     });
     expect(result.errors).toBeUndefined();
-    expect(urls[0]).toContain('created%5Bgt%5D=1');
-    expect(urls[0]).toContain('created%5Blt%5D=10');
+    const decoded = decodeURIComponent(urls[0]);
+    expect(decoded).not.toContain('created[gt]');
+    expect(decoded).not.toContain('created=');
   });
 
-  it('does not double-suffix baked ids[] when global arrayFormat is brackets', async () => {
+  it('repeats baked ids[] keys without double brackets', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `
       ${CONNECTOR_DIRECTIVES}
@@ -213,7 +268,6 @@ describe('Federation Connectors queryParams / qs bake', () => {
       }
     `;
     const schema = processConnectDirectives(buildSchema(sdl), {
-      queryStringOptions: { arrayFormat: 'brackets', indices: true },
       globalFetch: (async (url: string) => {
         urls.push(String(url));
         return Response.json([{ name: 'Bob' }]);
@@ -230,7 +284,6 @@ describe('Federation Connectors queryParams / qs bake', () => {
       `),
     });
     expect(result.errors).toBeUndefined();
-    // Decoded: ids[]=a&ids[]=b - not ids[][] / ids[][0]
     expect(urls[0]).toContain('ids%5B%5D=a');
     expect(urls[0]).toContain('ids%5B%5D=b');
     expect(urls[0]).not.toContain('ids%5B%5D%5B%5D');
@@ -396,12 +449,13 @@ describe('Federation Connectors queryParams / qs bake', () => {
     });
     expect(result.errors).toBeUndefined();
     const decoded = decodeURIComponent(urls[0]);
-    // Object `$()` values serialize via qs (deepObject), not as "$(1)" from braced parse.
-    expect(decoded).toContain('filter[x]=1');
+    // Object `$()` values without ->jsonStringify() are omitted (no deepObject flatten).
+    expect(decoded).not.toContain('filter[x]=1');
+    expect(decoded).not.toContain('filter=');
     expect(decoded).toContain('who=alice');
   });
 
-  it('preserves qs charset for pre-bracketed keys', async () => {
+  it('encodes baked tags[] keys with UTF-8 percent-encoding', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `
       ${CONNECTOR_DIRECTIVES}
@@ -423,11 +477,6 @@ describe('Federation Connectors queryParams / qs bake', () => {
       }
     `;
     const schema = processConnectDirectives(buildSchema(sdl), {
-      queryStringOptions: {
-        arrayFormat: 'brackets',
-        indices: true,
-        charset: 'iso-8859-1',
-      },
       globalFetch: (async (url: string) => {
         urls.push(String(url));
         return Response.json([{ name: 'Bob' }]);
@@ -444,8 +493,6 @@ describe('Federation Connectors queryParams / qs bake', () => {
       `),
     });
     expect(result.errors).toBeUndefined();
-    // iso-8859-1 encodes æ as %E6 (not UTF-8 %C3%A6), without doubling [].
-    expect(urls[0]).toContain('tags%5B%5D=%E6');
-    expect(urls[0]).not.toContain('%C3%A6');
+    expect(urls[0]).toContain('tags%5B%5D=%C3%A6');
   });
 });
