@@ -96,8 +96,15 @@ function wireFieldPubSub(
               const topic = toPubSubTopicKey(
                 stringInterpolator.parse(pub.pubsubTopic, resolverData),
               );
+              if (topic === undefined) {
+                continue;
+              }
               const published = pub.selection
-                ? applyPubSubSelection(pub.selection, payload, { args, context })
+                ? applyPubSubSelection(pub.selection, payload, {
+                    args,
+                    context,
+                    env: resolverData.env,
+                  })
                 : payload;
               const job = pubsub.publish(topic, published);
               if (isPromise(job)) {

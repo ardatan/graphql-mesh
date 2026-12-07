@@ -312,12 +312,14 @@ export function mapPubSubPayload(
     valuesFromResults?: (result: any) => any;
     args?: Record<string, any>;
     context?: unknown;
+    env?: Record<string, string | undefined>;
   },
 ): unknown {
   if (opts.selection) {
     return applyPubSubSelection(opts.selection, payload, {
       args: opts.args,
       context: opts.context,
+      env: opts.env ?? process.env,
     });
   }
   if (opts.valuesFromResults) {
@@ -331,6 +333,10 @@ export function getResolverForPubSubOperation(
   valuesFromResults?: (result: any) => any,
 ) {
   const pubsubTopic = opts.pubsubTopic;
+  // Prefer an explicit mapper; otherwise build the legacy dotted `result` path
+  // so Connect / subgraph callers that only set `opts.result` still project.
+  const resolveFromResults =
+    valuesFromResults ?? (opts.result ? generateValuesFromResults(opts.result) : undefined);
   let subscribeFn = function subscriber(
     root: any,
     args: Record<string, any>,
@@ -339,6 +345,11 @@ export function getResolverForPubSubOperation(
   ): MaybePromise<AsyncIterator<any>> {
     const resolverData = { root, args, context, info, env: process.env };
     const topic = toPubSubTopicKey(stringInterpolator.parse(pubsubTopic, resolverData));
+    if (topic === undefined) {
+      throw new Error(
+        `pubsubTopic "${pubsubTopic}" resolved to undefined; provide the missing args or use an explicit topic string`,
+      );
+    }
     const ps = context?.pubsub || opts?.pubsub;
     return ps.subscribe(topic)[Symbol.asyncIterator]();
   };
@@ -360,9 +371,10 @@ export function getResolverForPubSubOperation(
     resolve: (payload: any, args?: Record<string, any>, context?: unknown) =>
       mapPubSubPayload(payload, {
         selection: opts.selection,
-        valuesFromResults,
+        valuesFromResults: resolveFromResults,
         args,
         context,
+        env: process.env,
       }),
   };
 }
