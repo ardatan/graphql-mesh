@@ -599,6 +599,68 @@ describe('Federation Connectors HTTP / templates', () => {
     expect(urls).toEqual(['http://localhost:3000/pet/1%3Fadmin%3Dtrue']);
   });
 
+  it('keeps absolute {$this._odataId} path templates unencoded (OData @odata.id follow-ups)', async () => {
+    // Nested Connect paths like `{$this._odataId}/children` must use the absolute
+    // entity URL as-is. Encoding it as one path segment under baseURL yields 404s.
+    const urls: string[] = [];
+    const odataId = 'http://127.0.0.1:46137/users/user-ada/drives/drive-1/root';
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "Graph", http: { baseURL: "http://127.0.0.1:9999" }) {
+        query: Query
+      }
+
+      type Query {
+        root: DriveItem
+          @connect(
+            source: "Graph"
+            http: { GET: "/drives/drive-1/root" }
+            selection: "id _odataId: $->get(\\"@odata.id\\")"
+          )
+      }
+
+      type DriveItem {
+        id: String
+        _odataId: String
+        children: [DriveItem]
+          @connect(
+            source: "Graph"
+            http: { GET: "{$this._odataId}/children" }
+            selection: "$.value { id }"
+          )
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        if (String(url).endsWith('/drives/drive-1/root')) {
+          return Response.json({ id: 'root', '@odata.id': odataId });
+        }
+        return Response.json({ value: [{ id: 'child-1' }] });
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          root {
+            id
+            children {
+              id
+            }
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      root: { id: 'root', children: [{ id: 'child-1' }] },
+    });
+    expect(urls[1]).toBe(`${odataId}/children`);
+    expect(urls[1]).not.toContain(encodeURIComponent('http://'));
+    expect(urls[1]).not.toContain('http://127.0.0.1:9999/http');
+  });
+
   it('does not double-encode already percent-encoded path segments when |preEncoded', async () => {
     // Opt-in only: Wiki OpenAPI stamps `|preEncoded` for URI-encoded article titles.
     // Default Apollo encode would turn `%3F` into `%253F`.

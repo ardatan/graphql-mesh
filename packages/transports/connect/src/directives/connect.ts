@@ -243,8 +243,14 @@ function shouldSkipPathEncode(path: string, skipEncode?: (path: string) => boole
   if (skipEncode?.(path)) {
     return true;
   }
-  // `_odataId` holds a full URL / entity id path - must not be percent-encoded.
-  return /^(this|root)\._odataId\b/.test(path) || /^(this|root)\[['"]_odataId['"]\]/.test(path);
+  // Shared interpolator keeps Connectors `$this` / `$root`; Mesh form drops `$`.
+  // `_odataId` holds a full URL / entity id path - must not be percent-encoded so
+  // templates like `{$this._odataId}/children` stay absolute (or slash-preserving)
+  // instead of becoming one percent-encoded segment under the source baseURL.
+  const meshPath = path.startsWith('$') ? path.slice(1) : path;
+  return (
+    /^(this|root)\._odataId\b/.test(meshPath) || /^(this|root)\[['"]_odataId['"]\]/.test(meshPath)
+  );
 }
 
 /** Mesh / Connectors path modifier: `{args.title|preEncoded}` / `{$args.title|preEncoded}`. */
