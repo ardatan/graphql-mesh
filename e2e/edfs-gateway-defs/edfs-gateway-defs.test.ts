@@ -114,6 +114,7 @@ it('should send a payload from a mutation to another gateway using NATS', async 
   });
 
   let msg: any = null;
+  let createdId: string | undefined;
   await Promise.all([
     (async () => {
       const sub = client.iterate({
@@ -133,7 +134,7 @@ it('should send a payload from a mutation to another gateway using NATS', async 
     })(),
     (async () => {
       await setTimeout(300);
-      await producer.execute({
+      const mutRes = await producer.execute({
         query: /* GraphQL */ `
           mutation {
             createProduct(name: "Roomba X60", price: 100) {
@@ -144,13 +145,17 @@ it('should send a payload from a mutation to another gateway using NATS', async 
           }
         `,
       });
+      // Gateway @pubsubPublish omits selection and publishes a key stub; subscribe
+      // hydrate fills name via Product.__resolveReference (`Roomba X${id}`).
+      createdId = mutRes.data?.createProduct?.id;
     })(),
   ]);
 
+  expect(createdId).toEqual(expect.any(String));
   expect(msg).toMatchObject({
     data: {
       newProduct: {
-        name: 'Roomba X60',
+        name: `Roomba X${createdId}`,
         price: 100,
       },
     },
