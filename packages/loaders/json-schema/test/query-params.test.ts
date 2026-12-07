@@ -39,6 +39,70 @@ describe('Query Params', () => {
     });
   });
 
+  it('applies static loader queryParams as GraphQL arg defaults before compose', async () => {
+    const urls: string[] = [];
+    const schema = await loadGraphQLSchemaFromJSONSchemas('test', {
+      endpoint: 'http://localhost:3000',
+      queryParams: {
+        limit: 10,
+        tenant: '$env.TENANT',
+      },
+      operations: [
+        {
+          type: OperationTypeNode.QUERY,
+          field: 'test',
+          path: '/test',
+          method: 'GET',
+          queryParamArgMap: {
+            limit: 'limit',
+          },
+          argTypeMap: {
+            limit: {
+              type: 'integer',
+            },
+          },
+          responseSample: [{ name: 'ok' }],
+        },
+      ],
+      async fetch(url) {
+        urls.push(String(url));
+        return Response.json([{ name: 'ok' }]);
+      },
+    });
+
+    const sdl = printSchemaWithDirectives(schema);
+    expect(sdl).toMatch(/limit:\s*Int\s*=\s*10/);
+    expect(sdl).not.toMatch(/tenant:\s*String\s*=\s*"\$env\.TENANT"/);
+
+    const omitted = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        query {
+          test {
+            name
+          }
+        }
+      `),
+    });
+    expect(omitted).toEqual({ data: { test: [{ name: 'ok' }] } });
+    expect(decodeURIComponent(urls[0])).toContain('limit=10');
+
+    urls.length = 0;
+    const override = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        query {
+          test(limit: 3) {
+            name
+          }
+        }
+      `),
+    });
+    expect(override).toEqual({ data: { test: [{ name: 'ok' }] } });
+    expect(decodeURIComponent(urls[0])).toContain('limit=3');
+    expect(decodeURIComponent(urls[0])).not.toContain('limit=10');
+  });
+
   it('emits connect queryParams from queryParamArgMap', async () => {
     const schema = await loadGraphQLSchemaFromJSONSchemas('test', {
       endpoint: 'http://localhost:3000',

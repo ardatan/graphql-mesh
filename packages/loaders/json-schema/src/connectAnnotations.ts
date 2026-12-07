@@ -607,6 +607,13 @@ function oneOfBranchInputFieldName(branch: { title?: string } | undefined): stri
  * URL keys keep the original OpenAPI property name; value paths use the
  * GraphQL-sanitized field name (and oneOf branch wrapper when present).
  */
+/**
+ * Property → `$args` path pairs for object / `@oneOf` / `anyOf` args (one level).
+ * URL keys keep the original OpenAPI property name; value paths use the
+ * GraphQL-sanitized field name (and oneOf branch wrapper when present).
+ * Nested object leaves inside oneOf/deepObject use `collectDeepObjectEntries` /
+ * `collectOneOfDeepObjectEntries` instead.
+ */
 function collectPropertyPaths(
   argName: string,
   argSchema: { properties?: Record<string, unknown>; anyOf?: any[]; oneOf?: any[] } | undefined,
@@ -641,23 +648,34 @@ function isObjectLikeSchema(
   );
 }
 
-/** Cap recursive deepObject expansion for circular schemas (e.g. russianDoll). */
-const DEEP_OBJECT_MAX_DEPTH = 4;
+/**
+ * Absolute backstop for pathological schemas. Finite trees expand fully;
+ * recursive `$ref` graphs stop via `seen` identity instead of truncating leaves.
+ */
+const DEEP_OBJECT_ABSOLUTE_MAX_DEPTH = 32;
 
 /**
  * deepObject leaf paths: `filter[gt]` / `russianDoll[nestedDoll][name]` → `$args.…`.
  * Recurses into nested object properties so runtime never receives a plain object
- * value. Depth-capped for recursive `$ref` schemas.
+ * value. Cycles (shared schema objects after `$ref` dereference) are skipped via
+ * `seen`; finite schemas keep every leaf.
  */
 function collectDeepObjectEntries(
   keyPrefix: string,
   pathPrefix: string,
   schema: { type?: string; properties?: Record<string, any> } | undefined,
   depth = 0,
+  seen: Set<object> = new Set(),
 ): Array<{ deepKey: string; path: string }> {
   const props = schema?.properties;
-  if (!props || typeof props !== 'object' || depth > DEEP_OBJECT_MAX_DEPTH) {
+  if (!props || typeof props !== 'object' || depth > DEEP_OBJECT_ABSOLUTE_MAX_DEPTH) {
     return [];
+  }
+  if (schema && typeof schema === 'object') {
+    if (seen.has(schema)) {
+      return [];
+    }
+    seen.add(schema);
   }
 
   const out: Array<{ deepKey: string; path: string }> = [];
@@ -666,7 +684,7 @@ function collectDeepObjectEntries(
     const deepKey = `${keyPrefix}[${prop}]`;
     const path = `${pathPrefix}.${sanitizeNameForGraphQL(prop)}`;
     if (isObjectLikeSchema(propSchema) && propSchema?.properties) {
-      out.push(...collectDeepObjectEntries(deepKey, path, propSchema, depth + 1));
+      out.push(...collectDeepObjectEntries(deepKey, path, propSchema, depth + 1, seen));
       continue;
     }
     out.push({ deepKey, path });
@@ -675,8 +693,26 @@ function collectDeepObjectEntries(
 }
 
 /**
+ * deepObject paths for `@oneOf` / `anyOf` args: expand each branch's nested
+ * leaves while preserving the GraphQL branch wrapper in the `$args` path.
+ */
+function collectOneOfDeepObjectEntries(
+  queryParam: string,
+  argName: string,
+  argSchema: { anyOf?: any[]; oneOf?: any[] } | undefined,
+): Array<{ deepKey: string; path: string }> {
+  const out: Array<{ deepKey: string; path: string }> = [];
+  for (const branch of [...(argSchema?.oneOf || []), ...(argSchema?.anyOf || [])]) {
+    const branchField = oneOfBranchInputFieldName(branch);
+    if (!branchField) continue;
+    out.push(...collectDeepObjectEntries(queryParam, `$args.${argName}.${branchField}`, branch));
+  }
+  return out;
+}
+
+/**
  * Root deepObject entries: prefer nested property expansion; for `@oneOf` /
- * `anyOf` without direct properties, keep branch-aware one-level paths.
+ * `anyOf` without direct properties, expand each branch to its leaves.
  */
 function collectRootDeepObjectEntries(
   queryParam: string,
@@ -688,7 +724,11 @@ function collectRootDeepObjectEntries(
   if (nested.length) {
     return nested;
   }
-  // oneOf / anyOf args historically used one-level branch paths.
+  const fromBranches = collectOneOfDeepObjectEntries(queryParam, argName, argSchema);
+  if (fromBranches.length) {
+    return fromBranches;
+  }
+  // Scalar / unknown object oneOf: keep one-level branch paths.
   return collectPropertyPaths(argName, argSchema).map(({ prop, path }) => ({
     deepKey: `${queryParam}[${prop}]`,
     path,

@@ -501,6 +501,114 @@ describe('Federation Connectors queryParams object mapping', () => {
     );
   });
 
+  it('keeps every item from an array-valued deepObject leaf path', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      input FilterInput {
+        tags: [String]
+      }
+
+      type Query {
+        search(filter: FilterInput): [Pet]
+          @connect(
+            source: "api"
+            http: {
+              GET: "/search"
+              queryParams: """
+              {
+                "filter[tags]": $args.filter.tags
+              }
+              """
+            }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([{ name: 'Bob' }]);
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          search(filter: { tags: ["a", "b"] }) {
+            name
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    const decoded = decodeURIComponent(urls[0]);
+    expect(decoded).toContain('filter[tags]=a');
+    expect(decoded).toContain('filter[tags]=b');
+  });
+
+  it('jsonStringify of ->get(0) does not re-wrap the item as a list', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      input CreatedInput {
+        gt: Int
+      }
+
+      type Query {
+        search(items: [CreatedInput]): [Pet]
+          @connect(
+            source: "api"
+            http: {
+              GET: "/search"
+              queryParams: """
+              {
+                filter: $args.items->get(0)->jsonStringify()
+              }
+              """
+            }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([{ name: 'Bob' }]);
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          search(items: [{ gt: 1 }]) {
+            name
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    const decoded = decodeURIComponent(urls[0]);
+    expect(decoded).toContain('filter={"gt":1}');
+    expect(decoded).not.toContain('filter=[{"gt":1}]');
+  });
+
   it('encodes baked tags[] keys with UTF-8 percent-encoding', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `

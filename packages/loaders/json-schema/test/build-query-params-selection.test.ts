@@ -253,6 +253,71 @@ describe('buildQueryParamsSelection', () => {
     expect(selection).toContain('"intent[idtype]": $args.intent.User_Intent_Input.idtype');
     expect(selection).toContain('"intent[wallet_id]": $args.intent.Wallet_Intent_Input.wallet_id');
   });
+
+  it('expands nested properties inside oneOf deepObject branches', () => {
+    const selection = buildQueryParamsSelection(
+      { filter: 'filter' },
+      { filter: { deepObject: true, destructObject: true } },
+      {
+        filter: {
+          type: 'object',
+          oneOf: [
+            {
+              title: 'Branch',
+              properties: {
+                nested: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    );
+    expect(selection).toContain('"filter[nested][name]": $args.filter.Branch_Input.nested.name');
+    expect(selection).not.toContain('"filter[nested]": $args.filter.Branch_Input.nested\n');
+  });
+
+  it('keeps finite deepObject leaves beyond four nested object levels', () => {
+    const selection = buildQueryParamsSelection(
+      { filter: 'filter' },
+      { filter: { deepObject: true, destructObject: true } },
+      {
+        filter: {
+          type: 'object',
+          properties: {
+            root: { type: 'string' },
+            l1: {
+              type: 'object',
+              properties: {
+                l2: {
+                  type: 'object',
+                  properties: {
+                    l3: {
+                      type: 'object',
+                      properties: {
+                        l4: {
+                          type: 'object',
+                          properties: {
+                            l5: { type: 'string' },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    );
+    expect(selection).toContain('"filter[root]": $args.filter.root');
+    expect(selection).toContain('"filter[l1][l2][l3][l4][l5]": $args.filter.l1.l2.l3.l4.l5');
+  });
 });
 
 describe('queryParamsForSourceDirective', () => {

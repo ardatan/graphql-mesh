@@ -662,10 +662,14 @@ function collectQueryParams(
       value = evalConnectorsExpr(evalExpr, vars);
     }
     if (value == null) continue;
-    // Recover oneOf / sanitized input shapes before serializing
-    const argNameMatch = expr.match(/(?:\$args|\{args)\.(\w+)/);
-    if (argNameMatch && resolveArg) {
-      value = resolveArg(argNameMatch[1], value);
+    // Recover oneOf / sanitized input names only for whole-argument mappings
+    // (`$args.foo` or `$args.foo->jsonStringify()` after peel). Property paths
+    // (`$args.filter.tags`) and selection methods (`$args.items->get(0)`) already
+    // hold the leaf value — re-resolving with the root arg type would drop array
+    // items or re-wrap a selected element as a list.
+    const wholeArgMatch = /^(?:\$args|\{args)\.(\w+)$/.exec(evalExpr);
+    if (wholeArgMatch && resolveArg) {
+      value = resolveArg(wholeArgMatch[1], value);
     }
     if (jsonStringify) {
       value = JSON.stringify(value);
