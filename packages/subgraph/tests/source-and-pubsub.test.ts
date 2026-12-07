@@ -441,15 +441,12 @@ describe('buildSubgraphSchema pubsub option', () => {
 
       type Mutation {
         updateProduct(id: ID!, name: String!): Product!
-          @pubsubPublish(
-            pubsubTopic: "product_updated.{$args.id}"
-            selection: "{ id, title: name }"
-          )
+          @pubsubPublish(pubsubTopic: "product_updated.{$args.id}", selection: "{ id title: name }")
       }
 
       type Subscription {
         productUpdated(id: ID!): ProductPayload!
-          @pubsubOperation(pubsubTopic: "product_updated.{$args.id}", selection: "{ id, title }")
+          @pubsubOperation(pubsubTopic: "product_updated.{$args.id}", selection: "{ id title }")
       }
 
       type Product {

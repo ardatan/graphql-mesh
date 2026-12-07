@@ -2,6 +2,7 @@ import {
   getArgumentValues,
   getNamedType,
   getVariableValues,
+  isAbstractType,
   isObjectType,
   Kind,
   type FieldNode,
@@ -93,16 +94,42 @@ function fieldArgsQueueKey(typeName: string, fieldName: string): string {
   return `${typeName}\0${fieldName}`;
 }
 
+/** True when publish needs coerced field args (`$args` in topic or selection). */
+function publishNeedsFieldArgs(meta: PubsubPublishMetadata): boolean {
+  if (meta.selection != null && meta.selection !== '') {
+    return true;
+  }
+  return /\$args\b/.test(meta.pubsubTopic);
+}
+
+function metadataNeedsFieldArgs(
+  metadata: Map<string, Map<string, PubsubPublishMetadata>>,
+): boolean {
+  for (const fieldsMap of metadata.values()) {
+    for (const meta of fieldsMap.values()) {
+      if (publishNeedsFieldArgs(meta)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Coerced GraphQL field args for each `@pubsubPublish` field occurrence, in
- * the same order `visitResult` walks collected fields (FIFO per type+field).
+ * the same order `visitResult` walks collected fields (per type+field).
  * Uses `collectFields` / `collectSubFields` so `@skip`/`@include` and fragment
- * dedupe match execution; nested list items reuse the last shifted args.
+ * dedupe match execution. List items cycle the queued alias args with modulo
+ * so each item keeps a/b (not last-wins). Abstract return types are expanded
+ * to possible object types so inline-fragment publishes are collected.
  */
 function collectPublishArgsQueues(
   schema: GraphQLSchema,
   request: ExecutionRequest,
   metadata: Map<string, Map<string, PubsubPublishMetadata>>,
+  variableValuesForArgs: unknown,
+  // Same shape visitResult / collectFields expect; cast at callsites for GQL16/17.
+  variableValuesForCollect: any,
 ): Map<string, Array<Record<string, unknown>>> {
   const queues = new Map<string, Array<Record<string, unknown>>>();
   const operation = getOperationASTFromRequest(request) as OperationDefinitionNode | null;
@@ -116,22 +143,6 @@ function collectPublishArgsQueues(
       fragments[def.name.value] = def;
     }
   }
-
-  const coercedVariables = getVariableValues(
-    schema,
-    operation.variableDefinitions || [],
-    request.variables || {},
-  );
-  const normalized = coerceGetVariableValuesResult(coercedVariables);
-  if ('errors' in normalized) {
-    return queues;
-  }
-  const variableValuesForArgs = variableValuesForGetArgumentValues(normalized);
-  // Match visitResult: directive inclusion uses the request variable bag.
-  const variableValuesForCollect = {
-    coerced: (request.variables ?? {}) as Record<string, unknown>,
-    sources: {},
-  };
 
   const rootTypeName =
     operation.operation === 'mutation'
@@ -175,6 +186,17 @@ function collectPublishArgsQueues(
     }
   };
 
+  const walkIntoType = (namedType: GraphQLObjectType, fieldNodes: readonly FieldNode[]) => {
+    const { fields: subFields } = collectSubFields(
+      schema,
+      fragments,
+      variableValuesForCollect,
+      namedType,
+      fieldNodes as FieldNode[],
+    );
+    walkCollected(namedType, subFields);
+  };
+
   const walkCollected = (parentType: GraphQLObjectType, fieldNodeMap: Map<string, FieldNode[]>) => {
     for (const [, fieldNodes] of fieldNodeMap) {
       const fieldNode = fieldNodes[0];
@@ -192,14 +214,11 @@ function collectPublishArgsQueues(
       pushArgs(parentType, fieldDef, fieldNode);
       const named = getNamedType(fieldDef.type);
       if (isObjectType(named)) {
-        const { fields: subFields } = collectSubFields(
-          schema,
-          fragments,
-          variableValuesForCollect,
-          named,
-          fieldNodes,
-        );
-        walkCollected(named, subFields);
+        walkIntoType(named, fieldNodes);
+      } else if (isAbstractType(named)) {
+        for (const concrete of schema.getPossibleTypes(named)) {
+          walkIntoType(concrete, fieldNodes);
+        }
       }
     }
   };
@@ -220,12 +239,43 @@ function buildPubsubPublishVisitor(
   metadata: Map<string, Map<string, PubsubPublishMetadata>>,
   pubsub: PubSubLike,
   request: ExecutionRequest,
-): ResultVisitorMap | false {
+): { visitor: ResultVisitorMap; request: ExecutionRequest } | false {
   if (!metadata.size) {
     return false;
   }
-  const argsQueues = collectPublishArgsQueues(schema, request, metadata);
-  const lastArgsByKey = new Map<string, Record<string, unknown>>();
+
+  const operation = getOperationASTFromRequest(request) as OperationDefinitionNode | null;
+  let requestForVisit = request;
+  let argsQueues = new Map<string, Array<Record<string, unknown>>>();
+
+  if (operation && metadataNeedsFieldArgs(metadata)) {
+    const coercedVariables = getVariableValues(
+      schema,
+      operation.variableDefinitions || [],
+      request.variables || {},
+    );
+    const normalized = coerceGetVariableValuesResult(coercedVariables);
+    if (!('errors' in normalized)) {
+      const flatCoerced = normalized.variableValues.coerced as Record<string, unknown>;
+      // visitResult wraps request.variables as `{ coerced, sources }`; pass the
+      // flat coerced map (with defaults) so @include/@skip match execution.
+      requestForVisit = { ...request, variables: flatCoerced };
+      const variableValuesForArgs = variableValuesForGetArgumentValues(normalized);
+      const variableValuesForCollect = {
+        coerced: flatCoerced,
+        sources: normalized.variableValues.sources ?? Object.create(null),
+      };
+      argsQueues = collectPublishArgsQueues(
+        schema,
+        requestForVisit,
+        metadata,
+        variableValuesForArgs,
+        variableValuesForCollect,
+      );
+    }
+  }
+
+  const argsIndexByKey = new Map<string, number>();
   const pubsubPublishVisitor: ResultVisitorMap = {};
   for (const [typeName, fieldsMap] of metadata) {
     const typeVisitor = (pubsubPublishVisitor[typeName] ||= {}) as Record<string, ValueVisitor>;
@@ -234,13 +284,12 @@ function buildPubsubPublishVisitor(
       typeVisitor[fieldName] = value => {
         try {
           const queue = argsQueues.get(queueKey);
-          let args: Record<string, unknown>;
+          let args: Record<string, unknown> = {};
           if (queue?.length) {
-            args = queue.shift() ?? {};
-            lastArgsByKey.set(queueKey, args);
-          } else {
-            // List items reuse the same selection's args (one queue entry, N visits).
-            args = lastArgsByKey.get(queueKey) ?? {};
+            // Cycle alias args per list item: a,b,a,b (not shift-then-reuse-last).
+            const idx = argsIndexByKey.get(queueKey) ?? 0;
+            args = queue[idx % queue.length] ?? {};
+            argsIndexByKey.set(queueKey, idx + 1);
           }
           const resolverData = {
             root: value,
@@ -274,7 +323,7 @@ function buildPubsubPublishVisitor(
       };
     }
   }
-  return pubsubPublishVisitor;
+  return { visitor: pubsubPublishVisitor, request: requestForVisit };
 }
 
 function isMutationRequest(request: ExecutionRequest): boolean {
@@ -298,9 +347,9 @@ export function handleResultWithPubSubPublish(
   if (!isMutationRequest(request) || result.data == null || pubsub == null) {
     return result;
   }
-  const pubsubPublishVisitor = buildPubsubPublishVisitor(schema, metadata, pubsub, request);
-  if (pubsubPublishVisitor) {
-    return visitResult(result, request, schema, pubsubPublishVisitor);
+  const built = buildPubsubPublishVisitor(schema, metadata, pubsub, request);
+  if (built) {
+    return visitResult(result, built.request, schema, built.visitor);
   }
   return result;
 }
