@@ -395,6 +395,76 @@ function readConnectorsLiteral(
   return { value: template.slice(i, j), next: end + 1 };
 }
 
+/**
+ * Replace `{$…}` spans with a quote/depth-aware scan so braces inside quoted
+ * fallbacks (`{$args.id ?? $("a{b}")}`) stay part of one expression.
+ * Linear scan (not nested-quantifier regex) for CodeQL.
+ */
+function replaceDollarBraceExpressions(
+  template: string,
+  replace: (expr: string, full: string) => string,
+): string {
+  let out = '';
+  let i = 0;
+  while (i < template.length) {
+    if (template[i] === '{' && template[i + 1] === '$') {
+      const start = i;
+      i += 2;
+      let depth = 1;
+      let inQuote: string | null = null;
+      while (i < template.length) {
+        const c = template[i];
+        if (inQuote) {
+          if (c === '\\' && i + 1 < template.length) {
+            i += 2;
+            continue;
+          }
+          if (c === inQuote) {
+            inQuote = null;
+          }
+          i++;
+          continue;
+        }
+        if (c === '"' || c === "'") {
+          inQuote = c;
+          i++;
+          continue;
+        }
+        if (c === '{') {
+          depth++;
+          i++;
+          continue;
+        }
+        if (c === '}') {
+          depth--;
+          if (depth === 0) {
+            const full = template.slice(start, i + 1);
+            const expr = template.slice(start + 2, i);
+            out += replace(expr, full);
+            i++;
+            break;
+          }
+          i++;
+          continue;
+        }
+        i++;
+      }
+      if (depth !== 0) {
+        out += template.slice(start);
+        break;
+      }
+      continue;
+    }
+    out += template[i];
+    i++;
+  }
+  return out;
+}
+
+/** Private-use markers so evaluated inserts are not re-read as `{…}` templates. */
+const TMPL_SLOT_PREFIX = '\uE000MESH_TMPL_';
+const TMPL_SLOT_SUFFIX = '\uE001';
+
 function resolveTemplate(
   template: string,
   vars: {
@@ -409,12 +479,24 @@ function resolveTemplate(
   if (!template) {
     return '';
   }
+  const parked: string[] = [];
+  const park = (value: string): string => {
+    const id = parked.length;
+    parked.push(value);
+    return `${TMPL_SLOT_PREFIX}${id}${TMPL_SLOT_SUFFIX}`;
+  };
+  const unpark = (value: string): string =>
+    value.replace(
+      new RegExp(`${TMPL_SLOT_PREFIX}(\\d+)${TMPL_SLOT_SUFFIX}`, 'g'),
+      (_m, id: string) => parked[Number(id)] ?? '',
+    );
+
   let resolved = expandConnectorsLiteralsOutsideBraces(template);
   // `{$args.x->match(...)}` / `{$this["a.b"]}` / `{$env.X ?? "localhost"}` - Connectors exprs.
   // Mesh `:default` after a path (e.g. `{$context.headers['x-port']:4001}`) is not Connectors
   // syntax; strip it for eval and apply when the looked-up value is empty. Prefer `??` /
   // `?!` in new fixtures (evaluated via `$()` / evalPath).
-  resolved = resolved.replace(/\{\$([^{}]+)\}/g, (full, expr: string) => {
+  resolved = replaceDollarBraceExpressions(resolved, (expr, full) => {
     const { path: exprWithDefault, defaultValue } = splitMeshTemplateDefault(expr);
     const { path: exprPath, allowPreEncoded } = splitPathPreEncodedModifier(exprWithDefault);
     const hasNullishFallback = exprPath.includes('??') || exprPath.includes('?!');
@@ -440,22 +522,24 @@ function resolveTemplate(
         : evalConnectorsVarExpr(`$${exprPath}`, vars);
     if (value == null || value === '') {
       if (defaultValue != null) {
+        // Expand `$(4001)` / `$("x")` in Mesh `:default` (literals are not expanded
+        // inside `{$…}` by expandConnectorsLiteralsOutsideBraces).
+        const expandedDefault = expandConnectorsLiteralsOutsideBraces(defaultValue);
         if (!options.encodeValues || shouldSkipPathEncode(exprPath, options.skipEncode)) {
-          return defaultValue;
+          return park(expandedDefault);
         }
-        return encodePathTemplateValue(defaultValue, { allowPreEncoded });
+        return park(encodePathTemplateValue(expandedDefault, { allowPreEncoded }));
       }
       return '';
     }
     if (!options.encodeValues || shouldSkipPathEncode(exprPath, options.skipEncode)) {
-      return String(value);
+      return park(String(value));
     }
-    return encodePathTemplateValue(String(value), { allowPreEncoded });
+    return park(encodePathTemplateValue(String(value), { allowPreEncoded }));
   });
   // Normalize remaining Connectors `{$args.x|base64}` / `{$context.headers['x-port']:4001}` to Mesh
   // `{args.x|base64}` / `{context.headers['x-port']:4001}` so stringInterpolator modifiers work.
-  // Use `[^{}]+` (not `\w` only) so bracket accessors and `:default` values are preserved.
-  const meshForm = resolved.replace(/\{\$([^{}]+)\}/g, (_, path: string) => {
+  const meshForm = replaceDollarBraceExpressions(resolved, path => {
     const normalized = path.replace(/^root\b/, 'this');
     return `{${normalized}}`;
   });
@@ -474,22 +558,24 @@ function resolveTemplate(
       '',
     );
     const interpolated = stringInterpolator.parse(withoutPreEncoded, interpolateArgs);
-    return interpolated == null ? '' : String(interpolated);
+    return unpark(interpolated == null ? '' : String(interpolated));
   }
   // Encode each `{expr}` replacement individually (not the whole URL).
   // Absolute `@odata.id` follow-ups keep `_odataId` as a raw URL segment; other
   // interpolations in the same template (e.g. `{$args.id}`) stay percent-encoded.
-  // `|preEncoded` opts into Wiki-style keep-if-already-encoded; default is Apollo encode.
-  return meshForm.replace(/\{([^{}]+)\}/g, (_match, path: string) => {
-    const { path: cleanPath, allowPreEncoded } = splitPathPreEncodedModifier(path);
-    const value = stringInterpolator.parse(`{${cleanPath}}`, interpolateArgs);
-    if (value == null || value === '') {
-      return '';
-    }
-    return shouldSkipPathEncode(cleanPath, options.skipEncode)
-      ? String(value)
-      : encodePathTemplateValue(String(value), { allowPreEncoded });
-  });
+  // `|preEncoded` keeps already-encoded segments as-is; otherwise encode.
+  return unpark(
+    meshForm.replace(/\{([^{}]+)\}/g, (_match, path: string) => {
+      const { path: cleanPath, allowPreEncoded } = splitPathPreEncodedModifier(path);
+      const value = stringInterpolator.parse(`{${cleanPath}}`, interpolateArgs);
+      if (value == null || value === '') {
+        return '';
+      }
+      return shouldSkipPathEncode(cleanPath, options.skipEncode)
+        ? String(value)
+        : encodePathTemplateValue(String(value), { allowPreEncoded });
+    }),
+  );
 }
 
 /**
