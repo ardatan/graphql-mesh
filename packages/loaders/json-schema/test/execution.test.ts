@@ -1,10 +1,49 @@
 import { OperationTypeNode, parse } from 'graphql';
+import { MemPubSub } from '@graphql-hive/pubsub';
 import { getHeadersObj } from '@graphql-mesh/utils';
 import { normalizedExecutor } from '@graphql-tools/executor';
+import { isAsyncIterable } from '@graphql-tools/utils';
 import { Request, Response } from '@whatwg-node/fetch';
 import loadGraphQLSchemaFromJSONSchemas from '../src/index.js';
 
 describe('Execution', () => {
+  it('keeps standalone pubsub subscriptions executable without the stitch planner', async () => {
+    await using pubsub = new MemPubSub();
+    const schema = await loadGraphQLSchemaFromJSONSchemas('events', {
+      pubsub,
+      operations: [
+        {
+          type: OperationTypeNode.QUERY,
+          field: 'status',
+          path: '/status',
+          responseSchema: { type: 'string' },
+        },
+        {
+          type: OperationTypeNode.SUBSCRIPTION,
+          field: 'event',
+          pubsubTopic: 'events.{args.id}',
+          argTypeMap: { id: { type: 'string' } },
+          responseSample: { text: 'hello' },
+        },
+      ],
+    });
+    const stream = await normalizedExecutor({
+      schema,
+      document: parse('subscription { alias: event(id: "42") { text } }'),
+    });
+    if (!isAsyncIterable(stream)) {
+      throw new Error(JSON.stringify(stream));
+    }
+    const iterator = stream[Symbol.asyncIterator]();
+    const next = iterator.next();
+    await pubsub.publish('events.42', { text: 'hello' });
+    await expect(next).resolves.toMatchObject({
+      done: false,
+      value: { data: { alias: { text: 'hello' } } },
+    });
+    await iterator.return?.();
+  });
+
   it('should not send headers with empty value', async () => {
     const schema = await loadGraphQLSchemaFromJSONSchemas('test', {
       async fetch(info: RequestInfo, init?: RequestInit) {

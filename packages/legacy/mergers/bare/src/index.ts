@@ -1,4 +1,4 @@
-import type { GraphQLSchema } from 'graphql';
+import { visit, type GraphQLSchema } from 'graphql';
 import StitchingMerger from '@graphql-mesh/merger-stitching';
 import type {
   MeshMerger,
@@ -8,7 +8,7 @@ import type {
 } from '@graphql-mesh/types';
 import { applySchemaTransforms, extendSchemaPreservingExtensions } from '@graphql-mesh/utils';
 import { addResolversToSchema, mergeSchemas } from '@graphql-tools/schema';
-import { asArray, mapSchema } from '@graphql-tools/utils';
+import { asArray, getDirectiveExtensions, mapSchema } from '@graphql-tools/utils';
 
 export default class BareMerger implements MeshMerger {
   name = 'bare';
@@ -18,9 +18,7 @@ export default class BareMerger implements MeshMerger {
   handleSingleWrappedExtendedSource(mergerCtx: MeshMergerContext) {
     // switch to stitching merger
     this.name = 'stitching';
-    this.options.log.debug(
-      `Switching to Stitching merger due to the transforms and additional resolvers`,
-    );
+    this.options.log.debug(`Switching to Stitching merger for delegation or planned subscriptions`);
     this.options.log = this.options.log.child({ proxy: 'stitching' });
     this.stitchingMerger = this.stitchingMerger || new StitchingMerger(this.options);
     return this.stitchingMerger.getUnifiedSchema(mergerCtx);
@@ -68,6 +66,36 @@ export default class BareMerger implements MeshMerger {
   }
 
   getUnifiedSchema({ rawSources, typeDefs, resolvers }: MeshMergerContext) {
+    // Annotated subscription sources have no classic subscriber. Even a single
+    // source needs the stitch planner to open its topic and complete events.
+    if (
+      rawSources.some(source =>
+        Object.values(source.schema.getSubscriptionType()?.getFields() ?? {}).some(field => {
+          const directives = getDirectiveExtensions(field, source.schema);
+          return (
+            directives.pubsubOperation?.length ||
+            directives.resolveTo?.some(args => args.pubsubTopic)
+          );
+        }),
+      ) ||
+      typeDefs.some(typeDef => {
+        let hasPubSub = false;
+        visit(typeDef, {
+          Directive(node) {
+            if (
+              node.name.value === 'pubsubOperation' ||
+              (node.name.value === 'resolveTo' &&
+                node.arguments?.some(arg => arg.name.value === 'pubsubTopic'))
+            ) {
+              hasPubSub = true;
+            }
+          },
+        });
+        return hasPubSub;
+      })
+    ) {
+      return this.handleSingleWrappedExtendedSource({ rawSources, typeDefs, resolvers });
+    }
     if (rawSources.length === 1) {
       if (
         (rawSources[0].executor || rawSources[0].transforms?.length) &&

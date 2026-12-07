@@ -3,11 +3,7 @@ import { parse, type ExecutionResult } from 'graphql';
 import { Logger } from '@graphql-hive/logger';
 import { MemPubSub } from '@graphql-hive/pubsub';
 import type { RawSourceOutput } from '@graphql-mesh/types';
-import {
-  getInContextSDK,
-  processPubSubOperationDirectives,
-  resolveAdditionalResolversWithoutImport,
-} from '@graphql-mesh/utils';
+import { getInContextSDK, resolveAdditionalResolversWithoutImport } from '@graphql-mesh/utils';
 import type { SubschemaConfig } from '@graphql-tools/delegate';
 import { execute, subscribe } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
@@ -260,9 +256,9 @@ it('should not resolve from subgraphs with fragments when all fields are in the 
   expect(products.productPriceResolver).toHaveBeenCalledTimes(0);
 });
 
-it('processPubSubOperationDirectives installs classic subscribe for @pubsubOperation', async () => {
+it('plans @pubsubOperation without installing a classic subscriber', async () => {
   await using pubsub = new MemPubSub();
-  const schema = makeExecutableSchema({
+  const schema = stitchSchemas({
     typeDefs: parse(/* GraphQL */ `
       directive @pubsubOperation(
         pubsubTopic: String!
@@ -278,13 +274,9 @@ it('processPubSubOperationDirectives installs classic subscribe for @pubsubOpera
     `),
   });
   expect(schema.getSubscriptionType()!.getFields().itemCreated.subscribe).toBeUndefined();
-  processPubSubOperationDirectives(schema, pubsub);
-  expect(schema.getSubscriptionType()!.getFields().itemCreated.subscribe).toEqual(
-    expect.any(Function),
-  );
 
-  const result = await subscribe({
-    schema,
+  const result = await getBackboneExecutorBySchema(schema)({
+    context: { pubsub },
     document: parse(/* GraphQL */ `
       subscription {
         itemCreated
@@ -293,13 +285,13 @@ it('processPubSubOperationDirectives installs classic subscribe for @pubsubOpera
   });
   assertAsyncIterable(result);
   const iter = result[Symbol.asyncIterator]();
-  setTimeout(() => {
-    pubsub.publish('item_created', 'hello');
-  }, 0);
-  await expect(iter.next()).resolves.toMatchObject({
+  const next = iter.next();
+  await pubsub.publish('item_created', 'hello');
+  await expect(next).resolves.toMatchObject({
     done: false,
     value: { data: { itemCreated: 'hello' } },
   });
+  await iter.return?.();
 });
 
 // End-to-end regression for a key-based (batch) additional resolver whose parent

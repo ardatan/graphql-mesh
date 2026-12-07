@@ -1,6 +1,6 @@
 import { Logger } from '@graphql-hive/logger';
+import { wirePubSubDirectives } from '@graphql-mesh/subgraph';
 import { processDirectives } from '@graphql-mesh/transport-connect';
-import { processPubSubOperationDirectives } from '@graphql-mesh/utils';
 import { fetch } from '@whatwg-node/fetch';
 import { getDereferencedJSONSchemaFromOperations } from './getDereferencedJSONSchemaFromOperations.js';
 import { getGraphQLSchemaFromDereferencedJSONSchema } from './getGraphQLSchemaFromDereferencedJSONSchema.js';
@@ -49,7 +49,7 @@ export async function loadGraphQLSchemaFromJSONSchemas(
   options: JSONSchemaLoaderOptions,
 ) {
   const graphqlSchema = await loadNonExecutableGraphQLSchemaFromJSONSchemas(name, options);
-  return processPubSubOperationDirectives(
+  return wirePubSubDirectives(
     processDirectives(graphqlSchema, {
       ...options,
       operationHeaders:
