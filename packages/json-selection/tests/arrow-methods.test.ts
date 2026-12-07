@@ -31,6 +31,52 @@ describe('splitArrowMethods / applyArrowMethods', () => {
   });
 });
 
+describe('evalPath / evalConnectorsVarExpr shared methods', () => {
+  it('routes varExpr method chains through evalPath including ->last', async () => {
+    const { evalConnectorsExpr, evalConnectorsVarExpr, evalPath } =
+      await import('../src/selection.js');
+    const vars = {
+      args: { ids: [1, null, 2], arr: [10, 20], flag: true },
+      thisValue: {},
+      env: {},
+      context: {},
+    };
+    expect(evalConnectorsVarExpr('$args.ids->joinNotNull(",")', vars)).toBe('1,2');
+    expect(evalPath('$args.arr->last', {}, { vars })).toBe(20);
+    expect(evalConnectorsVarExpr('$args.arr->last', vars)).toBe(20);
+    expect(evalConnectorsVarExpr('$args.flag->jsonStringify()', vars)).toBe('true');
+    expect(evalConnectorsVarExpr('$args.arr->toString()', vars)).toBe('10,20');
+    expect(evalConnectorsExpr('$args.ids->joinNotNull(",")', vars)).toBe('1,2');
+    expect(evalConnectorsExpr('"static"', vars)).toBe('static');
+    expect(evalConnectorsExpr("'static'", vars)).toBe('static');
+    expect(evalConnectorsExpr('bare', vars)).toBe('bare');
+    // Quoted static left operand keeps JSON quotes through jsonStringify.
+    expect(evalConnectorsExpr('"mesh"->jsonStringify()', vars)).toBe('"mesh"');
+    // Multi-method chain: keep the leading quoted operand through the full chain
+    // (last-arrow split must not break the quote check).
+    expect(evalConnectorsExpr('"mesh"->toString()->jsonStringify()', vars)).toBe('"mesh"');
+    // Whitespace before the first arrow must not strip the leading quoted literal.
+    expect(evalConnectorsExpr('"mesh" ->jsonStringify()', vars)).toBe('"mesh"');
+  });
+
+  it('preserves quoted -> inside variable keys and match-arm $ root for $args', async () => {
+    const { evalConnectorsExpr, evalConnectorsVarExpr, evalPath } =
+      await import('../src/selection.js');
+    const vars = {
+      args: { input: { 'a->b': ['x', 'y'] }, flag: true, agent: 'alice' },
+      thisValue: {},
+      env: {},
+      context: {},
+    };
+    expect(evalPath('$args.input["a->b"]', {}, { vars })).toEqual(['x', 'y']);
+    expect(evalConnectorsVarExpr('$args.input["a->b"]->joinNotNull(",")', vars)).toBe('x,y');
+    expect(evalConnectorsExpr('$args.flag->match([true, $.agent], [@, "none"])', vars)).toBe(
+      'alice',
+    );
+    expect(evalConnectorsExpr('$({"x":1})', vars)).toEqual({ x: 1 });
+  });
+});
+
 describe('splitFallbackOperator / applyFallbackOperator', () => {
   it('splits top-level ?? and ?! with quote and depth awareness', () => {
     expect(splitFallbackOperator('$env.API_HOST ?? "localhost"')).toEqual({

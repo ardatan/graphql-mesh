@@ -14,7 +14,7 @@ export const gatewayConfig = defineConfig({
           location: '/subscriptions',
           options: {
             connectionParams: {
-              token: '{context.headers.authorization}',
+              token: '{$request.headers.authorization->first}',
             },
           } satisfies WSTransportOptions,
         },
@@ -25,7 +25,7 @@ export const gatewayConfig = defineConfig({
         subscriptions: {
           kind: 'http-callback',
           options: {
-            public_url: process.env['PUBLIC_URL'],
+            public_url: process.env.PUBLIC_URL,
           } satisfies HTTPCallbackTransportOptions,
         },
       },
