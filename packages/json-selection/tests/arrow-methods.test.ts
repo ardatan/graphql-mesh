@@ -55,6 +55,8 @@ describe('evalPath / evalConnectorsVarExpr shared methods', () => {
     // Multi-method chain: keep the leading quoted operand through the full chain
     // (last-arrow split must not break the quote check).
     expect(evalConnectorsExpr('"mesh"->toString()->jsonStringify()', vars)).toBe('"mesh"');
+    // Whitespace before the first arrow must not strip the leading quoted literal.
+    expect(evalConnectorsExpr('"mesh" ->jsonStringify()', vars)).toBe('"mesh"');
   });
 
   it('preserves quoted -> inside variable keys and match-arm $ root for $args', async () => {

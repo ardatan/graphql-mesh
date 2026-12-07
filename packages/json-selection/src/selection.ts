@@ -66,7 +66,8 @@ export function evalConnectorsExpr(expr: string, vars: JSONSelectionVars): any {
     }
     if (i < trimmed.length) {
       const lit = trimmed.slice(0, i + 1);
-      const rest = trimmed.slice(i + 1);
+      // Allow `"mesh" ->jsonStringify()` (space before the first arrow).
+      const rest = trimmed.slice(i + 1).trimStart();
       if (rest.startsWith('->')) {
         return evalConnectorsVarExpr(`$(${lit})${rest}`, vars);
       }
