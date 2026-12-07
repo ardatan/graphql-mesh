@@ -39,3 +39,19 @@ export {
 export { buildPlanSchedule, collectExecutableHops, planHasCondition } from './planSchedule.js';
 export { flattenPlanControlFlow } from './planShape.js';
 export { evaluateRunIf, flattenConditionsToRunIf, orRunIf } from './runIf.js';
+export {
+  buildPubSubEntityResolutionMap,
+  buildPubSubPublishKeyHints,
+  injectPubSubPublishKeyFields,
+  materializeInjectedPubSubKeys,
+  preparePubSubPublishRequest,
+  projectPubSubKeyStub,
+  sourceFieldsFromPubSubSelection,
+  unionEntityKeySelectionSet,
+  PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
+  PUBSUB_PUBLISH_TYPENAME_ALIAS,
+  type InjectPubSubPublishKeysResult,
+  type PubSubEntityResolutionMap,
+  type PubSubPublishKeyHints,
+} from './plan/pubsubPublishKeys.js';
+export { stripInjectedPubSubKeys } from './execute/stripInjectedPubsubKeys.js';

@@ -25,6 +25,15 @@ import {
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { variableValuesForGetArgumentValues } from '@graphql-mesh/utils';
 import {
+  buildPubSubEntityResolutionMap,
+  materializeInjectedPubSubKeys,
+  preparePubSubPublishRequest,
+  projectPubSubKeyStub,
+  stripInjectedPubSubKeys,
+  type InjectPubSubPublishKeysResult,
+  type PubSubEntityResolutionMap,
+} from '@graphql-tools/stitch';
+import {
   asGetArgumentValuesVariables,
   coerceGetVariableValuesResult,
   collectFields,
@@ -52,7 +61,8 @@ type PubSubLike = {
  */
 export function getPubsubPublishMetadata(
   schema: GraphQLSchema,
-  entityResolutionMap: Map<string, Record<string, SelectionSetNode>> = new Map(),
+  entityResolutionMap:
+    PubSubEntityResolutionMap | Map<string, Record<string, SelectionSetNode>> = new Map(),
 ) {
   const pubsubPublishMetadataMap: Map<string, Map<string, PubsubPublishMetadata>> = new Map();
   for (const typeName in schema.getTypeMap()) {
@@ -111,16 +121,27 @@ function metadataNeedsFieldArgs(
   return false;
 }
 
+type PublishInjectContext = {
+  keyAliasPrefix: string;
+  typenameAlias: string;
+};
+
 function firePubSubPublish(
   meta: PubsubPublishMetadata,
   value: unknown,
   args: Record<string, unknown>,
   pubsub: PubSubLike,
   request: ExecutionRequest,
+  injectCtx: PublishInjectContext,
 ) {
   try {
+    const materialized = materializeInjectedPubSubKeys(
+      value,
+      injectCtx.keyAliasPrefix,
+      injectCtx.typenameAlias,
+    );
     const resolverData = {
-      root: value,
+      root: materialized,
       args,
       context: request.context,
       env: process.env,
@@ -129,14 +150,25 @@ function firePubSubPublish(
     if (topic === undefined) {
       return;
     }
-    const payload =
-      meta.selection != null && meta.selection !== ''
-        ? applyPubSubSelection(meta.selection, value, {
-            args,
-            context: request.context,
-            env: process.env,
-          })
-        : value;
+    let payload: unknown;
+    if (meta.selection != null && meta.selection !== '') {
+      payload = applyPubSubSelection(meta.selection, materialized, {
+        args,
+        context: request.context,
+        env: process.env,
+      });
+    } else if (meta.entityInfo && Object.keys(meta.entityInfo).length) {
+      // Gateway keys-only stub when selection is omitted and keys are known.
+      // Subscribe hydrateEventPayload fills the rest on the stitch backbone.
+      payload = projectPubSubKeyStub(
+        materialized,
+        meta.entityInfo,
+        injectCtx.keyAliasPrefix,
+        injectCtx.typenameAlias,
+      );
+    } else {
+      payload = materialized;
+    }
     const maybePromise = pubsub.publish(topic, payload);
     if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
       (maybePromise as Promise<void>).catch(() => {
@@ -158,6 +190,7 @@ type PublishRuntime = {
   metadata: Map<string, Map<string, PubsubPublishMetadata>>;
   pubsub: PubSubLike;
   request: ExecutionRequest;
+  injectCtx: PublishInjectContext;
 };
 
 /**
@@ -238,9 +271,11 @@ function visitPublishValue(
   if (isAbstractType(nullableType)) {
     const typename =
       value && typeof value === 'object'
-        ? (value as { __typename?: string }).__typename
+        ? ((value as { __typename?: string }).__typename ??
+          (value as Record<string, unknown>)[runtime.injectCtx.typenameAlias])
         : undefined;
-    const concrete = typename != null ? runtime.schema.getType(typename) : null;
+    const concrete =
+      typeof typename === 'string' ? runtime.schema.getType(typename as string) : null;
     if (!isObjectType(concrete)) {
       return;
     }
@@ -290,7 +325,14 @@ function visitPublishObject(
     const publishMeta = typeMeta?.get(fieldName);
     if (publishMeta) {
       const args = resolvePublishArgs(runtime, fieldDef, fieldNode, publishMeta);
-      firePubSubPublish(publishMeta, fieldValue, args, runtime.pubsub, runtime.request);
+      firePubSubPublish(
+        publishMeta,
+        fieldValue,
+        args,
+        runtime.pubsub,
+        runtime.request,
+        runtime.injectCtx,
+      );
     }
     visitPublishValue(runtime, fieldValue, fieldDef.type, fieldNodes);
   }
@@ -304,14 +346,20 @@ function isMutationRequest(request: ExecutionRequest): boolean {
 }
 
 /**
- * Walk a Mutation result and fire `@pubsubPublish`. Used by fusion's executor
- * wrap and router-runtime's plan path.
+ * Walk a Mutation result and fire `@pubsubPublish`. Used by Mesh runtime
+ * executor wrap and router-runtime's plan path.
  */
 export function handleResultWithPubSubPublish(
   schema: GraphQLSchema,
   metadata: Map<string, Map<string, PubsubPublishMetadata>>,
   request: ExecutionRequest,
   result: ExecutionResult,
+  inject: InjectPubSubPublishKeysResult = {
+    document: request.document,
+    didInject: false,
+    keyAliasPrefix: '__pubsubPublishKey_',
+    typenameAlias: '__pubsubPublishTypename',
+  },
 ) {
   const pubsub = (request.context as { pubsub?: PubSubLike } | undefined)?.pubsub;
   if (!isMutationRequest(request) || result.data == null || pubsub == null) {
@@ -361,6 +409,12 @@ export function handleResultWithPubSubPublish(
     }
   }
 
+  // Publish walks the original client document so injected aliases are not
+  // treated as publish fields; values still carry injected keys for stubs.
+  const walkDocument = inject.didInject
+    ? { ...requestForWalk, document: request.document }
+    : requestForWalk;
+
   publishAlongResult(
     {
       schema,
@@ -370,30 +424,59 @@ export function handleResultWithPubSubPublish(
       resolveFieldArgs,
       metadata,
       pubsub,
-      request: requestForWalk,
+      request: walkDocument,
+      injectCtx: {
+        keyAliasPrefix: inject.keyAliasPrefix,
+        typenameAlias: inject.typenameAlias,
+      },
     },
     result.data as Record<string, unknown>,
   );
-  return result;
+
+  if (!inject.didInject || result.data == null) {
+    return result;
+  }
+  return {
+    ...result,
+    data: stripInjectedPubSubKeys(result.data, {
+      didInject: true,
+      keyAliasPrefix: inject.keyAliasPrefix,
+      typenameAlias: inject.typenameAlias,
+    }) as ExecutionResult['data'],
+  };
 }
 
 /**
  * Wrap a unified-graph executor so Mutation results fire `@pubsubPublish`.
  * No-op when the schema has no such directive.
+ *
+ * When stitch merge / Federation `@key` metadata is present, the gateway
+ * injects missing key fields into the mutation selection, publishes a key stub
+ * (or an explicit `selection` over the materialized result), then strips
+ * injected aliases from the client response. Subscribe hydration fills the
+ * rest via the stitch backbone.
  */
 export function wrapExecutorWithPubsubPublish(schema: GraphQLSchema, executor: Executor): Executor {
-  const metadata = getPubsubPublishMetadata(schema);
+  const entityResolutionMap = buildPubSubEntityResolutionMap(schema);
+  const metadata = getPubsubPublishMetadata(schema, entityResolutionMap);
   if (!metadata.size) {
     return executor;
   }
   return function pubsubPublishExecutor(request) {
+    const { request: prepared, inject } = preparePubSubPublishRequest(
+      schema,
+      request,
+      entityResolutionMap,
+    );
     return handleMaybePromise(
-      () => executor(request),
+      () => executor(prepared),
       result => {
         if (isAsyncIterable(result)) {
           return result;
         }
-        return handleResultWithPubSubPublish(schema, metadata, request, result);
+        // Walk uses the caller's original document (client selection), while
+        // execution used the injected document on `prepared`.
+        return handleResultWithPubSubPublish(schema, metadata, request, result, inject);
       },
     );
   };
