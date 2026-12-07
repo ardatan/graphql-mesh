@@ -18,6 +18,21 @@ describe('createBatchingExecutor', () => {
     expect(executions).toBe(2);
   });
 
+  it('should not cache requests when cache is undefined in dataLoaderOptions', async () => {
+    let executions = 0;
+    const executor: Executor = () => {
+      executions++;
+      return { data: { field: 'value' } } as ExecutionResult<any>;
+    };
+    const batchingExecutor = createBatchingExecutor(executor, { cache: undefined });
+    const request: ExecutionRequest = { document: parse('{ field }') };
+
+    await batchingExecutor(request);
+    await batchingExecutor(request);
+
+    expect(executions).toBe(2);
+  });
+
   it('should cache requests when enabled in dataLoaderOptions', async () => {
     let executions = 0;
     const executor: Executor = () => {

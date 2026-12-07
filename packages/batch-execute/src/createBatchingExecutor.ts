@@ -25,7 +25,7 @@ export function createBatchingExecutor(
   // DataLoader caches by default and the cache key here is the request object itself, so the
   // cache only retains every request and its result for the lifetime of the loader. Loaders are
   // kept per context, and a subscription context lives until the subscription ends.
-  const loaderOptions = { cache: false, ...dataLoaderOptions };
+  const loaderOptions = { ...dataLoaderOptions, cache: dataLoaderOptions?.cache ?? false };
   const queryLoader = new DataLoader(loadFn, loaderOptions);
   const mutationLoader = new DataLoader(loadFn, loaderOptions);
   return function batchingExecutor(request: ExecutionRequest) {
