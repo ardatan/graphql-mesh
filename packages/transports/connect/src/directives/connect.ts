@@ -331,6 +331,15 @@ function isEmptyTemplateValue(value: unknown): boolean {
  * lives in `@graphql-mesh/string-interpolation`. This wrapper only applies Connect
  * path/query percent-encoding and the `|preEncoded` opt-in.
  */
+/**
+ * Connect HTTP templates historically accepted `{$root…}` as the parent object
+ * (same as `{$this…}`). Shared interpolator treats `$this` / `root` only — rewrite
+ * `$root` before evaluation so existing connectors keep working.
+ */
+function normalizeConnectRootAlias(template: string): string {
+  return template.replace(/\{\$root\b/g, '{$this');
+}
+
 function resolveTemplate(
   template: string,
   vars: {
@@ -345,6 +354,7 @@ function resolveTemplate(
   if (!template) {
     return '';
   }
+  const normalizedTemplate = normalizeConnectRootAlias(template);
   const interpolateArgs = {
     args: vars.args,
     context: vars.context,
@@ -355,7 +365,7 @@ function resolveTemplate(
   };
   if (!options.encodeValues) {
     // Drop Connect-only `|preEncoded` before the shared interpolator (unknown modifier).
-    const withoutPreEncoded = template.replace(
+    const withoutPreEncoded = normalizedTemplate.replace(
       new RegExp(`\\|${PATH_PRE_ENCODED_MODIFIER}(?=[}:]|$)`, 'g'),
       '',
     );
@@ -365,32 +375,39 @@ function resolveTemplate(
   // Encode each `{expr}` replacement individually (not the whole URL).
   // Parse rules on the raw template so `$("a{b}")` literals are not treated as
   // placeholders; expand standalone `$()` only in the literal segments.
-  const rules = stringInterpolator.parseRules(template);
+  const rules = stringInterpolator.parseRules(normalizedTemplate);
   if (!rules.length) {
-    return stringInterpolator.expandOutsideBraces(template);
+    return stringInterpolator.expandOutsideBraces(normalizedTemplate);
   }
   let result = '';
   let lastIndex = 0;
   for (const rule of rules) {
     const idx =
-      typeof rule.index === 'number' ? rule.index : template.indexOf(rule.replace, lastIndex);
+      typeof rule.index === 'number'
+        ? rule.index
+        : normalizedTemplate.indexOf(rule.replace, lastIndex);
     if (idx < 0 || idx < lastIndex) {
       continue;
     }
-    result += stringInterpolator.expandOutsideBraces(template.slice(lastIndex, idx));
+    result += stringInterpolator.expandOutsideBraces(normalizedTemplate.slice(lastIndex, idx));
     const atPathStart = lastIndex === 0 && idx === 0 && result.length === 0;
     const inner = String(rule.replace).slice(1, -1);
     const { path: cleanPath, allowPreEncoded } = splitPathPreEncodedModifier(inner);
     const placeholder = allowPreEncoded ? `{${cleanPath}}` : rule.replace;
     let value = stringInterpolator.parse(placeholder, interpolateArgs);
     // Connect path `:default`: null / "" select the default (Mesh sole-placeholder
-    // keeps typed null; empty args without a default still stay empty).
+    // keeps typed null; empty args without a default still stay empty). Apply the
+    // original rule modifiers so `|uppercase` matches the shared undefined path.
     if (
       (value === null || value === '') &&
       rule.alternativeText != null &&
       rule.alternativeText !== ''
     ) {
-      value = stringInterpolator.parse(`{__mesh_missing:${rule.alternativeText}}`, {});
+      value = stringInterpolator.applyModifiers(
+        rule.modifiers,
+        stringInterpolator.expandDefaultText(rule.alternativeText),
+        interpolateArgs,
+      );
     }
     if (!isEmptyTemplateValue(value)) {
       const asString = stringifyTemplateValue(value);
@@ -400,7 +417,7 @@ function resolveTemplate(
     }
     lastIndex = idx + rule.replace.length;
   }
-  result += stringInterpolator.expandOutsideBraces(template.slice(lastIndex));
+  result += stringInterpolator.expandOutsideBraces(normalizedTemplate.slice(lastIndex));
   return result;
 }
 

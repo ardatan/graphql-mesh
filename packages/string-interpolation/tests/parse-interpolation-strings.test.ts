@@ -358,6 +358,15 @@ describe('parseInterpolationStrings', () => {
     expect(stringInterpolator.parse('prefix-$("a{b}")-{b}', { b: 'replacement' })).toBe(
       'prefix-a{b}-replacement',
     );
+    // Inserted values that look like `$()` stay literal; only template-authored
+    // spans outside braces expand.
+    expect(
+      stringInterpolator.parse('{$args.token}', { args: { token: '$("42")' } }),
+    ).toBe('$("42")');
+    expect(
+      stringInterpolator.parse('Bearer {$args.token}', { args: { token: '$("42")' } }),
+    ).toBe('Bearer $("42")');
+    expect(stringInterpolator.parse('prefix-$("pet")', {})).toBe('prefix-pet');
     expect(stringInterpolator.parse('{$args.missing ?? $( null ) ?? $("default")}', data)).toBe(
       'default',
     );

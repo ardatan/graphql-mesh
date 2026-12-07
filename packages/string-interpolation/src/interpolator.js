@@ -805,11 +805,11 @@ export class Interpolator {
       return str;
     }
     // Parse braced rules on the original string first so `$("a{b}")` contents
-    // are not treated as placeholders. Expand standalone `$()` afterward.
+    // are not treated as placeholders. Expand standalone `$()` only in the
+    // original template's literal spans — never on substituted values.
     const rules = this.parseRules(str);
     if (rules && rules.length > 0) {
-      const out = this.parseFromRules(str, data, rules);
-      return typeof out === 'string' ? this.expandOutsideBraces(out) : out;
+      return this.parseFromRules(str, data, rules);
     }
     return this.expandOutsideBraces(str);
   }
@@ -821,6 +821,7 @@ export class Interpolator {
     }
     // Multi-placeholder templates: splice from each rule's recorded source index so
     // a later `{b}` is not confused with `{b}` text inside an earlier `$("a{b}")`.
+    // Expand `$()` only on original template slices between rules.
     let result = '';
     let lastIndex = 0;
     for (const rule of rules) {
@@ -829,11 +830,11 @@ export class Interpolator {
       if (idx < 0 || idx < lastIndex) {
         continue;
       }
-      result += str.slice(lastIndex, idx);
+      result += this.expandOutsideBraces(str.slice(lastIndex, idx));
       result += this.formatEmbeddedRuleValue(rule, this.resolveRuleValue(rule, data));
       lastIndex = idx + rule.replace.length;
     }
-    result += str.slice(lastIndex);
+    result += this.expandOutsideBraces(str.slice(lastIndex));
     return result;
   }
 

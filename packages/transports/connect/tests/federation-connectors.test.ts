@@ -713,6 +713,71 @@ describe('Federation Connectors HTTP / templates', () => {
     expect(urls.filter(u => u.endsWith('/items/unknown'))).toHaveLength(2);
   });
 
+  it('resolves {$root} as the parent object and applies modifiers on Connect defaults', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "Api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      type Query {
+        parent: Item
+          @connect(source: "Api", http: { GET: "/parents/1" }, selection: "id")
+        labeled(id: String): String
+          @connect(
+            source: "Api"
+            http: { GET: "/items/{$args.id:unknown|uppercase}" }
+            selection: "$"
+          )
+      }
+
+      type Item {
+        id: ID!
+        child: String
+          @connect(source: "Api", http: { GET: "/items/{$root.id}" }, selection: "$")
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        if (String(url).endsWith('/parents/1')) {
+          return Response.json({ id: '42' });
+        }
+        return new Response('ok', { headers: { 'content-type': 'text/plain' } });
+      }) as any,
+    });
+
+    const rootResult = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          parent {
+            id
+            child
+          }
+        }
+      `),
+    });
+    expect(rootResult.errors).toBeUndefined();
+    expect(urls.some(u => u.endsWith('/items/42'))).toBe(true);
+
+    urls.length = 0;
+    for (const id of [null, '']) {
+      const result = await execute({
+        schema,
+        document: parse(/* GraphQL */ `
+          query ($id: String) {
+            labeled(id: $id)
+          }
+        `),
+        variableValues: { id },
+      });
+      expect(result.errors).toBeUndefined();
+    }
+    expect(urls.filter(u => u.endsWith('/items/UNKNOWN'))).toHaveLength(2);
+  });
+
   it('does not double-encode already percent-encoded path segments when |preEncoded', async () => {
     // Opt-in only: Wiki OpenAPI stamps `|preEncoded` for URI-encoded article titles.
     // Default Apollo encode would turn `%3F` into `%253F`.
