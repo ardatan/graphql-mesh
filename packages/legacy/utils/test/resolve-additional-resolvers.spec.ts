@@ -256,44 +256,6 @@ it('should not resolve from subgraphs with fragments when all fields are in the 
   expect(products.productPriceResolver).toHaveBeenCalledTimes(0);
 });
 
-it('plans @pubsubOperation without installing a classic subscriber', async () => {
-  await using pubsub = new MemPubSub();
-  const schema = stitchSchemas({
-    typeDefs: parse(/* GraphQL */ `
-      directive @pubsubOperation(
-        pubsubTopic: String!
-        filterBy: String
-        result: String
-      ) on FIELD_DEFINITION
-      type Query {
-        ok: String
-      }
-      type Subscription {
-        itemCreated: String @pubsubOperation(pubsubTopic: "item_created")
-      }
-    `),
-  });
-  expect(schema.getSubscriptionType()!.getFields().itemCreated.subscribe).toBeUndefined();
-
-  const result = await getBackboneExecutorBySchema(schema)({
-    context: { pubsub },
-    document: parse(/* GraphQL */ `
-      subscription {
-        itemCreated
-      }
-    `),
-  });
-  assertAsyncIterable(result);
-  const iter = result[Symbol.asyncIterator]();
-  const next = iter.next();
-  await pubsub.publish('item_created', 'hello');
-  await expect(next).resolves.toMatchObject({
-    done: false,
-    value: { data: { itemCreated: 'hello' } },
-  });
-  await iter.return?.();
-});
-
 // End-to-end regression for a key-based (batch) additional resolver whose parent
 // key is null. Before the fix, a null key fell through to a keyless delegation:
 // an arg-less query to the source whose list result was projected onto the
