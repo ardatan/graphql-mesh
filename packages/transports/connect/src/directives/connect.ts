@@ -296,6 +296,105 @@ export function encodePathTemplateValue(
   }
 }
 
+function isTemplateSpace(ch: string | undefined): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+}
+
+/**
+ * Expand standalone Connectors literals outside `{...}`: `$("Charles")`, `$(true)`, `$(42)`.
+ * Quoted `$("...")` inside `{$...}` stays for the expression evaluator so
+ * `{$args.id ?? $("unknown")}` is not turned into a bare identifier lookup.
+ */
+function expandConnectorsLiteralsOutsideBraces(template: string): string {
+  let out = '';
+  let depth = 0;
+  for (let i = 0; i < template.length; i++) {
+    const ch = template[i];
+    if (ch === '{') {
+      depth++;
+      out += ch;
+      continue;
+    }
+    if (ch === '}' && depth > 0) {
+      depth--;
+      out += ch;
+      continue;
+    }
+    if (depth === 0 && ch === '$' && template[i + 1] === '(') {
+      const expanded = readConnectorsLiteral(template, i + 1);
+      if (expanded) {
+        out += expanded.value;
+        i = expanded.next - 1;
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/** `openParen` is the index of `(` in `$(...)`. Returns null when it is not a literal. */
+function readConnectorsLiteral(
+  template: string,
+  openParen: number,
+): { value: string; next: number } | null {
+  let i = openParen + 1;
+  while (isTemplateSpace(template[i])) i++;
+  if (i >= template.length) return null;
+  const quote = template[i];
+  if (quote === '"' || quote === "'") {
+    i++;
+    let value = '';
+    while (i < template.length) {
+      const ch = template[i];
+      if (ch === '\\' && i + 1 < template.length) {
+        value += template[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === quote) {
+        i++;
+        break;
+      }
+      value += ch;
+      i++;
+    }
+    while (isTemplateSpace(template[i])) i++;
+    if (template[i] !== ')') return null;
+    return { value, next: i + 1 };
+  }
+  for (const word of ['true', 'false', 'null']) {
+    if (!template.startsWith(word, i)) continue;
+    let j = i + word.length;
+    while (isTemplateSpace(template[j])) j++;
+    if (template[j] === ')') return { value: word, next: j + 1 };
+  }
+  let j = i;
+  if (template[j] === '-') j++;
+  const digitsStart = j;
+  let sawDigit = false;
+  let sawDot = false;
+  while (j < template.length) {
+    const ch = template[j];
+    if (ch >= '0' && ch <= '9') {
+      sawDigit = true;
+      j++;
+      continue;
+    }
+    if (ch === '.' && !sawDot && sawDigit) {
+      sawDot = true;
+      j++;
+      continue;
+    }
+    break;
+  }
+  if (!sawDigit || j === digitsStart || template[j - 1] === '.') return null;
+  let end = j;
+  while (isTemplateSpace(template[end])) end++;
+  if (template[end] !== ')') return null;
+  return { value: template.slice(i, j), next: end + 1 };
+}
+
 function resolveTemplate(
   template: string,
   vars: {
@@ -310,12 +409,7 @@ function resolveTemplate(
   if (!template) {
     return '';
   }
-  // Expand Connectors literals: $("Charles"), $(true), $(42)
-  let resolved = template.replace(/\$\(\s*(["'])(.*?)\1\s*\)/g, (_, _q, value: string) => value);
-  resolved = resolved.replace(
-    /\$\(\s*(true|false|null|-?\d+(?:\.\d+)?)\s*\)/g,
-    (_, value: string) => value,
-  );
+  let resolved = expandConnectorsLiteralsOutsideBraces(template);
   // `{$args.x->match(...)}` / `{$this["a.b"]}` / `{$env.X ?? "localhost"}` - Connectors exprs.
   // Mesh `:default` after a path (e.g. `{$context.headers['x-port']:4001}`) is not Connectors
   // syntax; strip it for eval and apply when the looked-up value is empty. Prefer `??` /

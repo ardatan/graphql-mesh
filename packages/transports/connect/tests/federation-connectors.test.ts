@@ -898,6 +898,103 @@ describe('Federation Connectors HTTP / templates', () => {
     expect(urls).toEqual(['http://localhost:4001/pet/pet200']);
   });
 
+  it('keeps a quoted ?? fallback inside a {$...} path template', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "Pets", http: { baseURL: "http://localhost:4001" }) {
+        query: Query
+      }
+
+      type Query {
+        item(id: String): Item
+          @connect(
+            source: "Pets"
+            http: { GET: "/items/{$args.id ?? $(\\"unknown\\")}" }
+            selection: "name"
+          )
+      }
+
+      type Item {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json({ name: 'Bob' });
+      }) as any,
+    });
+    const missing = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          item {
+            name
+          }
+        }
+      `),
+    });
+    expect(missing.errors).toBeUndefined();
+    const present = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($id: String) {
+          item(id: $id) {
+            name
+          }
+        }
+      `),
+      variableValues: { id: 'abc' },
+    });
+    expect(present.errors).toBeUndefined();
+    expect(urls).toEqual([
+      'http://localhost:4001/items/unknown',
+      'http://localhost:4001/items/abc',
+    ]);
+  });
+
+  it('still expands a standalone $("...") literal outside braces', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "Pets", http: { baseURL: "http://localhost:4001" }) {
+        query: Query
+      }
+
+      type Query {
+        pet(petId: String!): Pet
+          @connect(
+            source: "Pets"
+            http: { GET: "/prefix-$(\\"pet\\")/{$args.petId}" }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json({ name: 'Bob' });
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          pet(petId: "pet200") {
+            name
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(urls).toEqual(['http://localhost:4001/prefix-pet/pet200']);
+  });
+
   it('uses ?? in baseURL when $context.headers bracket accessor is present', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `
