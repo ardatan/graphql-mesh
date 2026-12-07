@@ -1,16 +1,16 @@
 {
   "directives": {
     "@rateLimit": {
-      "summary": "Declares a per-field rate limit (max requests in a time window, optionally keyed by identity and arguments).",
+      "summary": "Declares a per-field rate limit (max requests in a time window, optionally keyed by a Mesh interpolation identifier).",
       "authors": {
-        "intro": "Import with `@link(url: \"https://specs.graphql-mesh.dev/rate-limit/v0.1\", import: [\"@rateLimit\"])` and `@composeDirective` so composition keeps the directive. Annotate fields that should be throttled. Without a conforming enforcer the annotation is inert.",
-        "example": "extend schema\n  @link(url: \"https://specs.apollo.dev/federation/v2.6\", import: [\"@composeDirective\"])\n  @link(url: \"https://specs.graphql-mesh.dev/rate-limit/v0.1\", import: [\"@rateLimit\"])\n  @composeDirective(name: \"@rateLimit\")\n\ntype Query {\n  search(q: String!): [Item!]!\n    @rateLimit(max: 10, window: \"1s\", identityArgs: [\"q\"])\n}"
+        "intro": "Import with `@link(url: \"https://specs.graphql-mesh.dev/rate-limit/v0.1\", import: [\"@rateLimit\"])` and `@composeDirective` so composition keeps the directive. Annotate fields that should be throttled. Without a conforming enforcer the annotation is inert. Prefer `identifier` for the full bucket key (include viewer identity and any args). See the Mesh interpolation guide for `{$request.headers...}`, `{$args...}`, `{$context...}`, `{$env...}`, and `??` / `?!`.",
+        "example": "extend schema\n  @link(\n    url: \"https://specs.apollo.dev/federation/v2.6\"\n    import: [\"@composeDirective\"]\n  )\n  @link(url: \"https://specs.graphql-mesh.dev/rate-limit/v0.1\", import: [\"@rateLimit\"])\n  @composeDirective(name: \"@rateLimit\")\n\ntype Query {\n  search(q: String!): [Item!]!\n    @rateLimit(\n      max: 10\n      window: \"1s\"\n      identifier: \"{$request.headers.authorization->first ?? $request.headers['x-forwarded-for']->first}:{$args.q}\"\n      message: \"Too many searches for {$args.q}\"\n    )\n}"
       },
       "implementers": {
-        "intro": "On each annotated field resolve, compute an identity key (viewer + optional `identityArgs` + optional array-length cost), then allow or reject according to `max` / `window`. On reject, return a GraphQL field error using `message` when set.",
+        "intro": "On each annotated field resolve, compute an identity key from `identifier` (Mesh string interpolation over context, args, env, and request headers) or, for legacy schemas, from viewer identity plus `identityArgs`. Apply optional array-length cost, then allow or reject according to `max` / `window`. On reject, return a GraphQL field error using `message` when set (also interpolated).",
         "compose": "Preserve `@rateLimit` and its args on the Supergraph.",
-        "runtime": "Enforce before or around the field resolver. Track counts per identity key for the window; exceeding `max` fails the field.",
-        "validation": "When enforcing, require a positive `max` and a parseable `window`. `identityArgs` / `arrayLengthField`, when present, must name existing field arguments."
+        "runtime": "Enforce before or around the field resolver. Evaluate `identifier` with Mesh string interpolation (`{$request.headers...->first}`, `{$args...}`, `{$context...}`, `{$env...}`, `??` / `?!`). Track counts per field and identity key for the window; exceeding `max` fails the field. When `identifier` is set it is the whole bucket key: do not prepend default viewer identity or append `identityArgs`. Hash stored cache keys so credentials used as identifiers are not persisted in plain text.",
+        "validation": "When enforcing, require a positive `max` and a parseable `window`. When `identifier` is set, treat it as the full identity key. Without `identifier`, legacy `identityArgs` must name existing field arguments. `arrayLengthField`, when present, must name an existing array argument and applies with or without `identifier`."
       },
       "args": {
         "max": {
@@ -31,15 +31,24 @@
         },
         "message": {
           "defaults": "Optional.",
-          "constraints": "Error message when limited.",
-          "authors": "Client-facing text when the limit is hit.",
-          "implementers": "Attach to the GraphQL error on reject."
+          "constraints": "Client-facing error message when limited. Uses the same Mesh interpolation context as `identifier`: args, context, env, request headers and `??` / `?!` fallbacks.",
+          "authors": "Select explicit safe fields such as `{$args.q}` or a public request header. Do not copy secret headers or the resolved bucket key into client-facing text.",
+          "implementers": "Interpolate with Mesh string interpolation, even when the identifier resolves to an empty string, then attach to the GraphQL error on reject. Pass original field args without injecting or overwriting an argument named `identifier`. Do not add a variable containing the resolved bucket key to message templates.",
+          "example": "message: \"Too many searches for {$args.q}\""
+        },
+        "identifier": {
+          "defaults": "Optional.",
+          "constraints": "Mesh braced template for the full rate-limit bucket key.",
+          "authors": "Whole identity key for this field. Include viewer identity when combining with args (for example `{$request.headers.authorization->first}:{$args.q}`).",
+          "implementers": "Evaluate with Mesh string interpolation (`context`, `args`, `env`, `$request.headers`). When set, this string is the entire bucket key.",
+          "example": "identifier: \"{$request.headers.authorization->first ?? $request.headers['x-forwarded-for']->first}:{$args.q}\"",
+          "validation": "When present, a non-empty interpolated string is preferred for stable bucketing."
         },
         "identityArgs": {
-          "defaults": "Optional.",
-          "constraints": "Argument names included in the rate-limit identity key.",
-          "authors": "Scope limits per argument values (e.g. per search query).",
-          "implementers": "Include these arg values in the identity hash alongside viewer identity.",
+          "defaults": "Optional. Legacy; prefer `identifier`.",
+          "constraints": "Argument names included in the rate-limit identity key when `identifier` is omitted.",
+          "authors": "Kept for backward compatibility. Prefer `identifier` with `{$args...}` instead.",
+          "implementers": "When `identifier` is absent, include these arg values in the identity hash alongside viewer identity.",
           "example": "identityArgs: [\"q\"]"
         },
         "arrayLengthField": {

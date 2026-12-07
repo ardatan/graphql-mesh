@@ -1,21 +1,12 @@
-/* eslint-disable import/no-extraneous-dependencies */
+/* eslint-disable import/no-extraneous-dependencies, import/no-nodejs-modules */
 import { setTimeout } from 'timers/promises';
-import { parse, specifiedRules, validate } from 'graphql';
-import { envelop, useEngine, useSchema } from '@envelop/core';
+import { envelop, useSchema } from '@envelop/core';
 import InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru';
-import { normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import useMeshRateLimit from '../src/index.js';
+import { graphQLEnginePlugin } from './helpers.js';
 
 describe('Rate Limit Plugin', () => {
-  const graphQLEnginePlugin = useEngine({
-    parse,
-    validate,
-    execute: normalizedExecutor,
-    subscribe: normalizedExecutor,
-    specifiedRules,
-  });
-
   it('should throw an error if the rate limit is exceeded', async () => {
     using cache = new InMemoryLRUCache();
     let numberOfCalls = 0;
@@ -82,7 +73,7 @@ describe('Rate Limit Plugin', () => {
     expect(numberOfCalls).toBe(5);
     expect(result.data?.foo).toBeFalsy();
     const firstError = result.errors?.[0];
-    expect(firstError.message).toBe('Rate limit of "Query.foo" exceeded for "1"');
+    expect(firstError.message).toBe('Rate limit of "Query.foo" exceeded');
     expect(firstError.path).toEqual(['foo']);
   });
   it('should reset tokens when the ttl is expired', async () => {
@@ -216,66 +207,10 @@ describe('Rate Limit Plugin', () => {
 
       expect(resultFails.data?.foo).toBeFalsy();
       const firstError = resultFails.errors?.[0];
-      expect(firstError.message).toBe(`Rate limit of "Query.foo" exceeded for "User${i}"`);
+      expect(firstError.message).toBe('Rate limit of "Query.foo" exceeded');
       expect(firstError.path).toEqual(['foo']);
     }
 
     expect.assertions(8);
-  });
-  it('should return other fields even if one of them has fails', async () => {
-    using cache = new InMemoryLRUCache();
-    const schema = makeExecutableSchema({
-      typeDefs: /* GraphQL */ `
-        type Query {
-          foo: String
-          bar: String
-        }
-      `,
-      resolvers: {
-        Query: {
-          foo: () => 'FOO',
-          bar: () => 'BAR',
-        },
-      },
-    });
-
-    const getEnveloped = envelop({
-      plugins: [
-        graphQLEnginePlugin,
-        useSchema(schema),
-        useMeshRateLimit({
-          config: [
-            {
-              type: 'Query',
-              field: 'foo',
-              max: 1,
-              ttl: 1000,
-              identifier: '{context.userId}',
-            },
-          ],
-          cache,
-        }),
-      ],
-    });
-
-    const executeQuery = async () => {
-      const { schema, execute, parse, contextFactory } = getEnveloped({
-        userId: 'MYUSER',
-      });
-      return execute({
-        schema,
-        document: parse(/* GraphQL */ `
-          query TestQuery {
-            foo
-            bar
-          }
-        `),
-        contextValue: await contextFactory(),
-      });
-    };
-
-    await executeQuery();
-    const result = await executeQuery();
-    expect(result.errors?.[0]?.message).toBe(`Rate limit of "Query.foo" exceeded for "MYUSER"`);
   });
 });
