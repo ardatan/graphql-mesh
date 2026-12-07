@@ -7,6 +7,7 @@ import {
   isObjectType,
   Kind,
   type DocumentNode,
+  type FragmentDefinitionNode,
   type GraphQLObjectType,
   type GraphQLOutputType,
   type GraphQLSchema,
@@ -57,6 +58,12 @@ export function stripInjectedPubSubKeys<T>(
             ? options.schema.getSubscriptionType()
             : null;
     if (operation?.selectionSet && rootType && isObjectType(rootType)) {
+      const fragments: Record<string, FragmentDefinitionNode> = Object.create(null);
+      for (const def of options.document.definitions) {
+        if (def.kind === Kind.FRAGMENT_DEFINITION) {
+          fragments[def.name.value] = def;
+        }
+      }
       return stripAlongSelection(
         data,
         options.schema,
@@ -64,6 +71,7 @@ export function stripInjectedPubSubKeys<T>(
         operation.selectionSet.selections,
         keyAliasPrefix,
         typenameAlias,
+        fragments,
       ) as T;
     }
   }
@@ -101,6 +109,20 @@ function walkAllPlainObjects(
   return cleaned;
 }
 
+function resolveConcreteTypename(value: unknown, typenameAlias: string): string | undefined {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record[typenameAlias] === 'string') {
+    return record[typenameAlias] as string;
+  }
+  if (typeof record.__typename === 'string') {
+    return record.__typename;
+  }
+  return undefined;
+}
+
 function stripAlongSelection(
   value: unknown,
   schema: GraphQLSchema,
@@ -108,10 +130,19 @@ function stripAlongSelection(
   selections: readonly SelectionNode[],
   keyAliasPrefix: string,
   typenameAlias: string,
+  fragments: Record<string, FragmentDefinitionNode>,
 ): unknown {
   if (Array.isArray(value)) {
     return value.map(entry =>
-      stripAlongSelection(entry, schema, parentType, selections, keyAliasPrefix, typenameAlias),
+      stripAlongSelection(
+        entry,
+        schema,
+        parentType,
+        selections,
+        keyAliasPrefix,
+        typenameAlias,
+        fragments,
+      ),
     );
   }
   if (typeof value !== 'object' || value == null || !parentType) {
@@ -132,6 +163,30 @@ function stripAlongSelection(
   }
 
   for (const selection of selections) {
+    if (selection.kind === Kind.FRAGMENT_SPREAD) {
+      const frag = fragments[selection.name.value];
+      if (!frag?.selectionSet) {
+        continue;
+      }
+      const typeCond = frag.typeCondition?.name.value;
+      const narrowed =
+        typeCond && isObjectType(schema.getType(typeCond))
+          ? (schema.getType(typeCond) as GraphQLObjectType)
+          : parentType;
+      const nested = stripAlongSelection(
+        cleaned,
+        schema,
+        narrowed,
+        frag.selectionSet.selections,
+        keyAliasPrefix,
+        typenameAlias,
+        fragments,
+      );
+      if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+        Object.assign(cleaned, nested);
+      }
+      continue;
+    }
     if (selection.kind === Kind.INLINE_FRAGMENT && selection.selectionSet) {
       const typeCond = selection.typeCondition?.name.value;
       const narrowed =
@@ -145,6 +200,7 @@ function stripAlongSelection(
         selection.selectionSet.selections,
         keyAliasPrefix,
         typenameAlias,
+        fragments,
       );
       if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
         Object.assign(cleaned, nested);
@@ -172,6 +228,7 @@ function stripAlongSelection(
       selection.selectionSet?.selections,
       keyAliasPrefix,
       typenameAlias,
+      fragments,
     );
   }
 
@@ -185,6 +242,7 @@ function stripValueForOutputType(
   selections: readonly SelectionNode[] | undefined,
   keyAliasPrefix: string,
   typenameAlias: string,
+  fragments: Record<string, FragmentDefinitionNode>,
 ): unknown {
   if (value == null) {
     return value;
@@ -202,6 +260,7 @@ function stripValueForOutputType(
         selections,
         keyAliasPrefix,
         typenameAlias,
+        fragments,
       ),
     );
   }
@@ -213,21 +272,34 @@ function stripValueForOutputType(
     if (!selections?.length) {
       return walkAllPlainObjects(value, keyAliasPrefix, typenameAlias);
     }
-    const typename =
-      value && typeof value === 'object'
-        ? (value as { __typename?: string }).__typename
-        : undefined;
+    const typename = resolveConcreteTypename(value, typenameAlias);
     const concrete =
       typeof typename === 'string' && isObjectType(schema.getType(typename))
         ? (schema.getType(typename) as GraphQLObjectType)
         : null;
-    return stripAlongSelection(value, schema, concrete, selections, keyAliasPrefix, typenameAlias);
+    return stripAlongSelection(
+      value,
+      schema,
+      concrete,
+      selections,
+      keyAliasPrefix,
+      typenameAlias,
+      fragments,
+    );
   }
   if (isObjectType(nullable)) {
     if (!selections?.length) {
       return walkAllPlainObjects(value, keyAliasPrefix, typenameAlias);
     }
-    return stripAlongSelection(value, schema, nullable, selections, keyAliasPrefix, typenameAlias);
+    return stripAlongSelection(
+      value,
+      schema,
+      nullable,
+      selections,
+      keyAliasPrefix,
+      typenameAlias,
+      fragments,
+    );
   }
   return value;
 }

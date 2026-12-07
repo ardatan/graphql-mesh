@@ -306,7 +306,7 @@ describe('gateway @pubsubPublish key inject (GM-183)', () => {
             createProduct: {
               id: '7',
               name: 'Gadget',
-              __pubsubPublishKey_Product__id: '7',
+              __pubsubPublishKey_7_Product_id: '7',
             },
           },
         };

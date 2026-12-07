@@ -1,6 +1,7 @@
 import type {
   DocumentNode,
   FieldNode,
+  FragmentDefinitionNode,
   GraphQLSchema,
   InlineFragmentNode,
   SelectionNode,
@@ -28,6 +29,46 @@ import { getStitchingInfo } from '../../getStitchingInfo.js';
 export const PUBSUB_PUBLISH_KEY_ALIAS_PREFIX = '__pubsubPublishKey_';
 /** Aliased `__typename` injected for abstract/concrete key materialization. */
 export const PUBSUB_PUBLISH_TYPENAME_ALIAS = '__pubsubPublishTypename';
+
+/**
+ * Encode a top-level injected key alias.
+ * Uses `len_typeName_field` (valid GraphQL Name chars) so type names that end
+ * with `_` cannot shift the field name the way `Type__field` could.
+ */
+export function encodePubSubPublishKeyAlias(
+  keyAliasPrefix: string,
+  typeName: string,
+  fieldName: string,
+): string {
+  return `${keyAliasPrefix}${typeName.length}_${typeName}_${fieldName}`;
+}
+
+/** Decode a top-level injected key alias into its GraphQL field name, or null. */
+export function decodePubSubPublishKeyAlias(key: string, keyAliasPrefix: string): string | null {
+  if (!key.startsWith(keyAliasPrefix)) {
+    return null;
+  }
+  const rest = key.slice(keyAliasPrefix.length);
+  const firstSep = rest.indexOf('_');
+  if (firstSep <= 0) {
+    // Nested aliases: `__pubsubPublishKey_<field>` (no type segment).
+    return /^[_A-Za-z]\w*$/.test(rest) ? rest : null;
+  }
+  const lenStr = rest.slice(0, firstSep);
+  if (!/^\d+$/.test(lenStr)) {
+    // Nested aliases whose field name contains `_`.
+    return /^[_A-Za-z]\w*$/.test(rest) ? rest : null;
+  }
+  const len = Number(lenStr);
+  if (!Number.isInteger(len) || len <= 0) {
+    return null;
+  }
+  const afterLen = rest.slice(firstSep + 1);
+  if (afterLen.length < len + 1 || afterLen[len] !== '_') {
+    return null;
+  }
+  return afterLen.slice(len + 1) || null;
+}
 
 export type PubSubEntityResolutionMap = Map<string, Record<string, SelectionSetNode>>;
 
@@ -220,7 +261,7 @@ function selectionSetToPaths(selectionSet: SelectionSetNode, prefix: string[] = 
 
 /**
  * Top-level source field names from a simple pubsub JSONSelection object
- * (`{ id title: name }` → `id`, `name`). Skips `$args` / `$context` style paths.
+ * (`{ id title: name }` -> `id`, `name`). Skips `$args` / `$context` style paths.
  */
 export function sourceFieldsFromPubSubSelection(selection: string | undefined): string[] {
   if (selection == null || selection === '') {
@@ -281,7 +322,7 @@ function buildKeyPathFieldNodes(
     const fields: FieldNode[] = [];
     for (const [fieldName, child] of node.children) {
       const alias = isTopLevel
-        ? `${keyAliasPrefix}${typeName}__${fieldName}`
+        ? encodePubSubPublishKeyAlias(keyAliasPrefix, typeName, fieldName)
         : `${keyAliasPrefix}${fieldName}`;
       if (isTopLevel && existingAliases?.has(alias)) {
         continue;
@@ -389,8 +430,16 @@ export function buildPubSubPublishKeyHints(
           }
           const extras = sourceFieldsFromPubSubSelection(pub.selection);
           if (extras.length) {
-            const prev = extraFieldsByReturnType.get(concreteName) ?? [];
-            extraFieldsByReturnType.set(concreteName, [...new Set([...prev, ...extras])]);
+            const concreteType = schema.getType(concreteName);
+            const concreteFields =
+              concreteType && 'getFields' in concreteType ? concreteType.getFields() : null;
+            const validExtras = concreteFields
+              ? extras.filter(name => concreteFields[name] != null)
+              : extras;
+            if (validExtras.length) {
+              const prev = extraFieldsByReturnType.get(concreteName) ?? [];
+              extraFieldsByReturnType.set(concreteName, [...new Set([...prev, ...validExtras])]);
+            }
           }
         }
       }
@@ -444,6 +493,9 @@ export function injectPubSubPublishKeyFields(
 
   const typeInfo = new TypeInfo(schema);
   let changed = false;
+  // Only inject keys for the concrete return types of the current
+  // `@pubsubPublish` field (not nested entity selections under that return).
+  const publishReturnStack: Array<Set<string> | null> = [];
 
   const pathsForType = (typeName: string): string[][] => {
     const paths: string[][] = [];
@@ -459,6 +511,16 @@ export function injectPubSubPublishKeyFields(
     return paths;
   };
 
+  const currentPublishReturns = (): Set<string> | null => {
+    for (let i = publishReturnStack.length - 1; i >= 0; i--) {
+      const entry = publishReturnStack[i];
+      if (entry) {
+        return entry;
+      }
+    }
+    return null;
+  };
+
   const nextDoc = visit(
     document,
     visitWithTypeInfo(typeInfo, {
@@ -470,14 +532,46 @@ export function injectPubSubPublishKeyFields(
           return undefined;
         },
       },
+      Field: {
+        enter() {
+          const fieldDef = typeInfo.getFieldDef();
+          let returns: Set<string> | null = null;
+          if (fieldDef) {
+            const publishes = getDirectiveExtensions<{
+              pubsubPublish: { pubsubTopic?: string };
+            }>(fieldDef)?.pubsubPublish;
+            if (publishes?.some(p => p?.pubsubTopic)) {
+              const returnType = getNamedType(fieldDef.type);
+              returns = new Set(
+                isAbstractType(returnType)
+                  ? schema.getPossibleTypes(returnType).map(t => t.name)
+                  : [returnType.name],
+              );
+            }
+          }
+          publishReturnStack.push(returns);
+          return undefined;
+        },
+        leave() {
+          publishReturnStack.pop();
+          return undefined;
+        },
+      },
       SelectionSet: {
         leave(node) {
+          const allowedReturns = currentPublishReturns();
+          if (!allowedReturns) {
+            return undefined;
+          }
           const parentType = typeInfo.getParentType();
           if (!parentType || rootTypeNames.has(parentType.name)) {
             return undefined;
           }
 
           if (isObjectType(parentType)) {
+            if (!allowedReturns.has(parentType.name)) {
+              return undefined;
+            }
             const neededPaths = pathsForType(parentType.name).filter(path => {
               if (path.length === 1 && hasUnconditionalUnaliasedField(node.selections, path[0]!)) {
                 return false;
@@ -513,6 +607,9 @@ export function injectPubSubPublishKeyFields(
             const possibleTypes = schema.getPossibleTypes(parentType);
             const extraFragments: InlineFragmentNode[] = [];
             for (const concrete of possibleTypes) {
+              if (!allowedReturns.has(concrete.name)) {
+                continue;
+              }
               const neededPaths = pathsForType(concrete.name);
               if (!neededPaths.length) {
                 continue;
@@ -585,16 +682,16 @@ export function materializeInjectedPubSubKeys(
   for (const key of Object.keys(record)) {
     out[key] = materializeInjectedPubSubKeys(record[key], keyAliasPrefix, typenameAlias);
   }
-  if (typeof record[typenameAlias] === 'string' && out.__typename == null) {
+  // Prefer the gateway-injected typename over a client response alias that
+  // reuses the `__typename` response key (for example `__typename: id`).
+  if (typeof record[typenameAlias] === 'string') {
     out.__typename = record[typenameAlias];
   }
   for (const key of Object.keys(record)) {
     if (!key.startsWith(keyAliasPrefix)) {
       continue;
     }
-    const rest = key.slice(keyAliasPrefix.length);
-    const sep = rest.indexOf('__');
-    const fieldName = sep >= 0 ? rest.slice(sep + 2) : rest;
+    const fieldName = decodePubSubPublishKeyAlias(key, keyAliasPrefix);
     if (!fieldName) {
       continue;
     }
@@ -681,6 +778,52 @@ function projectSelectionSetLocal(data: unknown, selectionSet: SelectionSetNode)
   return projected;
 }
 
+function mutationDocumentHasDeferOrStream(
+  document: DocumentNode,
+  operationName?: string | null,
+): boolean {
+  const operation = getOperationAST(document, operationName ?? undefined);
+  if (!operation || operation.operation !== 'mutation') {
+    return false;
+  }
+  const fragments = new Map<string, FragmentDefinitionNode>();
+  for (const def of document.definitions) {
+    if (def.kind === Kind.FRAGMENT_DEFINITION) {
+      fragments.set(def.name.value, def);
+    }
+  }
+  const visitedFrags = new Set<string>();
+  const stack = [...operation.selectionSet.selections];
+  const hasIncremental = (directives: readonly { name: { value: string } }[] | undefined) =>
+    directives?.some(d => d.name.value === 'defer' || d.name.value === 'stream') === true;
+  if (hasIncremental(operation.directives)) {
+    return true;
+  }
+  while (stack.length) {
+    const sel = stack.pop()!;
+    if (hasIncremental('directives' in sel ? sel.directives : undefined)) {
+      return true;
+    }
+    if ((sel.kind === Kind.FIELD || sel.kind === Kind.INLINE_FRAGMENT) && sel.selectionSet) {
+      stack.push(...sel.selectionSet.selections);
+    } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+      const name = sel.name.value;
+      if (visitedFrags.has(name)) {
+        continue;
+      }
+      visitedFrags.add(name);
+      const frag = fragments.get(name);
+      if (frag) {
+        if (hasIncremental(frag.directives)) {
+          return true;
+        }
+        stack.push(...frag.selectionSet.selections);
+      }
+    }
+  }
+  return false;
+}
+
 export function preparePubSubPublishRequest(
   schema: GraphQLSchema,
   request: ExecutionRequest,
@@ -689,6 +832,19 @@ export function preparePubSubPublishRequest(
   request: ExecutionRequest;
   inject: InjectPubSubPublishKeysResult;
 } {
+  // Skip key injection for incremental mutations: the wrapper returns
+  // AsyncIterable results without stripping, so aliases would leak to clients.
+  if (mutationDocumentHasDeferOrStream(request.document, request.operationName)) {
+    return {
+      request,
+      inject: {
+        document: request.document,
+        didInject: false,
+        keyAliasPrefix: PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
+        typenameAlias: PUBSUB_PUBLISH_TYPENAME_ALIAS,
+      },
+    };
+  }
   const hints = buildPubSubPublishKeyHints(schema, entityResolutionMap);
   const inject = injectPubSubPublishKeyFields(
     request.document,

@@ -141,6 +141,47 @@ type PublishInjectContext = {
   typenameAlias: string;
 };
 
+function resolvePublishTypename(value: unknown, typenameAlias: string): string | undefined {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  // Prefer the collision-safe injected typename over a client `__typename` alias.
+  if (typeof record[typenameAlias] === 'string') {
+    return record[typenameAlias] as string;
+  }
+  if (typeof record.__typename === 'string') {
+    return record.__typename;
+  }
+  return undefined;
+}
+
+function projectKeyedPublishPayload(
+  meta: PubsubPublishMetadata,
+  value: unknown,
+  injectCtx: PublishInjectContext,
+): unknown {
+  if (Array.isArray(value)) {
+    // Keep one event with the same list shape; pick keys per item typename.
+    return value.map(entry => projectKeyedPublishPayload(meta, entry, injectCtx));
+  }
+  const typename = resolvePublishTypename(value, injectCtx.typenameAlias);
+  const entityInfo =
+    (typeof typename === 'string' ? meta.entityInfoByTypename?.get(typename) : undefined) ??
+    meta.entityInfo;
+  if (entityInfo && Object.keys(entityInfo).length) {
+    // Gateway keys-only stub when selection is omitted and keys are known.
+    // Subscribe hydrateEventPayload fills the rest on the stitch backbone.
+    return projectPubSubKeyStub(
+      value,
+      entityInfo,
+      injectCtx.keyAliasPrefix,
+      injectCtx.typenameAlias,
+    );
+  }
+  return materializeInjectedPubSubKeys(value, injectCtx.keyAliasPrefix, injectCtx.typenameAlias);
+}
+
 function firePubSubPublish(
   meta: PubsubPublishMetadata,
   value: unknown,
@@ -173,26 +214,7 @@ function firePubSubPublish(
         env: process.env,
       });
     } else {
-      const typename =
-        materialized && typeof materialized === 'object'
-          ? ((materialized as { __typename?: string }).__typename ??
-            (materialized as Record<string, unknown>)[injectCtx.typenameAlias])
-          : undefined;
-      const entityInfo =
-        (typeof typename === 'string' ? meta.entityInfoByTypename?.get(typename) : undefined) ??
-        meta.entityInfo;
-      if (entityInfo && Object.keys(entityInfo).length) {
-        // Gateway keys-only stub when selection is omitted and keys are known.
-        // Subscribe hydrateEventPayload fills the rest on the stitch backbone.
-        payload = projectPubSubKeyStub(
-          materialized,
-          entityInfo,
-          injectCtx.keyAliasPrefix,
-          injectCtx.typenameAlias,
-        );
-      } else {
-        payload = materialized;
-      }
+      payload = projectKeyedPublishPayload(meta, materialized, injectCtx);
     }
     const maybePromise = pubsub.publish(topic, payload);
     if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
@@ -294,11 +316,7 @@ function visitPublishValue(
     return;
   }
   if (isAbstractType(nullableType)) {
-    const typename =
-      value && typeof value === 'object'
-        ? ((value as { __typename?: string }).__typename ??
-          (value as Record<string, unknown>)[runtime.injectCtx.typenameAlias])
-        : undefined;
+    const typename = resolvePublishTypename(value, runtime.injectCtx.typenameAlias);
     const concrete =
       typeof typename === 'string' ? runtime.schema.getType(typename as string) : null;
     if (!isObjectType(concrete)) {

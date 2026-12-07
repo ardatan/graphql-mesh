@@ -42,6 +42,8 @@ export { evaluateRunIf, flattenConditionsToRunIf, orRunIf } from './runIf.js';
 export {
   buildPubSubEntityResolutionMap,
   buildPubSubPublishKeyHints,
+  decodePubSubPublishKeyAlias,
+  encodePubSubPublishKeyAlias,
   injectPubSubPublishKeyFields,
   materializeInjectedPubSubKeys,
   preparePubSubPublishRequest,
