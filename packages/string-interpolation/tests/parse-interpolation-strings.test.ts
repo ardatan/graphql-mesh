@@ -382,6 +382,21 @@ describe('parseInterpolationStrings', () => {
     ).toBe('public');
 
     // Full method chains share JSONSelection `evalPath` (not only ->first/last/size).
+    // Connect queryParams methods also live here via the same evalPath / shared package.
+    expect(
+      stringInterpolator.parse('{$args.ids->joinNotNull(",")}', {
+        args: { ids: ['a', null, 'b'] },
+      }),
+    ).toBe('a,b');
+    expect(stringInterpolator.parse('{$args.flag->jsonStringify()}', { args: { flag: true } })).toBe(
+      'true',
+    );
+    expect(stringInterpolator.parse('{$args.n->toString()}', { args: { n: 7 } })).toBe('7');
+    expect(
+      stringInterpolator.parse('{$args.flag->match([true, "yes"], [@, "no"])}', {
+        args: { flag: false },
+      }),
+    ).toBe('no');
     expect(
       stringInterpolator.parse('{$args.reference->split("/")->get(1)}', {
         args: { reference: 'Patient/abc' },

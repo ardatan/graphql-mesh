@@ -26,7 +26,6 @@ import { process } from '@graphql-mesh/cross-helpers';
 import {
   applySelection,
   evalConnectorsVarExpr,
-  evalMatchMethod,
   evalPath,
   lookupVar,
   type ConnectSelectionExtras,
@@ -581,47 +580,18 @@ function evalQueryParamExpr(
     context: any;
   },
 ): any {
-  if (expr.startsWith('$(') && expr.endsWith(')')) {
-    try {
-      return JSON.parse(expr.slice(2, -1));
-    } catch {
-      return expr.slice(2, -1);
-    }
+  const trimmed = expr.trim();
+  // Mesh / Connectors braced templates: Connect `resolveTemplate` (shared
+  // interpolator + optional path encoding). Unbraced `$args…->joinNotNull` /
+  // `->match` / `->jsonStringify` / `->toString` share json-selection.
+  if (trimmed.includes('{')) {
+    return resolveTemplate(trimmed, { ...vars, config: {} });
   }
-  // Mesh / Connectors templates: `{root.$request.query.x}`, `{$this.id}`, …
-  if (expr.includes('{')) {
-    return resolveTemplate(expr, { ...vars, config: {} });
+  if (trimmed.startsWith('$')) {
+    return evalConnectorsVarExpr(trimmed, vars);
   }
-  // Support a small method subset used in emitted Connectors mappings, e.g.
-  // `$args.id__in->joinNotNull(",")`
-  const methodMatch = expr.match(/^(.*?)->([A-Za-z_][\w]*)\((.*)\)$/);
-  if (methodMatch) {
-    const left = evalQueryParamExpr(methodMatch[1].trim(), vars);
-    const method = methodMatch[2];
-    const rawArgs = methodMatch[3].trim();
-    if (method === 'match') {
-      return evalMatchMethod(left, rawArgs, vars.args || {}, {});
-    }
-    if (method === 'joinNotNull') {
-      // Only arrays are joined; objects fall through for qs object serialization.
-      if (!Array.isArray(left)) {
-        return left;
-      }
-      const sepMatch = rawArgs.match(/^["'](.*)["']$/);
-      const sep = sepMatch ? sepMatch[1] : ',';
-      return left.filter(v => v != null).join(sep);
-    }
-    if (method === 'jsonStringify') {
-      return JSON.stringify(left);
-    }
-    if (method === 'toString') {
-      return left == null ? '' : String(left);
-    }
-  }
-  if (expr.startsWith('$')) {
-    return lookupVar(expr, vars);
-  }
-  return expr.replace(/^["']|["']$/g, '');
+  // Static query param literals may be quoted in emitted mappings.
+  return trimmed.replace(/^["']|["']$/g, '');
 }
 
 /**

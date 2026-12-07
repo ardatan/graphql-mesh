@@ -512,6 +512,61 @@ describe('Federation Connectors queryParams / qs bake', () => {
     expect(urls[0]).not.toContain('ids%5B%5D%5B0%5D');
   });
 
+  it('evaluates shared queryParams methods via json-selection', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "api", http: { baseURL: "http://localhost:3000" }) {
+        query: Query
+      }
+
+      type Query {
+        search(ids: [String], flag: Boolean, n: Int): [Pet]
+          @connect(
+            source: "api"
+            http: {
+              GET: "/search"
+              queryParams: """
+                {
+                  ids: $args.ids->joinNotNull(",")
+                  flag: $args.flag->jsonStringify()
+                  n: $args.n->toString()
+                  label: $args.flag->match([true, "yes"], [@, "no"])
+                }
+              """
+            }
+            selection: "name"
+          )
+      }
+
+      type Pet {
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([{ name: 'Bob' }]);
+      }) as any,
+    });
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          search(ids: ["a", null, "b"], flag: true, n: 7) {
+            name
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    const decoded = decodeURIComponent(urls[0]);
+    expect(decoded).toContain('ids=a,b');
+    expect(decoded).toContain('flag=true');
+    expect(decoded).toContain('n=7');
+    expect(decoded).toContain('label=yes');
+  });
+
   it('preserves qs charset for pre-bracketed keys', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `
