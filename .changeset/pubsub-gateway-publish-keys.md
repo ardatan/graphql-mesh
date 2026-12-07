@@ -17,15 +17,33 @@ Gateway `@pubsubPublish` injects discoverable entity key fields into the mutatio
 No directive or pubsub spec change. Mesh v0 `getMesh` / Gateway consumers keep the same operations and topics.
 
 ```graphql
-# Before (gateway): client selects only name; bus got { name } (or incomplete selection)
-mutation { updateProduct(name: "Gadget") { name } }
+type Product @key(fields: "id") {
+  id: ID!
+  name: String!
+  description: String
+}
+
+type Mutation {
+  createProduct(name: String!): Product!
+    @pubsubPublish(pubsubTopic: "product_added")
+}
+
+type Subscription {
+  productAdded: Product!
+    @pubsubOperation(pubsubTopic: "product_added")
+}
+
+# Before (gateway): client selects only name; bus had no id
+mutation { createProduct(name: "Gadget") { name } }
 # bus: { name: "Gadget" }
 
-# After (gateway, Product @key(fields: "id")): bus is a key stub; client response unchanged
-mutation { updateProduct(name: "Gadget") { name } }
-# client: { updateProduct: { name: "Gadget" } }
+# After: runtime injects id for publish, strips it from the client response
+mutation { createProduct(name: "Gadget") { name } }
+# client: { createProduct: { name: "Gadget" } }
 # bus: { id: "7" }
-# subscription hydrateEventPayload fills name / other fields
+# subscription { productAdded { description } } hydrates description via entity resolution
 ```
+
+Dynamic topics use field args on the topic string (`product_updated.{$args.id}`); `filterBy` is not required when each entity has its own topic.
 
 Non-keyed return types keep the previous full field value when `selection` is omitted. Prefer keys on the bus and hydrate on subscribe for federated / stitched graphs; use explicit `selection` when the bus must carry non-key leaves without hydration.
