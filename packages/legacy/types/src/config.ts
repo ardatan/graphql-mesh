@@ -1538,8 +1538,9 @@ export interface RateLimitTransformConfig {
   identifier: string;
   /**
    * Optional error message when the rate limit is exceeded. Supports the same Mesh braced templates
-   * as `identifier`, plus `{id}` / `{$id}` for the resolved identity. Defaults to
-   * `Rate limit of "Type.field" exceeded for "{id}"`.
+   * as `identifier`, with args, context, env, request headers and fallbacks. Select explicit safe
+   * fields such as `Too many searches for {$args.q}` because the message is client-facing.
+   * Defaults to `Rate limit of "Type.field" exceeded`, without exposing the bucket key.
    */
   message?: string;
 }

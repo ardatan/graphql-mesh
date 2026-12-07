@@ -4183,7 +4183,7 @@
         },
         "message": {
           "type": "string",
-          "description": "Optional error message when the rate limit is exceeded. Supports the same Mesh braced templates\nas `identifier`, plus `{id}` / `{$id}` for the resolved identity. Defaults to\n`Rate limit of \"Type.field\" exceeded for \"{id}\"`."
+          "description": "Optional error message when the rate limit is exceeded. Supports the same Mesh braced templates\nas `identifier`, with args, context, env, request headers and fallbacks. Select explicit safe\nfields such as `Too many searches for {$args.q}` because the message is client-facing.\nDefaults to `Rate limit of \"Type.field\" exceeded`, without exposing the bucket key."
         }
       },
       "required": ["type", "field", "max", "ttl", "identifier"]

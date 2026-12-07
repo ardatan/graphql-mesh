@@ -39,16 +39,11 @@ function defaultIdentify(context: any): string {
   );
 }
 
-function buildInterpolatorData(
-  context: any,
-  args: Record<string, unknown> = {},
-  extra: Record<string, unknown> = {},
-) {
+function buildInterpolatorData(context: any, args: Record<string, unknown> = {}) {
   return {
     context,
     env: process.env,
     args,
-    ...extra,
   };
 }
 
@@ -61,20 +56,11 @@ export default function useMeshRateLimit({
   return useRateLimiter({
     identifyFn: (context: any) => defaultIdentify(context),
     store: new RateLimitMeshStore(cache),
-    interpolateMessage: (message, identifier, params) =>
-      stringInterpolator.parse(
-        message,
-        buildInterpolatorData(params.context, params.args ?? {}, {
-          ...params,
-          id: identifier,
-          $id: identifier,
-          identifier,
-        }),
-      ),
+    interpolateMessage: (message, ...[, params]) =>
+      stringInterpolator.parse(message, buildInterpolatorData(params.context, params.args)),
     configByField: config.map(origConfig => {
       const message =
-        origConfig.message ??
-        `Rate limit of "${origConfig.type}.${origConfig.field}" exceeded for "{id}"`;
+        origConfig.message ?? `Rate limit of "${origConfig.type}.${origConfig.field}" exceeded`;
       return {
         type: origConfig.type,
         field: origConfig.field,

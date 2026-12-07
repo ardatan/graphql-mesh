@@ -82,7 +82,7 @@ describe('Rate Limit Plugin', () => {
     expect(numberOfCalls).toBe(5);
     expect(result.data?.foo).toBeFalsy();
     const firstError = result.errors?.[0];
-    expect(firstError.message).toBe('Rate limit of "Query.foo" exceeded for "1"');
+    expect(firstError.message).toBe('Rate limit of "Query.foo" exceeded');
     expect(firstError.path).toEqual(['foo']);
   });
   it('should reset tokens when the ttl is expired', async () => {
@@ -216,7 +216,7 @@ describe('Rate Limit Plugin', () => {
 
       expect(resultFails.data?.foo).toBeFalsy();
       const firstError = resultFails.errors?.[0];
-      expect(firstError.message).toBe(`Rate limit of "Query.foo" exceeded for "User${i}"`);
+      expect(firstError.message).toBe('Rate limit of "Query.foo" exceeded');
       expect(firstError.path).toEqual(['foo']);
     }
 
@@ -276,7 +276,7 @@ describe('Rate Limit Plugin', () => {
 
     await executeQuery();
     const result = await executeQuery();
-    expect(result.errors?.[0]?.message).toBe(`Rate limit of "Query.foo" exceeded for "MYUSER"`);
+    expect(result.errors?.[0]?.message).toBe('Rate limit of "Query.foo" exceeded');
   });
 
   it('should accept $context identifiers alongside legacy {context.*}', async () => {
@@ -328,9 +328,7 @@ describe('Rate Limit Plugin', () => {
     expect(await executeQuery()).toEqual({ data: { foo: 'bar' } });
     const limited = await executeQuery();
     expect(limited.data?.foo).toBeFalsy();
-    expect(limited.errors?.[0]?.message).toBe(
-      'Rate limit of "Query.foo" exceeded for "dollar-user"',
-    );
+    expect(limited.errors?.[0]?.message).toBe('Rate limit of "Query.foo" exceeded');
   });
 
   it('should bucket by $request.headers...->first and support ?? fallbacks', async () => {
@@ -385,23 +383,18 @@ describe('Rate Limit Plugin', () => {
     expect(await executeWithHeaders(authHeaders)).toEqual({ data: { foo: 'bar' } });
     const limitedAuth = await executeWithHeaders(authHeaders);
     expect(limitedAuth.data?.foo).toBeFalsy();
-    expect(limitedAuth.errors?.[0]?.message).toBe(
-      'Rate limit of "Query.foo" exceeded for "Bearer tenant-a"',
-    );
+    expect(limitedAuth.errors?.[0]?.message).toBe('Rate limit of "Query.foo" exceeded');
+    expect(JSON.stringify(limitedAuth)).not.toContain('Bearer tenant-a');
 
     const forwardedHeaders = new Headers({ 'x-forwarded-for': '203.0.113.10' });
     expect(await executeWithHeaders(forwardedHeaders)).toEqual({ data: { foo: 'bar' } });
     const limitedForwarded = await executeWithHeaders(forwardedHeaders);
-    expect(limitedForwarded.errors?.[0]?.message).toBe(
-      'Rate limit of "Query.foo" exceeded for "203.0.113.10"',
-    );
+    expect(limitedForwarded.errors?.[0]?.message).toBe('Rate limit of "Query.foo" exceeded');
 
     const emptyHeaders = new Headers();
     expect(await executeWithHeaders(emptyHeaders)).toEqual({ data: { foo: 'bar' } });
     const limitedAnonymous = await executeWithHeaders(emptyHeaders);
-    expect(limitedAnonymous.errors?.[0]?.message).toBe(
-      'Rate limit of "Query.foo" exceeded for "anonymous"',
-    );
+    expect(limitedAnonymous.errors?.[0]?.message).toBe('Rate limit of "Query.foo" exceeded');
   });
 
   it('should include $args in the identifier bucket key', async () => {
@@ -455,19 +448,48 @@ describe('Rate Limit Plugin', () => {
     expect(await executeQuery('a')).toEqual({ data: { foo: 'bar' } });
     const limitedA = await executeQuery('a');
     expect(limitedA.data?.foo).toBeFalsy();
-    expect(limitedA.errors?.[0]?.message).toBe(
-      'Rate limit of "Query.foo" exceeded for "viewer-1:a"',
-    );
+    expect(limitedA.errors?.[0]?.message).toBe('Rate limit of "Query.foo" exceeded');
 
     expect(await executeQuery('b')).toEqual({ data: { foo: 'bar' } });
   });
 
-  it('should interpolate a custom message with {$id} and shared templates', async () => {
+  it.each([
+    {
+      name: 'Fetch request headers',
+      context: {
+        request: new Request('http://localhost/graphql', {
+          headers: { authorization: 'Bearer private-token', 'x-public-label': 'catalog' },
+        }),
+        tenant: 'acme',
+      },
+      label: 'catalog',
+      tenant: 'acme',
+    },
+    {
+      name: 'legacy header arrays',
+      context: {
+        headers: { authorization: ['Bearer private-token'], 'X-Public-Label': ['store'] },
+        tenant: '',
+      },
+      label: 'store',
+      tenant: '',
+    },
+    {
+      name: 'missing public header',
+      context: {
+        request: new Request('http://localhost/graphql', {
+          headers: { authorization: 'Bearer private-token' },
+        }),
+      },
+      label: 'public',
+      tenant: 'none',
+    },
+  ])('interpolates args and $name in a custom message', async ({ context, label, tenant }) => {
     using cache = new InMemoryLRUCache();
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Query {
-          foo: String
+          foo(q: String!): String
         }
       `,
       resolvers: {
@@ -487,8 +509,9 @@ describe('Rate Limit Plugin', () => {
               field: 'foo',
               max: 1,
               ttl: 5000,
-              identifier: '{$context.userId}',
-              message: 'Too many calls for {$id} (tenant {$context.tenant ?? "none"})',
+              identifier: '{$request.headers.authorization->first}:{$args.q}',
+              message:
+                'Too many searches for {$args.q} on {$request.headers["x-public-label"]->first ?? "public"} (tenant {$context.tenant ?! "none"})',
             },
           ],
           cache,
@@ -496,22 +519,70 @@ describe('Rate Limit Plugin', () => {
       ],
     });
     const executeQuery = async () => {
-      const { schema, execute, parse, contextFactory } = getEnveloped({
-        userId: 'msg-user',
-        tenant: 'acme',
-      });
+      const { schema, execute, parse, contextFactory } = getEnveloped(context);
       return execute({
         schema,
         document: parse(/* GraphQL */ `
-          {
-            foo
+          query ($q: String!) {
+            foo(q: $q)
           }
         `),
+        variableValues: { q: 'guitars' },
         contextValue: await contextFactory(),
       });
     };
     expect(await executeQuery()).toEqual({ data: { foo: 'bar' } });
     const limited = await executeQuery();
-    expect(limited.errors?.[0]?.message).toBe('Too many calls for msg-user (tenant acme)');
+    expect(limited.errors?.[0]?.message).toBe(
+      `Too many searches for guitars on ${label} (tenant ${tenant})`,
+    );
+    expect(JSON.stringify(limited)).not.toContain('private-token');
+  });
+
+  it('does not expose the bucket key as a special message variable', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          foo: String
+        }
+      `,
+      resolvers: { Query: { foo: () => 'bar' } },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          config: [
+            {
+              type: 'Query',
+              field: 'foo',
+              max: 1,
+              ttl: 5000,
+              identifier: '{$request.headers.authorization->first}',
+              message: '{$id ?? "hidden"}:{$identifier ?? "hidden"}:{id}:{identifier}',
+            },
+          ],
+          cache,
+        }),
+      ],
+    });
+    const executeQuery = async () => {
+      const { schema, execute, contextFactory } = getEnveloped({
+        request: new Request('http://localhost/graphql', {
+          headers: { authorization: 'Bearer private-token' },
+        }),
+      });
+      return execute({
+        schema,
+        document: parse('{ foo }'),
+        contextValue: await contextFactory(),
+      });
+    };
+    expect(await executeQuery()).toEqual({ data: { foo: 'bar' } });
+    const limited = await executeQuery();
+    expect(limited.errors?.[0]?.message).toBe('hidden:hidden::');
+    expect(JSON.stringify(limited)).not.toContain('private-token');
   });
 });

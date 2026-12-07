@@ -8,7 +8,7 @@ Rate-limit identity and message templates use the shared Mesh string interpolato
 
 ### Migration
 
-No breaking changes. Legacy `{context.x}` / `{args.x}` templates and `@rateLimit(identityArgs:)` keep working. Prefer:
+Legacy `{context.x}` / `{args.x}` identifier templates and `@rateLimit(identityArgs:)` keep working. Prefer:
 
 ```yaml
 # Before
@@ -16,7 +16,7 @@ identifier: '{context.userId}'
 
 # After
 identifier: '{$request.headers.authorization->first ?? $request.headers["x-forwarded-for"]->first}:{$args.id}'
-message: 'Too many calls for {$id}'
+message: 'Too many calls for {$args.id}'
 ```
 
 ```graphql
@@ -28,6 +28,8 @@ message: 'Too many calls for {$id}'
   max: 10
   window: "1s"
   identifier: "{$request.headers.authorization->first ?? $request.headers['x-forwarded-for']->first}:{$args.q}"
-  message: "Too many searches for {$id}"
+  message: "Too many searches for {$args.q}"
 )
 ```
+
+Messages use the same args, context, env and request header interpolation as identifiers, including `??` / `?!` fallbacks. Select explicit safe values for this client-facing text. The resolved bucket key is not available as a special message variable, and the default error no longer echoes it. Replace message templates that used `{id}` with an explicit safe field such as `{$args.id}`.
