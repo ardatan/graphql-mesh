@@ -2,10 +2,10 @@ import { Kind, visit, type GraphQLSchema } from 'graphql';
 import { LegacyLogger, Logger } from '@graphql-hive/logger';
 import { type YamlConfig } from '@graphql-mesh/types';
 import { getInContextSDK, RESOLVE_TO_DIRECTIVE_DEF } from '@graphql-mesh/utils';
-import { createDefaultExecutor, type SubschemaConfig } from '@graphql-tools/delegate';
+import { type SubschemaConfig } from '@graphql-tools/delegate';
 import { getStitchedSchemaFromSupergraphSdl } from '@graphql-tools/federation';
 import { mergeTypeDefs } from '@graphql-tools/merge';
-import { getBackboneExecutorBySchema } from '@graphql-tools/stitch';
+import { getBackboneExecutorBySchema, getStitchingInfo } from '@graphql-tools/stitch';
 import { stitchingDirectives } from '@graphql-tools/stitching-directives';
 import {
   asArray,
@@ -201,18 +201,13 @@ export const handleFederationSupergraph = function ({
     }
     return subgraph;
   }
-  const overrideLabels = ((
-    executableUnifiedGraph.extensions?.stitchingInfo as
-      { overrideLabels?: ReadonlySet<string> | readonly string[] } | undefined
-  )?.overrideLabels ?? executableUnifiedGraph.extensions?.overrideLabels) as
-    Set<string> | readonly string[] | undefined;
-
   // @pubsubPublish is Mesh/fusion concern: wrap the backbone executor (do not
   // mapSchema Mutation fields - that replaces the schema and drops attach).
-  const backboneOrSchema =
-    getBackboneExecutorBySchema(executableUnifiedGraph) ??
-    createDefaultExecutor(executableUnifiedGraph);
-  const executor = wrapExecutorWithPubsubPublish(executableUnifiedGraph, backboneOrSchema);
+  // getBackboneExecutorBySchema is memoize1 and always returns an Executor.
+  const executor = wrapExecutorWithPubsubPublish(
+    executableUnifiedGraph,
+    getBackboneExecutorBySchema(executableUnifiedGraph),
+  );
 
   return {
     unifiedGraph: executableUnifiedGraph,
@@ -224,6 +219,8 @@ export const handleFederationSupergraph = function ({
     },
     getSubschema,
     subschemas,
-    overrideLabels,
+    get overrideLabels() {
+      return getStitchingInfo(executableUnifiedGraph)?.overrideLabels;
+    },
   };
 };
