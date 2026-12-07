@@ -284,6 +284,7 @@ export class Interpolator {
         // Left is a selection path (quotes only inside brackets). Right may be a
         // quoted literal, so double quotes still hide `|` / nested coalesce text.
         const rightMode = this.fallbackPipeQuoteMode(fallback.right);
+        // Left is a selection path: quotes only inside `[...]`.
         const leftModifiers = this.getModifiersFromBody(fallback.left, 'brackets');
         const rightModifiers = this.getModifiersFromBody(fallback.right, rightMode);
         const leftBody = this.stripPipeModifiers(fallback.left, 'brackets');
@@ -348,9 +349,12 @@ export class Interpolator {
    * Index of the first top-level `ch` (`:` or `|`).
    *
    * quoteMode:
-   * - `brackets`: quotes inside `[...]` always count; outside brackets, only
-   *   paired quote spans are skipped (so `"a|b"` stays intact while unpaired
-   *   `Tell 'em|uppercase` still sees `|`).
+   * - `brackets`: quotes count only inside `[...]` (selection / `:default`
+   *   separator). Dotted apostrophes (`x'tenant:it's missing`) stay literal so
+   *   the colon is still found.
+   * - `defaults`: bracket quotes, plus paired quote spans outside brackets so
+   *   legacy default text keeps `"a|b"` while unpaired `Tell 'em|uppercase`
+   *   still sees `|`.
    * - `paths`: `"` opens when it can start a literal; `'` opens after fallback
    *   ops / whitespace (nested `?? 'a|b'|mod`) but not after path punctuation
    *   such as `+` in `x+'tenant`.
@@ -365,8 +369,8 @@ export class Interpolator {
       if (c === '"' || c === "'") {
         let openQuote = false;
         if (quoteMode === 'brackets') {
-          // Inside `[...]`, quotes always delimit. Outside, only paired spans are
-          // skipped so `"a|b"` keeps its pipe while unpaired `Tell 'em|mod` does not.
+          openQuote = bracketDepth > 0;
+        } else if (quoteMode === 'defaults') {
           openQuote = bracketDepth > 0 || this.findMatchingQuoteCloser(body, i) >= 0;
         } else if (quoteMode === 'paths') {
           openQuote =
@@ -413,9 +417,9 @@ export class Interpolator {
 
   /**
    * Index of the first `|` outside the active quote mode / brackets / parens.
-   * Defaults to selection-path rules (quotes only inside `[...]`).
+   * Defaults to legacy default-text rules (paired quotes outside brackets).
    */
-  findPipeModifierIndex(body, quoteMode = 'brackets') {
+  findPipeModifierIndex(body, quoteMode = 'defaults') {
     return this.findTopLevelChar(body, '|', quoteMode);
   }
 

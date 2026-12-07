@@ -371,6 +371,17 @@ describe('parseInterpolationStrings', () => {
         context: { headers: { "x+'tenant": 'acme' } },
       }),
     ).toBe('ACME');
+    // Apostrophe in the path must not pair with an apostrophe in `:default` text.
+    expect(
+      stringInterpolator.parse("{$request.headers.x'tenant:it's missing}", {
+        context: { headers: { "x'tenant": 'acme' } },
+      }),
+    ).toEqual(['acme']);
+    expect(
+      stringInterpolator.parse("{$request.headers.x'tenant->first:it's missing}", {
+        context: { headers: {} },
+      }),
+    ).toBe("it's missing");
   });
 
   it('applies modifiers after literal legacy defaults that contain apostrophes', () => {
