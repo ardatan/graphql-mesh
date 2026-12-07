@@ -48,7 +48,7 @@ export function validateResolveToShape(
   ) {
     errors.push(
       new GraphQLError(
-        `@resolveTo on ${locationLabel} uses $batch in sourceArgs without a join key; set keyField or use $batch.<path>`,
+        `@resolveTo on ${locationLabel} uses $batch in sourceArgs without an unambiguous join key; set keyField, use $batch.<path>, or a single-field $batch { key }`,
         { nodes: astNode || undefined, extensions: { code: 'INVALID_RESOLVE_TO_DIRECTIVE' } },
       ),
     );

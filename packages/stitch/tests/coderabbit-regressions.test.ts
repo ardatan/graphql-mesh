@@ -5,6 +5,7 @@ import {
   GraphQLString,
   Kind,
   parse,
+  print,
   type FieldNode,
   type OperationDefinitionNode,
 } from 'graphql';
@@ -564,6 +565,8 @@ describe('CodeRabbit stitch regressions', () => {
       argsFromParentFromJsonSelection,
       batchFieldPathsFromJsonSelection,
       isResolveToDottedResultSelection,
+      joinKeyFieldFromBatchSourceArgs,
+      parentPathsFromJsonSelection,
       remapJsonSelectionParentRefs,
       resolveToBatchVar,
       resolveToJsonSourceArgsUsesBatch,
@@ -586,6 +589,26 @@ describe('CodeRabbit stitch regressions', () => {
       expect(
         batchFieldPathsFromJsonSelection('ids: $batch.authorId regions: $batch.region'),
       ).toEqual(['authorId', 'region']);
+      expect(batchFieldPathsFromJsonSelection('inputs: $batch { authorId locale }').sort()).toEqual(
+        ['authorId', 'locale'],
+      );
+      expect(batchFieldPathsFromJsonSelection('inputs: $batch.author { id name }').sort()).toEqual([
+        'author',
+        'author.id',
+        'author.name',
+      ]);
+    });
+
+    it('collects nested $this.<path> { … } leaves for plan deps', () => {
+      expect(parentPathsFromJsonSelection('input: $this.authorObj { id name }')).toEqual([
+        ['authorObj'],
+        ['authorObj', 'id'],
+        ['authorObj', 'name'],
+      ]);
+      expect(joinKeyFieldFromBatchSourceArgs('inputs: $batch { authorId }')).toBe('authorId');
+      expect(joinKeyFieldFromBatchSourceArgs('inputs: $batch { authorId locale }')).toBeUndefined();
+      expect(joinKeyFieldFromBatchSourceArgs('inputs: $batch.author { id }')).toBe('author.id');
+      expect(joinKeyFieldFromBatchSourceArgs('inputs: $batch.author { id name }')).toBeUndefined();
     });
 
     it('routes alias resultSelection through JSONSelection, not dotted extract', () => {
@@ -789,7 +812,6 @@ describe('CodeRabbit stitch regressions', () => {
       const { resolveToSourceSelection } = jest.requireActual(
         '../src/backbone/plan/resolveTo/config.js',
       );
-      const { print } = require('graphql');
       const client = parseSelectionSet('{ name }');
       const printed = print(
         resolveToSourceSelection(client, {
@@ -806,7 +828,6 @@ describe('CodeRabbit stitch regressions', () => {
       const { resolveToSourceSelection } = jest.requireActual(
         '../src/backbone/plan/resolveTo/config.js',
       );
-      const { print } = require('graphql');
       const client = parseSelectionSet('{ profile { name } }');
       const printed = print(
         resolveToSourceSelection(client, {

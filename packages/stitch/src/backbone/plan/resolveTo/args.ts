@@ -485,7 +485,7 @@ export function validateResolveToConfig(
     !joinKeyFieldFromBatchSourceArgs(resolveTo.sourceArgs)
   ) {
     errors.push(
-      `@resolveTo on ${locationLabel} uses $batch in sourceArgs without a join key; set keyField or use $batch.<path>`,
+      `@resolveTo on ${locationLabel} uses $batch in sourceArgs without an unambiguous join key; set keyField, use $batch.<path>, or a single-field $batch { key }`,
     );
   }
   if (!sourceArgsJsonBatch) {

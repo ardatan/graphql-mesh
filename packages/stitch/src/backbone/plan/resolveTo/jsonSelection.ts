@@ -1,7 +1,6 @@
 import type { GraphQLSchema } from 'graphql';
 import {
   applySelection,
-  joinKeyFieldFromBatchJsonSelection,
   jsonSelectionReferencesOutsideQuotes,
   topLevelJsonSelectionArgNames,
   type JSONSelectionExtras,
@@ -27,9 +26,44 @@ export function resolveToJsonSourceArgsUsesThis(selection: string): boolean {
   return jsonSelectionReferencesOutsideQuotes(selection, '$this');
 }
 
-/** Parent join-key path inferred from the first simple `$batch.path` reference. */
+/**
+ * Parent join-key path for a `$batch` JSONSelection.
+ * Prefers `$batch.path` (and `$batch.path { singleLeaf }` → `path.singleLeaf`).
+ * Bare `$batch { … }` yields a key only when exactly one leaf path is present.
+ */
 export function joinKeyFieldFromBatchSourceArgs(selection: string | undefined): string | undefined {
-  return joinKeyFieldFromBatchJsonSelection(selection);
+  if (!selection?.trim()) {
+    return undefined;
+  }
+  // Prefer the stitch leaf scanner (alias-aware brace bodies) over the shared
+  // `$batch.path` helper so `$batch.path { leaf }` and `$batch { key }` agree
+  // with plan-time dep injection.
+  const stripped = blankQuotedRegions(selection);
+  BATCH_DOT_PATH.lastIndex = 0;
+  const fromDot = BATCH_DOT_PATH.exec(stripped)?.[1];
+  BATCH_DOT_PATH.lastIndex = 0;
+  const braceHits = collectVarBraceSelections(selection).filter(h => h.varName === '$batch');
+  if (fromDot) {
+    const braceOnDot = braceHits.find(h => h.prefix.join('.') === fromDot);
+    if (!braceOnDot) {
+      return fromDot;
+    }
+    const leaves = collectLeafPathsFromInlineBody(braceOnDot.body, []);
+    if (leaves.length === 1 && leaves[0]!.length) {
+      return [...braceOnDot.prefix, ...leaves[0]!].join('.');
+    }
+    // Multiple (or zero) nested leaves under `$batch.path { … }` are ambiguous.
+    return leaves.length === 0 ? fromDot : undefined;
+  }
+  const candidates = new Set<string>();
+  for (const hit of braceHits) {
+    for (const leaf of collectLeafPathsFromInlineBody(hit.body, hit.prefix)) {
+      if (leaf.length) {
+        candidates.add(leaf.join('.'));
+      }
+    }
+  }
+  return candidates.size === 1 ? [...candidates][0] : undefined;
 }
 
 /** Blank quoted regions with a linear scan (avoids CodeQL js/polynomial-redos). */
@@ -50,7 +84,10 @@ function blankQuotedRegions(selection: string): string {
   return out;
 }
 
-/** Every simple `$batch.path` referenced outside string literals. */
+/**
+ * Every parent field path a `$batch` JSONSelection reads: `$batch.path` dots and
+ * leaves inside `$batch { … }` / `$batch.path { … }` braces.
+ */
 export function batchFieldPathsFromJsonSelection(selection: string | undefined): string[] {
   if (!selection?.trim()) {
     return [];
@@ -59,6 +96,16 @@ export function batchFieldPathsFromJsonSelection(selection: string | undefined):
   const stripped = blankQuotedRegions(selection);
   for (const m of stripped.matchAll(BATCH_DOT_PATH)) {
     paths.add(m[1]!);
+  }
+  for (const hit of collectVarBraceSelections(selection)) {
+    if (hit.varName !== '$batch') {
+      continue;
+    }
+    for (const leaf of collectLeafPathsFromInlineBody(hit.body, hit.prefix)) {
+      if (leaf.length) {
+        paths.add(leaf.join('.'));
+      }
+    }
   }
   return [...paths];
 }
@@ -450,29 +497,67 @@ function collectResultJsonSourcePaths(body: string, prefix: string[]): string[][
   return paths;
 }
 
-/** Bodies of `$this { … }` inline selections (brace-balanced scan; avoids ReDoS-prone regex). */
-function thisInlineSelectionBodies(selection: string): string[] {
-  const bodies: string[] = [];
-  const needle = '$this';
+type VarBraceSelection = {
+  varName: '$this' | '$batch';
+  /** Dotted segments between the var and `{` (`$this.author` → `['author']`). */
+  prefix: string[];
+  body: string;
+};
+
+/**
+ * `$this` / `$batch` occurrences followed by an optional dotted path and a
+ * `{ … }` sub-selection (quote-masked scan).
+ */
+function collectVarBraceSelections(selection: string): VarBraceSelection[] {
+  const unquoted = blankQuotedRegions(selection);
+  const hits: VarBraceSelection[] = [];
   let i = 0;
-  while (i < selection.length) {
-    const idx = selection.indexOf(needle, i);
-    if (idx < 0) {
-      break;
+  while (i < unquoted.length) {
+    let varName: '$this' | '$batch' | null = null;
+    let nsLen = 0;
+    if (unquoted.startsWith('$this', i)) {
+      nsLen = 5;
+      const boundary = unquoted[i + nsLen];
+      if (boundary == null || !/[A-Za-z0-9_$]/.test(boundary)) {
+        varName = '$this';
+      }
+    } else if (unquoted.startsWith('$batch', i)) {
+      nsLen = 6;
+      const boundary = unquoted[i + nsLen];
+      if (boundary == null || !/[A-Za-z0-9_$]/.test(boundary)) {
+        varName = '$batch';
+      }
     }
-    let j = idx + needle.length;
-    while (j < selection.length && /\s/.test(selection[j]!)) {
+    if (!varName) {
+      i++;
+      continue;
+    }
+    let j = i + nsLen;
+    while (j < unquoted.length && /\s/.test(unquoted[j]!)) {
       j++;
     }
-    if (selection[j] !== '{') {
-      i = idx + needle.length;
+    const prefix: string[] = [];
+    while (unquoted[j] === '.') {
+      j++;
+      const m = /^([A-Za-z_][\w]*)/.exec(unquoted.slice(j));
+      if (!m) {
+        break;
+      }
+      prefix.push(m[1]!);
+      j += m[1]!.length;
+      while (j < unquoted.length && /\s/.test(unquoted[j]!)) {
+        j++;
+      }
+    }
+    if (unquoted[j] !== '{') {
+      i = Math.max(j, i + 1);
       continue;
     }
     j++;
     let depth = 1;
     const bodyStart = j;
-    while (j < selection.length && depth > 0) {
-      const ch = selection[j]!;
+    while (j < unquoted.length && depth > 0) {
+      const ch = unquoted[j]!;
       if (ch === '{') {
         depth++;
       } else if (ch === '}') {
@@ -481,11 +566,15 @@ function thisInlineSelectionBodies(selection: string): string[] {
       j++;
     }
     if (depth === 0) {
-      bodies.push(selection.slice(bodyStart, j - 1));
+      hits.push({
+        varName,
+        prefix,
+        body: unquoted.slice(bodyStart, j - 1),
+      });
     }
     i = j;
   }
-  return bodies;
+  return hits;
 }
 
 /**
@@ -574,6 +663,37 @@ function collectLeafPathsFromInlineBody(body: string, prefix: string[]): string[
     const name = nameMatch[1]!;
     i += name.length;
     i = skipJsonSelectionWs(body, i);
+    // `alias: source` / `alias: source { … }` — parent deps follow the source path.
+    if (body[i] === ':') {
+      i++;
+      i = skipJsonSelectionWs(body, i);
+      const srcMatch = /^([A-Za-z_][\w]*)/.exec(body.slice(i));
+      if (!srcMatch) {
+        continue;
+      }
+      const src = srcMatch[1]!;
+      i += src.length;
+      i = skipJsonSelectionWs(body, i);
+      if (body[i] === '{') {
+        i++;
+        let depth = 1;
+        const innerStart = i;
+        while (i < body.length && depth > 0) {
+          const ch = body[i]!;
+          if (ch === '{') {
+            depth++;
+          } else if (ch === '}') {
+            depth--;
+          }
+          i++;
+        }
+        const inner = body.slice(innerStart, Math.max(innerStart, i - 1));
+        paths.push(...collectLeafPathsFromInlineBody(inner, [...prefix, src]));
+      } else {
+        paths.push([...prefix, src]);
+      }
+      continue;
+    }
     if (body[i] === '{') {
       i++;
       let depth = 1;
@@ -878,8 +998,12 @@ export function parentPathsFromJsonSelection(
       addPath(`${m[1]!}${m[2] ?? ''}`);
     }
   }
-  for (const inner of thisInlineSelectionBodies(unquoted)) {
-    for (const leaf of collectLeafPathsFromInlineBody(inner, [])) {
+  // `$this { … }` and `$this.path { … }` leaves (nested under the parent path).
+  for (const hit of collectVarBraceSelections(selection)) {
+    if (hit.varName !== '$this') {
+      continue;
+    }
+    for (const leaf of collectLeafPathsFromInlineBody(hit.body, hit.prefix)) {
       const fieldPath = parentFieldPathFromRootInterpolationKey(
         `root.${leaf.join('.')}`,
         schema,
