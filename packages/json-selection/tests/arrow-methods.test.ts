@@ -52,6 +52,9 @@ describe('evalPath / evalConnectorsVarExpr shared methods', () => {
     expect(evalConnectorsExpr('bare', vars)).toBe('bare');
     // Quoted static left operand keeps JSON quotes through jsonStringify.
     expect(evalConnectorsExpr('"mesh"->jsonStringify()', vars)).toBe('"mesh"');
+    // Multi-method chain: keep the leading quoted operand through the full chain
+    // (last-arrow split must not break the quote check).
+    expect(evalConnectorsExpr('"mesh"->toString()->jsonStringify()', vars)).toBe('"mesh"');
   });
 
   it('preserves quoted -> inside variable keys and match-arm $ root for $args', async () => {

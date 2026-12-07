@@ -48,16 +48,28 @@ export function evalConnectorsExpr(expr: string, vars: JSONSelectionVars): any {
   if (trimmed.startsWith('$')) {
     return evalConnectorsVarExpr(trimmed, vars);
   }
-  // Static operand with methods: `"mesh"->jsonStringify()` (preserve quotes for JSON.stringify).
-  const methodCall = splitConnectorsMethodCall(trimmed);
-  if (methodCall) {
-    const leftRaw = methodCall.left.trim();
-    if (
-      (leftRaw.startsWith('"') && leftRaw.endsWith('"')) ||
-      (leftRaw.startsWith("'") && leftRaw.endsWith("'"))
-    ) {
-      const rest = trimmed.slice(methodCall.left.length);
-      return evalConnectorsVarExpr(`$(${leftRaw})${rest}`, vars);
+  // Leading quoted literal with one or more methods: `"mesh"->toString()->jsonStringify()`.
+  // Do not use last-arrow split here; that would leave `"mesh"->toString()` as the left
+  // operand and fail the quote check. Wrap only the leading literal in `$()`.
+  if (trimmed.startsWith('"') || trimmed.startsWith("'")) {
+    const quote = trimmed[0];
+    let i = 1;
+    while (i < trimmed.length) {
+      if (trimmed[i] === '\\' && i + 1 < trimmed.length) {
+        i += 2;
+        continue;
+      }
+      if (trimmed[i] === quote) {
+        break;
+      }
+      i++;
+    }
+    if (i < trimmed.length) {
+      const lit = trimmed.slice(0, i + 1);
+      const rest = trimmed.slice(i + 1);
+      if (rest.startsWith('->')) {
+        return evalConnectorsVarExpr(`$(${lit})${rest}`, vars);
+      }
     }
   }
   return trimmed.replace(/^["']|["']$/g, '');
