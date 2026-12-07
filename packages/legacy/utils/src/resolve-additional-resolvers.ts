@@ -32,8 +32,6 @@ import { loadFromModuleExportExpression } from './load-from-module-export-expres
 import { normalizeResolveToArgs } from './resolve-to-normalize.js';
 import { withFilter } from './with-filter.js';
 
-export type { PubSubDirectiveArgs } from '@graphql-mesh/json-selection';
-
 function getTypeByPath(type: GraphQLType, path: string[]): GraphQLNamedType {
   if ('ofType' in type) {
     return getTypeByPath(getNamedType(type), path);

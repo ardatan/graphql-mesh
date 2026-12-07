@@ -1,6 +1,7 @@
 import type { GraphQLField } from 'graphql';
 import type { PubSub } from '@graphql-hive/pubsub';
-import { getResolverForPubSubOperation, type PubSubDirectiveArgs } from '@graphql-mesh/utils';
+import type { PubSubDirectiveArgs } from '@graphql-mesh/json-selection';
+import { getResolverForPubSubOperation } from '@graphql-mesh/utils';
 
 type ProcessPubSubOperationAnnotationsOpts = {
   field: GraphQLField<any, any>;
