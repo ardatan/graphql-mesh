@@ -58,11 +58,8 @@ import {
   resolveToHopSourceSchema,
   resolveToSourceSelection,
   resolveToWriteNeededParentPaths,
-  rootInputSuffixesFromResolveToTemplates,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
-  tryObjectArgsToJsonSelection,
   validateResolveToConfig,
-  type ResolveToArgMap,
   type ResolveToArgValue,
 } from './plan/resolveTo/config.js';
 import {
@@ -75,14 +72,13 @@ import {
 } from './plan/resolveTo/deps.js';
 import {
   argsFromParentFromJsonSelection,
-  batchFieldPathsFromJsonSelection,
-  isResolveToJsonSourceArgs,
   joinKeyFieldFromBatchSourceArgs,
-  parentPathsFromJsonSelection,
   remapJsonSelectionParentRefs,
-  resolveToJsonSourceArgsUsesBatch,
   subgraphArgNamesFromJsonSelection,
 } from './plan/resolveTo/jsonSelection.js';
+import { resolveToBatchInputPathSuffixes } from './plan/resolveTo/planBatchDeps.js';
+import { wireResolveToBatchArgDeps } from './plan/resolveTo/planBatchWire.js';
+import { compileResolveToJsonArgs } from './plan/resolveTo/planJsonArgs.js';
 import { readPubSubTopicConfig } from './plan/resolveTo/pubsubTopic.js';
 import {
   ancestorTypeGuardsCanOverlap,
@@ -3460,53 +3456,14 @@ function planLocalFieldIsland(
         ? validateResolveToConfig(resolveTo, `field ${parentTypeName}.${fieldNode.name.value}`)
         : [];
 
-    const sourceArgsWasJsonString = isResolveToJsonSourceArgs(resolveTo.sourceArgs);
-    const additionalArgsWasJsonString = isResolveToJsonSourceArgs(resolveTo.additionalArgs);
-    const sourceArgsObject =
-      !sourceArgsWasJsonString && typeof resolveTo.sourceArgs === 'object' && resolveTo.sourceArgs
-        ? (resolveTo.sourceArgs as ResolveToArgMap)
-        : undefined;
-    const additionalArgsObject =
-      !additionalArgsWasJsonString &&
-      typeof resolveTo.additionalArgs === 'object' &&
-      resolveTo.additionalArgs
-        ? (resolveTo.additionalArgs as ResolveToArgMap)
-        : undefined;
-    let sourceArgsJsonSelection = sourceArgsWasJsonString
-      ? String(resolveTo.sourceArgs).trim()
-      : undefined;
-    let additionalArgsJsonSelection = additionalArgsWasJsonString
-      ? String(resolveTo.additionalArgs).trim()
-      : undefined;
-    let sourceArgsTranslatedFromObject = false;
-    let additionalArgsTranslatedFromObject = false;
-    // Object maps: compile to JSONSelection when safe. When both sourceArgs and
-    // additionalArgs are objects, flatten-merge first so nested leaves under a
-    // shared top-level key compose, then compile once (Object.assign of two
-    // JSONSelection results would overwrite nested objects).
-    if (sourceArgsObject && additionalArgsObject) {
-      const merged = mergeFlattenedResolveToArgTemplates(sourceArgsObject, additionalArgsObject);
-      const translated = tryObjectArgsToJsonSelection(merged);
-      if (translated) {
-        additionalArgsJsonSelection = translated;
-        additionalArgsTranslatedFromObject = true;
-        sourceArgsTranslatedFromObject = true;
-      }
-    } else if (sourceArgsObject) {
-      sourceArgsJsonSelection = tryObjectArgsToJsonSelection(sourceArgsObject);
-      sourceArgsTranslatedFromObject = Boolean(sourceArgsJsonSelection);
-    } else if (additionalArgsObject) {
-      additionalArgsJsonSelection = tryObjectArgsToJsonSelection(additionalArgsObject);
-      additionalArgsTranslatedFromObject = Boolean(additionalArgsJsonSelection);
-    }
-    const sourceArgsJsonBatch = Boolean(
-      sourceArgsWasJsonString &&
-      sourceArgsJsonSelection &&
-      resolveToJsonSourceArgsUsesBatch(sourceArgsJsonSelection),
-    );
-    const isResolveToBatch = Boolean(
-      sourceArgsJsonBatch || (resolveTo.keysArg && resolveTo.keyField),
-    );
+    const {
+      sourceArgsJsonSelection,
+      additionalArgsJsonSelection,
+      sourceArgsTranslatedFromObject,
+      additionalArgsTranslatedFromObject,
+      sourceArgsJsonBatch,
+      isResolveToBatch,
+    } = compileResolveToJsonArgs(resolveTo);
 
     if (subschema && remoteHasField && !configErrors.length && isResolveToBatch) {
       // Inject valueKeyField into the client subtree first, then wrap under
@@ -13171,218 +13128,6 @@ function assignDepsOnly(
   // BatchFetch arg/keyField waits. pathProducersFor above only sees Fetches
   // visited so far (Parallel sibling order), so batch→batch deps need a full scan.
   return wireResolveToBatchArgDeps(assign(root, []));
-}
-
-/**
- * Parent path suffixes a resolveTo BatchFetch reads: classic keyField, every
- * `$batch.path` / `$this.path` from JSON sourceArgs, `$this` from JSON
- * additionalArgs, and `{root.*}` additionalArg templates.
- */
-function resolveToBatchInputPathSuffixes(
-  batch: NonNullable<Extract<StitchPlanNode, { kind: 'BatchFetch' }>['resolveToBatch']>,
-): PathSegment[][] {
-  const inputSuffixes: PathSegment[][] = [];
-  const seen = new Set<string>();
-  const push = (parts: string[]) => {
-    if (!parts.length) {
-      return;
-    }
-    const key = parts.join('\0');
-    if (seen.has(key)) {
-      return;
-    }
-    seen.add(key);
-    inputSuffixes.push(parts);
-  };
-  if (batch.keyField && SIMPLE_RESOLVE_TO_PARENT_PATH.test(batch.keyField)) {
-    push(batch.keyField.split('.'));
-  }
-  for (const path of batchFieldPathsFromJsonSelection(batch.sourceArgsJsonSelection)) {
-    if (SIMPLE_RESOLVE_TO_PARENT_PATH.test(path)) {
-      push(path.split('.'));
-    }
-  }
-  // Classic keysArg batches can still take string sourceArgs with `$this` (e.g.
-  // `locale: $this.preferences.locale`); wait on those producers too.
-  for (const parts of parentPathsFromJsonSelection(batch.sourceArgsJsonSelection)) {
-    push(parts.map(String));
-  }
-  for (const parts of parentPathsFromJsonSelection(batch.additionalArgsJsonSelection)) {
-    push(parts.map(String));
-  }
-  for (const suffix of rootInputSuffixesFromResolveToTemplates(batch.additionalArgTemplates)) {
-    push(suffix.map(String));
-  }
-  return inputSuffixes;
-}
-
-/**
- * After ids are assigned, make resolveToBatch hops wait on sibling hops that
- * write `{root.*}` / keyField inputs (including other resolveTo BatchFetches).
- */
-function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode {
-  type WriteProducer = { id: string; paths: PathSegment[][] };
-  const writes: WriteProducer[] = [];
-  const collectWrites = (node: StitchPlanNode): void => {
-    if (node.kind === 'Fetch' && node.id) {
-      if (node.resolveToWrite?.responseKey) {
-        writes.push({
-          id: node.id,
-          paths: (node.flattenPaths ?? []).map(fp => [...fp, node.resolveToWrite!.responseKey]),
-        });
-      } else {
-        for (const fp of fetchFlattenPaths(node)) {
-          writes.push({ id: node.id, paths: [fp] });
-        }
-        if (node.rootField) {
-          const rk = node.rootField.alias?.value ?? node.rootField.name.value;
-          writes.push({ id: node.id, paths: [[rk]] });
-        }
-      }
-    }
-    if (node.kind === 'BatchFetch' && node.resolveToBatch && node.id) {
-      const rk = node.resolveToBatch.responseKey;
-      writes.push({
-        id: node.id,
-        paths: node.aliases.flatMap(a => a.flattenPaths.map(fp => [...fp, rk])),
-      });
-    }
-    if (node.kind === 'Island' && node.id) {
-      const rk = node.fieldNode.alias?.value ?? node.fieldNode.name.value;
-      const paths = node.flattenPaths?.length ? node.flattenPaths.map(fp => [...fp, rk]) : [[rk]];
-      writes.push({ id: node.id, paths });
-    }
-    if (
-      (node.kind === 'Fetch' ||
-        node.kind === 'BatchFetch' ||
-        node.kind === 'Island' ||
-        node.kind === 'Subscription') &&
-      node.continue
-    ) {
-      collectWrites(node.continue);
-    } else if (node.kind === 'Condition') {
-      if (node.ifClause) {
-        collectWrites(node.ifClause);
-      }
-      if (node.elseClause) {
-        collectWrites(node.elseClause);
-      }
-    } else if (node.kind === 'Sequence' || node.kind === 'Parallel') {
-      for (const child of node.nodes) {
-        collectWrites(child);
-      }
-    }
-  };
-  collectWrites(root);
-
-  const producersFor = (path: PathSegment[]): string[] => {
-    const ids: string[] = [];
-    for (const w of writes) {
-      for (const wp of w.paths) {
-        if (pathIsPrefix(wp, path) || pathsEqual(wp, path)) {
-          ids.push(w.id);
-        }
-      }
-    }
-    return ids;
-  };
-
-  const rootInputSuffixesFromTemplates = (
-    templates: Record<string, ResolveToArgValue> | undefined,
-  ): PathSegment[][] => rootInputSuffixesFromResolveToTemplates(templates);
-
-  const addProducerWaits = (
-    dependsOn: Set<string>,
-    selfIds: ReadonlySet<string>,
-    bases: PathSegment[][],
-    inputSuffixes: PathSegment[][],
-  ): void => {
-    for (const base of bases) {
-      // Empty parent path: root resolve-to args read rootValue, not gateway data.
-      if (!base.length) {
-        continue;
-      }
-      for (const suffix of inputSuffixes) {
-        const full = [...base, ...suffix];
-        for (let len = base.length + 1; len <= full.length; len++) {
-          for (const id of producersFor(full.slice(0, len))) {
-            if (!selfIds.has(id)) {
-              dependsOn.add(id);
-            }
-          }
-        }
-      }
-    }
-  };
-
-  const rewrite = (node: StitchPlanNode): StitchPlanNode => {
-    if (node.kind === 'BatchFetch' && node.resolveToBatch) {
-      const batch = node.resolveToBatch;
-      const dependsOn = new Set(node.dependsOn ?? []);
-      const inputSuffixes = resolveToBatchInputPathSuffixes(batch);
-      const selfIds = new Set(
-        node.completesIds?.length ? node.completesIds : node.id ? [node.id] : [],
-      );
-      addProducerWaits(
-        dependsOn,
-        selfIds,
-        node.aliases.flatMap(a => a.flattenPaths),
-        inputSuffixes,
-      );
-      return {
-        ...node,
-        dependsOn: [...dependsOn],
-        continue: node.continue ? rewrite(node.continue) : undefined,
-      };
-    }
-    if (node.kind === 'Fetch' && node.resolveToWrite) {
-      // Nested resolveToWrite that reads `{root.account.num}` must wait on the
-      // BatchFetch/Fetch that writes gateway response key `account` (not only
-      // sibling BatchFetch consumers).
-      const rtw = node.resolveToWrite;
-      const dependsOn = new Set(node.dependsOn ?? []);
-      const inputSuffixes: PathSegment[][] = [
-        ...rootInputSuffixesFromTemplates(rtw.sourceArgTemplates),
-      ];
-      for (const path of Object.values(rtw.argsFromParent ?? {})) {
-        if (typeof path === 'string' && SIMPLE_RESOLVE_TO_PARENT_PATH.test(path)) {
-          inputSuffixes.push(path.split('.'));
-        }
-      }
-      for (const parts of parentPathsFromJsonSelection(rtw.sourceArgsJsonSelection)) {
-        if (parts.length && SIMPLE_RESOLVE_TO_PARENT_PATH.test(parts.join('.'))) {
-          inputSuffixes.push(parts);
-        }
-      }
-      const selfIds = new Set(
-        node.completesIds?.length ? node.completesIds : node.id ? [node.id] : [],
-      );
-      addProducerWaits(dependsOn, selfIds, node.flattenPaths ?? [], inputSuffixes);
-      return {
-        ...node,
-        dependsOn: [...dependsOn],
-        continue: node.continue ? rewrite(node.continue) : undefined,
-      };
-    }
-    if (node.kind === 'Fetch' || node.kind === 'Island' || node.kind === 'Subscription') {
-      return {
-        ...node,
-        continue: node.continue ? rewrite(node.continue) : undefined,
-      };
-    }
-    if (node.kind === 'Condition') {
-      return {
-        ...node,
-        ifClause: node.ifClause ? rewrite(node.ifClause) : undefined,
-        elseClause: node.elseClause ? rewrite(node.elseClause) : undefined,
-      };
-    }
-    if (node.kind === 'Sequence' || node.kind === 'Parallel') {
-      return { kind: node.kind, nodes: node.nodes.map(rewrite) };
-    }
-    return node;
-  };
-  return rewrite(root);
 }
 
 function collectAnnotatedIds(node: StitchPlanNode, out: string[]): void {
