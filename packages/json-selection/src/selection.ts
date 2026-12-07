@@ -391,7 +391,14 @@ function evalAtBoundExpr(expr: string, root: any, at: any, extras: JSONSelection
   if (trimmed.startsWith('@->{') || trimmed.startsWith('@->[')) {
     return evalConnectorsLitExpr(trimmed.slice(3), root, boundExtras);
   }
-  if (trimmed.startsWith('@{') || trimmed.startsWith('@[')) {
+  if (trimmed.startsWith('@{')) {
+    return evalConnectorsLitExpr(trimmed.slice(1), root, boundExtras);
+  }
+  // `@["k"]` / `@['k']` / `@[0]` are property walks on `at`, not LitArray.
+  if (/^@\[(\d+|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\]/.test(trimmed)) {
+    return evalPath(trimmed, root, boundExtras);
+  }
+  if (trimmed.startsWith('@[')) {
     return evalConnectorsLitExpr(trimmed.slice(1), root, boundExtras);
   }
   // Legacy rewritten nested-map form still accepted as an `@`-bound lit.
@@ -454,7 +461,13 @@ function evalConnectorsDollarParen(inner: string, root: any, extras: JSONSelecti
       /* fall through */
     }
   }
-  if (trimmed.startsWith('$') || trimmed.includes('->') || /^[A-Za-z_]/.test(trimmed)) {
+  // `@.x` / `@[…]` need the map/filter `extras.at` binding (not returned as text).
+  if (
+    trimmed.startsWith('$') ||
+    trimmed.startsWith('@') ||
+    trimmed.includes('->') ||
+    /^[A-Za-z_]/.test(trimmed)
+  ) {
     return evalPath(trimmed, root, extras);
   }
   // Single-quoted literals are not JSON; still treat `'x'` / `"x"` as string values
@@ -818,7 +831,8 @@ function parseMatchValue(
   if (vars && /^\$args\b|^\$this\b|^\$env\b|^\$context\b|^\$batch\b|^\$config\b/.test(raw)) {
     return evalConnectorsVarExpr(raw, vars);
   }
-  if (raw.startsWith('$') || raw.includes('->')) {
+  // `@.path` / `@[…]` resolve against map/filter `extras.at` (legacy rewrite used `$.`).
+  if (raw.startsWith('@') || raw.startsWith('$') || raw.includes('->')) {
     return evalPath(raw, root, extras);
   }
   try {

@@ -167,6 +167,18 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
     expect(applySelection('$.users->filter(@.active)', payload, extras)).toEqual([
       { active: true },
     ]);
+    // `$(@.…)` and `@["…"]` must resolve against the bound element, not as literals.
+    expect(applySelection('$.items->map($(@.name))', payload, extras)).toEqual(['a', 'b']);
+    expect(applySelection('$.users->filter(@["active"])', payload, extras)).toEqual([
+      { active: true },
+    ]);
+    expect(
+      applySelection(
+        '$.items->map(@.code->match([200, @.name]))',
+        { items: [{ code: 200, name: 'ok' }] },
+        extras,
+      ),
+    ).toEqual(['ok']);
   });
 
   it('struct union field0 is false when reply has no success field', () => {

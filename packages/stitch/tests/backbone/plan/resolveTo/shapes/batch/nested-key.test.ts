@@ -1,16 +1,16 @@
 import { parse } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { extractResolveToResultFromSelection } from '../../../../src/backbone/execute/resolveTo/write';
-import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../src/backbone/index';
+import { extractResolveToResultFromSelection } from '../../../../../../src/backbone/execute/resolveTo/write';
+import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../../../src/backbone/index';
 import {
   normalizePrefixedBrackets,
   parseResolveToArgPath,
-} from '../../../../src/backbone/plan/resolveTo/args';
-import { remapRootPathsInResolveToTemplates } from '../../../../src/backbone/plan/resolveTo/deps';
-import { applyResolveToJsonSelection } from '../../../../src/backbone/plan/resolveTo/jsonSelection';
-import { stitchSchemas } from '../../../../src/stitchSchemas';
-import { exec, findResolveToHop, makeTargetSchema } from './shapes-helpers';
+} from '../../../../../../src/backbone/plan/resolveTo/args';
+import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbone/plan/resolveTo/deps';
+import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection';
+import { stitchSchemas } from '../../../../../../src/stitchSchemas';
+import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
 
 describe('resolveTo batch-nested-key', () => {
   it('injects nested $batch.<path> { … } leaves for batch body args', async () => {

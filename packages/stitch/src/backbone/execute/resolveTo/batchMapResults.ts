@@ -141,14 +141,10 @@ export function mapResolveToBatchResults({
     keyCounts.set(key, (keyCounts.get(key) ?? 0) + 1);
   }
   const hasDuplicateJoinKeys = [...keyCounts.values()].some(count => count > 1);
-  // Raw null rows have no valueKeyField; dropping them would shift duplicate
-  // key consumption. Keep index alignment for that ambiguous case.
-  const rawNullShiftsDuplicateKeys =
-    multiFieldBatchIdentity &&
-    hasDuplicateJoinKeys &&
-    !keyedMapped &&
-    items.some(item => item == null && !(item instanceof Error));
-  if (valueKeyField && !rawNullShiftsDuplicateKeys) {
+  // Raw nulls have no valueKeyField; skip them when building buckets and let
+  // unique keys still match. Duplicate keys with too few (or too many) keyed
+  // rows error below instead of falling back to whole-group positional matching.
+  if (valueKeyField) {
     const matchesByKey = new Map<any, any[]>();
     if (keyedMapped) {
       for (const entry of keyedMapped) {
@@ -211,10 +207,15 @@ export function mapResolveToBatchResults({
       }
     }
     const incompleteDuplicateKeys = new Set<any>();
+    const excessDuplicateKeys = new Set<any>();
     if (multiFieldBatchIdentity && hasDuplicateJoinKeys) {
       for (const [key, count] of keyCounts) {
-        if (count > 1 && (matchesByKey.get(key)?.length ?? 0) < count) {
+        if (count <= 1) continue;
+        const n = matchesByKey.get(key)?.length ?? 0;
+        if (n < count) {
           incompleteDuplicateKeys.add(key);
+        } else if (n > count) {
+          excessDuplicateKeys.add(key);
         }
       }
     }
@@ -224,10 +225,19 @@ export function mapResolveToBatchResults({
             `Batch @resolveTo field "${responseKey}" returned too few items for duplicate join keys`,
             { path: [responseKey] },
           )
+        : excessDuplicateKeys.size > 0
+          ? new GraphQLError(
+              `Batch @resolveTo field "${responseKey}" returned too many items for duplicate join keys`,
+              { path: [responseKey] },
+            )
+          : null;
+    const mismatchedDupKeys =
+      incompleteDuplicateKeys.size || excessDuplicateKeys.size
+        ? new Set([...incompleteDuplicateKeys, ...excessDuplicateKeys])
         : null;
     const consumedByKey = new Map<any, number>();
     perKey = keys.map(key => {
-      if (dupKeyMismatch && incompleteDuplicateKeys.has(key)) {
+      if (dupKeyMismatch && mismatchedDupKeys?.has(key)) {
         return dupKeyMismatch;
       }
       const matches = matchesByKey.get(key);
@@ -235,14 +245,22 @@ export function mapResolveToBatchResults({
       if (listReturnType) {
         if (!duplicateComposite) {
           // Classic keyed lists: every match for this join key.
+          // A single already-mapped list (resultSelection) must not gain an extra wrap.
+          if (matches?.length === 1 && Array.isArray(matches[0])) {
+            return matches[0];
+          }
           return matches ?? [];
         }
         // One same-key row per composite parent (response order).
         const idx = consumedByKey.get(key) ?? 0;
         consumedByKey.set(key, idx + 1);
         const one = matches?.[idx];
-        if (one == null) {
+        // Preserve explicit mapped null; missing slots stay empty lists.
+        if (one === undefined) {
           return [];
+        }
+        if (one === null) {
+          return null;
         }
         return Array.isArray(one) ? one : [one];
       }

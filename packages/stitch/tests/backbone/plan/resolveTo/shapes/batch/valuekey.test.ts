@@ -1,19 +1,19 @@
 import { parse } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { extractResolveToResultFromSelection } from '../../../../src/backbone/execute/resolveTo/write';
-import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../src/backbone/index';
+import { extractResolveToResultFromSelection } from '../../../../../../src/backbone/execute/resolveTo/write';
+import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../../../src/backbone/index';
 import {
   normalizePrefixedBrackets,
   parseResolveToArgPath,
-} from '../../../../src/backbone/plan/resolveTo/args';
-import { remapRootPathsInResolveToTemplates } from '../../../../src/backbone/plan/resolveTo/deps';
-import { applyResolveToJsonSelection } from '../../../../src/backbone/plan/resolveTo/jsonSelection';
-import { stitchSchemas } from '../../../../src/stitchSchemas';
-import { exec, findResolveToHop, makeTargetSchema } from './shapes-helpers';
+} from '../../../../../../src/backbone/plan/resolveTo/args';
+import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbone/plan/resolveTo/deps';
+import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection';
+import { stitchSchemas } from '../../../../../../src/stitchSchemas';
+import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
 
-describe('resolveTo batch-identity', () => {
-  it('keeps JSON $batch parents distinct when join key matches but other mapped fields differ', async () => {
+describe('resolveTo batch-valuekey', () => {
+  it('keeps multi-field $batch parents distinct when valueKeyField is set', async () => {
     const received: Array<Record<string, any>> = [];
     const authorsSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
@@ -60,11 +60,7 @@ describe('resolveTo batch-identity', () => {
     });
     const stitched = stitchSchemas({
       subschemas: [
-        {
-          name: 'Books',
-          schema: booksSchema,
-          executor: createDefaultExecutor(booksSchema),
-        },
+        { name: 'Books', schema: booksSchema, executor: createDefaultExecutor(booksSchema) },
         {
           name: 'Authors',
           schema: authorsSchema,
@@ -78,6 +74,9 @@ describe('resolveTo batch-identity', () => {
           sourceTypeName: String
           sourceFieldName: String
           sourceArgs: ResolveToSourceArgs
+          keyField: String
+          keysArg: String
+          valueKeyField: String
         ) on FIELD_DEFINITION
         extend type Book {
           author: Author
@@ -91,6 +90,7 @@ describe('resolveTo batch-identity', () => {
                 locales: $batch.locale
               }
               """
+              valueKeyField: "id"
             )
         }
         type Author {
@@ -104,7 +104,6 @@ describe('resolveTo batch-identity', () => {
       query {
         books {
           id
-          authorId
           locale
           author {
             id
@@ -121,13 +120,11 @@ describe('resolveTo batch-identity', () => {
       books: [
         {
           id: 'b1',
-          authorId: 'a1',
           locale: 'en',
           author: { id: 'a1', locale: 'en', name: 'a1:en' },
         },
         {
           id: 'b2',
-          authorId: 'a1',
           locale: 'fr',
           author: { id: 'a1', locale: 'fr', name: 'a1:fr' },
         },
@@ -138,21 +135,31 @@ describe('resolveTo batch-identity', () => {
     expect(received[0]?.locales).toEqual(['en', 'fr']);
   });
 
-  it('BatchFetch JSON resultSelection fetches mapped remote fields', async () => {
+  it('matches unique multi-field $batch keys by valueKeyField under reordering', async () => {
+    const received: Array<Record<string, any>> = [];
     const authorsSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Query {
-          authors(ids: [ID!]!): [Author!]!
+          authors(ids: [ID!]!, locales: [String!]!): [Author!]!
         }
         type Author {
           id: ID!
-          displayName: String!
+          locale: String!
+          name: String!
         }
       `,
       resolvers: {
         Query: {
-          authors: (_root, args: { ids: string[] }) =>
-            args.ids.map(id => ({ id, displayName: `DN-${id}` })),
+          authors: (_root, args: { ids: string[]; locales: string[] }) => {
+            received.push(args);
+            // Return rows in reverse order; unique ids must still map correctly.
+            return args.ids
+              .map((id: string, i: number) => {
+                const locale = args.locales[i]!;
+                return { id, locale, name: `${id}:${locale}` };
+              })
+              .reverse();
+          },
         },
       },
     });
@@ -164,13 +171,14 @@ describe('resolveTo batch-identity', () => {
         type Book {
           id: ID!
           authorId: ID!
+          locale: String!
         }
       `,
       resolvers: {
         Query: {
           books: () => [
-            { id: 'b1', authorId: 'a1' },
-            { id: 'b2', authorId: 'a2' },
+            { id: 'b1', authorId: 'a1', locale: 'en' },
+            { id: 'b2', authorId: 'a2', locale: 'fr' },
           ],
         },
       },
@@ -186,13 +194,14 @@ describe('resolveTo batch-identity', () => {
       ],
       typeDefs: /* GraphQL */ `
         scalar ResolveToSourceArgs
-        scalar JSONSelection
         directive @resolveTo(
           sourceName: String
           sourceTypeName: String
           sourceFieldName: String
           sourceArgs: ResolveToSourceArgs
-          resultSelection: JSONSelection
+          keyField: String
+          keysArg: String
+          valueKeyField: String
         ) on FIELD_DEFINITION
         extend type Book {
           author: Author
@@ -200,14 +209,19 @@ describe('resolveTo batch-identity', () => {
               sourceName: "Authors"
               sourceTypeName: "Query"
               sourceFieldName: "authors"
-              sourceArgs: "ids: $batch.authorId"
-              resultSelection: "name: displayName"
+              sourceArgs: """
+              {
+                ids: $batch.authorId
+                locales: $batch.locale
+              }
+              """
+              valueKeyField: "id"
             )
         }
         type Author {
           id: ID!
+          locale: String!
           name: String!
-          displayName: String!
         }
       `,
     });
@@ -215,53 +229,55 @@ describe('resolveTo batch-identity', () => {
       query {
         books {
           id
+          locale
           author {
+            id
+            locale
             name
           }
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(plan.root, 'author');
-    expect(hop?.kind).toBe('BatchFetch');
-    if (hop?.kind === 'BatchFetch') {
-      const printed = JSON.stringify(
-        hop.resolveToBatch?.rootField?.selectionSet ?? hop.aliases?.[0]?.selectionSet,
-      );
-      expect(printed).toMatch(/displayName/);
-    }
     const executor = getBackboneExecutorBySchema(stitched);
     const res = await exec(executor, { document });
     expect(res.errors).toBeUndefined();
     expect(res.data).toEqual({
       books: [
-        { id: 'b1', author: { name: 'DN-a1' } },
-        { id: 'b2', author: { name: 'DN-a2' } },
+        {
+          id: 'b1',
+          locale: 'en',
+          author: { id: 'a1', locale: 'en', name: 'a1:en' },
+        },
+        {
+          id: 'b2',
+          locale: 'fr',
+          author: { id: 'a2', locale: 'fr', name: 'a2:fr' },
+        },
       ],
     });
+    expect(received).toHaveLength(1);
+    expect(received[0]?.ids).toEqual(['a1', 'a2']);
+    expect(received[0]?.locales).toEqual(['en', 'fr']);
   });
 
-  it('BatchFetch dotted resultSelection wraps the remote selection', async () => {
+  it('errors when multi-field $batch duplicate keys get too few rows', async () => {
     const authorsSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Query {
-          authors(ids: [ID!]!): [AuthorPayload!]!
-        }
-        type AuthorPayload {
-          data: AuthorData!
-        }
-        type AuthorData {
-          author: Author!
+          authors(ids: [ID!]!, locales: [String!]!): [Author]!
         }
         type Author {
           id: ID!
+          locale: String!
           name: String!
         }
       `,
       resolvers: {
         Query: {
-          authors: (_root, args: { ids: string[] }) =>
-            args.ids.map(id => ({ data: { author: { id, name: `N-${id}` } } })),
+          authors: (_root, args: { ids: string[]; locales: string[] }) => {
+            // Only the second composite parent gets a row.
+            return [{ id: args.ids[1]!, locale: args.locales[1]!, name: 'only-fr' }];
+          },
         },
       },
     });
@@ -273,13 +289,14 @@ describe('resolveTo batch-identity', () => {
         type Book {
           id: ID!
           authorId: ID!
+          locale: String!
         }
       `,
       resolvers: {
         Query: {
           books: () => [
-            { id: 'b1', authorId: 'a1' },
-            { id: 'b2', authorId: 'a2' },
+            { id: 'b1', authorId: 'a1', locale: 'en' },
+            { id: 'b2', authorId: 'a1', locale: 'fr' },
           ],
         },
       },
@@ -295,13 +312,14 @@ describe('resolveTo batch-identity', () => {
       ],
       typeDefs: /* GraphQL */ `
         scalar ResolveToSourceArgs
-        scalar JSONSelection
         directive @resolveTo(
           sourceName: String
           sourceTypeName: String
           sourceFieldName: String
           sourceArgs: ResolveToSourceArgs
-          resultSelection: JSONSelection
+          keyField: String
+          keysArg: String
+          valueKeyField: String
         ) on FIELD_DEFINITION
         extend type Book {
           author: Author
@@ -309,12 +327,18 @@ describe('resolveTo batch-identity', () => {
               sourceName: "Authors"
               sourceTypeName: "Query"
               sourceFieldName: "authors"
-              sourceArgs: "ids: $batch.authorId"
-              resultSelection: "data.author"
+              sourceArgs: """
+              {
+                ids: $batch.authorId
+                locales: $batch.locale
+              }
+              """
+              valueKeyField: "id"
             )
         }
         type Author {
           id: ID!
+          locale: String!
           name: String!
         }
       `,
@@ -329,25 +353,112 @@ describe('resolveTo batch-identity', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(plan.root, 'author');
-    expect(hop?.kind).toBe('BatchFetch');
-    if (hop?.kind === 'BatchFetch') {
-      const printed = JSON.stringify(
-        hop.resolveToBatch?.rootField?.selectionSet ?? hop.aliases?.[0]?.selectionSet,
-      );
-      expect(printed).toMatch(/"value":"data"/);
-      expect(printed).toMatch(/"value":"author"/);
-      expect(hop.resolveToBatch?.resultSelection).toBe('data.author');
-    }
     const executor = getBackboneExecutorBySchema(stitched);
     const res = await exec(executor, { document });
-    expect(res.errors).toBeUndefined();
-    expect(res.data).toEqual({
-      books: [
-        { id: 'b1', author: { name: 'N-a1' } },
-        { id: 'b2', author: { name: 'N-a2' } },
-      ],
+    expect(res.errors?.length).toBeGreaterThan(0);
+    expect(res.errors?.some(e => /too few items for duplicate join keys/i.test(e.message))).toBe(
+      true,
+    );
+  });
+
+  it('errors when multi-field $batch duplicate keys get too many rows', async () => {
+    const booksSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          id: ID!
+          authorId: ID!
+          locale: String!
+        }
+        type Query {
+          books: [Book!]!
+        }
+      `,
+      resolvers: {
+        Query: {
+          books: () => [
+            { id: 'b1', authorId: 'a1', locale: 'en' },
+            { id: 'b2', authorId: 'a1', locale: 'fr' },
+          ],
+        },
+      },
     });
+    const authorsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          locale: String!
+          name: String!
+        }
+        type Query {
+          authors(ids: [ID!]!, locales: [String!]!): [Author]!
+        }
+      `,
+      resolvers: {
+        Query: {
+          // Three same-key rows for two composite parents: ambiguous.
+          authors: () => [
+            { id: 'a1', locale: 'en', name: 'EN-1' },
+            { id: 'a1', locale: 'en', name: 'EN-2' },
+            { id: 'a1', locale: 'fr', name: 'FR' },
+          ],
+        },
+      },
+    });
+    const stitched = stitchSchemas({
+      subschemas: [
+        { name: 'Books', schema: booksSchema, executor: createDefaultExecutor(booksSchema) },
+        {
+          name: 'Authors',
+          schema: authorsSchema,
+          executor: createDefaultExecutor(authorsSchema),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        scalar ResolveToSourceArgs
+        directive @resolveTo(
+          sourceName: String
+          sourceTypeName: String
+          sourceFieldName: String
+          sourceArgs: ResolveToSourceArgs
+          valueKeyField: String
+        ) on FIELD_DEFINITION
+        extend type Book {
+          author: Author
+            @resolveTo(
+              sourceName: "Authors"
+              sourceTypeName: "Query"
+              sourceFieldName: "authors"
+              sourceArgs: """
+              {
+                ids: $batch.authorId
+                locales: $batch.locale
+              }
+              """
+              valueKeyField: "id"
+            )
+        }
+        type Author {
+          id: ID!
+          locale: String!
+          name: String!
+        }
+      `,
+    });
+    const document = parse(/* GraphQL */ `
+      query {
+        books {
+          id
+          author {
+            name
+          }
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(stitched);
+    const res = await exec(executor, { document });
+    expect(res.errors?.length).toBeGreaterThan(0);
+    expect(res.errors?.some(e => /too many items for duplicate join keys/i.test(e.message))).toBe(
+      true,
+    );
   });
 });

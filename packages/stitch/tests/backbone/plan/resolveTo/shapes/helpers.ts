@@ -6,8 +6,8 @@ import {
   buildStitchPlan,
   getBackboneExecutorBySchema,
   type StitchPlanNode,
-} from '../../../../src/backbone/index';
-import { stitchSchemas } from '../../../../src/stitchSchemas';
+} from '../../../../../src/backbone/index';
+import { stitchSchemas } from '../../../../../src/stitchSchemas';
 
 export async function exec(
   executor: ReturnType<typeof getBackboneExecutorBySchema>,

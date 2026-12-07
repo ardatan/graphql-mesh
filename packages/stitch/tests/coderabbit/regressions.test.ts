@@ -12,12 +12,12 @@ import {
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { parseSelectionSet } from '@graphql-tools/utils';
-import { entryPointAppliesToParent } from '../src/entryPointAppliesToParent.js';
-import { mergeDirectives } from '../src/mergeDirectives.js';
-import { resolveLocalFieldResult } from '../src/resolveLocalFieldResult.js';
-import { forwardArgsToSelectionSet } from '../src/selectionSetArgs.js';
-import { stitchSchemas } from '../src/stitchSchemas.js';
-import { ValidationLevel } from '../src/types.js';
+import { entryPointAppliesToParent } from '../../src/entryPointAppliesToParent.js';
+import { mergeDirectives } from '../../src/mergeDirectives.js';
+import { resolveLocalFieldResult } from '../../src/resolveLocalFieldResult.js';
+import { forwardArgsToSelectionSet } from '../../src/selectionSetArgs.js';
+import { stitchSchemas } from '../../src/stitchSchemas.js';
+import { ValidationLevel } from '../../src/types.js';
 
 describe('CodeRabbit stitch regressions', () => {
   describe('selectionSetArgs own-property mapping', () => {
@@ -373,7 +373,7 @@ describe('CodeRabbit stitch regressions', () => {
 
   describe('relay concrete __resolveType', () => {
     it('does not return the Node interface from fragment conditions', async () => {
-      const { handleRelaySubschemas } = await import('../src/relay.js');
+      const { handleRelaySubschemas } = await import('../../src/relay.js');
       const userSchema = makeExecutableSchema({
         typeDefs: /* GraphQL */ `
           interface Node {
@@ -431,7 +431,7 @@ describe('CodeRabbit stitch regressions', () => {
 
   describe('merge arg variable collision (68f71bace7)', () => {
     it('renames the generated merge variable when the client already claims that name', async () => {
-      const { buildBatchedMergeDocument } = await import('../src/backbone/mergeEntry.js');
+      const { buildBatchedMergeDocument } = await import('../../src/backbone/mergeEntry.js');
       const schema = buildSchema(/* GraphQL */ `
         scalar _Any
         type Product {
