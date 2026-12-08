@@ -2581,6 +2581,10 @@ function partitionSelectionsForSubschema(
             available.push(wrapFieldWithSkipIncludeGates(sel, typeName));
             return;
           }
+          // Ungated occurrence after gated wraps: keep it (and its child
+          // selections) so both-false still fetches — OR with an always-on arm.
+          availableNames.set(key, available.length);
+          available.push(sel);
           return;
         }
       }

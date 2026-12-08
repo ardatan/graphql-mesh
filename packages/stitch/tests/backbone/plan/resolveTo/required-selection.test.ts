@@ -504,6 +504,156 @@ describe('resolveTo requiredSelectionSet', () => {
     });
   });
 
+  it('keeps an ungated profile after independently gated wraps', async () => {
+    // Gated wraps for $a/$b must not drop a later ungated occurrence — both
+    // false should still fetch the ungated child selections.
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          authors(ids: [ID]): [Author]
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: (_: unknown, args: { ids: string[] }) =>
+            args.ids.map(id => ({ id, name: `A${id}` })),
+        },
+      },
+    });
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Profile {
+          id: ID!
+          lang: String
+        }
+        type Book {
+          id: ID!
+          authorId: ID!
+          profile(lang: String): Profile
+        }
+        type Library {
+          books: [Book]
+        }
+        type Query {
+          library: Library
+        }
+      `,
+      resolvers: {
+        Query: {
+          library: () => ({
+            books: [{ id: '0', authorId: 'from-en', profile: null }],
+          }),
+        },
+        Book: {
+          profile: (_parent: { id: string }, { lang }: { lang?: string }) => ({
+            id: lang === 'tr' ? '1' : 'from-en',
+            lang: lang ?? 'en',
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+        { name: 'books', schema: books, executor: createDefaultExecutor(books) },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Book {
+          author: Author
+        }
+      `,
+      resolvers: {
+        Book: {
+          author: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Book') as any).getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'authors',
+            keyField: 'profile.id',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+            requiredSelectionSet: '{ profile(lang: "tr") { id } }',
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        library {
+          books {
+            profile(lang: "en") @include(if: $a) {
+              id
+            }
+            profile(lang: "en") @include(if: $b) {
+              id
+            }
+            profile(lang: "en") {
+              lang
+            }
+            author {
+              id
+              name
+            }
+          }
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findBy = (n: any, pred: (x: any) => boolean): any => {
+      if (!n) return null;
+      if (pred(n)) return n;
+      if (n.continue) {
+        const c = findBy(n.continue, pred);
+        if (c) return c;
+      }
+      if (n.nodes) {
+        for (const child of n.nodes) {
+          const f = findBy(child, pred);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const libraryFetch = findBy(
+      plan.root,
+      n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
+    );
+    const printed = print(libraryFetch.selectionSet ?? libraryFetch.rootField?.selectionSet);
+    expect(printed).toMatch(/@include\(if:\s*\$a\)/);
+    expect(printed).toMatch(/@include\(if:\s*\$b\)/);
+    expect(printed).toMatch(/profile\s*\(\s*lang:\s*"en"\s*\)\s*\{\s*(?:__typename\s*)?lang\s*\}/);
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const bothFalse = await exec(executor, {
+      document,
+      variables: { a: false, b: false },
+      context: {},
+    });
+    expect(bothFalse.errors).toBeUndefined();
+    expect(bothFalse.data).toEqual({
+      library: {
+        books: [
+          {
+            profile: { lang: 'en' },
+            author: { id: '1', name: 'A1' },
+          },
+        ],
+      },
+    });
+  });
+
   it('isolates requiredSelectionSet when author appears before client profile', async () => {
     // Reverse visit order: author deps insert profile(lang:"tr") first; later
     // client profile(lang:"en") must not merge by response key into Turkish args.
