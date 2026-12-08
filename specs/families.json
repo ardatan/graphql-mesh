@@ -12,7 +12,7 @@
       "`@cacheControl` is published under https://specs.graphql-mesh.dev/cache/v0.1 (not on this core page).",
       "Mesh `@merge` is supported on this family for type-merging entry points (especially list/batch). For single-object entity resolution, prefer Federation Spec `@lookup` / `@is` / `@internal`.",
       "Mesh string interpolation prefers `{$env.*}`, `{$args.*}`, `{$context.*}`, `{$this.*}` (parent object), and `{$request.headers.*}` (header value lists with `->first` / `->last` / `->size`; bare embeds join with `, `; missing => `[]`; names case-insensitive). `$context` is the Mesh GraphQL execution context. `$response`, `$status`, and `$config` are not supported.",
-      "`@resolveTo` prefers `subgraph` + `coordinate` + string `args` JSONSelection (`$this` / `$batch` / `$context` / `$env`). `resultSelection` projects the subgraph payload. Evaluation uses `@graphql-mesh/json-selection`. Classic `sourceName` / `sourceTypeName` / `sourceFieldName` / object `sourceArgs` / `keyField` / `keysArg` / `result` remain supported.",
+      "`@resolveTo` authoring prefers `subgraph` + `coordinate` + string `args` JSONSelection (`$this` / `$batch` / `$context` / `$env`) and `resultSelection` (via `@graphql-mesh/json-selection`). Classic aliases (`sourceName` / `sourceTypeName` / `sourceFieldName` / `sourceArgs` / `keyField` / `keysArg` / `result`) stay supported. `@merge` keeps its own `keyField` / `keyArg` on entry fields.",
       "Validation: Mesh `@link` family URLs must use supported versions (`v0.1`). `@transport` is SCHEMA-only; `kind` required; `@hoist.pathConfig` must be an array when present."
     ]
   },
