@@ -512,6 +512,133 @@ describe('resolveTo requiredSelectionSet', () => {
     });
   });
 
+  it('does not merge into a nested field with a different gate', async () => {
+    // Book@$a { profile@$b { id } } must not absorb profile@$a { lang } —
+    // when $a && !$b, lang must still be fetched.
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          authors(ids: [ID]): [Author]
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: (_: unknown, args: { ids: string[] }) =>
+            args.ids.map(id => ({ id, name: `A${id}` })),
+        },
+      },
+    });
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Profile {
+          id: ID!
+          lang: String
+        }
+        type Book {
+          id: ID!
+          authorId: ID!
+          profile(lang: String): Profile
+        }
+        type Library {
+          books: [Book]
+        }
+        type Query {
+          library: Library
+        }
+      `,
+      resolvers: {
+        Query: {
+          library: () => ({
+            books: [{ id: '0', authorId: 'from-en', profile: null }],
+          }),
+        },
+        Book: {
+          profile: (_parent: { id: string }, { lang }: { lang?: string }) => ({
+            id: lang === 'tr' ? '1' : 'from-en',
+            lang: lang ?? 'en',
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'authors', schema: authors, executor: createDefaultExecutor(authors) },
+        { name: 'books', schema: books, executor: createDefaultExecutor(books) },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Book {
+          author: Author
+        }
+      `,
+      resolvers: {
+        Book: {
+          author: () => null,
+        },
+      },
+    });
+    const field = (schema.getType('Book') as any).getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'authors',
+            keyField: 'profile.id',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+            requiredSelectionSet: '{ profile(lang: "tr") { id } }',
+          },
+        ],
+      },
+    };
+    const document = parse(
+      /* GraphQL */ `
+        query ($a: Boolean!, $b: Boolean!) {
+          library {
+            books {
+              ... on Book @include(if: $a) {
+                profile(lang: "en") @include(if: $b) {
+                  id
+                }
+              }
+              profile(lang: "en") @include(if: $a) {
+                lang
+              }
+              author {
+                id
+                name
+              }
+            }
+          }
+        }
+      `,
+      { noLocation: true },
+    );
+    const executor = getBackboneExecutorBySchema(schema);
+    const aOnly = await exec(executor, {
+      document,
+      variables: { a: true, b: false },
+      context: {},
+    });
+    expect(aOnly.errors).toBeUndefined();
+    expect(aOnly.data).toEqual({
+      library: {
+        books: [
+          {
+            profile: { lang: 'en' },
+            author: { id: '1', name: 'A1' },
+          },
+        ],
+      },
+    });
+  });
+
   it('merges child selections into a matching gated wrap', async () => {
     // Same gate + field identity with different children must merge into the
     // existing wrap (`{ id }` then `{ lang }`), not drop lang.

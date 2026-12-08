@@ -1310,17 +1310,26 @@ function mergeFieldIntoMatchingGatedWrap(
     for (let j = 0; j < nested.length; j++) {
       const n = nested[j]!;
       if (
-        n.kind === Kind.FIELD &&
-        (n.alias?.value ?? n.name.value) === responseKey &&
-        fieldNodeKey(n) === selKey
+        n.kind !== Kind.FIELD ||
+        (n.alias?.value ?? n.name.value) !== responseKey ||
+        fieldNodeKey(n) !== selKey
       ) {
-        nested[j] = mergeFieldNodes(n, ungatedIncoming);
-        available[i] = {
-          ...wrap,
-          selectionSet: selectionSetOf(nested),
-        };
-        return true;
+        continue;
       }
+      // Nested field may still carry its own @include/@skip (e.g. Book@$a {
+      // profile@$b { id } }). Merging incoming@$a { lang } into that profile
+      // would AND $b onto lang — skip when $a && !$b. Only merge when the
+      // nested field has no extra gate, or the same gate as the incoming field.
+      const nestedGates = (n.directives ?? []).filter(isSkipOrIncludeDirective);
+      if (nestedGates.length && directivesIdentity(nestedGates) !== selGateId) {
+        continue;
+      }
+      nested[j] = mergeFieldNodes(n, ungatedIncoming);
+      available[i] = {
+        ...wrap,
+        selectionSet: selectionSetOf(nested),
+      };
+      return true;
     }
   }
   return false;
