@@ -1,5 +1,152 @@
 # @graphql-mesh/raml
 
+## 0.113.0
+
+### Minor Changes
+
+- [#9745](https://github.com/ardatan/graphql-mesh/pull/9745)
+  [`080bc57`](https://github.com/ardatan/graphql-mesh/commit/080bc575d7f964fb219a797f903e77783f90966d)
+  Thanks [@ardatan](https://github.com/ardatan)! - Align Mesh with Node 22, GraphQL 16/17, Hive
+  logger/pubsub, and disposable teardown
+
+  ### Why
+
+  Mesh still had its own logging, pubsub, and teardown model next to Yoga 6 / Hive Gateway: Mesh
+  DefaultLogger and Mesh PubSub re-exports beside @graphql-hive/logger and @graphql-hive/pubsub;
+  shutdown via pubsub.publish('destroy') that was easy to miss and leaked pools/clients/timers; Node
+  18/20 engines and loose graphql peers that drift from Yoga 6.
+
+  ### What changed
+  - Node.js engines require >=22.18.0 (18/20 dropped).
+  - graphql peer is ^16.0.0 || ^17.0.0.
+  - Logging: Mesh Logger / DefaultLogger removed. Use @graphql-hive/logger. Prefer context.log on
+    the request path. Remaining option fields rename logger to log.
+  - PubSub: Mesh PubSub re-exports removed. Use @graphql-hive/pubsub. The destroy pubsub lifecycle
+    event is removed; tear down with the disposable stack / mesh.destroy() instead of
+    pubsub.publish('destroy').
+  - Lifecycle: getMesh owns an AsyncDisposableStack and calls disposables.use(...) on disposable
+    cache/handler/transform/plugin/pubsub instances. Components implement [DisposableSymbols]
+    instead of destroy-pubsub subscribers.
+  - Promises: import handleMaybePromise / fakePromise / fakeRejectPromise / Promise.withResolvers
+    from @whatwg-node/promise-helpers (no Mesh re-exports).
+  - compose-cli and migrate-config-cli take a major bump (already >=1.0.0). plugin-operation-headers
+    takes a major bump. Other listed packages take a minor bump (0.x breaking).
+
+  Package-specific notes:
+  - Caches (inmemory-lru, localforage, redis, upstash-redis): remove constructor pubsub used for
+    destroy cleanup; dispose the cache via [DisposableSymbols] instead. Redis uses log for
+    connection/IAM logs.
+  - Runtime: destroy / deferDispose dispose the owned stack instead of publishing destroy; register
+    disposable handlers, transforms, plugins, cache, and pubsub with disposables.use(...).
+  - Config: resolveCache no longer passes pubsub or store; resolveCustomFetch no longer takes an
+    unused cache argument.
+  - Types / utils: remove Mesh Logger, DefaultLogger, and Mesh PubSub types/re-exports; rename
+    remaining option field logger to log; wrapFetchWithHooks no longer takes a default logger
+    argument.
+  - CLI: generated serve/SDK artifacts import AsyncDisposableStack and fakePromise /
+    fakeRejectPromise; serve/polling shutdown may fire-and-forget destroy() where a hanging await
+    was unnecessary.
+  - Handlers (grpc, mongoose, mysql, neo4j, postgraphile): tear down channels/pools/drivers via
+    [DisposableSymbols] and getMesh registers them with disposables.use(handler).
+  - Plugins: Hive drops the unused Mesh pubsub option and extra dispose wrapper; HTTP cache uses
+    context.log (no plugin log option); live-query removes required log option; New Relic is Yoga 6
+    shaped with optional options.log for init diagnostics; StatsD implements asyncDispose.
+  - Transforms: filter-schema and fusion-composition reject ambiguous type-only globs like !User
+    (use Type.!User); cache-transform waiters use Promise.withResolvers; rate-limit clears timers
+    via dispose.
+  - Transports: protobuf/gRPC helpers dispose channels; neo4j closes the driver via asyncDispose;
+    thrift async request path throws instead of return Promise.reject(...).
+  - OpenAPI loader: remove public module-level futureLinks; prefer explicit HATEOASContext.
+  - Omnigraph protobuf: invalid includeDirs throws instead of return Promise.reject.
+
+  ### Migration
+
+  ```bash
+  node -v # >= 22.18.0
+  yarn add graphql@^16 @graphql-hive/logger @graphql-hive/pubsub
+  yarn add @whatwg-node/promise-helpers @whatwg-node/disposablestack
+  ```
+
+  ```ts
+  // Before
+  import { DefaultLogger, PubSub, handleMaybePromise } from '@graphql-mesh/utils'
+  await pubsub.publish('destroy', undefined)
+
+  // After
+  import { Logger } from '@graphql-hive/logger'
+  import { MemPubSub } from '@graphql-hive/pubsub'
+  import { AsyncDisposableStack } from '@whatwg-node/disposablestack'
+  import { handleMaybePromise } from '@whatwg-node/promise-helpers'
+
+  const log = new Logger()
+  const pubsub = new MemPubSub()
+  await using disposables = new AsyncDisposableStack()
+  disposables.use(cache)
+  disposables.use(handler)
+  ```
+
+  Filter schema globs:
+
+  ```yaml
+  # Before
+  filters: ['!User']
+  # After
+  filters: ['Type.!User']
+  ```
+
+### Patch Changes
+
+- [#10034](https://github.com/ardatan/graphql-mesh/pull/10034)
+  [`f52707b`](https://github.com/ardatan/graphql-mesh/commit/f52707b55a1f57c83d912de0aab15e9dd7d2d362)
+  Thanks [@ardatan](https://github.com/ardatan)! - Connect processDirectives no longer installs
+  classic subscribers for @pubsubOperation
+
+  ### Why
+
+  @pubsubOperation is planned as a stitch Subscription hop via context.pubsub. Keeping classic
+  subscribe/resolve installation inside Connect duplicated that path and forced a
+  @graphql-hive/pubsub dependency on the Connect transport.
+
+  ### What changed
+  - Connect processDirectives no longer installs classic subscribe / resolve for @pubsubOperation,
+    and ProcessDirectiveArgs no longer accepts pubsub.
+  - The Connect transport no longer depends on @graphql-hive/pubsub.
+  - Mesh v0 subscriptions reach the stitch planner through the stitching merger's schema-bound
+    executor. Single-source bare merging switches to stitching when a source or additional type
+    definitions declare a pubsub subscription.
+  - OpenAPI, JSON Schema, and RAML handlers no longer install classic subscribers. Loaders still
+    stamp pubsub directives for composition.
+
+  ### Migration
+
+  ```ts
+  // Before: Connect processDirectives({ pubsub, ... }) wired classic subscribers
+  // After: provide Mesh PubSub on the request context; stitch plans the hop
+  context.pubsub // required for @pubsubOperation / @resolveTo(pubsubTopic:)
+  ```
+
+  Query and Mutation execution, custom subscription resolvers, event errors, aliases, and iterator
+  cancellation retain their behavior.
+
+- Updated dependencies
+  [[`f52707b`](https://github.com/ardatan/graphql-mesh/commit/f52707b55a1f57c83d912de0aab15e9dd7d2d362),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`ba37943`](https://github.com/ardatan/graphql-mesh/commit/ba379435f3d5cf5fcaacde4ff97eccedf31806bd),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`080bc57`](https://github.com/ardatan/graphql-mesh/commit/080bc575d7f964fb219a797f903e77783f90966d),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`bb7fdc4`](https://github.com/ardatan/graphql-mesh/commit/bb7fdc4d4a9dbd188dbb4e0b0a3d42e8b575288b),
+  [`a584bb7`](https://github.com/ardatan/graphql-mesh/commit/a584bb722b482e0cf71f2ef35f6c6c03166724d1),
+  [`aed4169`](https://github.com/ardatan/graphql-mesh/commit/aed4169cbb9bcef41f4fbb17ecbc2530aa3ba6cc),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`a86eacb`](https://github.com/ardatan/graphql-mesh/commit/a86eacb12e47e8d343a771d5d27fbcb452070ca1)]:
+  - @graphql-mesh/types@0.108.0
+  - @graphql-mesh/utils@0.108.0
+  - @omnigraph/raml@0.113.0
+  - @graphql-mesh/store@0.108.0
+
 ## 0.112.6
 
 ### Patch Changes
@@ -3043,8 +3190,8 @@
 
 - [#4235](https://github.com/Urigo/graphql-mesh/pull/4235)
   [`b162269f7`](https://github.com/Urigo/graphql-mesh/commit/b162269f70a90594962792ffaaa40d3a7ee9f4e4)
-  Thanks [@gilgardosh](https://github.com/gilgardosh)! - - Support
-  "$request.query" and "$request.path" usages in
+  Thanks [@gilgardosh](https://github.com/gilgardosh)! - - Support "$request.query" and
+  "$request.path" usages in
   [OpenAPI runtime expressions](https://github.com/OAI/OpenAPI-Specification/blob/main/versions/3.0.3.md#runtimeExpression)
   - Fix `Field not found` error when an OpenAPI link refers to an operation which is not `Mutation`
   - Do not use AJV and check field names in the received object to resolve the type name for a union

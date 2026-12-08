@@ -1,9 +1,127 @@
 # @omnigraph/mongo
 
+## 0.2.0
+
+### Minor Changes
+
+- [#10068](https://github.com/ardatan/graphql-mesh/pull/10068)
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f)
+  Thanks [@ardatan](https://github.com/ardatan)! - Federation compose and stitch features:
+  @cacheTag, @fromContext, @lookup, and federation-ready loaders
+
+  ### Why
+
+  Mesh Compose and the stitch backbone needed first-class support for newer Federation directives
+  and loader SDL that is registry-ready without a second invent-imports pass.
+
+  ### What changed
+  - @cacheTag (Federation v2.12 through v2.14 imports) is accepted in Mesh Compose, validated, and
+    propagated to the supergraph as @join__directive plus the cacheTag @link.
+    @graphql-mesh/plugin-response-cache and Redis / Upstash Redis caches honor the resulting tags.
+  - Federation @context / @fromContext (join v0.5 contextArguments) work on the stitch backbone:
+    hidden subgraph arguments are reconstructed, entity hops group by context tuples, and contextual
+    arguments stay off the public API schema.
+  - Compose semantic conventions prefer Federation Spec draft @lookup / @is / @internal on
+    Query-reachable single-argument entity entry fields that return one object. List/batch and
+    multi-argument hops keep Mesh @merge. Runtime still accepts hand-authored @merge and synthesizes
+    stitching hop config from @lookup / @is.
+  - Loaders stamp Mesh @link + @composeDirective via importMeshDirectives in @graphql-mesh/utils so
+    subgraphs are federation-ready at load time. Hand-written SDL gets a first-class Compose entry
+    point.
+  - Federation transform config keys parse as Spec Schema Coordinates (Type or Type.field) via
+    parseSchemaCoordinate.
+
+  ### Migration
+
+  ```graphql
+  extend schema
+    @link(url: "https://specs.apollo.dev/federation/v2.12", import: ["@key", "@cacheTag"])
+
+  type Query {
+    product(id: ID!): Product @cacheTag(format: "product-{$args.id}")
+  }
+  ```
+
+  Import @lookup / @is where entry fields match the draft rules; keep @merge for batch and
+  multi-argument hops. Prefer Spec coordinates (Query.fooById) in Federation transform config keys.
+
+- [#9841](https://github.com/ardatan/graphql-mesh/pull/9841)
+  [`5c9bcea`](https://github.com/ardatan/graphql-mesh/commit/5c9bceafc25f6a039b26323f64934f22a7cb88f4)
+  Thanks [@ardatan](https://github.com/ardatan)! - Mongo subgraph stack with @mongo__* directives
+  and transport kind mongo
+
+  ### Why
+
+  Mongoose was used for both compose/bootstrap and runtime. Native MongoDB driver execution with
+  hand-writable op-specific directives matches other Mesh protocol stacks.
+
+  ### What changed
+
+  Adds @omnigraph/mongo and @graphql-mesh/transport-mongo with hand-writable @mongo__* directives
+  and transport kind: "mongo". Mongoose remains compose/bootstrap only; runtime uses the native
+  MongoDB driver. GraphQL roots mirror MongoDB collection methods (findOneUser / findUsers / ...).
+
+  ### Migration
+
+  Point Compose at the Mongo loader and serve with transport kind mongo. Regenerate composed SDL.
+  Prefer @mongo__* field directives for hand-written subgraphs as documented in the Mongo protocol
+  pages.
+
+### Patch Changes
+
+- [#10017](https://github.com/ardatan/graphql-mesh/pull/10017)
+  [`ba37943`](https://github.com/ardatan/graphql-mesh/commit/ba379435f3d5cf5fcaacde4ff97eccedf31806bd)
+  Thanks [@ardatan](https://github.com/ardatan)! - Dependency updates consolidated for release
+
+  ### Why
+
+  Many packages had pending dependency bumps (tools utils, drivers, and related peers).
+  Consolidating them into one changeset keeps the release notes readable.
+
+  ### What changed
+
+  Patch-level dependency updates across Mesh packages, GraphQL Tools packages used by Mesh,
+  Omnigraph loaders, and json-machete. Notable entries include:
+  - Broader @graphql-tools/utils / related bumps already listed in the prior consolidated dependency
+    changeset
+  - @graphql-mesh/cli: rimraf ^6.1.4, get-tsconfig ^4.14.6
+  - @graphql-mesh/json-selection: add @graphql-tools/utils and graphql ^16 || ^17 peer
+  - @graphql-mesh/migrate-config-cli: prettier ^3.10.2
+  - @graphql-mesh/plugin-rate-limit: add picomatch ^4.0.7
+  - @graphql-mesh/transport-connect: remove unused @graphql-hive/pubsub; add @graphql-hive/signal
+    ^3.0.0
+  - Mongo packages: mongodb ^7.10.0
+  - Neo4j packages: neo4j-driver ^6.3.2
+  - @graphql-mesh/transport-sql: @dataplan/pg ^1.2.2
+
+  ### Migration
+
+  No consumer API migration. Install updated packages with the usual workspace upgrade.
+
+- Updated dependencies
+  [[`f52707b`](https://github.com/ardatan/graphql-mesh/commit/f52707b55a1f57c83d912de0aab15e9dd7d2d362),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`ba37943`](https://github.com/ardatan/graphql-mesh/commit/ba379435f3d5cf5fcaacde4ff97eccedf31806bd),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`5c9bcea`](https://github.com/ardatan/graphql-mesh/commit/5c9bceafc25f6a039b26323f64934f22a7cb88f4),
+  [`080bc57`](https://github.com/ardatan/graphql-mesh/commit/080bc575d7f964fb219a797f903e77783f90966d),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`bb7fdc4`](https://github.com/ardatan/graphql-mesh/commit/bb7fdc4d4a9dbd188dbb4e0b0a3d42e8b575288b),
+  [`a584bb7`](https://github.com/ardatan/graphql-mesh/commit/a584bb722b482e0cf71f2ef35f6c6c03166724d1),
+  [`aed4169`](https://github.com/ardatan/graphql-mesh/commit/aed4169cbb9bcef41f4fbb17ecbc2530aa3ba6cc),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`a86eacb`](https://github.com/ardatan/graphql-mesh/commit/a86eacb12e47e8d343a771d5d27fbcb452070ca1)]:
+  - @graphql-mesh/types@0.108.0
+  - @graphql-mesh/utils@0.108.0
+  - @graphql-mesh/cross-helpers@0.4.19
+  - @graphql-mesh/transport-mongo@0.2.0
+
 ## 0.1.0
 
 ### Major Changes
 
 - Initial draft: Mongoose bootstrap emits hand-writable `@mongo` SDL for
-  `@graphql-mesh/transport-mongo` (`kind: "mongo"`). First slice covers
-  `FIND_ONE` / `FIND_MANY` / `COUNT` with `where` + `selection`.
+  `@graphql-mesh/transport-mongo` (`kind: "mongo"`). First slice covers `FIND_ONE` / `FIND_MANY` /
+  `COUNT` with `where` + `selection`.
