@@ -264,6 +264,79 @@ describe('pubsub publish keys: inject', () => {
     expect(userBlock).not.toMatch(/secret/);
   });
 
+  it('keeps implementer-scoped inject when a nested publish rewrites notice', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @key(fields: String!) repeatable on OBJECT | INTERFACE
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+
+        interface Node {
+          id: ID!
+          notice: Notice
+        }
+
+        type Child @key(fields: "id") {
+          id: ID!
+          name: String!
+        }
+
+        type Notice {
+          id: ID!
+          secret: String!
+          child: Child! @pubsubPublish(pubsubTopic: "child_added")
+        }
+
+        type Product implements Node {
+          id: ID!
+          notice: Notice @pubsubPublish(pubsubTopic: "product_notice", selection: "{ id secret }")
+        }
+
+        type User implements Node {
+          id: ID!
+          notice: Notice
+        }
+
+        type Query {
+          hello: String
+        }
+
+        type Mutation {
+          update: Node!
+        }
+      `,
+      { assumeValid: true },
+    );
+    const map = buildPubSubEntityResolutionMap(schema);
+    const hints = buildPubSubPublishKeyHints(schema, map);
+    // Nested @pubsubPublish on child rewrites notice's SelectionSet and clones
+    // the enclosing FieldNode; deferred Product bindings must re-key on leave.
+    const document = parse(/* GraphQL */ `
+      mutation {
+        update {
+          notice {
+            id
+            child {
+              name
+            }
+          }
+        }
+      }
+    `);
+    const inject = injectPubSubPublishKeyFields(document, schema, hints);
+    expect(inject.didInject).toBe(true);
+    const printed = print(inject.document);
+    expect(printed).toMatch(/\.\.\.\s*on\s+Product\s*\{[\s\S]*notice/);
+    expect(printed).toMatch(/\.\.\.\s*on\s+User\s*\{[\s\S]*notice/);
+    const productBlock = printed.slice(
+      printed.search(/\.\.\.\s*on\s+Product/),
+      printed.search(/\.\.\.\s*on\s+User/),
+    );
+    const userBlock = printed.slice(printed.search(/\.\.\.\s*on\s+User/));
+    expect(productBlock).toMatch(/secret/);
+    expect(userBlock).not.toMatch(/secret/);
+    expect(printed).toMatch(/__pubsubPublishKey_\d+_Child_id\s*:\s*id/);
+  });
+
   it('preserves configured key-field arguments when injecting aliases', () => {
     const schema = buildSchema(
       /* GraphQL */ `

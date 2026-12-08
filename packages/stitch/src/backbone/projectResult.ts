@@ -270,6 +270,79 @@ export function projectDataToOperation(
   result.data = nonNullRootNulled ? null : projected;
 }
 
+/**
+ * Serialize preserved local Island root leaves for pubsub flush without mutating
+ * the client `result` (root-proxy still lets graphql-js serialize once). Direct
+ * executor projections already store wire values, so this returns `result.data`
+ * unchanged when no {@link LOCAL_ROOT_LEAF_KEYS} remain.
+ */
+export function completedDataForStitchPlanPublish(
+  schema: GraphQLSchema,
+  operation: OperationDefinitionNode,
+  fragments: Record<string, FragmentDefinitionNode>,
+  variableValues: Record<string, any>,
+  result: ExecutionResult,
+): Record<string, unknown> | null | undefined {
+  const data = result.data as Record<string, any> | null | undefined;
+  if (data == null) {
+    return data;
+  }
+  const localKeys = (data as any)[LOCAL_ROOT_LEAF_KEYS] as Set<string> | undefined;
+  if (!localKeys?.size) {
+    return data;
+  }
+  const rootType = getDefinedRootType(schema, operation.operation);
+  const { fields } = collectFields(
+    schema,
+    fragments,
+    getVariableValues(variableValues),
+    rootType,
+    operation.selectionSet,
+  );
+  const out: Record<string, unknown> = Object.create(null);
+  for (const key of Object.keys(data)) {
+    out[key] = data[key];
+  }
+  for (const [responseKey, fieldNodes] of fields) {
+    if (!localKeys.has(responseKey) || !Object.prototype.hasOwnProperty.call(data, responseKey)) {
+      continue;
+    }
+    const fieldNode = fieldNodes[0]!;
+    const field = rootType.getFields()[fieldNode.name.value];
+    if (!field || !isLeafType(getNamedType(field.type))) {
+      continue;
+    }
+    try {
+      out[responseKey] = serializeGatewayInternalLeaf(field.type, data[responseKey]);
+    } catch (err) {
+      out[responseKey] = null;
+      if (isNonNullType(field.type)) {
+        pushProjectionError(result, err, fieldNodes, [responseKey]);
+        return null;
+      }
+      pushProjectionError(result, err, fieldNodes, [responseKey]);
+    }
+  }
+  return out;
+}
+
+function serializeGatewayInternalLeaf(outputType: GraphQLOutputType, value: unknown): unknown {
+  if (value == null) {
+    return value;
+  }
+  const nullable = getNullableType(outputType);
+  if (isListType(nullable)) {
+    if (!Array.isArray(value)) {
+      return value;
+    }
+    return value.map(item => serializeGatewayInternalLeaf(nullable.ofType, item));
+  }
+  if (isLeafType(nullable)) {
+    return nullable.serialize(value);
+  }
+  return value;
+}
+
 function projectValue(
   schema: GraphQLSchema,
   fragments: Record<string, FragmentDefinitionNode>,

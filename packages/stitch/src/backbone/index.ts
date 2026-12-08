@@ -24,7 +24,7 @@ export {
   typeNamesAlongFlattenPath,
 } from './contextArguments.js';
 export { isLocalField } from './localFields.js';
-export { projectDataToOperation } from './projectResult.js';
+export { completedDataForStitchPlanPublish, projectDataToOperation } from './projectResult.js';
 export { installRootProxyingResolvers, getOriginalRootResolve } from './rootProxyingResolvers.js';
 export { BackboneStatus, getBackboneStatus, setBackboneStatus } from './backboneStatus.js';
 export {

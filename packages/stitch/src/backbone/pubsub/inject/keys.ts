@@ -108,6 +108,12 @@ export function injectPubSubPublishKeyFields(
   const publishReturnStack: Array<PublishFrame | null> = [];
   /** Abstract-parent fields whose inject must stay under implementer type conditions. */
   const pendingImplScopedFields = new Map<FieldNode, ImplPublishBinding[]>();
+  /**
+   * Bindings for the current Field enter/leave pair. Nested SelectionSet edits
+   * clone the enclosing FieldNode, so identity stored on enter misses on the
+   * parent SelectionSet leave — re-key from Field.leave with the rewritten node.
+   */
+  const pendingImplScopedStack: Array<ImplPublishBinding[] | null> = [];
   // Depth of abstract selection sets enclosing the current position. When a
   // `@pubsubPublish` field is entered, every enclosing abstract depth is marked
   // so leave injects a collision-safe typename for cleanup.
@@ -491,12 +497,14 @@ export function injectPubSubPublishKeyFields(
             if (bindings.length && !ifaceHasPublish) {
               // Defer inject until abstract SelectionSet leave expands
               // `... on Product { notice { … } }` / `... on User { notice { … } }`.
-              pendingImplScopedFields.set(node, bindings);
+              // Map key is applied on leave so nested AST rewrites stay linked.
+              pendingImplScopedStack.push(bindings);
               markEnclosingAbstractsForTypename();
               publishReturnStack.push(null);
               return undefined;
             }
           }
+          pendingImplScopedStack.push(null);
           if (siteKeys.length) {
             frame = { returns, siteKeys };
             markEnclosingAbstractsForTypename();
@@ -504,8 +512,13 @@ export function injectPubSubPublishKeyFields(
           publishReturnStack.push(frame);
           return undefined;
         },
-        leave() {
+        leave(node) {
           publishReturnStack.pop();
+          const bindings = pendingImplScopedStack.pop();
+          if (bindings) {
+            // Parent SelectionSet leave sees this (possibly rewritten) FieldNode.
+            pendingImplScopedFields.set(node, bindings);
+          }
           return undefined;
         },
       },
