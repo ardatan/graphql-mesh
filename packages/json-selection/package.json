@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/json-selection",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "description": "Shared JSONSelection parser and evaluator for Mesh Connectors mappings",
   "repository": {

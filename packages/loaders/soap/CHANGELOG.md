@@ -1,5 +1,288 @@
 # @omnigraph/soap
 
+## 0.111.0
+
+### Minor Changes
+
+- [#10068](https://github.com/ardatan/graphql-mesh/pull/10068)
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f)
+  Thanks [@ardatan](https://github.com/ardatan)! - Federation compose and stitch features:
+  @cacheTag, @fromContext, @lookup, and federation-ready loaders
+
+  ### Why
+
+  Mesh Compose and the stitch backbone needed first-class support for newer Federation directives
+  and loader SDL that is registry-ready without a second invent-imports pass.
+
+  ### What changed
+  - @cacheTag (Federation v2.12 through v2.14 imports) is accepted in Mesh Compose, validated, and
+    propagated to the supergraph as @join__directive plus the cacheTag @link.
+    @graphql-mesh/plugin-response-cache and Redis / Upstash Redis caches honor the resulting tags.
+  - Federation @context / @fromContext (join v0.5 contextArguments) work on the stitch backbone:
+    hidden subgraph arguments are reconstructed, entity hops group by context tuples, and contextual
+    arguments stay off the public API schema.
+  - Compose semantic conventions prefer Federation Spec draft @lookup / @is / @internal on
+    Query-reachable single-argument entity entry fields that return one object. List/batch and
+    multi-argument hops keep Mesh @merge. Runtime still accepts hand-authored @merge and synthesizes
+    stitching hop config from @lookup / @is.
+  - Loaders stamp Mesh @link + @composeDirective via importMeshDirectives in @graphql-mesh/utils so
+    subgraphs are federation-ready at load time. Hand-written SDL gets a first-class Compose entry
+    point.
+  - Federation transform config keys parse as Spec Schema Coordinates (Type or Type.field) via
+    parseSchemaCoordinate.
+
+  ### Migration
+
+  ```graphql
+  extend schema
+    @link(url: "https://specs.apollo.dev/federation/v2.12", import: ["@key", "@cacheTag"])
+
+  type Query {
+    product(id: ID!): Product @cacheTag(format: "product-{$args.id}")
+  }
+  ```
+
+  Import @lookup / @is where entry fields match the draft rules; keep @merge for batch and
+  multi-argument hops. Prefer Spec coordinates (Query.fooById) in Federation transform config keys.
+
+- [#10068](https://github.com/ardatan/graphql-mesh/pull/10068)
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f)
+  Thanks [@ardatan](https://github.com/ardatan)! - Consistent $-prefixed interpolation, fallback
+  operators, and shared JSONSelection
+
+  ### Why
+
+  Mesh templates, binder DSLs, Connect selections, and WebSocket connectionParams used overlapping
+  but inconsistent placeholder syntax. A shared evaluator and $-prefixed aliases keep authors on one
+  mental model without breaking legacy {env.*} forms.
+
+  ### What changed
+  - stringInterpolator resolves {$env._}, {$args._}, {$context._}, {$this._} (alias of {root._}),
+    and {$request.headers._}, plus $env.* / $args.* in binder DSLs, alongside legacy {env._} /
+    {args._} / {context._} / {root._}.
+  - Braced templates support ?? and ?! fallbacks ({$env.API_HOST ?? "localhost"}), including after
+    ->first / ->last / ->size. Shared helpers live in @graphql-mesh/json-selection.
+  - getInterpolatedOptionsFactory keeps typed placeholder results (objects, arrays, numbers,
+    booleans) for maps such as WebSocket connectionParams. HTTP header maps still use
+    getInterpolatedHeadersFactory.
+  - New @graphql-mesh/json-selection package hosts applySelection and related helpers.
+    transport-connect depends on it and re-exports applySelection from
+    @graphql-mesh/transport-connect/selection.
+
+  ### Migration
+
+  ```ts
+  // Before
+  "{env.API_HOST}"
+  "{context.auth}"
+
+  // After (legacy forms still work)
+  "{$env.API_HOST ?? "localhost"}"
+  // connectionParams object placeholders keep object shape via getInterpolatedOptionsFactory
+  ```
+
+  ```ts
+  import { applySelection } from '@graphql-mesh/json-selection'
+  // or
+  import { applySelection } from '@graphql-mesh/transport-connect/selection'
+  ```
+
+- [#9745](https://github.com/ardatan/graphql-mesh/pull/9745)
+  [`080bc57`](https://github.com/ardatan/graphql-mesh/commit/080bc575d7f964fb219a797f903e77783f90966d)
+  Thanks [@ardatan](https://github.com/ardatan)! - Align Mesh with Node 22, GraphQL 16/17, Hive
+  logger/pubsub, and disposable teardown
+
+  ### Why
+
+  Mesh still had its own logging, pubsub, and teardown model next to Yoga 6 / Hive Gateway: Mesh
+  DefaultLogger and Mesh PubSub re-exports beside @graphql-hive/logger and @graphql-hive/pubsub;
+  shutdown via pubsub.publish('destroy') that was easy to miss and leaked pools/clients/timers; Node
+  18/20 engines and loose graphql peers that drift from Yoga 6.
+
+  ### What changed
+  - Node.js engines require >=22.18.0 (18/20 dropped).
+  - graphql peer is ^16.0.0 || ^17.0.0.
+  - Logging: Mesh Logger / DefaultLogger removed. Use @graphql-hive/logger. Prefer context.log on
+    the request path. Remaining option fields rename logger to log.
+  - PubSub: Mesh PubSub re-exports removed. Use @graphql-hive/pubsub. The destroy pubsub lifecycle
+    event is removed; tear down with the disposable stack / mesh.destroy() instead of
+    pubsub.publish('destroy').
+  - Lifecycle: getMesh owns an AsyncDisposableStack and calls disposables.use(...) on disposable
+    cache/handler/transform/plugin/pubsub instances. Components implement [DisposableSymbols]
+    instead of destroy-pubsub subscribers.
+  - Promises: import handleMaybePromise / fakePromise / fakeRejectPromise / Promise.withResolvers
+    from @whatwg-node/promise-helpers (no Mesh re-exports).
+  - compose-cli and migrate-config-cli take a major bump (already >=1.0.0). plugin-operation-headers
+    takes a major bump. Other listed packages take a minor bump (0.x breaking).
+
+  Package-specific notes:
+  - Caches (inmemory-lru, localforage, redis, upstash-redis): remove constructor pubsub used for
+    destroy cleanup; dispose the cache via [DisposableSymbols] instead. Redis uses log for
+    connection/IAM logs.
+  - Runtime: destroy / deferDispose dispose the owned stack instead of publishing destroy; register
+    disposable handlers, transforms, plugins, cache, and pubsub with disposables.use(...).
+  - Config: resolveCache no longer passes pubsub or store; resolveCustomFetch no longer takes an
+    unused cache argument.
+  - Types / utils: remove Mesh Logger, DefaultLogger, and Mesh PubSub types/re-exports; rename
+    remaining option field logger to log; wrapFetchWithHooks no longer takes a default logger
+    argument.
+  - CLI: generated serve/SDK artifacts import AsyncDisposableStack and fakePromise /
+    fakeRejectPromise; serve/polling shutdown may fire-and-forget destroy() where a hanging await
+    was unnecessary.
+  - Handlers (grpc, mongoose, mysql, neo4j, postgraphile): tear down channels/pools/drivers via
+    [DisposableSymbols] and getMesh registers them with disposables.use(handler).
+  - Plugins: Hive drops the unused Mesh pubsub option and extra dispose wrapper; HTTP cache uses
+    context.log (no plugin log option); live-query removes required log option; New Relic is Yoga 6
+    shaped with optional options.log for init diagnostics; StatsD implements asyncDispose.
+  - Transforms: filter-schema and fusion-composition reject ambiguous type-only globs like !User
+    (use Type.!User); cache-transform waiters use Promise.withResolvers; rate-limit clears timers
+    via dispose.
+  - Transports: protobuf/gRPC helpers dispose channels; neo4j closes the driver via asyncDispose;
+    thrift async request path throws instead of return Promise.reject(...).
+  - OpenAPI loader: remove public module-level futureLinks; prefer explicit HATEOASContext.
+  - Omnigraph protobuf: invalid includeDirs throws instead of return Promise.reject.
+
+  ### Migration
+
+  ```bash
+  node -v # >= 22.18.0
+  yarn add graphql@^16 @graphql-hive/logger @graphql-hive/pubsub
+  yarn add @whatwg-node/promise-helpers @whatwg-node/disposablestack
+  ```
+
+  ```ts
+  // Before
+  import { DefaultLogger, PubSub, handleMaybePromise } from '@graphql-mesh/utils'
+  await pubsub.publish('destroy', undefined)
+
+  // After
+  import { Logger } from '@graphql-hive/logger'
+  import { MemPubSub } from '@graphql-hive/pubsub'
+  import { AsyncDisposableStack } from '@whatwg-node/disposablestack'
+  import { handleMaybePromise } from '@whatwg-node/promise-helpers'
+
+  const log = new Logger()
+  const pubsub = new MemPubSub()
+  await using disposables = new AsyncDisposableStack()
+  disposables.use(cache)
+  disposables.use(handler)
+  ```
+
+  Filter schema globs:
+
+  ```yaml
+  # Before
+  filters: ['!User']
+  # After
+  filters: ['Type.!User']
+  ```
+
+- [#10068](https://github.com/ardatan/graphql-mesh/pull/10068)
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f)
+  Thanks [@ardatan](https://github.com/ardatan)! - SOAP WSDL subgraphs emit Connectors with XML
+  codec support on transport-connect
+
+  ### Why
+
+  SOAP previously used a dedicated @soap directive and transport-soap package. Emitting @source /
+  @connect with JSONSelection envelopes lets SOAP ride the shared Connect HTTP stack, including Hive
+  Gateway and Apollo Router, without a second transport.
+
+  ### What changed
+  - The SOAP WSDL loader emits @source / @connect (JSONSelection Envelope + XML codec via
+    transport-connect) instead of @soap. @graphql-mesh/transport-soap is removed (breaking cutover,
+    no dual-run).
+  - When Content-Type is text/xml, application/xml, application/soap+xml, or another *+xml type,
+    http.body JSONSelection is serialized with fast-xml-parser (FXP object shape: attributes,
+    innerText) instead of JSON.stringify. XML responses are parsed back to that object shape before
+    selection runs.
+  - Authors include soap:Envelope / soap:Body themselves (quoted keys for colons). Mesh does not
+    auto-wrap envelopes. SOAPAction remains a normal HTTP header.
+
+  ### Migration
+
+  ```graphql
+  # Before: @soap fields + transport-soap
+  # After
+  type Query {
+    person(id: ID!): Person
+      @connect(
+        http: {
+          POST: "/PersonService"
+          headers: [
+            { name: "Content-Type", value: "text/xml" }
+            { name: "SOAPAction", value: "getPerson" }
+          ]
+          body: """
+          $({
+            "soap:Envelope": {
+              "soap:Body": { "getPerson": { "id": $args.id } }
+            }
+          })
+          """
+        }
+        selection: "soap:Envelope.soap:Body.getPersonResponse { id name }"
+      )
+  }
+  ```
+
+  Replace @graphql-mesh/transport-soap with @graphql-mesh/transport-connect and regenerate composed
+  SDL.
+
+### Patch Changes
+
+- [#10017](https://github.com/ardatan/graphql-mesh/pull/10017)
+  [`ba37943`](https://github.com/ardatan/graphql-mesh/commit/ba379435f3d5cf5fcaacde4ff97eccedf31806bd)
+  Thanks [@ardatan](https://github.com/ardatan)! - Dependency updates consolidated for release
+
+  ### Why
+
+  Many packages had pending dependency bumps (tools utils, drivers, and related peers).
+  Consolidating them into one changeset keeps the release notes readable.
+
+  ### What changed
+
+  Patch-level dependency updates across Mesh packages, GraphQL Tools packages used by Mesh,
+  Omnigraph loaders, and json-machete. Notable entries include:
+  - Broader @graphql-tools/utils / related bumps already listed in the prior consolidated dependency
+    changeset
+  - @graphql-mesh/cli: rimraf ^6.1.4, get-tsconfig ^4.14.6
+  - @graphql-mesh/json-selection: add @graphql-tools/utils and graphql ^16 || ^17 peer
+  - @graphql-mesh/migrate-config-cli: prettier ^3.10.2
+  - @graphql-mesh/plugin-rate-limit: add picomatch ^4.0.7
+  - @graphql-mesh/transport-connect: remove unused @graphql-hive/pubsub; add @graphql-hive/signal
+    ^3.0.0
+  - Mongo packages: mongodb ^7.10.0
+  - Neo4j packages: neo4j-driver ^6.3.2
+  - @graphql-mesh/transport-sql: @dataplan/pg ^1.2.2
+
+  ### Migration
+
+  No consumer API migration. Install updated packages with the usual workspace upgrade.
+
+- Updated dependencies
+  [[`f52707b`](https://github.com/ardatan/graphql-mesh/commit/f52707b55a1f57c83d912de0aab15e9dd7d2d362),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`ba37943`](https://github.com/ardatan/graphql-mesh/commit/ba379435f3d5cf5fcaacde4ff97eccedf31806bd),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`080bc57`](https://github.com/ardatan/graphql-mesh/commit/080bc575d7f964fb219a797f903e77783f90966d),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`bb7fdc4`](https://github.com/ardatan/graphql-mesh/commit/bb7fdc4d4a9dbd188dbb4e0b0a3d42e8b575288b),
+  [`a584bb7`](https://github.com/ardatan/graphql-mesh/commit/a584bb722b482e0cf71f2ef35f6c6c03166724d1),
+  [`aed4169`](https://github.com/ardatan/graphql-mesh/commit/aed4169cbb9bcef41f4fbb17ecbc2530aa3ba6cc),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f),
+  [`a86eacb`](https://github.com/ardatan/graphql-mesh/commit/a86eacb12e47e8d343a771d5d27fbcb452070ca1)]:
+  - @graphql-mesh/transport-connect@0.13.0
+  - @graphql-mesh/types@0.108.0
+  - @graphql-mesh/utils@0.108.0
+  - @graphql-mesh/string-interpolation@0.6.0
+  - @graphql-mesh/cross-helpers@0.4.19
+  - @graphql-mesh/transport-common@2.0.1
+
 ## 0.110.3
 
 ### Patch Changes

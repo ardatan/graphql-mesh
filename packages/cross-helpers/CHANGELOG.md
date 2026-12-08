@@ -1,5 +1,38 @@
 # @graphql-mesh/cross-helpers
 
+## 0.4.19
+
+### Patch Changes
+
+- [#10017](https://github.com/ardatan/graphql-mesh/pull/10017)
+  [`ba37943`](https://github.com/ardatan/graphql-mesh/commit/ba379435f3d5cf5fcaacde4ff97eccedf31806bd)
+  Thanks [@ardatan](https://github.com/ardatan)! - Dependency updates consolidated for release
+
+  ### Why
+
+  Many packages had pending dependency bumps (tools utils, drivers, and related peers).
+  Consolidating them into one changeset keeps the release notes readable.
+
+  ### What changed
+
+  Patch-level dependency updates across Mesh packages, GraphQL Tools packages used by Mesh,
+  Omnigraph loaders, and json-machete. Notable entries include:
+  - Broader @graphql-tools/utils / related bumps already listed in the prior consolidated dependency
+    changeset
+  - @graphql-mesh/cli: rimraf ^6.1.4, get-tsconfig ^4.14.6
+  - @graphql-mesh/json-selection: add @graphql-tools/utils and graphql ^16 || ^17 peer
+  - @graphql-mesh/migrate-config-cli: prettier ^3.10.2
+  - @graphql-mesh/plugin-rate-limit: add picomatch ^4.0.7
+  - @graphql-mesh/transport-connect: remove unused @graphql-hive/pubsub; add @graphql-hive/signal
+    ^3.0.0
+  - Mongo packages: mongodb ^7.10.0
+  - Neo4j packages: neo4j-driver ^6.3.2
+  - @graphql-mesh/transport-sql: @dataplan/pg ^1.2.2
+
+  ### Migration
+
+  No consumer API migration. Install updated packages with the usual workspace upgrade.
+
 ## 0.4.18
 
 ### Patch Changes
