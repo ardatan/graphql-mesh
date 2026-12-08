@@ -22,6 +22,7 @@ export type HTTPTransportOptions<
   | 'retry'
   | 'apq'
   | 'deduplicateInflightRequests'
+  | 'deduplicateInflightRequestsPerContext'
 > & {
   subscriptions?: TransportEntry<TSubscriptionTransportOptions>;
 };
@@ -64,14 +65,14 @@ const httpTransport: Transport<HTTPTransportOptions> = {
               info: execReq?.info,
             })
         : undefined,
+      // Default: identical in-flight subgraph queries from different clients
+      // share one upstream fetch. Override via transportEntry.options.
+      deduplicateInflightRequestsPerContext: false,
       ...payload.transportEntry.options,
       // Always pass through multipart patches (like the default schema
-      // executor). Must stay after options spread so gateway consumers cannot
+      // executor). Must stay after options spread so consumers cannot
       // accidentally re-enable legacy accumulate via transportEntries.
       mergeIncremental: false,
-      // Identical in-flight subgraph queries from different clients share one
-      // upstream fetch (Hive Gateway #2717). Must stay after options spread.
-      deduplicateInflightRequestsPerContext: false,
       getDisposeReason: payload.getDisposeReason,
       fetch: payload.fetch as any,
     });

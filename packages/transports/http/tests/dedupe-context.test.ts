@@ -85,7 +85,7 @@ describe('http transport dedupe', () => {
     expect(calls.length).toBe(1);
   });
 
-  it('does not let transportEntries override cross-context dedupe', async () => {
+  it('restores per-context dedupe when transportEntry options set it to true', async () => {
     const schema = buildSchema(`type Query { hello: String }`);
     let calls = 0;
 
@@ -102,6 +102,7 @@ describe('http transport dedupe', () => {
         headers: { 'content-type': 'application/json' },
       });
     };
+    expect(contextFetch.length).toBeGreaterThanOrEqual(3);
 
     const executor = await httpTransport.getSubgraphExecutor({
       subgraphName: 'test',
@@ -111,9 +112,8 @@ describe('http transport dedupe', () => {
         subgraph: 'test',
         location: 'http://localhost/graphql',
         options: {
-          // Attempt to force per-context dedupe; transport must keep false.
           deduplicateInflightRequestsPerContext: true,
-        } as any,
+        },
       },
       fetch: contextFetch as any,
       log: { child: () => ({ debug() {}, error() {} }), debug() {}, error() {} } as any,
@@ -127,6 +127,6 @@ describe('http transport dedupe', () => {
       executor({ document: doc, context: { a: 1 }, operationType: 'query' }),
       executor({ document: doc, context: { b: 2 }, operationType: 'query' }),
     ]);
-    expect(calls).toBe(1);
+    expect(calls).toBe(2);
   });
 });
