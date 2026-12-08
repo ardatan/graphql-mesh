@@ -1224,6 +1224,63 @@ function findFieldOccupyingResponseKey(
   return undefined;
 }
 
+/**
+ * Gated wrap (`... on T @include/@skip { field }`) that already claims
+ * `responseKey`. Gates live on the fragment after leaf rewriting.
+ */
+function findGatedWrapOccupyingResponseKey(
+  available: readonly SelectionNode[],
+  responseKey: string,
+): { wrap: InlineFragmentNode; field: FieldNode } | undefined {
+  for (const sel of available) {
+    if (sel.kind !== Kind.INLINE_FRAGMENT) {
+      continue;
+    }
+    const gates = (sel.directives ?? []).filter(isSkipOrIncludeDirective);
+    if (!gates.length) {
+      continue;
+    }
+    for (const nested of sel.selectionSet.selections) {
+      if (
+        nested.kind === Kind.FIELD &&
+        (nested.alias?.value ?? nested.name.value) === responseKey
+      ) {
+        return { wrap: sel, field: nested };
+      }
+    }
+  }
+  return undefined;
+}
+
+function gatedWrapAlreadyCoversField(
+  available: readonly SelectionNode[],
+  field: FieldNode,
+): boolean {
+  const responseKey = field.alias?.value ?? field.name.value;
+  const selGates = (field.directives ?? []).filter(isSkipOrIncludeDirective);
+  const selGateId = directivesIdentity(selGates);
+  const selKey = fieldNodeKey(field);
+  for (const sel of available) {
+    if (sel.kind !== Kind.INLINE_FRAGMENT) {
+      continue;
+    }
+    const wrapGates = (sel.directives ?? []).filter(isSkipOrIncludeDirective);
+    if (directivesIdentity(wrapGates) !== selGateId) {
+      continue;
+    }
+    for (const nested of sel.selectionSet.selections) {
+      if (
+        nested.kind === Kind.FIELD &&
+        (nested.alias?.value ?? nested.name.value) === responseKey &&
+        fieldNodeKey(nested) === selKey
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Merge two field nodes that share a response key (union nested selections). */
 function mergeFieldNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
   if (!incoming.selectionSet) {
@@ -1640,13 +1697,18 @@ function expandAbstractSelectionsForSubschema(
         if (!fragment) {
           continue;
         }
+        // Reuse inline-fragment condition handling so a spread on OnlyA does
+        // not leak onto Common when flattening under a shared interface.
         const gates = [...(fragment.directives ?? []), ...(sel.directives ?? [])];
         out.push(
-          ...withFragmentGates(
-            flattenOntoConcrete(concreteName, fragment.selectionSet.selections),
-            gates.length ? gates : undefined,
-            concreteName,
-          ),
+          ...flattenOntoConcrete(concreteName, [
+            {
+              kind: Kind.INLINE_FRAGMENT,
+              typeCondition: fragment.typeCondition,
+              directives: gates.length ? gates : undefined,
+              selectionSet: fragment.selectionSet,
+            },
+          ]),
         );
       }
     }
@@ -2491,8 +2553,10 @@ function partitionSelectionsForSubschema(
       }
       // Plain key absent from availableNames, but gated wraps may still claim
       // it (after independently gated leaves were rewritten). Isolate deps with
-      // different args; skip a same-identity twin under the plain key.
-      const wrapField = findFieldOccupyingResponseKey(available, key);
+      // different args; keep a later occurrence with the same field identity
+      // but a different gate (`$a`/`$b` wraps must not drop `$c`).
+      const wrapOcc = findGatedWrapOccupyingResponseKey(available, key);
+      const wrapField = wrapOcc?.field ?? findFieldOccupyingResponseKey(available, key);
       if (wrapField) {
         if (stitchingInfo && fieldNodeKey(wrapField) !== fieldNodeKey(sel)) {
           const occupied = collectOccupiedResponseKeys(available, availableNames);
@@ -2509,6 +2573,14 @@ function partitionSelectionsForSubschema(
           return;
         }
         if (fieldNodeKey(wrapField) === fieldNodeKey(sel)) {
+          if (gatedWrapAlreadyCoversField(available, sel)) {
+            return;
+          }
+          const selGates = (sel.directives ?? []).filter(isSkipOrIncludeDirective);
+          if (selGates.length) {
+            available.push(wrapFieldWithSkipIncludeGates(sel, typeName));
+            return;
+          }
           return;
         }
       }

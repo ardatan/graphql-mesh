@@ -273,6 +273,177 @@ describe('shareable partial-union gateway-only interface', () => {
     expect(joined).toMatch(/@include\(if:\s*\$b\)/);
     expect(joined).not.toMatch(/\.\.\. on Common \{\s*tag\s*\}/);
   });
+
+  it('does not apply exclusive named-spread fields when flattening onto Common', async () => {
+    // Common owns both `a` and `c`. An OnlyA named spread under Tagged must not
+    // contribute `label: a` onto the Common arm (would overwrite `label: c`).
+    const schemaA = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Parent {
+          id: ID!
+          actions: [Action!]!
+        }
+        union Action = Common | OnlyA
+        type Common {
+          id: ID!
+          a: String
+          c: String
+        }
+        type OnlyA {
+          id: ID!
+          a: String
+        }
+        type Query {
+          parent(id: ID!): Parent
+          parentById(id: ID!): Parent
+        }
+      `,
+      resolvers: {
+        Action: {
+          __resolveType: (obj: { __typename?: string }) => obj.__typename ?? null,
+        },
+        Query: {
+          parent: () => ({
+            id: '1',
+            actions: [
+              { __typename: 'Common', id: 'c', a: 'common-a', c: 'common-c' },
+              { __typename: 'OnlyA', id: 'a', a: 'only-a' },
+            ],
+          }),
+          parentById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+      },
+      resolverValidationOptions: { requireResolversForResolveType: 'ignore' },
+    });
+    const schemaB = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Parent {
+          id: ID!
+          actions: [Action!]!
+        }
+        union Action = Common | OnlyB
+        type Common {
+          id: ID!
+          a: String
+          c: String
+        }
+        type OnlyB {
+          id: ID!
+          b: String
+        }
+        type Query {
+          parentById(id: ID!): Parent
+        }
+      `,
+      resolvers: {
+        Action: {
+          __resolveType: (obj: { __typename?: string }) => obj.__typename ?? null,
+        },
+        Query: {
+          parentById: (_: unknown, { id }: { id: string }) => ({
+            id,
+            actions: [
+              { __typename: 'Common', id: 'c', a: 'common-a', c: 'common-c' },
+              { __typename: 'OnlyB', id: 'b', b: 'only-b' },
+            ],
+          }),
+        },
+      },
+      resolverValidationOptions: { requireResolversForResolveType: 'ignore' },
+    });
+    const wrap = (name: string, schema: typeof schemaA) => {
+      const base = createDefaultExecutor(schema);
+      return async (request: ExecutionRequest) => base(request);
+    };
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'A',
+          schema: schemaA,
+          executor: wrap('A', schemaA),
+          merge: {
+            Parent: {
+              selectionSet: '{ id }',
+              fieldName: 'parentById',
+              key: ({ id }: { id: string }) => id,
+              args: ({ id }: { id: string }) => ({ id }),
+            },
+          },
+        },
+        {
+          name: 'B',
+          schema: schemaB,
+          executor: wrap('B', schemaB),
+          merge: {
+            Parent: {
+              selectionSet: '{ id }',
+              fieldName: 'parentById',
+              key: ({ id }: { id: string }) => id,
+              args: ({ id }: { id: string }) => ({ id }),
+            },
+          },
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        interface Tagged {
+          label: String
+        }
+        extend type Common implements Tagged {
+          label: String
+        }
+        extend type OnlyA implements Tagged {
+          label: String
+        }
+        extend type OnlyB implements Tagged {
+          label: String
+        }
+      `,
+      resolvers: {
+        Common: {
+          label: (obj: { c?: string }) => obj.c ?? null,
+        },
+        OnlyA: {
+          label: (obj: { a?: string }) => obj.a ?? null,
+        },
+        OnlyB: {
+          label: () => null,
+        },
+      },
+      resolverValidationOptions: { requireResolversForResolveType: 'ignore' },
+    });
+
+    const document = parse(/* GraphQL */ `
+      {
+        parent(id: "1") {
+          id
+          actions {
+            ... on Tagged {
+              ... on Common {
+                label: c
+              }
+              ...OnlyAFields
+            }
+          }
+        }
+      }
+      fragment OnlyAFields on OnlyA {
+        label: a
+      }
+    `);
+    expect(validate(schema, document)).toEqual([]);
+    const result = await exec(getBackboneExecutorBySchema(schema), { document });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      parent: {
+        id: '1',
+        actions: [
+          { label: 'common-c' },
+          // Exclusive OnlyA: intersection-null for shareable path
+          { label: null },
+        ],
+      },
+    });
+  });
 });
 
 /**
