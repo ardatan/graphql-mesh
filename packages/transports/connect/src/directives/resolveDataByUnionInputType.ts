@@ -3,6 +3,13 @@ import { isInputObjectType, isListType, isNonNullType } from 'graphql';
 import { sanitizeNameForGraphQL } from '@graphql-mesh/utils';
 import { asArray, getDirective } from '@graphql-tools/utils';
 
+/**
+ * Recover `@oneOf` shapes from GraphQL input values (unwrap the selected branch).
+ *
+ * Upstream JSON property remaps are not applied here. Loader / hand-written
+ * Connect selections bake remaps into `http.body` / `http.queryParams`
+ * (e.g. `$args.foo { "min-price": min_price }->jsonStringify()`).
+ */
 export function resolveDataByUnionInputType(
   data: any,
   type: GraphQLInputType,
@@ -25,14 +32,9 @@ export function resolveDataByUnionInputType(
         const field = fieldMap[fieldName];
         if (field) {
           if (isOneOf) {
-            const resolvedData = resolveDataByUnionInputType(data[fieldName], field.type, schema);
-            return resolvedData;
+            return resolveDataByUnionInputType(data[fieldName], field.type, schema);
           }
-          const fieldData = data[fieldName];
-          data[fieldName] = undefined;
-          const fieldResolveRootFieldDirectives = getDirective(schema, field, 'resolveRootField');
-          const realFieldName = fieldResolveRootFieldDirectives?.[0]?.field || fieldName;
-          data[realFieldName] = resolveDataByUnionInputType(fieldData, field.type, schema);
+          data[fieldName] = resolveDataByUnionInputType(data[fieldName], field.type, schema);
         }
       }
     }

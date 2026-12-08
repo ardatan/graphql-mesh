@@ -9,7 +9,7 @@ import {
   validate,
 } from 'graphql';
 import 'json-bigint-patch';
-import { printSchemaWithDirectives } from '@graphql-tools/utils';
+import { getDirectiveExtensions, printSchemaWithDirectives } from '@graphql-tools/utils';
 import type { OpenAPILoaderOptions } from '../src/index.js';
 import { loadGraphQLSchemaFromOpenAPI } from '../src/loadGraphQLSchemaFromOpenAPI.js';
 import { exampleApi } from './example_api_server.js';
@@ -2073,6 +2073,8 @@ describe('example_api', () => {
     });
 
     it('Query string arguments override the values provided through queryParams option', async () => {
+      // Overlapping static option keys become GraphQL arg defaults and are omitted
+      // from `@source` queryParams so Connect append does not emit duplicates.
       const options: OpenAPILoaderOptions = {
         endpoint,
         source: './fixtures/example_oas.json',
@@ -2083,6 +2085,13 @@ describe('example_api', () => {
         },
       };
       const schema = await loadGraphQLSchemaFromOpenAPI('example_api', options);
+      const limitArg = schema
+        .getQueryType()!
+        .getFields()
+        .getUsers.args.find(a => a.name === 'limit');
+      expect(limitArg?.defaultValue).toBe(1);
+      const sourceQp = getDirectiveExtensions(schema)?.source?.[0]?.http?.queryParams;
+      expect(String(sourceQp ?? '')).not.toMatch(/\blimit\b/);
       const query = /* GraphQL */ `
         {
           getUsers(limit: 2) {

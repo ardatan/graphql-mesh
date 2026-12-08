@@ -1016,7 +1016,7 @@ describe('OData parameter alias query encoding', () => {
             source: "api"
             http: {
               GET: "/Paint(colors=@colors)"
-              queryParams: "{ \\"@colors\\": $args.colors }"
+              queryParams: "{ \\"@colors\\": $args.colors->jsonStringify() }"
             }
             selection: "$"
           )

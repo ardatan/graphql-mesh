@@ -447,18 +447,51 @@ function resolveTemplate(
   return result;
 }
 
-type MeshQsOptions = IStringifyOptions & { jsonStringify?: boolean };
-
 /**
- * Connectors qs defaults match OpenAPI explode / deepObject:
- * - `indices: false` → arrays as `a=1&a=2` (repeat-style)
- * - plain objects → `a[b]=1` (deepObject brackets) unless `allowDots`
- * Form-urlencoded bodies reuse the same defaults.
- * Do not set `arrayFormat` here - it would override loader `indices: true`.
+ * Form-urlencoded bodies still use qs. Query params use
+ * `serializeConnectQueryParams` (scalars + repeated arrays only); nested object
+ * flattening is not applied here — loaders bake deepObject / brackets / JSON
+ * into `http.queryParams`.
  */
 const defaultQsOptions: IStringifyOptions = {
   indices: false,
 };
+
+/**
+ * `http.queryParams` wire encoding: scalars as `k=v`, arrays as repeated `k=v`,
+ * null/undefined omitted. Object values (and object array items) are rejected —
+ * loaders must expand keys or emit `->jsonStringify()` in the selection.
+ */
+function connectQueryParamsObjectError(path: string): Error {
+  return new Error(
+    `http.queryParams value at "${path}" evaluated to an object. ` +
+      `Expand object keys in the selection (for example "filter[gt]": $args.filter.gt) ` +
+      `or use ->jsonStringify().`,
+  );
+}
+
+function serializeConnectQueryParams(params: Record<string, any>): string {
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(params)) {
+    if (value == null) continue;
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) {
+        const item = value[i];
+        if (item == null) continue;
+        if (typeof item === 'object') {
+          throw connectQueryParamsObjectError(`${key}[${i}]`);
+        }
+        parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`);
+      }
+      continue;
+    }
+    if (typeof value === 'object') {
+      throw connectQueryParamsObjectError(key);
+    }
+    parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+  }
+  return parts.join('&');
+}
 
 /**
  * True when `expr` is exactly one balanced `$()` literal, optionally followed by a
@@ -516,14 +549,15 @@ function isCompleteConnectorsLiteralExpr(expr: string): boolean {
 }
 
 /**
- * Minimal queryParams mapping.
- * Supports:
- * - object literal: `{ "foo:bar": $args.foo_bar, limit: $args.limit }`
- * - line form: `limit: $args.limit`
- * Null values are omitted. Array/object encoding follows Hive qs options.
+ * Connect `http.queryParams` object mapping:
+ * - bare `$args` (spread GraphQL args; null omitted)
+ * - named fields: `id: $args.ids`, `limit: $(10)`
+ * - object / line literals used by OpenAPI / OData emit
  *
- * OpenAPI styles (deepObject / form explode / comma) are baked into
- * `queryParams` at emit time - no per-param runtime options.
+ * Null values are omitted. Arrays repeat the parameter name (`id=1&id=2`).
+ * Source then connect queryParams append in order without deleting prior keys.
+ * OpenAPI styles (deepObject / brackets / comma / JSON) must already be baked
+ * into the selection by loaders — this path does not apply queryStringOptions.
  */
 function applyQueryParams(
   fullPath: string,
@@ -535,94 +569,22 @@ function applyQueryParams(
     context: any;
     config?: Record<string, any>;
   },
-  qsOptions: MeshQsOptions = {},
-  resolveArg?: (argName: string, value: any) => any,
+  resolveArg?: (argName: string, value: any, opts?: { listElement?: boolean }) => any,
 ): string {
   if (!queryParamsSelection) {
     return fullPath;
   }
-  const entries = parseQueryParamsEntries(queryParamsSelection);
-  const params: Record<string, any> = {};
-  for (const [key, expr] of entries) {
-    const trimmed = expr.trim();
-    // Complete `$()` literals (incl. `$({"x":1})`) must hit evalConnectorsExpr before
-    // the braced-template check; mixed values like `$("item")-{$args.id}` stay on
-    // resolveTemplate. Mesh `{…}` placeholders also use resolveTemplate.
-    let value: any;
-    if (isCompleteConnectorsLiteralExpr(trimmed)) {
-      value = evalConnectorsExpr(trimmed, vars);
-    } else if (trimmed.includes('{')) {
-      value = resolveTemplate(trimmed, vars);
-    } else {
-      value = evalConnectorsExpr(trimmed, vars);
-    }
-    if (value == null) continue;
-    // Recover oneOf / sanitized input shapes before serializing
-    const argNameMatch = expr.match(/(?:\$args|\{args)\.(\w+)/);
-    if (argNameMatch && resolveArg) {
-      value = resolveArg(argNameMatch[1], value);
-    }
-    // OData parameter aliases (`@colors`, `@address`) must be one JSON value -
-    // default qs repeat-style would emit `@colors=red&@colors=blue`.
-    if (key.startsWith('@') && value != null && typeof value === 'object') {
-      value = JSON.stringify(value);
-    }
-    params[key] = value;
-  }
+  const params = collectQueryParams(queryParamsSelection, vars, resolveArg);
   if (!Object.keys(params).length) {
     return fullPath;
   }
-  const { jsonStringify: globalJsonStringify, ...restQs } = qsOptions;
-  if (globalJsonStringify) {
-    for (const key of Object.keys(params)) {
-      const value = params[key];
-      if (value != null && typeof value === 'object') {
-        params[key] = JSON.stringify(value);
-      }
-    }
-  }
-  // Keys already baked with a `[]` suffix (per-param arrayFormat:brackets) must
-  // stringify as repeat without indices - otherwise global `arrayFormat:'brackets'`
-  // / `indices:true` produce `ids[][]` or `ids[][0]`.
-  const preBracketed: Record<string, any> = {};
-  const regular: Record<string, any> = {};
-  for (const [key, value] of Object.entries(params)) {
-    if (key.endsWith('[]')) {
-      preBracketed[key] = value;
-    } else {
-      regular[key] = value;
-    }
-  }
-  const parts: string[] = [];
-  if (Object.keys(regular).length) {
-    parts.push(
-      qsStringify(regular, {
-        ...defaultQsOptions,
-        ...restQs,
-      }),
-    );
-  }
-  if (Object.keys(preBracketed).length) {
-    parts.push(
-      qsStringify(preBracketed, {
-        ...defaultQsOptions,
-        ...restQs,
-        // Override only array encoding so baked `[]` keys are not doubled.
-        indices: false,
-        arrayFormat: 'repeat',
-      }),
-    );
-  }
-  const serialized = parts.filter(Boolean).join('&');
+  const serialized = serializeConnectQueryParams(params);
   if (!serialized) {
     return fullPath;
   }
-  // Field-level queryParams override source/global keys (Mesh httpOperation semantics).
+  // Source then connect queryParams append in order; duplicate keys are kept.
   const abs = /^https?:\/\//i.test(fullPath);
   const url = abs ? new URL(fullPath) : new URL(fullPath, 'http://mesh.local/');
-  for (const key of Object.keys(params)) {
-    url.searchParams.delete(key);
-  }
   const existing = url.search.startsWith('?') ? url.search.slice(1) : url.search;
   url.search = existing ? `?${existing}&${serialized}` : `?${serialized}`;
   if (abs) {
@@ -637,6 +599,108 @@ function applyQueryParams(
   return `${pathPart}${url.search}`;
 }
 
+function collectQueryParams(
+  queryParamsSelection: string,
+  vars: {
+    args: Record<string, any>;
+    thisValue: any;
+    env: Record<string, string | undefined>;
+    context: any;
+    config?: Record<string, any>;
+  },
+  resolveArg?: (argName: string, value: any, opts?: { listElement?: boolean }) => any,
+): Record<string, any> {
+  const trimmed = queryParamsSelection.trim();
+  // Bare `$args` spreads GraphQL arguments; null/undefined omitted.
+  if (trimmed === '$args' || trimmed === '{$args}') {
+    const params: Record<string, any> = {};
+    for (const [key, raw] of Object.entries(vars.args ?? {})) {
+      let value = raw;
+      if (value == null) continue;
+      if (resolveArg) {
+        value = resolveArg(key, value);
+      }
+      if (value == null) continue;
+      params[key] = value;
+    }
+    return params;
+  }
+
+  const entries = parseQueryParamsEntries(queryParamsSelection);
+  const params: Record<string, any> = {};
+  for (const [key, expr] of entries) {
+    // `$args` line inside an object mapping spreads GraphQL arguments (same as
+    // a whole-selection bare `$args`); later lines can add static literals.
+    if (key === '$args' && (expr === '$args' || expr === '{$args}')) {
+      for (const [argKey, raw] of Object.entries(vars.args ?? {})) {
+        let value = raw;
+        if (value == null) continue;
+        if (resolveArg) {
+          value = resolveArg(argKey, value);
+        }
+        if (value == null) continue;
+        params[argKey] = value;
+      }
+      continue;
+    }
+    const exprTrimmed = expr.trim();
+    // Peel trailing `->jsonStringify()` so resolveArg can unwrap @oneOf and baked
+    // remaps can rename fields on the object before JSON conversion.
+    const jsonStringify = exprTrimmed.endsWith('->jsonStringify()');
+    const evalExpr = jsonStringify
+      ? exprTrimmed.slice(0, -'->jsonStringify()'.length).trim()
+      : exprTrimmed;
+    const selectionVars = {
+      args: vars.args,
+      thisValue: vars.thisValue,
+      env: vars.env,
+      context: vars.context,
+      config: vars.config || {},
+    };
+    // Complete `$()` literals (incl. `$({"x":1})`) must hit evalConnectorsExpr before
+    // the braced-template check; mixed values like `$("item")-{$args.id}` stay on
+    // resolveTemplate. Mesh `{…}` placeholders also use resolveTemplate.
+    // Loader / hand-written baked `$args.foo { "min-price": min_price }` remaps
+    // use applySelection on the (oneOf-unwrapped) arg object.
+    let value: any;
+    const argSubMatch = /^(?:\$args|\{args)\.(\w+)\s*\{([\s\S]*)\}$/.exec(evalExpr);
+    if (argSubMatch) {
+      // Unwrap @oneOf first; baked subselection owns upstream JSON names.
+      let obj = vars.args?.[argSubMatch[1]];
+      if (resolveArg) {
+        obj = resolveArg(argSubMatch[1], obj);
+      }
+      value = applySelection(argSubMatch[2], obj ?? {}, { vars: selectionVars });
+    } else if (isCompleteConnectorsLiteralExpr(evalExpr)) {
+      value = evalConnectorsExpr(evalExpr, vars);
+    } else if (evalExpr.includes('{')) {
+      value = resolveTemplate(evalExpr, vars);
+    } else {
+      value = evalConnectorsExpr(evalExpr, vars);
+    }
+    if (value == null) continue;
+    // Recover oneOf / sanitized input names for whole-argument mappings
+    // (`$args.foo` / `$args.foo->jsonStringify()`) and for a selected list
+    // element (`$args.items->get(0)`), using the element input type so we do
+    // not re-wrap the object as a list. Other property paths keep the leaf.
+    // Skip when a baked `$args.foo { … }` subselection already ran above.
+    const wholeArgMatch = !argSubMatch ? /^(?:\$args|\{args)\.(\w+)$/.exec(evalExpr) : null;
+    const listElemMatch = !argSubMatch
+      ? /^(?:\$args|\{args)\.(\w+)->get\(\d+\)$/.exec(evalExpr)
+      : null;
+    if (wholeArgMatch && resolveArg) {
+      value = resolveArg(wholeArgMatch[1], value);
+    } else if (listElemMatch && resolveArg) {
+      value = resolveArg(listElemMatch[1], value, { listElement: true });
+    }
+    if (jsonStringify) {
+      value = JSON.stringify(value);
+    }
+    params[key] = value;
+  }
+  return params;
+}
+
 function parseQueryParamsEntries(selection: string): Array<[string, string]> {
   const trimmed = selection.trim();
   const body = trimmed.startsWith('{') && trimmed.endsWith('}') ? trimmed.slice(1, -1) : trimmed;
@@ -644,6 +708,11 @@ function parseQueryParamsEntries(selection: string): Array<[string, string]> {
   for (const rawLine of body.split('\n')) {
     const line = rawLine.trim().replace(/,$/, '');
     if (!line || line.startsWith('#')) continue;
+    // Bare `$args` / `{$args}` line = spread GraphQL args into the mapping.
+    if (line === '$args' || line === '{$args}') {
+      entries.push(['$args', '$args']);
+      continue;
+    }
     let key: string;
     let expr: string;
     if (line.startsWith('"') || line.startsWith("'")) {
@@ -1071,7 +1140,8 @@ export type ConnectFieldResolverOptions = {
   globalFetch?: MeshFetch;
   log?: HiveLogger;
   timeout?: number;
-  queryStringOptions?: MeshQsOptions;
+  /** qs options for form-urlencoded request bodies only (not queryParams). */
+  queryStringOptions?: IStringifyOptions;
   odata?: ConnectODataOptions;
   /**
    * Arbitrary map exposed as `$config` / `{$config…}` in Connect HTTP templates
@@ -1367,7 +1437,7 @@ export function addConnectFieldResolver(
   const source = connectArgs.source ? sources.get(connectArgs.source) : undefined;
   const picked = pickHttp(connectArgs.http);
   // Schema/field qs + timeout come from `@transport(options:)` / serve-time entry.
-  const queryStringOptions: MeshQsOptions = { ...opts.queryStringOptions };
+  const queryStringOptions: IStringifyOptions = { ...opts.queryStringOptions };
   const timeout = opts.timeout;
   const expandNavProps = Boolean(opts.odata?.expandNavProps);
   const odataBatchFetch = opts.odata?.batchFetch;
@@ -1539,27 +1609,26 @@ export function addConnectFieldResolver(
       ? collapseExtraSlashes(path)
       : joinConnectorUrl(baseURL, path) || path;
 
-    const resolveArg = (argName: string, value: any) => {
+    const resolveArg = (argName: string, value: any, opts?: { listElement?: boolean }) => {
       const argDef = activeField.args?.find(arg => arg.name === argName);
       if (!argDef || value == null || typeof value !== 'object') {
         return value;
       }
-      return resolveDataByUnionInputType(structuredClone(value), argDef.type, activeSchema);
+      let type = argDef.type;
+      if (opts?.listElement) {
+        while (isNonNullType(type)) {
+          type = type.ofType;
+        }
+        if (isListType(type)) {
+          type = type.ofType;
+        }
+      }
+      // Unwrap @oneOf only. Upstream JSON names come from baked selections
+      // (`$args.foo { "wire-name": gql_name }`), not runtime directive remaps.
+      return resolveDataByUnionInputType(structuredClone(value), type, activeSchema);
     };
-    fullPath = applyQueryParams(
-      fullPath,
-      source?.http?.queryParams,
-      vars,
-      queryStringOptions,
-      resolveArg,
-    );
-    fullPath = applyQueryParams(
-      fullPath,
-      connectArgs.http?.queryParams,
-      vars,
-      queryStringOptions,
-      resolveArg,
-    );
+    fullPath = applyQueryParams(fullPath, source?.http?.queryParams, vars, resolveArg);
+    fullPath = applyQueryParams(fullPath, connectArgs.http?.queryParams, vars, resolveArg);
     const requestUrlForMeta = (() => {
       try {
         const abs = /^https?:\/\//i.test(fullPath)

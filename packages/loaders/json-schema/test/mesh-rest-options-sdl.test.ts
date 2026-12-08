@@ -71,7 +71,7 @@ describe('queryParams QS bake (no @meshRestOptions)', () => {
     expect(urls[0]).toContain('created%5Blt%5D=10');
   });
 
-  it('serializes open deepObject objects via qs defaults without a directive', async () => {
+  it('leaves open deepObject without known props as created: $args.created (omitted at runtime)', async () => {
     const urls: string[] = [];
     const liveSchema = await loadGraphQLSchemaFromJSONSchemas('pets', {
       endpoint: 'http://localhost:3000',
@@ -82,7 +82,7 @@ describe('queryParams QS bake (no @meshRestOptions)', () => {
           path: '/search',
           method: 'GET',
           queryParamArgMap: { created: 'created' },
-          // No properties → queryParams keeps `created: $args.created`; qs brackets.
+          // No properties → cannot bake created[gt]; runtime omits plain objects.
           queryStringOptionsByParam: {
             created: { destructObject: true, deepObject: true },
           },
@@ -123,7 +123,8 @@ describe('queryParams QS bake (no @meshRestOptions)', () => {
         }
       `),
     });
-    expect(urls[0]).toContain('created%5Bgt%5D=1');
-    expect(urls[0]).toContain('created%5Blt%5D=10');
+    const decoded = decodeURIComponent(urls[0]);
+    expect(decoded).not.toContain('created[gt]');
+    expect(decoded).not.toContain('created=');
   });
 });
