@@ -24,12 +24,14 @@ export {
   typeNamesAlongFlattenPath,
 } from './contextArguments.js';
 export { isLocalField } from './localFields.js';
-export { projectDataToOperation } from './projectResult.js';
+export { completedDataForStitchPlanPublish, projectDataToOperation } from './projectResult.js';
 export { installRootProxyingResolvers, getOriginalRootResolve } from './rootProxyingResolvers.js';
 export { BackboneStatus, getBackboneStatus, setBackboneStatus } from './backboneStatus.js';
 export {
   type StitchPlan,
   type StitchPlanNode,
+  type StitchPlanPublish,
+  type StitchPlanPublishField,
   type StitchPlanSchedule,
   type StitchRunIf,
   type StitchRunIfClause,
@@ -39,3 +41,33 @@ export {
 export { buildPlanSchedule, collectExecutableHops, planHasCondition } from './planSchedule.js';
 export { flattenPlanControlFlow } from './planShape.js';
 export { evaluateRunIf, flattenConditionsToRunIf, orRunIf } from './runIf.js';
+export {
+  buildPubSubEntityResolutionMap,
+  buildPubSubPublishKeyHints,
+  decodePubSubPublishKeyAlias,
+  encodePubSubPublishKeyAlias,
+  injectPubSubPublishKeyFields,
+  materializeInjectedPubSubKeys,
+  projectPubSubKeyStub,
+  sourceFieldsFromPubSubSelection,
+  unionEntityKeySelectionSet,
+  PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
+  PUBSUB_PUBLISH_TYPENAME_ALIAS,
+  type InjectPubSubPublishKeysResult,
+  type PubSubEntityResolutionMap,
+  type PubSubPublishKeyHints,
+} from './pubsub/publish/keys.js';
+export { stripInjectedPubSubKeys } from './pubsub/strip/injectedKeys.js';
+export {
+  flushStitchPlanPublish,
+  mutationRootWouldNullWhole,
+  runStitchPlanPublish,
+} from './pubsub/publish/run.js';
+export {
+  getStitchPublishResult,
+  prepareMutationPubSubPublishPlan,
+  setStitchPublishResult,
+  STITCH_PUBLISH_RESULT,
+  type StitchPublishResultArgs,
+  type StitchPublishResultFn,
+} from './pubsub/publish/plan.js';

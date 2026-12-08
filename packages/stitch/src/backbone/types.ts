@@ -391,6 +391,30 @@ export interface StitchPlanSchedule {
   dependents: number[][];
 }
 
+/**
+ * One `@pubsubPublish` site collected at plan time for a mutation.
+ * Execute walks `responsePath` in `ctx.data` (or fusion uses type+field metadata).
+ */
+export interface StitchPlanPublishField {
+  parentTypeName: string;
+  fieldName: string;
+  /** Client response keys from the mutation root to this publish field. */
+  responsePath: string[];
+  pubsubTopic: string;
+  selection?: string;
+}
+
+/**
+ * Plan-level publish descriptor: "publish this mutation result".
+ * Not a scheduled hop; runs after dataflow with a fusion-injected callback.
+ */
+export interface StitchPlanPublish {
+  fields: StitchPlanPublishField[];
+  keyAliasPrefix: string;
+  typenameAlias: string;
+  didInjectKeys: boolean;
+}
+
 export interface StitchPlan {
   operation: OperationDefinitionNode;
   fragments: Record<string, FragmentDefinitionNode>;
@@ -406,6 +430,11 @@ export interface StitchPlan {
    * variable into `variableValues` on first read (Condition / runIf / hop args).
    */
   variableDefaults?: Record<string, any>;
+  /**
+   * Mutation `@pubsubPublish` descriptor (topic/selection/key inject). Execute
+   * fires an injected publisher callback then strips injected aliases.
+   */
+  publish?: StitchPlanPublish;
   /** When true, executor must fall back to schema execute. */
   incomplete: boolean;
   /** Reasons the plan is incomplete (hooks, unsupported nodes, etc.). */

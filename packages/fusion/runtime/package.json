@@ -76,6 +76,7 @@
     "tslib": "^2.9.1"
   },
   "devDependencies": {
+    "@graphql-hive/pubsub": "^3.0.0",
     "graphql": "17.1.0"
   },
   "publishConfig": {

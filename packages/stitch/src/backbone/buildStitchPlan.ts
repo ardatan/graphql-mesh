@@ -94,6 +94,8 @@ import {
 import { buildPlanSchedule, collectExecutableHops, planHasCondition } from './planSchedule.js';
 import { flattenPlanControlFlow } from './planShape.js';
 import { preparePlanDocuments } from './preparePlanDocuments.js';
+import { decodePubSubPublishKeyAlias } from './pubsub/publish/keys.js';
+import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
 import {
   andRunIf,
   collectVariableDefaults,
@@ -5751,6 +5753,51 @@ function planRootField(
         })()
       : undefined;
 
+  // Ignore only aliases allocated by this operation's `@pubsubPublish` inject.
+  // Do not reserve the base prefix: a client field like
+  // `__pubsubPublishKey_label: name` must still count as owner coverage.
+  // Declared before partition so the abstract-owner fallback can reuse it.
+  const pubsubInject = planCtx.pubsubPublishInject;
+  const isAllocatedInjectKey = (key: string): boolean => {
+    if (!pubsubInject) {
+      return false;
+    }
+    // Exact allocated typename alias only. A client alias like
+    // `__pubsubPublishTypename_label: name` must still count as coverage.
+    if (key === pubsubInject.typenameAlias) {
+      return true;
+    }
+    if (!key.startsWith(pubsubInject.keyAliasPrefix)) {
+      return false;
+    }
+    // Length-prefixed aliases from encodePubSubPublishKeyAlias only.
+    const rest = key.slice(pubsubInject.keyAliasPrefix.length);
+    if (!/^\d+_/.test(rest)) {
+      return false;
+    }
+    return decodePubSubPublishKeyAlias(key, pubsubInject.keyAliasPrefix) != null;
+  };
+  const isInjectOnlySelection = (sel: SelectionNode): boolean => {
+    if (!pubsubInject) {
+      return false;
+    }
+    if (sel.kind === Kind.FIELD) {
+      const key = sel.alias?.value ?? sel.name.value;
+      return isAllocatedInjectKey(key);
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {
+      const nested = sel.selectionSet.selections;
+      return nested.length > 0 && nested.every(isInjectOnlySelection);
+    }
+    return false;
+  };
+  const isClientMeaningfulSelection = (sel: SelectionNode): boolean => {
+    if (isInjectOnlySelection(sel)) {
+      return false;
+    }
+    return !(sel.kind === Kind.FIELD && sel.name.value === '__typename');
+  };
+
   // Per-owner partition: schema fields + @provides on this root field.
   type OwnerPartition = {
     owner: Subschema;
@@ -5944,18 +5991,27 @@ function planRootField(
         }
       }
       // Own the root even when only concrete fragments were requested: fetch
-      // interface __typename + merge keys so entity hops can run.
+      // interface __typename + merge keys so entity hops can run. Only when
+      // available is empty or inject-only — a client-selected `__typename`
+      // must still block this fallback so mutation-owner ranking is unchanged.
       if (
-        available.length === 0 &&
+        !available.some(sel => !isInjectOnlySelection(sel)) &&
         unavailable.length > 0 &&
         owner.transformedSchema.getType(returnTypeName) != null
       ) {
-        available.push(TYPENAME_FIELD);
+        if (!available.some(sel => sel.kind === Kind.FIELD && sel.name.value === '__typename')) {
+          available.push(TYPENAME_FIELD);
+        }
         if (fieldAvailableOnSubschema(owner, returnTypeName, 'id')) {
-          available.push({
-            kind: Kind.FIELD,
-            name: { kind: Kind.NAME, value: 'id' },
-          });
+          const hasId = available.some(
+            sel => sel.kind === Kind.FIELD && !sel.alias && sel.name.value === 'id',
+          );
+          if (!hasId) {
+            available.push({
+              kind: Kind.FIELD,
+              name: { kind: Kind.NAME, value: 'id' },
+            });
+          }
         }
       }
       return { owner, available, unavailable, provided };
@@ -5984,14 +6040,14 @@ function planRootField(
   const contributing = partitions.filter(p => p.leafField || p.available.length > 0);
 
   const meaningful = contributing.filter(
-    p =>
-      p.leafField ||
-      p.available.some(sel => !(sel.kind === Kind.FIELD && sel.name.value === '__typename')),
+    p => p.leafField || p.available.some(isClientMeaningfulSelection),
   );
   let usedPartitions = meaningful.length ? meaningful : contributing;
 
   // Prefer owners that cover more of the client selection (override / provides).
-  usedPartitions.sort((a, b) => b.available.length - a.available.length);
+  const clientCoveredCount = (sels: readonly SelectionNode[]) =>
+    sels.filter(sel => !isInjectOnlySelection(sel)).length;
+  usedPartitions.sort((a, b) => clientCoveredCount(b.available) - clientCoveredCount(a.available));
 
   // Mutations must not fan out to every declared owner (addCategory on A+B would
   // run twice). Keep the single best-covering subgraph.
@@ -7327,6 +7383,12 @@ export function buildStitchPlan(
     };
   }
 
+  // Mutation `@pubsubPublish`: collect plan descriptors + inject entity keys
+  // into the planning operation (hop documents). Client request doc stays as is.
+  const preparedPublish = prepareMutationPubSubPublishPlan(schema, operation, fragments);
+  const planningOperation = preparedPublish.planningOperation;
+  const planningFragments = preparedPublish.planningFragments;
+
   // Subscription `@resolveTo(pubsubTopic:)` is planned as Subscription;
   // other subscription roots still fall back to schema execute in the executor.
 
@@ -7342,21 +7404,37 @@ export function buildStitchPlan(
       [OVERRIDE_LABELS_CONTEXT_KEY]: activeLabels != null ? activeLabels : new Set<string>(),
     },
     planVars: Object.create(null),
-    operation,
-    fragments,
+    operation: planningOperation,
+    fragments: planningFragments,
     fieldNodesByFieldOverlay: Object.create(null),
     resolveToRssRemaps: new Map(),
+    ...(preparedPublish.publish?.didInjectKeys
+      ? {
+          pubsubPublishInject: {
+            keyAliasPrefix: preparedPublish.publish.keyAliasPrefix,
+            typenameAlias: preparedPublish.publish.typenameAlias,
+          },
+        }
+      : {}),
   };
   try {
-    return buildCompletePlan(
+    const plan = buildCompletePlan(
       schema,
       stitchingInfo,
-      operation,
-      fragments,
+      planningOperation,
+      planningFragments,
       {},
       incompleteReasons,
       planCtx,
     );
+    // Hop Fetches already carry injected selections. Keep the client operation
+    // and fragments on the plan so projection never re-synthesizes inject aliases.
+    plan.operation = operation;
+    plan.fragments = fragments;
+    if (preparedPublish.publish) {
+      plan.publish = preparedPublish.publish;
+    }
+    return plan;
   } catch (err) {
     const reason =
       err instanceof Error
@@ -7369,6 +7447,7 @@ export function buildStitchPlan(
       variableDefaults: collectVariableDefaults(operation, schema),
       incomplete: true,
       incompleteReasons: incompleteReasons.length ? incompleteReasons : [reason],
+      ...(preparedPublish.publish ? { publish: preparedPublish.publish } : {}),
     };
   }
 }

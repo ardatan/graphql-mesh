@@ -1,0 +1,233 @@
+import {
+  isNullableType,
+  type DocumentNode,
+  type GraphQLError,
+  type GraphQLObjectType,
+  type GraphQLSchema,
+} from 'graphql';
+import {
+  collectFields,
+  getDefinedRootType,
+  type ExecutionRequest,
+  type ExecutionResult,
+} from '@graphql-tools/utils';
+import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import type { BackboneExecutionContext, StitchPlan, StitchPlanPublish } from '../../types.js';
+import { stripInjectedPubSubKeys } from '../strip/injectedKeys.js';
+import { isInjectedKey } from '../strip/shared.js';
+import { getStitchPublishResult } from './plan.js';
+
+type PendingStitchPublish = {
+  publish: StitchPlanPublish;
+  rawData: Record<string, unknown>;
+  schema: GraphQLSchema;
+  requestDocument: DocumentNode;
+  operationName?: string | null;
+  variableValues: Record<string, unknown>;
+};
+
+/** Publish after client projection so rejected scalars never reach the broker. */
+const pendingStitchPublishByContext = new WeakMap<object, PendingStitchPublish>();
+
+function clonePlainPublishData(
+  value: unknown,
+  seen: WeakMap<object, unknown> = new WeakMap(),
+): unknown {
+  if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  const cached = seen.get(value);
+  if (cached !== undefined) {
+    return cached;
+  }
+  if (Array.isArray(value)) {
+    const out: unknown[] = new Array(value.length);
+    seen.set(value, out);
+    for (let i = 0; i < value.length; i++) {
+      out[i] = clonePlainPublishData(value[i], seen);
+    }
+    return out;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto != null && proto !== Object.prototype) {
+    return value;
+  }
+  const record = value as Record<string, unknown>;
+  const out: Record<string, unknown> = Object.create(null);
+  seen.set(value, out);
+  for (const key of Object.keys(record)) {
+    Object.defineProperty(out, key, {
+      value: clonePlainPublishData(record[key], seen),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return out;
+}
+
+function filterInjectAliasErrors(
+  errors: Error[],
+  keyAliasPrefix: string,
+  typenameAlias: string,
+): Error[] {
+  return errors.filter(error => {
+    const path = (error as GraphQLError).path;
+    if (!path?.length) {
+      return true;
+    }
+    return !path.some(
+      seg => typeof seg === 'string' && isInjectedKey(seg, keyAliasPrefix, typenameAlias),
+    );
+  });
+}
+
+/**
+ * True when finalizeRootResult would set `data: null` for a failed non-null
+ * mutation root. Publish must not fire in that case (matches pre-plan behavior
+ * where Fusion saw the finalized null result and skipped publication).
+ */
+export function mutationRootWouldNullWhole(ctx: BackboneExecutionContext): boolean {
+  if (ctx.operation.operation !== 'mutation') {
+    return false;
+  }
+  const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation) as GraphQLObjectType;
+  // Expand named / inline fragments so a failed non-null root selected only
+  // through `...MutRoot` still suppresses publication.
+  const { fields } = collectFields(
+    ctx.schema,
+    ctx.fragments,
+    {
+      coerced: ctx.variableValues,
+      sources: (ctx.variableSources as Record<string, unknown>) ?? Object.create(null),
+    },
+    rootType,
+    ctx.operation.selectionSet,
+  );
+  for (const [responseKey, fieldNodes] of fields) {
+    const fieldNode = fieldNodes[0];
+    if (!fieldNode || fieldNode.name.value.startsWith('__')) {
+      continue;
+    }
+    const field = rootType.getFields()[fieldNode.name.value];
+    if (!field) {
+      continue;
+    }
+    const hasFieldError = ctx.errors.some(e => {
+      const path = (e as GraphQLError).path;
+      return !path?.length || path[0] === responseKey;
+    });
+    const missing = !(responseKey in ctx.data) || ctx.data[responseKey] === undefined;
+    if (missing && hasFieldError && !isNullableType(field.type)) {
+      return true;
+    }
+    if (ctx.data[responseKey] === null && !isNullableType(field.type)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function stripAndFilterInjectErrors(
+  plan: StitchPlan,
+  ctx: BackboneExecutionContext,
+  request: ExecutionRequest,
+): void {
+  const publish = plan.publish;
+  if (!publish?.didInjectKeys) {
+    return;
+  }
+  ctx.data = stripInjectedPubSubKeys(ctx.data, {
+    didInject: true,
+    keyAliasPrefix: publish.keyAliasPrefix,
+    typenameAlias: publish.typenameAlias,
+    schema: ctx.schema,
+    document: request.document,
+    operationName: request.operationName,
+  }) as Record<string, any>;
+  // Publish-only enrichment errors must not leak under injected aliases.
+  ctx.errors = filterInjectAliasErrors(ctx.errors, publish.keyAliasPrefix, publish.typenameAlias);
+}
+
+/**
+ * After mutation dataflow: stash a raw clone for keyed stubs, strip gateway
+ * aliases from `ctx.data`, and drop inject-only errors. Dispatch waits until
+ * {@link flushStitchPlanPublish} after client projection succeeds.
+ */
+export function runStitchPlanPublish(
+  plan: StitchPlan,
+  ctx: BackboneExecutionContext,
+  request: ExecutionRequest,
+): MaybePromise<void> {
+  const publish = plan.publish;
+  if (!publish || plan.operation.operation !== 'mutation') {
+    return;
+  }
+
+  const publishFn = getStitchPublishResult(ctx.contextValue);
+
+  // Failed non-null roots: strip only; do not schedule publication.
+  if (
+    typeof publishFn !== 'function' ||
+    Object.keys(ctx.data).length === 0 ||
+    mutationRootWouldNullWhole(ctx)
+  ) {
+    stripAndFilterInjectErrors(plan, ctx, request);
+    return;
+  }
+
+  if (ctx.contextValue != null && typeof ctx.contextValue === 'object') {
+    pendingStitchPublishByContext.set(ctx.contextValue as object, {
+      publish,
+      rawData: clonePlainPublishData(ctx.data) as Record<string, unknown>,
+      schema: ctx.schema,
+      requestDocument: request.document,
+      operationName: request.operationName,
+      variableValues: (ctx.variableValues ?? {}) as Record<string, unknown>,
+    });
+  }
+
+  stripAndFilterInjectErrors(plan, ctx, request);
+}
+
+/**
+ * Fire a pending publisher after client projection. Skips when projection
+ * nulls the whole result (e.g. rejected non-null scalar serialize).
+ */
+export function flushStitchPlanPublish(
+  context: unknown,
+  result: ExecutionResult,
+): MaybePromise<void> {
+  if (context == null || typeof context !== 'object') {
+    return;
+  }
+  const pending = pendingStitchPublishByContext.get(context as object);
+  if (!pending) {
+    return;
+  }
+  pendingStitchPublishByContext.delete(context as object);
+
+  if (result.data == null || typeof result.data !== 'object') {
+    return;
+  }
+
+  const publishFn = getStitchPublishResult(context);
+  if (typeof publishFn !== 'function') {
+    return;
+  }
+
+  return handleMaybePromise(
+    () =>
+      publishFn({
+        schema: pending.schema,
+        data: result.data as Record<string, unknown>,
+        rawData: pending.rawData,
+        publish: pending.publish,
+        requestDocument: pending.requestDocument,
+        operationName: pending.operationName,
+        context,
+        variableValues: pending.variableValues,
+      }),
+    () => undefined,
+  );
+}
