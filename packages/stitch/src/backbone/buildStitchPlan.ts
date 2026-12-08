@@ -488,16 +488,30 @@ function shallowEntityBoundarySelections(
       }
     }
     if (nestedReturnName) {
+      // Nested entity boundaries (Review.product -> Product) must run the
+      // entity shallow path so computed leaves (@requires) are stripped and
+      // planned as their own hops. shallowMergedNestedSelections only
+      // shallows further nested objects and would keep Product.acceptsNewReviews.
+      const nestedSelection = isEntityBoundaryType(nestedReturnName, schema, stitchingInfo)
+        ? shallowEntityBoundarySelections(
+            fieldSel.selectionSet,
+            subschema,
+            nestedReturnName,
+            schema,
+            stitchingInfo,
+            planCtx,
+          )
+        : shallowMergedNestedSelections(
+            fieldSel.selectionSet,
+            subschema,
+            nestedReturnName,
+            schema,
+            stitchingInfo,
+            planCtx,
+          );
       kept.push({
         ...fieldSel,
-        selectionSet: shallowMergedNestedSelections(
-          fieldSel.selectionSet,
-          subschema,
-          nestedReturnName,
-          schema,
-          stitchingInfo,
-          planCtx,
-        ),
+        selectionSet: nestedSelection,
       });
     } else {
       kept.push({ ...fieldSel, selectionSet: undefined });

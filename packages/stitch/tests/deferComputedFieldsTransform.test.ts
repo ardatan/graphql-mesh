@@ -4,8 +4,12 @@ import { deferComputedFieldsTransformer } from '../src/subschemaConfigTransforms
 
 type TransformLike = {
   transformRequest: (
-    req: { document: any },
-    ctx: { fieldName: string; skipTypeMerging?: boolean },
+    req: { document: any; variables?: Record<string, any> },
+    ctx: {
+      fieldName: string;
+      skipTypeMerging?: boolean;
+      args?: Record<string, any>;
+    },
   ) => { document: any };
 };
 
@@ -197,6 +201,110 @@ describe('deferComputedFieldsTransformer', () => {
       { fieldName: '_products', skipTypeMerging: true },
     );
     expect(print(mergeHop.document)).toContain('shippingEstimate');
+  });
+
+  it('on shared _entities merge hops, strips computed fields nested under a different entity', () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          reviews: [Review]
+        }
+        type Review {
+          id: ID!
+          product: Product
+        }
+        type Product {
+          upc: ID!
+          unitsInStock: Int
+          acceptsNewReviews: Boolean
+        }
+        union _Entity = User | Product | Review
+        type Query {
+          _entities(representations: [_Any!]!): [_Entity]!
+        }
+        scalar _Any
+      `,
+    });
+    const [config] = deferComputedFieldsTransformer({
+      schema,
+      merge: {
+        User: {
+          selectionSet: '{ id }',
+          fieldName: '_entities',
+        },
+        Review: {
+          selectionSet: '{ id }',
+          fieldName: '_entities',
+        },
+        Product: {
+          selectionSet: '{ upc }',
+          fieldName: '_entities',
+          fields: {
+            acceptsNewReviews: {
+              selectionSet: '{ unitsInStock }',
+              computed: true,
+            },
+          },
+        },
+      },
+    });
+    const transform = config!.transforms![0] as TransformLike;
+
+    const userHop = transform.transformRequest(
+      {
+        document: parse(/* GraphQL */ `
+          query ($representations: [_Any!]!) {
+            _entities(representations: $representations) {
+              ... on User {
+                id
+                reviews {
+                  product {
+                    upc
+                    acceptsNewReviews
+                  }
+                }
+              }
+            }
+          }
+        `),
+        variables: { representations: [{ __typename: 'User', id: '1' }] },
+      },
+      {
+        fieldName: '_entities',
+        skipTypeMerging: true,
+        args: { representations: [{ __typename: 'User', id: '1' }] },
+      },
+    );
+    const userPrinted = print(userHop.document);
+    expect(userPrinted).toContain('upc');
+    expect(userPrinted).not.toContain('acceptsNewReviews');
+
+    const productHop = transform.transformRequest(
+      {
+        document: parse(/* GraphQL */ `
+          query ($representations: [_Any!]!) {
+            _entities(representations: $representations) {
+              ... on Product {
+                upc
+                acceptsNewReviews
+              }
+            }
+          }
+        `),
+        variables: {
+          representations: [{ __typename: 'Product', upc: '1', unitsInStock: 7 }],
+        },
+      },
+      {
+        fieldName: '_entities',
+        skipTypeMerging: true,
+        args: {
+          representations: [{ __typename: 'Product', upc: '1', unitsInStock: 7 }],
+        },
+      },
+    );
+    expect(print(productHop.document)).toContain('acceptsNewReviews');
   });
 
   it('does not treat an aliased key field as the literal merge key', () => {
