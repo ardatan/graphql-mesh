@@ -38,6 +38,3 @@ export function projectBatchVar(parents: Record<string, any>[]): Record<string, 
     },
   }) as unknown as Record<string, any>;
 }
-
-/** @deprecated Use {@link projectBatchVar}. Kept for stitch `@resolveTo` imports. */
-export const resolveToBatchVar = projectBatchVar;

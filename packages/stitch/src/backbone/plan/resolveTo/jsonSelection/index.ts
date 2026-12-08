@@ -3,7 +3,6 @@ export {
   resolveToJsonSourceArgsUsesBatch,
   resolveToJsonSourceArgsUsesThis,
   joinKeyFieldFromBatchSourceArgs,
-  batchFieldPathsFromJsonSelection,
   resolveToJsonSelectionsNeedFieldArgs,
   isResolveToDottedResultSelection,
   validateResolveToJsonSourceArgsMix,
@@ -19,8 +18,4 @@ export {
   argsFromParentFromJsonSelection,
   parentPathsFromJsonSelection,
 } from './paths.js';
-export {
-  resolveToBatchVar,
-  resolveToSelectionVars,
-  applyResolveToJsonSelection,
-} from './evaluate.js';
+export { resolveToSelectionVars, applyResolveToJsonSelection } from './evaluate.js';

@@ -1,7 +1,4 @@
-import {
-  batchFieldPathsFromJsonSelection as sharedBatchFieldPathsFromJsonSelection,
-  jsonSelectionReferencesOutsideQuotes,
-} from '@graphql-mesh/json-selection';
+import { jsonSelectionReferencesOutsideQuotes } from '@graphql-mesh/json-selection';
 import { collectLeafPathsFromInlineBody, collectVarBraceSelections } from './brace.js';
 import { blankQuotedRegions } from './quote.js';
 
@@ -57,15 +54,6 @@ export function joinKeyFieldFromBatchSourceArgs(selection: string | undefined): 
     }
   }
   return candidates.size === 1 ? [...candidates][0] : undefined;
-}
-
-/**
- * Every parent field path a `$batch` JSONSelection reads: `$batch.path` dots and
- * leaves inside `$batch { … }` / `$batch.path { … }` braces.
- * Shared implementation lives in `@graphql-mesh/json-selection`.
- */
-export function batchFieldPathsFromJsonSelection(selection: string | undefined): string[] {
-  return sharedBatchFieldPathsFromJsonSelection(selection);
 }
 
 export function resolveToJsonSelectionsNeedFieldArgs(

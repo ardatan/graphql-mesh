@@ -30,8 +30,8 @@ import {
   type ResolveToArgValue,
   type ResolveToPlanConfig,
 } from './config.js';
+import { batchFieldPathsFromJsonSelection } from '@graphql-mesh/json-selection';
 import {
-  batchFieldPathsFromJsonSelection,
   isResolveToJsonSourceArgs,
   parentPathsFromJsonSelection,
   resolveToJsonSourceArgsUsesBatch,

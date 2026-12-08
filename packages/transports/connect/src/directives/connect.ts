@@ -35,11 +35,13 @@ import {
 } from '@graphql-mesh/json-selection';
 import {
   collectConnectBatchKeyPaths,
-  createEntityBatchResolveReference,
   isConnectEntityBatchConnector,
+} from './entityBatch/detect.js';
+import {
+  createEntityBatchResolveReference,
   readEntityBatchRepresentations,
-  validateConnectEntityBatchArgs,
-} from './entityBatch/index.js';
+} from './entityBatch/loader.js';
+import { validateConnectEntityBatchArgs } from './entityBatch/validate.js';
 import {
   resolveIncomingHeaderFromContext,
   stringInterpolator,

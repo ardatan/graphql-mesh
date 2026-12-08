@@ -4,9 +4,6 @@ import {
   type JSONSelectionExtras,
 } from '@graphql-mesh/json-selection';
 
-/** Re-export shared `$batch` list projection (Connect + `@resolveTo`). */
-export { projectBatchVar as resolveToBatchVar } from '@graphql-mesh/json-selection';
-
 export function resolveToSelectionVars(
   resolverData: Record<string, any>,
   batch?: unknown,

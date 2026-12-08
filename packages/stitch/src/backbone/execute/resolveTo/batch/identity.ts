@@ -1,5 +1,5 @@
 import { isDangerousObjectKey } from '@graphql-tools/utils';
-import { batchFieldPathsFromJsonSelection } from '../../../plan/resolveTo/jsonSelection/index.js';
+import { batchFieldPathsFromJsonSelection } from '@graphql-mesh/json-selection';
 import { parseResolveToResultSegments } from '../write.js';
 
 /**

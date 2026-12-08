@@ -1,9 +1,9 @@
+import { projectBatchVar } from '../src/batch/project.js';
 import {
   batchFieldPathsFromJsonSelection,
   joinKeyFieldFromBatchJsonSelection,
-  topLevelJsonSelectionArgNames,
-} from '../src/refs/index.js';
-import { projectBatchVar } from '../src/batch/index.js';
+} from '../src/refs/batch.js';
+import { topLevelJsonSelectionArgNames } from '../src/refs/args.js';
 import { lookupVar } from '../src/selection.js';
 
 describe('topLevelJsonSelectionArgNames', () => {

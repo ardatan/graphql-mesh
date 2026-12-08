@@ -5,13 +5,13 @@ export {
   pubSubSelectionExtras,
   toPubSubTopicKey,
 } from './pubsub-directive-args.js';
-export { projectBatchVar, resolveToBatchVar } from './batch/index.js';
+export { projectBatchVar } from './batch/project.js';
 export {
   batchFieldPathsFromJsonSelection,
   joinKeyFieldFromBatchJsonSelection,
-  jsonSelectionReferencesOutsideQuotes,
-  topLevelJsonSelectionArgNames,
-} from './refs/index.js';
+} from './refs/batch.js';
+export { jsonSelectionReferencesOutsideQuotes } from './refs/quotes.js';
+export { topLevelJsonSelectionArgNames } from './refs/args.js';
 export {
   applySelection,
   evalPath,
