@@ -49,7 +49,7 @@
     "dataloader": "^2.2.2",
     "grafast": "^1.2.0",
     "graphile-config": "^1.1.2",
-    "mysql2": "^3.26.0",
+    "mysql2": "^3.26.1",
     "pg": "^8.23.1",
     "pg-sql2": "^5.0.2",
     "tslib": "^2.4.0"
