@@ -117,7 +117,7 @@ args: { token: "{$request.headers.authorization->first}" }
 - `$batch.authorId` projects `authorId` from each parent into a list.
 - Mixing `$this` and `$batch` in the same `args` selection is a **plan-time error**.
 - `valueKeyField` rematches unordered results onto parents by a result field. When omitted, Mesh
-  matches by list order, or fills from a matching single-field `@key` when plan inference applies.
+  matches by list order.
 
 **Type-level `@connect`:** `$batch.<key>` in `queryParams`, path, body, or header `value` coalesces
 entity refs into one HTTP request (for example `id: $batch.id` inside `http.queryParams`). Keep a

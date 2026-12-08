@@ -456,9 +456,7 @@ When the `args` string references `$batch`, Mesh plans a **batch hop** (one subg
 parents). Using `$this` and `$batch` in the same `args` selection is a plan-time error.
 
 `valueKeyField` rematches unordered (or differently keyed) rows onto parents. Set it when rematch
-must use a result field instead of list order. When the batch join leaf means the same single-field
-`@key` on the result type, plan can fill `valueKeyField` for you (inference shipping separately);
-set it explicitly when rematch needs another field or inference does not apply.
+must use a result field instead of list order. When omitted, Mesh matches by list order.
 
 For `resultSelection`, the root value is the subgraph delegation payload before GraphQL field
 projection. Selection shapes by protocol: [Selection mapping](/v2/guides/selection-mapping).
@@ -494,8 +492,7 @@ input: { id: $this.authorId }
 ### Scenario: batch join by foreign key
 
 Books carry `authorId`; Authors expose `authors(ids:)`. Reference `$batch` in `args` to fan parent
-keys into one list arg. `valueKeyField: "id"` rematches rows by `id` when order is not enough (often
-inferable from `@key(fields: "id")` when that matches the batch leaf).
+keys into one list arg. `valueKeyField: "id"` rematches rows by `id` when order is not enough.
 
 ```graphql
 extend type Book {
