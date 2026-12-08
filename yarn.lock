@@ -10195,7 +10195,7 @@ __metadata:
     grafast: "npm:^1.2.0"
     graphile-config: "npm:^1.1.2"
     graphql: "npm:17.1.0"
-    mysql2: "npm:^3.26.0"
+    mysql2: "npm:^3.26.1"
     pg: "npm:^8.23.1"
     pg-sql2: "npm:^5.0.2"
     tslib: "npm:^2.4.0"
@@ -14203,7 +14203,7 @@ __metadata:
     graphql: "npm:17.1.0"
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
-    mysql2: "npm:^3.26.0"
+    mysql2: "npm:^3.26.1"
     pg: "npm:^8.23.1"
     pluralize: "npm:^8.0.0"
   peerDependencies:
@@ -35466,9 +35466,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mysql2@npm:^3.26.0":
-  version: 3.26.0
-  resolution: "mysql2@npm:3.26.0"
+"mysql2@npm:^3.26.1":
+  version: 3.26.1
+  resolution: "mysql2@npm:3.26.1"
   dependencies:
     aws-ssl-profiles: "npm:^1.1.2"
     generate-function: "npm:^2.3.1"
@@ -35478,7 +35478,7 @@ __metadata:
     sql-escaper: "npm:^1.10.0"
   peerDependencies:
     "@types/node": ">= 8"
-  checksum: 10c0/376036856a8f3f6c633d1d6af6f77e1f6c2bc3cbe6f1fc778c1f747e25d3b3afa2a844601a47bdd3d117a83203d9b3aa74983aa4b463b55db0512653e34d6dac
+  checksum: 10c0/a987e40c7310c050b878eb06e32af8c1f1cd047e06d53a312bbb266b12496d6c726c529116f2ab004804a9b8b9ea8e625672fe1ea9764aa5a33f11348e68d393
   languageName: node
   linkType: hard
 
