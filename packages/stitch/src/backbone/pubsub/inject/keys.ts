@@ -25,7 +25,7 @@ import {
   encodePubSubPublishKeyAlias,
   PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
   PUBSUB_PUBLISH_TYPENAME_ALIAS,
-} from './aliases.js';
+} from '../aliases.js';
 import {
   allocateNonConflictingPrefix,
   buildKeyPathFieldNodes,
@@ -33,14 +33,14 @@ import {
   hasUnconditionalUnaliasedField,
   selectionSetToPaths,
   type InjectPubSubPublishKeysResult,
-} from './entityMap.js';
+} from '../entityMap.js';
 import {
   filterKeySetToObjectType,
   fragmentTreeHasPubSubPublish,
   publishFieldHintKey,
   selectionsHaveNestedPubSubPublish,
   type PubSubPublishKeyHints,
-} from './injectHints.js';
+} from './hints.js';
 
 /**
  * Inject aliased entity key fields (and simple selection sources) under

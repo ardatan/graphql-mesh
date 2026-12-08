@@ -14,7 +14,7 @@ import {
 } from 'graphql';
 import { projectPubSubKeyStub } from '@graphql-tools/stitch';
 import { asGetArgumentValuesVariables } from '@graphql-tools/utils';
-import type { PubsubPublishMetadata } from './metadata.js';
+import type { PubsubPublishMetadata } from '../metadata.js';
 
 export type PublishInjectContext = {
   keyAliasPrefix: string;

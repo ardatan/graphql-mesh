@@ -26,7 +26,7 @@ import {
   type PubSubLike,
   type PubsubPublishMetadata,
 } from './pubsub/metadata.js';
-import { publishAlongResult } from './pubsub/publishWalk.js';
+import { publishAlongResult } from './pubsub/publish/walk.js';
 
 export type { PubsubPublishMetadata } from './pubsub/metadata.js';
 export { getPubsubPublishMetadata } from './pubsub/metadata.js';

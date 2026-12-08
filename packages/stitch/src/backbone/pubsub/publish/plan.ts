@@ -10,7 +10,7 @@ import {
   type OperationDefinitionNode,
 } from 'graphql';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
-import type { StitchPlanPublish, StitchPlanPublishField } from '../types.js';
+import type { StitchPlanPublish, StitchPlanPublishField } from '../../types.js';
 import {
   buildPubSubEntityResolutionMap,
   buildPubSubPublishKeyHints,
@@ -18,7 +18,7 @@ import {
   PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
   PUBSUB_PUBLISH_TYPENAME_ALIAS,
   type InjectPubSubPublishKeysResult,
-} from './publishKeys.js';
+} from './keys.js';
 
 /**
  * Context key for the execute-time publisher callback (fusion / Mesh sets this;

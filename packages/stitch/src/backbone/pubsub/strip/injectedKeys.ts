@@ -9,9 +9,9 @@ import {
   type FragmentDefinitionNode,
   type GraphQLSchema,
 } from 'graphql';
-import { PUBSUB_PUBLISH_KEY_ALIAS_PREFIX, PUBSUB_PUBLISH_TYPENAME_ALIAS } from './aliases.js';
-import { stripAlongSelection } from './stripAlongSelection.js';
-import { asStripParent, walkAllPlainObjects } from './stripShared.js';
+import { PUBSUB_PUBLISH_KEY_ALIAS_PREFIX, PUBSUB_PUBLISH_TYPENAME_ALIAS } from '../aliases.js';
+import { stripAlongSelection } from './alongSelection.js';
+import { asStripParent, walkAllPlainObjects } from './shared.js';
 
 export type StripInjectedPubSubKeysOptions = {
   didInject?: boolean;

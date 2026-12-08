@@ -105,7 +105,7 @@ import {
   freshWaits,
   type ScheduledHop,
 } from './planSchedule.js';
-import { runStitchPlanPublish } from './pubsub/publish.js';
+import { runStitchPlanPublish } from './pubsub/publish/run.js';
 import { getOriginalRootResolve } from './rootProxyingResolvers.js';
 import { ensureVariableValue, evaluateRunIf } from './runIf.js';
 import type {

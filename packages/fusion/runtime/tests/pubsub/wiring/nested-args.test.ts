@@ -1,8 +1,10 @@
-import { buildSchema, parse, print } from 'graphql';
-import { handleFederationSupergraph } from '../../src/federation/supergraph.js';
+import { buildSchema, parse } from 'graphql';
+import { handleFederationSupergraph } from '../../../src/federation/supergraph.js';
+import { getTransportEntryMapUsingFusionAndFederationDirectives } from '../../../src/utils.js';
+import { buildPubSubSupergraph } from '../../transport-entry-map-helpers.js';
 
-describe('gateway @pubsubPublish key inject: unkeyed projection', () => {
-  it('projects unkeyed payloads through inline fragments and omits sibling inject sources', async () => {
+describe('pubsub publish/subscribe runtime wiring: nested args', () => {
+  it('reuses nested publish args across list items', async () => {
     const supergraphSdl = /* GraphQL */ `
       schema
         @link(url: "https://specs.apollo.dev/link/v1.0")
@@ -32,24 +34,21 @@ describe('gateway @pubsubPublish key inject: unkeyed projection', () => {
       }
 
       type Mutation @join__type(graph: EVENTS) {
-        updateItem: Item!
+        updateGroups: [Group!]!
+      }
+
+      type Group @join__type(graph: EVENTS) {
+        id: ID!
+        notify(id: ID!): Item
           @join__directive(
             graphs: [EVENTS]
             name: "pubsubPublish"
-            args: { pubsubTopic: "item_updated" }
-          )
-        auditItem: Item!
-          @join__directive(
-            graphs: [EVENTS]
-            name: "pubsubPublish"
-            args: { pubsubTopic: "item_audited", selection: "{ secret }" }
+            args: { pubsubTopic: "group.{$args.id}" }
           )
       }
 
       type Item @join__type(graph: EVENTS) {
         id: ID!
-        name: String!
-        secret: String
       }
     `;
     const unifiedGraph = buildSchema(supergraphSdl, { assumeValid: true, assumeValidSDL: true });
@@ -66,28 +65,43 @@ describe('gateway @pubsubPublish key inject: unkeyed projection', () => {
       onSubgraphExecute() {
         return {
           data: {
-            updateItem: { id: '1', name: 'One', secret: 'nope' },
+            updateGroups: [
+              { id: 'g1', notify: { id: '7' } },
+              { id: 'g2', notify: { id: '7' } },
+            ],
           },
         };
       },
     });
 
-    await executor({
+    const mutRes = await executor({
       document: parse(/* GraphQL */ `
         mutation {
-          updateItem {
-            ... on Item {
-              name
+          updateGroups {
+            id
+            notify(id: "7") {
+              id
             }
           }
         }
       `),
       context: { pubsub },
     });
-    expect(published).toEqual([{ topic: 'item_updated', payload: { name: 'One' } }]);
+    expect(mutRes).toEqual({
+      data: {
+        updateGroups: [
+          { id: 'g1', notify: { id: '7' } },
+          { id: 'g2', notify: { id: '7' } },
+        ],
+      },
+    });
+    expect(published).toEqual([
+      { topic: 'group.7', payload: { id: '7' } },
+      { topic: 'group.7', payload: { id: '7' } },
+    ]);
   });
 
-  it('merges repeated list selections once for unkeyed publish', async () => {
+  it('dedupes fragment spreads when collecting publish args', async () => {
     const supergraphSdl = /* GraphQL */ `
       schema
         @link(url: "https://specs.apollo.dev/link/v1.0")
@@ -117,21 +131,16 @@ describe('gateway @pubsubPublish key inject: unkeyed projection', () => {
       }
 
       type Mutation @join__type(graph: EVENTS) {
-        updateItem: Item!
+        publish(id: ID!): Item
           @join__directive(
             graphs: [EVENTS]
             name: "pubsubPublish"
-            args: { pubsubTopic: "item_updated" }
+            args: { pubsubTopic: "events.{$args.id}" }
           )
       }
 
       type Item @join__type(graph: EVENTS) {
-        details: [ItemDetails!]!
-      }
-
-      type ItemDetails @join__type(graph: EVENTS) {
-        first: String
-        second: String
+        id: ID!
       }
     `;
     const unifiedGraph = buildSchema(supergraphSdl, { assumeValid: true, assumeValidSDL: true });
@@ -146,58 +155,36 @@ describe('gateway @pubsubPublish key inject: unkeyed projection', () => {
       unifiedGraph,
       getUnifiedGraphSDL: () => supergraphSdl,
       onSubgraphExecute() {
-        return {
-          data: {
-            updateItem: {
-              details: [
-                { first: 'a', second: 'b' },
-                { first: 'c', second: 'd' },
-              ],
-            },
-          },
-        };
+        return { data: { publish: { id: '9' } } };
       },
     });
 
     const mutRes = await executor({
       document: parse(/* GraphQL */ `
-        mutation {
-          updateItem {
-            details {
-              first
-            }
-            details {
-              second
-            }
+        fragment F0 on Mutation {
+          publish(id: "9") {
+            id
           }
+        }
+        fragment F1 on Mutation {
+          ...F0
+          ...F0
+        }
+        fragment F2 on Mutation {
+          ...F1
+          ...F1
+        }
+        mutation {
+          ...F2
         }
       `),
       context: { pubsub },
     });
-    expect(mutRes).toEqual({
-      data: {
-        updateItem: {
-          details: [
-            { first: 'a', second: 'b' },
-            { first: 'c', second: 'd' },
-          ],
-        },
-      },
-    });
-    expect(published).toEqual([
-      {
-        topic: 'item_updated',
-        payload: {
-          details: [
-            { first: 'a', second: 'b' },
-            { first: 'c', second: 'd' },
-          ],
-        },
-      },
-    ]);
+    expect(mutRes).toEqual({ data: { publish: { id: '9' } } });
+    expect(published).toEqual([{ topic: 'events.9', payload: { id: '9' } }]);
   });
 
-  it('honors @skip and merges nested unkeyed selections', async () => {
+  it('applies variable defaults for @include when collecting publish args', async () => {
     const supergraphSdl = /* GraphQL */ `
       schema
         @link(url: "https://specs.apollo.dev/link/v1.0")
@@ -227,23 +214,16 @@ describe('gateway @pubsubPublish key inject: unkeyed projection', () => {
       }
 
       type Mutation @join__type(graph: EVENTS) {
-        updateItem: Item!
+        updateItem(id: ID!): Item
           @join__directive(
             graphs: [EVENTS]
             name: "pubsubPublish"
-            args: { pubsubTopic: "item_updated" }
+            args: { pubsubTopic: "item.{$args.id}" }
           )
       }
 
       type Item @join__type(graph: EVENTS) {
-        name: String!
-        secret: String
-        details: ItemDetails
-      }
-
-      type ItemDetails @join__type(graph: EVENTS) {
-        first: String
-        second: String
+        id: ID!
       }
     `;
     const unifiedGraph = buildSchema(supergraphSdl, { assumeValid: true, assumeValidSDL: true });
@@ -258,49 +238,23 @@ describe('gateway @pubsubPublish key inject: unkeyed projection', () => {
       unifiedGraph,
       getUnifiedGraphSDL: () => supergraphSdl,
       onSubgraphExecute() {
-        return {
-          data: {
-            updateItem: {
-              name: 'One',
-              secret: 'nope',
-              details: { first: 'a', second: 'b' },
-            },
-          },
-        };
+        return { data: { updateItem: { id: '7' } } };
       },
     });
 
+    // Omit $enabled; default true must include the field like GraphQL execution.
     const mutRes = await executor({
       document: parse(/* GraphQL */ `
-        mutation ($skipSecret: Boolean!) {
-          updateItem {
-            name
-            secret @skip(if: $skipSecret)
-            details {
-              first
-            }
-            details {
-              second
-            }
+        mutation Update($enabled: Boolean! = true, $id: ID!) {
+          updateItem(id: $id) @include(if: $enabled) {
+            id
           }
         }
       `),
-      variables: { skipSecret: true },
+      variables: { id: '7' },
       context: { pubsub },
     });
-    expect(mutRes).toEqual({
-      data: {
-        updateItem: {
-          name: 'One',
-          details: { first: 'a', second: 'b' },
-        },
-      },
-    });
-    expect(published).toEqual([
-      {
-        topic: 'item_updated',
-        payload: { name: 'One', details: { first: 'a', second: 'b' } },
-      },
-    ]);
+    expect(mutRes).toEqual({ data: { updateItem: { id: '7' } } });
+    expect(published).toEqual([{ topic: 'item.7', payload: { id: '7' } }]);
   });
 });

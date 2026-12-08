@@ -17,10 +17,10 @@ import {
   PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
   PUBSUB_PUBLISH_TYPENAME_ALIAS,
   sourceFieldsFromPubSubSelection,
-} from '../../../src/backbone/pubsub/publishKeys.js';
-import { prepareMutationPubSubPublishPlan } from '../../../src/backbone/pubsub/publishPlan.js';
-import { stripInjectedPubSubKeys } from '../../../src/backbone/pubsub/stripInjectedKeys.js';
-import { federationKeySdl, productIdAlias } from './publish-keys-fixtures.js';
+} from '../../../../src/backbone/pubsub/publish/keys.js';
+import { prepareMutationPubSubPublishPlan } from '../../../../src/backbone/pubsub/publish/plan.js';
+import { stripInjectedPubSubKeys } from '../../../../src/backbone/pubsub/strip/injectedKeys.js';
+import { federationKeySdl, productIdAlias } from '../publish/keys-fixtures.js';
 
 describe('pubsub publish keys: inject', () => {
   it('injects typename on abstract ancestors of nested @pubsubPublish fields', () => {

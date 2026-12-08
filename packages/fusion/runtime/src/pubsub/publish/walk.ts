@@ -27,7 +27,7 @@ import {
   getOperationASTFromRequest,
   type ExecutionRequest,
 } from '@graphql-tools/utils';
-import { publishNeedsFieldArgs, type PubSubLike, type PubsubPublishMetadata } from './metadata.js';
+import { publishNeedsFieldArgs, type PubSubLike, type PubsubPublishMetadata } from '../metadata.js';
 import {
   projectClientSelectedPayload,
   projectKeyedPublishPayload,
@@ -35,7 +35,7 @@ import {
   selectionIsIncluded,
   typeConditionMatchesRuntime,
   type PublishInjectContext,
-} from './projectClientPayload.js';
+} from '../project/clientPayload.js';
 
 export function firePubSubPublish(
   meta: PubsubPublishMetadata,

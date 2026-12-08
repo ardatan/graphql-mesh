@@ -1,5 +1,5 @@
 import { buildSchema, parse, print } from 'graphql';
-import { handleFederationSupergraph } from '../../src/federation/supergraph.js';
+import { handleFederationSupergraph } from '../../../src/federation/supergraph.js';
 
 describe('gateway @pubsubPublish key inject: explicit selection and interface', () => {
   it('applies explicit selection over injected key and source fields', async () => {

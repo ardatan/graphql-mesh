@@ -1,7 +1,7 @@
 import { buildSchema, parse } from 'graphql';
-import { handleFederationSupergraph } from '../../src/federation/supergraph.js';
-import { getTransportEntryMapUsingFusionAndFederationDirectives } from '../../src/utils.js';
-import { buildPubSubSupergraph } from '../transport-entry-map-helpers.js';
+import { handleFederationSupergraph } from '../../../src/federation/supergraph.js';
+import { getTransportEntryMapUsingFusionAndFederationDirectives } from '../../../src/utils.js';
+import { buildPubSubSupergraph } from '../../transport-entry-map-helpers.js';
 
 describe('pubsub publish/subscribe runtime wiring: alias args', () => {
   it('keeps coerced args per alias and through fragments for publish topics', async () => {

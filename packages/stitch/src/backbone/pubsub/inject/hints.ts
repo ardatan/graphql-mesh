@@ -16,9 +16,9 @@ import {
   Kind,
 } from 'graphql';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
-import { mergeSelectionSets } from './aliases.js';
-import type { PubSubEntityResolutionMap } from './entityMap.js';
-import { sourceFieldsFromPubSubSelection, unionEntityKeySelectionSet } from './entityMap.js';
+import { mergeSelectionSets } from '../aliases.js';
+import type { PubSubEntityResolutionMap } from '../entityMap.js';
+import { sourceFieldsFromPubSubSelection, unionEntityKeySelectionSet } from '../entityMap.js';
 
 export type PubSubPublishKeyHints = {
   /** Return types of `@pubsubPublish` fields that have discoverable keys. */

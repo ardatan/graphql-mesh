@@ -94,8 +94,8 @@ import {
 import { buildPlanSchedule, collectExecutableHops, planHasCondition } from './planSchedule.js';
 import { flattenPlanControlFlow } from './planShape.js';
 import { preparePlanDocuments } from './preparePlanDocuments.js';
-import { decodePubSubPublishKeyAlias } from './pubsub/publishKeys.js';
-import { prepareMutationPubSubPublishPlan } from './pubsub/publishPlan.js';
+import { decodePubSubPublishKeyAlias } from './pubsub/publish/keys.js';
+import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
 import {
   andRunIf,
   collectVariableDefaults,

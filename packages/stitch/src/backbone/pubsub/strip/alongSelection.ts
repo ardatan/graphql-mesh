@@ -18,7 +18,7 @@ import {
   resolveConcreteTypename,
   walkAllPlainObjects,
   type StripParentType,
-} from './stripShared.js';
+} from './shared.js';
 
 /**
  * Selection-shaped cleanup. `parentType` may be null for a union value that

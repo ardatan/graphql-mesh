@@ -1,7 +1,7 @@
 import { buildSchema, parse } from 'graphql';
-import { handleFederationSupergraph } from '../../src/federation/supergraph.js';
-import { getTransportEntryMapUsingFusionAndFederationDirectives } from '../../src/utils.js';
-import { buildPubSubSupergraph } from '../transport-entry-map-helpers.js';
+import { handleFederationSupergraph } from '../../../src/federation/supergraph.js';
+import { getTransportEntryMapUsingFusionAndFederationDirectives } from '../../../src/utils.js';
+import { buildPubSubSupergraph } from '../../transport-entry-map-helpers.js';
 
 describe('pubsub publish/subscribe runtime wiring: core', () => {
   it('accepts pubsub/v0.1 and wires @pubsubOperation / @pubsubPublish by name on supergraph runtime', async () => {

@@ -1,9 +1,9 @@
 import { isNullableType, Kind, type GraphQLError, type GraphQLObjectType } from 'graphql';
 import { getDefinedRootType, type ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import type { BackboneExecutionContext, StitchPlan } from '../types.js';
-import { getStitchPublishResult } from './publishPlan.js';
-import { stripInjectedPubSubKeys } from './stripInjectedKeys.js';
+import type { BackboneExecutionContext, StitchPlan } from '../../types.js';
+import { stripInjectedPubSubKeys } from '../strip/injectedKeys.js';
+import { getStitchPublishResult } from './plan.js';
 
 /**
  * True when finalizeRootResult would set `data: null` for a failed non-null
