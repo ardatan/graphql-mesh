@@ -7,25 +7,21 @@ import {
   type ObjectTypeExtensionNode,
 } from 'graphql';
 import {
-  batchFieldPathsFromJsonSelection,
-  collectConnectHttpMappingStrings,
-  jsonSelectionReferencesOutsideQuotes,
+  batchFieldPathsFromConnectHttp,
+  connectHttpMappingReferencesVar,
   preferBatchLeafPaths,
   selectionIncludesOutputPath,
   validateBatchMaxSize,
 } from '@graphql-mesh/json-selection';
+import { canonicalizeAliasedConnect } from '../prepare-connectors-for-guild.js';
 import { constDirectiveArgsToJs } from './directive-utils.js';
 
 function usesBatch(http: Record<string, unknown> | undefined): boolean {
-  return collectConnectHttpMappingStrings(http).some(s =>
-    jsonSelectionReferencesOutsideQuotes(s, '$batch'),
-  );
+  return connectHttpMappingReferencesVar(http, '$batch');
 }
 
 function usesThis(http: Record<string, unknown> | undefined): boolean {
-  return collectConnectHttpMappingStrings(http).some(s =>
-    jsonSelectionReferencesOutsideQuotes(s, '$this'),
-  );
+  return connectHttpMappingReferencesVar(http, '$this');
 }
 
 function validateConnectDirective(
@@ -81,13 +77,7 @@ function validateConnectDirective(
       ),
     );
   }
-  const keyPaths = new Set<string>();
-  for (const mapping of collectConnectHttpMappingStrings(http)) {
-    for (const path of batchFieldPathsFromJsonSelection(mapping)) {
-      keyPaths.add(path);
-    }
-  }
-  const leafKeyPaths = preferBatchLeafPaths([...keyPaths]);
+  const leafKeyPaths = preferBatchLeafPaths(batchFieldPathsFromConnectHttp(http));
   if (!leafKeyPaths.length) {
     errors.push(
       new GraphQLError(
@@ -131,9 +121,12 @@ function objectTypeName(node: ObjectTypeDefinitionNode | ObjectTypeExtensionNode
 /**
  * Composition-time Connect entity `$batch` rules (type-only, no `$this` mix,
  * keys in selection, positive maxSize).
+ * Aliased imports (`@apiConnect`) are canonicalized first so validation matches
+ * runtime after `prepareConnectorsBeforeGuild`.
  */
 export function validateConnectBatchOnDocument(doc: DocumentNode, errors: GraphQLError[]): void {
-  for (const def of doc.definitions) {
+  const canonical = canonicalizeAliasedConnect(doc);
+  for (const def of canonical.definitions) {
     if (def.kind === Kind.OBJECT_TYPE_DEFINITION || def.kind === Kind.OBJECT_TYPE_EXTENSION) {
       const typeName = objectTypeName(def);
       for (const directive of def.directives || []) {

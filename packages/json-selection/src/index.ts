@@ -15,8 +15,13 @@ export {
 } from './batch/settings.js';
 export { deepGetPath } from './path/deepGet.js';
 export {
+  batchFieldPathsFromConnectHttp,
+  collectConnectHttpMappingEntries,
   collectConnectHttpMappingStrings,
+  connectHttpMappingReferencesVar,
   type ConnectHttpMapping,
+  type ConnectHttpMappingEntry,
+  type ConnectHttpMappingKind,
 } from './connect/httpMappings.js';
 export {
   batchFieldPathsFromJsonSelection,

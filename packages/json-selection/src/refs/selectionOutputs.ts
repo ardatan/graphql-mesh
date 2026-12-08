@@ -124,6 +124,11 @@ function consumeSelectionSourceExpr(body: string, start: number): number {
     while (i < body.length && /[A-Za-z0-9_]/.test(body[i]!)) {
       i++;
     }
+    // `$("x{y")` — consume balanced `$()` before `{` is mistaken for selection.
+    if (body[i] === '(') {
+      const close = findBalancedParenClose(body, i);
+      i = close === -1 ? body.length : close + 1;
+    }
   } else if (body[i] === '"' || body[i] === "'") {
     i = consumeQuoted(body, i);
   } else {

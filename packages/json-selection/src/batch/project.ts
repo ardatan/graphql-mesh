@@ -54,6 +54,8 @@ export function projectBatchVar(parents: Record<string, any>[]): Record<string, 
 /**
  * Replace `$batch` projection proxies with real arrays (deep) so HTTP
  * `JSON.stringify` cannot read projected `length` / non-callable `toJSON`.
+ * Non-plain objects (`Date`, class instances) are kept so `toJSON` / ISO
+ * serialization still works for non-batch body fields.
  */
 export function materializeBatchProxies(value: unknown, seen = new WeakSet<object>()): unknown {
   if (value == null || typeof value !== 'object') {
@@ -70,6 +72,9 @@ export function materializeBatchProxies(value: unknown, seen = new WeakSet<objec
   if (Array.isArray(value)) {
     return value.map(item => materializeBatchProxies(item, seen));
   }
+  if (!isPlainObject(value)) {
+    return value;
+  }
   const record = value as Record<string, unknown>;
   const out: Record<string, unknown> = Object.create(null);
   for (const key of Object.keys(record)) {
@@ -80,16 +85,17 @@ export function materializeBatchProxies(value: unknown, seen = new WeakSet<objec
 
 /** Continue `$batch.a.b` after projecting `a` into a per-item value list. */
 function projectBatchContinuation(values: any[]): any {
-  if (
-    values.some(
-      v =>
-        v != null &&
-        typeof v === 'object' &&
-        !Array.isArray(v) &&
-        Object.getPrototypeOf(v) === Object.prototype,
-    )
-  ) {
+  if (values.some(isPlainObject)) {
     return projectBatchVar(values as Record<string, any>[]);
   }
   return values;
+}
+
+/** Ordinary `{}` or null-prototype maps (inline `_entities` literals under graphql 16). */
+function isPlainObject(v: unknown): v is Record<string, any> {
+  if (v == null || typeof v !== 'object' || Array.isArray(v)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
 }

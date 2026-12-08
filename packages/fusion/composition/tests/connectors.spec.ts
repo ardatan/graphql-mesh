@@ -2594,4 +2594,27 @@ describe('Connect entity $batch composition validation', () => {
     );
     expect(errors.some(e => e.extensions?.code === 'CONNECT_BATCH_ON_FIELD')).toBe(true);
   });
+
+  it('validates aliased @apiConnect the same as @connect', () => {
+    const errors = [];
+    validateConnectBatchOnDocument(
+      parse(/* GraphQL */ `
+        extend schema
+          @link(
+            url: "https://specs.apollo.dev/connect/v0.2"
+            import: [{ name: "@connect", as: "@apiConnect" }, "@source"]
+          )
+        type Product
+          @apiConnect(
+            http: { GET: "/p/{$this.id}", queryParams: "id: $batch.id" }
+            selection: "id name"
+          ) {
+          id: ID!
+          name: String
+        }
+      `),
+      errors,
+    );
+    expect(errors.some(e => e.extensions?.code === 'CONNECT_BATCH_AND_THIS')).toBe(true);
+  });
 });

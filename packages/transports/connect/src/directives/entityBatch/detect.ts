@@ -1,7 +1,6 @@
 import {
-  batchFieldPathsFromJsonSelection,
-  collectConnectHttpMappingStrings,
-  jsonSelectionReferencesOutsideQuotes,
+  batchFieldPathsFromConnectHttp,
+  connectHttpMappingReferencesVar,
   preferBatchLeafPaths,
   type ConnectHttpMapping,
 } from '@graphql-mesh/json-selection';
@@ -13,27 +12,17 @@ export type ConnectBatchArgs = {
 };
 
 export function connectHttpUsesBatch(http: ConnectHttpMapping | undefined): boolean {
-  return collectConnectHttpMappingStrings(http).some(s =>
-    jsonSelectionReferencesOutsideQuotes(s, '$batch'),
-  );
+  return connectHttpMappingReferencesVar(http, '$batch');
 }
 
 export function connectHttpUsesThis(http: ConnectHttpMapping | undefined): boolean {
-  return collectConnectHttpMappingStrings(http).some(s =>
-    jsonSelectionReferencesOutsideQuotes(s, '$this'),
-  );
+  return connectHttpMappingReferencesVar(http, '$this');
 }
 
 /** Key field paths read from `$batch` across path / queryParams / body / headers. */
 export function collectConnectBatchKeyPaths(connectArgs: ConnectBatchArgs): string[] {
-  const paths = new Set<string>();
-  for (const mapping of collectConnectHttpMappingStrings(connectArgs.http)) {
-    for (const path of batchFieldPathsFromJsonSelection(mapping)) {
-      paths.add(path);
-    }
-  }
   // Rematch compares key leaves only; prefixes break object identity (`author` vs `author.id`).
-  return preferBatchLeafPaths([...paths]);
+  return preferBatchLeafPaths(batchFieldPathsFromConnectHttp(connectArgs.http));
 }
 
 export function isConnectEntityBatchConnector(connectArgs: ConnectBatchArgs): boolean {

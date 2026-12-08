@@ -426,7 +426,7 @@ function getStringArg(directive: ConstDirectiveNode, name: string): string | und
  * to bare `@connect` across directive applications, definitions, `@composeDirective`
  * references, and `@link` imports before federation composition.
  */
-function canonicalizeAliasedConnect(doc: DocumentNode): DocumentNode {
+export function canonicalizeAliasedConnect(doc: DocumentNode): DocumentNode {
   const aliasedConnectNames = new Set<string>();
   const { composeDirectiveLocalNames } = collectComposeDirectiveNames(doc);
   for (const def of doc.definitions) {

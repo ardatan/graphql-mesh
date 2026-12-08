@@ -1,7 +1,11 @@
 import { stableBatchArgsIdentity, stableIdLikeBatchIdentity } from '../src/batch/identity.js';
 import { materializeBatchProxies, projectBatchVar } from '../src/batch/project.js';
 import { chunkByMaxSize, validateBatchMaxSize } from '../src/batch/settings.js';
-import { collectConnectHttpMappingStrings } from '../src/connect/httpMappings.js';
+import {
+  batchFieldPathsFromConnectHttp,
+  collectConnectHttpMappingStrings,
+  connectHttpMappingReferencesVar,
+} from '../src/connect/httpMappings.js';
 import { deepGetPath } from '../src/path/deepGet.js';
 import { topLevelJsonSelectionArgNames } from '../src/refs/args.js';
 import {
@@ -48,6 +52,39 @@ describe('batchFieldPathsFromJsonSelection + projectBatchVar', () => {
       'authorId',
       'locale',
     ]);
+    expect(batchFieldPathsFromJsonSelection('ids: $batch["id"]')).toEqual(['id']);
+    expect(batchFieldPathsFromJsonSelection("ids: $batch['org']['id']")).toEqual(['org.id']);
+    expect(batchFieldPathsFromJsonSelection('inputs: $batch { key: organization.id }')).toEqual([
+      'organization.id',
+    ]);
+  });
+
+  it('projects null-prototype nested maps from inline _entities literals', () => {
+    const parents = [
+      Object.assign(Object.create(null), {
+        organization: Object.assign(Object.create(null), { id: 'a' }),
+      }),
+      Object.assign(Object.create(null), {
+        organization: Object.assign(Object.create(null), { id: 'b' }),
+      }),
+    ];
+    const batch = projectBatchVar(parents);
+    expect(
+      lookupVar('$batch.organization.id', {
+        args: {},
+        thisValue: {},
+        env: {},
+        context: {},
+        batch,
+      }),
+    ).toEqual(['a', 'b']);
+  });
+
+  it('preserves Date when materializing non-batch body fields', () => {
+    const when = new Date('2020-01-01T00:00:00.000Z');
+    expect(JSON.parse(JSON.stringify(materializeBatchProxies({ sentAt: when })))).toEqual({
+      sentAt: '2020-01-01T00:00:00.000Z',
+    });
   });
 
   it('projects $batch.field across parent objects and does not fall back to $this', () => {
@@ -150,6 +187,8 @@ describe('preferBatchLeafPaths + selection output paths', () => {
     expect(selectionIncludesOutputPath('label: $->get("(") id', 'id')).toBe(true);
     expect(selectionIncludesOutputPath('label: $->get("(") id', 'label')).toBe(true);
     expect(selectionIncludesOutputPath("label: $->get('(') id", 'id')).toBe(true);
+    expect(selectionIncludesOutputPath('label: $("x{y") id', 'id')).toBe(true);
+    expect(selectionIncludesOutputPath('label: $("x{y") id', 'label')).toBe(true);
   });
 });
 
@@ -200,5 +239,22 @@ describe('collectConnectHttpMappingStrings', () => {
         ],
       }),
     ).toEqual(['/products', 'id: $batch.id', 'ids: $batch.id', '$batch.id']);
+  });
+
+  it('detects quoted $batch in URL/header templates but not body string literals', () => {
+    expect(connectHttpMappingReferencesVar({ GET: "/products?ids='{$batch.id}'" }, '$batch')).toBe(
+      true,
+    );
+    expect(
+      connectHttpMappingReferencesVar(
+        { headers: [{ name: 'x', value: "ids='{$batch.id}'" }] },
+        '$batch',
+      ),
+    ).toBe(true);
+    expect(connectHttpMappingReferencesVar({ body: '$("literal $batch.id")' }, '$batch')).toBe(
+      false,
+    );
+    expect(batchFieldPathsFromConnectHttp({ GET: "/products?ids='{$batch.id}'" })).toEqual(['id']);
+    expect(batchFieldPathsFromConnectHttp({ body: '$("literal $batch.id")' })).toEqual([]);
   });
 });
