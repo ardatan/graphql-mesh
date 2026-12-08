@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transport-http",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "type": "module",
   "description": "HTTP transport for GraphQL Mesh",
   "repository": {

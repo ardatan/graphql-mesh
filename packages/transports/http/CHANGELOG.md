@@ -1,5 +1,20 @@
 # @graphql-mesh/transport-http
 
+## 2.0.3
+
+### Patch Changes
+
+- [#10074](https://github.com/ardatan/graphql-mesh/pull/10074)
+  [`b5c5bc2`](https://github.com/ardatan/graphql-mesh/commit/b5c5bc2874ecd2c1499f9fcaf878b05ba4aa1443)
+  Thanks [@ardatan](https://github.com/ardatan)! - Restores Gateway-era HTTP transport default of
+  cross-context in-flight request deduplication (deduplicateInflightRequestsPerContext: false),
+  including for MeshFetch-style fetch functions. Set deduplicateInflightRequestsPerContext: true in
+  transport options to opt into per-context dedupe.
+
+- Updated dependencies
+  [[`b5c5bc2`](https://github.com/ardatan/graphql-mesh/commit/b5c5bc2874ecd2c1499f9fcaf878b05ba4aa1443)]:
+  - @graphql-tools/executor-http@4.0.3
+
 ## 2.0.2
 
 ### Patch Changes

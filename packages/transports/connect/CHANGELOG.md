@@ -1,5 +1,23 @@
 # @graphql-mesh/transport-connect
 
+## 0.13.2
+
+### Patch Changes
+
+- [#10075](https://github.com/ardatan/graphql-mesh/pull/10075)
+  [`a5bef5c`](https://github.com/ardatan/graphql-mesh/commit/a5bef5c5660394ad0555169170a9cc843da39288)
+  Thanks [@ardatan](https://github.com/ardatan)! - Fix Federation entity lookup and encapsulate
+  roots when serving Mesh subgraph SDL.
+
+  OpenAPI status unions that keep `@connect(entity: true)` on a Query field now wire
+  `resolveReference` onto `@key` object members of the union, so `_entities` fills fields like
+  `User.name` instead of returning a stub.
+
+  `buildSubgraphSchema` installs local `@resolveTo` resolvers for encapsulate namespace fields
+  (`sourceFieldName: "__typename"` returns an empty object; same-schema field targets delegate to
+  the inaccessible source field) so HTTP transport does not forward client selections such as
+  `gql { ... }` upstream.
+
 ## 0.13.1
 
 ### Patch Changes

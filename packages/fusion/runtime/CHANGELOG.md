@@ -1,5 +1,12 @@
 # @graphql-mesh/fusion-runtime
 
+## 3.0.2
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @graphql-tools/federation@6.0.2
+
 ## 3.0.1
 
 ### Patch Changes

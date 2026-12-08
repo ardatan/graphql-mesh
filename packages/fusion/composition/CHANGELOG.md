@@ -1,5 +1,19 @@
 # @graphql-mesh/fusion-composition
 
+## 0.12.2
+
+### Patch Changes
+
+- [#10073](https://github.com/ardatan/graphql-mesh/pull/10073)
+  [`aeb8cd8`](https://github.com/ardatan/graphql-mesh/commit/aeb8cd8d355b572964e0c8e2dc2ff75964b79c3f)
+  Thanks [@ardatan](https://github.com/ardatan)! - Keep upstream paths in Connect
+  `@connect(selection:)` when naming-convention (or rename) changes GraphQL field names.
+
+  Previously Mesh rewrote both sides of selection picks (`author_id` became bare `authorId`), so
+  Connect looked up camelCase keys that do not exist in upstream JSON. Selection now aliases the
+  public name to the physical path (`authorId: author_id`), matching `@sql(selection:)` behavior,
+  including nested picks and existing aliases. `$args` / `$this` binders are unchanged.
+
 ## 0.12.1
 
 ### Patch Changes

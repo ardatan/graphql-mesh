@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/subgraph",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "Build an executable Federation subgraph schema from Mesh subgraph SDL (generated or hand-written)",
   "repository": {
@@ -43,7 +43,7 @@
     "@graphql-mesh/json-selection": "workspace:*",
     "@graphql-mesh/string-interpolation": "workspace:*",
     "@graphql-mesh/transport-common": "^2.0.2",
-    "@graphql-mesh/transport-connect": "^0.13.1",
+    "@graphql-mesh/transport-connect": "^0.13.2",
     "@graphql-mesh/types": "^0.108.0",
     "@graphql-mesh/utils": "^0.108.1",
     "@graphql-tools/delegate": "workspace:*",

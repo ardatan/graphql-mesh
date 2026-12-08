@@ -1,5 +1,13 @@
 # @graphql-tools/federation
 
+## 6.0.2
+
+### Patch Changes
+
+- Updated dependencies
+  [[`b5c5bc2`](https://github.com/ardatan/graphql-mesh/commit/b5c5bc2874ecd2c1499f9fcaf878b05ba4aa1443)]:
+  - @graphql-tools/executor-http@4.0.3
+
 ## 6.0.1
 
 ### Patch Changes
