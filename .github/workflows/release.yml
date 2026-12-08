@@ -58,6 +58,10 @@ jobs:
       releaseScript: release
       versionScript: 'changeset-version'
       node-version-file: .node-version
+      # Aggregate (and even some per-package) Mesh changelogs exceed GitHub's
+      # 125000-character Release body limit, which fails the job after npm
+      # publish succeeds. Skip GitHub Releases here; npm + git tags are enough.
+      createGithubReleases: 'false'
     secrets:
       githubToken: ${{ secrets.GITHUB_TOKEN }}
       npmToken: ${{ secrets.NODE_AUTH_TOKEN }}
