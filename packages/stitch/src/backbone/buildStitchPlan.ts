@@ -593,13 +593,23 @@ function shallowEntityBoundarySelections(
           !selectionSetHasUnaliasedField(
             selectionSetOf(inner),
             keyNode.name.value,
+            pt.name,
+            schema,
             planCtx.fragments,
           )
         ) {
           inner.push(keyNode);
         }
       }
-      if (!selectionSetHasUnaliasedField(selectionSetOf(inner), '__typename', planCtx.fragments)) {
+      if (
+        !selectionSetHasUnaliasedField(
+          selectionSetOf(inner),
+          '__typename',
+          pt.name,
+          schema,
+          planCtx.fragments,
+        )
+      ) {
         inner.unshift(TYPENAME_FIELD);
       }
       kept[fragIdx] = { ...frag, selectionSet: selectionSetOf(inner) };
@@ -611,7 +621,7 @@ function shallowEntityBoundarySelections(
     const ss = () => selectionSetOf(kept);
     for (const keyNode of mergeKeyFieldNodesForType(typeName, schema, stitchingInfo)) {
       const key = keyNode.name.value;
-      if (selectionSetHasUnaliasedField(ss(), key, planCtx.fragments)) {
+      if (selectionSetHasUnaliasedField(ss(), key, typeName, schema, planCtx.fragments)) {
         const idx = kept.findIndex(
           s => s.kind === Kind.FIELD && s.alias == null && s.name.value === key,
         );
@@ -658,6 +668,8 @@ function shallowEntityBoundarySelections(
               !selectionSetHasUnaliasedField(
                 selectionSetOf(inner),
                 keyNode.name.value,
+                pt.name,
+                schema,
                 planCtx.fragments,
               )
             ) {
@@ -665,7 +677,13 @@ function shallowEntityBoundarySelections(
             }
           }
           if (
-            !selectionSetHasUnaliasedField(selectionSetOf(inner), '__typename', planCtx.fragments)
+            !selectionSetHasUnaliasedField(
+              selectionSetOf(inner),
+              '__typename',
+              pt.name,
+              schema,
+              planCtx.fragments,
+            )
           ) {
             inner.unshift(TYPENAME_FIELD);
           }
@@ -682,13 +700,44 @@ function shallowEntityBoundarySelections(
 }
 
 /**
- * True when an *unaliased* `fieldName` appears (including under inline fragments
- * and fragment spreads). Aliased identity (`keyAlias: upc`) does not satisfy
- * merge-key needs; a literal `upc` must still be injected.
+ * Whether a fragment/type condition `cond` covers selections for `typeName`.
+ * `... on Toy` does not cover interface `Product`; `... on Product` covers
+ * concrete `Book` when Book implements Product.
+ */
+function fragmentConditionCoversType(
+  cond: string,
+  typeName: string,
+  schema: GraphQLSchema,
+): boolean {
+  if (cond === typeName) {
+    return true;
+  }
+  const condType = schema.getType(cond);
+  const target = schema.getType(typeName);
+  if (!condType || !target) {
+    return false;
+  }
+  // Fragment on an abstract type covers `typeName` when every runtime value of
+  // `typeName` matches that abstract (subtype / same abstract).
+  if (isAbstractType(condType) && (isObjectType(target) || isInterfaceType(target))) {
+    return schema.isSubType(condType, target);
+  }
+  // Concrete fragment only covers that exact concrete parent.
+  return false;
+}
+
+/**
+ * True when an *unaliased* `fieldName` appears for `typeName` (bare field, or
+ * under inline fragments / spreads whose type condition covers `typeName`).
+ * A key only under `... on Toy` must not suppress parent-level injection for
+ * interface `Product` (Book would otherwise lack identity for its follow-up).
+ * Aliased identity (`keyAlias: upc`) does not satisfy merge-key needs.
  */
 function selectionSetHasUnaliasedField(
   selectionSet: SelectionSetNode,
   fieldName: string,
+  typeName: string,
+  schema: GraphQLSchema,
   fragments?: Record<string, FragmentDefinitionNode>,
   seenSpreads?: Set<string>,
 ): boolean {
@@ -698,7 +747,20 @@ function selectionSetHasUnaliasedField(
       return true;
     }
     if (sel.kind === Kind.INLINE_FRAGMENT) {
-      if (selectionSetHasUnaliasedField(sel.selectionSet, fieldName, fragments, seen)) {
+      const cond = sel.typeCondition?.name.value;
+      if (cond && !fragmentConditionCoversType(cond, typeName, schema)) {
+        continue;
+      }
+      if (
+        selectionSetHasUnaliasedField(
+          sel.selectionSet,
+          fieldName,
+          typeName,
+          schema,
+          fragments,
+          seen,
+        )
+      ) {
         return true;
       }
       continue;
@@ -712,8 +774,21 @@ function selectionSetHasUnaliasedField(
       if (!frag) {
         continue;
       }
+      const cond = frag.typeCondition.name.value;
+      if (!fragmentConditionCoversType(cond, typeName, schema)) {
+        continue;
+      }
       seen.add(name);
-      if (selectionSetHasUnaliasedField(frag.selectionSet, fieldName, fragments, seen)) {
+      if (
+        selectionSetHasUnaliasedField(
+          frag.selectionSet,
+          fieldName,
+          typeName,
+          schema,
+          fragments,
+          seen,
+        )
+      ) {
         return true;
       }
     }
@@ -863,15 +938,18 @@ function shallowMergedNestedSelections(
   // When stripComputedLeaves drops a nested entity's only computed leaves
   // (e.g. product { acceptsNewReviews }), keep merge keys so follow-up hops
   // can still identify the object. Mirrors shallowEntityBoundarySelections.
-  // Skip keys already present unaliased under inline fragments
-  // (`... on Product { upc }`) so federation-batching-plan queries stay lean.
+  // Skip keys already present unaliased for this parent type (bare field,
+  // `... on Product { upc }`, or a Product fragment spread) so
+  // federation-batching-plan queries stay lean. A key only under a concrete
+  // sibling (`... on Toy { upc }`) does not cover the interface parent — inject
+  // parent-level identity so Book (etc.) still has a follow-up key.
   // Inject full FieldNodes (composite keys keep `warehouse { code }`).
   if (stripComputedLeaves) {
     const mergeKeyNodes = mergeKeyFieldNodesForType(parentTypeName, schema, stitchingInfo);
     const ss = () => selectionSetOf(next);
     for (const keyNode of mergeKeyNodes) {
       const key = keyNode.name.value;
-      if (selectionSetHasUnaliasedField(ss(), key, planCtx.fragments)) {
+      if (selectionSetHasUnaliasedField(ss(), key, parentTypeName, schema, planCtx.fragments)) {
         // Upgrade a bare parent-level key to the composite selection when needed.
         const idx = next.findIndex(
           s => s.kind === Kind.FIELD && s.alias == null && s.name.value === key,
@@ -910,6 +988,8 @@ function shallowMergedNestedSelections(
             !selectionSetHasUnaliasedField(
               selectionSetOf(inner),
               keyNode.name.value,
+              pt.name,
+              schema,
               planCtx.fragments,
             )
           ) {
@@ -919,7 +999,9 @@ function shallowMergedNestedSelections(
         next[fragIdx] = { ...frag, selectionSet: selectionSetOf(inner) };
       }
     }
-    if (!selectionSetHasUnaliasedField(ss(), '__typename', planCtx.fragments)) {
+    if (
+      !selectionSetHasUnaliasedField(ss(), '__typename', parentTypeName, schema, planCtx.fragments)
+    ) {
       next.unshift(TYPENAME_FIELD);
     }
   }

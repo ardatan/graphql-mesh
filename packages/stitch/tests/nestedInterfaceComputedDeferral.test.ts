@@ -208,4 +208,39 @@ describe('nested interface computed deferral', () => {
     expect(booksWeightMergeCalls.every(call => call.includes('b1'))).toBe(true);
     expect(reviewsBookMergeCalls).toEqual([[{ upc: 'b1', weight: 10 }]]);
   });
+
+  it('still injects Product.upc when the client only puts upc under ... on Toy', async () => {
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query {
+          user(id: "u1") {
+            reviews {
+              product {
+                price
+                ... on Toy {
+                  upc
+                }
+              }
+            }
+          }
+        }
+      `),
+    });
+
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      user: {
+        reviews: [{ product: { price: 20 } }, { product: { price: 5, upc: 't1' } }],
+      },
+    });
+
+    expect(reviewsUserHopDocuments.length).toBeGreaterThan(0);
+    const userHop = reviewsUserHopDocuments[0]!;
+    // Toy.price stays type-conditioned; parent-level upc must still be present
+    // so Book's follow-up hop has identity (Toy-only upc is not enough).
+    expect(userHop).toMatch(/on Toy\s*\{[\s\S]*\bprice\b/);
+    expect(userHop).toMatch(/\bupc\b/);
+    expect(reviewsBookMergeCalls).toEqual([[{ upc: 'b1', weight: 10 }]]);
+  });
 });
