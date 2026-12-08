@@ -6,6 +6,6 @@
     "@graphql-mesh/transport-mongo": "0.2.0",
     "@omnigraph/mongo": "0.2.0",
     "graphql": "^17.1.0",
-    "mongoose": "^9.12.2"
+    "mongoose": "^9.13.2"
   }
 }
