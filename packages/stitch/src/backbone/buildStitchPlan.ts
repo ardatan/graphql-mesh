@@ -1412,7 +1412,26 @@ function expandAbstractSelectionsForSubschema(
     }
   };
 
-  /** Flatten nested interface fragments onto a concrete (Toaster ← WithWarranty). */
+  /** Stamp fragment `@include`/`@skip` onto rewritten nested selections. */
+  const withFragmentGates = (
+    nested: readonly SelectionNode[],
+    gateDirectives: readonly DirectiveNode[] | undefined,
+  ): SelectionNode[] => {
+    if (!gateDirectives?.length) {
+      return [...nested];
+    }
+    return nested.map(n => {
+      if (n.kind === Kind.FIELD || n.kind === Kind.INLINE_FRAGMENT) {
+        return {
+          ...n,
+          directives: [...(n.directives ?? []), ...gateDirectives],
+        };
+      }
+      return n;
+    });
+  };
+
+  /** Flatten nested interface/union fragments onto a concrete (Toaster ← WithWarranty). */
   const flattenOntoConcrete = (
     concreteName: string,
     selections: readonly SelectionNode[],
@@ -1423,8 +1442,14 @@ function expandAbstractSelectionsForSubschema(
         out.push(sel);
       } else if (sel.kind === Kind.INLINE_FRAGMENT) {
         const cond = sel.typeCondition?.name.value;
+        const gates = sel.directives;
         if (!cond || cond === concreteName) {
-          out.push(...flattenOntoConcrete(concreteName, sel.selectionSet.selections));
+          out.push(
+            ...withFragmentGates(
+              flattenOntoConcrete(concreteName, sel.selectionSet.selections),
+              gates,
+            ),
+          );
           continue;
         }
         const gwCond = gatewaySchema.getType(cond);
@@ -1449,17 +1474,46 @@ function expandAbstractSelectionsForSubschema(
                     fieldAvailableOnSubschema(subschema, concreteName, s.name.value)),
               ))
           ) {
-            out.push(...flattenOntoConcrete(concreteName, sel.selectionSet.selections));
+            out.push(
+              ...withFragmentGates(
+                flattenOntoConcrete(concreteName, sel.selectionSet.selections),
+                gates,
+              ),
+            );
           }
+        } else if (
+          isUnionType(gwCond) &&
+          isObjectType(concrete) &&
+          gwCond.getTypes().some(t => t.name === concreteName)
+        ) {
+          // Nested union condition (e.g. Other under Tagged): keep when the
+          // concrete is a gateway member of that union.
+          out.push(
+            ...withFragmentGates(
+              flattenOntoConcrete(concreteName, sel.selectionSet.selections),
+              gates,
+            ),
+          );
         } else if (cond === parentTypeName) {
-          out.push(...flattenOntoConcrete(concreteName, sel.selectionSet.selections));
+          out.push(
+            ...withFragmentGates(
+              flattenOntoConcrete(concreteName, sel.selectionSet.selections),
+              gates,
+            ),
+          );
         }
       } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
         const fragment = fragments[sel.name.value];
         if (!fragment) {
           continue;
         }
-        out.push(...flattenOntoConcrete(concreteName, fragment.selectionSet.selections));
+        const gates = [...(fragment.directives ?? []), ...(sel.directives ?? [])];
+        out.push(
+          ...withFragmentGates(
+            flattenOntoConcrete(concreteName, fragment.selectionSet.selections),
+            gates.length ? gates : undefined,
+          ),
+        );
       }
     }
     return out;
@@ -1721,10 +1775,18 @@ function expandAbstractSelectionsForSubschema(
         unavailable.push(sel);
         continue;
       }
+      // Keep the parent abstract in scope (union/interface) so named spreads
+      // expand like equivalent inline fragments under that parent.
+      const syntheticInline: InlineFragmentNode = {
+        kind: Kind.INLINE_FRAGMENT,
+        typeCondition: fragment.typeCondition,
+        directives: [...(fragment.directives ?? []), ...(sel.directives ?? [])],
+        selectionSet: fragment.selectionSet,
+      };
       const expanded = expandAbstractSelectionsForSubschema(
         subschema,
-        fragment.typeCondition.name.value,
-        fragment.selectionSet,
+        parentTypeName,
+        selectionSetOf([syntheticInline]),
         fragments,
         planCtx,
         stitchingInfo,
@@ -1733,7 +1795,6 @@ function expandAbstractSelectionsForSubschema(
         providesOrigin,
         candidates,
       );
-      // Re-home under parent: concrete fragments stay; fields wrap in condition.
       for (const a of expanded.available) {
         available.push(a);
       }
@@ -1955,25 +2016,39 @@ function sourceCanSupplyTargetEntityKey(
 ): boolean {
   const entrySels = merged.entryPointSelectionSets?.get(target);
   if (entrySels != null && entrySels.length > 0) {
-    return entrySels.some(ss => sourceTypeContainsSelectionSet(merged.typeName, source, ss));
+    return entrySels.some(ss =>
+      sourceCanSupplyTargetSelectionSet(merged.typeName, source, target, ss),
+    );
   }
   const selectionSet = merged.selectionSets.get(target);
   if (selectionSet == null) {
     return true;
   }
-  return sourceTypeContainsSelectionSet(merged.typeName, source, selectionSet);
+  return sourceCanSupplyTargetSelectionSet(merged.typeName, source, target, selectionSet);
 }
 
-function sourceTypeContainsSelectionSet(
+/**
+ * Whether `source` can supply the fields in `selectionSet` for a hop whose
+ * typed arms are evaluated against the *target* entity type (lookup key), then
+ * checked as plain fields on the source.
+ */
+function sourceCanSupplyTargetSelectionSet(
   typeName: string,
   source: Subschema,
+  target: Subschema,
   selectionSet: SelectionSetNode,
 ): boolean {
-  const type = source.transformedSchema.getType(typeName) ?? source.schema.getType(typeName);
-  if (type == null || (!isObjectType(type) && !isInterfaceType(type) && !isUnionType(type))) {
+  const sourceType = source.transformedSchema.getType(typeName) ?? source.schema.getType(typeName);
+  const targetType = target.transformedSchema.getType(typeName) ?? target.schema.getType(typeName);
+  if (
+    sourceType == null ||
+    targetType == null ||
+    (!isObjectType(sourceType) && !isInterfaceType(sourceType) && !isUnionType(sourceType)) ||
+    (!isObjectType(targetType) && !isInterfaceType(targetType) && !isUnionType(targetType))
+  ) {
     return false;
   }
-  return compositeTypeContainsSelectionSet(type, selectionSet);
+  return hopSelectionSetAvailable(sourceType, targetType, selectionSet);
 }
 
 function typeConditionAppliesToComposite(
@@ -1984,14 +2059,9 @@ function typeConditionAppliesToComposite(
     return true;
   }
   if (isObjectType(type)) {
-    if (type.getInterfaces().some(i => i.name === typeConditionName)) {
-      return true;
-    }
-    // Object member of a union condition — uncommon for keys, but cheap to check.
-    return false;
+    return type.getInterfaces().some(i => i.name === typeConditionName);
   }
   if (isInterfaceType(type)) {
-    // Interface implementing another interface is not modeled here; name match above.
     return false;
   }
   if (isUnionType(type)) {
@@ -2000,16 +2070,27 @@ function typeConditionAppliesToComposite(
   return false;
 }
 
-function compositeTypeContainsSelectionSet(
+function fieldMapForComposite(
   type: GraphQLObjectType | GraphQLInterfaceType | GraphQLUnionType,
+): Record<string, { type: GraphQLOutputType }> {
+  if (isUnionType(type)) {
+    return Object.assign(Object.create(null), ...type.getTypes().map(member => member.getFields()));
+  }
+  return type.getFields();
+}
+
+/**
+ * Target decides which typed key arms apply; source must supply those fields.
+ */
+function hopSelectionSetAvailable(
+  sourceType: GraphQLObjectType | GraphQLInterfaceType | GraphQLUnionType,
+  targetType: GraphQLObjectType | GraphQLInterfaceType | GraphQLUnionType,
   selectionSet: SelectionSetNode,
 ): boolean {
-  const fields = isUnionType(type)
-    ? Object.assign(Object.create(null), ...type.getTypes().map(member => member.getFields()))
-    : type.getFields();
+  const sourceFields = fieldMapForComposite(sourceType);
   for (const selection of selectionSet.selections) {
     if (selection.kind === Kind.FIELD) {
-      const field = fields[selection.name.value];
+      const field = sourceFields[selection.name.value];
       if (field == null) {
         return false;
       }
@@ -2018,18 +2099,20 @@ function compositeTypeContainsSelectionSet(
         if (!isObjectType(nested) && !isInterfaceType(nested) && !isUnionType(nested)) {
           return false;
         }
-        if (!compositeTypeContainsSelectionSet(nested, selection.selectionSet)) {
+        // Nested objects: both sides use the nested named type from source.
+        if (!hopSelectionSetAvailable(nested, nested, selection.selectionSet)) {
           return false;
         }
       }
     } else if (selection.kind === Kind.INLINE_FRAGMENT) {
       const condName = selection.typeCondition?.name.value;
-      if (condName == null || typeConditionAppliesToComposite(type, condName)) {
-        if (!compositeTypeContainsSelectionSet(type, selection.selectionSet)) {
+      if (condName == null || typeConditionAppliesToComposite(targetType, condName)) {
+        // Arm required by the target: source must supply its fields as if
+        // unconditioned on the source entity type.
+        if (!hopSelectionSetAvailable(sourceType, targetType, selection.selectionSet)) {
           return false;
         }
       }
-      // Else: typed arm does not apply to this source type — skip it.
     }
   }
   return true;
@@ -2086,7 +2169,12 @@ function refinePathCandidates(
   }
   const next = new Set<Subschema>();
   for (const source of prev) {
-    if (nonUnique.includes(source)) {
+    // Keep local resolvers even when they are absent from nonUniqueFields
+    // (no merge config on that subgraph).
+    if (
+      nonUnique.includes(source) ||
+      subschemaDefinesTypeField(source, parentTypeName, fieldName)
+    ) {
       next.add(source);
     }
     for (const target of merged.targetSubschemas.get(source) ?? []) {

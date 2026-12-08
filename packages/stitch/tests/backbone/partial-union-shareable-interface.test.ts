@@ -1,4 +1,4 @@
-import { parse, print } from 'graphql';
+import { parse, print, validate } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
@@ -353,20 +353,25 @@ describe('shareable partial-union nested union condition', () => {
     const schema = buildSchema((_name, request) => {
       subgraphQueries.push(print(request.document));
     });
-    const result = await exec(getBackboneExecutorBySchema(schema), {
-      document: parse(/* GraphQL */ `
-        {
-          parent(id: "1") {
-            id
-            actions {
-              ... on Other {
+    const document = parse(/* GraphQL */ `
+      {
+        parent(id: "1") {
+          id
+          actions {
+            ... on Other {
+              ... on Common {
+                tag
+              }
+              ... on OnlyA {
                 tag
               }
             }
           }
         }
-      `),
-    });
+      }
+    `);
+    expect(validate(schema, document)).toEqual([]);
+    const result = await exec(getBackboneExecutorBySchema(schema), { document });
 
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({
@@ -385,21 +390,26 @@ describe('shareable partial-union nested union condition', () => {
     const schema = buildSchema((_name, request) => {
       subgraphQueries.push(print(request.document));
     });
-    const result = await exec(getBackboneExecutorBySchema(schema), {
-      document: parse(/* GraphQL */ `
-        {
-          parent(id: "1") {
-            id
-            actions {
-              ...OtherFields
-            }
+    const document = parse(/* GraphQL */ `
+      {
+        parent(id: "1") {
+          id
+          actions {
+            ...OtherFields
           }
         }
-        fragment OtherFields on Other {
+      }
+      fragment OtherFields on Other {
+        ... on Common {
           tag
         }
-      `),
-    });
+        ... on OnlyA {
+          tag
+        }
+      }
+    `);
+    expect(validate(schema, document)).toEqual([]);
+    const result = await exec(getBackboneExecutorBySchema(schema), { document });
 
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({
