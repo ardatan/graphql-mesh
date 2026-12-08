@@ -763,6 +763,38 @@ function mergeFieldNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
         merged[idx] = mergeFieldNodes(merged[idx] as FieldNode, sel);
         return;
       }
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      // Self-merge of a field (client selection plus the same dependency node)
+      // used to append the fragment twice. Same type condition and directives
+      // are one fragment; nested fields still merge by response key.
+      const cond = sel.typeCondition?.name.value ?? '';
+      const dirKey = directivesIdentity(sel.directives);
+      const idx = merged.findIndex(
+        m =>
+          m.kind === Kind.INLINE_FRAGMENT &&
+          (m.typeCondition?.name.value ?? '') === cond &&
+          directivesIdentity(m.directives) === dirKey,
+      );
+      if (idx >= 0) {
+        const prev = merged[idx] as InlineFragmentNode;
+        const combined = mergeFieldNodes(
+          {
+            kind: Kind.FIELD,
+            name: { kind: Kind.NAME, value: '__fragment__' },
+            selectionSet: prev.selectionSet,
+          },
+          {
+            kind: Kind.FIELD,
+            name: { kind: Kind.NAME, value: '__fragment__' },
+            selectionSet: sel.selectionSet,
+          },
+        );
+        merged[idx] = {
+          ...prev,
+          selectionSet: combined.selectionSet ?? prev.selectionSet,
+        };
+        return;
+      }
     }
     merged.push(sel);
   };
@@ -1556,7 +1588,56 @@ function partitionSelectionsForSubschema(
     for (const selection of selections) {
       if (selection.kind === Kind.FIELD) {
         if (!fetchable(selection.name.value)) {
-          unavailable.push(selection);
+          // Interface/union field missing on the abstract type but present on a
+          // concrete (ProductOffering.name on storefronts lives only on
+          // ProductDeal). Expand onto that concrete instead of dropping the
+          // field and leaving a non-null resolver with null.
+          // Only when the field is absent from the abstract type itself.
+          // !fetchable can also mean an existing abstract field failed an
+          // override or dependency check, and expanding would put a rejected
+          // provider back onto a concrete arm.
+          const subParent =
+            subschema.transformedSchema.getType(typeName) ?? subschema.schema.getType(typeName);
+          const abstractHasField =
+            subParent != null &&
+            'getFields' in subParent &&
+            (subParent as GraphQLObjectType).getFields()[selection.name.value] != null;
+          const concreteOwnsField =
+            gatewaySchema != null &&
+            concretesOnSubschema(subschema, typeName, gatewaySchema).some(concrete =>
+              fieldAvailableOnSubschema(subschema, concrete.name, selection.name.value),
+            );
+          if (
+            stitchingInfo &&
+            gatewaySchema &&
+            !abstractHasField &&
+            concreteOwnsField &&
+            selection.name.value !== '__typename' &&
+            (isInterfaceType(subParent) || isUnionType(subParent))
+          ) {
+            const expanded = expandAbstractSelectionsForSubschema(
+              subschema,
+              typeName,
+              selectionSetOf([selection]),
+              fragments,
+              planCtx,
+              stitchingInfo,
+              gatewaySchema,
+              effectiveProvided,
+              providesOrigin,
+            );
+            for (const picked of expanded.available) {
+              available.push(picked);
+            }
+            for (const missed of expanded.unavailable) {
+              unavailable.push(missed);
+            }
+            // Do not push the bare abstract field as unavailable: concretes
+            // already carry available / unavailable arms. Still fall through
+            // to inject interface-level key deps so unavailable arms can hop.
+          } else {
+            unavailable.push(selection);
+          }
           // Gateway-local / foreign field: still pull key deps that *are*
           // fetchable here (Book.author -> authorId) so nested Islands can run.
           // Require the dep on the *raw* subgraph schema so cross-key links
