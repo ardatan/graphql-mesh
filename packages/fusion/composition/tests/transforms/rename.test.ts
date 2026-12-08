@@ -1295,6 +1295,33 @@ describe('rewriteConnectArgReferences @sql', () => {
     expect(rewritten!.connect[0].selection).toBe('b\n: upstream');
   });
 
+  it('rewrites inline Connect picks inside `{ ... }`', async () => {
+    const { rewriteConnectArgReferences } = await import('../../src/transforms/utils.js');
+    const rewritten = rewriteConnectArgReferences(
+      {
+        connect: [{ selection: 'user { author_id }' }],
+      },
+      new Map(),
+      new Map([['author_id', 'authorId']]),
+    );
+    expect(rewritten!.connect[0].selection).toBe('user { authorId: author_id }');
+  });
+
+  it('renames alias keys separated from `:` by a `#` comment once', async () => {
+    const { rewriteConnectArgReferences } = await import('../../src/transforms/utils.js');
+    const rewritten = rewriteConnectArgReferences(
+      {
+        connect: [{ selection: 'a # keep\n: upstream' }],
+      },
+      new Map(),
+      new Map([
+        ['a', 'b'],
+        ['b', 'c'],
+      ]),
+    );
+    expect(rewritten!.connect[0].selection).toBe('b # keep\n: upstream');
+  });
+
   it('keeps multiline alias RHS when colon has trailing whitespace or CRLF', async () => {
     const { rewriteConnectArgReferences } = await import('../../src/transforms/utils.js');
     const spaced = rewriteConnectArgReferences(

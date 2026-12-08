@@ -102,6 +102,44 @@ function isSelectionKeyBeforeColon(value: string, nameEnd: number): boolean {
 }
 
 /**
+ * Walk a selection string outside quotes and apply `replace` to each unquoted
+ * span (absolute offsets preserved). Unlike {@link rewriteOutsideQuotes}, `#`
+ * comments stay inside the span so alias keys can match across
+ * `name # note\\n: rhs`.
+ */
+function rewriteOutsideQuotesKeepComments(
+  value: string,
+  replace: (segment: string, base: number) => string,
+): string {
+  let out = '';
+  let i = 0;
+  let segmentStart = 0;
+  while (i < value.length) {
+    const c = value[i];
+    if (c === '"' || c === "'") {
+      out += replace(value.slice(segmentStart, i), segmentStart);
+      const q = c;
+      out += c;
+      i++;
+      while (i < value.length && value[i] !== q) {
+        if (value[i] === '\\') {
+          out += value[i++];
+          if (i < value.length) out += value[i++];
+          continue;
+        }
+        out += value[i++];
+      }
+      if (i < value.length) out += value[i++];
+      segmentStart = i;
+      continue;
+    }
+    i++;
+  }
+  out += replace(value.slice(segmentStart), segmentStart);
+  return out;
+}
+
+/**
  * Walk a selection string outside quotes / `#` comments and apply `replace` to
  * each unquoted segment (absolute offsets preserved for colon lookbehind).
  */
@@ -1738,12 +1776,19 @@ export function rewriteConnectArgReferences(
       if (entries.length) {
         const lookup = new Map(entries);
         const names = entries.map(([from]) => escapeRegExp(from)).join('|');
-        const reKey = new RegExp(`(^|[\\n\\s])(${names})(\\s*[:{])`, 'g');
-        const reBare = new RegExp(`(^|\\r?\\n)([\\t ]*)(${names})(?=[\\t ]*(?:#.*)?$)`, 'gm');
-        // Key renames stay quote/comment-aware via rewriteOutsideQuotes.
-        out = rewriteOutsideQuotes(out, segment =>
-          segment.replace(reKey, (_m, pre: string, from: string, suf: string) => {
-            return `${pre}${lookup.get(from) ?? from}${suf}`;
+        // Allow spaces, `#` comments, and blank lines between the key and `:` / `{`.
+        const reKey = new RegExp(
+          `(^|[\\n\\s])(${names})([ \\t]*(?:#[^\\n]*)?(?:\\r?\\n[ \\t]*(?:#.*)?)*)([:{])`,
+          'g',
+        );
+        // Inline tokens inside `{ ... }` as well as newline-delimited picks.
+        const reBare = new RegExp(
+          `(^|[\\r\\n{]|[\\t ]+)([\\t ]*)(${names})(?=[\\t ]*(?:#.*)?(?:$|[\\r\\n}]))`,
+          'gm',
+        );
+        out = rewriteOutsideQuotesKeepComments(out, (segment, _base) =>
+          segment.replace(reKey, (_m, pre: string, from: string, mid: string, suf: string) => {
+            return `${pre}${lookup.get(from) ?? from}${mid}${suf}`;
           }),
         );
         // Bare identity picks → `newKey: oldKey`. Run with absolute offsets on the
@@ -1774,14 +1819,21 @@ export function rewriteConnectArgReferences(
       if (entries.length) {
         const lookup = new Map(entries);
         const names = entries.map(([from]) => escapeRegExp(from)).join('|');
-        // Alias LHS only (`author_id: author_id` -> `authorId: author_id`).
-        const reKey = new RegExp(`(^|[\\n\\s])(${names})(\\s*:)`, 'g');
-        // Nested object picks (`author_id {` -> `authorId: author_id {`).
-        const reBrace = new RegExp(`(^|\\r?\\n)([\\t ]*)(${names})(\\s*\\{)`, 'gm');
-        const reBare = new RegExp(`(^|\\r?\\n)([\\t ]*)(${names})(?=[\\t ]*(?:#.*)?$)`, 'gm');
-        out = rewriteOutsideQuotes(out, segment =>
-          segment.replace(reKey, (_m, pre: string, from: string, suf: string) => {
-            return `${pre}${lookup.get(from) ?? from}${suf}`;
+        // Alias LHS only; allow spaces, `#` comments, and blank lines before `:`.
+        const reKey = new RegExp(
+          `(^|[\\n\\s])(${names})([ \\t]*(?:#[^\\n]*)?(?:\\r?\\n[ \\t]*(?:#.*)?)*)(:)`,
+          'g',
+        );
+        // Nested object picks (`author_id {` / inline `user { author_id {`).
+        const reBrace = new RegExp(`(^|[\\r\\n{]|[\\t ]+)([\\t ]*)(${names})(\\s*\\{)`, 'gm');
+        // Bare picks: newline-delimited or inline inside `{ ... }`.
+        const reBare = new RegExp(
+          `(^|[\\r\\n{]|[\\t ]+)([\\t ]*)(${names})(?=[\\t ]*(?:#.*)?(?:$|[\\r\\n}]))`,
+          'gm',
+        );
+        out = rewriteOutsideQuotesKeepComments(out, (segment, _base) =>
+          segment.replace(reKey, (_m, pre: string, from: string, mid: string, suf: string) => {
+            return `${pre}${lookup.get(from) ?? from}${mid}${suf}`;
           }),
         );
         out = rewriteConnectBracePicks(out, reBrace, lookup);
