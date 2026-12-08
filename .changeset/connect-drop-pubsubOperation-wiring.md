@@ -1,33 +1,36 @@
 ---
-'@graphql-mesh/transport-connect': minor
-'@graphql-mesh/utils': patch
-'@omnigraph/json-schema': patch
-'@omnigraph/openapi': patch
-'@omnigraph/raml': patch
-'@graphql-mesh/openapi': patch
-'@graphql-mesh/json-schema': patch
-'@graphql-mesh/raml': patch
-'@graphql-mesh/runtime': patch
-'@graphql-mesh/subgraph': patch
-'@graphql-mesh/merger-stitching': patch
-'@graphql-mesh/merger-bare': patch
-'@graphql-mesh/config': patch
-'@graphql-mesh/types': patch
+"@graphql-mesh/config": patch
+"@graphql-mesh/json-schema": patch
+"@graphql-mesh/merger-bare": patch
+"@graphql-mesh/merger-stitching": patch
+"@graphql-mesh/openapi": patch
+"@graphql-mesh/raml": patch
+"@graphql-mesh/runtime": patch
+"@graphql-mesh/subgraph": patch
+"@graphql-mesh/transport-connect": minor
+"@graphql-mesh/types": patch
+"@graphql-mesh/utils": patch
+"@omnigraph/json-schema": patch
+"@omnigraph/openapi": patch
+"@omnigraph/raml": patch
 ---
 
-Connect `processDirectives` no longer installs classic `subscribe` / `resolve` for `@pubsubOperation`, and `ProcessDirectiveArgs` no longer accepts `pubsub`. Mesh plans `@pubsubOperation` as a stitch Subscription hop via `context.pubsub`.
+Connect processDirectives no longer installs classic subscribers for @pubsubOperation
 
-The Connect transport no longer depends on `@graphql-hive/pubsub`.
+### Why
+@pubsubOperation is planned as a stitch Subscription hop via context.pubsub. Keeping classic subscribe/resolve installation inside Connect duplicated that path and forced a @graphql-hive/pubsub dependency on the Connect transport.
 
-Mesh v0 subscriptions now reach the stitch planner through the stitching merger's schema-bound executor. Single-source bare merging switches to stitching when a source or additional type definitions declare a pubsub subscription. OpenAPI, JSON Schema, and RAML handlers no longer install classic subscribers. Query and Mutation execution, custom subscription resolvers, event errors, aliases, and iterator cancellation retain their behavior.
+### What changed
+- Connect processDirectives no longer installs classic subscribe / resolve for @pubsubOperation, and ProcessDirectiveArgs no longer accepts pubsub.
+- The Connect transport no longer depends on @graphql-hive/pubsub.
+- Mesh v0 subscriptions reach the stitch planner through the stitching merger's schema-bound executor. Single-source bare merging switches to stitching when a source or additional type definitions declare a pubsub subscription.
+- OpenAPI, JSON Schema, and RAML handlers no longer install classic subscribers. Loaders still stamp pubsub directives for composition.
 
-JSON Schema, OpenAPI, and RAML loaders retain pubsub directive metadata but no longer install pubsub subscription resolvers themselves. Run these subscriptions through Mesh or Gateway so the stitch backbone owns topic subscriptions and event execution. Direct Query and Mutation execution remains supported.
+### Migration
+```ts
+// Before: Connect processDirectives({ pubsub, ... }) wired classic subscribers
+// After: provide Mesh PubSub on the request context; stitch plans the hop
+context.pubsub // required for @pubsubOperation / @resolveTo(pubsubTopic:)
+```
 
-The shared pubsub resolver remains available to explicit subgraph wiring and legacy `additionalResolvers`, which still supply classic subscribers. Legacy additional subscription configuration forwards optional `selection` so payload mapping is preserved.
-
-**Migration**
-
-- Stop passing `pubsub` into Connect `processDirectives`.
-- For a standalone executable Connect schema with `@pubsubOperation`, use `buildSubgraphSchema(schema, { pubsub })` / `wirePubSubDirectives`.
-- Loader consumers that executed pubsub subscriptions directly on the returned schema must use Mesh or Gateway instead. Passing `pubsub` to a loader no longer installs subscription resolvers.
-- No migration is needed for Mesh v0 `getMesh`. Subscription operations and pubsub topics are unchanged.
+Query and Mutation execution, custom subscription resolvers, event errors, aliases, and iterator cancellation retain their behavior.
