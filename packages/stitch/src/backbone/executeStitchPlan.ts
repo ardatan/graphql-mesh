@@ -105,6 +105,7 @@ import {
   freshWaits,
   type ScheduledHop,
 } from './planSchedule.js';
+import { runStitchPlanPublish } from './pubsub/publish/run.js';
 import { getOriginalRootResolve } from './rootProxyingResolvers.js';
 import { ensureVariableValue, evaluateRunIf } from './runIf.js';
 import type {
@@ -5679,7 +5680,11 @@ export function executeStitchPlan(
   setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
   return handleMaybePromise(
     () => executeDataflowPlan(plan.root, ctx, plan.schedule),
-    () => finalizeRootResult(ctx),
+    () =>
+      handleMaybePromise(
+        () => runStitchPlanPublish(plan, ctx, request),
+        () => finalizeRootResult(ctx),
+      ),
     undefined,
     () => {
       // Transition even when the plan rejects so later field wrappers do not

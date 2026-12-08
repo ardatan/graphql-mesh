@@ -64,7 +64,7 @@ export function isSubgraphDeferEnabled(
  * Merge gateway `additionalTypeDefs` that carry `@resolveTo` onto the stitch
  * typeDefs and ensure the `@resolveTo` directive definition is present.
  *
- * All `@resolveTo` hops — including `pubsubTopic` subscriptions — are planned
+ * All `@resolveTo` hops - including `pubsubTopic` subscriptions - are planned
  * first-class by the stitch backbone from directive extensions. Do not
  * synthesize classic additionalResolvers from `@resolveTo` here.
  */
@@ -201,8 +201,8 @@ export const handleFederationSupergraph = function ({
     }
     return subgraph;
   }
-  // @pubsubPublish is Mesh/fusion concern: wrap the backbone executor (do not
-  // mapSchema Mutation fields - that replaces the schema and drops attach).
+  // @pubsubPublish: attach STITCH_PUBLISH_RESULT; plan/execute owns inject,
+  // publish, and strip. Do not mapSchema Mutation fields.
   // getBackboneExecutorBySchema is memoize1 and always returns an Executor.
   const executor = wrapExecutorWithPubsubPublish(
     executableUnifiedGraph,

@@ -26,6 +26,22 @@ async function serveGateway(products: Awaited<ReturnType<typeof service>>) {
   return serve({ supergraph: output, env: natsEnv });
 }
 
+async function connectNats() {
+  const nats = await natsConnect({
+    servers: [`0.0.0.0:${natsEnv.NATS_PORT}`],
+  });
+  return {
+    nats,
+    async [Symbol.asyncDispose]() {
+      try {
+        await nats.flush();
+      } finally {
+        await nats.close();
+      }
+    },
+  };
+}
+
 it('should receive subscription published event on all distributed gateways', async () => {
   const products = await service('products');
   const gws = await Promise.all(Array.from({ length: 3 }, () => serveGateway(products)));
@@ -42,7 +58,7 @@ it('should receive subscription published event on all distributed gateways', as
     client.iterate({
       query: /* GraphQL */ `
         subscription {
-          newProduct {
+          productAdded {
             name
             price
           }
@@ -56,17 +72,9 @@ it('should receive subscription published event on all distributed gateways', as
   await Promise.all([
     (async () => {
       await setTimeout(1_000);
-      const nats = await natsConnect({
-        servers: [`0.0.0.0:${natsEnv.NATS_PORT}`],
-      });
-      await using _ = {
-        async [Symbol.asyncDispose]() {
-          await nats.flush();
-          await nats.close();
-        },
-      };
-      nats.publish(
-        'my-shared-gateways:new_product',
+      await using natsHandle = await connectNats();
+      natsHandle.nats.publish(
+        'my-shared-gateways:product_added',
         JSON.stringify({
           id: '60',
         }),
@@ -86,7 +94,7 @@ it('should receive subscription published event on all distributed gateways', as
   for (const msg of msgs) {
     expect(msg).toMatchObject({
       data: {
-        newProduct: {
+        productAdded: {
           name: 'Roomba X60',
           price: 100,
         },
@@ -107,12 +115,13 @@ it('should send a payload from a mutation to another gateway using NATS', async 
   });
 
   let msg: any = null;
+  let createdId: string | undefined;
   await Promise.all([
     (async () => {
       const sub = client.iterate({
         query: /* GraphQL */ `
           subscription {
-            newProduct {
+            productAdded {
               name
               price
             }
@@ -126,10 +135,10 @@ it('should send a payload from a mutation to another gateway using NATS', async 
     })(),
     (async () => {
       await setTimeout(300);
-      await producer.execute({
+      const mutRes = await producer.execute({
         query: /* GraphQL */ `
           mutation {
-            createProduct(name: "Roomba X60", price: 100) {
+            createProduct(name: "Roomba X60") {
               id
               name
               price
@@ -137,15 +146,223 @@ it('should send a payload from a mutation to another gateway using NATS', async 
           }
         `,
       });
+      // Gateway @pubsubPublish omits selection and publishes a key stub; subscribe
+      // hydrate fills name via Product.__resolveReference (`Roomba X${id}`).
+      createdId = mutRes.data?.createProduct?.id;
     })(),
   ]);
 
+  expect(createdId).toEqual(expect.any(String));
   expect(msg).toMatchObject({
     data: {
-      newProduct: {
-        name: 'Roomba X60',
+      productAdded: {
+        name: `Roomba X${createdId}`,
         price: 100,
       },
     },
   });
+});
+
+it('publishes a Product key stub and hydrates description on productAdded', async () => {
+  const products = await service('products');
+  const consumer = await serveGateway(products);
+  const producer = await serveGateway(products);
+
+  const client = createClient({
+    url: `http://0.0.0.0:${consumer.port}/graphql`,
+    fetchFn: fetch,
+    retryAttempts: 0,
+  });
+
+  let subMsg: any = null;
+  let busPayload: Record<string, unknown> | null = null;
+  let mutRes: any = null;
+
+  await Promise.all([
+    (async () => {
+      const sub = client.iterate({
+        query: /* GraphQL */ `
+          subscription {
+            productAdded {
+              description
+            }
+          }
+        `,
+      });
+      for await (const msg of sub) {
+        subMsg = msg;
+        break;
+      }
+    })(),
+    (async () => {
+      await using natsHandle = await connectNats();
+      const busSub = natsHandle.nats.subscribe('my-shared-gateways:product_added');
+      await setTimeout(300);
+      mutRes = await producer.execute({
+        query: /* GraphQL */ `
+          mutation {
+            createProduct(name: "Gadget") {
+              name
+            }
+          }
+        `,
+      });
+      for await (const msg of busSub) {
+        busPayload = msg.json();
+        break;
+      }
+    })(),
+  ]);
+
+  expect(mutRes).toEqual({
+    data: {
+      createProduct: {
+        name: 'Gadget',
+      },
+    },
+  });
+  expect(JSON.stringify(mutRes)).not.toContain('"id"');
+  expect(busPayload).toEqual({ id: expect.any(String) });
+  expect(Object.keys(busPayload!).sort()).toEqual(['id']);
+  expect(subMsg).toMatchObject({
+    data: {
+      productAdded: {
+        description: `Description for ${busPayload!.id}`,
+      },
+    },
+  });
+});
+
+it('routes productUpdated by topic id without filterBy and hydrates description', async () => {
+  const products = await service('products');
+  const consumer = await serveGateway(products);
+  const producer = await serveGateway(products);
+
+  let resolveClientConnected!: () => void;
+  const clientConnected = new Promise<void>(resolve => {
+    resolveClientConnected = resolve;
+  });
+  const client = createClient({
+    url: `http://0.0.0.0:${consumer.port}/graphql`,
+    fetchFn: fetch,
+    retryAttempts: 0,
+    on: {
+      connected() {
+        resolveClientConnected();
+      },
+    },
+  });
+
+  let matchingMsg: any = null;
+  let otherMsg: any = null;
+  let busOnOne: Record<string, unknown> | null = null;
+  let busOnTwo: Record<string, unknown> | null = null;
+  let mutRes: any = null;
+
+  try {
+    const matchingSub = client.iterate({
+      query: /* GraphQL */ `
+        subscription {
+          productUpdated(id: "1") {
+            description
+          }
+        }
+      `,
+    });
+    const otherSub = client.iterate({
+      query: /* GraphQL */ `
+        subscription {
+          productUpdated(id: "2") {
+            description
+          }
+        }
+      `,
+    });
+
+    const matchingWait = (async () => {
+      for await (const msg of matchingSub) {
+        matchingMsg = msg;
+        break;
+      }
+    })();
+
+    // Keep the wrong-topic read pending; start its timeout only after publish.
+    let releaseOtherTimeout: (() => void) | undefined;
+    const otherTimeoutGate = new Promise<void>(resolve => {
+      releaseOtherTimeout = resolve;
+    });
+    const otherWait = (async () => {
+      otherMsg = await Promise.race([
+        (async () => {
+          for await (const msg of otherSub) {
+            return msg;
+          }
+          return null;
+        })(),
+        otherTimeoutGate.then(() => setTimeout(2_500)).then(() => null),
+      ]);
+    })();
+
+    await using natsHandle = await connectNats();
+    const busOne = natsHandle.nats.subscribe('my-shared-gateways:product_updated.1');
+    const busTwo = natsHandle.nats.subscribe('my-shared-gateways:product_updated.2');
+    // graphql-sse uses one client connection for both ops; wait for connect,
+    // then a short settle so both subscriptions are registered before publish.
+    await clientConnected;
+    await setTimeout(300);
+    mutRes = await producer.execute({
+      query: /* GraphQL */ `
+        mutation {
+          updateProduct(id: "1", name: "Gadget") {
+            name
+          }
+        }
+      `,
+    });
+    releaseOtherTimeout?.();
+
+    await Promise.all([
+      matchingWait,
+      otherWait,
+      (async () => {
+        for await (const msg of busOne) {
+          busOnOne = msg.json();
+          break;
+        }
+      })(),
+      (async () => {
+        busOnTwo = await Promise.race([
+          (async () => {
+            for await (const msg of busTwo) {
+              return msg.json();
+            }
+            return null;
+          })(),
+          setTimeout(1_500).then(() => null),
+        ]);
+      })(),
+    ]);
+  } finally {
+    client.dispose();
+  }
+
+  expect(mutRes).toEqual({
+    data: {
+      updateProduct: {
+        name: 'Gadget',
+      },
+    },
+  });
+  expect(JSON.stringify(mutRes)).not.toContain('"id"');
+  expect(busOnOne).toEqual({ id: '1' });
+  expect(Object.keys(busOnOne!).sort()).toEqual(['id']);
+  expect(busOnTwo).toBeNull();
+  expect(matchingMsg).toMatchObject({
+    data: {
+      productUpdated: {
+        description: 'Description for 1',
+      },
+    },
+  });
+  expect(otherMsg).toBeNull();
 });

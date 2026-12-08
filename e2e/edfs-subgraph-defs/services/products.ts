@@ -37,16 +37,20 @@ createServer(
           type Product @key(fields: "id") {
             id: ID!
             name: String!
+            description: String
             price: Float!
           }
 
           type Mutation {
-            createProduct(name: String!, price: Float!): Product!
-              @pubsubPublish(pubsubTopic: "new_product")
+            createProduct(name: String!): Product! @pubsubPublish(pubsubTopic: "product_added")
+            updateProduct(id: ID!, name: String!): Product!
+              @pubsubPublish(pubsubTopic: "product_updated.{$args.id}")
           }
 
           type Subscription {
-            newProduct: Product! @pubsubOperation(pubsubTopic: "new_product")
+            productAdded: Product! @pubsubOperation(pubsubTopic: "product_added")
+            productUpdated(id: ID!): Product!
+              @pubsubOperation(pubsubTopic: "product_updated.{$args.id}")
           }
         `),
         resolvers: {
@@ -57,14 +61,22 @@ createServer(
             __resolveReference: ref => ({
               id: ref.id,
               name: `Roomba X${ref.id}`,
+              description: `Description for ${ref.id}`,
               price: 100,
             }),
           },
           Mutation: {
-            createProduct: (_parent, { name, price }) => ({
+            createProduct: (_parent, { name }) => ({
               id: String(Math.floor(Math.random() * 1000)),
               name,
-              price,
+              description: `Description for pending`,
+              price: 100,
+            }),
+            updateProduct: (_parent, { id, name }) => ({
+              id,
+              name,
+              description: `Description for ${id}`,
+              price: 100,
             }),
           },
         },

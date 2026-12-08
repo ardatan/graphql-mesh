@@ -60,6 +60,14 @@ export type PlanCtx = {
   fieldNodesByFieldOverlay: FieldNodesByFieldTable;
   /** Per-plan `{root.*}` remaps after requiredSelectionSet isolation. */
   resolveToRssRemaps: Map<string, Record<string, string>>;
+  /**
+   * When mutation `@pubsubPublish` key inject ran for this plan, ignore only
+   * allocated inject aliases during shared-root owner ranking.
+   */
+  pubsubPublishInject?: {
+    keyAliasPrefix: string;
+    typenameAlias: string;
+  };
 };
 
 export function allocateResolveToRssAlias(

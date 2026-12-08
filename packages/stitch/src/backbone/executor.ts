@@ -20,7 +20,8 @@ import { buildStitchPlan } from './buildStitchPlan.js';
 import { planHasSubscription } from './execute/resolveTo/subscription.js';
 import { EXECUTION_ROOT } from './execute/runtimeTypename.js';
 import { COERCED_VARIABLE_VALUES, executeStitchPlan } from './executeStitchPlan.js';
-import { projectDataToOperation } from './projectResult.js';
+import { completedDataForStitchPlanPublish, projectDataToOperation } from './projectResult.js';
+import { flushStitchPlanPublish } from './pubsub/publish/run.js';
 import { ensureVariableValue } from './runIf.js';
 import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type StitchPlan } from './types.js';
 
@@ -262,7 +263,22 @@ export function executor(
         request.info != null,
         request.rootValue,
       );
-      return result;
+      // Publish after projection so rejected non-null scalars never reach the
+      // broker. Root-proxy keeps raw local leaves on `result` for graphql-js;
+      // flush sees a completed/serialized copy so subscribers match the client.
+      const publishData = completedDataForStitchPlanPublish(
+        schema,
+        operation,
+        plan.fragments,
+        projectionVars,
+        result,
+      );
+      const publishResult = publishData === result.data ? result : { ...result, data: publishData };
+      return handleMaybePromise(
+        () => flushStitchPlanPublish(request.context, publishResult),
+        () => result,
+        () => result,
+      );
     },
   );
 }

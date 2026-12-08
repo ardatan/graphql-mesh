@@ -1,300 +1,35 @@
 import {
-  getArgumentValues,
-  getNamedType,
-  getNullableType,
   getVariableValues,
-  isAbstractType,
-  isListType,
-  isObjectType,
   Kind,
-  type FieldNode,
   type FragmentDefinitionNode,
-  type GraphQLField,
-  type GraphQLObjectType,
-  type GraphQLOutputType,
   type GraphQLSchema,
   type OperationDefinitionNode,
-  type SelectionSetNode,
 } from 'graphql';
-import { process } from '@graphql-mesh/cross-helpers';
-import {
-  applyPubSubSelection,
-  toPubSubTopicKey,
-  type PubSubDirectiveArgs,
-} from '@graphql-mesh/json-selection';
-import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { variableValuesForGetArgumentValues } from '@graphql-mesh/utils';
 import {
-  asGetArgumentValuesVariables,
+  buildPubSubEntityResolutionMap,
+  setStitchPublishResult,
+  stripInjectedPubSubKeys,
+  type InjectPubSubPublishKeysResult,
+  type StitchPublishResultFn,
+} from '@graphql-tools/stitch';
+import {
   coerceGetVariableValuesResult,
-  collectFields,
-  collectSubFields,
-  getDirectiveExtensions,
   getOperationASTFromRequest,
-  isAsyncIterable,
   type ExecutionRequest,
   type ExecutionResult,
   type Executor,
 } from '@graphql-tools/utils';
-import { handleMaybePromise } from '@whatwg-node/promise-helpers';
+import {
+  getPubsubPublishMetadata,
+  metadataNeedsFieldArgs,
+  type PubSubLike,
+  type PubsubPublishMetadata,
+} from './pubsub/metadata.js';
+import { publishAlongResult } from './pubsub/publish/walk.js';
 
-export type PubsubPublishMetadata = PubSubDirectiveArgs & {
-  entityInfo?: Record<string, SelectionSetNode>;
-};
-
-type PubSubLike = {
-  publish: (topic: string, payload: unknown) => void | Promise<void>;
-};
-
-/**
- * Collect `@pubsubPublish` fields. Optional `entityResolutionMap` attaches
- * key selection sets (router query-plan path) for publish hydration.
- */
-export function getPubsubPublishMetadata(
-  schema: GraphQLSchema,
-  entityResolutionMap: Map<string, Record<string, SelectionSetNode>> = new Map(),
-) {
-  const pubsubPublishMetadataMap: Map<string, Map<string, PubsubPublishMetadata>> = new Map();
-  for (const typeName in schema.getTypeMap()) {
-    const type = schema.getType(typeName);
-    if (type == null || !('getFields' in type)) {
-      continue;
-    }
-    const fields = type.getFields();
-    for (const fieldName in fields) {
-      const fieldDef = fields[fieldName];
-      if (!fieldDef) {
-        continue;
-      }
-      const pubsubPublishes = getDirectiveExtensions<{
-        pubsubPublish: PubSubDirectiveArgs;
-      }>(fieldDef)?.pubsubPublish;
-      if (!pubsubPublishes?.length) {
-        continue;
-      }
-      for (const { pubsubTopic, selection } of pubsubPublishes) {
-        if (!pubsubTopic) {
-          continue;
-        }
-        let typeMap = pubsubPublishMetadataMap.get(typeName);
-        if (!typeMap) {
-          typeMap = new Map<string, PubsubPublishMetadata>();
-          pubsubPublishMetadataMap.set(typeName, typeMap);
-        }
-        const returnTypeName = getNamedType(fieldDef.type).name;
-        const entityInfo = entityResolutionMap.get(returnTypeName);
-        typeMap.set(fieldName, { pubsubTopic, selection, entityInfo });
-      }
-    }
-  }
-  return pubsubPublishMetadataMap;
-}
-
-/** True when publish needs coerced field args (`$args` in topic or selection). */
-function publishNeedsFieldArgs(meta: PubsubPublishMetadata): boolean {
-  if (meta.selection != null && meta.selection !== '') {
-    return true;
-  }
-  return /\$args\b/.test(meta.pubsubTopic);
-}
-
-function metadataNeedsFieldArgs(
-  metadata: Map<string, Map<string, PubsubPublishMetadata>>,
-): boolean {
-  for (const fieldsMap of metadata.values()) {
-    for (const meta of fieldsMap.values()) {
-      if (publishNeedsFieldArgs(meta)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function firePubSubPublish(
-  meta: PubsubPublishMetadata,
-  value: unknown,
-  args: Record<string, unknown>,
-  pubsub: PubSubLike,
-  request: ExecutionRequest,
-) {
-  try {
-    const resolverData = {
-      root: value,
-      args,
-      context: request.context,
-      env: process.env,
-    };
-    const topic = toPubSubTopicKey(stringInterpolator.parse(meta.pubsubTopic, resolverData));
-    if (topic === undefined) {
-      return;
-    }
-    const payload =
-      meta.selection != null && meta.selection !== ''
-        ? applyPubSubSelection(meta.selection, value, {
-            args,
-            context: request.context,
-            env: process.env,
-          })
-        : value;
-    const maybePromise = pubsub.publish(topic, payload);
-    if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
-      (maybePromise as Promise<void>).catch(() => {
-        // Swallow publish errors to avoid unhandled promise rejections.
-      });
-    }
-  } catch {
-    // A synchronous throw is ignored like a rejected promise: the mutation
-    // result is returned as is.
-  }
-}
-
-type PublishRuntime = {
-  schema: GraphQLSchema;
-  fragments: Record<string, FragmentDefinitionNode>;
-  variableValuesForCollect: any;
-  variableValuesForArgs: unknown;
-  resolveFieldArgs: boolean;
-  metadata: Map<string, Map<string, PubsubPublishMetadata>>;
-  pubsub: PubSubLike;
-  request: ExecutionRequest;
-};
-
-/**
- * Resolve publish field args from the selection node at this response path.
- * Alias paths (list indices stripped) stay aligned because each visit uses the
- * field node for that response key under the concrete runtime type, not a
- * shared modulo queue over (type, field).
- */
-function resolvePublishArgs(
-  runtime: PublishRuntime,
-  fieldDef: GraphQLField<any, any>,
-  fieldNode: FieldNode,
-  meta: PubsubPublishMetadata,
-): Record<string, unknown> {
-  if (!runtime.resolveFieldArgs || !publishNeedsFieldArgs(meta)) {
-    return {};
-  }
-  try {
-    return getArgumentValues(
-      fieldDef,
-      fieldNode,
-      asGetArgumentValuesVariables(runtime.variableValuesForArgs as Record<string, unknown>),
-    ) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-}
-
-/**
- * Walk mutation `data` along the selection. Publish args come from the field
- * node at each alias path under the concrete runtime type (list indices do not
- * shift args). Abstract return types follow `__typename` only; selection is
- * never expanded across every hypothetical getPossibleTypes path.
- */
-function publishAlongResult(runtime: PublishRuntime, data: Record<string, unknown>) {
-  const operation = getOperationASTFromRequest(runtime.request) as OperationDefinitionNode | null;
-  if (!operation?.selectionSet) {
-    return;
-  }
-  const rootType =
-    operation.operation === 'mutation'
-      ? runtime.schema.getMutationType()
-      : operation.operation === 'subscription'
-        ? runtime.schema.getSubscriptionType()
-        : runtime.schema.getQueryType();
-  if (!rootType || !isObjectType(rootType)) {
-    return;
-  }
-  const { fields } = collectFields(
-    runtime.schema,
-    runtime.fragments,
-    runtime.variableValuesForCollect,
-    rootType,
-    operation.selectionSet,
-  );
-  visitPublishObject(runtime, data, rootType, fields);
-}
-
-function visitPublishValue(
-  runtime: PublishRuntime,
-  value: unknown,
-  returnType: GraphQLOutputType,
-  fieldNodes: readonly FieldNode[],
-) {
-  if (value == null) {
-    return;
-  }
-  const nullableType = getNullableType(returnType);
-  if (isListType(nullableType)) {
-    if (!Array.isArray(value)) {
-      return;
-    }
-    for (let i = 0; i < value.length; i++) {
-      visitPublishValue(runtime, value[i], nullableType.ofType, fieldNodes);
-    }
-    return;
-  }
-  if (isAbstractType(nullableType)) {
-    const typename =
-      value && typeof value === 'object'
-        ? (value as { __typename?: string }).__typename
-        : undefined;
-    const concrete = typename != null ? runtime.schema.getType(typename) : null;
-    if (!isObjectType(concrete)) {
-      return;
-    }
-    const { fields } = collectSubFields(
-      runtime.schema,
-      runtime.fragments,
-      runtime.variableValuesForCollect,
-      concrete,
-      fieldNodes as FieldNode[],
-    );
-    visitPublishObject(runtime, value as Record<string, unknown>, concrete, fields);
-    return;
-  }
-  if (isObjectType(nullableType)) {
-    const { fields } = collectSubFields(
-      runtime.schema,
-      runtime.fragments,
-      runtime.variableValuesForCollect,
-      nullableType,
-      fieldNodes as FieldNode[],
-    );
-    visitPublishObject(runtime, value as Record<string, unknown>, nullableType, fields);
-  }
-}
-
-function visitPublishObject(
-  runtime: PublishRuntime,
-  object: Record<string, unknown>,
-  type: GraphQLObjectType,
-  fieldNodeMap: Map<string, FieldNode[]>,
-) {
-  const typeMeta = runtime.metadata.get(type.name);
-  for (const [responseKey, fieldNodes] of fieldNodeMap) {
-    const fieldNode = fieldNodes[0];
-    if (!fieldNode) {
-      continue;
-    }
-    const fieldName = fieldNode.name.value;
-    if (fieldName.startsWith('__')) {
-      continue;
-    }
-    const fieldDef = type.getFields()[fieldName];
-    if (!fieldDef) {
-      continue;
-    }
-    const fieldValue = object[responseKey];
-    const publishMeta = typeMeta?.get(fieldName);
-    if (publishMeta) {
-      const args = resolvePublishArgs(runtime, fieldDef, fieldNode, publishMeta);
-      firePubSubPublish(publishMeta, fieldValue, args, runtime.pubsub, runtime.request);
-    }
-    visitPublishValue(runtime, fieldValue, fieldDef.type, fieldNodes);
-  }
-}
+export type { PubsubPublishMetadata } from './pubsub/metadata.js';
+export { getPubsubPublishMetadata } from './pubsub/metadata.js';
 
 function isMutationRequest(request: ExecutionRequest): boolean {
   if (request.operationType === 'mutation') {
@@ -303,98 +38,199 @@ function isMutationRequest(request: ExecutionRequest): boolean {
   return getOperationASTFromRequest(request)?.operation === 'mutation';
 }
 
+export type HandlePubSubPublishOptions = {
+  /**
+   * When true, `request.variables` are already coerced (stitch backbone
+   * `variableValues`). Skip a second `getVariableValues` so custom scalars that
+   * reject their own output still resolve `$args` topic strings.
+   */
+  variablesAlreadyCoerced?: boolean;
+  /**
+   * Pre-strip mutation bag with inject aliases. Keyed stubs / topic materialize
+   * read this; unkeyed client-shape projection uses `result.data`.
+   */
+  rawData?: Record<string, unknown>;
+};
+
 /**
- * Walk a Mutation result and fire `@pubsubPublish`. Used by fusion's executor
- * wrap and router-runtime's plan path.
+ * Walk a Mutation result and fire `@pubsubPublish`. Used by the stitch
+ * plan/execute publisher callback (fusion attaches it via
+ * {@link wrapExecutorWithPubsubPublish}).
  */
 export function handleResultWithPubSubPublish(
   schema: GraphQLSchema,
   metadata: Map<string, Map<string, PubsubPublishMetadata>>,
   request: ExecutionRequest,
   result: ExecutionResult,
+  inject: InjectPubSubPublishKeysResult = {
+    document: request.document,
+    didInject: false,
+    keyAliasPrefix: '__pubsubPublishKey_',
+    typenameAlias: '__pubsubPublishTypename',
+  },
+  options?: HandlePubSubPublishOptions,
 ) {
+  if (!isMutationRequest(request) || result.data == null) {
+    return result;
+  }
+
   const pubsub = (request.context as { pubsub?: PubSubLike } | undefined)?.pubsub;
-  if (!isMutationRequest(request) || result.data == null || pubsub == null) {
-    return result;
-  }
-  if (!metadata.size) {
-    return result;
-  }
+  if (pubsub != null && metadata.size) {
+    const operation = getOperationASTFromRequest(request) as OperationDefinitionNode | null;
+    if (operation?.selectionSet) {
+      const fragments: Record<string, FragmentDefinitionNode> = Object.create(null);
+      for (const def of request.document.definitions) {
+        if (def.kind === Kind.FRAGMENT_DEFINITION) {
+          fragments[def.name.value] = def;
+        }
+      }
 
-  const operation = getOperationASTFromRequest(request) as OperationDefinitionNode | null;
-  if (!operation?.selectionSet) {
-    return result;
-  }
-
-  const fragments: Record<string, FragmentDefinitionNode> = Object.create(null);
-  for (const def of request.document.definitions) {
-    if (def.kind === Kind.FRAGMENT_DEFINITION) {
-      fragments[def.name.value] = def;
-    }
-  }
-
-  let requestForWalk = request;
-  let variableValuesForCollect: any = {
-    coerced: (request.variables ?? {}) as Record<string, unknown>,
-    sources: Object.create(null),
-  };
-  let variableValuesForArgs: unknown = request.variables ?? {};
-  let resolveFieldArgs = false;
-
-  if (metadataNeedsFieldArgs(metadata)) {
-    const coercedVariables = getVariableValues(
-      schema,
-      operation.variableDefinitions || [],
-      request.variables || {},
-    );
-    const normalized = coerceGetVariableValuesResult(coercedVariables);
-    if (!('errors' in normalized)) {
-      const flatCoerced = normalized.variableValues.coerced as Record<string, unknown>;
-      // collectFields / @include/@skip need defaults applied like execution.
-      requestForWalk = { ...request, variables: flatCoerced };
-      variableValuesForCollect = {
-        coerced: flatCoerced,
-        sources: normalized.variableValues.sources ?? Object.create(null),
+      let requestForWalk = request;
+      let variableValuesForCollect: any = {
+        coerced: (request.variables ?? {}) as Record<string, unknown>,
+        sources: Object.create(null),
       };
-      variableValuesForArgs = variableValuesForGetArgumentValues(normalized);
-      resolveFieldArgs = true;
+      let variableValuesForArgs: unknown = request.variables ?? {};
+      let resolveFieldArgs = false;
+
+      if (metadataNeedsFieldArgs(metadata)) {
+        if (options?.variablesAlreadyCoerced) {
+          const flatCoerced = (request.variables ?? {}) as Record<string, unknown>;
+          variableValuesForCollect = {
+            coerced: flatCoerced,
+            sources: Object.create(null),
+          };
+          variableValuesForArgs = flatCoerced;
+          resolveFieldArgs = true;
+        } else {
+          const coercedVariables = getVariableValues(
+            schema,
+            operation.variableDefinitions || [],
+            request.variables || {},
+          );
+          const normalized = coerceGetVariableValuesResult(coercedVariables);
+          if (!('errors' in normalized)) {
+            const flatCoerced = normalized.variableValues.coerced as Record<string, unknown>;
+            // collectFields / @include/@skip need defaults applied like execution.
+            requestForWalk = { ...request, variables: flatCoerced };
+            variableValuesForCollect = {
+              coerced: flatCoerced,
+              sources: normalized.variableValues.sources ?? Object.create(null),
+            };
+            variableValuesForArgs = variableValuesForGetArgumentValues(normalized);
+            resolveFieldArgs = true;
+          }
+        }
+      }
+
+      // Publish walks the original client document so injected aliases are not
+      // treated as publish fields; values still carry injected keys for stubs.
+      const walkDocument = inject.didInject
+        ? { ...requestForWalk, document: request.document }
+        : requestForWalk;
+
+      publishAlongResult(
+        {
+          schema,
+          fragments,
+          variableValuesForCollect,
+          variableValuesForArgs,
+          resolveFieldArgs,
+          metadata,
+          pubsub,
+          request: walkDocument,
+          injectCtx: {
+            keyAliasPrefix: inject.keyAliasPrefix,
+            typenameAlias: inject.typenameAlias,
+          },
+          rawData: options?.rawData,
+        },
+        result.data as Record<string, unknown>,
+      );
     }
   }
 
-  publishAlongResult(
-    {
+  if (!inject.didInject) {
+    return result;
+  }
+  // Strip injected aliases even when `pubsub` was absent so clients never see
+  // gateway-only key aliases.
+  return {
+    ...result,
+    data: stripInjectedPubSubKeys(result.data, {
+      didInject: true,
+      keyAliasPrefix: inject.keyAliasPrefix,
+      typenameAlias: inject.typenameAlias,
       schema,
-      fragments,
-      variableValuesForCollect,
-      variableValuesForArgs,
-      resolveFieldArgs,
+      document: inject.document,
+      operationName: request.operationName,
+    }) as ExecutionResult['data'],
+  };
+}
+
+function createStitchPublishResultCallback(
+  schema: GraphQLSchema,
+  metadata: Map<string, Map<string, PubsubPublishMetadata>>,
+): StitchPublishResultFn {
+  return ({ data, rawData, publish, requestDocument, operationName, context, variableValues }) => {
+    const pubsub = (context as { pubsub?: PubSubLike } | undefined)?.pubsub;
+    if (pubsub == null || !metadata.size) {
+      return;
+    }
+    const request: ExecutionRequest = {
+      document: requestDocument,
+      operationName: operationName ?? undefined,
+      context,
+      variables: variableValues,
+    };
+    // `data` is client-projected; `rawData` keeps inject aliases for keyed stubs.
+    handleResultWithPubSubPublish(
+      schema,
       metadata,
-      pubsub,
-      request: requestForWalk,
-    },
-    result.data as Record<string, unknown>,
-  );
-  return result;
+      request,
+      { data },
+      {
+        document: requestDocument,
+        didInject: publish.didInjectKeys,
+        keyAliasPrefix: publish.keyAliasPrefix,
+        typenameAlias: publish.typenameAlias,
+      },
+      { variablesAlreadyCoerced: true, rawData },
+    );
+  };
 }
 
 /**
  * Wrap a unified-graph executor so Mutation results fire `@pubsubPublish`.
  * No-op when the schema has no such directive.
+ *
+ * Publish is owned by the stitch plan/execute path: plan injects keys and
+ * records descriptors; execute invokes the attached publisher callback then
+ * strips aliases. This wrap only attaches that callback onto the caller's
+ * context instance via {@link setStitchPublishResult} (no clone, no post-executor walk).
  */
 export function wrapExecutorWithPubsubPublish(schema: GraphQLSchema, executor: Executor): Executor {
-  const metadata = getPubsubPublishMetadata(schema);
+  const entityResolutionMap = buildPubSubEntityResolutionMap(schema);
+  const metadata = getPubsubPublishMetadata(schema, entityResolutionMap);
   if (!metadata.size) {
     return executor;
   }
+  const publishCallback = createStitchPublishResultCallback(schema, metadata);
+
   return function pubsubPublishExecutor(request) {
-    return handleMaybePromise(
-      () => executor(request),
-      result => {
-        if (isAsyncIterable(result)) {
-          return result;
-        }
-        return handleResultWithPubSubPublish(schema, metadata, request, result);
-      },
-    );
+    const context = request.context;
+    if (context == null || typeof context !== 'object') {
+      return executor(request);
+    }
+    const pubsub = (context as { pubsub?: PubSubLike }).pubsub;
+    // No pubsub: leave context untouched (no publish callback, no strip).
+    if (pubsub == null) {
+      return executor(request);
+    }
+
+    // Attach on the caller's context (Symbol when extensible, WeakMap fallback
+    // when frozen) so private-field class instances keep their identity.
+    setStitchPublishResult(context, publishCallback);
+    return executor(request);
   };
 }

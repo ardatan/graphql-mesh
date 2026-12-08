@@ -133,6 +133,8 @@ it('should send a payload from a mutation to another gateway using NATS', async 
     })(),
     (async () => {
       await setTimeout(300);
+      // Subgraph publishes the full product to NATS; gateway only @resolveTo-subscribes.
+      // Keys-only @pubsubPublish inject does not apply on this path.
       await producer.execute({
         query: /* GraphQL */ `
           mutation {
