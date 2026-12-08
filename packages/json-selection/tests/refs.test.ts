@@ -254,7 +254,20 @@ describe('collectConnectHttpMappingStrings', () => {
     expect(connectHttpMappingReferencesVar({ body: '$("literal $batch.id")' }, '$batch')).toBe(
       false,
     );
+    // Header JSONSelection literal must not start batching (CONNECT_BATCH_ON_FIELD).
+    expect(
+      connectHttpMappingReferencesVar(
+        { headers: [{ name: 'x', value: '$("literal $batch.id")' }] },
+        '$batch',
+      ),
+    ).toBe(false);
     expect(batchFieldPathsFromConnectHttp({ GET: "/products?ids='{$batch.id}'" })).toEqual(['id']);
     expect(batchFieldPathsFromConnectHttp({ body: '$("literal $batch.id")' })).toEqual([]);
+    // Bracket accessors inside placeholders keep quotes for key collection.
+    expect(
+      batchFieldPathsFromConnectHttp({
+        GET: '/p/{$batch["id"]->joinNotNull(",")}',
+      }),
+    ).toEqual(['id']);
   });
 });
