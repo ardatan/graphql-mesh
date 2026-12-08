@@ -15,9 +15,9 @@ import {
   injectPubSubPublishKeyFields,
   materializeInjectedPubSubKeys,
   projectPubSubKeyStub,
-  sourceFieldsFromPubSubSelection,
   PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
   PUBSUB_PUBLISH_TYPENAME_ALIAS,
+  sourceFieldsFromPubSubSelection,
 } from '../../../src/backbone/plan/pubsubPublishKeys.js';
 import { prepareMutationPubSubPublishPlan } from '../../../src/backbone/plan/pubsubPublishPlan.js';
 
@@ -754,12 +754,14 @@ describe('pubsub publish key helpers', () => {
       return undefined;
     };
     const nodeField = findField(op!.selectionSet.selections, 'node');
-    expect(nodeField?.selectionSet?.selections.some(
-      sel =>
-        sel.kind === Kind.FIELD &&
-        sel.name.value === '__typename' &&
-        sel.alias?.value === inject.typenameAlias,
-    )).toBe(true);
+    expect(
+      nodeField?.selectionSet?.selections.some(
+        sel =>
+          sel.kind === Kind.FIELD &&
+          sel.name.value === '__typename' &&
+          sel.alias?.value === inject.typenameAlias,
+      ),
+    ).toBe(true);
 
     const injectedAlias = productIdAlias(inject.keyAliasPrefix);
     const stripped = stripInjectedPubSubKeys(

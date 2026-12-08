@@ -268,10 +268,7 @@ function stripAlongSelection(
   }
 
   // Group overlapping field selections by response key and clean each child once.
-  const fieldGroups = new Map<
-    string,
-    { fieldName: string; childSelections: SelectionNode[] }
-  >();
+  const fieldGroups = new Map<string, { fieldName: string; childSelections: SelectionNode[] }>();
   for (const selection of selections) {
     if (selection.kind !== Kind.FIELD) {
       continue;

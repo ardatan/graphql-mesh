@@ -5993,10 +5993,7 @@ function planRootField(
     if (!pubsubInject) {
       return false;
     }
-    if (
-      key === pubsubInject.typenameAlias ||
-      key.startsWith(`${pubsubInject.typenameAlias}_`)
-    ) {
+    if (key === pubsubInject.typenameAlias || key.startsWith(`${pubsubInject.typenameAlias}_`)) {
       return true;
     }
     if (!key.startsWith(pubsubInject.keyAliasPrefix)) {
