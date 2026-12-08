@@ -191,9 +191,9 @@ entity hops). Full package comparison: [buildSubgraphSchema](/v2/guides/build-su
 
 ## When this is useful
 
-| Situation                                                           | Prefer                                                                                                                                             |
+| Situation                                                           | Good fit                                                                                                                                           |
 | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| One Mesh supergraph, all transports on Hive                         | [Serve Supergraph](/v2/serve) -- skip Serve Subgraph                                                                                               |
+| One Mesh supergraph, all transports on Hive                         | [Serve Supergraph](/v2/serve) -- Serve Subgraph is unnecessary                                                                                     |
 | Connect-only graph on Hive Gateway and Apollo Router                | Serve Supergraph; Connectors are native in both; Router executes Connect from composed SDL                                                         |
 | Community Connectors SDL as a Fed peer in an existing fleet         | **Hive Gateway subgraph** or **`buildSubgraphSchema`** -- [Community Connectors](/v2/examples/community-connectors#serve-as-a-federation-subgraph) |
 | Non-Connect Mesh subgraph behind Apollo Router (or another gateway) | **Hive Gateway subgraph** or **`buildSubgraphSchema`** (`@graphql-mesh/subgraph`)                                                                  |

@@ -106,8 +106,8 @@ export const gatewayConfig = defineConfig({
 })
 ```
 
-Keep `@composeDirective` and matching `directive` definitions on non-Connect Mesh subgraphs so
-GraphOS preserves Mesh directives in the composed supergraph, or host them via
+Non-Connect Mesh subgraphs need `@composeDirective` and matching `directive` definitions so
+GraphOS preserves Mesh directives in the composed supergraph. You can also host them via
 [Serve Subgraph](/v2/serve-subgraph) and publish their live GraphQL URLs with `--routing-url`. See
 [Hive Gateway supergraph sources](https://the-guild.dev/graphql/hive/docs/gateway/supergraph-proxy-source)
 for Uplink options.

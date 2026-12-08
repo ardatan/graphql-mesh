@@ -17,7 +17,7 @@ Full gateway reference:
 
 ## Enable on Hive Gateway
 
-Directive-based limits need the plugin turned on:
+Directive-based limits depend on the plugin being turned on:
 
 ```ts
 import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
@@ -28,13 +28,13 @@ export const gatewayConfig = defineGatewayConfig({
 })
 ```
 
-Multi-instance deployments should share a Redis (or other) cache so counters are not per-process --
-see the Hive Gateway rate limiting page.
+Multi-instance deployments share a Redis (or other) cache so counters are not per-process (see the
+Hive Gateway rate limiting page).
 
 ## Annotate subgraph SDL
 
-Define `@rateLimit`, import it with `@link`, and register `@composeDirective` so composition keeps
-it:
+`@rateLimit` is defined on the subgraph, imported with `@link`, and registered with
+`@composeDirective` so composition keeps it:
 
 ```graphql
 extend schema
@@ -63,10 +63,10 @@ type Mutation {
 }
 ```
 
-`@rateLimit` is **not** Mesh `core`. Import it from the **rate-limit** family
+`@rateLimit` is **not** Mesh `core`. It comes from the **rate-limit** family
 (`https://specs.graphql-mesh.dev/rate-limit/v0.1`), not from `core/v0.1`. Older Hive / Mesh v1
-snippets may still show `https://the-guild.dev/graphql/mesh/spec/v1.0` -- do not use that catch-all
-for new subgraphs.
+snippets may still show `https://the-guild.dev/graphql/mesh/spec/v1.0`; that catch-all is not for
+new subgraphs.
 
 | Arg                | Role                                           |
 | ------------------ | ---------------------------------------------- |
@@ -76,12 +76,12 @@ for new subgraphs.
 | `message`          | Error message when exceeded                    |
 | `arrayLengthField` | Count array length as N calls (bulk mutations) |
 
-Hand-written and loader-emitted subgraphs share this path -- stamp `@rateLimit` on the SDL you
+Hand-written and loader-emitted subgraphs share this path: `@rateLimit` lives on the SDL you
 publish (or edit after generate).
 
 <Callout type="info">
-  Prefer programmatic `rateLimiting.config` when limits are ops-owned and should not live in
-  subgraph SDL. Prefer `@rateLimit` when the subgraph author owns the budget next to the field.
+  Programmatic `rateLimiting.config` fits when limits are ops-owned and should not live in subgraph
+  SDL. `@rateLimit` fits when the subgraph author owns the budget next to the field.
 </Callout>
 
 ## Related

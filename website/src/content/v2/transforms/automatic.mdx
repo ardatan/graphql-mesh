@@ -8,9 +8,9 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 # Automatic
 
 **Automatic** Transform Subgraph means Compose applies ordered `transforms` from `mesh.config.ts` to
-a subgraph's SDL before it joins the supergraph. You keep the loader emit or committed file as
-input; the public GraphQL names come from config. Prefer this when the rewrite is small and
-repeatable. For editing the `.graphql` itself, see [Manual](/v2/transforms/by-hand).
+a subgraph's SDL before it joins the supergraph. The loader emit or committed file stays as input;
+the public GraphQL names come from config. This path fits when the rewrite is small and repeatable.
+For editing the `.graphql` itself, see [Manual](/v2/transforms/by-hand).
 
 <V2FlowDiagram
   ariaLabel="Automatic transforms pipeline inside Mesh Compose"
@@ -78,9 +78,9 @@ hand-written protobuf SDL plus a rename transform.
 - **Filter / wrap** generated noise before a first review. Filter patterns such as `Query.*` or
   `Type.!User` are Mesh **schema selectors** (globs), not single-element coordinates -- see
   [Schema Coordinates](/v2/guides/schema-coordinates).
-- Keep Connect compatibility valid when GraphQL names change but directive mappings must follow.
+- Connect compatibility stays valid when GraphQL names change but directive mappings must follow.
 
-## When to skip (or go Manual)
+## When Manual (or no transform) fits better
 
 - You are already **editing** emitted SDL ([Generate-then-edit](/v2/paths/generate-then-edit) or
   [Manual](/v2/transforms/by-hand)).
@@ -93,13 +93,13 @@ hand-written protobuf SDL plus a rename transform.
 
 | Transform family                         | Rewrites `@connect` / `@source` binders     | Rewrites Mesh protocol dirs (`@sql`, `@protobuf__rpc`, ...) | Apollo Router impact                                 |
 | ---------------------------------------- | ------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------- |
-| Rename / naming-convention / prefix      | Yes (`$args` / `$this` follow)              | Yes where binders exist                                     | Keep Connect-compatible when you only rename GraphQL |
+| Rename / naming-convention / prefix      | Yes (`$args` / `$this` follow)              | Yes where binders exist                                     | Connect-compatible when you only rename GraphQL      |
 | Filter / prune                           | Drops fields/types; remaining Connect stays | Same                                                        | Smaller Connect surface still Router-ok              |
 | Federation (`createFederationTransform`) | N/A (adds `@key` / resolveReference)        | Same on GraphQL sources                                     | Hive Gateway entity path; not a Connect rewrite      |
 | Hoist / encapsulate / wrap               | Case-by-case; re-read SDL after             | Case-by-case                                                | Re-check Apollo Router if Connect shape changes      |
 
-Always re-[read the SDL](/v2/guides/reading-generated-sdl) after transforms: binders must still
-match the public GraphQL names.
+Re-[reading the SDL](/v2/guides/reading-generated-sdl) after transforms confirms binders still match
+the public GraphQL names.
 
 ## Transform catalog
 
@@ -152,8 +152,8 @@ export const composeConfig = defineComposeConfig({
 })
 ```
 
-Empty-string returns mean “leave unchanged” for some renamers -- prefer returning the original name
-when unsure, then re-[read the SDL](/v2/guides/reading-generated-sdl).
+Empty-string returns mean “leave unchanged” for some renamers -- returning the original name is
+safer when unsure, then re-[read the SDL](/v2/guides/reading-generated-sdl).
 
 ### Prefix
 
@@ -195,8 +195,8 @@ createPruneTransform()
 ```
 
 Predicate filters are **not** Spec Schema Coordinates -- see
-[Schema Coordinates](/v2/guides/schema-coordinates). For one-off deletes in a committed file, prefer
-[Manual](/v2/transforms/by-hand).
+[Schema Coordinates](/v2/guides/schema-coordinates). For one-off deletes in a committed file,
+[Manual](/v2/transforms/by-hand) is a better fit.
 
 ### Federation stamp
 

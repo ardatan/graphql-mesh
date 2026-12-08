@@ -175,9 +175,9 @@ extend schema
 ```
 
 `@cacheControl` is its own Mesh spec family, like pubsub and rate limit. It is not part of Mesh
-`core`, so import it from `cache/v0.1` and not from `core/v0.1`. The behavior comes from the
-response cache plugin that Hive Gateway runs for `responseCaching`: the Mesh plugin on top of the
-Envelop and Yoga one.
+`core`, so it comes from `cache/v0.1` and not from `core/v0.1`. The behavior comes from the response
+cache plugin that Hive Gateway runs for `responseCaching`: the Mesh plugin on top of the Envelop and
+Yoga one.
 
 ### Full example
 

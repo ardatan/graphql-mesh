@@ -9,7 +9,7 @@ import { DirectiveRef } from '../../../components/v2-directive-ref'
 
 {/* prettier-ignore-start */}
 
-Use Neo4j when the graph already lives in **Bolt** and you want GraphQL types that mirror nodes and
+Neo4j fits when the graph already lives in **Bolt** and GraphQL types should mirror nodes and
 relationships. Mesh does **not** invent a `@neo4j__*` dialect. It stamps
 <DirectiveRef name="transport" /> + a neo4j `@link`, and reuses **native** `@neo4j/graphql`
 directives (`@node`, `@relationship`, `@relationshipProperties`). Cypher and schema mapping run

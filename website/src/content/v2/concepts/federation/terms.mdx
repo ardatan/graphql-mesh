@@ -53,8 +53,8 @@ See [Build your Subgraph](/v2/paths/generate) and [Serve Subgraph](/v2/serve-sub
 ## Composition
 
 **Composition** merges all subgraph schemas into one supergraph and fails early when subgraphs
-disagree on types, fields, or directives. Run it locally with <ApiRef name="compose" /> (for example
-`mesh-compose -o supergraph.graphql`) or inside a schema registry. Details:
+disagree on types, fields, or directives. Locally that is <ApiRef name="compose" /> (for example
+`mesh-compose -o supergraph.graphql`); a schema registry can do the same. Details:
 [Composition](/v2/concepts/composition).
 
 ## Validation
@@ -62,7 +62,7 @@ disagree on types, fields, or directives. Run it locally with <ApiRef name="comp
 **Validation** checks subgraph SDL and the composed supergraph for syntax errors, conflicting field
 types, and missing directive definitions (such as `@composeDirective` pairs). Running `mesh-compose`
 locally validates the current composition only. Breaking-change checks compare a new schema against
-the one already published, so run them in CI with `hive schema:check` or `rover subgraph check`
+the one already published, so CI typically runs `hive schema:check` or `rover subgraph check`
 before traffic reaches production. See [Publish to a registry](/v2/registry).
 
 ## Satisfiability check
@@ -99,8 +99,8 @@ type Track @key(fields: "id") @connect(selection: "id: $this.id") {
 }
 ```
 
-The subgraph that adds fields must be able to resolve the entity from its key, so keep the key
-resolvable and add an entity resolver (in Mesh, a type-level `@connect` or `@sql` that uses
+The subgraph that adds fields must be able to resolve the entity from its key, so the key stays
+resolvable and an entity resolver is present (in Mesh, a type-level `@connect` or `@sql` that uses
 `$this.id`). How the gateway fills those fields at request time is covered in
 [Entity resolution](/v2/concepts/federation/entity-resolution).
 

@@ -9,7 +9,7 @@ import { ConceptRef, DirectiveRef } from '../../../components/v2-directive-ref'
 
 {/* prettier-ignore-start */}
 
-Use this family when the upstream is **already GraphQL** -- a plain GraphQL HTTP API or a Federation
+This family fits when the upstream is **already GraphQL**, a plain GraphQL HTTP API or a Federation
 subgraph. Mesh loads the schema (introspection or a `.graphql` / URL source), stamps
 <DirectiveRef name="transport" /> for Hive Gateway's HTTP transport, and composes it beside
 Omnigraph-generated or hand-written subgraphs.
@@ -116,8 +116,8 @@ GraphQL-HTTP subgraph participates as a standard Federation subgraph. Connect-co
 required only for the subgraphs that Router must execute as Connectors (`@connect` / `@source`).
 
 <Callout type="info">
-  Prefer Omnigraph loaders when the source is REST, SQL, gRPC, ... -- those emit Mesh / Connect
-  directives. Use GraphQL HTTP when the upstream is already GraphQL.
+  Omnigraph loaders fit REST, SQL, gRPC, and similar sources that emit Mesh / Connect
+  directives. GraphQL HTTP fits when the upstream is already GraphQL.
 </Callout>
 
 ## Related

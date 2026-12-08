@@ -55,10 +55,10 @@ Connect in-process, entity hops). The jobs differ in what each package executes:
 | Mesh protocols      | Not in scope (`@sql`, `@protobuf__rpc`, `@transport`, ...)                                                | First-class: `@transport` + protocol / Connect directive executors                                                                                |
 | When to use         | Pure GraphQL subgraph with code resolvers                                                                 | Mesh Generate / Generate-then-edit / Hand-write SDL as a Yoga (or any) Federation subgraph                                                        |
 
-Use **`@apollo/subgraph`** when the subgraph is ordinary GraphQL you implement in resolvers. Use
-**`@graphql-mesh/subgraph`** when the subgraph SDL already carries Mesh / Connect / protocol
-directives and you want that process to execute them. Both can sit behind Hive Gateway or Apollo
-Router as Federation subgraphs; they are not drop-in replacements for each other.
+**`@apollo/subgraph`** fits when the subgraph is ordinary GraphQL implemented in resolvers.
+**`@graphql-mesh/subgraph`** fits when the subgraph SDL already carries Mesh / Connect / protocol
+directives and that process should execute them. Both can sit behind Hive Gateway or Apollo Router
+as Federation subgraphs; they are not drop-in replacements for each other.
 
 Apollo library docs: [@apollo/subgraph](https://www.npmjs.com/package/@apollo/subgraph) /
 [Federation subgraph specification](https://www.apollographql.com/docs/federation/subgraph-spec).
@@ -67,8 +67,9 @@ Apollo library docs: [@apollo/subgraph](https://www.npmjs.com/package/@apollo/su
 
 Minimal path from empty folder to a Mesh-backed **gRPC** subgraph URL that Rover, Hive, or Apollo
 Router can compose against. Apollo Router already executes HTTP/REST Connectors (`@connect` /
-`@source`) natively, so Connect is a weak teaching choice here -- use a **Mesh protocol** loader
-(`loadProtobufSubgraph`) whose `@protobuf__rpc` hops need this Yoga (or Hive Gateway subgraph) peer.
+`@source`) natively, so Connect is a weak teaching choice here. A **Mesh protocol** loader
+(`loadProtobufSubgraph`) whose `@protobuf__rpc` hops need this Yoga (or Hive Gateway subgraph) peer
+shows the path more clearly.
 
 ### 1. Create the project files
 
@@ -266,18 +267,17 @@ await buildSubgraphSchema(
 `GraphQLSchema` that already carries Mesh / Federation directives. Resolvers live on the schema
 module (first argument), not in Mesh options.
 
-Pass `pubsub` to wire `@pubsubOperation` and `@pubsubPublish` in the subgraph; omit it and those
-directives are a no-op. Engines and examples:
+`pubsub` wires `@pubsubOperation` and `@pubsubPublish` in the subgraph; without it those directives
+are a no-op. Engines and examples:
 [PubSub Engines](/v2/guides/subscriptions/pubsub-engines).
 
 <a id="url-split" />
 
 **URL split:** `@transport(location:)` / Connect `@source` / protocol endpoints are the **upstream
 API**. The **served subgraph** URL (Yoga / this process) goes on `@join__graph(url:)`. With Mesh
-Compose, set optional `subgraphs[].routingUrl` so Compose writes that join URL while transport
-location stays upstream -- see [Composition: routingUrl](/v2/compose#routing-url). Without Mesh
-Compose, keep using Router / Rover `routing_url` (or registry publish `--url`) as the overlay for
-the same split.
+Compose, optional `subgraphs[].routingUrl` lets Compose write that join URL while transport location
+stays upstream (see [Composition: routingUrl](/v2/compose#routing-url)). Without Mesh Compose,
+Router / Rover `routing_url` (or registry publish `--url`) is the overlay for the same split.
 
 ### 4. Compose with Mesh, Rover, or Hive
 
@@ -364,11 +364,11 @@ From the SDL directives, `buildSubgraphSchema` builds executable behavior:
 | Type Merging <DirectiveRef name="merge" />                       | Stays a plain Query field; does **not** wire `_entities`          |
 | Federation <DirectiveRef name="key" />                           | Entity keys for Federation                                        |
 
-Prefer Federation `@lookup` / `@is` / `@internal` for one-object entity entry fields that should
-feed `_entities`. Mesh `@merge` fields are ordinary Query fields here: supply `__resolveReference`
-on the entity type, or use `@lookup`, when a gateway must resolve representations through this
-process -- [Directives: @lookup](/v2/directives#lookup) /
-[Directives: @merge](/v2/directives#merge).
+Federation `@lookup` / `@is` / `@internal` work well for one-object entity entry fields that should
+feed `_entities`. Mesh `@merge` fields are ordinary Query fields here: `__resolveReference` on the
+entity type, or `@lookup`, covers the case when a gateway must resolve representations through this
+process ([Directives: @lookup](/v2/directives#lookup) /
+[Directives: @merge](/v2/directives#merge)).
 
 <Callout type="info">
   Serving with `buildSubgraphSchema` does **not** replace{' '}
@@ -382,8 +382,8 @@ process -- [Directives: @lookup](/v2/directives#lookup) /
 
 1. Loader + Compose emit subgraph SDL ([Generate](/v2/paths/generate)).
 2. Read it ([Reading generated SDL](/v2/guides/reading-generated-sdl)).
-3. Pass that SDL into `buildSubgraphSchema` if you serve the subgraph yourself, **or** keep letting
-   Hive Gateway / Apollo Router execute from the composed supergraph.
+3. That SDL is valid `typeDefs` for `buildSubgraphSchema` when you serve the subgraph yourself, **or**
+   Hive Gateway / Apollo Router can keep executing from the composed supergraph.
 
 ### Generate-then-edit
 
@@ -394,16 +394,16 @@ process -- [Directives: @lookup](/v2/directives#lookup) /
 ### Hand-write
 
 1. Author protocol / Connect / Federation SDL ([Hand-write](/v2/paths/hand-write)).
-2. Drop the file into Compose **and** (optionally) `buildSubgraphSchema` for a local subgraph
-   server.
+2. The same file works in Compose **and** (optionally) as `typeDefs` for `buildSubgraphSchema` on a
+   local subgraph server.
 
 ## Serve as a Federation subgraph
 
-Point Hive Gateway or Apollo Router at your composed supergraph. The subgraph URL is whatever host
+Hive Gateway or Apollo Router points at your composed supergraph. The subgraph URL is whatever host
 runs Yoga (or your server) with the schema from `buildSubgraphSchema`. Connectors are native in both
-Apollo Router and Hive Gateway. Non-Connect protocols (`@sql`, `@protobuf__rpc`, …) still work on
-Apollo Router when you serve this subgraph separately (`buildSubgraphSchema` / Hive subgraph mode)
--- [Serve Subgraph](/v2/serve-subgraph).
+Apollo Router and Hive Gateway. Non-Connect protocols (`@sql`, `@protobuf__rpc`, ...) still work on
+Apollo Router when this subgraph is served separately (`buildSubgraphSchema` / Hive subgraph mode);
+see [Serve Subgraph](/v2/serve-subgraph).
 
 Also [Hive Gateway](/v2/serve/hive-gateway) / [Apollo Router](/v2/serve/apollo-router) /
 [Composition](/v2/compose).

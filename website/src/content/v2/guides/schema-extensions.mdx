@@ -14,22 +14,22 @@ Composition treats hand-written `.graphql` the same as SDL emitted by a loader
 ([Hand-write](/v2/paths/hand-write), [Composition](/v2/compose)).
 
 <Callout type="info">
-  Prefer <DirectiveRef name="key" /> stubs +{' '}
+  <DirectiveRef name="key" /> stubs +{' '}
   <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> / protocol entity maps, or
-  Federation `@lookup` / `@is` / `@internal` for one-object GraphQL entry fields. Type Merging{' '}
+  Federation `@lookup` / `@is` / `@internal` fit one-object GraphQL entry fields. Type Merging{' '}
   <DirectiveRef name="merge" /> covers list/batch hops; <DirectiveRef name="resolveTo" /> is the SDL
-  form of **additional resolvers** / field delegation -- see [Directives:
-  @lookup](/v2/directives#lookup).
+  form of **additional resolvers** / field delegation (see [Directives:
+  @lookup](/v2/directives#lookup)).
 </Callout>
 
-## Prefer entity joins
+## Entity joins
 
-1. Own the hub type in one subgraph (Music Store catalog stamps `Track @key`).
+1. One subgraph owns the hub type (Music Store catalog stamps `Track @key`).
 2. Other subgraphs contribute fields with a resolvable `@key` plus a type-level entity binder
    (`@connect(selection: "id: $this.id")`, or `entity: true` / protocol binders) so the gateway can
    enter them from the hub type ([Entity resolution](/v2/concepts/federation/entity-resolution)).
-   Keep `resolvable: false` for reference-only stubs that add no fields.
-3. Optional join-only file (no `Query`) for polymorphic references -- FHIR
+   `resolvable: false` fits reference-only stubs that add no fields.
+3. Optional join-only file (no `Query`) for polymorphic references; FHIR
    `reference-resource.graphql` is the supporting example ([FHIR](/v2/examples/fhir)).
 
 {/* prettier-ignore */}
@@ -54,14 +54,14 @@ type Track
 ## When you still need extra SDL at Compose
 
 Compose config can add `additionalTypeDefs` (often with `@resolveTo` as **additional resolvers**)
-for gateway-local fields that are not owned by an upstream. Prefer that only when entity joins
-cannot express the field.
+for gateway-local fields that are not owned by an upstream. That path fits when entity joins cannot
+express the field.
 
 **`additionalTypeDefs` is optional.** Three paths for the same kind of hop:
 
 1. Compose `additionalTypeDefs` with `@resolveTo` (inline in `mesh.config.ts`)
 2. Extra subgraph `.graphql` with `@resolveTo` that declares the types it extends (each `schema:`
-   entry is built on its own, or merge into existing hand SDL) -- preferred when you want checked-in
+   entry is built on its own, or merge into existing hand SDL); a good fit when you want checked-in
    SDL and registry publish UX
 3. Type-only `additionalTypeDefs` (or subgraph type extensions) + Hive Gateway `additionalResolvers`
    with the
@@ -88,8 +88,8 @@ extend type Book {
 }
 ```
 
-This file only extends types owned by other subgraphs, so it is not a standalone subgraph. Wire it
-with `additionalTypeDefs`, which Compose applies after composing the real subgraphs (do not list it
+This file only extends types owned by other subgraphs, so it is not a standalone subgraph.
+`additionalTypeDefs` is how Compose applies it after composing the real subgraphs (it is not listed
 under `subgraphs`):
 
 ```ts filename="mesh.config.ts"

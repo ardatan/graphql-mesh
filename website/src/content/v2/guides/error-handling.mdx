@@ -14,8 +14,8 @@ Gateway (or Apollo Router for Connect-only) executes it.
 
 ## HTTP/REST Connectors
 
-Map upstream failure bodies with Connect `errors` on <DirectiveRef name="connect" /> when you need
-typed GraphQL errors instead of a generic transport failure:
+Connect `errors` on <DirectiveRef name="connect" /> maps upstream failure bodies into typed
+GraphQL errors instead of a generic transport failure:
 
 {/* prettier-ignore */}
 ```graphql
@@ -46,12 +46,13 @@ OpenAPI / JSON Schema loaders can also emit distinct response shapes per status 
 ## Mesh protocol transports
 
 SQL / Mongo / protobuf / Thrift / Neo4j transports surface upstream failures as GraphQL errors with
-transport-specific extensions. Prefer fixing binders (`where`, `args`, `selection`) when the error
-is a mapping mistake -- [Reading generated SDL](/v2/guides/reading-generated-sdl) and
-[Selection mapping](/v2/guides/selection-mapping).
+transport-specific extensions. When the error is a mapping mistake, fixing binders (`where`,
+`args`, `selection`) is usually the right next step ([Reading generated SDL](/v2/guides/reading-generated-sdl)
+and [Selection mapping](/v2/guides/selection-mapping)).
 
 Example: a bad `@sql` `where` binder often shows up as a field error with a SQL transport extension
-rather than empty data -- re-read the emitted `where` / `selection` before changing gateway masking.
+rather than empty data. The emitted `where` / `selection` is worth re-reading before changing
+gateway masking.
 
 ## Gateway masking and logging
 

@@ -9,8 +9,8 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 # FHIR (JSON Schema) -- supporting example
 
 <Callout type="info">
-  Supporting how-we-built narrative -- **not** the getting-started kickoff. Prefer [Music Store
-  Example](/v2/examples/music-store) for the staged Generate -> edit -> Hand-write tutorial.
+  Supporting how-we-built narrative, **not** the getting-started kickoff. The [Music Store
+  Example](/v2/examples/music-store) is the staged Generate to edit to Hand-write tutorial.
 </Callout>
 
 How we built the Mesh FHIR example: pin HL7 R4 JSON Schema, generate Patient and Observation
@@ -57,7 +57,7 @@ Nothing yet: Mesh subgraphs, <ConceptRef name="federation" /> keys, or a join th
 
 ## 1. Pin the R4 schema
 
-Do not point the loader at a floating "latest" HL7 zip -- R4 and R5 shapes differ.
+The loader should pin a concrete HL7 zip rather than a floating "latest" URL, because R4 and R5 shapes differ.
 
 The e2e helper `ensure-fhir-schema.ts`:
 

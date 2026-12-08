@@ -9,9 +9,9 @@ import { ApiRef, ConceptRef, ProtocolRef } from '../../components/v2-directive-r
 
 # FAQ
 
-Short answers for common GraphQL Mesh setup questions. Prefer the linked pages when you need the
-full story. Journey order: [Build your Subgraph](/v2/paths/generate) ->
-[Transform Subgraph](/v2/transforms) -> [Serve Subgraph](/v2/serve-subgraph) ->
+Short answers for common GraphQL Mesh setup questions. Linked pages have the full story.
+Journey order: [Build your Subgraph](/v2/paths/generate) to
+[Transform Subgraph](/v2/transforms) to [Serve Subgraph](/v2/serve-subgraph) to
 [Serve Supergraph](/v2/serve). New to Federation? See
 [Federation terms](/v2/concepts/federation/terms).
 
@@ -60,7 +60,7 @@ composed SDL. It does **not** execute Mesh protocol directives such as `@sql`, `
 
 {/* prettier-ignore-end */}
 
-Pick one:
+Common options:
 
 1. **Hive Gateway as the supergraph** for the full graph (SQL + anything else) --
    [Serve Supergraph: Hive Gateway](/v2/serve/hive-gateway).
@@ -97,7 +97,7 @@ by serving those subgraphs separately (`buildSubgraphSchema` / Hive subgraph ser
 ## Do I need Hive Gateway if everything is Connect?
 
 No. Connectors are native in both **Apollo Router** and **Hive Gateway** (you can use either or
-both). Prefer Hive Gateway -- or Serve Subgraph peers -- when any Mesh protocol transport is in the
+both). Hive Gateway, or Serve Subgraph peers, fits well when any Mesh protocol transport is in the
 supergraph.
 
 ```bash
@@ -145,10 +145,10 @@ SDL file into an existing Federation fleet:
 
 ## How do I add a custom `@lookup` resolver?
 
-Stamp Federation draft `@lookup` on an entity entry field that returns **one object**, then pass a
-matching resolver into `buildSubgraphSchema({ typeDefs, resolvers })` (Mesh opts like `fetch` stay
-in the second argument). Directive-driven fields still come from the SDL. Use Type Merging `@merge`
-only for **list / batch** entry fields.
+Federation draft `@lookup` marks an entity entry field that returns **one object**, with a
+matching resolver in `buildSubgraphSchema({ typeDefs, resolvers })` (Mesh opts like `fetch` stay
+in the second argument). Directive-driven fields still come from the SDL. Type Merging `@merge`
+fits **list / batch** entry fields.
 
 - [Serve Subgraph: resolvers for `@lookup`](/v2/serve-subgraph#resolvers-for-lookup)
 - [Directives: @lookup](/v2/directives#lookup) / [Directives: @merge](/v2/directives#merge)
@@ -167,7 +167,7 @@ way. Overview: [Build your Subgraph](/v2/paths/generate).
 
 ## How do I Generate from the CLI?
 
-Put loaders in `mesh.config.ts` as `export const composeConfig`, then:
+Loaders live in `mesh.config.ts` as `export const composeConfig`, then:
 
 ```bash
 mesh-compose --subgraph chinook -o chinook-subgraph.graphql
@@ -191,14 +191,14 @@ Concrete configs: [Generate](/v2/paths/generate). After you edit the file, switc
 | [Automatic](/v2/transforms/automatic) | Repeatable rename / filter / Federation stamp in `transforms: []` without touching `.graphql` |
 | [Manual](/v2/transforms/by-hand)      | The edited schema is the source of truth (binders, keys, prune in the same file)              |
 
-Skip transforms when Generate-then-edit or Hand-write already owns the public names.
+Transforms are optional when Generate-then-edit or Hand-write already owns the public names.
 [Transform Subgraph](/v2/transforms).
 
 ## Does Type Merging `@merge` replace Federation `@lookup`?
 
-No. Prefer Federation draft `@lookup` / `@is` / `@internal` for **one-object** entity entry fields.
-Keep Type Merging `@merge` for **list / batch** hops. They are not deprecated synonyms -- different
-shapes. [Directives](/v2/directives#lookup).
+No. Federation draft `@lookup` / `@is` / `@internal` fit **one-object** entity entry fields.
+Type Merging `@merge` fits **list / batch** hops. They are not deprecated synonyms; they cover
+different shapes. [Directives](/v2/directives#lookup).
 
 ## Can I use Mesh Compose with Hive / Rover composition?
 
@@ -226,9 +226,9 @@ policy workflows before breaking changes reach production. See
 
 ## Can Mesh drop into an existing Federation setup?
 
-Yes. Mesh is platform / registry / gateway **independent**. Keep Apollo GraphOS + Router, Hive
-Gateway + Registry, or any other Federation-compatible stack. Mesh **enhances** the graph you
-already run -- add REST/SQL/gRPC (and more) as Federation subgraphs without ripping out GraphOS,
+Yes. Mesh is platform / registry / gateway **independent**. Apollo GraphOS + Router, Hive
+Gateway + Registry, or any other Federation-compatible stack can stay in place. Mesh **enhances** the graph you
+already run: add REST/SQL/gRPC (and more) as Federation subgraphs without ripping out GraphOS,
 Hive, Rover, or your CI.
 
 ### How to enhance an existing Federation with Mesh
@@ -274,13 +274,13 @@ Connect / protocol directives.
 ## Coming from Mesh v1?
 
 Read [Migration](/v2/guides/migration) (journey +
-[From Mesh v0 / v1](/v2/guides/migration/from-v0-v1)). Keep Compose + Hive Gateway; add Generate /
-Hand-write / Generate-then-edit and learn to [read generated SDL](/v2/guides/reading-generated-sdl).
-Legacy v1 runbooks remain under [`/v1`](/v1) while you cut over.
+[From Mesh v0 / v1](/v2/guides/migration/from-v0-v1)). Compose + Hive Gateway remain; Generate /
+Hand-write / Generate-then-edit and [reading generated SDL](/v2/guides/reading-generated-sdl) cover
+the cutover. Legacy v1 runbooks remain under [`/v1`](/v1) while you cut over.
 
 ## Coming from programmatic Schema Stitching?
 
-Replace `stitchSchemas` / legacy Mesh stitching with Federation subgraph SDL + Compose + Serve.
+Federation subgraph SDL + Compose + Serve takes the place of `stitchSchemas` / legacy Mesh stitching.
 Guide: [From Schema Stitching](/v2/guides/migration/from-stitching).
 
 <Cards>

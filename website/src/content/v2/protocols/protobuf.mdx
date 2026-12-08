@@ -6,7 +6,7 @@ import { Cards } from '@theguild/components'
 
 # Protobuf / gRPC
 
-Use Protobuf / gRPC when RPCs should become GraphQL fields with typed `args` / `selection` maps
+Protobuf / gRPC fits when RPCs should become GraphQL fields with typed `args` / `selection` maps
 (encode request, decode response). `args` is wire-id-first (`N(type): binder`). `selection` is
 GraphQL-field-first (`graphqlField: N(type)`), aligned with Thrift, SQL, Mongo, and Connect; the
 older wire-id-first `selection` form is still accepted. This is a **Mesh protocol** (not HTTP/REST

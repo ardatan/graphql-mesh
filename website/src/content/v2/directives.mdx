@@ -358,12 +358,12 @@ Hand-written GraphQL subgraphs that need an entity entry field should stamp `@lo
 `@merge`
 
 Type Merging entity hop. Imported from Mesh core (`specs.graphql-mesh.dev/core`); Hive Gateway
-parses and executes `@merge` at runtime. Prefer Federation `@lookup` / `@is` / `@internal` for a
-**Query** entry field that takes one direct key argument and returns **one object**. Compose keeps
-Mesh `@merge` when `@lookup` cannot cover the hop: a list or batch return (or list key arg), an
-explicit `argsExpr`, more than one argument, a non-Query field, a dotted or non-direct `keyArg`, or
-an input-object `keyArg` without `keyField`. Connect / protocol `entity: true` remains the loader
-path for HTTP/REST and protocol subgraphs.
+parses and executes `@merge` at runtime. Federation `@lookup` / `@is` / `@internal` fit a **Query**
+entry field that takes one direct key argument and returns **one object**. Compose keeps Mesh
+`@merge` when `@lookup` cannot cover the hop: a list or batch return (or list key arg), an explicit
+`argsExpr`, more than one argument, a non-Query field, a dotted or non-direct `keyArg`, or an
+input-object `keyArg` without `keyField`. Connect / protocol `entity: true` remains the loader path
+for HTTP/REST and protocol subgraphs.
 
 `@merge` sits on the **entry field itself** (not a from-to hop like `@resolveTo`). Authors still
 name `keyField` (which entity field is the merge key) and `keyArg` (which argument on this field
@@ -409,16 +409,16 @@ See [Entity resolution](/v2/concepts/federation/entity-resolution) and
 `@resolveTo`
 
 SDL form of **additional resolvers** / field-level **delegation**: resolve this field by calling
-another subgraph's Query (or type) field, optionally with batched args. Still valid Mesh core; for
-new entity joins prefer Federation `@key` stubs plus Connect / protocol directives, or `@lookup` on
-an entry field that returns one object (Music Store / FHIR). Compose validates `subgraph` / field /
+another subgraph's Query (or type) field, optionally with batched args. Still valid Mesh core; new
+entity joins fit Federation `@key` stubs plus Connect / protocol directives, or `@lookup` on an
+entry field that returns one object (Music Store / FHIR). Compose validates `subgraph` / field /
 arg names at compose time.
 
 Place `@resolveTo` in Compose `additionalTypeDefs` **or** in a subgraph `.graphql` (extra Compose
-subgraph entry / hand SDL). `additionalTypeDefs` is not required for `@resolveTo`. You can also skip
-`@resolveTo` and use type-only extensions plus Hive Gateway `additionalResolvers` with the
-[in-context SDK](/v2/examples/first-gateway/extending-schema#in-context-sdk-contextsourcequery).
-Guide: [Schema extensions](/v2/guides/schema-extensions).
+subgraph entry / hand SDL). `additionalTypeDefs` is not required for `@resolveTo`. Type-only
+extensions plus Hive Gateway `additionalResolvers` with the
+[in-context SDK](/v2/examples/first-gateway/extending-schema#in-context-sdk-contextsourcequery) also
+work without `@resolveTo`. Guide: [Schema extensions](/v2/guides/schema-extensions).
 
 **Import**
 
@@ -437,10 +437,10 @@ extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@
 | `pubsubTopic`          | Subscription / webhook wiring without a subgraph target                                                                          |
 | `filterBy`             | Optional JS expression for pubsub payloads (`root`, `args`, `context`, `info`; must be `true`)                                   |
 
-Author-facing hops use `subgraph` + `coordinate` + `args`. Prefer `$batch` inside string `args` for
-batch joins. Classic `sourceName` / `sourceTypeName` / `sourceFieldName` / `sourceArgs` and classic
-`keyField` + `keysArg` remain aliases for older SDL; do not set a preferred name together with its
-classic alias.
+Author-facing hops use `subgraph` + `coordinate` + `args`. `$batch` inside string `args` fits batch
+joins. Classic `sourceName` / `sourceTypeName` / `sourceFieldName` / `sourceArgs` and classic
+`keyField` + `keysArg` remain aliases for older SDL; a preferred name together with its classic
+alias is rejected.
 
 <a id="resolveTo-jsonSelection" />
 
@@ -528,8 +528,8 @@ extend type SearchResult {
 ### Scenario: forward a client header into source args
 
 `$request.headers` is a Mesh string-interpolation feature (header value lists). It is not a
-JSONSelection variable root. Pass the first incoming `Authorization` value through a braced template
-on an object-form `args` entry:
+JSONSelection variable root. A braced template on an object-form `args` entry forwards the first
+incoming `Authorization` value:
 
 ```graphql
 extend type Query {
@@ -607,8 +607,8 @@ Guide: [Subscriptions](/v2/guides/subscriptions).
 
 Event-driven subscriptions on **Hive Gateway**. Subscribe a field to a pubsub topic, or publish a
 mutation result onto one. Both come from the Mesh **pubsub** spec (`pubsub/v0.1`). On Federation
-subgraphs, import them, list each name in `@composeDirective`, and keep a matching `directive @...`
-definition (composition fails without the defs).
+subgraphs they are imported, each name is listed in `@composeDirective`, and a matching
+`directive @...` definition stays beside them (composition fails without the defs).
 
 JSON Schema / OpenAPI loaders **emit** `@pubsubOperation` for subscription ops that set
 `pubsubTopic` (including OpenAPI callbacks as `webhook:method:path`). You can also hand-write both
@@ -742,7 +742,7 @@ type Todo {
 
 ### Scenario: filter subscription payloads
 
-Same topic for many clients; keep only events that match the subscription args:
+Same topic for many clients; only events that match the subscription args pass through:
 
 ```graphql
 directive @pubsubOperation(
@@ -958,7 +958,7 @@ extend schema
   @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
 ```
 
-Import the ops you use (loaders stamp the full set, including pagination / aggregate / Many
+Import the ops your SDL needs (loaders stamp the full set, including pagination / aggregate / Many
 variants). Typical args: `collection`, `query`, `selection`, `sort` / `limit` / `skip`, `set`.
 
 ### Scenario: findById + entity fill
@@ -1371,8 +1371,8 @@ on the supergraph so Hive Gateway (or Mesh transports) can read them. **HTTP/RES
 | Mesh core / protocol / auth | `@transport`, `@sql`, `@merge`, `@skipAuth`, ... | **Yes**                                                   |
 | HTTP/REST Connect           | `@connect`, `@source`                            | **No** -- Connect composition path (not composeDirective) |
 
-After importing the non-core directive, list each local name **and** keep a matching `directive`
-definition (loaders stamp both; hand SDL must include defs):
+After importing the non-core directive, each local name is listed **and** a matching `directive`
+definition stays beside it (loaders stamp both; hand SDL must include defs):
 
 ```graphql
 extend schema
@@ -1444,7 +1444,7 @@ type Query {
 
 **`@skipAuth` (Mesh auth spec; needs definition + `@composeDirective`)**
 
-Not Mesh `core` -- use the **auth** family URL (same pattern as `sql` / `rate-limit`):
+Not Mesh `core` -- the **auth** family URL (same pattern as `sql` / `rate-limit`):
 
 ```graphql
 extend schema
@@ -1599,13 +1599,14 @@ extend schema @link(url: "https://specs.apollo.dev/link/v1.0")
 | Mesh Thrift       | `https://specs.graphql-mesh.dev/thrift/v0.1`              | `@thrift__rpc`                                                                     |
 | Mesh Neo4j        | `https://specs.graphql-mesh.dev/neo4j/v0.1`               | `@node`, `@relationship`, ...                                                      |
 
-Do **not** import `@skipAuth`, `@rateLimit`, `@pubsubOperation`, `@pubsubPublish`, or
-`@cacheControl` from Mesh `core` -- those are separate **family** specs (`auth`, `rate-limit`,
-`pubsub`, `cache`), not core.
+`@skipAuth`, `@rateLimit`, `@pubsubOperation`, `@pubsubPublish`, and `@cacheControl` are not
+imported from Mesh `core` -- those are separate **family** specs (`auth`, `rate-limit`, `pubsub`,
+`cache`), not core.
 
-**Spec host:** Document Mesh `@link` URLs as **`https://specs.graphql-mesh.dev/<family>/v0.1`**
-(core, sql, auth, rate-limit, ...). Older Hive / Mesh v1 snippets may show
-`https://the-guild.dev/graphql/mesh/spec/v1.0` as a legacy catch-all; do not use that for new SDL.
+**Spec host:** Mesh `@link` URLs are **`https://specs.graphql-mesh.dev/<family>/v0.1`** (core, sql,
+auth, rate-limit, ...). Older Hive / Mesh v1 snippets may show
+`https://the-guild.dev/graphql/mesh/spec/v1.0` as a legacy catch-all; new SDL uses the
+`specs.graphql-mesh.dev` host instead.
 
 `@link` names the import; Federation still requires a matching `directive @...` definition on the
 subgraph when you `@composeDirective` that name. Loaders stamp both. Hand SDL must include the
