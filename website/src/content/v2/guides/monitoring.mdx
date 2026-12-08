@@ -7,7 +7,8 @@ import { Callout, Cards } from '@theguild/components'
 # Monitoring and tracing
 
 Observability for a Mesh-composed supergraph is configured on **Hive Gateway** (or Apollo Router for
-a Connect-only slice). Mesh Compose stamps directive SDL; it does not ship metrics exporters.
+a Connect-only slice). Mesh Compose stamps directive SDL; metrics exporters live on the gateway
+(Hive Gateway OpenTelemetry / Prometheus, or Apollo Router's own stack).
 
 Hive Gateway supports:
 

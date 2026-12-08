@@ -1,5 +1,5 @@
 ---
-description: HTTP/REST Connectors -- @connect / @source mapping (not Mesh-only protocols)
+description: HTTP/REST Connectors -- @connect / @source mapping shared by Hive Gateway and Apollo Router
 ---
 
 import { Cards } from '@theguild/components'
@@ -33,14 +33,15 @@ Connectors are native in both Hive Gateway and Apollo Router.
 | Apollo Router      | Same Connect SDL on [Apollo Router](/v2/serve/apollo-router) when compatible                                            |
 | Protocol page      | <ProtocolRef name="http-rest" />                                                                                        |
 
-HTTP/REST Connectors are **not** Mesh-only protocol mapping.
+HTTP/REST Connectors are the shared `@connect` / `@source` HTTP mapping style that both Hive Gateway
+and Apollo Router execute. Mesh OpenAPI and related loaders emit that shape; other Mesh families
+stay on their own protocol directives.
 
 {/* prettier-ignore-start */}
 
 <ProtocolRef name="sql" />, <ProtocolRef name="mongo" />, <ProtocolRef name="protobuf" />,
-<ProtocolRef name="thrift" />, and <ProtocolRef name="neo4j" /> use their own Mesh protocol
-directives plus `@transport`. Those are Mesh protocols, not Connectors, and composition is a
-separate step.
+<ProtocolRef name="thrift" />, and <ProtocolRef name="neo4j" /> use Mesh protocol directives plus
+`@transport` instead of Connectors. Composition still merges those subgraphs the same way.
 
 {/* prettier-ignore-end */}
 

@@ -29,9 +29,9 @@ is**, **where it sits in the stack**, and a **tiny example**. Cross-link
 | Concept                  | One line                                                                                             | Page                                              |
 | ------------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
 | **Mesh**                 | Turns sources + SDL into Federation-ready subgraphs and transports                                   | [Mesh](/v2/concepts/mesh)                         |
-| **Loaders**              | `@omnigraph/*` packages that emit subgraph SDL (optional; not runtime)                               | [Loaders](/v2/concepts/loaders)                   |
+| **Loaders**              | `@omnigraph/*` packages that emit subgraph SDL (optional; compose-time)                              | [Loaders](/v2/concepts/loaders)                   |
 | **Transports**           | `@graphql-mesh/transport-*` packages that execute directives at the gateway                          | [Transports](/v2/concepts/transports)             |
-| **HTTP/REST Connectors** | HTTP/REST `@connect` / `@source` mapping (not Mesh-only protocols)                                   | [HTTP/REST Connectors](/v2/concepts/connectors)   |
+| **HTTP/REST Connectors** | Shared HTTP/REST `@connect` / `@source` mapping (Hive Gateway and Apollo Router)                     | [HTTP/REST Connectors](/v2/concepts/connectors)   |
 | **Federation**           | Standardized type merging (entities / `@key`) + federation gateway runtime                           | [Federation](/v2/concepts/federation)             |
 | **Federation terms**     | Plain-language glossary: supergraph, subgraph, composition, validation, satisfiability, and entities | [Federation terms](/v2/concepts/federation/terms) |
 | **Schema Stitching**     | Programmatic type-merging runtime (`stitchSchemas`); can run Federation                              | [Schema Stitching](/v2/concepts/stitching)        |

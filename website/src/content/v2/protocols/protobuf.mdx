@@ -12,8 +12,9 @@ response). `args` is wire-id-first (`N(type): binder`). `selection` is GraphQL-f
 (`graphqlField: N(type)`), aligned with `@thrift__rpc`, `@sql`, `@mongo__*`, and Connect; the older
 wire-id-first `selection` form is still accepted. This is a **Mesh protocol** (not HTTP/REST
 Connectors). You can hand-author or loader-emit `@protobuf__rpc`; Hive Gateway runs
-`@graphql-mesh/transport-protobuf`. Apollo Router does **not** execute `@protobuf__rpc`. `method`
-and `selection` are required.
+`@graphql-mesh/transport-protobuf`. On Apollo Router, run `@protobuf__rpc` via
+[Serve Subgraph](/v2/serve-subgraph) (or serve the supergraph on Hive Gateway). `method` and
+`selection` are required.
 
 | Piece         | Detail                                                                          |
 | ------------- | ------------------------------------------------------------------------------- |

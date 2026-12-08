@@ -184,7 +184,8 @@ type Track
 - Type-level `@sql`: `$this.id` is the Federation entity fill for `_entities`.
 - Relation fields reuse `$this` (`AlbumId: $this.id`) the same way Connect does.
 
-Hive Gateway only -- Apollo Router does not execute `@sql`. Protocol: [SQL](/v2/protocols/sql).
+Runs on Hive Gateway (`transport-sql`); for Apollo Router use [Serve Subgraph](/v2/serve-subgraph).
+Protocol: [SQL](/v2/protocols/sql).
 
 ## Protobuf / gRPC (`args` + `selection`)
 

@@ -12,8 +12,9 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 A **transport** (`@graphql-mesh/transport-*`) runs at **gateway request time**. It reads Mesh /
 Connect directives on the supergraph (or subgraph) and talks to the upstream -- SQL, HTTP Connect,
-gRPC, Thrift, ... Transports do **not** design schema;
-<ConceptRef name="loaders">loaders</ConceptRef> and hand SDL do that earlier.
+gRPC, Thrift, ... Schema design happens earlier via
+<ConceptRef name="loaders">loaders</ConceptRef> or hand-written SDL; transports only execute what
+those schemas declare.
 
 {/* prettier-ignore-end */}
 
@@ -43,7 +44,9 @@ transport packages.
 | `@graphql-mesh/transport-sql`, ... | Package Hive Gateway imports for that `kind`                       |
 | Connect (`transport-connect`)      | Often built into Hive Gateway; native on Apollo Router when shaped |
 
-Transports are **not** Compose, **not** the schema registry, and **not** Omnigraph loaders.
+Transports run at request time on the gateway. [Composition](/v2/concepts/composition) builds the
+SDL earlier, a [schema registry](/v2/concepts/schema-registry) may store it, and
+[Omnigraph loaders](/v2/concepts/loaders) emit subgraph SDL when you generate instead of hand-write.
 
 ## Hive Gateway vs Apollo Router
 

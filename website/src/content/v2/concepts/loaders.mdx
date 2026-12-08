@@ -13,8 +13,9 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 A **loader** turns an upstream description -- OpenAPI, SQL database, `.thrift` IDL, `$metadata`, ...
 -- into **subgraph GraphQL SDL** stamped with
 <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> and/or Mesh protocol directives.
-Loaders do **not** serve traffic; they only emit (or supply) schema for
-<ConceptRef name="composition">composition</ConceptRef>.
+Loaders emit (or supply) subgraph SDL for
+<ConceptRef name="composition">composition</ConceptRef>. Serving traffic is the gateway's job after
+compose (and optional registry publish).
 
 {/* prettier-ignore-end */}
 
@@ -83,9 +84,9 @@ That is Journey A ([Generate](/v2/paths/generate)): loader → SDL → Compose �
 
 ## Related
 
-Loaders are not <ConceptRef name="transports">transports</ConceptRef> (runtime) and not the gateway.
-After emit, [Composition](/v2/concepts/composition) owns merging; transports execute at request time
-on [Hive Gateway](/v2/serve/hive-gateway).
+After emit, [Composition](/v2/concepts/composition) merges subgraphs into a supergraph.
+<ConceptRef name="transports">Transports</ConceptRef> then execute those directives at request time
+on [Hive Gateway](/v2/serve/hive-gateway). Loaders sit upstream of that runtime path.
 
 <Cards>
   <Cards.Card arrow title="Transports" href="/v2/concepts/transports" />

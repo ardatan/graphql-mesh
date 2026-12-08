@@ -33,8 +33,10 @@ same.
 | [Transports](/v2/concepts/transports) (`@graphql-mesh/transport-*`) | Execute directives at request time                                                                         |
 | Gateways                                                            | [Hive Gateway](/v2/serve/hive-gateway) (full surface) / [Apollo Router](/v2/serve/apollo-router) (Connect) |
 
-Mesh is **not** the gateway binary itself, **not** a schema registry, and **not** Apollo Federation
-spec ownership -- it produces and executes Federation-compatible SDL.
+Mesh is the framework that produces Federation-compatible subgraph SDL and the transports that
+execute it. The gateway binary ([Hive Gateway](/v2/serve/hive-gateway) or
+[Apollo Router](/v2/serve/apollo-router)), the [schema registry](/v2/concepts/schema-registry), and
+the Federation specification remain separate pieces of the stack that Mesh plugs into.
 
 ## Short example
 

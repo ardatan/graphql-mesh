@@ -16,9 +16,9 @@ Compose → Hive Gateway.
 Skill: [Hand-write](/v2/paths/hand-write) | Protocol: [Protobuf / gRPC](/v2/protocols/protobuf)
 
 <Callout type="info">
-  Apollo Router does **not** execute <DirectiveRef name="protobuf__rpc" />. Serve this slice on
-  **Hive Gateway**, or expose it as a Federation peer via [Serve Subgraph](/v2/serve-subgraph)
-  (optional [buildSubgraphSchema](/v2/guides/build-subgraph-schema)).
+  Serve this <DirectiveRef name="protobuf__rpc" /> slice on **Hive Gateway**, or expose it as a
+  Federation peer via [Serve Subgraph](/v2/serve-subgraph) (optional
+  [buildSubgraphSchema](/v2/guides/build-subgraph-schema)) behind Apollo Router.
 </Callout>
 
 ## 1. Create the folder
@@ -233,13 +233,13 @@ Query `recommendation(trackId:)` against Hive Gateway while the gRPC server is u
 
 ## 10. Apollo Router note
 
-Apollo Router does **not** run `@protobuf__rpc` natively. For a Router-based supergraph, run this
-slice as a Hive Gateway / Yoga Federation **subgraph peer** via [Serve Subgraph](/v2/serve-subgraph)
-(optional [buildSubgraphSchema](/v2/guides/build-subgraph-schema)). Connect Reviews can still stay
-native on Router; gRPC stays on the Mesh peer.
+For a Router-based supergraph, run this `@protobuf__rpc` slice as a Hive Gateway / Yoga Federation
+**subgraph peer** via [Serve Subgraph](/v2/serve-subgraph) (optional
+[buildSubgraphSchema](/v2/guides/build-subgraph-schema)). Connect Reviews can still stay native on
+Router; gRPC stays on the Mesh peer.
 
 Full Music Store stage storyboard:
-[Music Store Example -- Stage 3](/v2/examples/music-store#stage-3----hand-write-grpc--protobuf).
+[Music Store Example -- Stage 3](/v2/examples/music-store#stage-3).
 
 <Cards>
   <Cards.Card arrow title="Music Store Overview" href="/v2/examples/music-store" />

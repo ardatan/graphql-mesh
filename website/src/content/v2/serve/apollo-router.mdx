@@ -24,8 +24,8 @@ import { ApiRef, ConceptRef, DirectiveRef, ProtocolRef } from '../../../componen
 
 ## Limits
 
-Apollo Router executes GraphQL Federation and **Connect** natively. It does **not** execute other
-Mesh protocol transports directly:
+Apollo Router executes GraphQL Federation and **Connect** natively. Other Mesh protocol transports
+need a Mesh peer process or Hive Gateway:
 
 | Surface                                                                                                                                                       | On Apollo Router?                                                                                                                          |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -147,7 +147,8 @@ On Router 2.15.x builds, mount a `router.yaml` that sets `connectors.preview_con
 ## Local supergraph file
 
 For local development without a registry, compose once with [Composition](/v2/compose) and pass the
-file directly. Use the same `router.yaml` as above on Router 2.15.x (the Connect v0.4 gate):
+file directly. On Router 2.15.x, reuse the `router.yaml` from
+[With Apollo GraphOS](#with-apollo-graphos) (the Connect v0.4 gate):
 
 ```bash
 mesh-compose -o supergraph.graphql

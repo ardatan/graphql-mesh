@@ -56,8 +56,7 @@ Path pages teach the skill; this example walks the stages in order, then compose
 **Why this mapping:** SQL generate puts the federation hub (Track <DirectiveRef name="key" />) first
 and matches Mesh's introspect→emit win. Reviews OpenAPI is the natural Generate-then-edit surface
 (`@connect` shape to dislike and own). gRPC Hand-write is a smaller authored surface after you have
-seen real emitted directive SDL. Stages 2-3 extend Track (<DirectiveRef name="connect" />
-`entity: true` / `@protobuf__rpc` + `@key`).
+seen real emitted directive SDL. Stages 2-3 extend Track (<DirectiveRef name="connect" /> `entity: true` / `@protobuf__rpc` + `@key`).
 
 ## Gateway matrix
 
@@ -84,6 +83,8 @@ npm i graphql graphql-yoga @graphql-mesh/subgraph
 ```
 
 ---
+
+<a id="stage-1" />
 
 ## Stage 1 -- Generate the Chinook catalog
 
@@ -172,6 +173,8 @@ Type-level `@sql` with `$this.id` is the entity fill for `_entities`. Details:
 
 ---
 
+<a id="stage-2" />
+
 ## Stage 2 -- Generate Reviews, then edit
 
 Skill: [Generate-then-edit](/v2/paths/generate-then-edit) | Protocol:
@@ -247,6 +250,8 @@ Align `id` / stage-1 keys when you merge. Full feTS server + emit walkthrough:
 
 ---
 
+<a id="stage-3" />
+
 ## Stage 3 -- Hand-write gRPC / Protobuf
 
 Skill: [Hand-write](/v2/paths/hand-write) | Protocol: [Protobuf / gRPC](/v2/protocols/protobuf) |
@@ -297,6 +302,8 @@ Optional rename transforms rewrite `$args` inside `@protobuf__rpc` the same way 
 `@connect`.
 
 ---
+
+<a id="composition-all-three-then-serve" />
 
 ## Composition: all three, then serve
 

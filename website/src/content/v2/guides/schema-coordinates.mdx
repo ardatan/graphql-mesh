@@ -26,10 +26,10 @@ docs and configs use these forms when pointing at a single schema element.
 Argument coordinates always use a **trailing `:`** inside the parentheses (`Query.track(id:)`), not
 a value and not `Query.track.id`.
 
-## What is not a Schema Coordinate
+## Related Mesh strings (other languages)
 
-These Mesh (and related) strings are useful, but they are **different languages** from Spec Schema
-Coordinates:
+These Mesh (and related) strings are useful next to Spec Schema Coordinates, but each is a
+**different language**:
 
 | Docs term                   | Example                                               | Purpose                                       |
 | --------------------------- | ----------------------------------------------------- | --------------------------------------------- |
@@ -67,7 +67,7 @@ createFederationTransform({
 ```
 
 Legacy **schema selectors** (Minimatch / globs on filter-schema and some plugins) stay supported for
-wildcards and negation; they are not Schema Coordinates.
+wildcards and negation. Treat them as selectors, not as Spec Schema Coordinates.
 
 A Query field `track(id: ID!)` is `Query.track` and `Query.track(id:)`. Talking about the `@sql`
 directive itself uses `@sql` / `@sql(table:)`.

@@ -52,7 +52,8 @@ Federation? See [Federation terms](/v2/concepts/federation/terms).
 Already on <ApiRef name="apollo-graphos">Apollo GraphOS</ApiRef> +
 <ApiRef name="apollo-router">Router</ApiRef>, <ApiRef name="hive-gateway">Hive Gateway</ApiRef> +
 <ApiRef name="hive-console">Hive Console</ApiRef>, or another Federation stack? Mesh **extends**
-that graph -- it does not replace it.
+that graph: keep your existing subgraphs, composer, registry, and gateway, then add Mesh Federation
+subgraphs beside them.
 
 {/* prettier-ignore-end */}
 
@@ -122,9 +123,7 @@ Optional reshape after you have SDL -- [Automatic](/v2/transforms/automatic) (Co
 subgraph](/v2/serve-subgraph#hive-gateway-as-a-subgraph) or
 [`buildSubgraphSchema`](/v2/serve-subgraph#buildsubgraphschema-with-other-graphql-servers) on Yoga
 (or any GraphQL server). That lets the subgraph work with any Federation-compatible
-<ConceptRef name="gateway">gateway</ConceptRef> (<ApiRef name="apollo-router">Apollo Router</ApiRef>
-,<ApiRef name="hive-gateway">Hive Gateway</ApiRef>, and others). Overview: [Serve
-Subgraph](/v2/serve-subgraph). For the composed
+<ConceptRef name="gateway">gateway</ConceptRef> (<ApiRef name="apollo-router">Apollo Router</ApiRef>, <ApiRef name="hive-gateway">Hive Gateway</ApiRef>, and others). Overview: [Serve Subgraph](/v2/serve-subgraph). For the composed
 <ConceptRef name="supergraph">supergraph</ConceptRef>, see [Serve Supergraph](/v2/serve).
 
 {/* prettier-ignore-end */}

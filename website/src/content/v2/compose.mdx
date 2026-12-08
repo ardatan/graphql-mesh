@@ -49,7 +49,7 @@ Typical `mesh.config.ts`:
   string.
 - Shared options: optional [Transform Subgraph](/v2/transforms) (Automatic or Manual), additional
   type defs, output mode (`graphql` / binary formats as supported).
-- Optional `ignoreSemanticConventions` (see below).
+- Optional `ignoreSemanticConventions` (see [Semantic conventions](#semantic-conventions-byid--byids)).
 
 ```ts
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
@@ -313,9 +313,9 @@ mesh-compose -o supergraph.graphql
 Check and publish the <ConceptRef name="subgraph">subgraph</ConceptRef> SDL to
 [Hive Console](/v2/registry/hive-console) (`hive schema:publish`, <ApiRef name="hive-console" />) or
 [Apollo GraphOS](/v2/registry/apollo-graphos) (`rover subgraph publish`,
-<ApiRef name="apollo-graphos" /> / <ApiRef name="rover" />
-). Scenario matrix and overview: [Publish to a registry](/v2/registry) (concept overview: [Schema
-registry](/v2/concepts/schema-registry)).
+<ApiRef name="apollo-graphos" /> / <ApiRef name="rover" />). Scenario matrix and overview:
+[Publish to a registry](/v2/registry) (concept overview:
+[Schema registry](/v2/concepts/schema-registry)).
 
 {/* prettier-ignore-end */}
 

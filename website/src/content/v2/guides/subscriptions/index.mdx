@@ -75,7 +75,7 @@ directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
 | `subgraph`    | `@pubsubOperation` | Subgraph name stamp that loaders add; hand-written SDL can omit it                                                                                                       |
 
 Loaders emit the directive definition with only `subgraph` and `pubsubTopic`. `filterBy` and
-`result` are read by the runtime when you declare them in your own definition, as above.
+`result` are read by the runtime when you declare them in your own definition (see the argument table).
 
 <Callout type="warning">
   `filterBy` is compiled with `new Function`, so subgraph SDL counts as trusted code. A filter that

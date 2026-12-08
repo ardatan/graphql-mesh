@@ -15,8 +15,7 @@ import { V2FlowDiagram } from '../../../../components/v2-flow-diagram'
 **GraphQL Federation** is **standardized type merging**:
 <ConceptRef name="subgraph">subgraphs</ConceptRef> declare shared
 <ConceptRef name="entity">entities</ConceptRef> with <DirectiveRef name="key" /> (and related
-Federation directives such as <DirectiveRef name="shareable" />
-),
+Federation directives such as <DirectiveRef name="shareable" />),
 <ConceptRef name="composition">composition</ConceptRef> runs schema
 <ConceptRef name="validation">validation</ConceptRef> and
 <ConceptRef name="satisfiability">satisfiability checks</ConceptRef> to build a
@@ -53,8 +52,10 @@ Mesh aims to emit and accept **Federation-compatible** subgraph SDL (generated o
 | [Composition](/v2/concepts/composition) | Merge subgraphs -> supergraph                                     |
 | [Gateway](/v2/concepts/gateway)         | **Federation gateway** runtime (Hive Gateway / Apollo Router)     |
 
-Federation is **not** Schema Stitching, **not** Schema Stitching Directives, **not** a registry, and
-**not** a transport. See [Schema Stitching](/v2/concepts/stitching).
+Federation is the entity / `@key` contract plus composition and a federation gateway runtime. That
+is a different path from [Schema Stitching](/v2/concepts/stitching) (and from Schema Stitching
+Directives). A [schema registry](/v2/concepts/schema-registry) stores composed SDL, and
+[transports](/v2/concepts/transports) execute Mesh / Connect directives at request time.
 
 ## Vs Schema Stitching
 

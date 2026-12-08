@@ -40,10 +40,11 @@ Federation-compatible composer. Glossary: [Federation terms](/v2/concepts/federa
 
 {/* prettier-ignore-start */}
 
-Composition is **not** serving traffic, **not** executing
-<ConceptRef name="transports">transports</ConceptRef>, and **not** the schema registry (though you
-often compose then publish). Inputs may come from <ConceptRef name="loaders">loaders</ConceptRef> or
-hand SDL.
+Composition builds and validates the supergraph (or a single subgraph for registry publish). Serving
+traffic and executing <ConceptRef name="transports">transports</ConceptRef> happen later on the
+gateway. A <ConceptRef name="schema-registry">schema registry</ConceptRef> may run composition itself
+(Hive built-in, Rover / GraphOS, or Mesh as external composition) and then store the result. Inputs
+may come from <ConceptRef name="loaders">loaders</ConceptRef> or hand SDL.
 
 {/* prettier-ignore-end */}
 

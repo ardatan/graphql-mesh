@@ -63,9 +63,10 @@ const gatewaySchema = stitchSchemas({
 })
 ```
 
-Schema Stitching is **not** Mesh Compose, **not** a schema registry, and **not** the Federation
-_contract_ (entities / `@key` + composition + supergraph). It _is_ the programmatic runtime that
-merges and executes.
+Schema Stitching is the programmatic type-merging runtime (`stitchSchemas`) that merges subschemas
+and executes them. Mesh Compose builds Federation-ready subgraph / supergraph SDL,
+[schema registries](/v2/concepts/schema-registry) store and distribute that SDL, and the Federation
+contract (entities / `@key` + composition + supergraph) is the default Mesh path today.
 
 ## Schema Stitching Directives (optional, separate)
 

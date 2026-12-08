@@ -55,8 +55,8 @@ from blank Federation SDL alone. Agents: [Agent & AI](/v2/ai).
 
 <ApiRef name="apollo-router" /> executes
 <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@connect` / `@source`) from
-composed SDL. It does **not** execute Mesh protocol directives such as `@sql`, `@protobuf__rpc`, or
-`@mongo`.
+composed SDL. Mesh protocol directives such as `@sql`, `@protobuf__rpc`, or `@mongo` need Hive
+Gateway on the supergraph, or a [Serve Subgraph](/v2/serve-subgraph) peer behind Router.
 
 {/* prettier-ignore-end */}
 

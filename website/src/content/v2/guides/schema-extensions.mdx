@@ -88,7 +88,8 @@ extend type Book {
 }
 ```
 
-This file only extends types owned by other subgraphs, so it is not a standalone subgraph.
+This file only extends types owned by other subgraphs, so Compose treats it as an extension slice
+beside those owners rather than as a standalone subgraph.
 `additionalTypeDefs` is how Compose applies it after composing the real subgraphs (it is not listed
 under `subgraphs`):
 

@@ -38,8 +38,10 @@ Two peers share the **Serve Supergraph** nav:
   ]}
 />
 
-The gateway is **not** Mesh Compose (that builds SDL), **not** the schema registry (that stores
-SDL), and **not** a loader. It **consumes** composed or registry-sourced supergraph output.
+The gateway is the request-time runtime. [Mesh Compose](/v2/compose) (or a registry composer) builds
+the supergraph SDL, a [schema registry](/v2/concepts/schema-registry) may store and distribute it,
+and [loaders](/v2/concepts/loaders) emit subgraph SDL earlier. The gateway consumes that composed or
+registry-sourced supergraph and executes transports against upstreams.
 
 ## Short example
 
