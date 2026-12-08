@@ -1,3 +1,5 @@
+import { findBalancedParenClose } from '../selection.js';
+
 /**
  * Output field paths a Connectors `selection` produces (aliases and nesting).
  * `id: product_id` → `id`; `product_id: id` → `product_id`; `store { id }` → `store.id`.
@@ -157,13 +159,13 @@ function consumeSelectionSourceExpr(body: string, start: number): number {
       i += 2;
       while (i < body.length && !/\s/.test(body[i]!) && body[i] !== '{') {
         if (body[i] === '(') {
-          i++;
-          let depth = 1;
-          while (i < body.length && depth > 0) {
-            if (body[i] === '(') depth++;
-            else if (body[i] === ')') depth--;
-            i++;
-          }
+          // Quote-aware: `get("(")` must not treat the string `(` as a nested paren.
+          const close = findBalancedParenClose(body, i);
+          i = close === -1 ? body.length : close + 1;
+          continue;
+        }
+        if (body[i] === '"' || body[i] === "'") {
+          i = consumeQuoted(body, i);
           continue;
         }
         if (body[i] === '[') {

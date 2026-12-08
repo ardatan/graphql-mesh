@@ -146,6 +146,10 @@ describe('preferBatchLeafPaths + selection output paths', () => {
     expect(selectionIncludesOutputPath('$.data { id name }', 'data.id')).toBe(false);
     expect(selectionIncludesOutputPath('items: $.data { id }', 'items.id')).toBe(true);
     expect(selectionIncludesOutputPath('items: $.data { id }', 'id')).toBe(false);
+    // Quoted `(` inside `->get("(")` must not swallow the following output `id`.
+    expect(selectionIncludesOutputPath('label: $->get("(") id', 'id')).toBe(true);
+    expect(selectionIncludesOutputPath('label: $->get("(") id', 'label')).toBe(true);
+    expect(selectionIncludesOutputPath("label: $->get('(') id", 'id')).toBe(true);
   });
 });
 
