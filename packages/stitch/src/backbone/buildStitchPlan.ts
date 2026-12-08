@@ -488,30 +488,22 @@ function shallowEntityBoundarySelections(
       }
     }
     if (nestedReturnName) {
-      // Nested entity boundaries (Review.product -> Product) must run the
-      // entity shallow path so computed leaves (@requires) are stripped and
-      // planned as their own hops. shallowMergedNestedSelections only
-      // shallows further nested objects and would keep Product.acceptsNewReviews.
-      const nestedSelection = isEntityBoundaryType(nestedReturnName, schema, stitchingInfo)
-        ? shallowEntityBoundarySelections(
-            fieldSel.selectionSet,
-            subschema,
-            nestedReturnName,
-            schema,
-            stitchingInfo,
-            planCtx,
-          )
-        : shallowMergedNestedSelections(
-            fieldSel.selectionSet,
-            subschema,
-            nestedReturnName,
-            schema,
-            stitchingInfo,
-            planCtx,
-          );
+      // Nested entity boundaries (Review.product -> Product): strip computed
+      // leaves so @requires become follow-up hops, but keep other leaves
+      // including @provides/@external (Review.author.username). Full entity
+      // shallow would drop those provided fields and force extra subgraph calls.
+      const stripComputed = isEntityBoundaryType(nestedReturnName, schema, stitchingInfo);
       kept.push({
         ...fieldSel,
-        selectionSet: nestedSelection,
+        selectionSet: shallowMergedNestedSelections(
+          fieldSel.selectionSet,
+          subschema,
+          nestedReturnName,
+          schema,
+          stitchingInfo,
+          planCtx,
+          stripComputed,
+        ),
       });
     } else {
       kept.push({ ...fieldSel, selectionSet: undefined });
@@ -675,6 +667,12 @@ function shallowMergedNestedSelections(
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
+  /**
+   * When true, drop computed (@requires) leaves on this type. Used for nested
+   * entity selections under another hop so they do not resolve without deps.
+   * Top-level entity hops leave this false so their own computed fields stay.
+   */
+  stripComputedLeaves = false,
 ): SelectionSetNode {
   const parentType = schema.getType(parentTypeName);
   if (
@@ -694,6 +692,19 @@ function shallowMergedNestedSelections(
       planCtx,
     );
   }
+  const isComputedOnParent = (fieldName: string, typeName: string): boolean => {
+    if (subschema.merge?.[typeName]?.fields?.[fieldName]?.computed === true) {
+      return true;
+    }
+    const t = schema.getType(typeName);
+    if (t && isAbstractType(t)) {
+      return schema
+        .getPossibleTypes(t)
+        .some(pt => subschema.merge?.[pt.name]?.fields?.[fieldName]?.computed === true);
+    }
+    return false;
+  };
+
   const next: SelectionNode[] = [];
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.INLINE_FRAGMENT) {
@@ -707,11 +718,20 @@ function shallowMergedNestedSelections(
           schema,
           stitchingInfo,
           planCtx,
+          stripComputedLeaves,
         ),
       });
       continue;
     }
     if (sel.kind !== Kind.FIELD || !sel.selectionSet) {
+      if (
+        stripComputedLeaves &&
+        sel.kind === Kind.FIELD &&
+        !sel.selectionSet &&
+        isComputedOnParent(sel.name.value, parentTypeName)
+      ) {
+        continue;
+      }
       next.push(sel);
       continue;
     }
@@ -735,6 +755,7 @@ function shallowMergedNestedSelections(
           schema,
           stitchingInfo,
           planCtx,
+          stripComputedLeaves,
         ),
       });
       continue;
