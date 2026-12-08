@@ -5253,7 +5253,7 @@ __metadata:
     "@graphql-mesh/transport-mongo": "npm:0.2.0"
     "@omnigraph/mongo": "npm:0.2.0"
     graphql: "npm:^17.1.0"
-    mongoose: "npm:^9.12.2"
+    mongoose: "npm:^9.13.2"
   languageName: unknown
   linkType: soft
 
@@ -6931,7 +6931,7 @@ __metadata:
     "@graphql-mesh/mongoose": "npm:0.108.0"
     graphql: "npm:17.1.0"
     jest: "npm:30.4.2"
-    mongoose: "npm:9.12.2"
+    mongoose: "npm:9.13.2"
   languageName: unknown
   linkType: soft
 
@@ -9022,7 +9022,7 @@ __metadata:
     graphql-compose-connection: "npm:^8.2.1"
     graphql-compose-mongoose: "npm:^10.1.0"
     graphql-compose-pagination: "npm:^8.3.0"
-    mongoose: "npm:9.12.2"
+    mongoose: "npm:9.13.2"
     tslib: "npm:^2.4.0"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -10083,7 +10083,7 @@ __metadata:
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
     mongodb: "npm:^7.10.0"
-    mongoose: "npm:^9.12.2"
+    mongoose: "npm:^9.13.2"
     tslib: "npm:^2.4.0"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -14111,7 +14111,7 @@ __metadata:
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
     mongodb: "npm:^7.10.0"
-    mongoose: "npm:^9.12.2"
+    mongoose: "npm:^9.13.2"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
     mongoose: "*"
@@ -35341,40 +35341,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mongodb@npm:~7.8":
-  version: 7.8.0
-  resolution: "mongodb@npm:7.8.0"
-  dependencies:
-    "@mongodb-js/saslprep": "npm:^1.5.0"
-    bson: "npm:^7.3.2"
-    mongodb-connection-string-url: "npm:^7.0.2"
-  peerDependencies:
-    "@aws-sdk/credential-providers": ^3.806.0
-    "@mongodb-js/zstd": ^7.0.0
-    gcp-metadata: ^7.0.1
-    kerberos: ^7.0.0
-    mongodb-client-encryption: ^7.2.0
-    snappy: ^7.3.2
-    socks: ^2.8.6
-  peerDependenciesMeta:
-    "@aws-sdk/credential-providers":
-      optional: true
-    "@mongodb-js/zstd":
-      optional: true
-    gcp-metadata:
-      optional: true
-    kerberos:
-      optional: true
-    mongodb-client-encryption:
-      optional: true
-    snappy:
-      optional: true
-    socks:
-      optional: true
-  checksum: 10c0/abdf1e7465717963839c26cc2d785ca73036a8ef84574080e6ac59077182c396a0a310f726dbe432efa05c5d9b72deb4049cf395bbe2976a2d3b58c299462017
-  languageName: node
-  linkType: hard
-
 "mongodb@npm:~7.9":
   version: 7.9.1
   resolution: "mongodb@npm:7.9.1"
@@ -35409,22 +35375,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mongoose@npm:9.12.2":
-  version: 9.12.2
-  resolution: "mongoose@npm:9.12.2"
-  dependencies:
-    "@standard-schema/spec": "npm:^1.1.0"
-    kareem: "npm:3.4.1"
-    mongodb: "npm:~7.8"
-    mpath: "npm:0.9.0"
-    mquery: "npm:6.0.1"
-    ms: "npm:2.1.3"
-    sift: "npm:17.1.4"
-  checksum: 10c0/f275003f6c21bf42e6bd6cff609f6484e4c8cc685cfaedb81fee6a6d35e8f2996b55a39e9b615ba287474bbee9e2edfc9e1e4b506f19938a066629a14fabd764
-  languageName: node
-  linkType: hard
-
-"mongoose@npm:^9.12.2":
+"mongoose@npm:9.13.2, mongoose@npm:^9.13.2":
   version: 9.13.2
   resolution: "mongoose@npm:9.13.2"
   dependencies:
