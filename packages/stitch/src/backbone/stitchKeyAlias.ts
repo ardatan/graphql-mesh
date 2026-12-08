@@ -1,4 +1,11 @@
-import { Kind, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
+import {
+  isObjectType,
+  isTypeSubTypeOf,
+  Kind,
+  type FragmentDefinitionNode,
+  type GraphQLSchema,
+  type SelectionSetNode,
+} from 'graphql';
 
 /**
  * Planner-injected merge-key aliases use `__stitch_key_<field>_<n>` when the
@@ -37,6 +44,36 @@ function stitchKeyMapOf(obj: object): StitchKeyMap {
 }
 
 /**
+ * Whether a typed fragment applies to this result object. Untyped fragments
+ * always apply. Without `__typename` or schema we cannot gate (same as
+ * leafResponseKeysFromSelection) and visit all selections.
+ */
+function fragmentAppliesToObject(
+  schema: GraphQLSchema | undefined,
+  typeConditionName: string | undefined,
+  obj: Record<string, any>,
+): boolean {
+  if (typeConditionName == null) {
+    return true;
+  }
+  const runtimeTypeName = typeof obj.__typename === 'string' ? obj.__typename : undefined;
+  if (runtimeTypeName == null || schema == null) {
+    return true;
+  }
+  if (runtimeTypeName === typeConditionName) {
+    return true;
+  }
+  const runtime = schema.getType(runtimeTypeName);
+  const condition = schema.getType(typeConditionName);
+  return (
+    runtime != null &&
+    condition != null &&
+    isObjectType(runtime) &&
+    isTypeSubTypeOf(schema, runtime, condition)
+  );
+}
+
+/**
  * Walk result data parallel to the hop selectionSet and record planner-injected
  * `__stitch_key_*` values under {@link STITCH_KEY_VALUES}.
  */
@@ -44,6 +81,7 @@ export function stampStitchKeyAliases(
   value: unknown,
   selectionSet: SelectionSetNode | undefined,
   fragments?: Record<string, FragmentDefinitionNode>,
+  schema?: GraphQLSchema,
   seenSpreads?: Set<string>,
 ): void {
   if (value == null || selectionSet == null) {
@@ -51,7 +89,7 @@ export function stampStitchKeyAliases(
   }
   if (Array.isArray(value)) {
     for (const item of value) {
-      stampStitchKeyAliases(item, selectionSet, fragments, seenSpreads);
+      stampStitchKeyAliases(item, selectionSet, fragments, schema, seenSpreads);
     }
     return;
   }
@@ -67,12 +105,15 @@ export function stampStitchKeyAliases(
         stitchKeyMapOf(obj)[sel.name.value] = obj[responseKey];
       }
       if (sel.selectionSet != null && obj[responseKey] != null) {
-        stampStitchKeyAliases(obj[responseKey], sel.selectionSet, fragments, seen);
+        stampStitchKeyAliases(obj[responseKey], sel.selectionSet, fragments, schema, seen);
       }
       continue;
     }
     if (sel.kind === Kind.INLINE_FRAGMENT) {
-      stampStitchKeyAliases(obj, sel.selectionSet, fragments, seen);
+      if (!fragmentAppliesToObject(schema, sel.typeCondition?.name.value, obj)) {
+        continue;
+      }
+      stampStitchKeyAliases(obj, sel.selectionSet, fragments, schema, seen);
       continue;
     }
     if (sel.kind === Kind.FRAGMENT_SPREAD && fragments) {
@@ -84,8 +125,11 @@ export function stampStitchKeyAliases(
       if (!frag) {
         continue;
       }
+      if (!fragmentAppliesToObject(schema, frag.typeCondition.name.value, obj)) {
+        continue;
+      }
       seen.add(name);
-      stampStitchKeyAliases(obj, frag.selectionSet, fragments, seen);
+      stampStitchKeyAliases(obj, frag.selectionSet, fragments, schema, seen);
     }
   }
 }

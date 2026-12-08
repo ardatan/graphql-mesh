@@ -1780,7 +1780,7 @@ function mergeEntityIntoParent(
 ): void {
   mergeEntityIntoParentOne(parent, resolverResult, schema, subschema);
   if (hopSelectionSet) {
-    stampStitchKeyAliases(parent, hopSelectionSet, ctx?.fragments);
+    stampStitchKeyAliases(parent, hopSelectionSet, ctx?.fragments, schema);
   }
   const forksMap = ctx?.entityForks;
   if (!forksMap) {
@@ -1796,7 +1796,7 @@ function mergeEntityIntoParent(
     seen.add(fork);
     mergeEntityIntoParentOne(fork, resolverResult, schema, subschema);
     if (hopSelectionSet) {
-      stampStitchKeyAliases(fork, hopSelectionSet, ctx?.fragments);
+      stampStitchKeyAliases(fork, hopSelectionSet, ctx?.fragments, schema);
     }
     const next = forksMap.get(fork);
     if (next?.length) {
@@ -3823,7 +3823,12 @@ function executeFetchNode(
           ctx.data[responseKey] = annotated;
         }
         if (rootFieldNode.selectionSet) {
-          stampStitchKeyAliases(ctx.data[responseKey], rootFieldNode.selectionSet, ctx.fragments);
+          stampStitchKeyAliases(
+            ctx.data[responseKey],
+            rootFieldNode.selectionSet,
+            ctx.fragments,
+            ctx.schema,
+          );
         }
         // Root Query results (users / topProducts) share entity IDs with later
         // nested stubs — seed reuse so overlapping `_entities` hops skip HTTP.
