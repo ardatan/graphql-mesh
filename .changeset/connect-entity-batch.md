@@ -5,9 +5,9 @@
 '@graphql-tools/stitch': patch
 ---
 
-Connect entity `$batch`: real list batching for type-level `@connect` entity refs (not key dedup).
+Connect entity `$batch`: real list batching for type-level `@connect` entity refs (not per-key GET dedup).
 
-When HTTP mappings use `$batch` (path, `queryParams`, `body`, or header `value`), Mesh coalesces same-tick `resolveReference` / stub fills into one HTTP call whose mappings see the full representation list via `vars.batch` / `projectBatchVar` (example: `queryParams: "id: $batch.id"` becomes `?id=1&id=2`). `batch: { maxSize: N }` chunks that list. List `selection` is rematched by the `$batch` key fields; missing keys yield `null`. DataLoader is only the coalesce scheduler (`cache: false`); it does not replace list batching with per-key GETs.
+When HTTP mappings use `$batch` (path, `queryParams`, `body`, or header `value`), Mesh coalesces same-tick `resolveReference` / stub fills into one HTTP call. `$batch` mappings see unique-by-key representations (`vars.batch` / `projectBatchVar`); duplicate stubs still rematch to the same row. `batch: { maxSize: N }` chunks that list. List `selection` is rematched by the `$batch` key fields. DataLoader only schedules same-tick coalesce (`cache: false`).
 
 Type-level `$this` path templates (example: `GET: "/products/{$this.id}"`) stay N HTTP calls for N distinct refs. Mixing `$batch` with `$this`, field-level `$batch`, or keys absent from `selection` is rejected. `$batch` no longer falls back to `$this` when `vars.batch` is missing.
 

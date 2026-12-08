@@ -5,10 +5,38 @@ import {
   handleMaybePromise,
   iterateAsync,
 } from '@whatwg-node/promise-helpers';
-import { rematchEntityBatchResults } from './rematch.js';
+import { entityBatchIdentityKey, rematchEntityBatchResults } from './rematch.js';
 
 /** Root marker: type-level batch execute passes representations via this symbol. */
 export const MESH_CONNECT_ENTITY_BATCH = Symbol.for('mesh.connect.entityBatch');
+
+/**
+ * Keep first representation per key for the HTTP `$batch` payload. Duplicate
+ * refs still rematch from the full chunk (same row reused).
+ */
+function uniqueRepresentationsByKey(
+  reps: readonly Record<string, any>[],
+  keyPaths: readonly string[],
+): Record<string, any>[] {
+  if (!keyPaths.length) {
+    return reps.slice();
+  }
+  const out: Record<string, any>[] = [];
+  const seen = new Set<string>();
+  for (const rep of reps) {
+    const key = entityBatchIdentityKey(rep, keyPaths);
+    if (key == null) {
+      out.push(rep);
+      continue;
+    }
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    out.push(rep);
+  }
+  return out;
+}
 
 /** Field resolver used to run one Connect HTTP for a batch of representations. */
 export type EntityBatchFieldResolveFn = (
@@ -74,10 +102,11 @@ export function createEntityBatchResolveReference(opts: {
                 iterateAsync(chunks, chunk => {
                   const chunkOffset = offset;
                   offset += chunk.length;
+                  const httpChunk = uniqueRepresentationsByKey(chunk, keyPaths);
                   return handleMaybePromise(
                     () =>
                       resolve(
-                        { [MESH_CONNECT_ENTITY_BATCH]: chunk },
+                        { [MESH_CONNECT_ENTITY_BATCH]: httpChunk },
                         {},
                         context,
                         info,

@@ -50,8 +50,8 @@ export function entityBatchIdentityKey(
 
 /**
  * Match a batch `selection` list to requested entity references by key fields.
- * Missing keys yield `null` (nullable entity slot). Duplicate response rows for
- * the same key consume in response order against duplicate refs.
+ * Missing keys yield `null` (nullable entity slot). Multiple response rows for
+ * the same key consume in order; a single row is reused for duplicate refs.
  */
 export function rematchEntityBatchResults(
   representations: readonly Record<string, any>[],
@@ -95,6 +95,11 @@ export function rematchEntityBatchResults(
     const list = buckets.get(key);
     if (!list?.length) {
       return null;
+    }
+    // One row for a key: reuse for every duplicate stub (Connectors entity fill).
+    // Several rows: assign in response order.
+    if (list.length === 1) {
+      return list[0];
     }
     return list.shift() ?? null;
   });

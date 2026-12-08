@@ -5,7 +5,7 @@ schema @source(name:"FHIR" http:{baseURL:"{$env.FHIR_BASE}"}) @link(url:"https:/
 directive @regexp(subgraph:String pattern:String) repeatable on SCALAR
 directive @typescript(subgraph:String
 type:String) repeatable on SCALAR | ENUM
-directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection) repeatable on FIELD_DEFINITION | OBJECT
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
 directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 directive @resolveTo(requiredSelectionSet:String sourceName:String sourceTypeName:String sourceFieldName:String subgraph:String coordinate:String sourceSelectionSet:String sourceArgs:ResolveToSourceArgs args:ResolveToSourceArgs keyField:String keysArg:String valueKeyField:String pubsubTopic:String filterBy:String additionalArgs:ResolveToSourceArgs result:String resultSelection:JSONSelection resultType:String) on FIELD_DEFINITION
@@ -1618,6 +1618,7 @@ scalar URLPathTemplate
 input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
 scalar JSONSelection
 input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
 input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 scalar ResolveToSourceArgs
 

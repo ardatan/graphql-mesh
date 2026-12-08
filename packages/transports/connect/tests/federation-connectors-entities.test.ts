@@ -572,6 +572,63 @@ describe('Federation Connectors entities / virtual', () => {
     });
   });
 
+  it('uniques repeated $batch keys on the upstream URL and rematches duplicate stubs', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "ecom", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        _placeholder: String
+      }
+
+      type Product
+        @key(fields: "id")
+        @connect(
+          source: "ecom"
+          http: { GET: "/products", queryParams: "id: $batch.id" }
+          selection: "id name"
+        ) {
+        id: ID!
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([{ id: '1', name: 'One' }]);
+      }) as any,
+    });
+
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($representations: [_Any!]!) {
+          _entities(representations: $representations) {
+            ... on Product {
+              id
+              name
+            }
+          }
+        }
+      `),
+      variableValues: {
+        representations: [
+          { __typename: 'Product', id: '1' },
+          { __typename: 'Product', id: '1' },
+          { __typename: 'Product', id: 'missing' },
+        ],
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(urls).toEqual(['https://api.example.com/products?id=1&id=missing']);
+    expect(result.data).toEqual({
+      _entities: [{ id: '1', name: 'One' }, { id: '1', name: 'One' }, null],
+    });
+  });
+
   it('batches type-level $batch.queryParams into one HTTP and rematches by key', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `

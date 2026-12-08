@@ -4945,6 +4945,16 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@e2e/connect-entity-batch@workspace:e2e/connect-entity-batch":
+  version: 0.0.0-use.local
+  resolution: "@e2e/connect-entity-batch@workspace:e2e/connect-entity-batch"
+  dependencies:
+    "@graphql-hive/gateway": "npm:^3.0.0"
+    "@graphql-mesh/compose-cli": "workspace:*"
+    graphql: "npm:17.1.0"
+  languageName: unknown
+  linkType: soft
+
 "@e2e/connect-queryparams@workspace:e2e/connect-queryparams":
   version: 0.0.0-use.local
   resolution: "@e2e/connect-queryparams@workspace:e2e/connect-queryparams"
