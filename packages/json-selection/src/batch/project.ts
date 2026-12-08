@@ -2,11 +2,14 @@
  * When `$batch` is a list of parent / entity objects, `$batch.field` collects that
  * field from each item (Connectors entity batch + `@resolveTo` batch hops).
  * Nested paths (`$batch.organization.id`) keep projecting per representation.
- * `JSON.stringify($batch)` uses a real array via `toJSON` so own `length` fields
- * do not collapse the serialized list.
+ * `JSON.stringify($batch)` should go through `materializeBatchProxies` (HTTP body
+ * path) so own `length` / `toJSON` fields do not collapse the serialized list.
  */
+
+const batchProxyTargets = new WeakMap<object, Record<string, any>[]>();
+
 export function projectBatchVar(parents: Record<string, any>[]): Record<string, any> {
-  return new Proxy(parents, {
+  const proxy = new Proxy(parents, {
     get(target, prop, receiver) {
       if (typeof prop === 'symbol') {
         return Reflect.get(target, prop, receiver);
@@ -27,8 +30,7 @@ export function projectBatchVar(parents: Record<string, any>[]): Record<string, 
           }
           return projectBatchContinuation(out);
         }
-        // Whole-batch stringify only: materialize a real array so own `length`
-        // fields do not collapse `JSON.stringify($batch)` to `[]`.
+        // Whole-batch stringify helper when items do not own `toJSON`.
         if (prop === 'toJSON') {
           return () => target.slice();
         }
@@ -45,6 +47,35 @@ export function projectBatchVar(parents: Record<string, any>[]): Record<string, 
       return Reflect.get(target, prop, receiver);
     },
   }) as unknown as Record<string, any>;
+  batchProxyTargets.set(proxy as object, parents);
+  return proxy;
+}
+
+/**
+ * Replace `$batch` projection proxies with real arrays (deep) so HTTP
+ * `JSON.stringify` cannot read projected `length` / non-callable `toJSON`.
+ */
+export function materializeBatchProxies(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  const target = batchProxyTargets.get(value as object);
+  if (target) {
+    return target.slice().map(item => materializeBatchProxies(item, seen));
+  }
+  if (seen.has(value as object)) {
+    return value;
+  }
+  seen.add(value as object);
+  if (Array.isArray(value)) {
+    return value.map(item => materializeBatchProxies(item, seen));
+  }
+  const record = value as Record<string, unknown>;
+  const out: Record<string, unknown> = Object.create(null);
+  for (const key of Object.keys(record)) {
+    out[key] = materializeBatchProxies(record[key], seen);
+  }
+  return out;
 }
 
 /** Continue `$batch.a.b` after projecting `a` into a per-item value list. */

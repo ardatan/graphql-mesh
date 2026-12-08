@@ -1,9 +1,54 @@
-import { deepGetPath, stableIdLikeBatchIdentity } from '@graphql-mesh/json-selection';
+import {
+  getNamedType,
+  isObjectType,
+  type GraphQLObjectType,
+  type GraphQLOutputType,
+} from 'graphql';
+import {
+  deepGetPath,
+  stableBatchArgsIdentity,
+  stableIdLikeBatchIdentity,
+} from '@graphql-mesh/json-selection';
+
+/** Key paths whose leaf GraphQL type is `ID` (unwrap NonNull/List). */
+export function collectIdKeyPaths(
+  entityType: GraphQLObjectType,
+  keyPaths: readonly string[],
+): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const path of keyPaths) {
+    if (keyPathLeafIsGraphQLId(entityType, path)) {
+      out.add(path);
+    }
+  }
+  return out;
+}
+
+function keyPathLeafIsGraphQLId(type: GraphQLObjectType, path: string): boolean {
+  const parts = path.split('.').filter(Boolean);
+  if (!parts.length) {
+    return false;
+  }
+  let current: GraphQLOutputType = type;
+  for (const part of parts) {
+    const named = getNamedType(current);
+    if (!isObjectType(named)) {
+      return false;
+    }
+    const field = named.getFields()[part];
+    if (!field) {
+      return false;
+    }
+    current = field.type;
+  }
+  return getNamedType(current).name === 'ID';
+}
 
 /** Composite identity for entity-batch rematch (order-independent). */
 export function entityBatchIdentityKey(
   value: unknown,
   keyPaths: readonly string[],
+  idKeyPaths?: ReadonlySet<string>,
 ): string | undefined {
   if (!keyPaths.length) {
     return undefined;
@@ -14,8 +59,13 @@ export function entityBatchIdentityKey(
     if (v === undefined || v === null) {
       return undefined;
     }
-    // ID-like string/number only here (not shared Stitch arg identity).
-    parts.push(`${path}=${stableIdLikeBatchIdentity(v)}`);
+    // Normalize 1/"1" only for GraphQL ID leaves; other scalars stay type-distinct.
+    // When `idKeyPaths` is omitted (legacy callers), keep ID-like for every path.
+    const identity =
+      idKeyPaths == null || idKeyPaths.has(path)
+        ? stableIdLikeBatchIdentity(v)
+        : stableBatchArgsIdentity(v);
+    parts.push(`${path}=${identity}`);
   }
   return parts.join('|');
 }
@@ -29,6 +79,7 @@ export function rematchEntityBatchResults(
   representations: readonly Record<string, any>[],
   selectedRows: unknown,
   keyPaths: readonly string[],
+  idKeyPaths?: ReadonlySet<string>,
 ): Array<Record<string, any> | null> {
   const rows = Array.isArray(selectedRows) ? selectedRows : [];
   if (!keyPaths.length) {
@@ -47,7 +98,7 @@ export function rematchEntityBatchResults(
     if (row == null || typeof row !== 'object' || Array.isArray(row)) {
       continue;
     }
-    const key = entityBatchIdentityKey(row, keyPaths);
+    const key = entityBatchIdentityKey(row, keyPaths, idKeyPaths);
     if (key == null) {
       continue;
     }
@@ -60,7 +111,7 @@ export function rematchEntityBatchResults(
   }
 
   return representations.map(ref => {
-    const key = entityBatchIdentityKey(ref, keyPaths);
+    const key = entityBatchIdentityKey(ref, keyPaths, idKeyPaths);
     if (key == null) {
       return null;
     }

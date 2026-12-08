@@ -29,6 +29,7 @@ import {
   evalConnectorsVarExpr,
   evalPath,
   lookupVar,
+  materializeBatchProxies,
   projectBatchVar,
   splitConnectorsMethodCall,
   type ConnectSelectionExtras,
@@ -50,6 +51,7 @@ import {
   createEntityBatchResolveReference,
   readEntityBatchRepresentations,
 } from './entityBatch/loader.js';
+import { collectIdKeyPaths } from './entityBatch/rematch.js';
 import { validateConnectEntityBatchArgs } from './entityBatch/validate.js';
 import { isFileUpload } from './isFileUpload.js';
 import { joinConnectorUrl } from './joinConnectorUrl.js';
@@ -1410,7 +1412,9 @@ function buildBody(
 ): string | undefined {
   const value = evaluateConnectBodySelection(bodySelection, vars, opts);
   if (value === undefined) return undefined;
-  return JSON.stringify(value);
+  // Materialize `$batch` proxies before stringify so own `length` + `toJSON`
+  // parent fields cannot collapse the serialized array to `[]`.
+  return JSON.stringify(materializeBatchProxies(value));
 }
 
 export function addConnectFieldResolver(
@@ -2314,11 +2318,15 @@ export function processConnectDirectives(
               typeof connectArgs.batch?.maxSize === 'number'
                 ? connectArgs.batch.maxSize
                 : undefined;
+            const idKeyPaths = isObjectType(type)
+              ? collectIdKeyPaths(type, keyPaths)
+              : new Set<string>();
             setTypeResolveReference(
               type,
               createEntityBatchResolveReference({
                 resolve: (root, args, context, info) => resolve(root, args, context, info),
                 keyPaths,
+                idKeyPaths,
                 maxSize,
               }),
             );

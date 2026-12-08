@@ -5,7 +5,7 @@ export {
   pubSubSelectionExtras,
   toPubSubTopicKey,
 } from './pubsub-directive-args.js';
-export { projectBatchVar } from './batch/project.js';
+export { materializeBatchProxies, projectBatchVar } from './batch/project.js';
 export { stableBatchArgsIdentity, stableIdLikeBatchIdentity } from './batch/identity.js';
 export {
   BatchSettingsInput,

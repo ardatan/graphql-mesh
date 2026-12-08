@@ -2,6 +2,7 @@
  * Output field paths a Connectors `selection` produces (aliases and nesting).
  * `id: product_id` → `id`; `product_id: id` → `product_id`; `store { id }` → `store.id`.
  * Dotted sources after an alias (`product_id: data.id`) do not invent an `id` output.
+ * Root JSON paths (`$.data { id }`) unwrap the response only; outputs stay `id`.
  */
 export function connectSelectionOutputPaths(selection: string | undefined): string[] {
   if (!selection?.trim()) {
@@ -31,6 +32,34 @@ function collectOutputLeafPaths(body: string, prefix: string[]): string[][] {
     }
     if (i >= body.length) {
       break;
+    }
+    // Line comments in community fixtures (`# https://...`).
+    if (body[i] === '#') {
+      while (i < body.length && body[i] !== '\n') {
+        i++;
+      }
+      continue;
+    }
+    // `$.data { id name }` / `$ { id }`: response path, not an output prefix.
+    if (body[i] === '$') {
+      i = consumeSelectionSourceExpr(body, i);
+      while (i < body.length && /\s/.test(body[i]!)) {
+        i++;
+      }
+      if (body[i] === '{') {
+        i++;
+        let depth = 1;
+        const innerStart = i;
+        while (i < body.length && depth > 0) {
+          if (body[i] === '{') depth++;
+          else if (body[i] === '}') depth--;
+          i++;
+        }
+        paths.push(
+          ...collectOutputLeafPaths(body.slice(innerStart, Math.max(innerStart, i - 1)), prefix),
+        );
+      }
+      continue;
     }
     const nameMatch = /^([A-Za-z_][\w]*)/.exec(body.slice(i));
     if (!nameMatch) {
@@ -79,7 +108,10 @@ function collectOutputLeafPaths(body: string, prefix: string[]): string[][] {
   return paths;
 }
 
-/** Skip `data.id`, `$status`, `$->get("x")`-like sources after an alias colon. */
+/**
+ * Skip source expressions after an alias colon: `data.id`, `$status`, `$["id"]`,
+ * `$->get("x")`, and bracket / method chains. Bracket contents are not outputs.
+ */
 function consumeSelectionSourceExpr(body: string, start: number): number {
   let i = start;
   if (i >= body.length) {
@@ -90,18 +122,31 @@ function consumeSelectionSourceExpr(body: string, start: number): number {
     while (i < body.length && /[A-Za-z0-9_]/.test(body[i]!)) {
       i++;
     }
+  } else if (body[i] === '"' || body[i] === "'") {
+    i = consumeQuoted(body, i);
   } else {
     const ident = /^([A-Za-z_][\w]*)/.exec(body.slice(i));
     if (!ident) {
-      return i;
+      // Bare bracket source: `["id"]` (rare); still consume so `id` is not an output.
+      if (body[i] !== '[') {
+        return i;
+      }
+    } else {
+      i += ident[1]!.length;
     }
-    i += ident[1]!.length;
   }
   while (i < body.length) {
+    if (body[i] === '[') {
+      i = consumeBracket(body, i);
+      continue;
+    }
     if (body[i] === '.') {
       i++;
       const next = /^([A-Za-z_][\w]*)/.exec(body.slice(i));
       if (!next) {
+        if (body[i] === '[') {
+          continue;
+        }
         break;
       }
       i += next[1]!.length;
@@ -121,11 +166,46 @@ function consumeSelectionSourceExpr(body: string, start: number): number {
           }
           continue;
         }
+        if (body[i] === '[') {
+          i = consumeBracket(body, i);
+          continue;
+        }
         i++;
       }
       continue;
     }
     break;
+  }
+  return i;
+}
+
+function consumeQuoted(body: string, start: number): number {
+  const quote = body[start]!;
+  let i = start + 1;
+  while (i < body.length) {
+    if (body[i] === '\\') {
+      i += 2;
+      continue;
+    }
+    if (body[i] === quote) {
+      return i + 1;
+    }
+    i++;
+  }
+  return i;
+}
+
+function consumeBracket(body: string, start: number): number {
+  let i = start + 1;
+  let depth = 1;
+  while (i < body.length && depth > 0) {
+    if (body[i] === '"' || body[i] === "'") {
+      i = consumeQuoted(body, i);
+      continue;
+    }
+    if (body[i] === '[') depth++;
+    else if (body[i] === ']') depth--;
+    i++;
   }
   return i;
 }

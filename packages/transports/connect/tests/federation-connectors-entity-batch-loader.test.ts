@@ -291,4 +291,65 @@ describe('Federation Connectors entity $batch loader', () => {
     `;
     expect(() => processConnectDirectives(buildSchema(sdl), {})).toThrow(/\$batch and \$this/);
   });
+
+  it('does not coalesce concurrent executes that reuse one contextValue', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "ecom", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        _placeholder: String
+      }
+
+      type Product
+        @key(fields: "id")
+        @connect(
+          source: "ecom"
+          http: { GET: "/products", queryParams: "id: $batch.id" }
+          selection: "id name"
+        ) {
+        id: ID!
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        const id = new URL(String(url)).searchParams.get('id')!;
+        return Response.json([{ id, name: `n-${id}` }]);
+      }) as any,
+    });
+    const document = parse(/* GraphQL */ `
+      query ($reps: [_Any!]!) {
+        _entities(representations: $reps) {
+          ... on Product {
+            id
+            name
+          }
+        }
+      }
+    `);
+
+    const sharedContext = {};
+    await Promise.all([
+      execute({
+        schema,
+        document,
+        contextValue: sharedContext,
+        variableValues: { reps: [{ __typename: 'Product', id: '1' }] },
+      }),
+      execute({
+        schema,
+        document,
+        contextValue: sharedContext,
+        variableValues: { reps: [{ __typename: 'Product', id: '2' }] },
+      }),
+    ]);
+    expect(urls).toHaveLength(2);
+    expect(urls.some(u => u.includes('id=1'))).toBe(true);
+    expect(urls.some(u => u.includes('id=2'))).toBe(true);
+  });
 });

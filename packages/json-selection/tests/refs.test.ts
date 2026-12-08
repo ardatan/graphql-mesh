@@ -1,5 +1,5 @@
 import { stableBatchArgsIdentity, stableIdLikeBatchIdentity } from '../src/batch/identity.js';
-import { projectBatchVar } from '../src/batch/project.js';
+import { materializeBatchProxies, projectBatchVar } from '../src/batch/project.js';
 import { chunkByMaxSize, validateBatchMaxSize } from '../src/batch/settings.js';
 import { collectConnectHttpMappingStrings } from '../src/connect/httpMappings.js';
 import { deepGetPath } from '../src/path/deepGet.js';
@@ -100,6 +100,27 @@ describe('batchFieldPathsFromJsonSelection + projectBatchVar', () => {
       { id: 'b' },
     ]);
   });
+
+  it('materializes whole batch when items own both length and toJSON', () => {
+    const batch = projectBatchVar([
+      { id: 'a', length: 10, toJSON: 'alpha' },
+      { id: 'b', length: 20, toJSON: 'beta' },
+    ]);
+    expect(
+      lookupVar('$batch.length', { args: {}, thisValue: {}, env: {}, context: {}, batch }),
+    ).toEqual([10, 20]);
+    expect(
+      lookupVar('$batch.toJSON', { args: {}, thisValue: {}, env: {}, context: {}, batch }),
+    ).toEqual(['alpha', 'beta']);
+    // Direct stringify of the proxy collapses via projected length; HTTP path materializes.
+    expect(JSON.parse(JSON.stringify({ inputs: batch }))).toEqual({ inputs: [] });
+    expect(JSON.parse(JSON.stringify({ inputs: materializeBatchProxies(batch) }))).toEqual({
+      inputs: [
+        { id: 'a', length: 10, toJSON: 'alpha' },
+        { id: 'b', length: 20, toJSON: 'beta' },
+      ],
+    });
+  });
 });
 
 describe('preferBatchLeafPaths + selection output paths', () => {
@@ -115,8 +136,16 @@ describe('preferBatchLeafPaths + selection output paths', () => {
     expect(selectionIncludesOutputPath('product_id: id name', 'id')).toBe(false);
     expect(selectionIncludesOutputPath('product_id: data.id name', 'id')).toBe(false);
     expect(selectionIncludesOutputPath('product_id: data.id name', 'product_id')).toBe(true);
+    expect(selectionIncludesOutputPath('product_id: $["id"] name', 'id')).toBe(false);
+    expect(selectionIncludesOutputPath('product_id: $["id"] name', 'product_id')).toBe(true);
+    expect(selectionIncludesOutputPath("product_id: $['id'] name", 'id')).toBe(false);
     expect(selectionIncludesOutputPath('product { id }', 'id')).toBe(false);
     expect(selectionIncludesOutputPath('product { id }', 'product.id')).toBe(true);
+    // `$.data { id }` unwraps JSON only; entity output path is still `id`.
+    expect(selectionIncludesOutputPath('$.data { id name }', 'id')).toBe(true);
+    expect(selectionIncludesOutputPath('$.data { id name }', 'data.id')).toBe(false);
+    expect(selectionIncludesOutputPath('items: $.data { id }', 'items.id')).toBe(true);
+    expect(selectionIncludesOutputPath('items: $.data { id }', 'id')).toBe(false);
   });
 });
 
