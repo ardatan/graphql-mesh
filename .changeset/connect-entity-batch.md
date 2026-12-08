@@ -5,14 +5,14 @@
 '@graphql-tools/stitch': patch
 ---
 
-Connect entity `$batch`: coalesce type-level `@connect` entity refs into one HTTP call, key-based rematch, shared `projectBatchVar`, and `batch.maxSize` / composition checks.
+Connect entity `$batch`: real list batching for type-level `@connect` entity refs (not key dedup).
 
-Type-level `@connect` mappings may use `$batch` in path, `queryParams`, `body`, and headers. Mesh groups `resolveReference` / stub fills for that type into one request (chunked by `batch: { maxSize }`), sets `vars.batch` (no `$this` fallback), keeps list `selection` results, and rematches rows by the `$batch` key fields. Missing keys yield `null`. Mixing `$batch` with `$this`, field-level `$batch`, or keys absent from `selection` is rejected at process / composition time.
+When HTTP mappings use `$batch` (path, `queryParams`, `body`, or header `value`), Mesh coalesces same-tick `resolveReference` / stub fills into one HTTP call whose mappings see the full representation list via `vars.batch` / `projectBatchVar` (example: `queryParams: "id: $batch.id"` becomes `?id=1&id=2`). `batch: { maxSize: N }` chunks that list. List `selection` is rematched by the `$batch` key fields; missing keys yield `null`. DataLoader is only the coalesce scheduler (`cache: false`); it does not replace list batching with per-key GETs.
 
-`projectBatchVar` / `batchFieldPathsFromJsonSelection` live in `@graphql-mesh/json-selection`; stitch `@resolveTo` reuses them.
+Type-level `$this` path templates (example: `GET: "/products/{$this.id}"`) stay N HTTP calls for N distinct refs. Mixing `$batch` with `$this`, field-level `$batch`, or keys absent from `selection` is rejected. `$batch` no longer falls back to `$this` when `vars.batch` is missing.
 
-OData `POST /$batch` coalescing is unchanged.
+`projectBatchVar` / `batchFieldPathsFromJsonSelection` live in `@graphql-mesh/json-selection`; stitch `@resolveTo` reuses them. OData `POST /$batch` coalescing is unchanged.
 
 ### Migration
 
-0.x minor. Schemas that accidentally used `$batch.id` on type `@connect` while relying on `$this` fallback now need either `$this` (N+1 per entity) or a real batch endpoint plus list `selection` that includes the key fields. Add `batch: { maxSize: N }` when the upstream limits page size.
+0.x minor. Schemas that accidentally used `$batch.id` while relying on `$this` fallback need either `$this` (N HTTP per entity) or a real batch endpoint plus list `selection` that includes the key fields. Add `batch: { maxSize: N }` when the upstream limits page size. `entity: true` is not required for type-level `$batch` (that flag is Query-field entity resolvers only).

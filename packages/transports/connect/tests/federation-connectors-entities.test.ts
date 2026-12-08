@@ -504,6 +504,74 @@ describe('Federation Connectors entities / virtual', () => {
     ]);
   });
 
+  it('type-level $this.id still does one HTTP per distinct entity ref (N+1, not batch)', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "ecom", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        _placeholder: String
+      }
+
+      type Product
+        @key(fields: "id")
+        @connect(
+          source: "ecom"
+          http: { GET: "/products/{$this.id}" }
+          selection: "id name"
+        ) {
+        id: ID!
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        const id = String(url).split('/').pop()!;
+        return Response.json({ id, name: `n-${id}` });
+      }) as any,
+    });
+
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($representations: [_Any!]!) {
+          _entities(representations: $representations) {
+            ... on Product {
+              id
+              name
+            }
+          }
+        }
+      `),
+      variableValues: {
+        representations: [
+          { __typename: 'Product', id: '1' },
+          { __typename: 'Product', id: '2' },
+          { __typename: 'Product', id: '3' },
+        ],
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    // Distinct keys: three path-templated GETs (no list queryParams). Same-key
+    // resolveReference calls in one tick are not coalesced into a batch endpoint.
+    expect(urls).toEqual([
+      'https://api.example.com/products/1',
+      'https://api.example.com/products/2',
+      'https://api.example.com/products/3',
+    ]);
+    expect(result.data).toEqual({
+      _entities: [
+        { id: '1', name: 'n-1' },
+        { id: '2', name: 'n-2' },
+        { id: '3', name: 'n-3' },
+      ],
+    });
+  });
+
   it('batches type-level $batch.queryParams into one HTTP and rematches by key', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `
