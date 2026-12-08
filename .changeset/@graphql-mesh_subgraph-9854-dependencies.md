@@ -1,8 +1,0 @@
----
-"@graphql-mesh/subgraph": patch
----
-dependencies updates:
-  - Updated dependency [`@graphql-mesh/transport-common@^2.0.1` ↗︎](https://www.npmjs.com/package/@graphql-mesh/transport-common/v/2.0.1) (from `^2.0.0`, in `dependencies`)
-  - Updated dependency [`@graphql-mesh/transport-connect@^0.13.0` ↗︎](https://www.npmjs.com/package/@graphql-mesh/transport-connect/v/0.13.0) (from `^0.12.4`, in `dependencies`)
-  - Updated dependency [`@graphql-mesh/types@^0.108.0` ↗︎](https://www.npmjs.com/package/@graphql-mesh/types/v/0.108.0) (from `^0.107.3`, in `dependencies`)
-  - Updated dependency [`@graphql-mesh/utils@^0.108.0` ↗︎](https://www.npmjs.com/package/@graphql-mesh/utils/v/0.108.0) (from `^0.107.3`, in `dependencies`)
