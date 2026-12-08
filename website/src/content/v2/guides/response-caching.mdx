@@ -18,8 +18,9 @@ This guide covers Hive Gateway (see <ApiRef name="hive-gateway" />).
 
 ## Turn it on
 
-Enable `responseCaching` in the gateway config. The gateway also needs a cache storage; without one
-the plugin fails at startup with "Response Cache is enabled, but no cache is configured".
+`responseCaching` in the gateway config turns the feature on. The gateway also needs a cache
+storage; without one the plugin fails at startup with "Response Cache is enabled, but no cache is
+configured".
 
 ```ts
 import { defineConfig } from '@graphql-hive/gateway'
@@ -126,8 +127,8 @@ extend it. To cache `Product` for 60 seconds and `Product.price` for 5, a respon
 
 ### Scope and sessions
 
-By default every caller shares the same cached response. Set `session` to cache per caller or per
-group, for example from a verified header:
+By default every caller shares the same cached response. `session` caches per caller or per group,
+for example from a verified header:
 
 ```ts
 import { defineConfig } from '@graphql-hive/gateway'
@@ -150,18 +151,18 @@ a `PRIVATE` interface field. With a session, the response is cached per session.
 **Standalone Envelop plugin.** This enforcement is in the Mesh response cache plugin that Hive
 Gateway runs. The standalone `@envelop/response-cache` plugin, used without the Mesh plugin (checked
 with 10.0.1), still checks response keys for `PRIVATE`. There, an aliased `PRIVATE` field such as
-`{ product { id secret: costPrice } }` can be cached with no session and served to other callers. If
-you use that plugin on its own, return a non-null `session` that is unique per viewer for
-viewer-dependent data, so entries are never shared.
+`{ product { id secret: costPrice } }` can be cached with no session and served to other callers. On
+that plugin alone, a non-null `session` that is unique per viewer keeps viewer-dependent data from
+being shared across callers.
 
 <Callout type="warning">
   If you run a shared persistent cache such as Redis and upgraded from an older plugin version,
   entries that older instances wrote for `PRIVATE` fields can still be served until they expire.
-  Stop the old instances and flush the `response-cache:*` entries before serving traffic with the
-  upgraded ones.
+  Old instances need to stop and the `response-cache:*` entries need a flush before upgraded
+  instances serve traffic.
 </Callout>
 
-## Keep it in the supergraph
+## Keeping it in the supergraph
 
 For the gateway to see the directive, each subgraph links it from the `cache` spec, lists it in
 `@composeDirective`, and declares the directive and the `CacheControlScope` enum exactly as printed
