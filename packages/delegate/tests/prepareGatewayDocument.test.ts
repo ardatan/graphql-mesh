@@ -730,4 +730,89 @@ describe('prepareGatewayDocument', () => {
       },
     });
   });
+
+  // https://github.com/ardatan/graphql-mesh/issues/9902
+  // Directives apply per selection (CollectFields). An unconditional sibling must
+  // not be dropped just because a conditional copy of the same field was already added.
+  describe('skip/include sibling selections (#9902)', () => {
+    const sdl = /* GraphQL */ `
+      type O1 {
+        f0: String
+        other: String
+      }
+      type Query {
+        q0: O1
+      }
+    `;
+
+    function delegationContextFor(schema: ReturnType<typeof makeExecutableSchema>) {
+      return {
+        subschema: schema,
+        targetSchema: schema,
+        operation: 'query' as const,
+        transformedSchema: schema,
+        returnType: schema.getQueryType()!,
+        info: {
+          fieldName: 'q0',
+          fieldNodes: [],
+          returnType: schema.getType('O1')! as GraphQLNamedOutputType,
+          parentType: schema.getQueryType()!,
+          schema,
+          fragments: {},
+          variableValues: {},
+        } as any,
+      } as DelegationContext;
+    }
+
+    it('keeps unconditional f0 when a @skip sibling was selected first', () => {
+      const schema = makeExecutableSchema({ typeDefs: sdl });
+      const prepared = prepareGatewayDocument(
+        parse('{ q0 { f0 @skip(if: true) f0 } }'),
+        delegationContextFor(schema),
+      );
+      expect(print(prepared)).toBeSimilarGqlDoc(/* GraphQL */ `
+        {
+          q0 {
+            f0 @skip(if: true)
+            f0
+          }
+        }
+      `);
+    });
+
+    it('keeps unconditional f0 across duplicate root fields with @include(if: false)', () => {
+      const schema = makeExecutableSchema({ typeDefs: sdl });
+      const prepared = prepareGatewayDocument(
+        parse('{ q0 { f0 @include(if: false) other } q0 { f0 } }'),
+        delegationContextFor(schema),
+      );
+      expect(print(prepared)).toBeSimilarGqlDoc(/* GraphQL */ `
+        {
+          q0 {
+            f0 @include(if: false)
+            other
+          }
+          q0 {
+            f0
+          }
+        }
+      `);
+    });
+
+    it('keeps unconditional f0 when @skip uses a variable', () => {
+      const schema = makeExecutableSchema({ typeDefs: sdl });
+      const prepared = prepareGatewayDocument(
+        parse('query ($s: Boolean!) { q0 { f0 @skip(if: $s) f0 } }'),
+        delegationContextFor(schema),
+      );
+      expect(print(prepared)).toBeSimilarGqlDoc(/* GraphQL */ `
+        query ($s: Boolean!) {
+          q0 {
+            f0 @skip(if: $s)
+            f0
+          }
+        }
+      `);
+    });
+  });
 });

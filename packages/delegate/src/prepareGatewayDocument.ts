@@ -554,6 +554,9 @@ function fieldDirectivesCover(existing: FieldNode, incoming: FieldNode): boolean
   const incomingDirs = incoming.directives;
   const incomingLen = incomingDirs?.length ?? 0;
   const existingLen = existingDirs?.length ?? 0;
+  // Directives apply per selection (CollectFields). Treating name+alias alone as
+  // "already selected" drops an unconditional sibling when a @skip/@include copy
+  // was added first, and the subschema then returns null for that field (#9902).
   // Unconditional existing covers conditional incoming; conditional existing
   // does not cover unconditional incoming. Identical directive sets cover.
   if (incomingLen === 0) {

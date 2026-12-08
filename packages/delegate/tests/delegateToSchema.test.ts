@@ -1,11 +1,20 @@
-import { graphql, OperationTypeNode, parse, print, validate } from 'graphql';
+import {
+  buildSchema,
+  execute,
+  graphql,
+  OperationTypeNode,
+  parse,
+  print,
+  validate,
+  type GraphQLSchema,
+} from 'graphql';
 import _ from 'lodash';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { stitchSchemas } from '@graphql-tools/stitch';
 import { asArray, isAsyncIterable, mergeDeep, type ExecutionResult } from '@graphql-tools/utils';
 import { FilterRootFields, RenameRootFields, wrapSchema } from '@graphql-tools/wrap';
-import { delegateToSchema } from '../src/delegateToSchema.js';
+import { createDefaultExecutor, delegateToSchema } from '../src/delegateToSchema.js';
 import { Subschema, type DelegationContext } from '../src/index.js';
 
 function assertSome<T>(input: T): asserts input is Exclude<T, null | undefined> {
@@ -549,6 +558,64 @@ describe('delegateToSchema', () => {
       data: { users: [{ name: 'ABC' }, { name: 'DEF' }] },
     });
   });
+
+  // https://github.com/ardatan/graphql-mesh/issues/9902
+  describe('skip/include sibling field selections (#9902)', () => {
+    const sdl = /* GraphQL */ `
+      type O1 {
+        f0: String
+        other: String
+      }
+      type Query {
+        q0: O1
+      }
+    `;
+
+    function makeInner(): GraphQLSchema {
+      const real = buildSchema(sdl);
+      real.getQueryType()!.getFields().q0.resolve = () => ({ id: 'parent' });
+      (real.getType('O1') as any).getFields().f0.resolve = (src: any) => 'value-from-' + src.id;
+      (real.getType('O1') as any).getFields().other.resolve = () => 'other';
+      return real;
+    }
+
+    function makeOuter(inner: GraphQLSchema) {
+      const exec = createDefaultExecutor(inner);
+      return makeExecutableSchema({
+        typeDefs: sdl,
+        resolvers: {
+          Query: {
+            q0: (_root: any, _args: any, context: any, info: any) =>
+              delegateToSchema({
+                schema: {
+                  schema: inner,
+                  executor: exec,
+                },
+                operation: 'query' as OperationTypeNode,
+                fieldName: 'q0',
+                context,
+                info,
+              }),
+          },
+        },
+      });
+    }
+
+    it.each([
+      '{ q0 { f0 @skip(if: true) f0 } }',
+      '{ q0 { f0 @include(if: false) other } q0 { f0 } }',
+      'query ($s: Boolean!) { q0 { f0 @skip(if: $s) f0 } }',
+    ])('%s matches direct schema execution', async query => {
+      const inner = makeInner();
+      const outer = makeOuter(inner);
+      const variableValues = { s: true };
+      const document = parse(query);
+      const delegated = await execute({ schema: outer, document, variableValues });
+      const direct = await execute({ schema: inner, document, variableValues });
+      expect(delegated).toEqual(direct);
+    });
+  });
+
   describe('variable default values in conditional directives', () => {
     const getDataTypeDefs = /* GraphQL */ `
       type Query {
