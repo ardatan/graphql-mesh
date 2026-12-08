@@ -14,6 +14,7 @@ import {
   type GraphQLOutputType,
   type GraphQLUnionType,
 } from 'graphql';
+import type { JSONSchemaObject } from 'json-machete';
 import { type Logger } from '@graphql-hive/logger';
 import {
   formatEntityStubSelection,
@@ -606,6 +607,13 @@ function oneOfBranchInputFieldName(branch: { title?: string } | undefined): stri
  * URL keys keep the original OpenAPI property name; value paths use the
  * GraphQL-sanitized field name (and oneOf branch wrapper when present).
  */
+/**
+ * Property → `$args` path pairs for object / `@oneOf` / `anyOf` args (one level).
+ * URL keys keep the original OpenAPI property name; value paths use the
+ * GraphQL-sanitized field name (and oneOf branch wrapper when present).
+ * Nested object leaves inside oneOf/deepObject use `collectDeepObjectEntries` /
+ * `collectOneOfDeepObjectEntries` instead.
+ */
 function collectPropertyPaths(
   argName: string,
   argSchema: { properties?: Record<string, unknown>; anyOf?: any[]; oneOf?: any[] } | undefined,
@@ -631,6 +639,126 @@ function collectPropertyPaths(
   return paths;
 }
 
+function isObjectLikeSchema(
+  schema: { type?: string; properties?: Record<string, unknown> } | undefined,
+): boolean {
+  return Boolean(
+    schema &&
+    (schema.type === 'object' || (schema.properties && typeof schema.properties === 'object')),
+  );
+}
+
+/**
+ * Unroll recursive `$ref` deepObject schemas this many times (russianDoll).
+ * Counted separately from root depth so a cycle that starts deep still expands.
+ * Finite (acyclic) trees ignore this and expand to their leaves.
+ */
+const DEEP_OBJECT_CYCLE_UNROLL_DEPTH = 4;
+
+/** Absolute backstop for pathological acyclic schemas; exceeding throws. */
+const DEEP_OBJECT_ABSOLUTE_MAX_DEPTH = 32;
+
+/**
+ * deepObject leaf paths: `filter[gt]` / `russianDoll[nestedDoll][name]` → `$args.…`.
+ * Recurses into nested object properties so runtime never receives a plain object
+ * value. Acyclic schemas keep every leaf; cyclic `$ref` graphs (same schema object
+ * on the ancestor path) are unrolled up to `DEEP_OBJECT_CYCLE_UNROLL_DEPTH`, then
+ * emit the nested object path so over-limit values throw at serialize time.
+ */
+function collectDeepObjectEntries(
+  keyPrefix: string,
+  pathPrefix: string,
+  schema: { type?: string; properties?: Record<string, any> } | undefined,
+  depth = 0,
+  ancestors: Set<object> = new Set(),
+  cycleUnrolls = 0,
+): Array<{ deepKey: string; path: string }> {
+  const props = schema?.properties;
+  if (!props || typeof props !== 'object') {
+    return [];
+  }
+  const onCycle = Boolean(schema && typeof schema === 'object' && ancestors.has(schema));
+  if (onCycle && cycleUnrolls >= DEEP_OBJECT_CYCLE_UNROLL_DEPTH) {
+    // Emit the nested object path itself so over-limit runtime values hit
+    // serializeConnectQueryParams and throw instead of being silently dropped.
+    return [{ deepKey: keyPrefix, path: pathPrefix }];
+  }
+  if (!onCycle && depth > DEEP_OBJECT_ABSOLUTE_MAX_DEPTH) {
+    throw new Error(
+      `http.queryParams deepObject expansion exceeded max depth ${DEEP_OBJECT_ABSOLUTE_MAX_DEPTH} at "${pathPrefix}"`,
+    );
+  }
+
+  const nextAncestors =
+    schema && typeof schema === 'object' ? new Set(ancestors).add(schema) : ancestors;
+  const nextCycleUnrolls = onCycle ? cycleUnrolls + 1 : cycleUnrolls;
+
+  const out: Array<{ deepKey: string; path: string }> = [];
+  for (const [prop, raw] of Object.entries(props)) {
+    const propSchema = raw as { type?: string; properties?: Record<string, any> } | undefined;
+    const deepKey = `${keyPrefix}[${prop}]`;
+    const path = `${pathPrefix}.${sanitizeNameForGraphQL(prop)}`;
+    if (isObjectLikeSchema(propSchema) && propSchema?.properties) {
+      out.push(
+        ...collectDeepObjectEntries(
+          deepKey,
+          path,
+          propSchema,
+          depth + 1,
+          nextAncestors,
+          nextCycleUnrolls,
+        ),
+      );
+      continue;
+    }
+    out.push({ deepKey, path });
+  }
+  return out;
+}
+
+/**
+ * deepObject paths for `@oneOf` / `anyOf` args: expand each branch's nested
+ * leaves while preserving the GraphQL branch wrapper in the `$args` path.
+ */
+function collectOneOfDeepObjectEntries(
+  queryParam: string,
+  argName: string,
+  argSchema: { anyOf?: any[]; oneOf?: any[] } | undefined,
+): Array<{ deepKey: string; path: string }> {
+  const out: Array<{ deepKey: string; path: string }> = [];
+  for (const branch of [...(argSchema?.oneOf || []), ...(argSchema?.anyOf || [])]) {
+    const branchField = oneOfBranchInputFieldName(branch);
+    if (!branchField) continue;
+    out.push(...collectDeepObjectEntries(queryParam, `$args.${argName}.${branchField}`, branch));
+  }
+  return out;
+}
+
+/**
+ * Root deepObject entries: prefer nested property expansion; for `@oneOf` /
+ * `anyOf` without direct properties, expand each branch to its leaves.
+ */
+function collectRootDeepObjectEntries(
+  queryParam: string,
+  argName: string,
+  argSchema:
+    { type?: string; properties?: Record<string, any>; anyOf?: any[]; oneOf?: any[] } | undefined,
+): Array<{ deepKey: string; path: string }> {
+  const nested = collectDeepObjectEntries(queryParam, `$args.${argName}`, argSchema);
+  if (nested.length) {
+    return nested;
+  }
+  const fromBranches = collectOneOfDeepObjectEntries(queryParam, argName, argSchema);
+  if (fromBranches.length) {
+    return fromBranches;
+  }
+  // Scalar / unknown object oneOf: keep one-level branch paths.
+  return collectPropertyPaths(argName, argSchema).map(({ prop, path }) => ({
+    deepKey: `${queryParam}[${prop}]`,
+    path,
+  }));
+}
+
 /**
  * form+explode on a `@oneOf` / `anyOf` object: emit every branch property as a
  * sibling query key via `$args.arg.Branch_Input.prop`. Null paths are omitted at
@@ -650,6 +778,150 @@ function buildFormExplodeOneOfLines(
 }
 
 /**
+ * When object properties need GraphQL name sanitization (`min-price` → `min_price`),
+ * bake an `$args.foo { "min-price": min_price … }` subselection so `->jsonStringify()`
+ * emits upstream JSON names (SDL-safe through composition / subgraph extraction).
+ */
+type JsonStringifyRemapSchema = {
+  properties?: Record<string, any>;
+  oneOf?: any[];
+  anyOf?: any[];
+};
+
+/**
+ * Merge two JSON Schema fragments for remap baking so shared property names
+ * across `@oneOf` / `anyOf` branches keep nested remaps from every branch
+ * (e.g. `details.label` in one branch and `details.min-price` in another).
+ */
+function mergeJsonStringifyRemapSchemas(
+  a: JsonStringifyRemapSchema | undefined,
+  b: JsonStringifyRemapSchema | undefined,
+): JsonStringifyRemapSchema | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  const properties: Record<string, any> = { ...(a.properties || {}) };
+  for (const [key, value] of Object.entries(b.properties || {})) {
+    properties[key] =
+      key in properties
+        ? (mergeJsonStringifyRemapSchemas(
+            properties[key] as JsonStringifyRemapSchema,
+            value as JsonStringifyRemapSchema,
+          ) ?? value)
+        : value;
+  }
+  const oneOf = [...(a.oneOf || []), ...(b.oneOf || [])];
+  const anyOf = [...(a.anyOf || []), ...(b.anyOf || [])];
+  const out: JsonStringifyRemapSchema = {};
+  if (Object.keys(properties).length) {
+    out.properties = properties;
+  }
+  if (oneOf.length) {
+    out.oneOf = oneOf;
+  }
+  if (anyOf.length) {
+    out.anyOf = anyOf;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * Flatten object / `@oneOf` / `anyOf` properties, merging same-named properties
+ * across branches so nested remaps are not dropped by a first-seen skip.
+ */
+function collectMergedJsonStringifyProperties(
+  schema: JsonStringifyRemapSchema | undefined,
+  depth = 0,
+): Record<string, any> | undefined {
+  if (!schema || depth > 4) {
+    return undefined;
+  }
+  const merged: Record<string, any> = {};
+  const mergeProp = (jsonName: string, raw: any) => {
+    merged[jsonName] =
+      jsonName in merged
+        ? (mergeJsonStringifyRemapSchemas(
+            merged[jsonName] as JsonStringifyRemapSchema,
+            raw as JsonStringifyRemapSchema,
+          ) ?? raw)
+        : raw;
+  };
+  if (schema.properties && typeof schema.properties === 'object') {
+    for (const [jsonName, raw] of Object.entries(schema.properties)) {
+      mergeProp(jsonName, raw);
+    }
+  }
+  for (const branch of [...(schema.oneOf || []), ...(schema.anyOf || [])]) {
+    const fromBranch = collectMergedJsonStringifyProperties(
+      branch as JsonStringifyRemapSchema | undefined,
+      depth + 1,
+    );
+    if (!fromBranch) {
+      continue;
+    }
+    for (const [jsonName, raw] of Object.entries(fromBranch)) {
+      mergeProp(jsonName, raw);
+    }
+  }
+  return Object.keys(merged).length ? merged : undefined;
+}
+
+/**
+ * Collect property remap lines for `->jsonStringify()` selections.
+ * Walks object properties and flattens `@oneOf` / `anyOf` branch properties
+ * (runtime unwraps the selected branch before applySelection, so branch wrapper
+ * field names are not emitted). Same-named properties across branches are merged
+ * so nested remaps from later branches are preserved.
+ */
+function buildJsonStringifyRemapSubselection(
+  schema: JsonStringifyRemapSchema | undefined,
+  depth = 0,
+): string | undefined {
+  const properties = collectMergedJsonStringifyProperties(schema, depth);
+  if (!properties) {
+    return undefined;
+  }
+  const lines: string[] = [];
+  let hasRemap = false;
+  for (const [jsonName, raw] of Object.entries(properties)) {
+    const gqlName = sanitizeNameForGraphQL(jsonName);
+    if (jsonName !== gqlName) {
+      hasRemap = true;
+    }
+    const nested = buildJsonStringifyRemapSubselection(
+      raw as JsonStringifyRemapSchema | undefined,
+      depth + 1,
+    );
+    if (nested) {
+      hasRemap = true;
+    }
+    const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
+    if (nested) {
+      lines.push(
+        jsonName !== gqlName ? `${lhs}: ${gqlName} { ${nested} }` : `${gqlName} { ${nested} }`,
+      );
+    } else if (jsonName !== gqlName) {
+      lines.push(`${lhs}: ${gqlName}`);
+    } else {
+      lines.push(gqlName);
+    }
+  }
+  return hasRemap ? lines.join(' ') : undefined;
+}
+
+function buildJsonStringifyArgExpr(
+  argName: string,
+  argSchema: JsonStringifyRemapSchema | { type?: string } | undefined,
+): string {
+  const sub = buildJsonStringifyRemapSubselection(
+    argSchema as JsonStringifyRemapSchema | undefined,
+  );
+  if (sub) {
+    return `$args.${argName} { ${sub} }->jsonStringify()`;
+  }
+  return `$args.${argName}->jsonStringify()`;
+}
+
+/**
  * Build Connectors `http.queryParams` mapping from Mesh queryParamArgMap.
  *
  * Bake OpenAPI/qs options into the mapping (no runtime per-param options):
@@ -657,13 +929,16 @@ function buildFormExplodeOneOfLines(
  * - form explode (destructObject, not deepObject) + known props → top-level keys
  * - form explode + `@oneOf` → `$args.arg.Branch_Input.prop` siblings (nulls omitted)
  * - allowDots + known props → `"param.prop": $args.param.prop`
- * - arrayFormat:comma → `->joinNotNull(",")`
- * - arrayFormat:brackets → `"ids[]": $args.ids` (qs defaults keep empty brackets)
+ * - arrayFormat:comma (param or loader-level) → `->joinNotNull(",")`
+ * - arrayFormat:brackets (param or loader-level) → `"ids[]": $args.ids`
+ * - jsonStringify (loader-level) on object/array args → `->jsonStringify()`
+ *   (with baked `"wire-name": gql_name` remaps when properties need sanitization)
  *
- * Remaining plain objects / arrays rely on connect runtime qs defaults
- * (`indices: false` → deepObject brackets + arrayFormat repeat).
- * Schema-level `queryStringOptions` (e.g. indices) flow via options-only
- * `@transport(options:)` when set; bare connect omits `@transport`.
+ * Remaining scalar / array args emit `$args.name` (runtime repeats arrays).
+ * Open deepObject without known properties cannot expand bracket keys at
+ * generation time; leave `$args.name` and document regeneration when props exist.
+ * Schema-level `queryStringOptions` may still stamp options-only `@transport`
+ * for form-urlencoded bodies; queryParams no longer read those at runtime.
  */
 export function buildQueryParamsSelection(
   queryParamArgMap?: Record<string, string>,
@@ -675,7 +950,7 @@ export function buildQueryParamsSelection(
     string,
     { type?: string; properties?: Record<string, unknown>; anyOf?: any[]; oneOf?: any[] }
   >,
-  queryStringOptions?: { allowDots?: boolean },
+  queryStringOptions?: { allowDots?: boolean; arrayFormat?: string; jsonStringify?: boolean },
 ): string | undefined {
   if (!queryParamArgMap || !Object.keys(queryParamArgMap).length) {
     return undefined;
@@ -690,14 +965,18 @@ export function buildQueryParamsSelection(
     const directPropNames = collectObjectPropertyNames(argSchema, {
       includeUnionBranches: false,
     });
+    const arrayFormat = paramOpts?.arrayFormat ?? queryStringOptions?.arrayFormat;
 
-    // Param-level deepObject wins over loader-level allowDots (OpenAPI style).
-    if (paramOpts?.deepObject && propPaths.length) {
-      for (const { prop, path } of propPaths) {
-        const deepKey = `${queryParam}[${prop}]`;
-        lines.push(`  ${formatQueryParamKey(deepKey)}: ${path}`);
+    // Explicit OpenAPI deepObject / explode:false objects win over allowDots.
+    if (paramOpts?.deepObject) {
+      const deepEntries = collectRootDeepObjectEntries(queryParam, argName, argSchema);
+      if (deepEntries.length) {
+        for (const { deepKey, path } of deepEntries) {
+          lines.push(`  ${formatQueryParamKey(deepKey)}: ${path}`);
+        }
+        continue;
       }
-      continue;
+      // Fall through when no known props (open object) — cannot bake brackets.
     }
 
     // Loader-level allowDots → dotted keys on the URL (Typesense-style).
@@ -707,6 +986,23 @@ export function buildQueryParamsSelection(
         lines.push(`  ${formatQueryParamKey(dottedKey)}: ${path}`);
       }
       continue;
+    }
+
+    // Plain object query params (no style / content:application/json): bake
+    // deepObject brackets so runtime need not flatten. Skip when form+explode
+    // will emit sibling keys, or when jsonStringify owns the value.
+    if (
+      !paramOpts?.destructObject &&
+      !queryStringOptions?.jsonStringify &&
+      isObjectLikeSchema(argSchema as { type?: string; properties?: Record<string, unknown> })
+    ) {
+      const deepEntries = collectRootDeepObjectEntries(queryParam, argName, argSchema);
+      if (deepEntries.length) {
+        for (const { deepKey, path } of deepEntries) {
+          lines.push(`  ${formatQueryParamKey(deepKey)}: ${path}`);
+        }
+        continue;
+      }
     }
 
     // OpenAPI form+explode on objects → sibling query keys (not `param[prop]`).
@@ -726,19 +1022,46 @@ export function buildQueryParamsSelection(
       }
     }
 
-    // Federation Connectors: explode:false / form style arrays → comma-joined list
-    if (paramOpts?.arrayFormat === 'comma' && argType === 'array') {
-      lines.push(`  ${formatQueryParamKey(queryParam)}: $args.${argName}->joinNotNull(",")`);
+    // explode:false / form style arrays → comma-joined list.
+    // Per-parameter comma stays joinNotNull even when loader jsonStringify is on.
+    // Loader-level comma + jsonStringify keeps a single JSON string value.
+    if (arrayFormat === 'comma' && argType === 'array') {
+      if (queryStringOptions?.jsonStringify && paramOpts?.arrayFormat !== 'comma') {
+        lines.push(
+          `  ${formatQueryParamKey(queryParam)}: ${buildJsonStringifyArgExpr(argName, argSchema)}`,
+        );
+      } else {
+        lines.push(`  ${formatQueryParamKey(queryParam)}: $args.${argName}->joinNotNull(",")`);
+      }
       continue;
     }
-    // qs `arrayFormat: 'brackets'` → bake empty brackets into the key.
-    if (paramOpts?.arrayFormat === 'brackets' && argType === 'array') {
-      lines.push(`  ${formatQueryParamKey(`${queryParam}[]`)}: $args.${argName}`);
+    // `arrayFormat: 'brackets'` → bake empty brackets into the key.
+    // With jsonStringify, the JSON string rides under the baked `[]` key.
+    if (arrayFormat === 'brackets' && argType === 'array') {
+      if (queryStringOptions?.jsonStringify) {
+        lines.push(
+          `  ${formatQueryParamKey(`${queryParam}[]`)}: ${buildJsonStringifyArgExpr(argName, argSchema)}`,
+        );
+      } else {
+        lines.push(`  ${formatQueryParamKey(`${queryParam}[]`)}: $args.${argName}`);
+      }
+      continue;
+    }
+    // Loader-level jsonStringify → one JSON string value (objects / arrays).
+    if (
+      queryStringOptions?.jsonStringify &&
+      (argType === 'object' ||
+        argType === 'array' ||
+        (!argType && (propPaths.length || directPropNames.length)))
+    ) {
+      lines.push(
+        `  ${formatQueryParamKey(queryParam)}: ${buildJsonStringifyArgExpr(argName, argSchema)}`,
+      );
       continue;
     }
     lines.push(`  ${formatQueryParamKey(queryParam)}: $args.${argName}`);
   }
-  // Newlines required: Hive `parseQueryParamsEntries` splits on `\n` (Apollo accepts both).
+  // Newlines required: Hive `parseQueryParamsEntries` splits on `\n`.
   return `{\n${lines.join('\n')}\n}`;
 }
 
@@ -1394,6 +1717,100 @@ function extractTopLevelSelectionFields(selection: string): Array<[string, strin
   return fields;
 }
 
+/**
+ * True when a loader `queryParams` option value is a plain static default
+ * (not `{env.X}` / `$env.X` interpolation).
+ */
+export function isStaticQueryParamOptionValue(
+  value: string | number | boolean | undefined,
+): value is string | number | boolean {
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return true;
+  }
+  return typeof value === 'string' && !/[{$]/.test(value);
+}
+
+/**
+ * Install loader `queryParams` static overlaps as GraphQL arg defaults so
+ * omitting the arg still sends the configured value after the key is removed
+ * from `@source`.
+ */
+export function applyStaticQueryParamArgDefaults(
+  operations: ReadonlyArray<{
+    queryParamArgMap?: Record<string, string>;
+    argTypeMap?: Record<string, string | JSONSchemaObject>;
+  }>,
+  queryParams?: Record<string, string | number | boolean>,
+): void {
+  if (!queryParams || !Object.keys(queryParams).length) {
+    return;
+  }
+  for (const op of operations) {
+    const map = op.queryParamArgMap;
+    if (!map) continue;
+    op.argTypeMap = op.argTypeMap || {};
+    for (const [paramName, argName] of Object.entries(map)) {
+      if (!(paramName in queryParams)) continue;
+      const value = queryParams[paramName];
+      if (!isStaticQueryParamOptionValue(value)) continue;
+      const existing = op.argTypeMap[argName];
+      if (typeof existing === 'object' && existing && existing.default !== undefined) {
+        continue;
+      }
+      if (typeof existing === 'string') {
+        // Keep $ref + sibling default; dereferenceObject merges siblings onto a
+        // shallow copy so the shared target schema is not mutated.
+        op.argTypeMap[argName] = { $ref: existing, default: value } as JSONSchemaObject;
+      } else if (typeof existing === 'object' && existing) {
+        op.argTypeMap[argName] = { ...existing, default: value };
+      } else {
+        op.argTypeMap[argName] = { type: 'string', default: value };
+      }
+    }
+  }
+}
+
+/**
+ * Static loader `queryParams` keys stripped from `@source` because some other
+ * operation maps them must still appear on operations that do not map the key.
+ * Append `$()` literals onto that operation's connect queryParams selection.
+ */
+export function mergeUnmappedStaticQueryParams(
+  selection: string | undefined,
+  queryParams: Record<string, string | number | boolean> | undefined,
+  queryParamArgMap: Record<string, string> | undefined,
+): string | undefined {
+  if (!queryParams || !Object.keys(queryParams).length) {
+    return selection;
+  }
+  const extras: string[] = [];
+  for (const [key, value] of Object.entries(queryParams)) {
+    if (queryParamArgMap && key in queryParamArgMap) continue;
+    if (!isStaticQueryParamOptionValue(value)) continue;
+    extras.push(`  ${formatQueryParamKey(key)}: $(${JSON.stringify(value)})`);
+  }
+  if (!extras.length) {
+    return selection;
+  }
+  if (!selection) {
+    return `{\n${extras.join('\n')}\n}`;
+  }
+  const trimmed = selection.trim();
+  if (trimmed === '$args' || trimmed === '{$args}') {
+    // Keep arg spread and append static literals the shared `@source` no longer has.
+    return `{\n  $args\n${extras.join('\n')}\n}`;
+  }
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    const inner = trimmed.slice(1, -1).replace(/\s*$/, '');
+    const body = inner.trim().length
+      ? `${inner.replace(/\s*$/, '')}\n${extras.join('\n')}`
+      : extras.join('\n');
+    return `{\n${body}\n}`;
+  }
+  // Single-line mappings: wrap with object literal + extras.
+  return `{\n  ${trimmed}\n${extras.join('\n')}\n}`;
+}
+
 export function buildConnectHttpArgs(opts: {
   httpMethod: string;
   path: string;
@@ -1407,8 +1824,10 @@ export function buildConnectHttpArgs(opts: {
     | Record<string, unknown>
   >;
   argTypeMap?: Record<string, { type?: string }>;
-  queryStringOptions?: { allowDots?: boolean };
+  queryStringOptions?: { allowDots?: boolean; arrayFormat?: string; jsonStringify?: boolean };
   bodySelection?: string;
+  /** Loader-wide queryParams — static unmapped keys are merged onto this op. */
+  loaderQueryParams?: Record<string, string | number | boolean>;
 }): Record<string, unknown> {
   const method = opts.httpMethod.toUpperCase();
   const http: Record<string, unknown> = {
@@ -1418,11 +1837,15 @@ export function buildConnectHttpArgs(opts: {
   if (headers) {
     http.headers = headers;
   }
-  const queryParams = buildQueryParamsSelection(
+  const queryParams = mergeUnmappedStaticQueryParams(
+    buildQueryParamsSelection(
+      opts.queryParamArgMap,
+      opts.queryStringOptionsByParam,
+      opts.argTypeMap,
+      opts.queryStringOptions,
+    ),
+    opts.loaderQueryParams,
     opts.queryParamArgMap,
-    opts.queryStringOptionsByParam,
-    opts.argTypeMap,
-    opts.queryStringOptions,
   );
   if (queryParams) {
     http.queryParams = queryParams;
@@ -1635,6 +2058,41 @@ export function bakeInputBodySelection(
   const sub = buildInputBodySelection(inputArg.type);
   if (!sub) return body;
   return `$args.input { ${sub} }`;
+}
+
+/**
+ * Loader `queryParams` option keys that operations already map to `$args.*` must
+ * not also be stamped on `@source(http.queryParams)` as static literals.
+ * Connect appends source then connect queryParams without deleting duplicates.
+ * For an OpenAPI/JSON Schema query arg, the Mesh option means a GraphQL default
+ * the field arg can override — not a second repeated key.
+ * Interpolated option values (`{env.X}` / `$env.X`) stay on `@source`.
+ */
+export function queryParamsForSourceDirective(
+  queryParams: Record<string, string | number | boolean> | undefined,
+  operations: ReadonlyArray<{ queryParamArgMap?: Record<string, string> } | object>,
+): Record<string, string | number | boolean> | undefined {
+  if (!queryParams || !Object.keys(queryParams).length) {
+    return undefined;
+  }
+  const argMapped = new Set<string>();
+  for (const op of operations) {
+    const map =
+      op && typeof op === 'object' && 'queryParamArgMap' in op
+        ? (op as { queryParamArgMap?: Record<string, string> }).queryParamArgMap
+        : undefined;
+    for (const key of Object.keys(map || {})) {
+      argMapped.add(key);
+    }
+  }
+  const filtered: Record<string, string | number | boolean> = {};
+  for (const [key, value] of Object.entries(queryParams)) {
+    if (argMapped.has(key) && !(typeof value === 'string' && /[{$]/.test(value))) {
+      continue;
+    }
+    filtered[key] = value;
+  }
+  return Object.keys(filtered).length ? filtered : undefined;
 }
 
 export function buildSourceDirectiveArgs(opts: {

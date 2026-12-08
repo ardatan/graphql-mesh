@@ -30,6 +30,7 @@ import {
 } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, MapperKind, mapSchema } from '@graphql-tools/utils';
 import {
+  applyStaticQueryParamArgDefaults,
   bakeEnumRootSelection,
   bakeInputBodySelection,
   buildConnectHttpArgs,
@@ -42,6 +43,7 @@ import {
   flushConnectSelectionPassthroughWarnings,
   inferBodySelection,
   LinkDirective,
+  queryParamsForSourceDirective,
   resolveConnectSelectionLimit,
   rewriteConnectPathEnumArgs,
   SourceDirective,
@@ -190,6 +192,9 @@ export function addExecutionDirectivesToComposer(
     connectSelection,
   }: AddExecutionLogicToComposerOptions,
 ) {
+  // Static loader queryParams → GraphQL arg defaults for mapped keys (so
+  // `@source` can drop those keys without losing omitted-arg values).
+  applyStaticQueryParamArgDefaults(operations, queryParams);
   const selectionLimit = resolveConnectSelectionLimit(connectSelection, log);
   log.debug(`Attaching execution directives to the schema`);
   type PendingLinks = {
@@ -548,6 +553,9 @@ ${operationConfig.description || ''}
         // QS styles bake into queryParams (incl. form+explode `@oneOf` branches).
         queryStringOptions: operationConfig.queryStringOptions ?? queryStringOptions,
         bodySelection: inferBodySelection(operationConfig),
+        // Unmapped static loader keys (stripped from `@source` because another
+        // op maps them) still need a literal on this operation.
+        loaderQueryParams: queryParams,
       });
       field.directives.push({
         name: 'connect',
@@ -720,7 +728,9 @@ ${operationConfig.description || ''}
         typeof operationHeaders === 'object' && operationHeaders
           ? (operationHeaders as Record<string, string>)
           : undefined,
-      queryParams,
+      // Static option keys that operations already emit as `$args.*` stay off
+      // `@source` so Connect append does not repeat them (defaults live on args).
+      queryParams: queryParamsForSourceDirective(queryParams, operations),
     }),
   ];
   schemaExtensions.directives.link = [
@@ -783,6 +793,9 @@ ${operationConfig.description || ''}
       next = stripDirectiveFromConfig(next, 'dictionary');
       return next;
     },
+    // Strip input `@resolveRootField` from published SDL. Remaps are baked into
+    // `http.queryParams` / `http.body` selections at load time; runtime input
+    // recovery only unwraps `@oneOf`.
     [MapperKind.INPUT_OBJECT_FIELD]: fieldConfig =>
       stripDirectiveFromConfig(fieldConfig, 'resolveRootField'),
     [MapperKind.ARGUMENT]: argConfig => stripDirectiveFromConfig(argConfig, 'resolveRootField'),

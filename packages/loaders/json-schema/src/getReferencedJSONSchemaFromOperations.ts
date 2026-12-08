@@ -9,6 +9,7 @@ import {
 } from '@graphql-mesh/string-interpolation';
 import type { MeshFetch } from '@graphql-mesh/types';
 import { defaultImportFn, readFileOrUrl, sanitizeNameForGraphQL } from '@graphql-mesh/utils';
+import { applyStaticQueryParamArgDefaults } from './connectAnnotations.js';
 import type { JSONSchemaOperationConfig, JSONSchemaOperationResponseConfig } from './types.js';
 import { getOperationMetadata } from './utils.js';
 
@@ -217,6 +218,10 @@ export async function getReferencedJSONSchemaFromOperations({
         operationConfig.argTypeMap[argName] = generatedSchema as any;
       }
     }
+
+    // After queryParamsSample may have created arg maps, install static loader
+    // queryParams overlaps as schema.default before the input type is built.
+    applyStaticQueryParamArgDefaults([operationConfig], queryParams);
 
     const interpolationKeys: string[] = getInterpolationKeys(...interpolationStrings);
 

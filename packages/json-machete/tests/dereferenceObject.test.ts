@@ -439,6 +439,23 @@ describe('dereferenceObject', () => {
       expect(result.definitions.Item.properties.category).toBe(schema.definitions.Category);
     });
 
+    it('preserves sibling default when resolving a $ref', async () => {
+      const schema: any = {
+        definitions: {
+          Limit: { type: 'integer' },
+        },
+        properties: {
+          limit: { $ref: '#/definitions/Limit', default: 10 },
+        },
+      };
+      const result = await dereferenceObject<JSONSchemaObject>(schema, {
+        readFileOrUrl: noFetch,
+      });
+      expect(result.properties.limit).toMatchObject({ type: 'integer', default: 10 });
+      // Shared definition stays free of the per-site default.
+      expect(result.definitions.Limit.default).toBeUndefined();
+    });
+
     it('should resolve all $id and $anchor refs in PetStore OpenAPI 3.1', async () => {
       const schema = JSON.parse(readFileSync(__dirname + '/fixtures/petstore-3.1.json', 'utf8'));
 

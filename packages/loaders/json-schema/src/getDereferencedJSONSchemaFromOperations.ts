@@ -29,6 +29,8 @@ export async function getDereferencedJSONSchemaFromOperations({
   operationHeaders: Record<string, string>;
   queryParams: Record<string, string | number | boolean>;
 }): Promise<JSONSchemaObject> {
+  // Static queryParams defaults are applied inside getReferencedJSONSchemaFromOperations
+  // after queryParamsSample creates arg maps and before input schemas are built.
   const referencedJSONSchema = await getReferencedJSONSchemaFromOperations({
     operations,
     cwd,
