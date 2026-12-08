@@ -2815,11 +2815,13 @@ function partitionSelectionsForSubschema(
                   ...dep,
                   selectionSet: ensureTypename(selectionSetOf(nestedDep.available)),
                 };
-                // Same response-key / different args (client profile(lang:"en")
-                // vs required profile(lang:"tr")) must isolate under __mesh_rss_*
-                // — including when client occurrences live in gated wraps after
-                // independently gated leaves were rewritten (availableNames no
-                // longer holds the plain key).
+                // When the client already occupies this response key, always
+                // isolate the requiredSelectionSet dep under __mesh_rss_*.
+                // Merging same-identity nests (e.g. client Tagged.tag pruned to
+                // OnlyA { __typename } + dep OnlyA { tag }) would put exclusive
+                // dep fields on the client-facing selection and leak them into
+                // the response. Arg mismatches (profile(lang:"en") vs "tr") and
+                // gated wraps are covered the same way via occupied-key scan.
                 const responseKey = toPush.alias?.value ?? toPush.name.value;
                 const idx = availableNames.get(responseKey);
                 const prev = idx != null ? available[idx] : undefined;
@@ -2827,11 +2829,7 @@ function partitionSelectionsForSubschema(
                   prev?.kind === Kind.FIELD
                     ? prev
                     : findFieldOccupyingResponseKey(available, responseKey);
-                if (
-                  stitchingInfo &&
-                  occupying != null &&
-                  fieldNodeKey(occupying) !== fieldNodeKey(toPush)
-                ) {
+                if (stitchingInfo && occupying != null) {
                   const occupied = collectOccupiedResponseKeys(available, availableNames);
                   pushAvailable(
                     isolateResolveToDepAgainstSelection(

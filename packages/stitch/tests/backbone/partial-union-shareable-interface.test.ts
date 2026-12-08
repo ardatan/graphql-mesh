@@ -688,3 +688,255 @@ describe('shareable partial-union nested union condition', () => {
     expect(joined).toMatch(/\.\.\. on OnlyA \{\s*__typename\s*\}/);
   });
 });
+
+/**
+ * requiredSelectionSet deps under a shareable partial-union path must keep
+ * exclusive member fields (OnlyA.tag) for the dependent hop even when the
+ * client also selects that exclusive field (client still intersection-null).
+ */
+describe('shareable partial-union requiredSelectionSet exclusive dep', () => {
+  function buildAuthorSchema(
+    onSubgraphExecute?: (name: string, request: ExecutionRequest) => void,
+  ) {
+    const authorsSeen: Array<{ ids: string[] }> = [];
+    const authors = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          authors(ids: [ID]): [Author]
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: (_: unknown, args: { ids: string[] }) => {
+            authorsSeen.push(args);
+            return args.ids.map(id => ({ id, name: `A${id}` }));
+          },
+        },
+      },
+    });
+    const schemaA = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Parent {
+          id: ID!
+          action: Action!
+        }
+        union Action = Common | OnlyA
+        type Common {
+          id: ID!
+          tag: String
+        }
+        type OnlyA {
+          id: ID!
+          tag: String
+        }
+        type Query {
+          parent(id: ID!): Parent
+          parentById(id: ID!): Parent
+        }
+      `,
+      resolvers: {
+        Action: {
+          __resolveType: (obj: { __typename?: string }) => obj.__typename ?? null,
+        },
+        Query: {
+          parent: () => ({
+            id: '1',
+            action: { __typename: 'OnlyA', id: 'a', tag: '7' },
+          }),
+          parentById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+      },
+      resolverValidationOptions: { requireResolversForResolveType: 'ignore' },
+    });
+    const schemaB = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Parent {
+          id: ID!
+          action: Action!
+        }
+        union Action = Common | OnlyB
+        type Common {
+          id: ID!
+          tag: String
+        }
+        type OnlyB {
+          id: ID!
+          tag: String
+        }
+        type Query {
+          parentById(id: ID!): Parent
+        }
+      `,
+      resolvers: {
+        Action: {
+          __resolveType: (obj: { __typename?: string }) => obj.__typename ?? null,
+        },
+        Query: {
+          parentById: (_: unknown, { id }: { id: string }) => ({
+            id,
+            action: { __typename: 'OnlyB', id: 'b', tag: 'only-b' },
+          }),
+        },
+      },
+      resolverValidationOptions: { requireResolversForResolveType: 'ignore' },
+    });
+    const wrap = (name: string, schema: typeof schemaA) => {
+      const base = createDefaultExecutor(schema);
+      return (request: ExecutionRequest) => {
+        onSubgraphExecute?.(name, request);
+        return base(request);
+      };
+    };
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'a',
+          schema: schemaA,
+          executor: wrap('a', schemaA),
+          merge: {
+            Parent: {
+              selectionSet: '{ id }',
+              fieldName: 'parentById',
+              key: ({ id }: { id: string }) => id,
+              args: ({ id }: { id: string }) => ({ id }),
+            },
+          },
+        },
+        {
+          name: 'b',
+          schema: schemaB,
+          executor: wrap('b', schemaB),
+          merge: {
+            Parent: {
+              selectionSet: '{ id }',
+              fieldName: 'parentById',
+              key: ({ id }: { id: string }) => id,
+              args: ({ id }: { id: string }) => ({ id }),
+            },
+          },
+        },
+        {
+          name: 'authors',
+          schema: authors,
+          executor: createDefaultExecutor(authors),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        interface Tagged {
+          tag: String
+        }
+        extend type Common implements Tagged
+        extend type OnlyA implements Tagged
+        extend type OnlyB implements Tagged
+        extend type Parent {
+          author: Author
+        }
+        type Author {
+          id: ID!
+          name: String!
+        }
+      `,
+      resolvers: {
+        Parent: {
+          author: () => null,
+        },
+      },
+      resolverValidationOptions: { requireResolversForResolveType: 'ignore' },
+    });
+    const field = (schema.getType('Parent') as any).getFields().author;
+    field.extensions = {
+      ...field.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'authors',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'authors',
+            keyField: 'action.tag',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+            requiredSelectionSet: '{ action { ... on OnlyA { tag } } }',
+          },
+        ],
+      },
+    };
+    return { schema, authorsSeen };
+  }
+
+  it('keeps OnlyA.tag for author dep when client also requests exclusive tag', async () => {
+    // Client selects Tagged.tag (exclusive OnlyA must stay intersection-null)
+    // while Parent.author requiredSelectionSet still needs OnlyA.tag for the hop.
+    const subgraphQueries: string[] = [];
+    const { schema, authorsSeen } = buildAuthorSchema((_name, request) => {
+      subgraphQueries.push(print(request.document));
+    });
+    const document = parse(/* GraphQL */ `
+      {
+        parent(id: "1") {
+          id
+          action {
+            ... on Tagged {
+              tag
+            }
+          }
+          author {
+            id
+            name
+          }
+        }
+      }
+    `);
+    expect(validate(schema, document)).toEqual([]);
+    const result = await exec(getBackboneExecutorBySchema(schema), { document });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      parent: {
+        id: '1',
+        // Exclusive OnlyA on the shareable path: client still intersection-null
+        action: { tag: null },
+        // Dep must still read OnlyA.tag ("7") for the author hop
+        author: { id: '7', name: 'A7' },
+      },
+    });
+    expect(authorsSeen).toEqual([{ ids: ['7'] }]);
+    const joined = subgraphQueries.join('\n');
+    // Dep must keep OnlyA.tag under an isolated __mesh_rss_* key so it does
+    // not merge into the client-facing (pruned) action selection.
+    expect(joined).toMatch(/__mesh_rss_action\s*:\s*action/);
+    expect(joined).toMatch(/__mesh_rss_action[\s\S]*\.\.\. on OnlyA \{[^}]*\btag\b/);
+  });
+
+  it('keeps OnlyA.tag for author dep when client requests only author', async () => {
+    const subgraphQueries: string[] = [];
+    const { schema, authorsSeen } = buildAuthorSchema((_name, request) => {
+      subgraphQueries.push(print(request.document));
+    });
+    const document = parse(/* GraphQL */ `
+      {
+        parent(id: "1") {
+          id
+          author {
+            id
+            name
+          }
+        }
+      }
+    `);
+    expect(validate(schema, document)).toEqual([]);
+    const result = await exec(getBackboneExecutorBySchema(schema), { document });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      parent: {
+        id: '1',
+        author: { id: '7', name: 'A7' },
+      },
+    });
+    expect(authorsSeen).toEqual([{ ids: ['7'] }]);
+    const joined = subgraphQueries.join('\n');
+    expect(joined).toMatch(/\.\.\. on OnlyA \{[^}]*\btag\b/);
+  });
+});
