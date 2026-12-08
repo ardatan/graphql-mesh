@@ -1,5 +1,6 @@
 import type { GraphQLResolveInfo } from 'graphql';
 import DataLoader from 'dataloader';
+import { handleMaybePromise, iterateAsync } from '@whatwg-node/promise-helpers';
 import { rematchEntityBatchResults } from './rematch.js';
 
 /** Root marker: type-level batch execute passes representations via this symbol. */
@@ -56,31 +57,41 @@ export function createEntityBatchResolveReference(opts: {
     let loader = loaders.get(ctxKey);
     if (!loader) {
       loader = new DataLoader<Record<string, any>, any>(
-        async representations => {
+        representations => {
           const refs = representations as Record<string, any>[];
           const results: Array<Record<string, any> | null | Error> = new Array(refs.length);
+          const chunks = chunkArray(refs, maxSize);
           let offset = 0;
-          for (const chunk of chunkArray(refs, maxSize)) {
-            try {
-              const selected = await resolve(
-                { [MESH_CONNECT_ENTITY_BATCH]: chunk },
-                {},
-                context,
-                info,
-              );
-              const matched = rematchEntityBatchResults(chunk, selected, keyPaths);
-              for (let i = 0; i < matched.length; i++) {
-                results[offset + i] = matched[i];
-              }
-            } catch (err) {
-              const error = err instanceof Error ? err : new Error(String(err));
-              for (let i = 0; i < chunk.length; i++) {
-                results[offset + i] = error;
-              }
-            }
-            offset += chunk.length;
-          }
-          return results;
+          // Sequential chunks (maxSize pages): sync resolve stays sync via helpers.
+          return handleMaybePromise(
+            () =>
+              iterateAsync(chunks, chunk => {
+                const chunkOffset = offset;
+                offset += chunk.length;
+                return handleMaybePromise(
+                  () =>
+                    resolve(
+                      { [MESH_CONNECT_ENTITY_BATCH]: chunk },
+                      {},
+                      context,
+                      info,
+                    ),
+                  selected => {
+                    const matched = rematchEntityBatchResults(chunk, selected, keyPaths);
+                    for (let i = 0; i < matched.length; i++) {
+                      results[chunkOffset + i] = matched[i];
+                    }
+                  },
+                  err => {
+                    const error = err instanceof Error ? err : new Error(String(err));
+                    for (let i = 0; i < chunk.length; i++) {
+                      results[chunkOffset + i] = error;
+                    }
+                  },
+                );
+              }),
+            () => results,
+          );
         },
         {
           // Entity refs are objects; identity within one GraphQL operation tick.
