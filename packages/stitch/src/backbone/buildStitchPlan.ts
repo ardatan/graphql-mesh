@@ -1137,28 +1137,47 @@ function isSkipOrIncludeDirective(d: DirectiveNode): boolean {
   return d.name.value === 'skip' || d.name.value === 'include';
 }
 
+/**
+ * Move `@skip`/`@include` from a field onto an inline fragment wrap so two
+ * independently gated occurrences of the same response key can coexist as
+ * separate scopes (GraphQL OR). Optional type condition keeps concrete arms
+ * valid under abstract parents.
+ */
+function wrapFieldWithSkipIncludeGates(
+  field: FieldNode,
+  typeConditionName?: string,
+): SelectionNode {
+  const gates = (field.directives ?? []).filter(isSkipOrIncludeDirective);
+  if (!gates.length) {
+    return field;
+  }
+  const nonGates = (field.directives ?? []).filter(d => !isSkipOrIncludeDirective(d));
+  return {
+    kind: Kind.INLINE_FRAGMENT,
+    typeCondition: typeConditionName
+      ? {
+          kind: Kind.NAMED_TYPE,
+          name: { kind: Kind.NAME, value: typeConditionName },
+        }
+      : undefined,
+    directives: gates,
+    selectionSet: selectionSetOf([
+      {
+        ...field,
+        directives: nonGates.length ? nonGates : undefined,
+      },
+    ]),
+  };
+}
+
 /** Merge two field nodes that share a response key (union nested selections). */
 function mergeFieldNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
   if (!incoming.selectionSet) {
-    if (existing.selectionSet) {
-      return existing;
-    }
-    // Both leaves: independently gated occurrences (`@include($a)` vs `@include($b)`)
-    // must OR at plan time — GraphQL cannot AND them on one field. Strip the
-    // conflicting gates so the fetch still runs when either occurrence is active.
-    const existingGates = (existing.directives ?? []).filter(isSkipOrIncludeDirective);
-    const incomingGates = (incoming.directives ?? []).filter(isSkipOrIncludeDirective);
-    if (directivesIdentity(existingGates) !== directivesIdentity(incomingGates)) {
-      const nonGates = [
-        ...(existing.directives ?? []).filter(d => !isSkipOrIncludeDirective(d)),
-        ...(incoming.directives ?? []).filter(d => !isSkipOrIncludeDirective(d)),
-      ];
-      return {
-        ...existing,
-        directives: nonGates.length ? nonGates : undefined,
-      };
-    }
-    return existing;
+    // Prefer the existing leaf when both are leaves. Independently gated
+    // occurrences must not reach here as a single merge — callers wrap them
+    // into separate gated inline fragments (true OR) instead of stripping
+    // gates (unconditional fetch when both are false).
+    return existing.selectionSet ? existing : incoming;
   }
   if (!existing.selectionSet) {
     return incoming;
@@ -1166,9 +1185,33 @@ function mergeFieldNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
   const merged: SelectionNode[] = [];
   const push = (sel: SelectionNode) => {
     if (sel.kind === Kind.FIELD) {
-      // Keep independently gated siblings (`@include` / `@skip`) separate —
-      // response-key-only merge would drop the weaker field's directives.
-      const key = `${sel.alias?.value ?? sel.name.value}:${directivesIdentity(sel.directives)}`;
+      const responseKey = sel.alias?.value ?? sel.name.value;
+      const selGates = (sel.directives ?? []).filter(isSkipOrIncludeDirective);
+      const selGateId = directivesIdentity(selGates);
+      // Same response key + different skip/include → wrap both so they stay
+      // as sibling gated fragments (OR). Duplicate response-key fields are
+      // invalid GraphQL; stripping gates would over-fetch when both are false.
+      const conflictIdx = merged.findIndex(m => {
+        if (m.kind !== Kind.FIELD) {
+          return false;
+        }
+        if ((m.alias?.value ?? m.name.value) !== responseKey) {
+          return false;
+        }
+        const prevGates = (m.directives ?? []).filter(isSkipOrIncludeDirective);
+        return (
+          directivesIdentity(prevGates) !== selGateId &&
+          (prevGates.length > 0 || selGates.length > 0)
+        );
+      });
+      if (conflictIdx >= 0) {
+        const prev = merged[conflictIdx] as FieldNode;
+        merged[conflictIdx] = wrapFieldWithSkipIncludeGates(prev);
+        merged.push(wrapFieldWithSkipIncludeGates(sel));
+        return;
+      }
+      // Keep independently gated siblings with identical gate sets merged.
+      const key = `${responseKey}:${directivesIdentity(sel.directives)}`;
       const idx = merged.findIndex(
         m =>
           m.kind === Kind.FIELD &&
@@ -1436,8 +1479,11 @@ function expandAbstractSelectionsForSubschema(
 
   /**
    * Re-apply fragment directives after flattening onto a concrete.
-   * Only `@include`/`@skip` are stamped onto fields (valid FIELD locations).
-   * Any other directive stays on an inline fragment wrapping those fields.
+   * Keep ALL directives (include/skip and fragment-only) on a gated inline
+   * fragment wrap — do not stamp include/skip onto fields. Independently
+   * gated occurrences (`@include($a)` vs `@include($b)`) must stay separate
+   * through concrete partitioning so GraphQL can OR them; stamping then
+   * merging by response key either drops a gate or strips both.
    */
   const withFragmentGates = (
     nested: readonly SelectionNode[],
@@ -1447,41 +1493,15 @@ function expandAbstractSelectionsForSubschema(
     if (!gateDirectives?.length) {
       return [...nested];
     }
-    const gates = gateDirectives.filter(isSkipOrIncludeDirective);
-    const other = gateDirectives.filter(d => !isSkipOrIncludeDirective(d));
-    const stamped = nested.map(n => {
-      if (n.kind === Kind.FIELD && gates.length) {
-        return {
-          ...n,
-          directives: [...(n.directives ?? []), ...gates],
-        };
-      }
-      if (n.kind === Kind.INLINE_FRAGMENT) {
-        return {
-          ...n,
-          directives: [...(n.directives ?? []), ...gateDirectives],
-        };
-      }
-      return n;
-    });
-    if (!other.length) {
-      return stamped;
-    }
-    const fields = stamped.filter(n => n.kind === Kind.FIELD);
-    const rest = stamped.filter(n => n.kind !== Kind.FIELD);
-    if (!fields.length) {
-      return stamped;
-    }
     return [
-      ...rest,
       {
         kind: Kind.INLINE_FRAGMENT,
         typeCondition: {
           kind: Kind.NAMED_TYPE,
           name: { kind: Kind.NAME, value: concreteName },
         },
-        directives: other,
-        selectionSet: selectionSetOf(fields),
+        directives: [...gateDirectives],
+        selectionSet: selectionSetOf(nested),
       },
     ];
   };
@@ -2391,6 +2411,20 @@ function partitionSelectionsForSubschema(
             const aliasKey = isolated.alias?.value ?? isolated.name.value;
             availableNames.set(aliasKey, available.length);
             available.push(isolated);
+            return;
+          }
+          // Independently gated leaves (`@include($a)` vs `@include($b)`):
+          // wrap each so they coexist as gated scopes (OR). Merging into one
+          // field would strip gates and execute when both are false.
+          const prevGates = (prev.directives ?? []).filter(isSkipOrIncludeDirective);
+          const selGates = (sel.directives ?? []).filter(isSkipOrIncludeDirective);
+          if (
+            directivesIdentity(prevGates) !== directivesIdentity(selGates) &&
+            (prevGates.length > 0 || selGates.length > 0)
+          ) {
+            availableNames.delete(key);
+            available[idx] = wrapFieldWithSkipIncludeGates(prev, typeName);
+            available.push(wrapFieldWithSkipIncludeGates(sel, typeName));
             return;
           }
           available[idx] = mergeFieldNodes(prev, sel);

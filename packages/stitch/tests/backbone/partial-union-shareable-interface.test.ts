@@ -216,6 +216,63 @@ describe('shareable partial-union gateway-only interface', () => {
     expect(joined).toMatch(/\.\.\. on OnlyA \{\s*__typename\s*\}/);
     expect(joined).not.toMatch(/\.\.\. on OnlyA \{[^}]*\btag\b/);
   });
+
+  it('preserves independently gated Common occurrences as OR scopes', async () => {
+    const subgraphQueries: string[] = [];
+    const schema = buildSchema((_name, request) => {
+      subgraphQueries.push(print(request.document));
+    });
+    const executor = getBackboneExecutorBySchema(schema);
+    const document = parse(/* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        parent(id: "1") {
+          id
+          actions {
+            ... on Tagged {
+              ... on Common @include(if: $a) {
+                tag
+              }
+              ... on Common @include(if: $b) {
+                tag
+              }
+            }
+          }
+        }
+      }
+    `);
+    expect(validate(schema, document)).toEqual([]);
+
+    const either = await exec(executor, {
+      document,
+      variables: { a: true, b: false },
+    });
+    expect(either.errors).toBeUndefined();
+    expect(either.data).toEqual({
+      parent: {
+        id: '1',
+        actions: [{ tag: 'common-tag' }, {}],
+      },
+    });
+
+    subgraphQueries.length = 0;
+    const neither = await exec(executor, {
+      document,
+      variables: { a: false, b: false },
+    });
+    expect(neither.errors).toBeUndefined();
+    expect(neither.data).toEqual({
+      parent: {
+        id: '1',
+        actions: [{}, {}],
+      },
+    });
+    const joined = subgraphQueries.join('\n');
+    // Gated scopes must remain — unconditional `tag` would over-fetch when
+    // both $a and $b are false.
+    expect(joined).toMatch(/@include\(if:\s*\$a\)/);
+    expect(joined).toMatch(/@include\(if:\s*\$b\)/);
+    expect(joined).not.toMatch(/\.\.\. on Common \{\s*tag\s*\}/);
+  });
 });
 
 /**
