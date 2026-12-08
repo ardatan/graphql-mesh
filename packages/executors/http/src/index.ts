@@ -34,19 +34,6 @@ import { createGraphQLErrorForAbort, createResultForAbort, hashSHA256 } from './
 
 const { abortSignalAny } = hiveSignal;
 
-type InflightSharedAbort = {
-  ctrl: AbortController;
-  /** Consumers with a request signal that have not aborted yet. */
-  abortableRemaining: number;
-  /** Consumers without a request signal (they never client-abort the shared fetch). */
-  unabortableCount: number;
-};
-
-type InflightEntry = {
-  promise: Promise<ExecutionResult>;
-  sharedAbort: InflightSharedAbort;
-};
-
 /**
  * Soft-call: `@graphql-hive/signal` publishes `disposeAbortSignal` in a later release.
  * Until then this is a no-op so Mesh can ship the cleanup call site now.
@@ -271,8 +258,11 @@ export function buildHTTPExecutor(
   const inflightRequestConsumers = new WeakMap<Promise<ExecutionResult>, number>();
   // inflight requests are scoped per executor and per context because the fetch
   // fn receives the context and may behave differently for each
-  const inflightRequestsByContext = new WeakMap<object, Map<InflightRequestId, InflightEntry>>();
-  const inflightRequestsWithoutContext = new Map<InflightRequestId, InflightEntry>();
+  const inflightRequestsByContext = new WeakMap<
+    object,
+    Map<InflightRequestId, Promise<ExecutionResult>>
+  >();
+  const inflightRequestsWithoutContext = new Map<InflightRequestId, Promise<ExecutionResult>>();
   let disposeCtrl: AbortController | undefined;
   const executorFetch = options?.fetch ?? defaultFetch;
   const baseExecutor = (
@@ -365,47 +355,31 @@ export function buildHTTPExecutor(
       Object.assign(headers, request.extensions.headers);
     }
 
+    const signals: AbortSignal[] = [];
+    if (disposeCtrl?.signal) {
+      signals.push(disposeCtrl.signal);
+    }
     const signalFromRequest = request.signal || request.info?.signal;
-    if (signalFromRequest?.aborted) {
-      return createResultForAbort(signalFromRequest.reason);
+    if (signalFromRequest) {
+      if (signalFromRequest.aborted) {
+        return createResultForAbort(signalFromRequest.reason);
+      }
+      signals.push(signalFromRequest);
     }
 
-    let timeoutSignal: AbortSignal | undefined;
     if (options?.timeout) {
       const timeout =
         typeof options.timeout === 'number' ? options.timeout : options.timeout(request);
       if (timeout) {
-        timeoutSignal = AbortSignal.timeout(timeout);
+        signals.push(AbortSignal.timeout(timeout));
       }
     }
 
-    function buildFetchSignal(opts?: {
-      includeRequestSignal?: boolean;
-      extra?: AbortSignal;
-    }): AbortSignal | undefined {
-      const signals: AbortSignal[] = [];
-      if (disposeCtrl?.signal) {
-        signals.push(disposeCtrl.signal);
-      }
-      if (opts?.includeRequestSignal !== false && signalFromRequest) {
-        signals.push(signalFromRequest);
-      }
-      if (timeoutSignal) {
-        signals.push(timeoutSignal);
-      }
-      if (subscriptionCtrl) {
-        signals.push(subscriptionCtrl.signal);
-      }
-      if (opts?.extra) {
-        signals.push(opts.extra);
-      }
-      return signals.length ? abortSignalAny(signals) : undefined;
+    if (subscriptionCtrl) {
+      signals.push(subscriptionCtrl.signal);
     }
 
-    // Per-request signal (includes the client AbortSignal). Used for non-shared
-    // fetches and for abort error attribution; shared inflight fetches use a
-    // refcounted controller so one client abort does not cancel siblings.
-    const signal = buildFetchSignal();
+    const signal = signals.length ? abortSignalAny(signals) : undefined;
 
     const upstreamErrorExtensions: UpstreamErrorExtensions = {
       request: {
@@ -491,68 +465,6 @@ export function buildHTTPExecutor(
       };
     }
 
-    function registerSharedAbortConsumer(
-      sharedAbort: InflightSharedAbort,
-      consumerSignal?: AbortSignal,
-    ): void {
-      if (!consumerSignal) {
-        sharedAbort.unabortableCount++;
-        return;
-      }
-      sharedAbort.abortableRemaining++;
-      if (consumerSignal.aborted) {
-        sharedAbort.abortableRemaining--;
-        maybeAbortSharedInflight(sharedAbort);
-        return;
-      }
-      consumerSignal.addEventListener(
-        'abort',
-        () => {
-          sharedAbort.abortableRemaining--;
-          maybeAbortSharedInflight(sharedAbort);
-        },
-        { once: true },
-      );
-    }
-
-    function maybeAbortSharedInflight(sharedAbort: InflightSharedAbort): void {
-      if (sharedAbort.abortableRemaining === 0 && sharedAbort.unabortableCount === 0) {
-        sharedAbort.ctrl.abort();
-      }
-    }
-
-    function raceWithConsumerAbort(
-      sharedResult: Promise<ExecutionResult>,
-      consumerSignal?: AbortSignal,
-    ): Promise<ExecutionResult> {
-      if (!consumerSignal) {
-        return sharedResult;
-      }
-      if (consumerSignal.aborted) {
-        return Promise.resolve(createResultForAbort(consumerSignal.reason));
-      }
-      return new Promise<ExecutionResult>((resolve, reject) => {
-        const onAbort = () => {
-          cleanup();
-          resolve(createResultForAbort(consumerSignal.reason));
-        };
-        const cleanup = () => {
-          consumerSignal.removeEventListener('abort', onAbort);
-        };
-        consumerSignal.addEventListener('abort', onAbort);
-        sharedResult.then(
-          result => {
-            cleanup();
-            resolve(result);
-          },
-          err => {
-            cleanup();
-            reject(err);
-          },
-        );
-      });
-    }
-
     function handleInflightRequest(
       inflightRequestOptions: InflightRequestOptions,
       context?: any,
@@ -564,9 +476,9 @@ export function buildHTTPExecutor(
         // Per-request fetch overrides must not share another fetch's response.
         fetchFn !== executorFetch
       ) {
-        return runInflightRequest(inflightRequestOptions.signal);
+        return runInflightRequest();
       }
-      function runInflightRequest(fetchSignal?: AbortSignal) {
+      function runInflightRequest() {
         const result$ = handleMaybePromise(
           () =>
             fetchFn(
@@ -576,7 +488,7 @@ export function buildHTTPExecutor(
                 headers: inflightRequestOptions.headers,
                 body: inflightRequestOptions.body,
                 credentials: inflightRequestOptions.credentials,
-                signal: fetchSignal,
+                signal: inflightRequestOptions.signal,
               },
               context,
               info,
@@ -716,14 +628,14 @@ export function buildHTTPExecutor(
         return result$;
       }
       if (typeof inflightRequestOptions.body === 'object') {
-        return runInflightRequest(inflightRequestOptions.signal);
+        return runInflightRequest();
       }
       let inflightRequests = inflightRequestsWithoutContext;
       // when per-context dedupe is off, everything shares the executor-wide map
       if (context != null && options?.deduplicateInflightRequestsPerContext !== false) {
         if (Object(context) !== context) {
           // primitives cant be weakmap keys, just dont dedupe
-          return runInflightRequest(inflightRequestOptions.signal);
+          return runInflightRequest();
         }
         let contextInflightRequests = inflightRequestsByContext.get(context);
         if (!contextInflightRequests) {
@@ -740,33 +652,18 @@ export function buildHTTPExecutor(
         inflightRequestId += `|${JSON.stringify(inflightRequestOptions.headers)}`;
       }
       let joinedExisting = false;
-      let inflightEntry = inflightRequests.get(inflightRequestId);
-      if (inflightEntry) {
-        registerSharedAbortConsumer(inflightEntry.sharedAbort, signalFromRequest);
-        inflightRequestConsumers.set(
-          inflightEntry.promise,
-          inflightRequestConsumers.get(inflightEntry.promise)! + 1,
-        );
+      let inflightRequest: MaybePromise<ExecutionResult> | undefined =
+        inflightRequests.get(inflightRequestId);
+      if (inflightRequest) {
+        const promise = inflightRequest as Promise<ExecutionResult>;
+        inflightRequestConsumers.set(promise, inflightRequestConsumers.get(promise)! + 1);
         joinedExisting = true;
       }
-      if (!inflightEntry) {
-        const sharedAbort: InflightSharedAbort = {
-          ctrl: new AbortController(),
-          abortableRemaining: 0,
-          unabortableCount: 0,
-        };
-        registerSharedAbortConsumer(sharedAbort, signalFromRequest);
-        // Omit the client AbortSignal from the shared fetch; abort the upstream
-        // request only when every abortable consumer has aborted (or dispose).
-        const sharedFetchSignal = buildFetchSignal({
-          includeRequestSignal: false,
-          extra: sharedAbort.ctrl.signal,
-        });
-        const inflightRequest = runInflightRequest(sharedFetchSignal);
+      if (!inflightRequest) {
+        inflightRequest = runInflightRequest();
         if (isPromise(inflightRequest)) {
           inflightRequestConsumers.set(inflightRequest, 1);
-          inflightEntry = { promise: inflightRequest, sharedAbort };
-          inflightRequests.set(inflightRequestId, inflightEntry);
+          inflightRequests.set(inflightRequestId, inflightRequest);
           // Clean up on both fulfillment and rejection without leaving the
           // cleanup chain's rejection unobserved.
           inflightRequest.then(
@@ -777,22 +674,19 @@ export function buildHTTPExecutor(
               inflightRequests.delete(inflightRequestId);
             },
           );
-        } else {
-          return inflightRequest;
         }
       }
-      const inflightRequest = raceWithConsumerAbort(inflightEntry.promise, signalFromRequest);
       return handleMaybePromise(
         () => inflightRequest,
         result => {
           if (isAsyncIterable(result)) {
             // Never hand the same stream iterator to multiple callers.
             if (joinedExisting) {
-              return runInflightRequest(inflightRequestOptions.signal);
+              return runInflightRequest();
             }
             return result;
           }
-          const promise = inflightEntry!.promise;
+          const promise = inflightRequest as Promise<ExecutionResult>;
           const consumers = inflightRequestConsumers.get(promise);
           if (consumers == null) {
             return result;
@@ -848,8 +742,6 @@ export function buildHTTPExecutor(
               signal,
               credentials: options?.credentials,
             };
-            // Always record the request URL on error extensions for debugging.
-            // exposeHTTPDetailsInExtensions only gates success-path HTTP details.
             upstreamErrorExtensions.request.url = finalUrl;
             return handleMaybePromise(
               () => handleInflightRequest(inflightRequestOptions, request.context, request.info),
@@ -857,8 +749,6 @@ export function buildHTTPExecutor(
             );
           }
           case 'POST': {
-            // Always record the request body on error extensions for debugging.
-            // exposeHTTPDetailsInExtensions only gates success-path HTTP details.
             upstreamErrorExtensions.request.body = body;
             return handleMaybePromise(
               () =>

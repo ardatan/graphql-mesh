@@ -201,19 +201,7 @@ describe('buildHTTPExecutor', () => {
     const response = new Promise<Response>(resolve => {
       finish = resolve;
     });
-    const fetch = jest.fn((_url: string, init?: RequestInit) => {
-      const signal = init?.signal;
-      return new Promise<Response>((resolve, reject) => {
-        if (signal?.aborted) {
-          reject(new DOMException('Aborted', 'AbortError'));
-          return;
-        }
-        signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
-          once: true,
-        });
-        response.then(resolve, reject);
-      });
-    });
+    const fetch = jest.fn(() => response);
     await using executor = buildHTTPExecutor({
       endpoint: 'http://localhost/graphql',
       deduplicateInflightRequestsPerContext: false,
@@ -238,93 +226,6 @@ describe('buildHTTPExecutor', () => {
       expect(result).toEqual({ data: { hello: 'world' } });
     }
     expect(fetch).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not cancel a shared upstream fetch when only one consumer aborts', async () => {
-    let finish!: (response: Response) => void;
-    const response = new Promise<Response>(resolve => {
-      finish = resolve;
-    });
-    let upstreamAborted = false;
-    const fetch = jest.fn((_url: string, init?: RequestInit) => {
-      const signal = init?.signal;
-      return new Promise<Response>((resolve, reject) => {
-        if (signal?.aborted) {
-          upstreamAborted = true;
-          reject(new DOMException('Aborted', 'AbortError'));
-          return;
-        }
-        signal?.addEventListener(
-          'abort',
-          () => {
-            upstreamAborted = true;
-            reject(new DOMException('Aborted', 'AbortError'));
-          },
-          { once: true },
-        );
-        response.then(resolve, reject);
-      });
-    });
-    await using executor = buildHTTPExecutor({
-      endpoint: 'http://localhost/graphql',
-      deduplicateInflightRequestsPerContext: false,
-      fetch,
-    });
-    const a = new AbortController();
-    const b = new AbortController();
-    const pendingA = executor({ document: queryDoc, context: { id: 1 }, signal: a.signal });
-    const pendingB = executor({ document: queryDoc, context: { id: 2 }, signal: b.signal });
-    expect(fetch).toHaveBeenCalledTimes(1);
-    a.abort(new Error('client-a-cancelled'));
-    const resultA: any = await pendingA;
-    expect(resultA.errors?.[0]?.message).toContain('client-a-cancelled');
-    expect(upstreamAborted).toBe(false);
-    finish(
-      new Response(JSON.stringify({ data: { hello: 'world' } }), {
-        headers: { 'content-type': 'application/json' },
-      }),
-    );
-    await expect(pendingB).resolves.toEqual({ data: { hello: 'world' } });
-    expect(upstreamAborted).toBe(false);
-  });
-
-  it('aborts the shared upstream fetch when every consumer aborts', async () => {
-    let upstreamAborted = false;
-    const fetch = jest.fn((_url: string, init?: RequestInit) => {
-      const signal = init?.signal;
-      return new Promise<Response>((_resolve, reject) => {
-        if (signal?.aborted) {
-          upstreamAborted = true;
-          reject(new DOMException('Aborted', 'AbortError'));
-          return;
-        }
-        signal?.addEventListener(
-          'abort',
-          () => {
-            upstreamAborted = true;
-            reject(new DOMException('Aborted', 'AbortError'));
-          },
-          { once: true },
-        );
-      });
-    });
-    await using executor = buildHTTPExecutor({
-      endpoint: 'http://localhost/graphql',
-      deduplicateInflightRequestsPerContext: false,
-      fetch,
-    });
-    const a = new AbortController();
-    const b = new AbortController();
-    const pendingA = executor({ document: queryDoc, context: { id: 1 }, signal: a.signal });
-    const pendingB = executor({ document: queryDoc, context: { id: 2 }, signal: b.signal });
-    expect(fetch).toHaveBeenCalledTimes(1);
-    a.abort(new Error('client-a-cancelled'));
-    expect(upstreamAborted).toBe(false);
-    b.abort(new Error('client-b-cancelled'));
-    const [resultA, resultB]: any[] = await Promise.all([pendingA, pendingB]);
-    expect(resultA.errors?.length).toBeGreaterThan(0);
-    expect(resultB.errors?.length).toBeGreaterThan(0);
-    expect(upstreamAborted).toBe(true);
   });
 
   it('normalizes nullish fetch rejection reasons', async () => {
