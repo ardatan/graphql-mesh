@@ -1578,7 +1578,7 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
     result.data = {};
   }
   if (ctx.errors.length) {
-    // CRITICAL_ERROR is an internal invariant (e.g. iface-field filter miss /
+    // CRITICAL_ERROR is an internal invariant (e.g. planner Island /
     // corrupted key). When the path still has an object (even empty), do not
     // leak it - classic never surfaced these next to successful data.
     const clientErrors = ctx.errors.filter(error => {

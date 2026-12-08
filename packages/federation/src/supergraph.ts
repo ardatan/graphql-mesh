@@ -1,7 +1,6 @@
 import { constantCase } from 'change-case';
 import {
   buildASTSchema,
-  GraphQLError,
   isInputObjectType,
   isInterfaceType,
   isObjectType,
@@ -10,7 +9,6 @@ import {
   parseType,
   print,
   visit,
-  visitWithTypeInfo,
   type ConstArgumentNode,
   type ConstDirectiveNode,
   type DefinitionNode,
@@ -22,7 +20,6 @@ import {
   type FieldDefinitionNode,
   type FieldNode,
   type GraphQLFieldResolver,
-  type GraphQLInterfaceType,
   type GraphQLOutputType,
   type GraphQLSchema,
   type InputValueDefinitionNode,
@@ -42,7 +39,6 @@ import {
   delegateToSchema,
   extractUnavailableFieldsFromSelectionSet,
   FIELD_SUBSCHEMA_MAP_SYMBOL,
-  getTypeInfo,
   handleOverrideByDelegation,
   isExternalObject,
   OBJECT_SUBSCHEMA_SYMBOL,
@@ -56,7 +52,6 @@ import {
   type SubschemaConfig,
   type Transform,
 } from '@graphql-tools/delegate';
-import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import { buildHTTPExecutor, type HTTPExecutorOptions } from '@graphql-tools/executor-http';
 import {
   calculateSelectionScore,
@@ -73,7 +68,6 @@ import {
   memoize1,
   mergeDeep,
   parseSelectionSet,
-  type ASTVisitorKeyMap,
   type Executor,
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
@@ -227,8 +221,6 @@ export function getStitchingOptionsFromSupergraphSdl(
     }
   }
 
-  // To detect unresolvable interface fields
-  const subgraphExternalFieldMap = new Map<string, Map<string, Set<string>>>();
   const directiveImports = new Map<string, { url: string; originalName?: string }>();
   const directiveDefinitions = new Map<string, DirectiveDefinitionNode>();
   const inputDefinitions = new Map<string, DefinitionNode>();
@@ -392,19 +384,6 @@ export function getStitchingOptionsFromSupergraphSdl(
                     argumentNode.value?.kind === Kind.BOOLEAN &&
                     argumentNode.value.value === true,
                 );
-                if (isExternal) {
-                  let externalFieldsByType = subgraphExternalFieldMap.get(graphName);
-                  if (!externalFieldsByType) {
-                    externalFieldsByType = new Map();
-                    subgraphExternalFieldMap.set(graphName, externalFieldsByType);
-                  }
-                  let externalFields = externalFieldsByType.get(typeNode.name.value);
-                  if (!externalFields) {
-                    externalFields = new Set();
-                    externalFieldsByType.set(typeNode.name.value, externalFields);
-                  }
-                  externalFields.add(fieldNode.name.value);
-                }
                 if (!isExternal && !isOverridden) {
                   const typeArg = joinFieldDirectiveNode.arguments?.find(
                     argumentNode => argumentNode.name.value === 'type',
@@ -1772,95 +1751,7 @@ export function getStitchingOptionsFromSupergraphSdl(
         );
       };
     }
-    const typeNameProvidedMap = subgraphTypeNameProvidedMap.get(subgraphName);
-    const externalFieldMap = subgraphExternalFieldMap.get(subgraphName);
     const transforms: Transform<any>[] = [];
-    if (
-      externalFieldMap?.size &&
-      extendedSubgraphTypes.some(t => t.kind === Kind.INTERFACE_TYPE_DEFINITION)
-    ) {
-      const typeInfo = getTypeInfo(schema);
-      const visitorKeys: ASTVisitorKeyMap = {
-        Document: ['definitions'],
-        OperationDefinition: ['selectionSet'],
-        SelectionSet: ['selections'],
-        Field: ['selectionSet'],
-        InlineFragment: ['selectionSet'],
-        FragmentDefinition: ['selectionSet'],
-      };
-      function createUnresolvableError(fieldName: string, fieldNode: FieldNode) {
-        return new GraphQLError(
-          `Was not able to find any options for ${fieldName}: This shouldn't have happened.`,
-          {
-            extensions: {
-              [CRITICAL_ERROR]: true,
-            },
-            nodes: [fieldNode],
-          },
-        );
-      }
-      const unresolvableIfaceFieldCheckerMap = new Map<string, (fieldName: string) => boolean>();
-      function createIfaceFieldChecker(parentType: GraphQLInterfaceType) {
-        const providedInterfaceFields = typeNameProvidedMap?.get(parentType.name);
-        const implementations = schema.getPossibleTypes(parentType);
-        const ifaceFieldCheckResult = new Map<string, boolean>();
-        return function ifaceFieldChecker(fieldName: string) {
-          let result = ifaceFieldCheckResult.get(fieldName);
-          if (result == null) {
-            result = true;
-            for (const implementation of implementations) {
-              const externalFields = externalFieldMap?.get(implementation.name);
-              const providedFields = typeNameProvidedMap?.get(implementation.name);
-              if (
-                !providedInterfaceFields?.has(fieldName) &&
-                !providedFields?.has(fieldName) &&
-                externalFields?.has(fieldName)
-              ) {
-                result = false;
-                break;
-              }
-            }
-            ifaceFieldCheckResult.set(fieldName, result);
-          }
-          return result;
-        };
-      }
-      transforms.push({
-        transformRequest(request) {
-          return {
-            ...request,
-            document: visit(
-              request.document,
-              visitWithTypeInfo(typeInfo, {
-                // To avoid resolving unresolvable interface fields
-                [Kind.FIELD](fieldNode) {
-                  const fieldName = fieldNode.name.value;
-                  if (fieldName !== '__typename') {
-                    const parentType = typeInfo.getParentType();
-                    if (isInterfaceType(parentType)) {
-                      let unresolvableIfaceFieldChecker = unresolvableIfaceFieldCheckerMap.get(
-                        parentType.name,
-                      );
-                      if (unresolvableIfaceFieldChecker == null) {
-                        unresolvableIfaceFieldChecker = createIfaceFieldChecker(parentType);
-                        unresolvableIfaceFieldCheckerMap.set(
-                          parentType.name,
-                          unresolvableIfaceFieldChecker,
-                        );
-                      }
-                      if (!unresolvableIfaceFieldChecker(fieldName)) {
-                        throw createUnresolvableError(fieldName, fieldNode);
-                      }
-                    }
-                  }
-                },
-              }),
-              visitorKeys as any,
-            ),
-          };
-        },
-      });
-    }
     const progressiveOverrideInfosForSubgraph = progressiveOverrideInfos.get(subgraphName);
     if (progressiveOverrideInfosForSubgraph != null) {
       for (const [typeName, fieldInfos] of progressiveOverrideInfosForSubgraph) {
