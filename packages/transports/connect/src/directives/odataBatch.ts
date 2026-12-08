@@ -2,6 +2,7 @@ import DataLoader from 'dataloader';
 import { GraphQLError } from 'graphql';
 import { parseResponse } from 'http-string-parser';
 import { joinUrlPreservingPathAmpersands } from 'json-machete';
+import { abortSignalAll } from '@graphql-hive/signal';
 import type { MeshFetch } from '@graphql-mesh/types';
 import { getHeadersObj } from '@graphql-mesh/utils';
 import { memoize1 } from '@graphql-tools/utils';
@@ -98,16 +99,9 @@ export function createODataBatchFetch(opts: {
     return pairs.join('\n');
   };
 
-  const batchSignal = (requests: readonly Request[]): AbortSignal | undefined => {
-    const signals = requests.map(r => r.signal).filter((s): s is AbortSignal => s != null);
-    if (!signals.length) return undefined;
-    if (signals.length === 1) return signals[0];
-    const any = (AbortSignal as any).any;
-    if (typeof any === 'function') {
-      return any(signals);
-    }
-    return signals[0];
-  };
+  // Same as batch-execute mergeRequests: abortSignalAll handles [] / single-signal.
+  const batchSignal = (requests: readonly Request[]): AbortSignal | undefined =>
+    abortSignalAll(requests.map(r => r.signal));
 
   /**
    * DataLoader keys only by GraphQL context, so partition by security headers before
