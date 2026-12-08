@@ -1,6 +1,10 @@
+import type { ReactNode } from 'react';
 import Image from 'next/image';
 import { Anchor, cn, DecorationIsolation, Heading } from '@theguild/components';
 import manipulateSectionBlurBackground from './manipulate-section-blur-background.webp';
+
+const termLinkClassName =
+  'hive-focus rounded-sm text-white underline-offset-2 hover:underline focus-visible:underline';
 
 export function ManipulateDataSection({ className }: { className?: string }) {
   return (
@@ -27,28 +31,103 @@ export function ManipulateDataSection({ className }: { className?: string }) {
       <dl className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4 lg:gap-6 mt-8 lg:mt-16 xl:[&>*:not(:first-child)]:pl-6 max-sm:[&>*:not(:first-child)]:pt-4 max-sm:divide-y xl:divide-x divide-green-700">
         <ListItem
           title="Generate"
-          description="Emit Federation-ready Mesh subgraph SDL from REST, SOAP, OData, gRPC, SQL, and more."
           href="/v2/paths/generate"
+          description={
+            <>
+              Emit Federation-ready Mesh subgraph SDL from{' '}
+              <Anchor href="/v2/protocols/http-rest" className={termLinkClassName}>
+                REST
+              </Anchor>
+              ,{' '}
+              <Anchor href="/v2/protocols/http-rest" className={termLinkClassName}>
+                SOAP
+              </Anchor>
+              ,{' '}
+              <Anchor href="/v2/protocols/http-rest" className={termLinkClassName}>
+                OData
+              </Anchor>
+              ,{' '}
+              <Anchor href="/v2/protocols/protobuf" className={termLinkClassName}>
+                gRPC
+              </Anchor>
+              ,{' '}
+              <Anchor href="/v2/protocols/sql" className={termLinkClassName}>
+                SQL
+              </Anchor>
+              , and more.
+            </>
+          }
         />
         <ListItem
           title="Transform"
-          description="Optional reshape: Automatic Compose transforms or Manual edit of the .graphql."
           href="/v2/transforms"
+          description={
+            <>
+              Optional reshape:{' '}
+              <Anchor href="/v2/transforms/automatic" className={termLinkClassName}>
+                Automatic Compose transforms
+              </Anchor>{' '}
+              or{' '}
+              <Anchor href="/v2/transforms/by-hand" className={termLinkClassName}>
+                Manual edit
+              </Anchor>{' '}
+              of the{' '}
+              <Anchor href="/v2/paths/hand-write" className={termLinkClassName}>
+                .graphql
+              </Anchor>
+              .
+            </>
+          }
         />
         <ListItem
           title="Serve Subgraph"
-          description="When a foreign gateway needs a Mesh-backed Federation URL: Hive subgraph or buildSubgraphSchema."
           href="/v2/serve-subgraph"
+          description={
+            <>
+              When a foreign gateway needs a Mesh-backed Federation URL:{' '}
+              <Anchor href="/v2/serve-subgraph" className={termLinkClassName}>
+                Hive subgraph
+              </Anchor>{' '}
+              or{' '}
+              <Anchor href="/v2/guides/build-subgraph-schema" className={termLinkClassName}>
+                buildSubgraphSchema
+              </Anchor>
+              .
+            </>
+          }
         />
         <ListItem
           title="Compose"
-          description="Mesh Compose (or your registry) turns subgraphs into a supergraph."
           href="/v2/compose"
+          description={
+            <>
+              <Anchor href="/v2/compose" className={termLinkClassName}>
+                Mesh Compose
+              </Anchor>{' '}
+              (or your{' '}
+              <Anchor href="/v2/registry" className={termLinkClassName}>
+                registry
+              </Anchor>
+              ) turns subgraphs into a supergraph.
+            </>
+          }
         />
         <ListItem
           title="Serve Supergraph"
-          description="Run with any Federation Gateway: Hive Gateway, Apollo Router, and peers."
           href="/v2/serve"
+          description={
+            <>
+              Run with any Federation Gateway:{' '}
+              <Anchor href="/v2/serve/hive-gateway" className={termLinkClassName}>
+                Hive Gateway
+              </Anchor>
+              ,{' '}
+              <Anchor href="/v2/serve/apollo-router" className={termLinkClassName}>
+                Apollo Router
+              </Anchor>
+              , and peers.
+            </>
+          }
         />
       </dl>
     </section>
@@ -57,7 +136,7 @@ export function ManipulateDataSection({ className }: { className?: string }) {
 
 interface ListItemProps extends React.HTMLAttributes<HTMLDivElement> {
   title: string;
-  description: string;
+  description: ReactNode;
   href: string;
 }
 function ListItem({ title, description, href, ...rest }: ListItemProps) {

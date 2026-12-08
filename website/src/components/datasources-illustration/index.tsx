@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react';
-import { cn, Heading, Stud } from '@theguild/components';
+import { Anchor, cn, Heading, Stud } from '@theguild/components';
 import { MeshLogoIcon } from '../mesh-logo';
+
+const sourceLinkClassName =
+  'hive-focus rounded-sm text-white underline-offset-2 hover:underline focus-visible:underline';
 
 export function DatasourcesIllustration({ className }: { className?: string }) {
   return (
@@ -76,13 +79,29 @@ function Illustration({ className }: { className?: string }) {
       <Diagonal variant="right" className="col-start-2 -row-end-2 col-span-2" />
       <Diagonal variant="middle" className="col-start-5 -row-end-2" />
       <Diagonal variant="left" className="col-start-6 -row-end-2 col-span-2 justify-self-end" />
-      <SmallNode icon={<OpenApiIcon />} className="col-span-2 col-start-0 -row-end-1 self-start">
+      <SmallNode
+        icon={<OpenApiIcon />}
+        href="/v2/protocols/http-rest"
+        className="col-span-2 col-start-0 -row-end-1 self-start"
+      >
         OpenAPI / REST
       </SmallNode>
       <SmallNode icon={<SqlGrpcIcon />} className="col-span-2 col-start-4 -row-end-1 self-start">
-        SQL / gRPC
+        <span className="inline-flex flex-wrap items-center justify-center gap-x-1">
+          <Anchor href="/v2/protocols/sql" className={sourceLinkClassName}>
+            SQL
+          </Anchor>
+          <span aria-hidden="true">/</span>
+          <Anchor href="/v2/protocols/protobuf" className={sourceLinkClassName}>
+            gRPC
+          </Anchor>
+        </span>
       </SmallNode>
-      <SmallNode icon={<GraphqlIcon />} className="col-span-2 col-start-7 -row-end-1 self-start">
+      <SmallNode
+        icon={<GraphqlIcon />}
+        href="/v2/protocols/graphql"
+        className="col-span-2 col-start-7 -row-end-1 self-start"
+      >
         GraphQL subgraph
       </SmallNode>
     </article>
@@ -93,19 +112,39 @@ function SmallNode({
   icon,
   children,
   className,
+  href,
 }: {
   icon: ReactNode;
   children: ReactNode;
   className?: string;
+  href?: string;
 }) {
+  const cardClassName =
+    'px-2 py-2 xl:px-3 xl:py-3 bg-[#004540] text-[#A2C1C4] backdrop-blur-sm rounded-lg text-sm justify-center flex flex-col items-center gap-1.5 text-center transition-colors';
+  const body = (
+    <>
+      <span className="flex items-center gap-1 text-white" aria-hidden="true">
+        {icon}
+      </span>
+      {children}
+    </>
+  );
+
   return (
     <div className={cn('flex justify-center items-center', className)}>
-      <div className="px-2 py-2 xl:px-3 xl:py-3 bg-[#004540] text-[#A2C1C4] backdrop-blur-sm rounded-lg text-sm justify-center flex flex-col items-center gap-1.5 text-center">
-        <span className="flex items-center gap-1 text-white" aria-hidden="true">
-          {icon}
-        </span>
-        {children}
-      </div>
+      {href ? (
+        <Anchor
+          href={href}
+          className={cn(
+            cardClassName,
+            'hive-focus hover:bg-[#0a5c55] focus-visible:bg-[#0a5c55] no-underline',
+          )}
+        >
+          {body}
+        </Anchor>
+      ) : (
+        <div className={cardClassName}>{body}</div>
+      )}
     </div>
   );
 }
