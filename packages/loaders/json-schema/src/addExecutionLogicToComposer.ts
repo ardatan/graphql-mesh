@@ -793,10 +793,9 @@ ${operationConfig.description || ''}
       next = stripDirectiveFromConfig(next, 'dictionary');
       return next;
     },
-    // Strip input `@resolveRootField` from published SDL. queryParams
-    // `->jsonStringify()` remaps are baked into the selection; body remaps are
-    // baked into `http.body`. resolveDataByUnionInputType only reads this
-    // directive on the queryParams path (hand-written SDL) to avoid double-remap.
+    // Strip input `@resolveRootField` from published SDL. Remaps are baked into
+    // `http.queryParams` / `http.body` selections at load time; runtime input
+    // recovery only unwraps `@oneOf`.
     [MapperKind.INPUT_OBJECT_FIELD]: fieldConfig =>
       stripDirectiveFromConfig(fieldConfig, 'resolveRootField'),
     [MapperKind.ARGUMENT]: argConfig => stripDirectiveFromConfig(argConfig, 'resolveRootField'),

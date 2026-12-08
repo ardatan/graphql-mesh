@@ -780,8 +780,7 @@ function buildFormExplodeOneOfLines(
 /**
  * When object properties need GraphQL name sanitization (`min-price` → `min_price`),
  * bake an `$args.foo { "min-price": min_price … }` subselection so `->jsonStringify()`
- * emits upstream JSON names without relying on `@resolveRootField` surviving
- * composition / subgraph extraction.
+ * emits upstream JSON names (SDL-safe through composition / subgraph extraction).
  */
 type JsonStringifyRemapSchema = {
   properties?: Record<string, any>;

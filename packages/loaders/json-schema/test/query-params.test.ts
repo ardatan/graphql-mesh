@@ -275,8 +275,7 @@ describe('Query Params', () => {
     });
 
     const sdl = printSchemaWithDirectives(liveSchema);
-    // Remaps are baked into queryParams so they survive print/parse and composition
-    // even when @resolveRootField is dropped from the extracted subgraph.
+    // Remaps are baked into queryParams (SDL-safe; no runtime input directive).
     expect(sdl).toContain('filter: $args.filter { "min-price": min_price }->jsonStringify()');
     expect(sdl).toContain('intent: $args.intent { "user-id": user_id wallet_id }->jsonStringify()');
     expect(sdl).toMatch(/@oneOf/);
@@ -373,7 +372,7 @@ describe('Query Params', () => {
     expect(subgraphSdl).toMatch(/@oneOf/);
 
     // Compose into a Hive Gateway supergraph; baked remaps must appear in the
-    // join__directive connect graph even if input @resolveRootField is absent.
+    // join__directive connect graph.
     const composed = composeSubgraphs([{ name: 'api', schema: liveSchema }]);
     expect(composed.errors).toBeUndefined();
     expect(composed.supergraphSdl).toMatch(/min-price/);

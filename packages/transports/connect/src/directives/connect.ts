@@ -569,11 +569,7 @@ function applyQueryParams(
     context: any;
     config?: Record<string, any>;
   },
-  resolveArg?: (
-    argName: string,
-    value: any,
-    opts?: { listElement?: boolean; remaps?: boolean },
-  ) => any,
+  resolveArg?: (argName: string, value: any, opts?: { listElement?: boolean }) => any,
 ): string {
   if (!queryParamsSelection) {
     return fullPath;
@@ -612,11 +608,7 @@ function collectQueryParams(
     context: any;
     config?: Record<string, any>;
   },
-  resolveArg?: (
-    argName: string,
-    value: any,
-    opts?: { listElement?: boolean; remaps?: boolean },
-  ) => any,
+  resolveArg?: (argName: string, value: any, opts?: { listElement?: boolean }) => any,
 ): Record<string, any> {
   const trimmed = queryParamsSelection.trim();
   // Bare `$args` spreads GraphQL arguments; null/undefined omitted.
@@ -652,8 +644,8 @@ function collectQueryParams(
       continue;
     }
     const exprTrimmed = expr.trim();
-    // Peel trailing `->jsonStringify()` so resolveArg / baked remaps can restore
-    // upstream names / unwrap oneOf on the object before JSON conversion.
+    // Peel trailing `->jsonStringify()` so resolveArg can unwrap @oneOf and baked
+    // remaps can rename fields on the object before JSON conversion.
     const jsonStringify = exprTrimmed.endsWith('->jsonStringify()');
     const evalExpr = jsonStringify
       ? exprTrimmed.slice(0, -'->jsonStringify()'.length).trim()
@@ -668,17 +660,15 @@ function collectQueryParams(
     // Complete `$()` literals (incl. `$({"x":1})`) must hit evalConnectorsExpr before
     // the braced-template check; mixed values like `$("item")-{$args.id}` stay on
     // resolveTemplate. Mesh `{…}` placeholders also use resolveTemplate.
-    // Loader-baked `$args.foo { "min-price": min_price }` remaps use applySelection
-    // on the arg object so they survive SDL / composition without @resolveRootField.
+    // Loader / hand-written baked `$args.foo { "min-price": min_price }` remaps
+    // use applySelection on the (oneOf-unwrapped) arg object.
     let value: any;
     const argSubMatch = /^(?:\$args|\{args)\.(\w+)\s*\{([\s\S]*)\}$/.exec(evalExpr);
     if (argSubMatch) {
-      // Unwrap @oneOf without name remaps, then apply baked remaps so composition
-      // paths that drop @resolveRootField still serialize upstream JSON names
-      // (including renamed fields inside oneOf branches).
+      // Unwrap @oneOf first; baked subselection owns upstream JSON names.
       let obj = vars.args?.[argSubMatch[1]];
       if (resolveArg) {
-        obj = resolveArg(argSubMatch[1], obj, { remaps: false });
+        obj = resolveArg(argSubMatch[1], obj);
       }
       value = applySelection(argSubMatch[2], obj ?? {}, { vars: selectionVars });
     } else if (isCompleteConnectorsLiteralExpr(evalExpr)) {
@@ -1619,11 +1609,7 @@ export function addConnectFieldResolver(
       ? collapseExtraSlashes(path)
       : joinConnectorUrl(baseURL, path) || path;
 
-    const resolveArg = (
-      argName: string,
-      value: any,
-      opts?: { listElement?: boolean; remaps?: boolean },
-    ) => {
+    const resolveArg = (argName: string, value: any, opts?: { listElement?: boolean }) => {
       const argDef = activeField.args?.find(arg => arg.name === argName);
       if (!argDef || value == null || typeof value !== 'object') {
         return value;
@@ -1637,11 +1623,9 @@ export function addConnectFieldResolver(
           type = type.ofType;
         }
       }
-      // Default: honor @resolveRootField / meshResolveRootField for whole-arg
-      // ->jsonStringify(). Baked `$args.foo { … }` selections pass remaps:false so
-      // only @oneOf unwrap runs before applySelection owns the name remaps.
-      const useRemaps = opts?.remaps !== false;
-      return resolveDataByUnionInputType(structuredClone(value), type, activeSchema, useRemaps);
+      // Unwrap @oneOf only. Upstream JSON names come from baked selections
+      // (`$args.foo { "wire-name": gql_name }`), not runtime directive remaps.
+      return resolveDataByUnionInputType(structuredClone(value), type, activeSchema);
     };
     fullPath = applyQueryParams(fullPath, source?.http?.queryParams, vars, resolveArg);
     fullPath = applyQueryParams(fullPath, connectArgs.http?.queryParams, vars, resolveArg);
