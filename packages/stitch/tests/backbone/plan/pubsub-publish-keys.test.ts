@@ -89,6 +89,133 @@ describe('pubsub publish key helpers', () => {
     expect(sourceFieldsFromPubSubSelection('{ id want: $args.id }')).toEqual(['id']);
   });
 
+  it('falls back to abstract keys when a concrete implementer has none', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @key(fields: String!) repeatable on OBJECT | INTERFACE
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+
+        interface Node @key(fields: "id") {
+          id: ID!
+        }
+
+        type Product implements Node {
+          id: ID!
+          name: String!
+        }
+
+        type Query {
+          hello: String
+        }
+
+        type Mutation {
+          createNode(name: String!): Node! @pubsubPublish(pubsubTopic: "node_added")
+        }
+      `,
+      { assumeValid: true },
+    );
+    const map = buildPubSubEntityResolutionMap(schema);
+    expect(map.get('Product')).toBeUndefined();
+    expect(map.get('Node')).toBeTruthy();
+    const hints = buildPubSubPublishKeyHints(schema, map);
+    expect(hints.keyedReturnTypes.has('Product')).toBe(true);
+    expect(print(hints.keyedReturnTypes.get('Product')!)).toContain('id');
+  });
+
+  it('scopes explicit selection sources to the publish field that declares them', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @key(fields: String!) repeatable on OBJECT | INTERFACE
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+
+        type Item @key(fields: "id") {
+          id: ID!
+          name: String!
+          secret: String
+        }
+
+        type Query {
+          hello: String
+        }
+
+        type Mutation {
+          updateItem: Item! @pubsubPublish(pubsubTopic: "item_updated")
+          auditItem: Item! @pubsubPublish(pubsubTopic: "item_audited", selection: "{ secret }")
+        }
+      `,
+      { assumeValid: true },
+    );
+    const map = buildPubSubEntityResolutionMap(schema);
+    const hints = buildPubSubPublishKeyHints(schema, map);
+    expect(hints.extraFieldsByPublishField.get('Mutation.auditItem')?.get('Item')).toEqual([
+      'secret',
+    ]);
+    expect(hints.extraFieldsByPublishField.get('Mutation.updateItem')).toBeUndefined();
+
+    const document = parse(/* GraphQL */ `
+      mutation {
+        updateItem {
+          name
+        }
+      }
+    `);
+    const inject = injectPubSubPublishKeyFields(document, schema, hints);
+    const printed = print(inject.document);
+    expect(printed).not.toMatch(/secret/);
+    expect(printed).toContain(encodePubSubPublishKeyAlias(inject.keyAliasPrefix, 'Item', 'id'));
+  });
+
+  it('keeps aliased JSON scalars opaque during materialize', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @key(fields: String!) repeatable on OBJECT | INTERFACE
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+        scalar JSON
+
+        type Item {
+          id: ID!
+          details: ItemDetails
+          meta: JSON
+        }
+
+        type ItemDetails {
+          first: String
+        }
+
+        type Query {
+          hello: String
+        }
+
+        type Mutation {
+          updateItem: Item! @pubsubPublish(pubsubTopic: "item_updated", selection: "{ details }")
+        }
+      `,
+      { assumeValid: true },
+    );
+    const prefix = PUBSUB_PUBLISH_KEY_ALIAS_PREFIX;
+    const injectLookalike = `${prefix}id`;
+    const clientSelections = parse(/* GraphQL */ `
+      {
+        details: meta
+      }
+    `).definitions[0] as { selectionSet: { selections: readonly unknown[] } };
+    const materialized = materializeInjectedPubSubKeys(
+      {
+        details: { [injectLookalike]: 'leaked', id: 'keep' },
+      },
+      prefix,
+      PUBSUB_PUBLISH_TYPENAME_ALIAS,
+      {
+        schema,
+        outputType: schema.getMutationType()!.getFields().updateItem.type,
+        selections: clientSelections.selectionSet.selections as any,
+      },
+    ) as Record<string, unknown>;
+    // Without alias awareness, `details` would resolve to ItemDetails and decode
+    // the lookalike key. With `details: meta`, the JSON value stays opaque.
+    expect(materialized.details).toEqual({ [injectLookalike]: 'leaked', id: 'keep' });
+  });
+
   it('allocates a non-colliding typename alias', () => {
     const schema = buildSchema(federationKeySdl, { assumeValid: true });
     const map = buildPubSubEntityResolutionMap(schema);

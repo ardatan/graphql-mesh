@@ -185,7 +185,7 @@ export function prepareMutationPubSubPublishPlan(
     typenameAlias: PUBSUB_PUBLISH_TYPENAME_ALIAS,
   };
 
-  if (hints.keyedReturnTypes.size || hints.extraFieldsByReturnType.size) {
+  if (hints.keyedReturnTypes.size || hints.extraFieldsByPublishField.size) {
     inject = injectPubSubPublishKeyFields(document, schema, hints, operation.name?.value);
   }
 

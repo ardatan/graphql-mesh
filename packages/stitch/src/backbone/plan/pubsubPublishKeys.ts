@@ -2,6 +2,7 @@ import type {
   DocumentNode,
   FieldNode,
   FragmentDefinitionNode,
+  GraphQLObjectType,
   GraphQLOutputType,
   GraphQLSchema,
   InlineFragmentNode,
@@ -462,9 +463,32 @@ function allocateNonConflictingPrefix(clientKeys: Set<string>, base: string): st
 export type PubSubPublishKeyHints = {
   /** Return types of `@pubsubPublish` fields that have discoverable keys. */
   keyedReturnTypes: Map<string, SelectionSetNode>;
-  /** Extra top-level fields to inject per return type (from explicit selection). */
-  extraFieldsByReturnType: Map<string, string[]>;
+  /**
+   * Explicit selection sources scoped by publish site
+   * (`ParentType.fieldName` -> returnTypeName -> field names). Entity keys stay
+   * type-indexed; extras must not leak across sibling publish fields.
+   */
+  extraFieldsByPublishField: Map<string, Map<string, string[]>>;
 };
+
+function publishFieldHintKey(parentTypeName: string, fieldName: string): string {
+  return `${parentTypeName}.${fieldName}`;
+}
+
+/** Keep only key fields that exist on the concrete member type. */
+function filterKeySetToObjectType(
+  keySet: SelectionSetNode,
+  objectType: GraphQLObjectType,
+): SelectionSetNode | undefined {
+  const fields = objectType.getFields();
+  const selections = keySet.selections.filter(
+    sel => sel.kind === Kind.FIELD && fields[sel.name.value] != null,
+  );
+  if (!selections.length) {
+    return undefined;
+  }
+  return { kind: Kind.SELECTION_SET, selections };
+}
 
 /**
  * Derive which return types need key (and optional selection-source) injection
@@ -475,7 +499,7 @@ export function buildPubSubPublishKeyHints(
   entityResolutionMap: PubSubEntityResolutionMap,
 ): PubSubPublishKeyHints {
   const keyedReturnTypes = new Map<string, SelectionSetNode>();
-  const extraFieldsByReturnType = new Map<string, string[]>();
+  const extraFieldsByPublishField = new Map<string, Map<string, string[]>>();
 
   for (const typeName in schema.getTypeMap()) {
     const type = schema.getType(typeName);
@@ -502,9 +526,25 @@ export function buildPubSubPublishKeyHints(
         const concreteNames = isAbstractType(returnType)
           ? schema.getPossibleTypes(returnType).map(t => t.name)
           : [returnType.name];
+        const siteKey = publishFieldHintKey(typeName, fieldName);
         for (const concreteName of concreteNames) {
-          const entityInfo = entityResolutionMap.get(concreteName);
-          const keySet = unionEntityKeySelectionSet(entityInfo);
+          const concreteType = schema.getType(concreteName);
+          let keySet = unionEntityKeySelectionSet(entityResolutionMap.get(concreteName));
+          // Prefer concrete keys; when absent, fall back to the abstract return
+          // type's declared key (runtime stub uses the same fallback).
+          if (
+            !keySet &&
+            isAbstractType(returnType) &&
+            concreteType &&
+            isObjectType(concreteType)
+          ) {
+            const abstractKeySet = unionEntityKeySelectionSet(
+              entityResolutionMap.get(returnType.name),
+            );
+            if (abstractKeySet) {
+              keySet = filterKeySetToObjectType(abstractKeySet, concreteType);
+            }
+          }
           if (keySet) {
             const prev = keyedReturnTypes.get(concreteName);
             keyedReturnTypes.set(
@@ -514,7 +554,6 @@ export function buildPubSubPublishKeyHints(
           }
           const extras = sourceFieldsFromPubSubSelection(pub.selection);
           if (extras.length) {
-            const concreteType = schema.getType(concreteName);
             const concreteFields =
               concreteType && 'getFields' in concreteType ? concreteType.getFields() : null;
             // Only inject argument-free leaf sources. Composites need a
@@ -533,8 +572,13 @@ export function buildPubSubPublishKeyHints(
                 })
               : [];
             if (validExtras.length) {
-              const prev = extraFieldsByReturnType.get(concreteName) ?? [];
-              extraFieldsByReturnType.set(concreteName, [...new Set([...prev, ...validExtras])]);
+              let byReturn = extraFieldsByPublishField.get(siteKey);
+              if (!byReturn) {
+                byReturn = new Map();
+                extraFieldsByPublishField.set(siteKey, byReturn);
+              }
+              const prev = byReturn.get(concreteName) ?? [];
+              byReturn.set(concreteName, [...new Set([...prev, ...validExtras])]);
             }
           }
         }
@@ -542,7 +586,7 @@ export function buildPubSubPublishKeyHints(
     }
   }
 
-  return { keyedReturnTypes, extraFieldsByReturnType };
+  return { keyedReturnTypes, extraFieldsByPublishField };
 }
 
 function fieldDefinesPubSubPublish(fieldDef: unknown): boolean {
@@ -677,7 +721,7 @@ export function injectPubSubPublishKeyFields(
     keyAliasPrefix: PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
     typenameAlias: PUBSUB_PUBLISH_TYPENAME_ALIAS,
   };
-  if (!hints.keyedReturnTypes.size && !hints.extraFieldsByReturnType.size) {
+  if (!hints.keyedReturnTypes.size && !hints.extraFieldsByPublishField.size) {
     return noop;
   }
   const operation = getOperationAST(document, operationName ?? undefined);
@@ -714,7 +758,12 @@ export function injectPubSubPublishKeyFields(
   let changed = false;
   // Only inject keys for the concrete return types of the current
   // `@pubsubPublish` field (not nested entity selections under that return).
-  const publishReturnStack: Array<Set<string> | null> = [];
+  type PublishFrame = {
+    returns: Set<string>;
+    /** `ParentType.fieldName` for scoping explicit selection sources. */
+    siteKey: string;
+  };
+  const publishReturnStack: Array<PublishFrame | null> = [];
   // Depth of abstract selection sets enclosing the current position. When a
   // `@pubsubPublish` field is entered, every enclosing abstract depth is marked
   // so leave injects a collision-safe typename for cleanup.
@@ -727,13 +776,24 @@ export function injectPubSubPublishKeyFields(
     }
   };
 
+  const currentPublishFrame = (): PublishFrame | null => {
+    if (!publishReturnStack.length) {
+      return null;
+    }
+    return publishReturnStack[publishReturnStack.length - 1] ?? null;
+  };
+
   const pathsForType = (typeName: string): string[][] => {
     const paths: string[][] = [];
     const keySet = hints.keyedReturnTypes.get(typeName);
     if (keySet) {
       paths.push(...selectionSetToPaths(keySet));
     }
-    for (const field of hints.extraFieldsByReturnType.get(typeName) ?? []) {
+    const frame = currentPublishFrame();
+    const extras = frame
+      ? hints.extraFieldsByPublishField.get(frame.siteKey)?.get(typeName)
+      : undefined;
+    for (const field of extras ?? []) {
       if (!paths.some(p => p.length === 1 && p[0] === field)) {
         paths.push([field]);
       }
@@ -746,10 +806,7 @@ export function injectPubSubPublishKeyFields(
   // Fragments at the same response level do not push frames, so the publish
   // entry stays visible across spreads/inlines.
   const currentPublishReturns = (): Set<string> | null => {
-    if (!publishReturnStack.length) {
-      return null;
-    }
-    return publishReturnStack[publishReturnStack.length - 1] ?? null;
+    return currentPublishFrame()?.returns ?? null;
   };
 
   const typenameFieldNode = (): FieldNode => ({
@@ -894,24 +951,31 @@ export function injectPubSubPublishKeyFields(
         },
       },
       Field: {
-        enter() {
+        enter(node) {
           const fieldDef = typeInfo.getFieldDef();
-          let returns: Set<string> | null = null;
+          let frame: PublishFrame | null = null;
           if (fieldDef) {
             const publishes = getDirectiveExtensions<{
               pubsubPublish: { pubsubTopic?: string };
             }>(fieldDef)?.pubsubPublish;
             if (publishes?.some(p => p?.pubsubTopic)) {
               const returnType = getNamedType(fieldDef.type);
-              returns = new Set(
-                isAbstractType(returnType)
-                  ? schema.getPossibleTypes(returnType).map(t => t.name)
-                  : [returnType.name],
-              );
+              const parentType = typeInfo.getParentType();
+              frame = {
+                returns: new Set(
+                  isAbstractType(returnType)
+                    ? schema.getPossibleTypes(returnType).map(t => t.name)
+                    : [returnType.name],
+                ),
+                siteKey: publishFieldHintKey(
+                  parentType?.name ?? '',
+                  node.name.value,
+                ),
+              };
               markEnclosingAbstractsForTypename();
             }
           }
-          publishReturnStack.push(returns);
+          publishReturnStack.push(frame);
           return undefined;
         },
         leave() {
@@ -956,7 +1020,101 @@ export type MaterializeInjectedPubSubKeysOptions = {
   /** When set with `outputType`, leaf/custom scalar values stay opaque. */
   schema?: GraphQLSchema;
   outputType?: GraphQLOutputType;
+  /**
+   * Client selection under this value. Response keys are resolved to schema
+   * field names so aliases like `details: meta` keep JSON scalars opaque.
+   */
+  selections?: readonly SelectionNode[];
+  fragments?: Record<string, FragmentDefinitionNode>;
 };
+
+type MaterializeCtx = {
+  keyAliasPrefix: string;
+  typenameAlias: string;
+  fragments: Record<string, FragmentDefinitionNode>;
+};
+
+/**
+ * Map response keys to schema field names from the active selection set
+ * (including inline / named fragments at this level).
+ */
+function responseKeyToFieldNameMap(
+  selections: readonly SelectionNode[] | undefined,
+  fragments: Record<string, FragmentDefinitionNode>,
+  visitedFragments: Set<string> = new Set(),
+): Map<string, string> | undefined {
+  if (!selections?.length) {
+    return undefined;
+  }
+  const map = new Map<string, string>();
+  const visit = (sels: readonly SelectionNode[]) => {
+    for (const sel of sels) {
+      if (sel.kind === Kind.FIELD) {
+        map.set(sel.alias?.value ?? sel.name.value, sel.name.value);
+        continue;
+      }
+      if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {
+        visit(sel.selectionSet.selections);
+        continue;
+      }
+      if (sel.kind === Kind.FRAGMENT_SPREAD) {
+        const name = sel.name.value;
+        if (visitedFragments.has(name)) {
+          continue;
+        }
+        const frag = fragments[name];
+        if (!frag?.selectionSet) {
+          continue;
+        }
+        visitedFragments.add(name);
+        visit(frag.selectionSet.selections);
+      }
+    }
+  };
+  visit(selections);
+  return map;
+}
+
+function childSelectionsForResponseKey(
+  selections: readonly SelectionNode[] | undefined,
+  responseKey: string,
+  fragments: Record<string, FragmentDefinitionNode>,
+  visitedFragments: Set<string> = new Set(),
+): SelectionNode[] | undefined {
+  if (!selections?.length) {
+    return undefined;
+  }
+  const child: SelectionNode[] = [];
+  const visit = (sels: readonly SelectionNode[]) => {
+    for (const sel of sels) {
+      if (sel.kind === Kind.FIELD) {
+        const key = sel.alias?.value ?? sel.name.value;
+        if (key === responseKey && sel.selectionSet) {
+          child.push(...sel.selectionSet.selections);
+        }
+        continue;
+      }
+      if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {
+        visit(sel.selectionSet.selections);
+        continue;
+      }
+      if (sel.kind === Kind.FRAGMENT_SPREAD) {
+        const name = sel.name.value;
+        if (visitedFragments.has(name)) {
+          continue;
+        }
+        const frag = fragments[name];
+        if (!frag?.selectionSet) {
+          continue;
+        }
+        visitedFragments.add(name);
+        visit(frag.selectionSet.selections);
+      }
+    }
+  };
+  visit(selections);
+  return child.length ? child : undefined;
+}
 
 /**
  * Copy injected aliased key fields onto their GraphQL field names so publish
@@ -977,8 +1135,12 @@ export function materializeInjectedPubSubKeys(
       value,
       options.schema,
       options.outputType,
-      keyAliasPrefix,
-      typenameAlias,
+      {
+        keyAliasPrefix,
+        typenameAlias,
+        fragments: options.fragments ?? Object.create(null),
+      },
+      options.selections,
     );
   }
   return materializePlainObjectsWithInjects(value, keyAliasPrefix, typenameAlias);
@@ -988,8 +1150,8 @@ function materializeAlongOutputType(
   value: unknown,
   schema: GraphQLSchema,
   outputType: GraphQLOutputType,
-  keyAliasPrefix: string,
-  typenameAlias: string,
+  ctx: MaterializeCtx,
+  selections?: readonly SelectionNode[],
 ): unknown {
   if (value == null) {
     return value;
@@ -1000,7 +1162,7 @@ function materializeAlongOutputType(
       return value;
     }
     return value.map(entry =>
-      materializeAlongOutputType(entry, schema, nullable.ofType, keyAliasPrefix, typenameAlias),
+      materializeAlongOutputType(entry, schema, nullable.ofType, ctx, selections),
     );
   }
   if (isLeafType(nullable)) {
@@ -1013,13 +1175,13 @@ function materializeAlongOutputType(
     }
     const record = value as Record<string, unknown>;
     const typename =
-      (typeof record[typenameAlias] === 'string' ? record[typenameAlias] : undefined) ??
+      (typeof record[ctx.typenameAlias] === 'string' ? record[ctx.typenameAlias] : undefined) ??
       (typeof record.__typename === 'string' ? record.__typename : undefined);
     const concrete = typename ? schema.getType(typename) : null;
     if (!concrete || !isObjectType(concrete)) {
-      return materializeObjectRecord(record, null, schema, keyAliasPrefix, typenameAlias);
+      return materializeObjectRecord(record, null, schema, ctx, selections);
     }
-    return materializeObjectRecord(record, concrete, schema, keyAliasPrefix, typenameAlias);
+    return materializeObjectRecord(record, concrete, schema, ctx, selections);
   }
   if (isObjectType(nullable)) {
     if (typeof value !== 'object' || value == null) {
@@ -1029,8 +1191,8 @@ function materializeAlongOutputType(
       value as Record<string, unknown>,
       nullable,
       schema,
-      keyAliasPrefix,
-      typenameAlias,
+      ctx,
+      selections,
     );
   }
   return value;
@@ -1040,8 +1202,8 @@ function materializeObjectRecord(
   record: Record<string, unknown>,
   objectType: ReturnType<GraphQLSchema['getType']> | null,
   schema: GraphQLSchema,
-  keyAliasPrefix: string,
-  typenameAlias: string,
+  ctx: MaterializeCtx,
+  selections?: readonly SelectionNode[],
 ): Record<string, unknown> {
   const proto = Object.getPrototypeOf(record);
   if (proto != null && proto !== Object.prototype) {
@@ -1051,48 +1213,47 @@ function materializeObjectRecord(
     objectType && (isObjectType(objectType) || isInterfaceType(objectType))
       ? objectType.getFields()
       : null;
+  const keyToField = responseKeyToFieldNameMap(selections, ctx.fragments);
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(record)) {
-    if (isInjectResponseKey(key, keyAliasPrefix, typenameAlias)) {
+    if (isInjectResponseKey(key, ctx.keyAliasPrefix, ctx.typenameAlias)) {
       // Decoded below onto the GraphQL field name.
       continue;
     }
     const child = record[key];
-    const fieldDef = fields?.[key];
+    // Prefer the schema field named by the client selection (handles aliases
+    // like `details: meta` where the response key matches a different field).
+    const schemaFieldName = keyToField?.get(key) ?? key;
+    const fieldDef = fields?.[schemaFieldName];
     if (fieldDef) {
+      const childSelections = childSelectionsForResponseKey(selections, key, ctx.fragments);
       out[key] = materializeAlongOutputType(
         child,
         schema,
         fieldDef.type,
-        keyAliasPrefix,
-        typenameAlias,
+        ctx,
+        childSelections,
       );
     } else {
       // Unknown response key: keep as-is (do not walk opaque bags).
       out[key] = child;
     }
   }
-  if (typeof record[typenameAlias] === 'string') {
-    out.__typename = record[typenameAlias];
+  if (typeof record[ctx.typenameAlias] === 'string') {
+    out.__typename = record[ctx.typenameAlias];
   }
   for (const key of Object.keys(record)) {
-    if (!key.startsWith(keyAliasPrefix)) {
+    if (!key.startsWith(ctx.keyAliasPrefix)) {
       continue;
     }
-    const fieldName = decodePubSubPublishKeyAlias(key, keyAliasPrefix);
+    const fieldName = decodePubSubPublishKeyAlias(key, ctx.keyAliasPrefix);
     if (!fieldName) {
       continue;
     }
     const injectedValue = record[key];
     const fieldDef = fields?.[fieldName];
     const materializedInjected = fieldDef
-      ? materializeAlongOutputType(
-          injectedValue,
-          schema,
-          fieldDef.type,
-          keyAliasPrefix,
-          typenameAlias,
-        )
+      ? materializeAlongOutputType(injectedValue, schema, fieldDef.type, ctx, undefined)
       : injectedValue;
     // Leaf / custom scalar injects replace any client alias value (e.g. meta:
     // otherMeta) instead of deep-merging plain JSON objects.

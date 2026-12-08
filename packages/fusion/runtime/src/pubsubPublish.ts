@@ -202,18 +202,77 @@ function typeConditionMatchesRuntime(
   return false;
 }
 
-function mergeProjectedObjects(existing: unknown, incoming: unknown): unknown {
-  if (
-    existing &&
-    incoming &&
-    typeof existing === 'object' &&
-    typeof incoming === 'object' &&
-    !Array.isArray(existing) &&
-    !Array.isArray(incoming)
-  ) {
-    return { ...(existing as Record<string, unknown>), ...(incoming as Record<string, unknown>) };
+/**
+ * Group included field nodes by response key and merge their child selections
+ * so repeated `details { first } details { second }` (including list values)
+ * project once instead of replacing one projected array with another.
+ */
+function collectClientFieldGroups(
+  selections: readonly SelectionNode[],
+  fragments: Record<string, FragmentDefinitionNode>,
+  schema: GraphQLSchema,
+  variableValues: Record<string, unknown>,
+  runtimeTypename: string | undefined,
+  groups: Map<string, { fieldName: string; childSelections: SelectionNode[] }>,
+  visitedFragments: Set<string>,
+): void {
+  for (const sel of selections) {
+    if (!selectionIsIncluded(sel, variableValues)) {
+      continue;
+    }
+    if (sel.kind === Kind.FIELD) {
+      // Keep client-selected `__typename` (including aliases like `type`).
+      // Other `__*` introspection fields are not part of publish payloads.
+      if (sel.name.value.startsWith('__') && sel.name.value !== '__typename') {
+        continue;
+      }
+      const key = sel.alias?.value ?? sel.name.value;
+      const childSelections = sel.selectionSet ? [...sel.selectionSet.selections] : [];
+      const existing = groups.get(key);
+      if (existing) {
+        existing.childSelections.push(...childSelections);
+      } else {
+        groups.set(key, { fieldName: sel.name.value, childSelections });
+      }
+      continue;
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      if (!typeConditionMatchesRuntime(schema, sel.typeCondition?.name.value, runtimeTypename)) {
+        continue;
+      }
+      if (sel.selectionSet) {
+        collectClientFieldGroups(
+          sel.selectionSet.selections,
+          fragments,
+          schema,
+          variableValues,
+          runtimeTypename,
+          groups,
+          visitedFragments,
+        );
+      }
+      continue;
+    }
+    if (sel.kind === Kind.FRAGMENT_SPREAD) {
+      const frag = fragments[sel.name.value];
+      if (!frag?.selectionSet || visitedFragments.has(sel.name.value)) {
+        continue;
+      }
+      if (!typeConditionMatchesRuntime(schema, frag.typeCondition?.name.value, runtimeTypename)) {
+        continue;
+      }
+      visitedFragments.add(sel.name.value);
+      collectClientFieldGroups(
+        frag.selectionSet.selections,
+        fragments,
+        schema,
+        variableValues,
+        runtimeTypename,
+        groups,
+        visitedFragments,
+      );
+    }
   }
-  return incoming;
 }
 
 /**
@@ -249,70 +308,42 @@ function projectClientSelectedPayload(
   const record = value as Record<string, unknown>;
   // Null prototype so a client `__proto__` alias becomes an own property.
   const out: Record<string, unknown> = Object.create(null);
-  const visit = (sels: readonly SelectionNode[]) => {
-    for (const sel of sels) {
-      if (!selectionIsIncluded(sel, variableValues)) {
-        continue;
-      }
-      if (sel.kind === Kind.FIELD) {
-        // Keep client-selected `__typename` (including aliases like `type`).
-        // Other `__*` introspection fields are not part of publish payloads.
-        if (sel.name.value.startsWith('__') && sel.name.value !== '__typename') {
-          continue;
-        }
-        const key = sel.alias?.value ?? sel.name.value;
-        if (!(key in record)) {
-          continue;
-        }
-        const child = record[key];
-        const projected = sel.selectionSet
-          ? projectClientSelectedPayload(
-              child,
-              sel.selectionSet.selections,
-              fragments,
-              schema,
-              variableValues,
-              typeof child === 'object' &&
-                child &&
-                typeof (child as Record<string, unknown>).__typename === 'string'
-                ? ((child as Record<string, unknown>).__typename as string)
-                : undefined,
-            )
-          : child;
-        if (Object.prototype.hasOwnProperty.call(out, key)) {
-          out[key] = mergeProjectedObjects(out[key], projected);
-        } else {
-          Object.defineProperty(out, key, {
-            value: projected,
-            enumerable: true,
-            configurable: true,
-            writable: true,
-          });
-        }
-        continue;
-      }
-      if (sel.kind === Kind.INLINE_FRAGMENT) {
-        if (!typeConditionMatchesRuntime(schema, sel.typeCondition?.name.value, runtimeTypename)) {
-          continue;
-        }
-        if (sel.selectionSet) {
-          visit(sel.selectionSet.selections);
-        }
-        continue;
-      }
-      if (sel.kind === Kind.FRAGMENT_SPREAD) {
-        const frag = fragments[sel.name.value];
-        if (!frag?.selectionSet) {
-          continue;
-        }
-        if (!typeConditionMatchesRuntime(schema, frag.typeCondition?.name.value, runtimeTypename)) {
-          continue;
-        }
-        visit(frag.selectionSet.selections);
-      }
+  const groups = new Map<string, { fieldName: string; childSelections: SelectionNode[] }>();
+  collectClientFieldGroups(
+    selections,
+    fragments,
+    schema,
+    variableValues,
+    runtimeTypename,
+    groups,
+    new Set(),
+  );
+  for (const [key, group] of groups) {
+    if (!(key in record)) {
+      continue;
     }
-  };
-  visit(selections);
+    const child = record[key];
+    const projected = group.childSelections.length
+      ? projectClientSelectedPayload(
+          child,
+          group.childSelections,
+          fragments,
+          schema,
+          variableValues,
+          typeof child === 'object' &&
+            child &&
+            typeof (child as Record<string, unknown>).__typename === 'string'
+            ? ((child as Record<string, unknown>).__typename as string)
+            : undefined,
+        )
+      : child;
+    Object.defineProperty(out, key, {
+      value: projected,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
   return out;
 }
 
@@ -388,11 +419,13 @@ function firePubSubPublish(
     // Materialize for topic interpolation and explicit selections / keyed stubs.
     // Unkeyed client-shape projection reads the raw value inside
     // projectKeyedPublishPayload so inject aliases cannot overwrite aliases.
+    // Pass client selections so aliased leaves (e.g. `details: meta`) stay opaque.
+    const clientSelections = fieldNodes.flatMap(node => node.selectionSet?.selections ?? []);
     const materialized = materializeInjectedPubSubKeys(
       value,
       injectCtx.keyAliasPrefix,
       injectCtx.typenameAlias,
-      { schema, outputType },
+      { schema, outputType, selections: clientSelections, fragments },
     );
     const resolverData = {
       root: materialized,
