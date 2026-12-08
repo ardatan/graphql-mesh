@@ -1,0 +1,17 @@
+export default {
+  index: 'Introduction',
+  paths: 'Build your Subgraph',
+  transforms: 'Transform Subgraph',
+  'serve-subgraph': 'Serve Subgraph',
+  compose: 'Composition',
+  registry: 'Publish to a registry',
+  serve: 'Serve Supergraph',
+  examples: 'Examples',
+  protocols: 'Protocols',
+  directives: 'Directives',
+  ai: 'Agent & AI',
+  guides: 'Guides',
+  concepts: 'Concepts',
+  architecture: 'Architecture',
+  faq: 'FAQ',
+};

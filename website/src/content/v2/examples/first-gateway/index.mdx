@@ -1,0 +1,141 @@
+---
+description:
+  v0 docs style First Gateway -- Books OpenAPI, Authors gRPC, and Stores GraphQL composed for Hive
+  Gateway (GraphQL Mesh rewrite of the classic first-gateway docs, page by page)
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { ConceptRef } from '../../../../components/v2-directive-ref'
+import { V2FlowDiagram } from '../../../../components/v2-flow-diagram'
+
+# v0 docs style First Gateway
+
+Build a Mesh gateway from three sample services: **Books** (REST / OpenAPI), **Authors** (gRPC /
+Protobuf), and **Stores** (GraphQL HTTP). This section rewrites the classic v0 getting-started
+guides for **GraphQL Mesh**: `mesh.config.ts` + Mesh Compose, Federation-ready subgraph SDL, and
+**Hive Gateway** (Apollo Router for the Connect slice).
+
+The chapters below mirror the original page-by-page depth (one progressive lesson per page), not a
+single compressed summary.
+
+Upstream sample services and runnable packages live in
+[`graphql-mesh-docs-first-gateway`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway)
+(the same Books / Authors / Stores APIs the historical docs linked). When that repo is updated for
+v2 Compose / Hive, use it as the companion clone; these pages are the Mesh website source of truth
+for the v2 shape.
+
+<Callout type="info">
+  **Music Store Example** remains the primary staged Generate -> edit -> Hand-write tutorial
+  ([Music Store](/v2/examples/music-store)). This v0 docs style First Gateway track is the Books /
+  Authors / Stores getting-started story: OpenAPI Connect emit, gRPC Mesh protocol, GraphQL HTTP
+  peer, transforms, and `@resolveTo` joins -- rewritten off the old `/docs/getting-started/*`
+  guides.
+</Callout>
+
+<V2FlowDiagram
+  ariaLabel="v0 docs style First Gateway chapters: Books alone, optional JSON Schema, then Authors and Stores through Composition to Hive Gateway"
+  caption="Walk the chapters in order: Books alone, optional no-definition path, then combine and extend."
+  steps={[
+    { title: 'Books', lines: ['OpenAPI -> Connect'], accent: true },
+    { title: 'Optional', lines: ['JSON Schema'], accent: true },
+    { title: 'Authors + Stores', lines: ['gRPC + GraphQL'], accent: true },
+    { title: 'Hive Gateway', lines: ['Serve Supergraph'] }
+  ]}
+/>
+
+## Chapters (same order as v0)
+
+<Cards>
+  <Cards.Card
+    arrow
+    title="1. Your First Gateway"
+    href="/v2/examples/first-gateway/your-first-gateway"
+  />
+  <Cards.Card
+    arrow
+    title="2. Sources with No Definition"
+    href="/v2/examples/first-gateway/sources-no-definition"
+  />
+  <Cards.Card
+    arrow
+    title="3. Combine Multiple Sources"
+    href="/v2/examples/first-gateway/combine-sources"
+  />
+  <Cards.Card
+    arrow
+    title="4. Extending the Schema"
+    href="/v2/examples/first-gateway/extending-schema"
+  />
+</Cards>
+
+| Chapter                                                                        | Classic v0 guide                                                                                       | What you learn                                                                                      |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| [Your First Gateway](/v2/examples/first-gateway/your-first-gateway)            | [Your first Mesh gateway](https://graphql-mesh.dev/docs/getting-started/your-first-mesh-gateway)       | Books OpenAPI alone, Compose config, rename / filter / prune step by step                           |
+| [Sources with No Definition](/v2/examples/first-gateway/sources-no-definition) | [Sources with no definition](https://graphql-mesh.dev/docs/getting-started/sources-with-no-definition) | `loadJSONSchemaSubgraph` operations, samples, typed args, mutations, multi-shape responses          |
+| [Combine Multiple Sources](/v2/examples/first-gateway/combine-sources)         | [Combine many sources](https://graphql-mesh.dev/docs/getting-started/combine-multiple-sources)         | Authors gRPC + Stores GraphQL, raw merged schema, nesting with `@resolveTo`, compose + Hive Gateway |
+| [Extending the Schema](/v2/examples/first-gateway/extending-schema)            | [Extending the unified schema](https://graphql-mesh.dev/docs/guides/extending-unified-schema)          | Programmatic `additionalResolvers` on Hive Gateway when `@resolveTo` is not enough                  |
+
+## Services
+
+| Service     | Kind            | Surface                                           | Sample package                                                                                                          |
+| ----------- | --------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| **Books**   | REST + OpenAPI  | `GET /books`, `GET /books/:id`, `GET /categories` | [`books-service`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/books-service)     |
+| **Authors** | gRPC / Protobuf | `GetAuthor`, `ListAuthors`                        | [`authors-service`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/authors-service) |
+| **Stores**  | GraphQL HTTP    | `stores`, `bookSells(storeId:)`                   | [`stores-service`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/stores-service)   |
+
+Target query once all three are composed and shaped (chapter 3):
+
+```graphql
+query bestSellersByStore {
+  stores {
+    id
+    name
+    bookSells {
+      sellsCount
+      book {
+        id
+        title
+        author {
+          id
+          name
+        }
+      }
+    }
+  }
+}
+```
+
+## Packages
+
+Compose + loaders + Hive Gateway + transport packages used across these chapters. Install the
+`transport-*` packages your SDL stamps. On Node / Hive Gateway CLI you need **no** `gatewayConfig`
+to serve a composed supergraph (`hive-gateway supergraph`); kinds auto-load from installed packages.
+Add `gatewayConfig` / `gateway.config.ts` for plugins, `additionalResolvers`, or an explicit
+`transports` map (required for bundled / serverless / `@graphql-hive/gateway-runtime`) -- see
+[Hive Gateway](/v2/serve/hive-gateway#transports).
+
+```sh npm2yarn
+npm i @graphql-mesh/compose-cli \
+  @omnigraph/openapi @omnigraph/protobuf @omnigraph/json-schema \
+  @graphql-hive/gateway \
+  @graphql-mesh/transport-connect @graphql-mesh/transport-protobuf \
+  @graphql-mesh/transport-http
+```
+
+`loadGraphQLHTTPSubgraph`, `createRenameTransform`, `createFilterTransform`, and
+`createPruneTransform` ship with `@graphql-mesh/compose-cli` (see
+[Automatic transforms](/v2/transforms/automatic)).
+
+Optional Yoga Federation subgraph peer ([buildSubgraphSchema](/v2/guides/build-subgraph-schema)):
+
+```sh npm2yarn
+npm i graphql graphql-yoga @graphql-mesh/subgraph
+```
+
+YAML `.meshrc` + Mesh CLI serve maps to `mesh.config.ts` + `mesh-compose` + **Hive Gateway**. See
+[Migration from v0 / v1](/v2/guides/migration/from-v0-v1).
+
+## Start here
+
+Go to [Your First Gateway](/v2/examples/first-gateway/your-first-gateway) and bring Books into Mesh
+with <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> emit from OpenAPI.

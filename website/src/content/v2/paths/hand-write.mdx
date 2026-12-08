@@ -1,0 +1,490 @@
+---
+description:
+  Hand-write tutorial for GraphQL Mesh -- author committed .graphql subgraphs for REST Connect and
+  SQL, compose, verify, and debug errors
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { ApiRef, ConceptRef, DirectiveRef } from '../../../components/v2-directive-ref'
+import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
+
+# Hand-write
+
+{/* prettier-ignore-start */}
+
+Author a committed `.graphql` <ConceptRef name="subgraph">subgraph</ConceptRef> as the source of
+truth -- <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@connect` / `@source`)
+and/or Mesh protocol directives (`@sql`, `@protobuf__rpc`, ...), plus
+<ConceptRef name="federation">Federation</ConceptRef> <DirectiveRef name="key" /> where
+<ConceptRef name="entity">entities</ConceptRef> join across subgraphs -- then drop that file into
+<ApiRef name="compose">Compose</ApiRef> and a
+<ConceptRef name="schema-registry">schema registry</ConceptRef> the same way generated subgraphs do
+to build a <ConceptRef name="supergraph">supergraph</ConceptRef>. Humans and AI assistants share
+**one** authoring contract; there is no separate "AI write" path.
+
+{/* prettier-ignore-end */}
+
+<Callout type="info">
+  **Using an AI assistant:** same Hand-write contract -- no separate AI journey. See [Agent &
+  AI](/v2/ai): [Agent skills](/v2/ai/agent-skills), [Agent flow](/v2/ai/agent-flow), and
+  [AI-assisted authoring](/v2/ai/ai-assisted-authoring).
+</Callout>
+
+## What you are writing and when to choose it
+
+You are writing **declarative Federation subgraph SDL** -- no hand-written resolver glue for
+standard HTTP calls or SQL queries. Humans and AI assistants follow the same `.graphql` contract.
+
+| Choose **Hand-write** when                                          | Choose **Generate** (then filter) when                                    |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| You know the exact fields clients need (selective API surface)      | The upstream OpenAPI / SQL / Mongo catalog is large and unfamiliar        |
+| You want clean, stable GraphQL names in code review from day one    | You want a fast first query before trimming or taking ownership           |
+| You are adding a focused slice to an existing Federation supergraph | You plan to keep regenerating from upstream specs with Compose transforms |
+
+You can also start with [Generate](/v2/paths/generate), inspect the output
+([Reading generated SDL](/v2/guides/reading-generated-sdl)), and switch to owned SDL via
+[Generate-then-edit](/v2/paths/generate-then-edit).
+
+<V2FlowDiagram
+  ariaLabel="Hand-write path from authored SDL to gateway"
+  footnote={{ label: 'Registry (optional)', fromStep: 1, toStep: 2 }}
+  steps={[
+    { title: 'Author .graphql', accent: true },
+    { title: 'Composition', accent: true },
+    { title: 'Gateway', lines: ['Hive / Apollo Router'] }
+  ]}
+/>
+
+## Directive imports and spec URLs
+
+Every hand-written subgraph declares its directive families with <DirectiveRef name="link" />.
+
+- **HTTP/REST Connect** (`@connect`, `@source`) uses the Connect composition path: `@link` is enough
+  (no `@composeDirective` or local `directive` definitions needed).
+- **Non-Connect Mesh directives** (`@transport`, `@sql`, `@protobuf__rpc`, ...) must be listed in
+  `@composeDirective(name: "@...")` **and** have matching local `directive @...` definitions in the
+  same file so Federation composition preserves them in the supergraph.
+
+| Family            | Spec URL                                                                                                   | `@composeDirective` + local def?  |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| HTTP/REST Connect | [`https://specs.apollo.dev/connect`](https://specs.apollo.dev/connect) (`connect/v0.4`)                    | No                                |
+| Federation core   | [`https://graphql.github.io/graphql-federation-spec/`](https://graphql.github.io/graphql-federation-spec/) | No (core `@key`, ...)             |
+| Mesh core         | [`https://specs.graphql-mesh.dev/core/v0.1`](https://specs.graphql-mesh.dev/core/v0.1)                     | Yes (`@transport`, `@merge`, ...) |
+| Mesh SQL          | [`https://specs.graphql-mesh.dev/sql/v0.1`](https://specs.graphql-mesh.dev/sql/v0.1)                       | Yes (`@sql`)                      |
+| Mesh Protobuf     | [`https://specs.graphql-mesh.dev/protobuf/v0.1`](https://specs.graphql-mesh.dev/protobuf/v0.1)             | Yes (`@protobuf__rpc`)            |
+
+Full directive catalog: [Directives](/v2/directives). Binders:
+[Selection mapping](/v2/guides/selection-mapping).
+
+---
+
+## Example 1: Full REST / OpenAPI subgraph (`@connect`)
+
+Specs used: [`https://specs.apollo.dev/connect`](https://specs.apollo.dev/connect) (`connect/v0.4`)
+and
+[`https://graphql.github.io/graphql-federation-spec/`](https://graphql.github.io/graphql-federation-spec/).
+
+### 1. Write `reviews.graphql`
+
+This subgraph exposes two operations against a REST API (`https://api.example.com`):
+
+- `Query.review(id:)` -- `GET /reviews/{$args.id}` with `entity: true` so Federation can also
+  resolve `Review @key(fields: "id")`, and selection mapping renaming the JSON field `body` to
+  GraphQL `comment`.
+- `Mutation.createReview(input:)` -- `POST /reviews` with `body: "$args.input"` and the same
+  selection mapping.
+
+{/* prettier-ignore */}
+```graphql filename="reviews.graphql"
+extend schema
+  @link(url: "https://specs.apollo.dev/link/v1.0")
+  @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
+  @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+  @source(name: "reviews", http: { baseURL: "https://api.example.com" })
+
+type Query {
+  review(id: ID!): Review
+    @connect(
+      source: "reviews"
+      http: { GET: "/reviews/{$args.id}" }
+      selection: """
+        id
+        rating
+        comment: body
+      """
+      entity: true
+    )
+}
+
+type Mutation {
+  createReview(input: CreateReviewInput!): Review!
+    @connect(
+      source: "reviews"
+      http: { POST: "/reviews", body: "$args.input" }
+      selection: """
+        id
+        rating
+        comment: body
+      """
+    )
+}
+
+input CreateReviewInput {
+  trackId: ID!
+  rating: Int!
+  body: String!
+}
+
+type Review @key(fields: "id") {
+  id: ID!
+  rating: Int!
+  comment: String
+}
+```
+
+<Callout type="info">
+  Mesh Compose accepts Federation `@link` versions up to v2.14. Connect v0.4 needs Federation
+  **v2.14** (**2.14.1+**) and Apollo Router **2.15.0+**.
+</Callout>
+
+### 2. Compose config (`mesh.config.ts`)
+
+```ts filename="mesh.config.ts"
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      name: 'reviews',
+      schema: './reviews.graphql'
+    }
+  ]
+})
+```
+
+### 3. Compose and serve
+
+```sh npm2yarn
+npm i @graphql-mesh/compose-cli @graphql-hive/gateway @graphql-mesh/transport-connect
+```
+
+```bash
+# Compose the supergraph
+pnpm exec mesh-compose -o supergraph.graphql
+
+# Serve on Hive Gateway (or Apollo Router -- stock Connect is native in both)
+pnpm exec hive-gateway supergraph
+# Apollo Router alternative:
+# ./router --supergraph supergraph.graphql
+```
+
+### 4. Verify with a query and mutation
+
+```bash
+curl -s http://localhost:4000/graphql \
+  -H 'content-type: application/json' \
+  -d '{"query":"{ review(id: \"1\") { id rating comment } }"}'
+
+curl -s http://localhost:4000/graphql \
+  -H 'content-type: application/json' \
+  -d '{"query":"mutation { createReview(input: { trackId: \"42\", rating: 5, body: \"Great track\" }) { id rating comment } }"}'
+```
+
+---
+
+## Example 2: Full SQL subgraph (`@sql`)
+
+Specs used: [`https://specs.graphql-mesh.dev/sql/v0.1`](https://specs.graphql-mesh.dev/sql/v0.1),
+[`https://specs.graphql-mesh.dev/core/v0.1`](https://specs.graphql-mesh.dev/core/v0.1), and
+[`https://graphql.github.io/graphql-federation-spec/`](https://graphql.github.io/graphql-federation-spec/).
+
+### 1. Create and seed `chinook.db`
+
+`@graphql-mesh/transport-sql` opens the SQLite file at the path given in `@transport(location:)`,
+but it does not create tables for you. Place `chinook.db` in the same project directory as
+`mesh.config.ts` (matching `location: "file:chinook.db"`).
+
+Run this one-liner with Node 22+ built-in `node:sqlite` to create the `artists` and `albums` tables
+with the exact column names used below (or substitute a real Chinook SQLite database that exposes
+the same `artists` / `albums` tables):
+
+```bash
+node << 'EOF'
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync('chinook.db');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS artists (
+    ArtistId INTEGER PRIMARY KEY,
+    Name TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS albums (
+    AlbumId INTEGER PRIMARY KEY,
+    Title TEXT NOT NULL,
+    ArtistId INTEGER NOT NULL REFERENCES artists(ArtistId)
+  );
+  INSERT OR IGNORE INTO artists (ArtistId, Name) VALUES
+    (1, 'AC/DC'),
+    (2, 'Accept');
+  INSERT OR IGNORE INTO albums (AlbumId, Title, ArtistId) VALUES
+    (1, 'For Those About To Rock We Salute You', 1),
+    (4, 'Let There Be Rock', 1),
+    (2, 'Balls to the Wall', 2);
+`);
+db.close();
+EOF
+```
+
+### 2. Write `catalog.graphql`
+
+This SQLite subgraph exposes two tables (`artists` and `albums`) selectively:
+
+- `schema @transport(kind: "sql", location: "file:chinook.db")` points Hive Gateway's SQL transport
+  at the database.
+- `Query.artist(id:)` uses `kind: ROW` with `where: "ArtistId: $args.id"`.
+- `Query.albums(limit:)` uses `kind: ROWS` with `limit: "$args.limit"`.
+- `Artist.albums(limit:)` resolves the one-to-many relation via `where: "ArtistId: $this.id"`.
+- Both `Artist` and `Album` carry `@key(fields: "id")` and a type-level `@sql(kind: ROW)` entity
+  resolver using `$this.id`.
+- `selection` maps `GraphQLField: SQLColumn` (`id: ArtistId`, `name: Name`, `id: AlbumId`,
+  `title: Title`).
+
+{/* prettier-ignore */}
+```graphql filename="catalog.graphql"
+extend schema
+  @link(url: "https://specs.apollo.dev/link/v1.0")
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key", "@composeDirective"])
+  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+  @link(url: "https://specs.graphql-mesh.dev/sql/v0.1", import: ["@sql"])
+  @composeDirective(name: "@transport")
+  @composeDirective(name: "@sql")
+
+directive @transport(
+  subgraph: String!
+  kind: String!
+  location: String
+  headers: [[String]]
+  options: TransportOptions
+) repeatable on SCHEMA
+
+directive @sql(
+  subgraph: String
+  table: String!
+  kind: SqlKind!
+  where: String
+  orderBy: String
+  limit: String
+  offset: String
+  first: String
+  after: String
+  set: String
+  selection: String
+  through: String
+) repeatable on FIELD_DEFINITION | OBJECT
+
+scalar TransportOptions
+
+enum SqlKind {
+  ROW
+  ROWS
+  CONNECTION
+  COUNT
+  INSERT
+  UPDATE
+  DELETE
+}
+
+schema
+  @transport(subgraph: "catalog", kind: "sql", location: "file:chinook.db") {
+  query: Query
+}
+
+type Query {
+  artist(id: ID!): Artist
+    @sql(
+      table: "artists"
+      kind: ROW
+      where: """
+        ArtistId: $args.id
+      """
+      selection: """
+        id: ArtistId
+        name: Name
+      """
+    )
+
+  albums(limit: Int = 10): [Album!]!
+    @sql(
+      table: "albums"
+      kind: ROWS
+      limit: "$args.limit"
+      selection: """
+        id: AlbumId
+        title: Title
+      """
+    )
+}
+
+type Artist
+  @key(fields: "id")
+  @sql(
+    table: "artists"
+    kind: ROW
+    where: """
+      ArtistId: $this.id
+    """
+    selection: """
+      id: ArtistId
+      name: Name
+    """
+  ) {
+  id: ID!
+  name: String
+  albums(limit: Int = 10): [Album!]!
+    @sql(
+      table: "albums"
+      kind: ROWS
+      where: """
+        ArtistId: $this.id
+      """
+      limit: "$args.limit"
+      selection: """
+        id: AlbumId
+        title: Title
+      """
+    )
+}
+
+type Album
+  @key(fields: "id")
+  @sql(
+    table: "albums"
+    kind: ROW
+    where: """
+      AlbumId: $this.id
+    """
+    selection: """
+      id: AlbumId
+      title: Title
+    """
+  ) {
+  id: ID!
+  title: String!
+}
+```
+
+### 3. Compose config (`mesh.config.ts`)
+
+You can compose `catalog.graphql` alone or alongside `reviews.graphql` in the same `composeConfig`:
+
+```ts filename="mesh.config.ts"
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      name: 'catalog',
+      schema: './catalog.graphql'
+    },
+    {
+      name: 'reviews',
+      schema: './reviews.graphql'
+    }
+  ]
+})
+```
+
+### 4. Compose and serve
+
+```sh npm2yarn
+npm i @graphql-mesh/compose-cli @graphql-hive/gateway \
+  @graphql-mesh/transport-sql @graphql-mesh/transport-connect
+```
+
+```bash
+pnpm exec mesh-compose -o supergraph.graphql
+pnpm exec hive-gateway supergraph
+```
+
+<Callout type="info">
+  `@sql` runs natively on [Hive Gateway](/v2/serve/hive-gateway). Apollo Router does not execute
+  `@sql` -- if you serve your supergraph on Apollo Router, expose this SQL subgraph as a Federation
+  peer via [Serve Subgraph](/v2/serve-subgraph).
+</Callout>
+
+### 5. Verify with a query
+
+```bash
+curl -s http://localhost:4000/graphql \
+  -H 'content-type: application/json' \
+  -d '{"query":"{ artist(id: \"1\") { id name albums(limit: 3) { id title } } }"}'
+```
+
+Expected response against the seeded `chinook.db`:
+
+```json
+{
+  "data": {
+    "artist": {
+      "id": "1",
+      "name": "AC/DC",
+      "albums": [
+        { "id": "1", "title": "For Those About To Rock We Salute You" },
+        { "id": "4", "title": "Let There Be Rock" }
+      ]
+    }
+  }
+}
+```
+
+---
+
+## Other protocols
+
+The same hand-write pattern applies to other Mesh protocols:
+
+- **gRPC / Protobuf (`@protobuf__rpc`)** -- field-number `args` and `selection` maps; see
+  [Protobuf / gRPC](/v2/protocols/protobuf) ([spec](https://specs.graphql-mesh.dev/protobuf/v0.1))
+  and the [Recommendations gRPC walkthrough](/v2/examples/music-store/recommendations-grpc).
+- **MongoDB, Thrift, Neo4j, GraphQL HTTP** -- see [Protocols](/v2/protocols) for each family's
+  directives, transport package, and spec URL.
+
+---
+
+## Common mistakes and compose errors
+
+| Error or symptom                                                                              | Cause                                                                                           | Fix                                                                                                              |
+| --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `Could not find matching directive definition for argument to @composeDirective "@transport"` | `@composeDirective` names a directive with no local `directive @...` definition                 | Copy the `directive @transport(...)`, `directive @sql(...)`, and helper scalars/enums from the spec into the SDL |
+| `Invalid version v2.15 for the federation feature in @link directive on schema`               | Mesh Compose accepts Federation `@link` versions up to v2.14. Anything above v2.14 is rejected. | Use Federation v2.14 (2.14.1+) for Connect v0.4, and Apollo Router 2.15.0+.                                      |
+| `cannot move to subgraph ..., because none of the @key ... are resolvable`                    | Used `@key(fields: "id", resolvable: false)` on a type where this subgraph adds fields          | Remove `resolvable: false` and add a type-level entity resolver (`@connect` or `@sql` using `$this.id`)          |
+| SQL fields return `null` or unknown column errors                                             | Reversed alias in `selection` (wrote `SQLColumn: graphqlField`)                                 | Always map `GraphQLField: SQLColumn` in `selection` (e.g. `id: ArtistId`), and `SQLColumn: $args...` in `where`  |
+| Gateway fails to load transport kind at runtime                                               | Missing `@graphql-mesh/transport-<kind>` package (or non-Connect SDL on Apollo Router)          | Install the matching transport package for Hive Gateway, or use [Serve Subgraph](/v2/serve-subgraph) for Router  |
+
+[Apollo's VS Code extension](https://www.apollographql.com/docs/ide-support/vs-code) supports Apollo
+Connectors. Mesh doesn't have an editor extension yet.
+
+---
+
+## Publish, serve, or run standalone
+
+- **Publish to a registry:** Follow [Publish to a registry](/v2/registry) to check, publish, and
+  serve your `.graphql` subgraph on Hive Console or Apollo GraphOS.
+- **Serve the supergraph:** [Serve Supergraph](/v2/serve) ([Hive Gateway](/v2/serve/hive-gateway) or
+  [Apollo Router](/v2/serve/apollo-router) for Connect-only graphs).
+- **Serve one subgraph in your own server:** The same `.graphql` file works with
+  [`buildSubgraphSchema`](/v2/guides/build-subgraph-schema) or `hive-gateway subgraph`
+  ([Serve Subgraph](/v2/serve-subgraph)).
+
+<Cards>
+  <Cards.Card arrow title="Publish to a registry" href="/v2/registry" />
+  <Cards.Card arrow title="Composition" href="/v2/compose" />
+  <Cards.Card arrow title="Serve Supergraph" href="/v2/serve" />
+  <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
+  <Cards.Card arrow title="Apollo Router" href="/v2/serve/apollo-router" />
+  <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />
+  <Cards.Card arrow title="Protocols" href="/v2/protocols" />
+  <Cards.Card arrow title="Directives" href="/v2/directives" />
+  <Cards.Card arrow title="Selection mapping" href="/v2/guides/selection-mapping" />
+  <Cards.Card arrow title="Generate" href="/v2/paths/generate" />
+  <Cards.Card arrow title="Generate-then-edit" href="/v2/paths/generate-then-edit" />
+</Cards>

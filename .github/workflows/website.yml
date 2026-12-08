@@ -46,9 +46,15 @@ jobs:
       - uses: the-guild-org/shared-config/website-cf@v1
         name: build and deploy website
         env:
-          NEXT_BASE_PATH: ${{ github.ref == 'refs/heads/master' && '/graphql/mesh' || '' }}
+          NEXT_BASE_PATH: ''
+          # Canonical origin for sitemap/metadata. Master assumes graphql-mesh.dev is a
+          # live custom domain on CF Pages project `graphql-mesh`. The temporary old-host
+          # browser redirect (website/src/components/old-host-redirect.tsx) is
+          # hostname-gated; set NEXT_PUBLIC_MESH_OLD_HOST_REDIRECT=0 to disable it at
+          # build time.
           SITE_URL:
-            ${{ github.ref == 'refs/heads/master' && 'https://the-guild.dev/graphql/mesh' || '' }}
+            ${{ github.ref == 'refs/heads/master' && 'https://graphql-mesh.dev' ||
+            format('https://pr-{0}.graphql-mesh-ai3.pages.dev', github.event.pull_request.number) }}
         with:
           cloudflareAccountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           cloudflareApiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

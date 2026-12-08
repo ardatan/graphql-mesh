@@ -1,0 +1,149 @@
+---
+description:
+  Publish GraphQL Mesh subgraph SDL to Apollo GraphOS with Rover, align published subgraph URLs with
+  how subgraphs run, and continue to Serve Supergraph
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { ApiRef, ConceptRef } from '../../../components/v2-directive-ref'
+
+# Publish to Apollo GraphOS
+
+{/* prettier-ignore-start */}
+
+<ApiRef name="apollo-graphos" /> works with <ConceptRef name="mesh">GraphQL Mesh</ConceptRef> using
+the standard <ApiRef name="rover" /> CLI (`rover subgraph check` for
+<ConceptRef name="validation">validation</ConceptRef> and `rover subgraph publish`) or your existing
+GraphOS <ConceptRef name="schema-registry">schema registry</ConceptRef> pipeline. Previous step:
+[Composition](/v2/compose) (or [Publish overview](/v2/registry)). Federation terms: [Federation terms](/v2/concepts/federation/terms).
+
+{/* prettier-ignore-end */}
+
+## Mesh specifics
+
+- **Emit subgraph SDL from Mesh:** Generate one <ConceptRef name="subgraph">subgraph</ConceptRef>
+  file with `mesh-compose --subgraph <name> -o <name>-subgraph.graphql`, emit every subgraph at once
+  with `mesh-compose --subgraph-all -o subgraphs`, or publish a hand-written `.graphql` file
+  directly ([Composition](/v2/compose)).
+- **Connectors version requirement:** <ConceptRef name="connectors">HTTP/REST
+  Connectors</ConceptRef> (`@source` and `@connect` on `connect/v0.4`) require
+  <ConceptRef name="federation">Federation</ConceptRef> **v2.14** (`2.14.1+`) and
+  <ApiRef name="apollo-router" /> **2.15.0+**. On Router 2.15.x, also set
+  `connectors.preview_connect_v0_4: true` in `router.yaml` (later versions do not need it; see
+  [Apollo Router](/v2/serve/apollo-router#with-apollo-graphos)).
+- **Non-Connect Mesh protocols:** Apollo Router executes Connectors and standard GraphQL subgraphs
+  natively, but it does not execute `@sql`, `@protobuf__rpc`, `@mongo__*`, binary `@thrift__rpc`,
+  Neo4j, or SOAP-as-Connect directives directly. Host each non-Connect Mesh subgraph with
+  [Serve Subgraph](/v2/serve-subgraph) and publish its Federation subgraph SDL and URL to GraphOS.
+  If you serve the GraphOS <ConceptRef name="supergraph">supergraph</ConceptRef> on
+  <ApiRef name="hive-gateway" /> instead, keep `@composeDirective` and matching `directive`
+  definitions in the subgraph SDL so GraphOS preserves Mesh directives.
+
+Example Connect subgraph (`catalog.graphql`):
+
+```graphql filename="catalog.graphql"
+extend schema
+  @link(url: "https://specs.apollo.dev/link/v1.0")
+  @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
+  @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+  @source(name: "catalog", http: { baseURL: "https://api.example.com" })
+
+type Query {
+  track(id: ID!): Track
+    @connect(
+      source: "catalog"
+      http: { GET: "/tracks/{$args.id}" }
+      selection: """
+      id
+      title
+      """
+      entity: true
+    )
+}
+
+type Track @key(fields: "id") {
+  id: ID!
+  title: String!
+}
+```
+
+## Subgraph URLs when using Apollo Router
+
+When Apollo Router serves the supergraph, the `--routing-url` you pass to `rover subgraph publish`
+must match how that subgraph is served at runtime:
+
+- **GraphQL subgraphs and non-Connect Mesh subgraphs:** Publish the live GraphQL endpoint URL where
+  the service (or [Serve Subgraph](/v2/serve-subgraph) process) listens. For example, if a SQL
+  subgraph runs via `hive-gateway subgraph catalog-subgraph.graphql` behind
+  `https://catalog-subgraph.example.com/graphql`, publish it with
+  `--routing-url https://catalog-subgraph.example.com/graphql`.
+- **Connect-only subgraphs:** Apollo Router calls the REST endpoint in
+  `@source(http: { baseURL: ... })` directly rather than a GraphQL server. Pass the backing GraphQL
+  URL if the subgraph also serves GraphQL fields, or a placeholder routing URL (such as
+  `https://catalog.invalid/graphql`) if the subgraph is pure Connect.
+
+See
+[Apollo Router: Serving subgraphs and matching URLs](/v2/serve/apollo-router#serving-subgraphs-and-matching-urls)
+for the full topology breakdown.
+
+## Check and publish with Rover
+
+Set your GraphOS API key and graph ref (`<graph-id>@<variant>`):
+
+```bash
+export APOLLO_KEY="service:my-graph:..."
+export APOLLO_GRAPH_REF="my-graph@current"
+```
+
+Run a check before publishing, then publish each subgraph with its matching `--routing-url`:
+
+```bash
+rover subgraph check "$APOLLO_GRAPH_REF" \
+  --name catalog \
+  --schema ./catalog.graphql
+
+rover subgraph publish "$APOLLO_GRAPH_REF" \
+  --name catalog \
+  --schema ./catalog.graphql \
+  --routing-url https://catalog-subgraph.example.com/graphql
+```
+
+Optional local composition check with Rover before publishing:
+
+```yaml filename="supergraph.yaml"
+federation_version: =2.14.1
+subgraphs:
+  catalog:
+    routing_url: https://catalog-subgraph.example.com/graphql
+    schema:
+      file: ./catalog.graphql
+```
+
+```bash
+rover supergraph compose --config ./supergraph.yaml > supergraph.graphql
+```
+
+## Next: Serve Supergraph
+
+Continue to the matching gateway guide to serve the supergraph from Apollo GraphOS:
+
+- [Serve Supergraph: Apollo Router (with Apollo GraphOS)](/v2/serve/apollo-router#with-apollo-graphos)
+  -- pull the supergraph from GraphOS Uplink with `APOLLO_KEY` and `APOLLO_GRAPH_REF`.
+- [Serve Supergraph: Hive Gateway (with Apollo GraphOS)](/v2/serve/hive-gateway#with-apollo-graphos)
+  -- pull the supergraph from GraphOS Uplink with Hive Gateway.
+
+<Cards>
+  <Cards.Card
+    arrow
+    title="Apollo Router (with GraphOS)"
+    href="/v2/serve/apollo-router#with-apollo-graphos"
+  />
+  <Cards.Card
+    arrow
+    title="Hive Gateway (with GraphOS)"
+    href="/v2/serve/hive-gateway#with-apollo-graphos"
+  />
+  <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />
+  <Cards.Card arrow title="Publish overview" href="/v2/registry" />
+  <Cards.Card arrow title="Composition" href="/v2/compose" />
+</Cards>

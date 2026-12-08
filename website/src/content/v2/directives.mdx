@@ -1,0 +1,1663 @@
+---
+description:
+  Mesh subgraph directive reference -- HTTP/REST Connectors, Mesh protocols, Federation @lookup /
+  @is / @internal, Type Merging @merge, @resolveTo (additional resolvers)
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { DirectiveRef, ProtocolRef } from '../../components/v2-directive-ref'
+
+# Directives
+
+**Directive reference** for Mesh subgraph SDL -- [HTTP/REST Connectors](/v2/concepts/connectors)
+(`@connect` / `@source`), Mesh protocol directives, Federation entity hops (`@lookup` / `@is` /
+`@internal`), Type Merging `@merge` when `@lookup` cannot cover the hop, **Federation core**
+(`@key`, `@requires`, ...) plus `@composeDirective` for non-core names, and `@link` / `@transport`.
+Full `@connect` / `@source` arg tables:
+[HTTP/REST Connectors reference](https://www.apollographql.com/docs/graphos/connectors/reference/directives).
+
+Use this page when [reading generated SDL](/v2/guides/reading-generated-sdl) or
+[hand-writing](/v2/paths/hand-write) subgraphs. Each family below leads with **concrete scenarios**,
+not just arg lists. Binders: [Selection mapping](/v2/guides/selection-mapping),
+[Variables and methods](/v2/guides/interpolation). Protocol pages: [Protocols](/v2/protocols).
+
+## Table of contents
+
+| Family                 | Directives                                                   | Scenarios on this page                                       |
+| ---------------------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
+| HTTP/REST Connectors   | `@connect`, `@source`                                        | Entity ById, type-level `$this`, nested `$this`, SOAP/OData  |
+| Mesh core              | `@transport`                                                 | Kind / location stamp                                        |
+| Federation entity hops | `@lookup`, `@is`, `@internal`                                | One-object entry field; arg rename; hide lookup from clients |
+| Type Merging `@merge`  | `@merge`                                                     | Entity hop when `@lookup` cannot cover the field             |
+| Additional resolvers   | `@resolveTo`                                                 | Field delegation / `additionalTypeDefs` (batch, pubsubTopic) |
+| Event-driven (EDFS)    | `@pubsubOperation`, `@pubsubPublish`                         | Subgraph subscribe / publish; webhooks                       |
+| SQL                    | `@sql`                                                       | ROW/entity, ROWS, through, INSERT/DELETE                     |
+| Mongo                  | `@mongo__*`                                                  | findOne/entity, find filter, insert/update                   |
+| Protobuf / gRPC        | `@protobuf__rpc`                                             | Unary hand SDL, streaming SearchMoviesByCast                 |
+| Thrift                 | `@thrift__rpc`                                               | Binary CALL/ONEWAY, TJSON `@connect`                         |
+| Neo4j                  | `@node`, `@relationship`, `@relationshipProperties` (native) | Mesh stamp vs Neo4j GraphQL natives                          |
+| Federation / join      | `@key`, `@requires`, `@external`, ... + `@composeDirective`  | Core Fed directives; composeDirective for non-core           |
+| Gateway auth           | `@authenticated`, `@requiresScopes`, `@policy`, `@skipAuth`  | Field protect / complete-protection opt-out                  |
+| Gateway rate limit     | `@rateLimit`                                                 | Field budgets on subgraph SDL                                |
+| Gateway response cache | `@cacheControl`                                              | TTL and scope hints on types and fields                      |
+| Spec imports           | `@link`                                                      | Spec URL table                                               |
+
+---
+
+<a id="connect" />
+
+## HTTP/REST Connectors
+
+`@connect` / `@source`
+
+HTTP/REST Connectors-compatible mapping (connect/v0.4). OpenAPI, JSON Schema, OData, and
+SOAP-as-Connect loaders **emit** these; authors can hand-write them. Connectors are native in both
+Hive Gateway and Apollo Router. Full arg tables:
+[upstream Connectors reference](https://www.apollographql.com/docs/graphos/connectors/reference/directives).
+Protocol: <ProtocolRef name="http-rest" />.
+
+**Import**
+
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/link/v1.0")
+  @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+  @source(name: "reviews", http: { baseURL: "http://localhost:4001" })
+```
+
+**`@connect` args (Mesh-facing summary -- full upstream tables linked above)**
+
+| Arg         | Meaning                                                       |
+| ----------- | ------------------------------------------------------------- |
+| `source`    | Name matching `@source(name:)`                                |
+| `http`      | `GET` / `POST` / ... path template, optional `body` / headers |
+| `selection` | Response -> GraphQL fields                                    |
+| `entity`    | Field-level entity resolver when arg name matches key field   |
+| `batch`     | Batch entity lookup (when emitted)                            |
+| `errors`    | Map upstream error payloads into GraphQL errors (Connect)     |
+
+**`@source` args**
+
+| Arg    | Meaning                                                        |
+| ------ | -------------------------------------------------------------- |
+| `name` | Identifier referenced by `@connect(source:)`                   |
+| `http` | Shared `baseURL` plus optional default headers for that source |
+
+Transforms that rename GraphQL args rewrite `$args` / `$this` inside these binders -- see
+[Transform Subgraph](/v2/transforms).
+
+### Scenario: nested field from parent key (Music Store Reviews)
+
+`Track` keeps a resolvable `@key` and a type-level entity connector that returns `$this.id`, so the
+gateway can enter this subgraph from the catalog key. Reviews come from REST using `$this.id`:
+
+{/* prettier-ignore */}
+```graphql
+type Track
+  @key(fields: "id")
+  @connect(selection: "id: $this.id") {
+  id: ID!
+  reviews: [Review!]
+    @connect(
+      source: "reviews"
+      http: { GET: "/reviews?trackId={$this.id}" }
+      selection: """
+        id
+        rating
+      """
+    )
+}
+```
+
+### Scenario: ById Query gets `entity: true`
+
+Composition semantic conventions (`get_<Type>` + key-typed arg matching the key field) stamp
+`entity: true` and `@key` -- Connect entity fill (loader path; hand GraphQL hops use `@lookup`):
+
+{/* prettier-ignore */}
+```graphql
+type Query {
+  getCustomer(id: String!): Customer
+    @connect(
+      source: "Billing"
+      http: { GET: "/customers/{$args.id}" }
+      selection: """
+        id
+        name
+      """
+      entity: true
+    )
+}
+
+type Customer @key(fields: "id") {
+  id: String!
+  name: String
+}
+```
+
+### Scenario: arg name differs from key -- type-level `$this`
+
+`getUserById(userId:)` cannot use field-level `entity: true` (arg is not `id`). Compose keeps the
+Query as the client entrypoint with `$args.userId` and adds a **type-level** `@connect` with
+`$this.id` for `_entities`:
+
+{/* prettier-ignore */}
+```graphql
+type Query {
+  getUserById(userId: ID!): User
+    @connect(
+      source: "rest"
+      http: { GET: "/users/{$args.userId}" }
+      selection: """
+        id
+        name
+      """
+    )
+}
+
+type User
+  @key(fields: "id")
+  @connect(
+    source: "rest"
+    http: { GET: "/users/{$this.id}" }
+    selection: """
+      id
+      name
+    """
+  ) {
+  id: ID!
+  name: String
+}
+```
+
+See [Entity resolution](/v2/concepts/federation/entity-resolution) and
+[Composition semantic conventions](/v2/compose#semantic-conventions).
+
+### Scenario: SOAP envelope body
+
+Same `@connect` / `@source`, but `http.body` is a SOAP envelope selection (Hive Gateway XML codec;
+not native on Apollo Router):
+
+```graphql
+type Query {
+  FindPerson(FindPerson: FindPerson_Input): FindPersonResponse
+    @connect(
+      source: "soap-demo"
+      http: {
+        POST: "/csp/samples/SOAP.Demo.cls"
+        headers: [{ name: "SOAPAction", value: "http://tempuri.org/SOAP.Demo.FindPerson" }]
+        body: """
+        "soap:Envelope": {
+          attributes: {
+            "xmlns:soap": $("http://schemas.xmlsoap.org/soap/envelope/")
+            "xmlns:body": $("http://tempuri.org")
+          }
+          "soap:Body": { "body:FindPerson": $args.FindPerson }
+        }
+        """
+      }
+      selection: "$.Envelope.Body.FindPersonResponse"
+    )
+}
+```
+
+### Scenario: OData entity + nav
+
+The OData loader emit uses `@connect(entity: true)` on types and `$this` paths for navigation (e.g.
+`/People/{$this.UserName}/Friends/{$args.id}/`). See <ProtocolRef name="http-rest" />.
+
+---
+
+<a id="transport" />
+
+## Mesh core
+
+`@transport`
+
+Slim schema-level stamp: which Mesh transport Hive Gateway loads for this subgraph. Stays a Mesh
+schema directive (not rewritten to `@join__directive` the way `@connect` / `@source` are).
+
+**Import**
+
+```graphql
+extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+```
+
+Shared Mesh core also exports `@hoist`, `@resolveTo` (additional resolvers), and Type Merging
+`@merge` (Type Merging entity hops) -- import the names you use. The pubsub directives are a
+separate family at `pubsub/v0.1`, not core. For an entity entry field that returns **one object**,
+prefer Federation `@lookup` / `@is` / `@internal` from the
+[Federation Spec draft](https://graphql.github.io/graphql-federation-spec/draft) (not Mesh core).
+
+| Arg        | Meaning                                          |
+| ---------- | ------------------------------------------------ |
+| `subgraph` | Subgraph name                                    |
+| `kind`     | Transport kind (`sql`, `mongo`, `protobuf`, ...) |
+| `location` | Endpoint / connection string the transport opens |
+| `headers`  | Optional header map                              |
+| `options`  | Transport-specific options (dialect, auth, ...)  |
+
+### Scenario: SQL file DB
+
+```graphql
+schema @transport(subgraph: "chinook", kind: "sql", location: "file:chinook.db") {
+  query: Query
+}
+```
+
+### Scenario: protobuf with header options
+
+```graphql
+schema
+  @transport(
+    subgraph: "movies"
+    kind: "protobuf"
+    location: "localhost:50051"
+    options: { metaData: [["someKey", "someValue"]] }
+  ) {
+  query: Query
+}
+```
+
+---
+
+<a id="lookup" />
+
+## Federation `@lookup` / `@is` / `@internal`
+
+`@lookup` / `@is` / `@internal`
+
+**Recommended** for entity entry fields that return one object (not a list). These are **Federation
+Spec** directives -- import them from the official draft URL, **not** from `specs.graphql-mesh.dev`.
+Full normative text:
+[GraphQL Federation Spec draft](https://graphql.github.io/graphql-federation-spec/draft) (`@lookup`,
+`@is`, `@internal`).
+
+**Import** (plus `@composeDirective` **and** matching `directive` definitions -- composition looks
+them up by name):
+
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/link/v1.0")
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key", "@composeDirective"])
+  @link(
+    url: "https://graphql.github.io/graphql-federation-spec/draft"
+    import: ["@lookup", "@is", "@internal"]
+  )
+  @composeDirective(name: "@lookup")
+  @composeDirective(name: "@is")
+  @composeDirective(name: "@internal")
+
+directive @lookup on FIELD_DEFINITION
+directive @is(field: FieldSelectionMap!) on ARGUMENT_DEFINITION
+directive @internal on OBJECT | FIELD_DEFINITION
+
+scalar FieldSelectionMap
+```
+
+| Directive   | Role                                                                                             |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `@lookup`   | Query field that **recalls** an entity by stable key args (args match fields on the return type) |
+| `@is`       | On a lookup **argument** when the arg name does not match the entity field (selection map)       |
+| `@internal` | Hide a lookup field / type from the client-facing composite schema                               |
+
+### Scenario: ById entry field that returns one object
+
+```graphql
+type Query {
+  productById(id: ID!): Product @lookup
+}
+
+type Product @key(fields: "id") {
+  id: ID!
+  name: String
+}
+```
+
+### Scenario: arg name differs -- `@is`
+
+When the Query arg is not the same name as the entity field, annotate the argument:
+
+```graphql
+type Query {
+  product(productId: ID! @is(field: "id")): Product @lookup
+}
+
+type Product @key(fields: "id") {
+  id: ID!
+  name: String
+}
+```
+
+### Scenario: hide lookup from clients -- `@internal`
+
+```graphql
+type Query {
+  productById(id: ID!): Product @lookup @internal
+}
+```
+
+Connect / protocol `entity: true` and type-level `$this` maps remain the Mesh-native path for
+loader-emitted entity fill -- see [Entity resolution](/v2/concepts/federation/entity-resolution).
+Hand-written GraphQL subgraphs that need an entity entry field should stamp `@lookup` (with `@is` /
+`@internal` as needed).
+
+<Callout type="info">
+  Spec `@lookup` marks a Query entity entry field that takes one direct key argument and returns one
+  object (not a list). Use Type Merging <DirectiveRef name="merge" /> when Compose keeps `@merge`
+  instead (list/batch, multi-arg, `argsExpr`, non-Query, non-direct `keyArg`), or batched Connect /
+  protocol fields / <DirectiveRef name="resolveTo" /> when that fits better.
+</Callout>
+
+---
+
+<a id="merge" />
+
+## Type Merging `@merge`
+
+`@merge`
+
+Type Merging entity hop. Imported from Mesh core (`specs.graphql-mesh.dev/core`); Hive Gateway
+parses and executes `@merge` at runtime. Federation `@lookup` / `@is` / `@internal` fit a **Query**
+entry field that takes one direct key argument and returns **one object**. Compose keeps Mesh
+`@merge` when `@lookup` cannot cover the hop: a list or batch return (or list key arg), an explicit
+`argsExpr`, more than one argument, a non-Query field, a dotted or non-direct `keyArg`, or an
+input-object `keyArg` without `keyField`. Connect / protocol `entity: true` remains the loader path
+for HTTP/REST and protocol subgraphs.
+
+`@merge` sits on the **entry field itself** (not a from-to hop like `@resolveTo`). Authors still
+name `keyField` (which entity field is the merge key) and `keyArg` (which argument on this field
+receives those keys). That is not replaced by `@resolveTo`'s `subgraph` / `coordinate` / `args`
+triad.
+
+**Import**
+
+```graphql
+extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@merge"])
+```
+
+| Arg        | Meaning                                                         |
+| ---------- | --------------------------------------------------------------- |
+| `subgraph` | Owning subgraph name                                            |
+| `keyField` | Entity key field on the type (e.g. `id`)                        |
+| `keyArg`   | Argument on this entry field that carries that key (e.g. `ids`) |
+| `argsExpr` | Optional richer arg expression when `keyArg` is not enough      |
+
+### Scenario: list / batch ByIds hop
+
+```graphql
+type Query {
+  vaccinations(ids: [ID!]!): [Vaccination]!
+    @merge(subgraph: "vaccination", keyField: "id", keyArg: "ids")
+}
+
+type Vaccination @key(fields: "id") {
+  id: ID!
+  name: String
+}
+```
+
+See [Entity resolution](/v2/concepts/federation/entity-resolution) and
+[Federation `@lookup`](#lookup) for one-object entry fields.
+
+---
+
+<a id="resolveTo" />
+
+## Additional resolvers (`@resolveTo`)
+
+`@resolveTo`
+
+SDL form of **additional resolvers** / field-level **delegation**: resolve this field by calling
+another subgraph's Query (or type) field, optionally with batched args. Still valid Mesh core; new
+entity joins fit Federation `@key` stubs plus Connect / protocol directives, or `@lookup` on an
+entry field that returns one object (Music Store / FHIR). Compose validates `subgraph` / field / arg
+names at compose time.
+
+Place `@resolveTo` in Compose `additionalTypeDefs` **or** in a subgraph `.graphql` (extra Compose
+subgraph entry / hand SDL). `additionalTypeDefs` is not required for `@resolveTo`. Type-only
+extensions plus Hive Gateway `additionalResolvers` with the
+[in-context SDK](/v2/examples/first-gateway/extending-schema#in-context-sdk-contextsourcequery) also
+work without `@resolveTo`. Guide: [Schema extensions](/v2/guides/schema-extensions).
+
+**Import**
+
+```graphql
+extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
+```
+
+| Arg                    | Meaning                                                                                                                          |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `subgraph`             | Target subgraph name (preferred; classic alias `sourceName`)                                                                     |
+| `coordinate`           | Target field as plain `Type.field` (preferred; classic aliases `sourceTypeName` + `sourceFieldName`)                             |
+| `args`                 | String [JSONSelection](#resolveTo-jsonSelection) mapping into the target field arguments (preferred; classic alias `sourceArgs`) |
+| `valueKeyField`        | Batch hops only: result field used to rematch rows onto parents (see note below)                                                 |
+| `resultSelection`      | JSONSelection mapping the subgraph response onto this field (Connectors-style response `selection`)                              |
+| `requiredSelectionSet` | Optional. Parent selection Mesh must fetch before the hop when inference is not enough (see note below)                          |
+| `pubsubTopic`          | Subscription / webhook wiring without a subgraph target                                                                          |
+| `filterBy`             | Optional JS expression for pubsub payloads (`root`, `args`, `context`, `info`; must be `true`)                                   |
+
+Author-facing hops use `subgraph` + `coordinate` + `args`. `$batch` inside string `args` fits batch
+joins. Classic `sourceName` / `sourceTypeName` / `sourceFieldName` / `sourceArgs` and classic
+`keyField` + `keysArg` remain aliases for older SDL; a preferred name together with its classic
+alias is rejected.
+
+<a id="resolveTo-jsonSelection" />
+
+### JSONSelection on `@resolveTo`
+
+`args` and `resultSelection` are **string** values written in
+[Connectors JSONSelection](https://www.apollographql.com/docs/graphos/connectors/mapping) (same
+dialect as <DirectiveRef name="connect" /> `selection`). Runtime binders on string `args` /
+`resultSelection`: `$this`, `$args`, `$context`, `$env`, and `$batch` (batch hops only). Full
+variable / `->` method / fallback reference: [Variables and methods](/v2/guides/interpolation).
+
+When the `args` string references `$batch`, Mesh plans a **batch hop** (one subgraph call for all
+parents). Using `$this` and `$batch` in the same `args` selection is a plan-time error.
+
+`valueKeyField` rematches unordered (or differently keyed) rows onto parents. Set it when rematch
+must use a result field instead of list order. When omitted, Mesh matches by list order. Unordered
+rematch needs a **distinct** result key per parent. When several parents share the same
+`valueKeyField` value (for example `$batch.authorId` plus `$batch.locale` while rematching on `id`),
+the upstream must preserve relative order among those same-key rows; Mesh assigns them in response
+order.
+
+For `resultSelection`, the root value is the subgraph delegation payload before GraphQL field
+projection. Selection shapes by protocol: [Selection mapping](/v2/guides/selection-mapping).
+
+Mesh string interpolation (`{$env}`, `{$args}`, `{$context}`, `{$this}`, `{$request.headers...}`)
+covers `pubsubTopic`, Connect paths, `operationHeaders`, and object-form `args` values.
+
+Plan-time dependency inference already walks `$this` / `$batch` paths in string `args` (and `$this`
+/ classic `{root.*}` leaves in object maps), so ordinary hops do **not** need
+`requiredSelectionSet`. Add it only when the parent selection must carry field arguments, aliases,
+`@skip` / `@include`, or nested shapes that inference cannot express (and when those collide with
+the client selection, Mesh isolates them under `__mesh_rss_*` aliases).
+
+### Scenario: single-id delegation
+
+`Book.authorId` becomes `Query.authorById(id:)` on the Authors subgraph:
+
+```graphql
+extend type Book {
+  author: Author
+    @resolveTo(subgraph: "authors", coordinate: "Query.authorById", args: "id: $this.authorId")
+}
+```
+
+Nested input objects use the same JSONSelection object syntax:
+
+```graphql
+args: """
+input: { id: $this.authorId }
+"""
+```
+
+### Scenario: batch join by foreign key
+
+Books carry `authorId`; Authors expose `authors(ids:)`. Reference `$batch` in `args` to fan parent
+keys into one list arg. `valueKeyField: "id"` rematches rows by `id` when order is not enough.
+
+```graphql
+extend type Book {
+  author: Author
+    @resolveTo(
+      subgraph: "authors"
+      coordinate: "Query.authors"
+      args: "ids: $batch.authorId"
+      valueKeyField: "id"
+    )
+}
+```
+
+### Scenario: batch join with different value key
+
+Shop search results join CMS products by SKU, but the CMS list arg is `filters.SKU.in` and the
+returned product key field is `SKU` (issue #9607 shape):
+
+```graphql
+extend type SearchResult {
+  strapi_products: [Product!]!
+    @resolveTo(
+      subgraph: "strapi"
+      coordinate: "Query.products"
+      args: """
+      filters: { SKU: { in: $batch.sku } }
+      """
+      valueKeyField: "SKU"
+    )
+}
+```
+
+### Scenario: forward a client header into source args
+
+`$request.headers` is a Mesh string-interpolation feature (header value lists). It is not a
+JSONSelection variable root. A braced template on an object-form `args` entry forwards the first
+incoming `Authorization` value:
+
+```graphql
+extend type Query {
+  me: User
+    @resolveTo(
+      subgraph: "users"
+      coordinate: "Query.currentUser"
+      args: { token: "{$request.headers.authorization->first}" }
+    )
+}
+```
+
+Same braced form works on `@source` `operationHeaders`
+(`Authorization: {$request.headers.authorization->first}`). Details:
+[Variables and methods](/v2/guides/interpolation#request-headers).
+
+### Scenario: shaping the subgraph response
+
+When the source field returns a wrapper object, map it with `resultSelection`:
+
+```graphql
+extend type Book {
+  author: Author
+    @resolveTo(
+      subgraph: "authors"
+      coordinate: "Query.authorSearch"
+      args: "id: $this.authorId"
+      resultSelection: "items { id name }"
+    )
+}
+```
+
+### Scenario: `requiredSelectionSet` when inference is not enough
+
+Use `requiredSelectionSet` when the hop needs a parent field **with arguments** (or an alias /
+directive) that `$this` / `$batch` inference cannot request on its own. Here the join key comes from
+`profile(lang: "tr").id` while the client may select `profile(lang: "en")` separately:
+
+```graphql
+extend type Book {
+  author: Author
+    @resolveTo(
+      subgraph: "authors"
+      coordinate: "Query.authors"
+      args: "ids: $batch.profile.id"
+      valueKeyField: "id"
+      requiredSelectionSet: "{ profile(lang: \"tr\") { id } }"
+    )
+}
+```
+
+### Scenario: webhook subscription via `@resolveTo(pubsubTopic:)`
+
+Gateway-side `additionalTypeDefs` can still wire subscriptions with `@resolveTo(pubsubTopic:)` (Hive
+Gateway `webhooks: true` for `webhook:...` topics). For subgraph-native EDFS, prefer
+[`@pubsubOperation`](#pubsub) / [`@pubsubPublish`](#pubsub) instead:
+
+```graphql
+type Subscription {
+  todoAddedFromExtensions: Todo @resolveTo(pubsubTopic: "webhook:post:/webhooks/todo_added")
+  todoUpdatedFromExtensions(id: ID!): Todo
+    @resolveTo(pubsubTopic: "webhook:post:/webhooks/todo_updated", filterBy: "root.id === args.id")
+}
+```
+
+Guide: [Subscriptions](/v2/guides/subscriptions).
+
+---
+
+<a id="pubsub" />
+
+## Event-driven Subscription (EDFS) Directives
+
+`@pubsubOperation` · `@pubsubPublish`
+
+Event-driven subscriptions on **Hive Gateway**. Subscribe a field to a pubsub topic, or publish a
+mutation result onto one. Both come from the Mesh **pubsub** spec (`pubsub/v0.1`). On Federation
+subgraphs they are imported, each name is listed in `@composeDirective`, and a matching
+`directive @...` definition stays beside them (composition fails without the defs).
+
+JSON Schema / OpenAPI loaders **emit** `@pubsubOperation` for subscription ops that set
+`pubsubTopic` (including OpenAPI callbacks as `webhook:method:path`). You can also hand-write both
+directives. Guide with serve config: [Subscriptions](/v2/guides/subscriptions). Hive Gateway product
+docs: [Subscriptions / EDFS](https://the-guild.dev/graphql/hive/docs/gateway/subscriptions).
+
+**Import** (plus definitions -- required with `@composeDirective`)
+
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key", "@composeDirective"])
+  @link(
+    url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+    import: ["@pubsubOperation", "@pubsubPublish"]
+  )
+  @composeDirective(name: "@pubsubOperation")
+  @composeDirective(name: "@pubsubPublish")
+
+directive @pubsubOperation(
+  pubsubTopic: String!
+  filterBy: String
+  result: String
+  subgraph: String
+) on FIELD_DEFINITION
+
+directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
+```
+
+| Directive          | Location           | Role                                                              |
+| ------------------ | ------------------ | ----------------------------------------------------------------- |
+| `@pubsubOperation` | `FIELD_DEFINITION` | Subscribe this field to `pubsubTopic` (usually on `Subscription`) |
+| `@pubsubPublish`   | `FIELD_DEFINITION` | After the field resolves, publish its payload to `pubsubTopic`    |
+
+| Arg           | On                 | Meaning                                                            |
+| ------------- | ------------------ | ------------------------------------------------------------------ |
+| `pubsubTopic` | both               | Topic string (e.g. `new_product`, or `webhook:post:/webhooks/...`) |
+| `filterBy`    | `@pubsubOperation` | Optional filter expression over the payload (`root` / `args`)      |
+| `result`      | `@pubsubOperation` | Optional path into the payload before returning it                 |
+| `subgraph`    | `@pubsubOperation` | Optional stamp when a loader emits the directive                   |
+
+### Scenario: EDFS subscribe + publish on one subgraph
+
+Static topic `product_added`: the mutation publishes after `createProduct`, and `productAdded`
+listens on the same topic. `Product` is keyed so Hive Gateway can put a key stub on the bus and
+hydrate subscriber fields through entity resolution (even when the mutation client selected only
+`name`):
+
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key", "@composeDirective"])
+  @link(
+    url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+    import: ["@pubsubOperation", "@pubsubPublish"]
+  )
+  @composeDirective(name: "@pubsubOperation")
+  @composeDirective(name: "@pubsubPublish")
+
+directive @pubsubOperation(
+  pubsubTopic: String!
+  filterBy: String
+  result: String
+  subgraph: String
+) on FIELD_DEFINITION
+
+directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
+
+type Product @key(fields: "id") {
+  id: ID!
+  name: String!
+  description: String
+}
+
+type Mutation {
+  createProduct(name: String!): Product! @pubsubPublish(pubsubTopic: "product_added")
+}
+
+type Subscription {
+  productAdded: Product! @pubsubOperation(pubsubTopic: "product_added")
+}
+```
+
+Guide with key inject, hydration, and dynamic topics:
+[Event-Driven Federated Subscriptions](/v2/guides/subscriptions/edfs).
+
+### Scenario: dynamic topic without `filterBy`
+
+Interpolate `{$args.id}` into `pubsubTopic` on both sides. The topic already filters, so omit
+`filterBy`:
+
+```graphql
+type Mutation {
+  updateProduct(id: ID!, name: String!): Product!
+    @pubsubPublish(pubsubTopic: "product_updated.{$args.id}")
+}
+
+type Subscription {
+  productUpdated(id: ID!): Product! @pubsubOperation(pubsubTopic: "product_updated.{$args.id}")
+}
+```
+
+### Scenario: loader-emitted webhook subscription
+
+JSON Schema (or OpenAPI callback) subscription ops stamp `@pubsubOperation` with a `webhook:...`
+topic (plus the directive definition and `@composeDirective`). Serve with `webhooks: true` so Hive
+Gateway binds HTTP paths to those topics:
+
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+  @link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubOperation"])
+  @composeDirective(name: "@pubsubOperation")
+
+directive @pubsubOperation(
+  pubsubTopic: String!
+  filterBy: String
+  result: String
+  subgraph: String
+) on FIELD_DEFINITION
+
+type Subscription {
+  # Emitted for pubsubTopic: "webhook:post:/webhooks/todo_added"
+  todoAdded: Todo
+    @pubsubOperation(subgraph: "API", pubsubTopic: "webhook:post:/webhooks/todo_added")
+}
+
+type Todo {
+  id: ID!
+  content: String!
+}
+```
+
+### Scenario: filter subscription payloads
+
+Same topic for many clients; only events that match the subscription args pass through:
+
+```graphql
+directive @pubsubOperation(
+  pubsubTopic: String!
+  filterBy: String
+  result: String
+  subgraph: String
+) on FIELD_DEFINITION
+
+type Subscription {
+  todoUpdated(id: ID!): Todo
+    @pubsubOperation(
+      pubsubTopic: "webhook:post:/webhooks/todo_updated"
+      filterBy: "root.id === args.id" # drop events for other todos
+    )
+}
+```
+
+---
+
+<a id="sql" />
+
+## SQL
+
+`@sql`
+
+Emitted by `@omnigraph/sql`; executed by `transport-sql`. Hive Gateway only. One directive + `kind`
+discriminator. Protocol: <ProtocolRef name="sql" />. Examples: Chinook / Music Store stage 1.
+
+**Import**
+
+```graphql
+extend schema
+  @link(url: "https://specs.graphql-mesh.dev/sql/v0.1", import: ["@sql"])
+  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+```
+
+| `kind`                                  | Role          |
+| --------------------------------------- | ------------- |
+| `ROW` / `ROWS` / `CONNECTION` / `COUNT` | SELECT shapes |
+| `INSERT` / `UPDATE` / `DELETE`          | Mutations     |
+
+| Arg                                                | Meaning                                                     |
+| -------------------------------------------------- | ----------------------------------------------------------- |
+| `table`                                            | SQL table name                                              |
+| `kind`                                             | Query or mutation kind                                      |
+| `where`                                            | Predicates (`TrackId: $args.id`, `ArtistId: $this.id`, ...) |
+| `set`                                              | Column values for INSERT / UPDATE                           |
+| `through`                                          | M2M join table (`local` / `remote` / `parent` / `target`)   |
+| `selection`                                        | **SQL columns -> GraphQL fields** (loader mapping)          |
+| `orderBy` / `limit` / `offset` / `first` / `after` | List / connection binders                                   |
+
+### Scenario: single row + Federation entity fill
+
+Query uses `$args`; type-level `@sql` uses `$this` so `_entities` can refill the row:
+
+{/* prettier-ignore */}
+```graphql
+type Query {
+  album(id: ID!): Album
+    @sql(
+      table: "albums"
+      kind: ROW
+      where: """
+        AlbumId: $args.id
+      """
+      selection: """
+        id: AlbumId
+        title: Title
+        artistId: ArtistId
+      """
+    )
+}
+
+type Album
+  @key(fields: "id")
+  @sql(
+    table: "albums"
+    kind: ROW
+    where: """
+      AlbumId: $this.id
+    """
+    selection: """
+      id: AlbumId
+      title: Title
+      artistId: ArtistId
+    """
+  ) {
+  id: ID!
+  title: String!
+  artistId: Int!
+}
+```
+
+### Scenario: FK list (`Artist.albums`)
+
+{/* prettier-ignore */}
+```graphql
+type Artist @key(fields: "id") {
+  id: ID!
+  albums(where: AlbumFilter, limit: Int, offset: Int): [Album!]!
+    @sql(
+      table: "albums"
+      kind: ROWS
+      where: """
+        ArtistId: $this.id
+        ...$args.where
+      """
+      limit: "$args.limit"
+      offset: "$args.offset"
+      selection: """
+        id: AlbumId
+        title: Title
+        artistId: ArtistId
+      """
+    )
+}
+```
+
+### Scenario: many-to-many `through` (Playlist -> tracks)
+
+{/* prettier-ignore */}
+```graphql
+type Playlist {
+  tracks(where: TrackFilter, limit: Int, offset: Int): [Track!]!
+    @sql(
+      table: "tracks"
+      kind: ROWS
+      through: """
+      table: playlist_track
+      local: PlaylistId
+      remote: TrackId
+      parent: $this.id
+      target: TrackId
+      """
+      where: "$args.where"
+      limit: "$args.limit"
+      offset: "$args.offset"
+      selection: """
+        id: TrackId
+        name: Name
+      """
+    )
+}
+```
+
+### Scenario: INSERT / DELETE
+
+{/* prettier-ignore */}
+```graphql
+type Mutation {
+  createAlbum(input: CreateAlbumInput!): AlbumPayload!
+    @sql(
+      table: "albums"
+      kind: INSERT
+      set: """
+      Title: $args.input.title
+      ArtistId: $args.input.artistId
+      """
+      selection: """
+        album {
+          id: AlbumId
+          title: Title
+          artistId: ArtistId
+        }
+      """
+    )
+
+  deleteAlbum(id: ID!): DeleteAlbumPayload!
+    @sql(
+      table: "albums"
+      kind: DELETE
+      where: """
+        AlbumId: $args.id
+      """
+      selection: """
+        ok: $affectedRows
+        affectedRows: $affectedRows
+      """
+    )
+}
+```
+
+In `selection`, the loader maps **original SQL columns to GraphQL fields** (`id: TrackId`). `where`
+/ `set` keep referring to those SQL columns. See <ProtocolRef name="sql" />.
+
+---
+
+<a id="mongo" />
+
+## Mongo
+
+`@mongo__*`
+
+Op-specific directives. Hive Gateway only. Protocol: <ProtocolRef name="mongo" />.
+
+**Import**
+
+```graphql
+extend schema
+  @link(
+    url: "https://specs.graphql-mesh.dev/mongo/v0.1"
+    import: [
+      "@mongo__findOne"
+      "@mongo__find"
+      "@mongo__count"
+      "@mongo__connection"
+      "@mongo__insertOne"
+      "@mongo__updateOne"
+      "@mongo__deleteOne"
+    ]
+  )
+  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+```
+
+Import the ops your SDL needs (loaders stamp the full set, including pagination / aggregate / Many
+variants). Typical args: `collection`, `query`, `selection`, `sort` / `limit` / `skip`, `set`.
+
+### Scenario: findById + entity fill
+
+{/* prettier-ignore */}
+```graphql
+schema @transport(subgraph: "users", kind: "mongo", location: "mongodb://localhost:27017/test") {
+  query: Query
+}
+
+type Query {
+  findUserById(id: ObjectID!): User
+    @mongo__findOne(
+      collection: "user_users"
+      query: """
+      _id: $args.id
+      """
+      selection: """
+        id: _id
+        name: name
+        age: age
+      """
+    )
+}
+
+type User
+  @key(fields: "id")
+  @mongo__findOne(
+    collection: "user_users"
+    query: """
+    _id: $this.id
+    """
+    selection: """
+      id: _id
+      name: name
+      age: age
+    """
+  ) {
+  id: ObjectID!
+  name: String
+  age: Float
+}
+```
+
+### Scenario: filtered list
+
+{/* prettier-ignore */}
+```graphql
+type Query {
+  findUsers(filter: UserFilterInput, sort: [UserSort!], limit: Int = 100, skip: Int): [User!]!
+    @mongo__find(
+      collection: "user_users"
+      query: "$args.filter"
+      sort: "$args.sort"
+      limit: "$args.limit"
+      skip: "$args.skip"
+      selection: """
+        id: _id
+        name: name
+      """
+    )
+}
+```
+
+### Scenario: insert / update
+
+{/* prettier-ignore */}
+```graphql
+type Mutation {
+  insertOneUser(document: UserDocumentInput!): User
+    @mongo__insertOne(
+      collection: "user_users"
+      set: """
+        name: $args.document.name
+        age: $args.document.age
+      """
+      selection: """
+        id: _id
+        name: name
+      """
+    )
+
+  updateUserById(id: ObjectID!, update: UserUpdateInput!): User
+    @mongo__updateOne(
+      collection: "user_users"
+      query: """
+      _id: $args.id
+      """
+      set: "$args.update"
+      selection: """
+        id: _id
+        name: name
+      """
+    )
+}
+```
+
+---
+
+<a id="protobuf" />
+
+## Protobuf / gRPC
+
+`@protobuf__rpc`
+
+Unary or server-streaming RPC. Hive Gateway only. Protocol: <ProtocolRef name="protobuf" />.
+Examples: hand SDL unary RPCs; loader emit with `stream: true` for server streaming.
+
+**Import**
+
+```graphql
+extend schema
+  @link(url: "https://specs.graphql-mesh.dev/protobuf/v0.1", import: ["@protobuf__rpc"])
+  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+```
+
+| Arg         | Meaning                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `service`   | Protobuf service name                                                                            |
+| `method`    | RPC method (required)                                                                            |
+| `args`      | Wire-id-first encode of GraphQL args (`N(type): binder`); omit when the request message is empty |
+| `selection` | GraphQL-field-first decode into GraphQL fields (`graphqlField: N(type)`; required)               |
+| `stream`    | Server-streaming when true                                                                       |
+| `entity`    | Wire `_entities` / `resolveReference` when true                                                  |
+
+### Scenario: unary hand SDL
+
+Flat `$args.*`; rename transforms rewrite binders the same way as `@connect`. Prefer
+GraphQL-field-first `selection` (wire-id-first `selection` is still accepted):
+
+{/* prettier-ignore */}
+```graphql
+type Query {
+  moviesByYear(year: Int!): MoviesResult!
+    @protobuf__rpc(
+      service: "Example"
+      method: "GetMovies"
+      args: """
+        1(message): {
+          2(int64): $args.year
+        }
+      """
+      selection: """
+        result: 1(repeated message) {
+          name: 1(string)
+          year: 2(int64)
+          rating: 3(float)
+          cast: 4(repeated string)
+          genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
+        }
+      """
+    )
+}
+```
+
+### Scenario: server streaming
+
+Loader emit for `SearchMoviesByCast` sets `stream: true` and uses `$args.input.*` paths against an
+Input type:
+
+{/* prettier-ignore */}
+```graphql
+type Query {
+  exampleSearchMoviesByCast(input: SearchByCastRequest_Input): [Movie]
+    @protobuf__rpc(
+      service: "Example"
+      method: "SearchMoviesByCast"
+      args: """
+        1(string): $args.input.castName
+      """
+      selection: """
+        name: 1(string)
+        year: 2(int64)
+        rating: 3(float)
+        cast: 4(repeated string)
+        genre: 6(enum{UNSPECIFIED=0,ACTION=1,DRAMA=2})
+      """
+      stream: true
+    )
+}
+```
+
+---
+
+<a id="thrift" />
+
+## Thrift
+
+`@thrift__rpc`
+
+{/* prettier-ignore-start */}
+
+Binary Thrift path. TJSON over HTTP can emit HTTP/REST Connectors `@connect` instead (native on
+Apollo Router when Connect-compatible). Binary Thrift is a Mesh protocol -- not HTTP/REST
+Connectors. Protocol:
+<ProtocolRef name="thrift" />.
+
+{/* prettier-ignore-end */}
+
+**Import**
+
+```graphql
+extend schema
+  @link(url: "https://specs.graphql-mesh.dev/thrift/v0.1", import: ["@thrift__rpc"])
+  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+```
+
+| Arg           | Meaning                               |
+| ------------- | ------------------------------------- |
+| `function`    | Thrift function name                  |
+| `args`        | GraphQL -> Thrift request binders     |
+| `selection`   | Thrift response -> GraphQL fields     |
+| `throws`      | Exception mapping (when emitted)      |
+| `messageType` | `CALL` (default) or `ONEWAY`          |
+| `entity`      | Wire `_entities` / `resolveReference` |
+
+### Scenario: binary CALL + ONEWAY
+
+Binary Thrift uses `@thrift__rpc` with wire field maps. `CALL` is the default request/response
+shape; `ONEWAY` has no reply payload (`$(void)`):
+
+{/* prettier-ignore */}
+```graphql
+type Query {
+  # CALL: request struct in, i32 out
+  add(request: AddRequestInput): Int
+    @thrift__rpc(
+      function: "add"
+      args: """
+        1(struct): $args.request {
+          # Thrift field 1
+          1(i32): left
+          # Thrift field 2
+          2(i32): right
+        }
+      """
+      # unwrap success i32
+      selection: "$(i32)"
+      messageType: CALL
+    )
+
+  # ONEWAY: fire-and-forget, no response body
+  zip: Void @thrift__rpc(function: "zip", selection: "$(void)", messageType: ONEWAY)
+}
+```
+
+### Scenario: TJSON emits `@connect` (`protocol: 'json'`)
+
+Same IDL, Connect body is a TJSON request array -- see <ProtocolRef name="thrift" /> for the full
+`@source` + `@connect` excerpt.
+
+---
+
+<a id="neo4j" />
+
+## Neo4j
+
+{/* prettier-ignore-start */}
+
+Mesh does **not** invent a `@neo4j__*` dialect. Cypher / schema mapping is **Neo4j GraphQL under the
+hood**. Mesh only stamps `@link` + `@transport` so Hive Gateway loads `transport-neo4j`. Protocol:
+<ProtocolRef name="neo4j" />.
+
+{/* prettier-ignore-end */}
+
+| Piece                         | Who owns it                                                                                   |
+| ----------------------------- | --------------------------------------------------------------------------------------------- |
+| `@node`, `@relationship`, ... | [Neo4j GraphQL](https://neo4j.com/docs/graphql/current/directives/database-mapping/) (native) |
+| `@transport` + neo4j `@link`  | Mesh (subgraph stamp for Hive Gateway)                                                        |
+| Filters / Cypher generation   | Neo4j GraphQL                                                                                 |
+
+Upstream: [Database mapping](https://neo4j.com/docs/graphql/current/directives/database-mapping/) /
+[Relationships](https://neo4j.com/docs/graphql/current/relationships/).
+
+| Directive                 | Role                                                                                           |
+| ------------------------- | ---------------------------------------------------------------------------------------------- |
+| `@node`                   | GraphQL object is a Neo4j node; optional `labels` when the DB label differs from the type name |
+| `@relationship`           | Field is an edge (`type`, `direction`; optional `properties` name)                             |
+| `@relationshipProperties` | Object type that holds properties on that edge                                                 |
+
+### Scenario: Movies / ACTED_IN (Neo4j GraphQL docs + Mesh stamp)
+
+```graphql
+extend schema
+  @link(
+    url: "https://specs.graphql-mesh.dev/neo4j/v0.1"
+    import: ["@node", "@relationship", "@relationshipProperties"]
+  )
+  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+
+schema @transport(subgraph: "Movies", kind: "neo4j", location: "neo4j://localhost:7687") {
+  query: Query
+}
+
+type ActedIn @relationshipProperties {
+  roles: [String!]
+}
+
+type Person @node {
+  name: String!
+  actedIn: [Movie!]! @relationship(type: "ACTED_IN", properties: "ActedIn", direction: OUT)
+}
+
+type Movie @node {
+  title: String!
+  released: Int!
+  actors: [Person!]! @relationship(type: "ACTED_IN", properties: "ActedIn", direction: IN)
+}
+```
+
+---
+
+<a id="federation" />
+
+## Federation / join
+
+Federation **core** directives come from the Apollo Federation `@link` (e.g. `federation/v2.6`).
+Mesh subgraphs use them the same way any Federation subgraph does -- Compose and Hive Gateway /
+Apollo Router treat them as shared Federation vocabulary. This page summarizes the directives
+authors hit most often; full normative definitions live upstream:
+
+- [Apollo GraphOS -- Federation directives](https://www.apollographql.com/docs/graphos/schema-design/federated-schemas/reference/directives)
+- [GraphQL Federation Spec](https://graphql.github.io/graphql-federation-spec/) (shared entity /
+  composition rules; draft also covers `@lookup` / `@is` / `@internal` -- see
+  [Federation `@lookup`](#lookup))
+
+**Import** (pull in every core name you use -- not only `@key`):
+
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/link/v1.0")
+  @link(
+    url: "https://specs.apollo.dev/federation/v2.6"
+    import: [
+      "@key"
+      "@requires"
+      "@provides"
+      "@external"
+      "@shareable"
+      "@override"
+      "@inaccessible"
+      "@tag"
+      "@interfaceObject"
+      "@composeDirective"
+    ]
+  )
+```
+
+### Core Federation directives (Mesh-oriented)
+
+| Directive           | Role in Mesh subgraphs                                                                                         |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `@key`              | Entity key; `resolvable: false` on join stubs another subgraph fills                                           |
+| `@requires`         | Field needs sibling fields from other subgraphs before this subgraph can resolve                               |
+| `@external`         | Field (or key field) owned elsewhere; paired with `@requires` / `@provides`                                    |
+| `@provides`         | This resolver returns `@external` fields so the gateway need not fetch them again                              |
+| `@shareable`        | Same field definition may appear on multiple subgraphs                                                         |
+| `@override`         | This subgraph takes ownership of a field from another (`from: "otherSubgraph"`)                                |
+| `@inaccessible`     | Hide from the client API (still usable for composition / planning)                                             |
+| `@tag`              | Metadata for contracts / tooling                                                                               |
+| `@interfaceObject`  | Type is an entity interface implemented as an object in this subgraph                                          |
+| `@composeDirective` | **Non-core** imported directives that must survive into the supergraph (Mesh, Connect extras, draft hops, ...) |
+
+Auth-related Federation directives (`@authenticated`, `@requiresScopes`, `@policy`) are covered
+under [Gateway auth](#auth). Entity **entry** hops that return one object use draft `@lookup` /
+`@is` / `@internal` ([Federation `@lookup`](#lookup)), not Mesh core.
+
+### Scenario: join-only stub (FHIR / Music Store)
+
+Another subgraph owns the resolver; this subgraph only contributes the key for joins:
+
+```graphql
+type Track @key(fields: "id", resolvable: false) {
+  id: ID!
+}
+```
+
+Combine with Connect / protocol fields for nested data -- not `@resolveTo` / additional resolvers
+for new work. See [Entity resolution](/v2/concepts/federation/entity-resolution).
+
+### Scenario: `@requires` + `@external`
+
+Catalog owns `shippingEstimate`; it needs `size` / `weight` that Shipping contributes. Classic
+Federation pattern (same on Mesh-authored GraphQL subgraphs):
+
+```graphql
+type Product @key(fields: "id") {
+  id: ID!
+  size: Int @external
+  weight: Int @external
+  shippingEstimate: String @requires(fields: "size weight")
+}
+```
+
+Full arg rules and edge cases:
+[Apollo -- `@requires`](https://www.apollographql.com/docs/graphos/schema-design/federated-schemas/reference/directives#requires)
+/ [Federation Spec](https://graphql.github.io/graphql-federation-spec/).
+
+### Scenario: `@shareable` / `@override`
+
+When two subgraphs define the same field, mark it `@shareable`, or use `@override(from: "...")` on
+the subgraph that should win. Mesh loaders rarely emit these; hand-written GraphQL subgraphs and
+Federation transform stamps do -- same semantics as any Federation subgraph.
+
+### `@composeDirective` for non-core directives
+
+Federation **core** names from the federation `@link` do **not** need `@composeDirective`. Use
+`@composeDirective` for **non-Connect** Mesh directives and other non-core imports that must remain
+on the supergraph so Hive Gateway (or Mesh transports) can read them. **HTTP/REST Connect**
+`@connect` / `@source` use the Connect composition path -- they do **not** use `@composeDirective`.
+
+| Family                      | Examples                                         | Needs `@composeDirective`?                                |
+| --------------------------- | ------------------------------------------------ | --------------------------------------------------------- |
+| Federation core             | `@key`, `@requires`, `@external`, ...            | No                                                        |
+| Federation draft hops       | `@lookup`, `@is`, `@internal`                    | **Yes**                                                   |
+| Mesh core / protocol / auth | `@transport`, `@sql`, `@merge`, `@skipAuth`, ... | **Yes**                                                   |
+| HTTP/REST Connect           | `@connect`, `@source`                            | **No** -- Connect composition path (not composeDirective) |
+
+After importing the non-core directive, each local name is listed **and** a matching `directive`
+definition stays beside it (loaders stamp both; hand SDL must include defs):
+
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+  @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
+  @composeDirective(name: "@transport")
+
+# Required: Federation looks up this definition for @composeDirective(name: "@transport")
+directive @transport(
+  subgraph: String!
+  kind: String!
+  location: String
+  headers: [[String]]
+  options: TransportOptions
+) repeatable on SCHEMA
+
+scalar TransportOptions
+```
+
+Without that definition, Mesh Compose reports
+`Could not find matching directive definition for argument to @composeDirective "@transport"`. Mongo
+loaders also `@composeDirective` every `@mongo__*` op they emit (with defs). Draft entity hops (same
+rule -- apps + defs):
+
+```graphql
+extend schema
+  @link(
+    url: "https://graphql.github.io/graphql-federation-spec/draft"
+    import: ["@lookup", "@is", "@internal"]
+  )
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+  @composeDirective(name: "@lookup")
+  @composeDirective(name: "@is")
+  @composeDirective(name: "@internal")
+
+directive @lookup on FIELD_DEFINITION
+directive @is(field: FieldSelectionMap!) on ARGUMENT_DEFINITION
+directive @internal on OBJECT | FIELD_DEFINITION
+
+scalar FieldSelectionMap
+```
+
+---
+
+<a id="auth" />
+
+## Gateway auth
+
+`@authenticated` / `@requiresScopes` / `@policy` / `@skipAuth`
+
+Federation auth directives plus Mesh `@skipAuth` for complete-protection opt-outs. Enforcement is
+**Hive Gateway** config -- Mesh Compose only needs the SDL (and `@composeDirective` for
+`@skipAuth`). Guide: [Authentication](/v2/guides/auth).
+
+**Import (Federation auth)**
+
+```graphql
+extend schema
+  @link(
+    url: "https://specs.apollo.dev/federation/v2.6"
+    import: ["@authenticated", "@requiresScopes", "@policy"]
+  )
+
+type Query {
+  me: User! @authenticated
+  adminStats: Stats @requiresScopes(scopes: [["admin"]])
+}
+```
+
+**`@skipAuth` (Mesh auth spec; needs definition + `@composeDirective`)**
+
+Not Mesh `core` -- the **auth** family URL (same pattern as `sql` / `rate-limit`):
+
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+  @link(url: "https://specs.graphql-mesh.dev/auth/v0.1", import: ["@skipAuth"])
+  @composeDirective(name: "@skipAuth")
+
+directive @skipAuth on FIELD_DEFINITION | OBJECT | INTERFACE
+
+type Query {
+  publicField: String @skipAuth
+}
+```
+
+| Directive         | Role                                            |
+| ----------------- | ----------------------------------------------- |
+| `@authenticated`  | Require an authenticated viewer                 |
+| `@requiresScopes` | Require listed scopes / roles                   |
+| `@policy`         | Named auth policy hook on the gateway           |
+| `@skipAuth`       | Opt out under complete-protection gateway modes |
+
+---
+
+<a id="rateLimit" />
+
+## Gateway rate limit
+
+`@rateLimit`
+
+Field-level budgets on subgraph SDL. Enable `rateLimiting: true` (or programmatic rules) on Hive
+Gateway. Guide: [Rate limiting](/v2/guides/rate-limit).
+
+Not Mesh `core` -- import from the **rate-limit** Mesh spec:
+
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+  @link(url: "https://specs.graphql-mesh.dev/rate-limit/v0.1", import: ["@rateLimit"])
+  @composeDirective(name: "@rateLimit")
+
+directive @rateLimit(
+  max: Int
+  window: String
+  message: String
+  identityArgs: [String]
+  arrayLengthField: String
+) on FIELD_DEFINITION
+
+type Query {
+  searchProducts(query: String!): [Product!]!
+    @rateLimit(window: "1m", max: 30, message: "Too many searches")
+  getProduct(id: ID!): Product @rateLimit(window: "1m", max: 10, identityArgs: ["id"])
+}
+```
+
+| Arg                | Meaning                                  |
+| ------------------ | ---------------------------------------- |
+| `window`           | Duration (`"1s"`, `"1m"`, `"1h"`, ...)   |
+| `max`              | Max calls in that window                 |
+| `identityArgs`     | Bucket by argument values                |
+| `message`          | Error message when exceeded              |
+| `arrayLengthField` | Count array length as N calls (bulk ops) |
+
+---
+
+<a id="cache" />
+
+## Gateway response cache
+
+`@cacheControl`
+
+TTL and scope hints for the Hive Gateway response cache. Enable `responseCaching` on the gateway.
+Guide: [Response caching](/v2/guides/response-caching).
+
+Not Mesh `core` -- import from the **cache** Mesh spec:
+
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+  @link(url: "https://specs.graphql-mesh.dev/cache/v0.1", import: ["@cacheControl"])
+  @composeDirective(name: "@cacheControl")
+
+enum CacheControlScope {
+  PUBLIC
+  PRIVATE
+}
+
+directive @cacheControl(
+  maxAge: Int
+  scope: CacheControlScope
+  inheritMaxAge: Boolean
+) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
+
+type Query {
+  me: User @cacheControl(scope: PRIVATE)
+  time: String @cacheControl(maxAge: 0)
+}
+
+type User @cacheControl(maxAge: 240) {
+  id: ID!
+  name: String!
+}
+```
+
+| Arg             | Meaning                                                                                                                                                                                                       | Gateway today                               |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `maxAge`        | Seconds to cache a response that contains this type or field                                                                                                                                                  | Honored                                     |
+| `scope`         | `PUBLIC` or `PRIVATE` (`PRIVATE` is cached only with a session)                                                                                                                                               | Honored                                     |
+| `inheritMaxAge` | Mesh prepass skips that coordinate's directive TTL and interface-field TTL inheritance (and does not take a configured TTL for it). Envelop still reads the original `maxAge` and keeps exact configured TTLs | Honored (not Apollo parent-TTL inheritance) |
+
+The gateway honors `maxAge` and `scope` on all four locations (`FIELD_DEFINITION`, `OBJECT`,
+`INTERFACE`, `UNION`), including aliased `PRIVATE` fields. `inheritMaxAge: true` affects Mesh's
+prepass only: Mesh skips that coordinate's directive TTL and interface-field TTL inheritance, and
+does not take a configured TTL for that coordinate. Envelop 10.0.1 does not understand
+`inheritMaxAge`; it still reads the original directive `maxAge` (so `maxAge: 0` with
+`inheritMaxAge: true` still sets the coordinate TTL to zero in Envelop's map) and keeps any exact
+configured TTL in its map. Mesh does not implement Apollo's parent-TTL inheritance.
+
+A bare `maxAge: 0` on an **OBJECT** coordinate keeps populated results of that type uncached.
+`INTERFACE` and `UNION` zero-TTL hints do **not** guarantee that: for a populated concrete object,
+Envelop 10.0.1 checks the concrete type, and applies the abstract zero mainly when the abstract
+field value is `null` or an empty list.
+
+---
+
+<a id="link" />
+
+## Spec imports
+
+`@link`
+
+Import directive definitions instead of pasting them. `@link` itself comes from the Apollo link
+spec:
+
+```graphql
+extend schema @link(url: "https://specs.apollo.dev/link/v1.0")
+```
+
+| Family            | Typical URL                                               | Typical `import`                                                                   |
+| ----------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| HTTP/REST Connect | `https://specs.apollo.dev/connect/v0.4`                   | `@connect`, `@source`                                                              |
+| Federation        | `https://specs.apollo.dev/federation/v2.6`                | `@key`, `@composeDirective`, ...                                                   |
+| Federation hops   | `https://graphql.github.io/graphql-federation-spec/draft` | `@lookup`, `@is`, `@internal` (not Mesh-owned; not under `specs.graphql-mesh.dev`) |
+| Mesh core         | `https://specs.graphql-mesh.dev/core/v0.1`                | `@transport`, `@merge`, `@resolveTo`, `@hoist`, ...                                |
+| Mesh pubsub       | `https://specs.graphql-mesh.dev/pubsub/v0.1`              | `@pubsubOperation`, `@pubsubPublish`                                               |
+| Mesh cache        | `https://specs.graphql-mesh.dev/cache/v0.1`               | `@cacheControl`                                                                    |
+| Mesh auth         | `https://specs.graphql-mesh.dev/auth/v0.1`                | `@skipAuth` (not Federation `@authenticated`)                                      |
+| Mesh rate-limit   | `https://specs.graphql-mesh.dev/rate-limit/v0.1`          | `@rateLimit`                                                                       |
+| Mesh SQL          | `https://specs.graphql-mesh.dev/sql/v0.1`                 | `@sql`                                                                             |
+| Mesh Mongo        | `https://specs.graphql-mesh.dev/mongo/v0.1`               | `@mongo__findOne`, ...                                                             |
+| Mesh protobuf     | `https://specs.graphql-mesh.dev/protobuf/v0.1`            | `@protobuf__rpc`                                                                   |
+| Mesh Thrift       | `https://specs.graphql-mesh.dev/thrift/v0.1`              | `@thrift__rpc`                                                                     |
+| Mesh Neo4j        | `https://specs.graphql-mesh.dev/neo4j/v0.1`               | `@node`, `@relationship`, ...                                                      |
+
+`@skipAuth`, `@rateLimit`, `@pubsubOperation`, `@pubsubPublish`, and `@cacheControl` are not
+imported from Mesh `core` -- those are separate **family** specs (`auth`, `rate-limit`, `pubsub`,
+`cache`), not core.
+
+**Spec host:** Mesh `@link` URLs are **`https://specs.graphql-mesh.dev/<family>/v0.1`** (core, sql,
+auth, rate-limit, ...). Older Hive / Mesh v1 snippets may show
+`https://the-guild.dev/graphql/mesh/spec/v1.0` as a legacy catch-all; new SDL uses the
+`specs.graphql-mesh.dev` host instead.
+
+`@link` names the import; Federation still requires a matching `directive @...` definition on the
+subgraph when you `@composeDirective` that name. Loaders stamp both. Hand SDL must include the
+definitions -- Mesh Compose does not invent them (it only special-cases a few stamps such as
+`@transport` when composing).
+
+---
+
+## See also
+
+<Cards>
+  <Cards.Card arrow title="Selection mapping" href="/v2/guides/selection-mapping" />
+  <Cards.Card arrow title="Variables and methods" href="/v2/guides/interpolation" />
+  <Cards.Card arrow title="Subscriptions" href="/v2/guides/subscriptions" />
+  <Cards.Card arrow title="Authentication" href="/v2/guides/auth" />
+  <Cards.Card arrow title="Rate limiting" href="/v2/guides/rate-limit" />
+  <Cards.Card arrow title="Reading generated SDL" href="/v2/guides/reading-generated-sdl" />
+  <Cards.Card arrow title="Hand-write" href="/v2/paths/hand-write" />
+  <Cards.Card arrow title="Protocols" href="/v2/protocols" />
+  <Cards.Card arrow title="Entity resolution" href="/v2/concepts/federation/entity-resolution" />
+  <Cards.Card
+    arrow
+    title="Apollo Federation directives"
+    href="https://www.apollographql.com/docs/graphos/schema-design/federated-schemas/reference/directives"
+  />
+  <Cards.Card
+    arrow
+    title="GraphQL Federation Spec"
+    href="https://graphql.github.io/graphql-federation-spec/"
+  />
+  <Cards.Card
+    arrow
+    title="Federation Spec draft (@lookup)"
+    href="https://graphql.github.io/graphql-federation-spec/draft"
+  />
+  <Cards.Card
+    arrow
+    title="HTTP/REST Connectors reference"
+    href="https://www.apollographql.com/docs/graphos/connectors/reference/directives"
+  />
+  <Cards.Card arrow title="HTTP/REST Connectors (concept)" href="/v2/concepts/connectors" />
+  <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
+  <Cards.Card arrow title="Community Connectors example" href="/v2/examples/community-connectors" />
+</Cards>

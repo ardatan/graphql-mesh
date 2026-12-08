@@ -1,0 +1,243 @@
+---
+description:
+  Edit Mesh-generated subgraph SDL and re-compose -- two composeConfig setups (emit then consume)
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { ApiRef, ConceptRef } from '../../../components/v2-directive-ref'
+import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
+
+# Generate-then-edit
+
+{/* prettier-ignore-start */}
+
+Generate gets you a working <ConceptRef name="subgraph">subgraph</ConceptRef> fast.
+Generate-then-edit is when you **dislike** the shape -- names, extras, selection maps -- and take
+ownership: edit the `.graphql`, re-compose into a
+<ConceptRef name="supergraph">supergraph</ConceptRef>, and re-query.
+<ApiRef name="compose">Compose</ApiRef>, your
+<ConceptRef name="schema-registry">schema registry</ConceptRef>, and your
+<ConceptRef name="gateway">gateway</ConceptRef> treat that edited file the same as hand-written SDL.
+The edited file is also valid `typeDefs` for `buildSubgraphSchema` from `@graphql-mesh/subgraph` --
+same call as [Generate](/v2/paths/generate) and [Hand-write](/v2/paths/hand-write)
+([buildSubgraphSchema](/v2/guides/build-subgraph-schema)).
+
+{/* prettier-ignore-end */}
+
+<V2FlowDiagram
+  ariaLabel="Generate-then-edit path"
+  steps={[
+    { title: 'Generate' },
+    { title: 'Read SDL', accent: true },
+    { title: 'Edit', lines: ['What you dislike'], accent: true },
+    { title: 'Re-compose', lines: ['+ query'], accent: true }
+  ]}
+/>
+
+## Two configs
+
+Generate-then-edit is usually **two** `composeConfig` setups (often two checkouts of
+`mesh.config.ts`, or one file you flip after the emit lands in git):
+
+| Step  | Config job                                    | Subgraph entry                           | Shell (below) |
+| ----- | --------------------------------------------- | ---------------------------------------- | ------------- |
+| **1** | **Generate emit** -- loader produces SDL      | `sourceHandler: load…Subgraph(...)`      | Emit          |
+| **2** | **Consume / edit** -- Compose reads your file | `schema: './reviews.graphql'` (+ `name`) | Re-compose    |
+
+You do **not** keep pointing Compose at the OpenAPI / SQL loader after you own the file -- that
+would regenerate over your edits. Step 2 matches [Hand-write](/v2/paths/hand-write) input shape.
+
+### Shell walkthrough (Generate → edit → consume)
+
+Packages (OpenAPI / Connect example):
+
+```sh npm2yarn
+npm i @graphql-mesh/compose-cli @omnigraph/openapi @graphql-hive/gateway \
+  @graphql-mesh/transport-connect
+```
+
+```bash
+# --- Config 1 in place: sourceHandler loadOpenAPISubgraph('reviews', ...) ---
+
+# 1. Generate emit
+pnpm exec mesh-compose --subgraph reviews -o reviews-subgraph.graphql
+
+# 2. Own the file (copy, then edit what you dislike)
+cp reviews-subgraph.graphql reviews.graphql
+# edit reviews.graphql
+
+# --- Flip mesh.config.ts to Config 2: name + schema: './reviews.graphql' ---
+
+# 3. Consume / re-compose the supergraph
+pnpm exec mesh-compose -o supergraph.graphql
+
+# 4. Serve Supergraph (optional next)
+pnpm exec hive-gateway supergraph
+
+# Optional: subgraph SDL for registry (reads the file, does not re-hit OpenAPI)
+pnpm exec mesh-compose --subgraph reviews -o reviews-subgraph.graphql
+```
+
+### 1. Generate emit (config)
+
+Same as [Generate](/v2/paths/generate): loader in `composeConfig`, then the emit command above.
+
+```ts filename="mesh.config.ts" {6-12}
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+import { loadOpenAPISubgraph } from '@omnigraph/openapi'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadOpenAPISubgraph('reviews', {
+        source: 'http://localhost:4001/openapi.json',
+        endpoint: 'http://localhost:4001'
+      })
+    }
+  ]
+})
+```
+
+```bash
+mesh-compose --subgraph reviews -o reviews-subgraph.graphql
+cp reviews-subgraph.graphql reviews.graphql
+```
+
+Read the emit ([Reading generated SDL](/v2/guides/reading-generated-sdl)), edit `reviews.graphql`,
+then switch config.
+
+### 2. Consume the edited subgraph for compose (config)
+
+The subgraph entry moves from `sourceHandler` to **`schema:`** pointing at your edited file:
+
+```ts filename="mesh.config.ts" {6-8}
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      // Generate-then-edit: Compose loads your checked-in SDL
+      name: 'reviews',
+      schema: './reviews.graphql'
+    }
+  ]
+})
+```
+
+Other subgraphs (still generated or already authored) stay beside it. For example, an existing SQL
+subgraph needs its own loader, transport, and database
+(`npm i @omnigraph/sql @graphql-mesh/transport-sql`):
+
+```ts filename="mesh.config.ts (optional second subgraph)"
+import { loadSqlSubgraph } from '@omnigraph/sql'
+
+// Add next to the reviews entry in `subgraphs`
+{
+  sourceHandler: loadSqlSubgraph('chinook', {
+    endpoint: 'file:chinook.db'
+  })
+}
+```
+
+```bash
+mesh-compose -o supergraph.graphql
+hive-gateway supergraph
+```
+
+<Callout type="info">
+  When the dislike is mostly naming and you still want the loader as the base, optional
+  [Automatic](/v2/transforms/automatic) transforms can stay on the **emit** config -- they are not
+  required once step 2 owns the `.graphql` ([Manual](/v2/transforms/by-hand)).
+</Callout>
+
+## In the Music Store Example
+
+Stage 2 of the [Music Store Example](/v2/examples/music-store) generates **Reviews** from a REST /
+OpenAPI source (HTTP/REST Connectors emit), then edits the `@connect` SDL before it joins the
+catalog. Build the OpenAPI Reviews server with
+[Reviews with feTS](/v2/examples/music-store/reviews-fets).
+
+| Step       | Music Store Example move                                                                        |
+| ---------- | ----------------------------------------------------------------------------------------------- |
+| Generate   | Reviews OpenAPI -> Connect subgraph beside Chinook (config **1**)                               |
+| Dislike    | Naming, selection, or entity wiring that does not match the catalog keys                        |
+| Edit       | Checked-in `.graphql` with the fixes you want                                                   |
+| Re-compose | Config **2** (`schema: './reviews.graphql'`); Connectors native in Hive Gateway + Apollo Router |
+
+## What edits usually look like
+
+Loader emit for a ById root (`Query.getCustomer` / `Query.getCustomer(id:)`). Composition may stamp
+`entity: true`:
+
+{/* prettier-ignore */}
+```graphql {10}
+type Query {
+  getCustomer(id: String!): Customer
+    @connect(
+      source: "Billing"
+      http: { GET: "/customers/{$args.id}" }
+      selection: """
+        id
+        name
+      """
+      entity: true
+    )
+}
+```
+
+After edit -- extend a catalog entity (resolvable `@key` with a virtual type-level `@connect`
+returning `$this.id`, plus field-level `@connect` calling the Reviews API's
+`GET /reviews?trackId=...` route). Binders use `$this.id` on `Track` and `Track.reviews`:
+
+{/* prettier-ignore */}
+```graphql {2-3,7}
+type Track
+  @key(fields: "id")
+  @connect(selection: "id: $this.id") {
+  id: ID!
+  reviews: [Review!]
+    @connect(
+      source: "reviews"
+      http: { GET: "/reviews?trackId={$this.id}" }
+      selection: """
+        id
+        rating
+        body
+      """
+    )
+}
+```
+
+Trace binders: [Selection mapping](/v2/guides/selection-mapping). Protocol:
+[HTTP / REST](/v2/protocols/http-rest).
+
+Full stage walkthrough: [Music Store Example](/v2/examples/music-store). feTS server tutorial:
+[Reviews with feTS](/v2/examples/music-store/reviews-fets).
+
+## Optional: run the edited subgraph yourself
+
+After you check in the edited `.graphql`, you can serve it with Yoga (or any GraphQL server) via
+`buildSubgraphSchema` -- transports and entity hops come from the SDL:
+
+```ts
+import { buildSubgraphSchema } from '@graphql-mesh/subgraph'
+import { readFileSync } from 'node:fs'
+
+const schema = await buildSubgraphSchema({ typeDefs: readFileSync('./reviews.graphql', 'utf8') })
+```
+
+Federation `@lookup` fits one-object entity entry fields; Type Merging `@merge` is for list/batch --
+[Directives](/v2/directives#lookup). Guide: [buildSubgraphSchema](/v2/guides/build-subgraph-schema)
+/ [Serve Subgraph](/v2/serve-subgraph).
+
+<Cards>
+  <Cards.Card arrow title="Generate" href="/v2/paths/generate" />
+  <Cards.Card arrow title="Hand-write" href="/v2/paths/hand-write" />
+  <Cards.Card arrow title="Composition" href="/v2/compose" />
+  <Cards.Card arrow title="buildSubgraphSchema" href="/v2/guides/build-subgraph-schema" />
+  <Cards.Card arrow title="AI-assisted authoring" href="/v2/ai/ai-assisted-authoring" />
+  <Cards.Card arrow title="Transform Subgraph" href="/v2/transforms" />
+  <Cards.Card arrow title="Selection mapping" href="/v2/guides/selection-mapping" />
+  <Cards.Card arrow title="Reviews with feTS" href="/v2/examples/music-store/reviews-fets" />
+  <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
+</Cards>

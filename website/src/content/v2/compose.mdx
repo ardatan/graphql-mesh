@@ -1,0 +1,352 @@
+---
+description:
+  Composition (Mesh Compose) -- mesh.config.ts, loaders, hand-written SDL, transforms, registry
+  publish
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { ApiRef, ConceptRef, DirectiveRef, ProtocolRef } from '../../components/v2-directive-ref'
+
+# Composition
+
+{/* prettier-ignore-start */}
+
+<ConceptRef name="composition">Composition</ConceptRef> via <ApiRef name="compose" /> turns
+<ConceptRef name="subgraph">subgraph</ConceptRef> definitions into subgraph or
+<ConceptRef name="supergraph">supergraph</ConceptRef> GraphQL SDL -- running schema
+<ConceptRef name="validation">validation</ConceptRef> and
+<ConceptRef name="satisfiability">satisfiability checks</ConceptRef> along the same path for loader
+emit and hand-written files. New to these terms? See [Federation terms](/v2/concepts/federation/terms).
+
+{/* prettier-ignore-end */}
+
+## Mesh Compose vs Federation composition
+
+Mesh Compose and Federation composition both produce a
+
+<ConceptRef name="supergraph">supergraph</ConceptRef>, but they start from different inputs.
+
+|                 | Mesh Compose (`mesh-compose`)                                                                                         | Federation composition (Rover, Hive Console built-in, …)         |
+| --------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Inputs          | Mesh sources: loader emit (OpenAPI, SQL, gRPC, …) and/or hand-written Mesh / Connect / Federation SDL                 | Federation subgraph SDL that already describes GraphQL subgraphs |
+| Extra Mesh work | Semantic ById / ByIds stamps, Mesh directive validation, protocol binder rewrites, Connect vs Mesh `@source` handling | Merges Federation types, keys, and join metadata                 |
+| Typical output  | Local supergraph file, or per-subgraph SDL for registry publish / [Serve Subgraph](/v2/serve-subgraph)                | Supergraph SDL stored in a schema registry or written by Rover   |
+
+You can use both in one pipeline. Mesh Compose (or a loader) builds Federation-compatible subgraph
+SDL; Hive Console or Rover then compose those subgraphs when you publish. Hive Console runs its own
+Federation composition for GraphQL and non-Connect Mesh subgraphs (with `@composeDirective` and
+matching `directive` definitions). When any subgraph uses Connectors (`@connect` / `@source`), Hive
+Console's built-in composer does not support that path yet, so you register
+[Hive Console external composition](/v2/registry/hive-console/external-composition). That service
+calls the same Mesh composition pipeline as `mesh-compose` (`composeAnnotatedSubgraphs`).
+
+See [Composition (concept)](/v2/concepts/composition) and [Publish to a registry](/v2/registry).
+
+## Config shape
+
+Typical `mesh.config.ts`:
+
+- `subgraphs` entries with a `sourceHandler` (loader) **or** a hand-written `schema` file / SDL
+  string.
+- Shared options: optional [Transform Subgraph](/v2/transforms) (Automatic or Manual), additional
+  type defs, output mode (`graphql` / binary formats as supported).
+- Optional `ignoreSemanticConventions` (see
+  [Semantic conventions](#semantic-conventions-byid--byids)).
+
+```ts
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+import { loadSqlSubgraph } from '@omnigraph/sql'
+import { loadOpenAPISubgraph } from '@omnigraph/openapi'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadSqlSubgraph('catalog', {
+        endpoint: 'file:chinook.db'
+      })
+    },
+    {
+      sourceHandler: loadOpenAPISubgraph('reviews', {
+        source: './openapi.json',
+        endpoint: 'http://localhost:4001'
+      })
+    },
+    {
+      name: 'referenceResource',
+      schema: './reference-resource.graphql'
+    }
+  ]
+})
+```
+
+Compose to a file, then serve:
+
+Packages (example mix):
+
+```sh npm2yarn
+npm i @graphql-mesh/compose-cli @omnigraph/sql @omnigraph/openapi \
+  @graphql-hive/gateway @graphql-mesh/transport-sql @graphql-mesh/transport-connect
+```
+
+```bash
+# Supergraph for local Serve Supergraph
+pnpm exec mesh-compose -o supergraph.graphql
+pnpm exec hive-gateway supergraph
+
+# Or emit one subgraph (Generate / registry / Serve Subgraph)
+pnpm exec mesh-compose --subgraph catalog -o catalog-subgraph.graphql
+pnpm exec mesh-compose --subgraph reviews -o reviews-subgraph.graphql
+```
+
+Generated and hand-written subgraphs share the same compose and
+[schema registry](/v2/concepts/schema-registry) path. [Transform Subgraph](/v2/transforms) is
+optional when Hand-write or Generate-then-edit already owns the SDL.
+
+<a id="routing-url" />
+
+## Subgraph routing URL (`routingUrl`)
+
+`routingUrl` answers: **where should the gateway send GraphQL requests for this subgraph?** That
+join URL is often different from the **upstream** API the Mesh transport or Connectors call.
+
+Mesh Compose keeps the two concerns separate:
+
+| Concern                                         | Where it lives                                                                            |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Upstream API (REST, SQL, gRPC, HTTP GraphQL, …) | `@transport(location:)` or Connectors `@source(http.baseURL)` from the loader or hand SDL |
+| Gateway-facing subgraph URL                     | `@join__graph(url:)`                                                                      |
+
+Optional `subgraphs[].routingUrl` writes the join graph URL. When set, Compose stamps it on
+`@join__graph(url:)` and leaves `@transport(location:)` (or `@source`) as the upstream endpoint.
+When omitted, the join URL follows the transport / Connect source location. When set, that explicit
+`routingUrl` wins for `@join__graph(url:)`.
+
+### Why you set it
+
+Use `routingUrl` when a gateway will call a **GraphQL subgraph HTTP endpoint**, not the raw
+upstream. Common cases:
+
+1. **[Serve Subgraph](/v2/serve-subgraph) as its own HTTP service.** A Chinook `@sql` subgraph (or
+   another non-Connect Mesh source) runs as `hive-gateway subgraph catalog-subgraph.graphql` on
+   `http://127.0.0.1:4001/`. Upstream `@transport(location:)` stays `file:chinook.db` (or the DB
+   DSN). `routingUrl` is the Mesh subgraph URL so Apollo Router (or another federation gateway)
+   plans hops to `http://127.0.0.1:4001/`, not to the database file.
+2. **Connect / `@sql` / `@protobuf__rpc` peers behind Apollo Router.** Reviews Connect can run
+   **inside** Router from `@connect` / `@source`. A catalog `@sql` subgraph and a recommendations
+   `@protobuf__rpc` subgraph still need Mesh Serve Subgraph peers; set `routingUrl` (or registry
+   `--routing-url` / `--url`) to each peer's live GraphQL URL. Same topology:
+   [Apollo Router example](/v2/serve/apollo-router#example-topology),
+   [Music Store Composition](/v2/examples/music-store#composition-all-three-then-serve).
+3. **Hive Gateway serving the full supergraph in process.** Hive Gateway executes Mesh transports
+   and Connectors from the composed SDL, so it often does **not** need a separate subgraph process
+   or a distinct `routingUrl`. Omitting `routingUrl` lets the join URL follow
+   `@transport(location:)` / `@source`. You still set `routingUrl` (or publish `--url`) for any
+   subgraph you host separately via Serve Subgraph while the rest stays in-process.
+4. **Per subgraph vs defaults.** Set `routingUrl` only on subgraphs whose gateway-facing URL differs
+   from upstream. Leave it unset when join and upstream are the same URL, or when Hive Gateway will
+   execute that subgraph in process from transport / Connect metadata.
+
+```ts
+import {
+  defineConfig as defineComposeConfig,
+  loadGraphQLHTTPSubgraph
+} from '@graphql-mesh/compose-cli'
+import { loadSqlSubgraph } from '@omnigraph/sql'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      name: 'users',
+      // Join / gateway-facing URL written to @join__graph(url:)
+      routingUrl: 'http://localhost:4001/graphql',
+      sourceHandler: loadGraphQLHTTPSubgraph('users', {
+        // Upstream API stays on @transport(location:)
+        endpoint: 'http://upstream:8080/graphql'
+      })
+    },
+    {
+      // Serve Subgraph peer for Apollo Router; DB stays on @transport(location:)
+      sourceHandler: loadSqlSubgraph('catalog', { endpoint: 'file:chinook.db' }),
+      routingUrl: 'http://127.0.0.1:4001/'
+    }
+  ]
+})
+```
+
+```bash
+pnpm exec mesh-compose --subgraph catalog -o catalog-subgraph.graphql
+pnpm exec hive-gateway subgraph catalog-subgraph.graphql --port 4001
+# Gateway / Router uses routingUrl; Mesh transport still opens file:chinook.db inside that process
+```
+
+Without Mesh Compose (Rover overlays, registry publish `--routing-url` / `--url`), the same split is
+owned at publish time. Those overlays do not replace `routingUrl` when you already compose with
+Mesh; keep one place as the source of truth for the join URL. Details:
+[buildSubgraphSchema: URL split](/v2/guides/build-subgraph-schema#url-split),
+[Serve Subgraph](/v2/serve-subgraph).
+
+## Hand-written SDL
+
+```ts
+{
+  name: 'referenceResource',
+  schema: './reference-resource.graphql',
+}
+```
+
+Use this for join-only subgraphs, fully authored Connect SDL, and edited loader output. FHIR's
+`reference-resource.graphql` is the canonical join-only example.
+
+<a id="mesh-directive-validation" />
+
+## Mesh directive validation
+
+Mesh Compose validates Mesh directives when it ingests each subgraph and again on the composed
+supergraph (the same checks run for Hive external composition). Invalid subgraphs fail composition
+with an error that names the directive and the GraphQL coordinate, instead of producing a broken
+supergraph.
+
+Compose rejects, among other cases:
+
+- A Mesh `@link` URL that is malformed or that imports a directive from the wrong family (for
+  example `@sql` from `core/v0.1`, or `@pubsubOperation` from `core/v0.1`).
+- Protocol directives used without their owning family `@link` (`sql`, `mongo`, `thrift`,
+  `protobuf`, and `neo4j` for Neo4j subgraphs).
+- Missing required arguments (`@sql(table:, kind:)`, `@thrift__rpc(function:, selection:)`,
+  `@protobuf__rpc(method:, selection!)`, `@mongo__*(collection:)`,
+  `@pubsubOperation(pubsubTopic:)`).
+- Malformed binder strings for SQL, Mongo, Thrift, and Protobuf (including `#` comments in protobuf
+  maps). Protobuf `selection` accepts GraphQL-field-first and legacy wire-id-first forms.
+- `@transport` on a non-`SCHEMA` location, an unknown `kind` (for example `"postgress"`), an empty
+  `subgraph` value, or `headers` entries that are not `[name, value]` string pairs.
+- Invalid `@merge` / `@resolveTo` shapes (including a non-PubSub `@resolveTo` without `coordinate` /
+  `sourceTypeName`+`sourceFieldName`), and conflicting or wrongly typed custom `SCHEMA` directives.
+
+Hand-written SDL must import each Mesh directive from its owning family and supply the required
+arguments. Loader-generated subgraphs already carry those `@link` and `@composeDirective` stamps.
+See [Directives](/v2/directives) for the per-family import table.
+
+<a id="semantic-conventions" />
+
+## Semantic conventions (ById / ByIds)
+
+{/* prettier-ignore-start */}
+
+During composition, Mesh applies **loader / Query semantic conventions** unless you opt out. When
+the same object type appears across subgraphs and a Query field matches a ById / ByIds naming
+pattern with a key arg that lines up with a key field on that type, Compose stamps Federation entity
+wiring automatically -- `@key` plus Connect/protocol `entity: true` (or type-level `$this` maps) on
+HTTP/REST Connectors and protocol subgraphs (<ProtocolRef name="http-rest" />,{' '}
+<ProtocolRef name="sql" />, …). GraphQL one-object hops use Federation `@lookup` (+ `@is` when
+needed); list/batch GraphQL hops may use Type Merging `@merge` -- see [Directives:
+@lookup](/v2/directives#lookup) and [Directives: @merge](/v2/directives#merge).
+
+{/* prettier-ignore-end */}
+
+Naming is matched in snake_case. Typical patterns (key field often `id`):
+
+<div className="overflow-x-auto">
+
+| Field / arg (examples)                                 | Intent                 | Result                                              |
+| ------------------------------------------------------ | ---------------------- | --------------------------------------------------- |
+| `Query.bookById` / `Query.bookById(id:)`               | Singular ById          | `entity: true` / `$this` / Federation `@lookup`     |
+| `Query.getCustomer` / `Query.getCustomer(id:)`         | `get_<Type>` + key arg | Same                                                |
+| `Query.getCustomerById` / `Query.getCustomerById(id:)` | Explicit ById suffix   | Same                                                |
+| `Query.customer` / `Query.customer(id:)`               | Type name + key arg    | Same                                                |
+| `Query.customersByIds` / `Query.customersByIds(ids:)`  | Batch ByIds            | Batch maps or Type Merging `@merge` (not `@lookup`) |
+| `Query.getFoosByIds` / `Query.getFoosByIds(ids:)`      | Batch with `get_`      | Same                                                |
+
+</div>
+
+Examples: `Query.bookById`, OpenAPI Billing `getCustomer` (`Query.getCustomer` + `entity: true`).
+
+If your schema almost matches but names differ, use a
+[rename / naming-convention transform](/v2/transforms/automatic) so the field fits the convention --
+or stamp entities yourself with `createFederationTransform` (see
+[Federation](/v2/concepts/federation/entity-resolution)).
+
+Disable with `ignoreSemanticConventions: true` on the compose config when you want full manual
+control:
+
+```ts
+export const composeConfig = defineComposeConfig({
+  ignoreSemanticConventions: true,
+  subgraphs: [
+    // ...
+  ]
+})
+```
+
+## Registry publish
+
+Publish composed **subgraph** SDL to Hive Console or Apollo GraphOS with the same CLI flow whether
+the SDL came from a loader or a hand-written file.
+
+### Emit one subgraph SDL
+
+Use `--subgraph` with the subgraph name from your Compose config (loader name or `name:` for a
+file). Output is Federation-compatible subgraph SDL -- same shape for SQL emit, Connect emit, or
+authored `.graphql`. This flag is also the **Generate** emit path -- see
+[Generate: CLI](/v2/paths/generate#cli-mesh-compose):
+
+```bash
+mesh-compose --subgraph catalog -o catalog-subgraph.graphql
+mesh-compose --subgraph reviews -o reviews-subgraph.graphql
+mesh-compose --subgraph recommendations -o recommendations-subgraph.graphql
+```
+
+To emit every subgraph in one run, use `--subgraph-all` with `-o` set to a directory. mesh-compose
+loads the config once and writes one `<name>.graphql` file per subgraph into that directory. `-o` is
+required for `--subgraph-all`, and it cannot be combined with `--subgraph`. The `--subgraph <name>`
+usage above is unchanged.
+
+```bash
+mesh-compose --subgraph-all -o subgraphs
+```
+
+Or compose the full supergraph for local serve without a registry:
+
+```bash
+mesh-compose -o supergraph.graphql
+```
+
+{/* prettier-ignore-start */}
+
+Check and publish the <ConceptRef name="subgraph">subgraph</ConceptRef> SDL to
+[Hive Console](/v2/registry/hive-console) (`hive schema:publish`, <ApiRef name="hive-console" />) or
+[Apollo GraphOS](/v2/registry/apollo-graphos) (`rover subgraph publish`,
+<ApiRef name="apollo-graphos" /> / <ApiRef name="rover" />). Scenario matrix and overview:
+[Publish to a registry](/v2/registry) (concept overview:
+[Schema registry](/v2/concepts/schema-registry)).
+
+{/* prettier-ignore-end */}
+
+**Non-Connect** Mesh directives (and other non-core imports such as draft `@lookup`) must survive
+composition via `@composeDirective` **and** matching `directive` definitions, or they are stripped
+before publish. HTTP/REST Connect `@connect` / `@source` use the **Connect composition path** --
+they do **not** need `@composeDirective`. See [Schema registry](/v2/concepts/schema-registry) and
+[Directives: @composeDirective](/v2/directives#federation).
+
+Worked multi-subgraph config: [Music Store Example](/v2/examples/music-store) (catalog + reviews +
+recommendations, then compose all). Serve the composed graph: [Serve Supergraph](/v2/serve). Serve
+one subgraph as a Federation endpoint: [Serve Subgraph](/v2/serve-subgraph).
+
+<Callout type="info">
+  Stable consumer UX: `mesh-compose` / `mesh-compose --subgraph` emit, then publish or serve. Hand
+  SDL uses `schema:` the same as loader emit. To **execute** Mesh subgraph SDL in your own GraphQL
+  server (Yoga, ...), `buildSubgraphSchema` from `@graphql-mesh/subgraph` is the entry point -- same
+  input for Generate, Generate-then-edit, and Hand-write
+  ([buildSubgraphSchema](/v2/guides/build-subgraph-schema) / [Serve Subgraph](/v2/serve-subgraph)).
+</Callout>
+
+<Cards>
+  <Cards.Card arrow title="Federation terms" href="/v2/concepts/federation/terms" />
+  <Cards.Card arrow title="Composition (concept)" href="/v2/concepts/composition" />
+  <Cards.Card arrow title="buildSubgraphSchema" href="/v2/guides/build-subgraph-schema" />
+  <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />
+  <Cards.Card arrow title="Publish to a registry" href="/v2/registry" />
+  <Cards.Card arrow title="Schema registry" href="/v2/concepts/schema-registry" />
+  <Cards.Card arrow title="Architecture" href="/v2/architecture" />
+  <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
+  <Cards.Card arrow title="Serve Supergraph" href="/v2/serve" />
+</Cards>

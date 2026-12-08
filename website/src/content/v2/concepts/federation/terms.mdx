@@ -1,0 +1,154 @@
+---
+description:
+  Plain-language definitions of Federation terms used in GraphQL Mesh docs -- supergraph, subgraph,
+  validation, satisfiability check, entity, @key, @shareable, router, composition, and schema
+  registry
+---
+
+import { Cards } from '@theguild/components'
+import { ApiRef, ConceptRef, DirectiveRef } from '../../../../components/v2-directive-ref'
+
+# Federation terms
+
+Plain-language definitions for the GraphQL <ConceptRef name="federation">Federation</ConceptRef>
+terms used across GraphQL Mesh docs. Read a definition the first time a word shows up; the
+[Federation overview](/v2/concepts/federation) explains how the pieces fit together.
+
+## Supergraph
+
+A **supergraph** is the single unified GraphQL schema produced by combining one or more subgraphs.
+Clients query the supergraph at one endpoint; the gateway uses the supergraph's internal `@join__*`
+metadata to plan which subgraph handles each field.
+
+```graphql
+enum join__Graph {
+  CATALOG @join__graph(name: "catalog", url: "https://catalog.example.com/graphql")
+  REVIEWS @join__graph(name: "reviews", url: "https://reviews.example.com/graphql")
+}
+```
+
+Build it with [Composition](/v2/compose) and serve it with [Serve Supergraph](/v2/serve).
+
+## Subgraph
+
+A **subgraph** is one service's GraphQL schema inside a supergraph. In Mesh, a subgraph can be an
+existing GraphQL API, a generated schema from a Mesh loader (OpenAPI, SQL, gRPC, Mongo, Thrift,
+Neo4j), or a hand-written `.graphql` file with Connectors or Mesh protocol directives.
+
+```graphql
+extend schema @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
+
+type Query {
+  track(id: ID!): Track
+}
+
+type Track @key(fields: "id") {
+  id: ID!
+  title: String!
+}
+```
+
+See [Build your Subgraph](/v2/paths/generate) and [Serve Subgraph](/v2/serve-subgraph).
+
+## Composition
+
+**Composition** merges all subgraph schemas into one supergraph and fails early when subgraphs
+disagree on types, fields, or directives. Locally that is <ApiRef name="compose" /> (for example
+`mesh-compose -o supergraph.graphql`); a schema registry can do the same. Details:
+[Composition](/v2/concepts/composition).
+
+## Validation
+
+**Validation** checks subgraph SDL and the composed supergraph for syntax errors, conflicting field
+types, and missing directive definitions (such as `@composeDirective` pairs). Running `mesh-compose`
+locally validates the current composition only. Breaking-change checks compare a new schema against
+the one already published, so CI typically runs `hive schema:check` or `rover subgraph check` before
+traffic reaches production. See [Publish to a registry](/v2/registry).
+
+## Satisfiability check
+
+A **satisfiability check** is a composition-time proof that the gateway can build an execution plan
+for every valid GraphQL query against the supergraph. If a type appears in two subgraphs and one
+path returns that type without any way for the gateway to reach a field defined only in the other
+subgraph, composition fails with a satisfiability error (`SATISFIABILITY_ERROR`).
+
+```graphql
+# Fails satisfiability if Position is NOT an entity (@key) and Subgraph A omits z:
+# Subgraph A: type Position @shareable { x: Int! y: Int! }
+# Subgraph B: type Position @shareable { x: Int! y: Int! z: Int! }
+# Fix: add z to Subgraph A, or make Position an entity with @key(fields: "id").
+```
+
+## Entity
+
+An **entity** is a GraphQL object type shared across two or more subgraphs and identified by a
+primary key (`@key`). One subgraph can own core fields (for example `Track.title` from SQL) while
+another subgraph adds fields (for example `Track.reviews` from REST) to the same `Track` type.
+
+```graphql
+# Catalog subgraph
+type Track @key(fields: "id") {
+  id: ID!
+  title: String!
+}
+
+# Reviews subgraph (resolves Track by its key, then adds reviews)
+type Track @key(fields: "id") @connect(selection: "id: $this.id") {
+  id: ID!
+  reviews: [Review!]!
+}
+```
+
+The subgraph that adds fields must be able to resolve the entity from its key, so the key stays
+resolvable and an entity resolver is present (in Mesh, a type-level `@connect` or `@sql` that uses
+`$this.id`). How the gateway fills those fields at request time is covered in
+[Entity resolution](/v2/concepts/federation/entity-resolution).
+
+## `@key`
+
+The <DirectiveRef name="key" /> directive marks the field set that uniquely identifies an entity
+across subgraphs (for example `@key(fields: "id")`). Add `resolvable: false` only for a
+reference-only stub: a subgraph that mentions the entity but adds no fields to it and relies on
+another subgraph to resolve it. A subgraph that contributes fields keeps the key resolvable.
+
+## `@shareable`
+
+The <DirectiveRef name="shareable" /> directive tells composition that more than one subgraph is
+allowed to resolve the same field on an object type. Without `@shareable`, defining the same non-key
+field in two subgraphs fails composition.
+
+```graphql
+type Money @shareable {
+  amount: Int!
+  currency: String!
+}
+```
+
+## Router and gateway
+
+{/* prettier-ignore-start */}
+
+A **router** or **federation gateway** is the runtime that accepts client GraphQL requests, reads
+the composed supergraph, plans the minimum subgraph and upstream hops, and merges responses. In
+Mesh, <ApiRef name="hive-gateway" /> executes the full Mesh transport surface and
+<ApiRef name="apollo-router" /> executes GraphQL subgraphs and HTTP/REST Connectors natively.
+
+{/* prettier-ignore-end */}
+
+Details: [Gateway](/v2/concepts/gateway), [Hive Gateway](/v2/serve/hive-gateway), and
+[Apollo Router](/v2/serve/apollo-router).
+
+## Schema registry
+
+A **schema registry** stores versioned subgraph and supergraph SDL and distributes the latest valid
+supergraph to gateways over a CDN or uplink. Details:
+[Schema registry](/v2/concepts/schema-registry) and [Publish to a registry](/v2/registry).
+
+<Cards>
+  <Cards.Card arrow title="Federation overview" href="/v2/concepts/federation" />
+  <Cards.Card arrow title="Entity resolution" href="/v2/concepts/federation/entity-resolution" />
+  <Cards.Card arrow title="Composition" href="/v2/concepts/composition" />
+  <Cards.Card arrow title="Gateway" href="/v2/concepts/gateway" />
+  <Cards.Card arrow title="Schema registry" href="/v2/concepts/schema-registry" />
+  <Cards.Card arrow title="Concepts overview" href="/v2/concepts" />
+</Cards>

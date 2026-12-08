@@ -1,0 +1,309 @@
+---
+description:
+  Type merging and entity resolution across Mesh subgraphs -- @key, @lookup, @merge, Connect /
+  protocol fills, and when to use @resolveTo
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { ConceptRef, DirectiveRef, ProtocolRef } from '../../../components/v2-directive-ref'
+
+# Working with Entities Across Subgraphs
+
+{/* prettier-ignore-start */}
+
+<ConceptRef name="entity">Entities</ConceptRef> let Mesh combine fields for the same object from
+more than one <ConceptRef name="subgraph">subgraph</ConceptRef> into one
+<ConceptRef name="supergraph">supergraph</ConceptRef> through
+<ConceptRef name="entity-resolution">entity resolution</ConceptRef>. This guide is the GraphQL Mesh
+walkthrough for that pattern: <ConceptRef name="federation">Federation</ConceptRef>
+<DirectiveRef name="key" />, entity entry fields, Connect / protocol fills, Type Merging
+<DirectiveRef name="merge" />, and when <DirectiveRef name="resolveTo" /> still fits. Glossary:
+[Federation terms](/v2/concepts/federation/terms).
+
+{/* prettier-ignore-end */}
+
+## Overview
+
+Subgraphs stay modular (own files, own loaders, own teams). Composition merges overlapping types
+when they share an entity key. At request time [Hive Gateway](/v2/serve/hive-gateway) (or
+[Apollo Router](/v2/serve/apollo-router) for Connect-compatible slices) plans hops so each subgraph
+contributes its fields.
+
+Same idea as [Federation](/v2/concepts/federation) / [Schema Stitching](/v2/concepts/stitching) type
+merging: identify the object once, fill missing fields from other subgraphs. Mesh emits and accepts
+Federation-ready SDL so those hops work on a federation gateway.
+
+| Goal                           | Prefer                                                                                          |
+| ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| Name the shared object         | <DirectiveRef name="key" /> on the type                                                         |
+| One-object entry (ById)        | Federation `@lookup` / `@is` / `@internal`, or Connect / protocol `entity: true` / `$this` maps |
+| List / batch entry (ByIds)     | Type Merging <DirectiveRef name="merge" />, or batched Connect / protocol maps                  |
+| Contribute fields to an entity | Resolvable `@key` + type-level entity connector, then Connect / protocol on the field           |
+| Non-entity field delegation    | <DirectiveRef name="resolveTo" /> or Hive `additionalResolvers`                                 |
+
+Concept deep-dive: [Entity resolution](/v2/concepts/federation/entity-resolution). Directive
+reference: [Directives](/v2/directives).
+
+## Keys across subgraphs
+
+As schemas grow, each subgraph stays in its own SDL (or loader emit). The `@key` directive names
+which field(s) identify the entity everywhere it appears.
+
+{/* prettier-ignore */}
+```graphql
+# books.graphql -- Books owns Book
+type Book @key(fields: "id") {
+  id: ID!
+  title: String
+  authorId: ID
+}
+```
+
+Another subgraph that only needs to **point at** a book repeats the key. `resolvable: false` fits
+that reference-only stub: it adds no fields and cannot fill the entity by itself. A subgraph that
+**adds fields** keeps the key resolvable (see the next section):
+
+{/* prettier-ignore */}
+```graphql
+# stores.graphql -- join stub only
+type Book @key(fields: "id", resolvable: false) {
+  id: ID!
+}
+```
+
+Composition unifies those definitions. The gateway uses the key when planning cross-subgraph fields.
+
+## Contributing fields from another subgraph
+
+Any number of subgraphs can add fields to the same entity. Catalog might own product identity; a
+reviews subgraph adds `reviews` via an HTTP/REST Connector. Because it contributes fields, it keeps
+a resolvable `@key` and a type-level entity connector that returns `$this.id`, so the gateway can
+enter `Product` from the catalog key:
+
+{/* prettier-ignore */}
+```graphql
+# reviews.graphql
+type Product
+  @key(fields: "id")
+  @connect(selection: "id: $this.id") {
+  id: ID!
+  reviews: [Review]
+    @connect(
+      source: "reviews"
+      http: { GET: "/reviews?product_id={$this.id}" }
+      selection: """
+        $.reviews {
+          id
+          title
+          body
+          rating
+        }
+      """
+    )
+}
+
+type Review {
+  id: ID!
+  title: String
+  body: String
+  rating: Int
+}
+```
+
+{/* prettier-ignore-start */}
+
+`$this.id` is the entity key already selected on `Product` (often from another subgraph). Selection
+mapping: [Selection mapping](/v2/guides/selection-mapping). HTTP/REST Connectors:
+<ProtocolRef name="http-rest" />.
+
+{/* prettier-ignore-end */}
+
+Mesh `@sql`, `@protobuf__rpc`, and other protocol directives use the same entity idea (for example
+`@sql` with `$this`). See [Entity resolution](/v2/concepts/federation/entity-resolution).
+
+## Entity references over raw foreign keys
+
+Upstream payloads often expose `productId` / `authorId`. Exposing that scalar forever duplicates
+lookups. Nesting an **entity reference** in the response map lets the gateway resolve the related
+type through its existing entity entry:
+
+{/* prettier-ignore */}
+```graphql
+# Better: selection builds a Product key; Product's entity fill supplies the rest
+type Query {
+  review(id: ID!): Review
+    @connect(
+      source: "reviews"
+      http: { GET: "/reviews/{$args.id}" }
+      selection: """
+        id
+        rating
+        comment
+        product: { id: productId }
+      """
+    )
+}
+
+type Product
+  @key(fields: "id")
+  @connect(
+    source: "catalog"
+    http: { GET: "/products/{$this.id}" }
+    selection: """
+      id
+      name
+      description
+    """
+  ) {
+  id: ID!
+  name: String
+  description: String
+}
+
+type Review {
+  id: ID!
+  rating: Float!
+  comment: String
+  product: Product!
+}
+```
+
+Key takeaway: foreign-key fields in JSON are a signal to emit `product: { id: productId }` (or the
+protocol equivalent), not a permanent `productId` leaf on the GraphQL type, when `Product` is
+already an entity elsewhere.
+
+## Entity entry: `@lookup` vs `@merge` vs Connect `entity`
+
+Federation needs a way to **recall** an entity by key when another subgraph contributed fields.
+
+| Pattern                          | Mesh choice                                                                                                       |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Query returns **one** object     | Federation `@lookup` (+ `@is` / `@internal` as needed), or Connect / protocol `entity: true` / type-level `$this` |
+| Query returns a **list** / batch | Type Merging `@merge`, or batched Connect / protocol maps                                                         |
+| Join-only stub                   | `@key(..., resolvable: false)` only                                                                               |
+
+Hand-written GraphQL one-object entry:
+
+{/* prettier-ignore */}
+```graphql
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key", "@composeDirective"])
+  @link(
+    url: "https://graphql.github.io/graphql-federation-spec/draft"
+    import: ["@lookup"]
+  )
+  @composeDirective(name: "@lookup")
+
+directive @lookup on FIELD_DEFINITION
+
+type Query {
+  bookById(id: ID!): Book @lookup
+}
+
+type Book @key(fields: "id") {
+  id: ID!
+  title: String
+}
+```
+
+List / batch entry with Type Merging `@merge` (`keyField` / `keyArg` name the entity key and this
+field's key argument; `@merge` is not a `@resolveTo` hop):
+
+{/* prettier-ignore */}
+```graphql
+extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@merge"])
+
+type Query {
+  booksByIds(ids: [ID!]!): [Book]!
+    @merge(subgraph: "books", keyField: "id", keyArg: "ids")
+}
+
+type Book @key(fields: "id") {
+  id: ID!
+  title: String
+}
+```
+
+Full tables: [Directives: @lookup](/v2/directives#lookup),
+[Directives: @merge](/v2/directives#merge),
+[Composition semantic conventions](/v2/compose#semantic-conventions).
+
+## Computed fields with `@requires`
+
+When a field needs data that another subgraph owns on the same entity, declare the dependency with
+Federation `@requires` and mark the borrowed field `@external`:
+
+{/* prettier-ignore */}
+```graphql
+type Product @key(fields: "id") {
+  id: ID!
+  weight: Int @external
+  shippingCost(zipCode: String): Int
+    @requires(fields: "weight")
+    @connect(
+      source: "shipping"
+      http: {
+        GET: "/shipping?zip={$args.zipCode}&weight={$this.weight}"
+      }
+      selection: "$.result"
+    )
+}
+```
+
+The query plan fetches `weight` before resolving `shippingCost`. See Federation docs for `@requires`
+/ `@external` / `@provides`; Mesh composition accepts the same annotations on Federation-ready
+subgraphs.
+
+## When `@resolveTo` is the right tool
+
+{/* prettier-ignore-start */}
+
+Entity stubs + Connect / `@lookup` / `@merge` are the default for **shared types**.
+<DirectiveRef name="resolveTo" /> (or Hive Gateway `additionalResolvers`) fits a **field hop** that
+is not shaped as entity recall: nest `Store.bookSells`, map `Book.authorId` into a gRPC
+`GetAuthor` input, or wire a one-off delegation without promoting both sides to the same `@key`
+graph yet.
+
+{/* prettier-ignore-end */}
+
+Surface example: [First Gateway](/v2/examples/first-gateway) Books (OpenAPI) + Authors (gRPC) +
+Stores (GraphQL). [Combine Multiple Sources](/v2/examples/first-gateway/combine-sources) walks
+`Book.author` / `Sells.book` / `Store.bookSells` with `@resolveTo`. That tutorial stays the full
+multi-source walkthrough; this guide only points at it for the `@resolveTo` path.
+
+{/* prettier-ignore */}
+```graphql
+extend type Book {
+  author: authors_v1_Author
+    @resolveTo(
+      subgraph: "Authors"
+      coordinate: "Query.authors_v1_AuthorsService_GetAuthor"
+      args: """
+      input: { id: $this.authorId }
+      """
+    )
+}
+```
+
+Migrating such hops to `@key` + entity entry / Connect works well once both sides are stable
+entities. Guide: [Schema extensions](/v2/guides/schema-extensions).
+
+## First Gateway and Music Store
+
+| Example                                         | What it shows for entities                                      |
+| ----------------------------------------------- | --------------------------------------------------------------- |
+| [First Gateway](/v2/examples/first-gateway)     | Multi-source Books/Authors/Stores; `@resolveTo` nesting chapter |
+| [Music Store Example](/v2/examples/music-store) | SQL hub `@key` + Connect reviews + protobuf recommendations     |
+| [FHIR](/v2/examples/fhir)                       | Join-only `@key` stubs across resource types                    |
+
+## Related
+
+<Cards>
+  <Cards.Card arrow title="Federation (concept)" href="/v2/concepts/federation" />
+  <Cards.Card arrow title="Entity resolution" href="/v2/concepts/federation/entity-resolution" />
+  <Cards.Card arrow title="Directives" href="/v2/directives" />
+  <Cards.Card arrow title="Schema extensions" href="/v2/guides/schema-extensions" />
+  <Cards.Card arrow title="Selection mapping" href="/v2/guides/selection-mapping" />
+  <Cards.Card arrow title="First Gateway" href="/v2/examples/first-gateway" />
+  <Cards.Card arrow title="Music Store Example" href="/v2/examples/music-store" />
+</Cards>

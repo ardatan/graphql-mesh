@@ -1,0 +1,75 @@
+---
+description: What a GraphQL gateway is -- Hive Gateway and Apollo Router as Mesh peers
+---
+
+import { Cards } from '@theguild/components'
+import { ApiRef, ConceptRef, ProtocolRef } from '../../../components/v2-directive-ref'
+import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
+
+# Gateway
+
+{/* prettier-ignore-start */}
+
+A **gateway** is the runtime that accepts client GraphQL operations, plans them, and executes
+<ConceptRef name="subgraph">subgraphs</ConceptRef> /
+<ConceptRef name="transports">transports</ConceptRef>. In GraphQL Mesh the default story is a
+federation gateway against a <ConceptRef name="supergraph">supergraph</ConceptRef>
+([Federation](/v2/concepts/federation), [Federation terms](/v2/concepts/federation/terms)). Another type-merging runtime in the same job
+family is **Schema Stitching** (`stitchSchemas`) -- see [Schema Stitching](/v2/concepts/stitching).
+Two peers share the **Serve Supergraph** nav:
+
+{/* prettier-ignore-end */}
+
+| Gateway                         | Role                                                        |
+| ------------------------------- | ----------------------------------------------------------- |
+| <ApiRef name="hive-gateway" />  | Preferred Mesh runtime (JS/TS); full Mesh transport surface |
+| <ApiRef name="apollo-router" /> | Peer for **Connect-compatible** SDL                         |
+
+## Where it lives
+
+<V2FlowDiagram
+  ariaLabel="Gateway runtime from clients to upstreams"
+  steps={[
+    { title: 'Clients' },
+    { title: 'Gateway', lines: ['Fed runtime'], accent: true },
+    { title: 'Supergraph', accent: true },
+    { title: 'Transports' },
+    { title: 'Upstreams' }
+  ]}
+/>
+
+The gateway is the request-time runtime. [Mesh Compose](/v2/compose) (or a registry composer) builds
+the supergraph SDL, a [schema registry](/v2/concepts/schema-registry) may store and distribute it,
+and [loaders](/v2/concepts/loaders) emit subgraph SDL earlier. The gateway consumes that composed or
+registry-sourced supergraph and executes transports against upstreams.
+
+## Short example
+
+Compose once to a GraphQL supergraph file, then serve:
+
+```bash
+mesh-compose -o supergraph.graphql
+
+# Full multi-protocol graph (SQL + Connect + gRPC, ...) -- preferred
+hive-gateway supergraph
+
+# Connect-compatible slice only
+./router --supergraph supergraph.graphql
+```
+
+{/* prettier-ignore-start */}
+
+The **full** multi-protocol graph runs on Hive Gateway (<ProtocolRef name="sql" /> + Connect +
+<ProtocolRef name="protobuf" />, ...). Apollo Router fits when the composed SDL stays
+Connect-compatible. See [Music Store Example](/v2/examples/music-store) and
+[Architecture](/v2/architecture).
+
+{/* prettier-ignore-end */}
+
+<Cards>
+  <Cards.Card arrow title="Federation" href="/v2/concepts/federation" />
+  <Cards.Card arrow title="Schema Stitching" href="/v2/concepts/stitching" />
+  <Cards.Card arrow title="Hive Gateway" href="/v2/serve/hive-gateway" />
+  <Cards.Card arrow title="Apollo Router" href="/v2/serve/apollo-router" />
+  <Cards.Card arrow title="Concepts overview" href="/v2/concepts" />
+</Cards>

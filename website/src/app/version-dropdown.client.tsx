@@ -7,13 +7,14 @@ import { VersionDropdown as VD } from '@theguild/components';
 
 export const VersionDropdown: FC = () => {
   const segment = usePathname().split('/', 2)[1];
-  const currentVersion = segment === 'docs' ? 'v0' : 'v1';
+  const currentVersion = segment === 'docs' ? 'v0' : segment === 'v1' ? 'v1' : 'v2';
 
   return (
     <VD
       currentVersion={currentVersion}
       chevronPosition="right"
       versions={[
+        { label: 'Mesh v2 docs', href: addBasePath('/v2'), value: 'v2' },
         { label: 'Mesh v1 docs', href: addBasePath('/v1'), value: 'v1' },
         { label: 'Mesh v0 docs', href: addBasePath('/docs'), value: 'v0' },
       ]}

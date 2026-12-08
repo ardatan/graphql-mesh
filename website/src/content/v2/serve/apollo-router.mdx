@@ -1,0 +1,183 @@
+---
+description:
+  Serve Mesh supergraphs with Apollo Router using Apollo GraphOS, Hive Console, or a local
+  supergraph file, and align published subgraph URLs with how subgraphs run
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { ApiRef, ConceptRef, DirectiveRef, ProtocolRef } from '../../../components/v2-directive-ref'
+
+# Apollo Router
+
+{/* prettier-ignore-start */}
+
+<ApiRef name="apollo-router" /> is a peer <ConceptRef name="gateway">gateway</ConceptRef> to
+<ApiRef name="hive-gateway" /> under [Serve Supergraph](/v2/serve). It serves a composed
+<ConceptRef name="supergraph">supergraph</ConceptRef> and executes standard GraphQL
+<ConceptRef name="subgraph">subgraphs</ConceptRef> and
+<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (<DirectiveRef name="connect" /> /
+<DirectiveRef name="source" /> on `connect/v0.4`, which requires
+<ConceptRef name="federation">Federation</ConceptRef> **v2.14** / `2.14.1+` and Apollo Router
+**2.15.0+**) natively. New to Federation? See [Federation terms](/v2/concepts/federation/terms).
+
+{/* prettier-ignore-end */}
+
+## Limits
+
+Apollo Router executes GraphQL Federation and **Connect** natively. Other Mesh protocol transports
+need a Mesh peer process or Hive Gateway:
+
+| Surface                                                                                                                                                       | On Apollo Router?                                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Existing GraphQL / Federation subgraphs                                                                                                                       | Yes (native)                                                                                                                               |
+| <ProtocolRef name="http-rest" /> JSON Connect (OpenAPI / JSON Schema / OData when Connect-shaped)                                                             | Yes when Connect-compatible                                                                                                                |
+| SOAP-as-Connect (XML envelope)                                                                                                                                | No -- use [Hive Gateway](/v2/serve/hive-gateway) or [Serve Subgraph](/v2/serve-subgraph)                                                   |
+| <ProtocolRef name="sql" />, <ProtocolRef name="mongo" />, <ProtocolRef name="protobuf" />, <ProtocolRef name="thrift" /> binary, <ProtocolRef name="neo4j" /> | No -- run via [Serve Subgraph](/v2/serve-subgraph) behind Apollo Router, or serve the supergraph on [Hive Gateway](/v2/serve/hive-gateway) |
+
+## Serving subgraphs and matching URLs
+
+Apollo Router routes each field using the supergraph's `@join__graph(url: ...)` entries (for GraphQL
+calls) and `@source(http: { baseURL: ... })` (for Connectors). What runs behind Apollo Router -- and
+which URL you publish -- depends on the subgraph kind:
+
+| Subgraph kind                                                                                       | What runs at runtime                                                                                                               | URL Apollo Router calls                                                                            | URL you publish / configure                                                                               |
+| --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Existing GraphQL / Federation subgraph                                                              | Your GraphQL HTTP service                                                                                                          | That GraphQL endpoint (for example `https://users.example.com/graphql`)                            | Exact GraphQL endpoint URL                                                                                |
+| HTTP/REST Connectors only (`@connect` / `@source`)                                                  | Runs inside Apollo Router (no separate GraphQL process)                                                                            | Upstream REST API from `@source(http: { baseURL: ... })`                                           | Backing GraphQL URL if hybrid, or a placeholder such as `https://reviews.invalid/graphql` if pure Connect |
+| Non-Connect Mesh source (`@sql`, `@protobuf__rpc`, `@mongo__*`, binary `@thrift__rpc`, Neo4j, SOAP) | A Mesh subgraph process via [Serve Subgraph](/v2/serve-subgraph) (`hive-gateway subgraph` or `buildSubgraphSchema` on Yoga / Node) | That Mesh subgraph's GraphQL endpoint (for example `https://catalog-subgraph.example.com/graphql`) | Exact live URL of that Mesh subgraph process                                                              |
+
+### Example topology
+
+Suppose a supergraph has a Connect-only `reviews` subgraph and a SQL `catalog` subgraph:
+
+1. Start the SQL subgraph as a standalone Federation subgraph
+   ([Serve Subgraph](/v2/serve-subgraph)):
+
+```bash
+pnpm exec mesh-compose --subgraph catalog -o catalog-subgraph.graphql
+pnpm exec hive-gateway subgraph catalog-subgraph.graphql --port 4001
+# Expose behind https://catalog-subgraph.example.com/graphql
+```
+
+2. Publish or compose with the **exact same URL** where `catalog` is reachable from Apollo Router:
+
+- **Apollo GraphOS** ([Publish to Apollo GraphOS](/v2/registry/apollo-graphos)):
+
+```bash
+rover subgraph publish "$APOLLO_GRAPH_REF" \
+  --name catalog \
+  --schema ./catalog-subgraph.graphql \
+  --routing-url https://catalog-subgraph.example.com/graphql
+```
+
+- **Hive Console** ([Publish to Hive Console](/v2/registry/hive-console)):
+
+```bash
+pnpm exec hive schema:publish \
+  --registry.accessToken "$HIVE_TOKEN" \
+  --target "$HIVE_TARGET" \
+  --service catalog \
+  --url "https://catalog-subgraph.example.com/graphql" \
+  catalog-subgraph.graphql
+```
+
+- **Local supergraph file without a registry** ([Composition](/v2/compose)): set
+  `routingUrl: 'https://catalog-subgraph.example.com/graphql'` on the `catalog` subgraph entry in
+  `mesh.config.ts` before running `mesh-compose -o supergraph.graphql`.
+
+Because the published URL (or `routingUrl`) becomes `@join__graph(url: ...)` in the composed
+supergraph, Apollo Router requests will fail if the subgraph process listens on a different host or
+path than what you published.
+
+## With Apollo GraphOS
+
+Publish your subgraphs on [Publish to Apollo GraphOS](/v2/registry/apollo-graphos), then start
+Apollo Router with `APOLLO_KEY` and `APOLLO_GRAPH_REF` so it fetches the composed supergraph from
+GraphOS Uplink automatically:
+
+```yaml filename="router.yaml"
+supergraph:
+  listen: 0.0.0.0:4000
+# Router 2.15.x only: Connect v0.4 sits behind a preview gate.
+# Router 2.16.0 and later no longer need this setting.
+connectors:
+  preview_connect_v0_4: true
+```
+
+```bash
+APOLLO_KEY="$APOLLO_KEY" \
+  APOLLO_GRAPH_REF="$APOLLO_GRAPH_REF" \
+  ./router --config ./router.yaml
+```
+
+For full GraphOS routing options (Uplink, graph artifacts, environment variables, and Containers),
+see the
+[Apollo Router Configuration Overview](https://www.apollographql.com/docs/graphos/routing/configuration/overview)
+and
+[Apollo Router Environment Variables](https://www.apollographql.com/docs/graphos/routing/configuration/envvars).
+
+## With Hive Console
+
+Publish your subgraphs on [Publish to Hive Console](/v2/registry/hive-console). If any subgraph uses
+Connectors (`@source` / `@connect`), first configure
+[External composition for Hive Console](/v2/registry/hive-console/external-composition) (this
+external composition setup is a temporary workaround needed only until Hive Console supports
+Connectors natively, including newer Federation versions; once that lands, Hive Console will compose
+Mesh supergraphs directly).
+
+Hive Console integrates with Apollo Router through Hive's custom Apollo Router build
+(`ghcr.io/graphql-hive/apollo-router`, or a custom Rust binary using `hive-apollo-router-plugin`),
+which polls the composed supergraph from Hive CDN using `HIVE_CDN_ENDPOINT` and `HIVE_CDN_KEY` (for
+Connect v0.4, use a build based on Apollo Router `2.15.0+`):
+
+```bash
+docker run -p 4000:4000 \
+  --env HIVE_CDN_ENDPOINT="$HIVE_CDN_ENDPOINT" \
+  --env HIVE_CDN_KEY="$HIVE_CDN_KEY" \
+  --rm \
+  ghcr.io/graphql-hive/apollo-router:latest
+```
+
+For binary downloads, version tags, custom Rust builds, and usage reporting, see the
+[Hive Console Apollo Router integration docs](https://the-guild.dev/graphql/hive/docs/other-integrations/apollo-router).
+
+On Router 2.15.x builds, mount a `router.yaml` that sets `connectors.preview_connect_v0_4: true`
+(see the GraphOS section above) and pass it with `--config`. Router 2.16.0 and later do not need it.
+
+## Local supergraph file
+
+For local development without a registry, compose once with [Composition](/v2/compose) and pass the
+file directly. On Router 2.15.x, reuse the `router.yaml` from
+[With Apollo GraphOS](#with-apollo-graphos) (the Connect v0.4 gate):
+
+```bash
+mesh-compose -o supergraph.graphql
+./router --config ./router.yaml --supergraph supergraph.graphql
+```
+
+Upstream Connect reference:
+[HTTP/REST Connectors reference](https://www.apollographql.com/docs/graphos/connectors/reference/directives).
+
+<Callout type="info">
+  [Hive Gateway](/v2/serve/hive-gateway) fits well when one gateway runtime should execute
+  non-Connect Mesh protocol directives directly without separate Serve Subgraph processes.
+</Callout>
+
+<Cards>
+  <Cards.Card arrow title="Publish to Apollo GraphOS" href="/v2/registry/apollo-graphos" />
+  <Cards.Card arrow title="Publish to Hive Console" href="/v2/registry/hive-console" />
+  <Cards.Card arrow title="Serve Subgraph" href="/v2/serve-subgraph" />
+  <Cards.Card arrow title="Composition" href="/v2/compose" />
+  <Cards.Card arrow title="Hive Gateway (peer)" href="/v2/serve/hive-gateway" />
+  <Cards.Card arrow title="Serve Supergraph" href="/v2/serve" />
+  <Cards.Card
+    arrow
+    title="Apollo Router docs"
+    href="https://www.apollographql.com/docs/graphos/routing/configuration/overview"
+  />
+  <Cards.Card
+    arrow
+    title="Hive Console + Apollo Router"
+    href="https://the-guild.dev/graphql/hive/docs/other-integrations/apollo-router"
+  />
+</Cards>

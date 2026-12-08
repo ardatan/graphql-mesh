@@ -1,0 +1,499 @@
+---
+description:
+  Configure a Books REST API with no OpenAPI document using loadJSONSchemaSubgraph -- samples, typed
+  args, mutations, and multi-shape responses (v0 docs style First Gateway chapter 2)
+---
+
+import { Callout, Cards } from '@theguild/components'
+import { V2FlowDiagram } from '../../../../components/v2-flow-diagram'
+
+# Sources with No Definition
+
+Skill: [Generate](/v2/paths/generate) | Protocol: [HTTP / REST](/v2/protocols/http-rest)
+
+Mesh loaders cover OpenAPI, gRPC, SOAP, GraphQL, databases, and more. Sometimes the upstream has
+**no** API definition file.
+
+Classic guide:
+[Sources with no definition](https://graphql-mesh.dev/docs/getting-started/sources-with-no-definition)
+(v0). In v2, use `loadJSONSchemaSubgraph` (`@omnigraph/json-schema`) with explicit `operations` and
+response samples / schemas -- same idea as [FHIR](/v2/examples/fhir).
+
+Again use the
+[Books REST API](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/books-service):
+
+- `GET /books`
+- `GET /books/:id`
+- `GET /categories`
+
+Pretend Books does **not** ship `openapi.json`:
+
+<V2FlowDiagram
+  ariaLabel="Mesh gateway to Books REST without OpenAPI"
+  caption="JSON Schema loader: you teach Mesh the operations and samples yourself."
+  steps={[
+    { title: 'Hive Gateway', lines: ['Supergraph'], accent: true },
+    { title: 'Books', lines: ['REST, no OpenAPI'], accent: true }
+  ]}
+/>
+
+Runnable package:
+[`single-source-no-source-definition`](https://github.com/charlypoly/graphql-mesh-docs-first-gateway/tree/master/packages/single-source-no-source-definition).
+
+---
+
+## Overview of `loadJSONSchemaSubgraph`
+
+A JSON Schema subgraph config must provide `operations` that define the Query and Mutation fields to
+expose.
+
+Typical shape:
+
+```ts filename="mesh.config.ts"
+import { OperationTypeNode } from 'graphql'
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+import { loadJSONSchemaSubgraph } from '@omnigraph/json-schema'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadJSONSchemaSubgraph('MyApi', {
+        endpoint: 'https://some-service-url/endpoint-path/',
+        operations: [
+          {
+            type: OperationTypeNode.QUERY,
+            field: 'users',
+            path: '/users',
+            method: 'GET',
+            responseSample: './samples/users.json'
+          }
+        ]
+      })
+    }
+  ]
+})
+```
+
+Each operation maps a GraphQL field to an HTTP `path` + `method`. `responseSample` points at a JSON
+file Mesh uses to infer the GraphQL response type.
+
+---
+
+## Configuring Books without OpenAPI
+
+After installing `@omnigraph/json-schema`, start from:
+
+```ts filename="mesh.config.ts"
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+import { loadJSONSchemaSubgraph } from '@omnigraph/json-schema'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadJSONSchemaSubgraph('Books', {
+        endpoint: 'http://localhost:3002'
+      })
+    }
+  ]
+})
+```
+
+You still need `operations` and sample data for `GET /books/:id`.
+
+### Capture a response sample
+
+From the [companion monorepo root](https://github.com/charlypoly/graphql-mesh-docs-first-gateway):
+
+1. Build and start Books:
+
+```sh
+yarn workspace books-service run build
+yarn workspace books-service run start
+```
+
+2. In another terminal:
+
+```sh
+curl --location --request GET 'http://localhost:3002/books/1' \
+  > packages/single-source-no-source-definition/samples/book-1.json
+```
+
+Sample file:
+
+```json filename="book-1.json"
+{ "id": "1", "title": "Dune", "authorId": "0", "categoryId": "0" }
+```
+
+Wire `Query.book`:
+
+```ts filename="mesh.config.ts"
+import { OperationTypeNode } from 'graphql'
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+import { loadJSONSchemaSubgraph } from '@omnigraph/json-schema'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadJSONSchemaSubgraph('Books', {
+        endpoint: 'http://localhost:3002',
+        operations: [
+          {
+            type: OperationTypeNode.QUERY,
+            field: 'book',
+            path: '/books/{$args.id}',
+            method: 'GET',
+            responseSample: './samples/book-1.json'
+          }
+        ]
+      })
+    }
+  ]
+})
+```
+
+Compose-only is fine on Node / Hive Gateway CLI (`hive-gateway supergraph`). Add `gatewayConfig`
+only when you need plugins or an explicit `transports` map -- see
+[Hive Gateway](/v2/serve/hive-gateway#transports).
+
+<Callout type="info">
+  URL arguments in `path` use the <code>{'{$args.id}'}</code> placeholder form.
+</Callout>
+
+Compose and serve:
+
+```bash
+pnpm exec mesh-compose -o supergraph.graphql
+pnpm exec hive-gateway supergraph
+```
+
+Companion shortcut: `yarn run single-source-no-source-definition` (when scripts match).
+
+Emitted subgraph SDL looks roughly like:
+
+```graphql filename="subgraph (illustrative)"
+type Query {
+  book(id: String): query_book
+}
+
+type query_book {
+  id: String
+  title: String
+  authorId: String
+  categoryId: String
+}
+```
+
+<Callout type="info">
+  `query_book` comes from the sample JSON shape. Prefer naming it with `responseTypeName` (next
+  section).
+</Callout>
+
+Try GraphiQL:
+
+```graphql
+{
+  book(id: "1") {
+    id
+    title
+    authorId
+  }
+}
+```
+
+You successfully added a source without an OpenAPI document.
+
+---
+
+## Going further
+
+### Rename generated types
+
+`query_book` is poorly named. Set `responseTypeName`:
+
+```ts
+{
+  type: OperationTypeNode.QUERY,
+  field: 'book',
+  path: '/books/{$args.id}',
+  method: 'GET',
+  responseSample: './samples/book-1.json',
+  responseTypeName: 'Book'
+}
+```
+
+Which produces:
+
+```graphql
+type Query {
+  book(id: String): Book
+}
+
+type Book {
+  id: String
+  title: String
+  authorId: String
+  categoryId: String
+}
+```
+
+Request bodies use the matching `requestTypeName` (see Mutations below).
+
+### Query / Mutation arguments
+
+Path interpolation already introduces args. Without `argTypeMap`, Mesh maps each interpolated
+argument to GraphQL `String` (from a JSON Schema `string`).
+
+If Books added search:
+
+`GET /books/search?q=<query>&categoryId=<categoryId>`
+
+mark a required string with `argTypeMap` (the default is still `String`, but nullable):
+
+```ts
+{
+  type: OperationTypeNode.QUERY,
+  field: 'search',
+  path: '/books/search?q={$args.query}&categoryId={$args.categoryId}',
+  method: 'GET',
+  responseSample: './samples/book-search.json',
+  argTypeMap: {
+    query: {
+      type: 'string',
+      nullable: false
+    }
+  }
+}
+```
+
+That yields `Query.search(query: String!, categoryId: String)`.
+
+### Mutations
+
+`POST` (and similar) operations usually need both `requestSample` and `responseSample`:
+
+```ts
+{
+  type: OperationTypeNode.MUTATION,
+  field: 'addBook',
+  path: '/books',
+  method: 'POST',
+  requestSample: './samples/add-book-request.json',
+  requestTypeName: 'AddBookInput',
+  responseSample: './samples/add-book-response.json'
+}
+```
+
+`requestSample` creates an `input` argument (the `/books` path has no path args). Compose yields
+something like `Mutation.addBook(input: AddBookInput_Input)`.
+
+### Multiple response shapes
+
+Samples are efficient, but one file may not cover every variant.
+
+Example `POST /books` responses:
+
+**Success**
+
+```json
+{
+  "id": "1",
+  "title": "Dune",
+  "authorId": "0",
+  "categoryId": "0"
+}
+```
+
+**Unauthorized**
+
+```json
+{ "error": "Unauthorized" }
+```
+
+**Duplicate**
+
+```json
+{
+  "error": "Duplicate",
+  "duplicateOf": {
+    "id": "1",
+    "title": "Dune",
+    "authorId": "0",
+    "categoryId": "0"
+  }
+}
+```
+
+`curl` cannot capture all of those in one sample. Point at a JSON Schema with `responseSchema`:
+
+```ts
+{
+  type: OperationTypeNode.MUTATION,
+  field: 'addBook',
+  path: '/books',
+  method: 'POST',
+  requestSample: './samples/add-book-request.json',
+  requestTypeName: 'AddBookInput',
+  responseSchema: './schemas/add-book-response.json#/definitions/AddBookOutput'
+}
+```
+
+Illustrative schema file:
+
+```json filename="add-book-response.json"
+{
+  "type": "object",
+  "properties": {},
+  "definitions": {
+    "AddBookOutput": {
+      "title": "AddBookOutput",
+      "oneOf": [
+        { "$ref": "#/definitions/Book" },
+        { "$ref": "#/definitions/AddBookOutputUnauthorized" },
+        { "$ref": "#/definitions/AddBookOutputDuplicate" }
+      ]
+    },
+    "Book": {
+      "title": "Book",
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "authorId": { "type": "string" },
+        "categoryId": { "type": "string" }
+      }
+    },
+    "AddBookOutputUnauthorized": {
+      "title": "AddBookOutputUnauthorized",
+      "type": "object",
+      "required": ["error"],
+      "additionalProperties": false,
+      "properties": {
+        "error": { "type": "string" }
+      }
+    },
+    "AddBookOutputDuplicate": {
+      "title": "AddBookOutputDuplicate",
+      "type": "object",
+      "required": ["error", "duplicateOf"],
+      "properties": {
+        "error": { "type": "string" },
+        "duplicateOf": { "$ref": "#/definitions/Book" }
+      }
+    }
+  }
+}
+```
+
+Compose then yields a union similar to:
+
+```graphql
+type Mutation {
+  addBook(input: AddBookInput_Input): AddBookOutput
+}
+
+input AddBookInput_Input {
+  title: String
+  authorId: String
+  categoryId: String
+}
+
+union AddBookOutput = Book | AddBookOutputUnauthorized | AddBookOutputDuplicate
+
+type Book {
+  id: String!
+  title: String
+  authorId: String
+  categoryId: String
+}
+
+type AddBookOutputUnauthorized {
+  error: String!
+}
+
+type AddBookOutputDuplicate {
+  error: String!
+  duplicateOf: Book!
+}
+```
+
+You can also branch by HTTP status with `responseByStatusCode`:
+
+```ts
+responseByStatusCode: {
+  404: { responseSchema: '...' },
+  200: { responseSchema: '...' }
+}
+```
+
+JSON Schema itself is out of scope here; start with the official
+[JSON Schema tutorial](https://json-schema.org/learn/getting-started-step-by-step.html). Same
+patterns appear in the [FHIR](/v2/examples/fhir) example.
+
+---
+
+## Full Books sketch (optional)
+
+When you want list + categories without OpenAPI (mirrors chapter 1 public names):
+
+```ts filename="mesh.config.ts"
+import { OperationTypeNode } from 'graphql'
+import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
+import { loadJSONSchemaSubgraph } from '@omnigraph/json-schema'
+
+export const composeConfig = defineComposeConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadJSONSchemaSubgraph('Books', {
+        endpoint: 'http://localhost:3002',
+        operations: [
+          {
+            type: OperationTypeNode.QUERY,
+            field: 'books',
+            method: 'GET',
+            path: '/books',
+            responseSample: './samples/books.json',
+            responseTypeName: 'Book'
+          },
+          {
+            type: OperationTypeNode.QUERY,
+            field: 'book',
+            method: 'GET',
+            path: '/books/{$args.id}',
+            responseSample: './samples/book-1.json',
+            responseTypeName: 'Book'
+          },
+          {
+            type: OperationTypeNode.QUERY,
+            field: 'booksCategories',
+            method: 'GET',
+            path: '/categories',
+            responseSample: './samples/categories.json'
+          }
+        ]
+      })
+    }
+  ]
+})
+```
+
+---
+
+## Next
+
+Back to OpenAPI Books shaping, or combine Authors + Stores:
+
+<Cards>
+  <Cards.Card
+    arrow
+    title="Your First Gateway"
+    href="/v2/examples/first-gateway/your-first-gateway"
+  />
+  <Cards.Card
+    arrow
+    title="Combine Multiple Sources"
+    href="/v2/examples/first-gateway/combine-sources"
+  />
+  <Cards.Card arrow title="FHIR (JSON Schema)" href="/v2/examples/fhir" />
+  <Cards.Card arrow title="HTTP / REST protocol" href="/v2/protocols/http-rest" />
+</Cards>
