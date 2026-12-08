@@ -51,9 +51,7 @@ import {
   flattenSourceArgTemplates,
   mergeFlattenedResolveToArgTemplates,
   parseResolveToArgPath,
-  readResolveToConfig,
   remoteFieldNameForResolveTo,
-  resolveToAliasErrors,
   resolveToBatchSourceSelection,
   resolveToHopSourceSchema,
   resolveToSourceSelection,
@@ -70,6 +68,10 @@ import {
   resolveToRssRemapsForField,
   type PlanCtx,
 } from './plan/resolveTo/deps.js';
+import {
+  readResolveToConfigForTypeField,
+  resolveToAliasErrorsForTypeField,
+} from './plan/resolveTo/interfaceInherit.js';
 import { compileResolveToJsonArgs } from './plan/resolveTo/jsonArgs.js';
 import {
   argsFromParentFromJsonSelection,
@@ -3347,11 +3349,25 @@ function planLocalFieldIsland(
   const islandFlattenPaths = flattenPath.length ? [flattenPath] : undefined;
 
   const resolveToLocationLabel = `field ${parentTypeName}.${fieldNode.name.value}`;
-  const resolveToAliasMsgs = field ? resolveToAliasErrors(field, resolveToLocationLabel) : [];
+  const parentForResolveTo =
+    parentType && (isObjectType(parentType) || isInterfaceType(parentType))
+      ? parentType
+      : undefined;
+  const resolveToAliasMsgs = resolveToAliasErrorsForTypeField(
+    parentForResolveTo,
+    fieldNode.name.value,
+    resolveToLocationLabel,
+  );
   if (resolveToAliasMsgs.length) {
     incompleteReasons.push(...resolveToAliasMsgs);
   }
-  const resolveTo = readResolveToConfig(field, resolveToLocationLabel);
+  // Concrete implementing types often declare the field without repeating
+  // `@resolveTo`; fall back to the same field on implemented interfaces.
+  const resolveTo = readResolveToConfigForTypeField(
+    parentForResolveTo,
+    fieldNode.name.value,
+    resolveToLocationLabel,
+  );
   if (resolveTo && resolveTo.sourceFieldName === '__typename') {
     const continuePlan = field
       ? planContinueAfterLocalField(

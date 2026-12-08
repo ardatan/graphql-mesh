@@ -22,7 +22,6 @@ import { EMPTY_FRAGMENTS } from '../../types.js';
 import {
   decodeJsonPointerToken,
   ensureSelectionContainsPath,
-  readResolveToConfig,
   RESOLVE_TO_RSS_ALIAS_PREFIX,
   rootPathsFromSourceArgTemplates,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
@@ -31,6 +30,7 @@ import {
   type ResolveToArgValue,
   type ResolveToPlanConfig,
 } from './config.js';
+import { readResolveToConfigForTypeField } from './interfaceInherit.js';
 import {
   isResolveToJsonSourceArgs,
   parentPathsFromJsonSelection,
@@ -398,8 +398,7 @@ export function ensureResolveToKeyFieldDeps(
     if (!isLocalField(stitchingInfo.localFields, typeName, fieldName)) {
       continue;
     }
-    const field = fields[fieldName];
-    const resolveTo = readResolveToConfig(field);
+    const resolveTo = readResolveToConfigForTypeField(parentType, fieldName);
     if (!resolveTo) {
       continue;
     }

@@ -1,4 +1,4 @@
-import { Kind, visit, type GraphQLSchema } from 'graphql';
+import { Kind, visit, type FieldDefinitionNode, type GraphQLSchema } from 'graphql';
 import { LegacyLogger, Logger } from '@graphql-hive/logger';
 import { type YamlConfig } from '@graphql-mesh/types';
 import { getInContextSDK, RESOLVE_TO_DIRECTIVE_DEF } from '@graphql-mesh/utils';
@@ -152,35 +152,56 @@ export const handleFederationSupergraph = function ({
       opts.inheritResolversFromInterfaces = true;
     },
     onSubgraphAST(_name, subgraphAST) {
+      const liftResolveToAndDropAdditional = (
+        typeName: string,
+        typeKind: Kind.OBJECT_TYPE_DEFINITION | Kind.INTERFACE_TYPE_DEFINITION,
+        fields: readonly FieldDefinitionNode[] | undefined,
+      ): FieldDefinitionNode[] | undefined =>
+        fields?.filter(fieldNode => {
+          const fieldDirectives = getDirectiveExtensions<{
+            resolveTo: YamlConfig.AdditionalStitchingResolverObject;
+            additionalField: {};
+          }>({ astNode: fieldNode });
+          const resolveToDirectives = fieldDirectives.resolveTo;
+          if (resolveToDirectives?.length) {
+            additionalTypeDefs.push({
+              kind: Kind.DOCUMENT,
+              definitions: [
+                {
+                  kind: typeKind,
+                  name: { kind: Kind.NAME, value: typeName },
+                  fields: [fieldNode],
+                },
+              ],
+            });
+          }
+          const additionalFieldDirectives = fieldDirectives.additionalField;
+          if (additionalFieldDirectives?.length) {
+            return false;
+          }
+          return true;
+        });
       return visit(subgraphAST, {
         [Kind.OBJECT_TYPE_DEFINITION](node) {
-          const typeName = node.name.value;
           return {
             ...node,
-            fields: node.fields?.filter(fieldNode => {
-              const fieldDirectives = getDirectiveExtensions<{
-                resolveTo: YamlConfig.AdditionalStitchingResolverObject;
-                additionalField: {};
-              }>({ astNode: fieldNode });
-              const resolveToDirectives = fieldDirectives.resolveTo;
-              if (resolveToDirectives?.length) {
-                additionalTypeDefs.push({
-                  kind: Kind.DOCUMENT,
-                  definitions: [
-                    {
-                      kind: Kind.OBJECT_TYPE_DEFINITION,
-                      name: { kind: Kind.NAME, value: typeName },
-                      fields: [fieldNode],
-                    },
-                  ],
-                });
-              }
-              const additionalFieldDirectives = fieldDirectives.additionalField;
-              if (additionalFieldDirectives?.length) {
-                return false;
-              }
-              return true;
-            }),
+            fields: liftResolveToAndDropAdditional(
+              node.name.value,
+              Kind.OBJECT_TYPE_DEFINITION,
+              node.fields,
+            ),
+          };
+        },
+        // Mirror object handling so interface `@resolveTo` / `@additionalField`
+        // on composed SDL are lifted / stripped the same way (Node.self e2e).
+        [Kind.INTERFACE_TYPE_DEFINITION](node) {
+          return {
+            ...node,
+            fields: liftResolveToAndDropAdditional(
+              node.name.value,
+              Kind.INTERFACE_TYPE_DEFINITION,
+              node.fields,
+            ),
           };
         },
       });
