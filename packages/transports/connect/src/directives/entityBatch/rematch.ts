@@ -1,4 +1,4 @@
-import { deepGetPath, stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
+import { deepGetPath, stableIdLikeBatchIdentity } from '@graphql-mesh/json-selection';
 
 /** Composite identity for entity-batch rematch (order-independent). */
 export function entityBatchIdentityKey(
@@ -14,7 +14,8 @@ export function entityBatchIdentityKey(
     if (v === undefined || v === null) {
       return undefined;
     }
-    parts.push(`${path}=${stableBatchArgsIdentity(v)}`);
+    // ID-like string/number only here (not shared Stitch arg identity).
+    parts.push(`${path}=${stableIdLikeBatchIdentity(v)}`);
   }
   return parts.join('|');
 }

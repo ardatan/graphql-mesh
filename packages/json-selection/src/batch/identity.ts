@@ -1,11 +1,10 @@
 /**
  * Stable string identity for batch keys / group maps without requiring lossless
  * JSON (bigint + Date + sorted object keys).
- * String and number scalars that share the same decimal text (`1` / `"1"`) share
- * an identity so GraphQL `ID` reps rematch numeric JSON rows; booleans stay distinct.
+ * Does not coerce string/number (Stitch extra-arg grouping must keep them distinct).
  */
 export function stableBatchArgsIdentity(value: unknown): string {
-  return JSON.stringify(normalizeIdentityValue(value), (_key, v) => {
+  return JSON.stringify(value, (_key, v) => {
     if (typeof v === 'bigint') {
       return `\0bigint:${v}`;
     }
@@ -24,23 +23,17 @@ export function stableBatchArgsIdentity(value: unknown): string {
   });
 }
 
-function normalizeIdentityValue(value: unknown): unknown {
+/**
+ * Identity for GraphQL `ID`-like key leaves: finite numbers and decimal-looking
+ * strings share one token (`1` / `"1"`), without colliding with arbitrary strings
+ * such as `"\\0id:1"`. Use only for entity-batch rematch key paths, not Stitch args.
+ */
+export function stableIdLikeBatchIdentity(value: unknown): string {
   if (typeof value === 'number' && Number.isFinite(value)) {
-    return `\0id:${String(value)}`;
+    return `\0idnum:${String(value)}`;
   }
   if (typeof value === 'string' && /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(value)) {
-    return `\0id:${value}`;
+    return `\0idnum:${value}`;
   }
-  if (Array.isArray(value)) {
-    return value.map(normalizeIdentityValue);
-  }
-  if (value && typeof value === 'object' && !(value instanceof Date)) {
-    const record = value as Record<string, unknown>;
-    const out: Record<string, unknown> = Object.create(null);
-    for (const k of Object.keys(record)) {
-      out[k] = normalizeIdentityValue(record[k]);
-    }
-    return out;
-  }
-  return value;
+  return stableBatchArgsIdentity(value);
 }

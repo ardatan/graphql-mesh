@@ -1,4 +1,4 @@
-import { stableBatchArgsIdentity } from '../src/batch/identity.js';
+import { stableBatchArgsIdentity, stableIdLikeBatchIdentity } from '../src/batch/identity.js';
 import { projectBatchVar } from '../src/batch/project.js';
 import { chunkByMaxSize, validateBatchMaxSize } from '../src/batch/settings.js';
 import { collectConnectHttpMappingStrings } from '../src/connect/httpMappings.js';
@@ -86,6 +86,20 @@ describe('batchFieldPathsFromJsonSelection + projectBatchVar', () => {
       lookupVar('$batch.length', { args: {}, thisValue: {}, env: {}, context: {}, batch }),
     ).toEqual([10, 20]);
   });
+
+  it('projects own toJSON parent fields before stringify helper', () => {
+    const batch = projectBatchVar([
+      { id: 'a', toJSON: 'alpha' },
+      { id: 'b', toJSON: 'beta' },
+    ]);
+    expect(
+      lookupVar('$batch.toJSON', { args: {}, thisValue: {}, env: {}, context: {}, batch }),
+    ).toEqual(['alpha', 'beta']);
+    expect(JSON.parse(JSON.stringify(projectBatchVar([{ id: 'a' }, { id: 'b' }])))).toEqual([
+      { id: 'a' },
+      { id: 'b' },
+    ]);
+  });
 });
 
 describe('preferBatchLeafPaths + selection output paths', () => {
@@ -99,6 +113,8 @@ describe('preferBatchLeafPaths + selection output paths', () => {
   it('matches selection output paths including aliases', () => {
     expect(selectionIncludesOutputPath('id: product_id name', 'id')).toBe(true);
     expect(selectionIncludesOutputPath('product_id: id name', 'id')).toBe(false);
+    expect(selectionIncludesOutputPath('product_id: data.id name', 'id')).toBe(false);
+    expect(selectionIncludesOutputPath('product_id: data.id name', 'product_id')).toBe(true);
     expect(selectionIncludesOutputPath('product { id }', 'id')).toBe(false);
     expect(selectionIncludesOutputPath('product { id }', 'product.id')).toBe(true);
   });
@@ -113,12 +129,18 @@ describe('deepGetPath + stableBatchArgsIdentity', () => {
 
   it('stringifies batch identities with sorted object keys', () => {
     expect(stableBatchArgsIdentity({ b: 1, a: 2 })).toBe(stableBatchArgsIdentity({ a: 2, b: 1 }));
-    expect(stableBatchArgsIdentity({ z: 'x', a: 'y' })).toBe('{"a":"y","z":"x"}');
+    expect(stableBatchArgsIdentity({ z: 1, a: 'x' })).toBe('{"a":"x","z":1}');
   });
 
-  it('treats numeric ID-like string and number as the same identity', () => {
-    expect(stableBatchArgsIdentity(1)).toBe(stableBatchArgsIdentity('1'));
-    expect(stableBatchArgsIdentity(true)).not.toBe(stableBatchArgsIdentity('true'));
+  it('keeps string/number distinct in the shared helper used by Stitch', () => {
+    expect(stableBatchArgsIdentity(1)).not.toBe(stableBatchArgsIdentity('1'));
+  });
+
+  it('ID-like helper merges 1/"1" without colliding with sentinel-looking strings', () => {
+    expect(stableIdLikeBatchIdentity(1)).toBe(stableIdLikeBatchIdentity('1'));
+    expect(stableIdLikeBatchIdentity(1)).not.toBe(stableIdLikeBatchIdentity('\0id:1'));
+    expect(stableIdLikeBatchIdentity(1)).not.toBe(stableIdLikeBatchIdentity('\0idnum:1'));
+    expect(stableIdLikeBatchIdentity(true)).not.toBe(stableIdLikeBatchIdentity('true'));
   });
 });
 

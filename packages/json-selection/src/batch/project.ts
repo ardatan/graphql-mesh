@@ -8,9 +8,6 @@
 export function projectBatchVar(parents: Record<string, any>[]): Record<string, any> {
   return new Proxy(parents, {
     get(target, prop, receiver) {
-      if (prop === 'toJSON') {
-        return () => target.slice();
-      }
       if (typeof prop === 'symbol') {
         return Reflect.get(target, prop, receiver);
       }
@@ -19,7 +16,7 @@ export function projectBatchVar(parents: Record<string, any>[]): Record<string, 
       }
       if (typeof prop === 'string') {
         // Prefer projecting own parent fields even when the name collides with
-        // Array.prototype (e.g. `$batch.length` → `[10, 20]`, not `2`).
+        // Array.prototype / JSON helpers (e.g. `$batch.length`, `$batch.toJSON`).
         const anyHasOwn = target.some(
           item => item != null && Object.prototype.hasOwnProperty.call(item, prop),
         );
@@ -29,6 +26,11 @@ export function projectBatchVar(parents: Record<string, any>[]): Record<string, 
             out.push(item?.[prop]);
           }
           return projectBatchContinuation(out);
+        }
+        // Whole-batch stringify only: materialize a real array so own `length`
+        // fields do not collapse `JSON.stringify($batch)` to `[]`.
+        if (prop === 'toJSON') {
+          return () => target.slice();
         }
         if (prop === 'length' || prop in Array.prototype) {
           const value = Reflect.get(target, prop, receiver);
