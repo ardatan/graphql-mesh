@@ -37,7 +37,7 @@ function mockInfo(
     rootValue: null,
     operation: doc.definitions[0] as any,
     variableValues: {},
-  } as GraphQLResolveInfo;
+  } as unknown as GraphQLResolveInfo;
 }
 
 describe('entity batch info + identity helpers', () => {
