@@ -1,5 +1,14 @@
 ---
-'@graphql-mesh/config-schema': patch
+"@graphql-mesh/config-schema": patch
 ---
 
-Add in-repo `@graphql-mesh/config-schema` (workspace-private successor to `@ardatan/graphql-to-config-schema`) on modern `@graphql-tools/*` with GraphQL 16/17 support. Used by `yarn generate-config-schema`; not published until the npm package name is created under `@graphql-mesh`.
+Add in-repo @graphql-mesh/config-schema for generate-config-schema
+
+### Why
+Config schema generation needed a workspace-private package on modern @graphql-tools/* with GraphQL 16/17 support, succeeding the previous external graphql-to-config-schema package used for the same job.
+
+### What changed
+Adds @graphql-mesh/config-schema (workspace-private) used by yarn generate-config-schema. It is not published until the npm package name is created under @graphql-mesh.
+
+### Migration
+No consumer migration. Contributors use the workspace package via yarn generate-config-schema.

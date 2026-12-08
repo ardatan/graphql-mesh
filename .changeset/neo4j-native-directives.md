@@ -1,22 +1,25 @@
 ---
-'@omnigraph/neo4j': minor
-'@graphql-mesh/transport-neo4j': minor
-'@graphql-mesh/neo4j': patch
-'@graphql-mesh/fusion-composition': minor
+"@graphql-mesh/fusion-composition": minor
+"@graphql-mesh/neo4j": patch
+"@graphql-mesh/transport-neo4j": minor
+"@omnigraph/neo4j": minor
 ---
 
-Neo4j subgraphs stay on **`@neo4j/graphql` directives** (`@node`, `@relationship`, `@cypher`, `@alias`, `@plural`, …) with Mesh **`subgraph:`** on those directives (no `@introspection`). The loader can introspect **or** take author `typeDefs`. Rename / naming-convention keep DB identity via `@node(labels:)` / `@plural(value:)` / `@alias(property:)` instead of Mesh `@source` / `@meshSource`.
+Neo4j subgraphs keep @neo4j/graphql directives with Mesh subgraph: ownership
+
+### Why
+Neo4j authors already know @node / @relationship / @cypher. Mesh should stamp subgraph ownership on those directives instead of inventing parallel Mesh-only source directives for DB identity.
 
 ### What changed
-
-- **Loader** (`@omnigraph/neo4j`): optional `typeDefs`; stamps `subgraph:` when missing; public option TSDoc with real `@default`s.
-- **Transport**: subgraph-scoped model extract (ownership, connection/aggregate shape, spatial retention, empty-iface scrub, implements conformance); strips Mesh-only args before `@neo4j/graphql`; closes only self-created drivers on dispose.
-- **Composition**: Neo4j skips Mesh source stamps; neo4j-identity helpers for labels / plural / property alias / `$argName` rewrite.
-- **Legacy handler**: `source:` goes through the same `typeDefs` path.
+- Loader (@omnigraph/neo4j): optional typeDefs; stamps subgraph: when missing.
+- Transport: subgraph-scoped model extract; strips Mesh-only args before @neo4j/graphql; closes only self-created drivers on dispose.
+- Composition understands Neo4j directive ownership. Rename / naming-convention keep DB identity via @node(labels:) / @plural(value:) / @alias(property:).
 
 ### Migration
+```graphql
+type Movie @node(labels: ["Movie"], subgraph: "movies") {
+  title: String!
+}
+```
 
-1. Recompose Neo4j subgraphs after upgrade.
-2. Drop Mesh `@introspection` from hand-written SDL; use `@node(subgraph:)` (loader stamps if omitted).
-3. After rename transforms, expect `@node(labels:)` / `@plural(value:)` / `@alias(property:)` -- not `@source` / `@meshSource`.
-4. Runtime package remains `@graphql-mesh/transport-neo4j`.
+Regenerate composed SDL after upgrading if you previously relied on Mesh @source / @meshSource for Neo4j identity.

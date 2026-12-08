@@ -61,20 +61,20 @@
 "@graphql-mesh/transform-resolvers-composition": minor
 "@graphql-mesh/transform-transfer-schema": minor
 "@graphql-mesh/transform-type-merging": minor
-"@graphql-mesh/transport-protobuf": minor
-"@graphql-mesh/transport-neo4j": minor
 "@graphql-mesh/transport-connect": minor
+"@graphql-mesh/transport-neo4j": minor
+"@graphql-mesh/transport-protobuf": minor
 "@graphql-mesh/transport-sql": minor
 "@graphql-mesh/transport-thrift": minor
 "@graphql-mesh/tuql": minor
 "@graphql-mesh/types": minor
 "@graphql-mesh/urql-exchange": minor
 "@graphql-mesh/utils": minor
-"@omnigraph/protobuf": minor
 "@omnigraph/json-schema": minor
 "@omnigraph/neo4j": minor
 "@omnigraph/odata": minor
 "@omnigraph/openapi": minor
+"@omnigraph/protobuf": minor
 "@omnigraph/raml": minor
 "@omnigraph/soap": minor
 "@omnigraph/sql": minor
@@ -82,35 +82,34 @@
 "json-machete": minor
 ---
 
-## Motivation
+Align Mesh with Node 22, GraphQL 16/17, Hive logger/pubsub, and disposable teardown
 
-Mesh still had its own logging, pubsub, and teardown model next to Yoga 6 / Hive Gateway:
+### Why
+Mesh still had its own logging, pubsub, and teardown model next to Yoga 6 / Hive Gateway: Mesh DefaultLogger and Mesh PubSub re-exports beside @graphql-hive/logger and @graphql-hive/pubsub; shutdown via pubsub.publish('destroy') that was easy to miss and leaked pools/clients/timers; Node 18/20 engines and loose graphql peers that drift from Yoga 6.
 
-- Mesh `DefaultLogger` and Mesh PubSub / `HivePubSub` re-exports beside `@graphql-hive/logger` and `@graphql-hive/pubsub`
-- Shutdown via `pubsub.publish('destroy')`, with handlers and caches subscribing to that topic (easy to miss, leaks pools/clients/timers)
-- Node 18/20 engines and loose `graphql` peers that drift from Yoga 6 / GraphQL Tools
+### What changed
+- Node.js engines require >=22.18.0 (18/20 dropped).
+- graphql peer is ^16.0.0 || ^17.0.0.
+- Logging: Mesh Logger / DefaultLogger removed. Use @graphql-hive/logger. Prefer context.log on the request path. Remaining option fields rename logger to log.
+- PubSub: Mesh PubSub re-exports removed. Use @graphql-hive/pubsub. The destroy pubsub lifecycle event is removed; tear down with the disposable stack / mesh.destroy() instead of pubsub.publish('destroy').
+- Lifecycle: getMesh owns an AsyncDisposableStack and calls disposables.use(...) on disposable cache/handler/transform/plugin/pubsub instances. Components implement [DisposableSymbols] instead of destroy-pubsub subscribers.
+- Promises: import handleMaybePromise / fakePromise / fakeRejectPromise / Promise.withResolvers from @whatwg-node/promise-helpers (no Mesh re-exports).
+- compose-cli and migrate-config-cli take a major bump (already >=1.0.0). plugin-operation-headers takes a major bump. Other listed packages take a minor bump (0.x breaking).
 
-This release aligns Mesh with that shared platform in one release.
+Package-specific notes:
+- Caches (inmemory-lru, localforage, redis, upstash-redis): remove constructor pubsub used for destroy cleanup; dispose the cache via [DisposableSymbols] instead. Redis uses log for connection/IAM logs.
+- Runtime: destroy / deferDispose dispose the owned stack instead of publishing destroy; register disposable handlers, transforms, plugins, cache, and pubsub with disposables.use(...).
+- Config: resolveCache no longer passes pubsub or store; resolveCustomFetch no longer takes an unused cache argument.
+- Types / utils: remove Mesh Logger, DefaultLogger, and Mesh PubSub types/re-exports; rename remaining option field logger to log; wrapFetchWithHooks no longer takes a default logger argument.
+- CLI: generated serve/SDK artifacts import AsyncDisposableStack and fakePromise / fakeRejectPromise; serve/polling shutdown may fire-and-forget destroy() where a hanging await was unnecessary.
+- Handlers (grpc, mongoose, mysql, neo4j, postgraphile): tear down channels/pools/drivers via [DisposableSymbols] and getMesh registers them with disposables.use(handler).
+- Plugins: Hive drops the unused Mesh pubsub option and extra dispose wrapper; HTTP cache uses context.log (no plugin log option); live-query removes required log option; New Relic is Yoga 6 shaped with optional options.log for init diagnostics; StatsD implements asyncDispose.
+- Transforms: filter-schema and fusion-composition reject ambiguous type-only globs like !User (use Type.!User); cache-transform waiters use Promise.withResolvers; rate-limit clears timers via dispose.
+- Transports: protobuf/gRPC helpers dispose channels; neo4j closes the driver via asyncDispose; thrift async request path throws instead of return Promise.reject(...).
+- OpenAPI loader: remove public module-level futureLinks; prefer explicit HATEOASContext.
+- Omnigraph protobuf: invalid includeDirs throws instead of return Promise.reject.
 
-## Design decisions
-
-1. **Node `>=22.18.0`**: matches current Yoga / Hive / WHATWG engines.
-2. **GraphQL peer `^16 || ^17`**: what Yoga 6 and `@graphql-tools/utils` / `schema` / `merge` / `executor` support (not `*`).
-3. **Request path prefers context**: use Yoga/Gateway `context.log` / `context.pubsub` when present. Constructor `log` / `pubsub` stay only where init-time wiring is required (for example live-query subscribe, New Relic agent missing).
-4. **Teardown via Explicit Resource Management**: Mesh tore down with `destroy` pubsub. Now components implement `[DisposableSymbols]` and `getMesh` registers them with `disposables.use(...)`. Handler/transform/plugin/cache constructors never took a `disposables` option; that is unchanged.
-5. **No Mesh re-exports** for Logger, PubSub, or promise helpers; import Hive/WHATWG packages directly.
-
-## Shared platform changes ()
-
-- **Node.js `>=22.18.0`** (18/20 dropped).
-- **`graphql` peer `^16.0.0 || ^17.0.0`**.
-- **Logging**: Mesh `Logger` / `DefaultLogger` removed. Use `@graphql-hive/logger`. Prefer `context.log` on the request path. Option fields renamed from `logger` to `log` where they remain.
-- **PubSub**: Mesh PubSub re-exports removed. Use `@graphql-hive/pubsub`. The **`destroy` pubsub lifecycle event is removed**; tear down with the disposable stack / `mesh.destroy()` instead of `pubsub.publish('destroy')`.
-- **Lifecycle**: `getMesh` owns an `AsyncDisposableStack` and calls `disposables.use(...)` on disposable cache/handler/transform/plugin/pubsub instances. the change is destroy-pubsub subscribers replaced by `[DisposableSymbols]`, not "stop injecting disposables into options" (those options did not exist ).
-- **Promises**: `handleMaybePromise` / `fakePromise` / `fakeRejectPromise` / `Promise.withResolvers` from `@whatwg-node/promise-helpers` (no Mesh re-exports).
-
-## Migration checklist
-
+### Migration
 ```bash
 node -v # >= 22.18.0
 yarn add graphql@^16 @graphql-hive/logger @graphql-hive/pubsub
@@ -118,14 +117,15 @@ yarn add @whatwg-node/promise-helpers @whatwg-node/disposablestack
 ```
 
 ```ts
+// Before
+import { DefaultLogger, PubSub, handleMaybePromise } from '@graphql-mesh/utils'
+await pubsub.publish('destroy', undefined)
+
+// After
 import { Logger } from '@graphql-hive/logger'
 import { MemPubSub } from '@graphql-hive/pubsub'
 import { AsyncDisposableStack } from '@whatwg-node/disposablestack'
-import { handleMaybePromise, fakePromise } from '@whatwg-node/promise-helpers'
-
-// Before on before:
-// import { DefaultLogger, PubSub, handleMaybePromise } from '@graphql-mesh/utils'
-// await pubsub.publish('destroy', undefined)
+import { handleMaybePromise } from '@whatwg-node/promise-helpers'
 
 const log = new Logger()
 const pubsub = new MemPubSub()
@@ -134,15 +134,10 @@ disposables.use(cache)
 disposables.use(handler)
 ```
 
-### Import map (common breakages)
-
-| Before | After |
-| --- | --- |
-| `DefaultLogger` / Mesh `Logger` | `Logger` from `@graphql-hive/logger` |
-| Mesh `PubSub` / `MemPubSub` / `HivePubSub` | `@graphql-hive/pubsub` |
-| `handleMaybePromise` / `MaybePromise` from Mesh utils | `@whatwg-node/promise-helpers` |
-| `pubsub.publish('destroy')` + destroy subscribers | `[DisposableSymbols]` + `disposables.use` / `mesh.destroy()` |
-| cache ctor `pubsub` (destroy subscribe) | removed; dispose the cache instead |
-| option field `logger` | `log` |
-
-Package-specific breaks (filter globs, cache `pubsub`, http-cache logging, Hive/live-query options, OpenAPI `futureLinks`, disposable handlers/transports, ...) are in each package's `*-node22-yoga6.md`.
+Filter schema globs:
+```yaml
+# Before
+filters: ["!User"]
+# After
+filters: ["Type.!User"]
+```
