@@ -1592,8 +1592,16 @@ function partitionSelectionsForSubschema(
           // concrete (ProductOffering.name on storefronts lives only on
           // ProductDeal). Expand onto that concrete instead of dropping the
           // field and leaving a non-null resolver with null.
+          // Only when the field is absent from the abstract type itself.
+          // !fetchable can also mean an existing abstract field failed an
+          // override or dependency check, and expanding would put a rejected
+          // provider back onto a concrete arm.
           const subParent =
             subschema.transformedSchema.getType(typeName) ?? subschema.schema.getType(typeName);
+          const abstractHasField =
+            subParent != null &&
+            'getFields' in subParent &&
+            (subParent as GraphQLObjectType).getFields()[selection.name.value] != null;
           const concreteOwnsField =
             gatewaySchema != null &&
             concretesOnSubschema(subschema, typeName, gatewaySchema).some(concrete =>
@@ -1602,6 +1610,7 @@ function partitionSelectionsForSubschema(
           if (
             stitchingInfo &&
             gatewaySchema &&
+            !abstractHasField &&
             concreteOwnsField &&
             selection.name.value !== '__typename' &&
             (isInterfaceType(subParent) || isUnionType(subParent))
@@ -1623,9 +1632,12 @@ function partitionSelectionsForSubschema(
             for (const missed of expanded.unavailable) {
               unavailable.push(missed);
             }
-            continue;
+            // Do not push the bare abstract field as unavailable: concretes
+            // already carry available / unavailable arms. Still fall through
+            // to inject interface-level key deps so unavailable arms can hop.
+          } else {
+            unavailable.push(selection);
           }
-          unavailable.push(selection);
           // Gateway-local / foreign field: still pull key deps that *are*
           // fetchable here (Book.author -> authorId) so nested Islands can run.
           // Require the dep on the *raw* subgraph schema so cross-key links
