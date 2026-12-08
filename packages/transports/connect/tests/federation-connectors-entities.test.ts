@@ -140,6 +140,81 @@ describe('Federation Connectors entities / virtual', () => {
     expect(urls).toEqual(['https://api.example.com/users/5', 'https://api.example.com/products/9']);
   });
 
+  it('wires entity:true resolveReference onto @key members of a status union return type', async () => {
+    // OpenAPI status unions keep entity:true on Query.user while the GraphQL
+    // return type is `user_response = User | user_404_response`. Without wiring
+    // User.resolveReference, Federation `_entities` leaves User.name null.
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "OAS", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        user(id: String!): user_response
+          @connect(
+            source: "OAS"
+            http: { GET: "/users/{$args.id}" }
+            selection: """
+            __typename: $status->match(
+              [200, "User"],
+              [404, "user_404_response"],
+              [@, "User"]
+            )
+            id
+            name
+            message
+            """
+            isSuccess: "$status->match([200, true], [404, true], [@, false])"
+            entity: true
+          )
+      }
+
+      type User @key(fields: "id") {
+        id: String!
+        name: String!
+      }
+
+      union user_response = User | user_404_response
+
+      type user_404_response {
+        message: String!
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json({ id: '1', name: 'Alice' }, { status: 200 });
+      }) as any,
+    });
+
+    const userType = schema.getType('User') as { resolveReference?: unknown };
+    expect(typeof userType.resolveReference).toBe('function');
+
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($representations: [_Any!]!) {
+          _entities(representations: $representations) {
+            ... on User {
+              id
+              name
+            }
+          }
+        }
+      `),
+      variableValues: {
+        representations: [{ __typename: 'User', id: '1' }],
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      _entities: [{ id: '1', name: 'Alice' }],
+    });
+    expect(urls).toEqual(['https://api.example.com/users/1']);
+  });
+
   it('fills missing fields on entity stubs via resolveReference (Hive same-subgraph path)', async () => {
     const urls: string[] = [];
     const sdl = /* GraphQL */ `

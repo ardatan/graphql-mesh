@@ -11,6 +11,7 @@ import {
   isNonNullType,
   isObjectType,
   isScalarType,
+  isUnionType,
   type GraphQLField,
   type GraphQLNamedType,
   type GraphQLObjectType,
@@ -77,6 +78,33 @@ import {
 export { applySelection, type ConnectSelectionExtras };
 
 type ResolveReferenceFn = (reference: any, context: any, info: GraphQLResolveInfo) => any;
+
+/**
+ * Object types that should receive `resolveReference` for Query
+ * `@connect(entity: true)`.
+ *
+ * Direct object returns stay as-is. Status / error unions (OpenAPI) wire every
+ * `@key` object member; if none carry `@key`, fall back to all object members.
+ */
+function getConnectEntityReturnTypes(
+  // Field maps on object/interface/input share `getFields()`; Query entity
+  // fields are output types, but TS keeps the broader field-type union here.
+  fieldType: Parameters<typeof getNamedType>[0],
+): GraphQLObjectType[] {
+  const named = getNamedType(fieldType);
+  if (isObjectType(named)) {
+    return [named];
+  }
+  if (!isUnionType(named)) {
+    return [];
+  }
+  const objects = named.getTypes().filter(isObjectType);
+  const keyed = objects.filter(t => {
+    const keys = getDirectiveExtensions(t as any)?.key;
+    return Array.isArray(keys) && keys.length > 0;
+  });
+  return keyed.length ? keyed : objects;
+}
 
 /**
  * Record `__resolveReference` the way `@apollo/subgraph` expects
@@ -2365,10 +2393,15 @@ export function processConnectDirectives(
         typeName,
       );
       // Query `@connect(entity: true)` → type.resolveReference (Federation `_entities`).
-      if (connectArgs.entity && type === queryType && isObjectType(getNamedType(field.type))) {
-        const returnType = getNamedType(field.type) as GraphQLObjectType;
-        if (!getTypeResolveReference(returnType)) {
-          const entityField = field as GraphQLField<any, any>;
+      // OpenAPI status unions (`user_response = User | user_404_response`) keep
+      // `entity: true` on the Query field; wire `@key` object members (not only a
+      // direct object return type) so `_entities` can fill User.name etc.
+      if (connectArgs.entity && type === queryType) {
+        const entityField = field as GraphQLField<any, any>;
+        for (const returnType of getConnectEntityReturnTypes(field.type)) {
+          if (getTypeResolveReference(returnType)) {
+            continue;
+          }
           setTypeResolveReference(returnType, (reference, context, info) => {
             const args: Record<string, any> = {};
             for (const arg of entityField.args) {
