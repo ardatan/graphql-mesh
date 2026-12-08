@@ -150,6 +150,24 @@ describe('pubsub publish key helpers', () => {
     });
   });
 
+  it('replaces client-aliased scalar values with injected leaf sources', () => {
+    const schema = buildSchema(federationKeySdl, { assumeValid: true });
+    const productType = schema.getType('Product');
+    const prefix = PUBSUB_PUBLISH_KEY_ALIAS_PREFIX;
+    const metaAlias = encodePubSubPublishKeyAlias(prefix, 'Product', 'meta');
+    const materialized = materializeInjectedPubSubKeys(
+      {
+        // Client selected `meta: otherMeta` so response key `meta` holds otherMeta.
+        meta: { from: 'otherMeta' },
+        [metaAlias]: { from: 'meta' },
+      },
+      prefix,
+      PUBSUB_PUBLISH_TYPENAME_ALIAS,
+      { schema, outputType: productType as any },
+    ) as Record<string, unknown>;
+    expect(materialized.meta).toEqual({ from: 'meta' });
+  });
+
   it('preserves execution symbol annotations while stripping inject aliases', () => {
     const injectedAlias = productIdAlias();
     const marker = Symbol('object-subschema');

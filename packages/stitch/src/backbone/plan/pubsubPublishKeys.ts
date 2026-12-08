@@ -1010,10 +1010,16 @@ function materializeObjectRecord(
           typenameAlias,
         )
       : injectedValue;
-    out[fieldName] =
-      out[fieldName] === undefined
-        ? materializedInjected
-        : mergePreferIncoming(out[fieldName], materializedInjected);
+    // Leaf / custom scalar injects replace any client alias value (e.g. meta:
+    // otherMeta) instead of deep-merging plain JSON objects.
+    if (fieldDef && isLeafType(getNamedType(fieldDef.type))) {
+      out[fieldName] = materializedInjected;
+    } else {
+      out[fieldName] =
+        out[fieldName] === undefined
+          ? materializedInjected
+          : mergePreferIncoming(out[fieldName], materializedInjected);
+    }
   }
   return out;
 }

@@ -1,9 +1,13 @@
 import {
   getArgumentValues,
+  getDirectiveValues,
   getNamedType,
   getNullableType,
   getVariableValues,
+  GraphQLIncludeDirective,
+  GraphQLSkipDirective,
   isAbstractType,
+  isInterfaceType,
   isListType,
   isObjectType,
   Kind,
@@ -156,6 +160,62 @@ function resolvePublishTypename(value: unknown, typenameAlias: string): string |
   return undefined;
 }
 
+function selectionIsIncluded(
+  node: { directives?: readonly { name: { value: string } }[] },
+  variableValues: Record<string, unknown>,
+): boolean {
+  // GraphQL v17 getDirectiveValues expects the coerced variable envelope.
+  const vars = asGetArgumentValuesVariables(variableValues) as any;
+  const skip = getDirectiveValues(GraphQLSkipDirective, node as any, vars);
+  if (skip?.if === true) {
+    return false;
+  }
+  const include = getDirectiveValues(GraphQLIncludeDirective, node as any, vars);
+  if (include?.if === false) {
+    return false;
+  }
+  return true;
+}
+
+function typeConditionMatchesRuntime(
+  schema: GraphQLSchema,
+  typeConditionName: string | undefined,
+  runtimeTypename: string | undefined,
+): boolean {
+  if (!typeConditionName || runtimeTypename == null) {
+    return true;
+  }
+  if (typeConditionName === runtimeTypename) {
+    return true;
+  }
+  const conditionType = schema.getType(typeConditionName);
+  const runtimeType = schema.getType(runtimeTypename);
+  if (!conditionType || !runtimeType) {
+    return false;
+  }
+  if (
+    isAbstractType(conditionType) &&
+    (isObjectType(runtimeType) || isInterfaceType(runtimeType))
+  ) {
+    return schema.isSubType(conditionType, runtimeType);
+  }
+  return false;
+}
+
+function mergeProjectedObjects(existing: unknown, incoming: unknown): unknown {
+  if (
+    existing &&
+    incoming &&
+    typeof existing === 'object' &&
+    typeof incoming === 'object' &&
+    !Array.isArray(existing) &&
+    !Array.isArray(incoming)
+  ) {
+    return { ...(existing as Record<string, unknown>), ...(incoming as Record<string, unknown>) };
+  }
+  return incoming;
+}
+
 /**
  * Project an unkeyed publish payload to the client's selected subfields,
  * including merged field nodes and inline / named fragments.
@@ -164,6 +224,8 @@ function projectClientSelectedPayload(
   value: unknown,
   selections: readonly SelectionNode[] | undefined,
   fragments: Record<string, FragmentDefinitionNode>,
+  schema: GraphQLSchema,
+  variableValues: Record<string, unknown>,
   runtimeTypename?: string,
 ): unknown {
   if (value == null || !selections?.length) {
@@ -171,7 +233,14 @@ function projectClientSelectedPayload(
   }
   if (Array.isArray(value)) {
     return value.map(entry =>
-      projectClientSelectedPayload(entry, selections, fragments, runtimeTypename),
+      projectClientSelectedPayload(
+        entry,
+        selections,
+        fragments,
+        schema,
+        variableValues,
+        runtimeTypename,
+      ),
     );
   }
   if (typeof value !== 'object') {
@@ -181,6 +250,9 @@ function projectClientSelectedPayload(
   const out: Record<string, unknown> = {};
   const visit = (sels: readonly SelectionNode[]) => {
     for (const sel of sels) {
+      if (!selectionIsIncluded(sel, variableValues)) {
+        continue;
+      }
       if (sel.kind === Kind.FIELD) {
         if (sel.name.value.startsWith('__')) {
           continue;
@@ -190,11 +262,13 @@ function projectClientSelectedPayload(
           continue;
         }
         const child = record[key];
-        out[key] = sel.selectionSet
+        const projected = sel.selectionSet
           ? projectClientSelectedPayload(
               child,
               sel.selectionSet.selections,
               fragments,
+              schema,
+              variableValues,
               typeof child === 'object' &&
                 child &&
                 typeof (child as Record<string, unknown>).__typename === 'string'
@@ -202,14 +276,11 @@ function projectClientSelectedPayload(
                 : undefined,
             )
           : child;
+        out[key] = key in out ? mergeProjectedObjects(out[key], projected) : projected;
         continue;
       }
       if (sel.kind === Kind.INLINE_FRAGMENT) {
-        if (
-          sel.typeCondition &&
-          runtimeTypename != null &&
-          runtimeTypename !== sel.typeCondition.name.value
-        ) {
+        if (!typeConditionMatchesRuntime(schema, sel.typeCondition?.name.value, runtimeTypename)) {
           continue;
         }
         if (sel.selectionSet) {
@@ -222,11 +293,7 @@ function projectClientSelectedPayload(
         if (!frag?.selectionSet) {
           continue;
         }
-        if (
-          frag.typeCondition &&
-          runtimeTypename != null &&
-          runtimeTypename !== frag.typeCondition.name.value
-        ) {
+        if (!typeConditionMatchesRuntime(schema, frag.typeCondition?.name.value, runtimeTypename)) {
           continue;
         }
         visit(frag.selectionSet.selections);
@@ -245,11 +312,21 @@ function projectKeyedPublishPayload(
   fragments: Record<string, FragmentDefinitionNode>,
   outputType: GraphQLOutputType | undefined,
   schema: GraphQLSchema,
+  variableValues: Record<string, unknown>,
 ): unknown {
   if (Array.isArray(value)) {
     // Keep one event with the same list shape; pick keys per item typename.
     return value.map(entry =>
-      projectKeyedPublishPayload(meta, entry, injectCtx, fieldNodes, fragments, outputType, schema),
+      projectKeyedPublishPayload(
+        meta,
+        entry,
+        injectCtx,
+        fieldNodes,
+        fragments,
+        outputType,
+        schema,
+        variableValues,
+      ),
     );
   }
   const typename = resolvePublishTypename(value, injectCtx.typenameAlias);
@@ -278,7 +355,14 @@ function projectKeyedPublishPayload(
   const selections = fieldNodes?.flatMap(node => node.selectionSet?.selections ?? []) ?? [];
   // Unkeyed fallback: keep the client-selected shape so sibling inject/source
   // fields do not leak onto the bus.
-  const shaped = projectClientSelectedPayload(materialized, selections, fragments, typename);
+  const shaped = projectClientSelectedPayload(
+    materialized,
+    selections,
+    fragments,
+    schema,
+    variableValues,
+    typename,
+  );
   if (
     shaped &&
     typeof shaped === 'object' &&
@@ -336,6 +420,7 @@ function firePubSubPublish(
         fragments,
         outputType,
         schema,
+        (request.variables ?? {}) as Record<string, unknown>,
       );
     }
     const maybePromise = pubsub.publish(topic, payload);

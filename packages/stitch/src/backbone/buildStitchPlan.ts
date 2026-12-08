@@ -5988,14 +5988,6 @@ function planRootField(
   // same root field -> Parallel root Fetches (results deep-merged at execute).
   const contributing = partitions.filter(p => p.leafField || p.available.length > 0);
 
-  const meaningful = contributing.filter(
-    p =>
-      p.leafField ||
-      p.available.some(sel => !(sel.kind === Kind.FIELD && sel.name.value === '__typename')),
-  );
-  let usedPartitions = meaningful.length ? meaningful : contributing;
-
-  // Prefer owners that cover more of the client selection (override / provides).
   // Ignore gateway `@pubsubPublish` inject aliases / inject-only fragments so
   // key hydration cannot change which mutation owner wins a shared-root tie.
   const isInjectOnlySelection = (sel: SelectionNode): boolean => {
@@ -6013,6 +6005,19 @@ function planRootField(
     }
     return false;
   };
+  const isClientMeaningfulSelection = (sel: SelectionNode): boolean => {
+    if (isInjectOnlySelection(sel)) {
+      return false;
+    }
+    return !(sel.kind === Kind.FIELD && sel.name.value === '__typename');
+  };
+
+  const meaningful = contributing.filter(
+    p => p.leafField || p.available.some(isClientMeaningfulSelection),
+  );
+  let usedPartitions = meaningful.length ? meaningful : contributing;
+
+  // Prefer owners that cover more of the client selection (override / provides).
   const clientCoveredCount = (sels: readonly SelectionNode[]) =>
     sels.filter(sel => !isInjectOnlySelection(sel)).length;
   usedPartitions.sort((a, b) => clientCoveredCount(b.available) - clientCoveredCount(a.available));
