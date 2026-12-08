@@ -11,7 +11,7 @@ When HTTP mappings use `$batch` (path, `queryParams`, `body`, or header `value`)
 
 Type-level `$this` path templates (example: `GET: "/products/{$this.id}"`) stay N HTTP calls for N distinct refs. Mixing `$batch` with `$this`, field-level `$batch`, or keys absent from `selection` is rejected. `$batch` no longer falls back to `$this` when `vars.batch` is missing.
 
-`projectBatchVar` / `batchFieldPathsFromJsonSelection` live in `@graphql-mesh/json-selection`; stitch `@resolveTo` reuses them. Shared batch helpers also live there: dangerous-key-aware `deepGetPath`, `stableBatchArgsIdentity`, `BatchSettings` / `BatchSettingsInput` / `chunkByMaxSize` / `validateBatchMaxSize`, and `collectConnectHttpMappingStrings` (Connect detect + composition validate). Stitch `@resolveTo` has no `batch.maxSize` yet (BatchFetch still sends one subgraph call per group); adopting the shared settings there is a follow-up. OData `POST /$batch` coalescing is unchanged.
+`projectBatchVar` / `batchFieldPathsFromJsonSelection` live in `@graphql-mesh/json-selection`; stitch `@resolveTo` reuses them. Shared batch helpers also live there: dangerous-key-aware `deepGetPath`, `stableBatchArgsIdentity`, `BatchSettings` / `chunkByMaxSize` / `validateBatchMaxSize`, and `collectConnectHttpMappingStrings` (Connect detect + composition validate). `BatchSettingsInput` is defined with the other Mesh `@connect` inputs in `@graphql-mesh/transport-connect`. Stitch `@resolveTo` has no `batch.maxSize` yet (BatchFetch still sends one subgraph call per group); adopting the shared settings there is a follow-up. OData `POST /$batch` coalescing is unchanged.
 
 ### Migration
 

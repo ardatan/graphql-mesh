@@ -1,18 +1,7 @@
-import { GraphQLInputObjectType, GraphQLInt } from 'graphql';
-
 /** Shared `$batch` settings (`@connect(batch:)` and future `@resolveTo` adoption). */
 export type BatchSettings = {
   maxSize?: number | null;
 };
-
-/** Shared `BatchSettings` input (`maxSize` chunks items per batch call). */
-export const BatchSettingsInput = new GraphQLInputObjectType({
-  name: 'BatchSettings',
-  fields: {
-    /** Max items per batch call; excess items become additional requests. */
-    maxSize: { type: GraphQLInt },
-  },
-});
 
 /**
  * Validate `batch.maxSize` when present. Returns an error message, or
