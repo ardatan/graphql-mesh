@@ -15,7 +15,7 @@ import {
   DIRECTIVES,
   PROTOCOLS,
 } from '../src/components/v2-directive-ref-terms.mjs';
-import { rewriteInternalLinks, rewriteInternalUrl } from './generate-llm-docs.mjs';
+import { copySkillTree, rewriteInternalLinks, rewriteInternalUrl } from './generate-llm-docs.mjs';
 import { remarkKeepFileLinks } from './remark-keep-file-links.mjs';
 
 const PROD_BASE = 'https://graphql-mesh.dev';
@@ -469,6 +469,12 @@ test('published skills keep shell commands runnable and document the Router 2.15
     const body = fs.readFileSync(path.join(skillsDir, name, 'SKILL.md'), 'utf8');
     assert.doesNotMatch(body, /< \w[\w-]* >/, `${name} has a spaced placeholder like "< name >"`);
     assert.match(body, /^name: .+\n(?:description: [\s\S]+?)---/m, `${name} needs frontmatter`);
+    assert.match(
+      body,
+      /metadata:\n\s+version: ['"]\d+\.\d+\.\d+['"]/m,
+      `${name} needs metadata.version`,
+    );
+    assert.match(body, /Use\s+this skill when:/, `${name} needs activation triggers`);
   }
 
   const router = fs.readFileSync(
@@ -483,6 +489,52 @@ test('published skills keep shell commands runnable and document the Router 2.15
     'utf8',
   );
   assert.match(hive, /If it is registered, continue/);
+});
+
+test('scenario skills ship validation and troubleshooting references; directive-first ships depth refs', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const skillsDir = path.resolve(__dirname, '../skills');
+  const scenarioSkills = [
+    'mesh-v2-migration',
+    'mesh-v2-publish-apollo-graphos',
+    'mesh-v2-publish-hive-console',
+    'mesh-v2-hive-external-composition',
+    'mesh-v2-serve-apollo-router',
+    'mesh-v2-serve-hive-gateway',
+  ];
+  for (const name of scenarioSkills) {
+    assert.ok(
+      fs.existsSync(path.join(skillsDir, name, 'references', 'validation.md')),
+      `${name} missing references/validation.md`,
+    );
+    assert.ok(
+      fs.existsSync(path.join(skillsDir, name, 'references', 'troubleshooting.md')),
+      `${name} missing references/troubleshooting.md`,
+    );
+  }
+  for (const ref of ['selection-and-binders.md', 'entity-patterns.md', 'compose-errors.md']) {
+    assert.ok(
+      fs.existsSync(path.join(skillsDir, 'mesh-v2-directive-first', 'references', ref)),
+      `mesh-v2-directive-first missing references/${ref}`,
+    );
+  }
+});
+
+test('copySkillTree publishes SKILL.md and references/ together', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const skillsDir = path.resolve(__dirname, '../skills');
+  const tmpRoot = fs.mkdtempSync(path.join(path.resolve(__dirname, '..'), '.tmp-skill-copy-'));
+  try {
+    const src = path.join(skillsDir, 'mesh-v2-directive-first');
+    const dest = path.join(tmpRoot, 'mesh-v2-directive-first');
+    copySkillTree(src, dest);
+    assert.ok(fs.existsSync(path.join(dest, 'SKILL.md')));
+    assert.ok(fs.existsSync(path.join(dest, 'references', 'selection-and-binders.md')));
+    assert.ok(fs.existsSync(path.join(dest, 'references', 'entity-patterns.md')));
+    assert.ok(fs.existsSync(path.join(dest, 'references', 'compose-errors.md')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
 
 test('hover reference dictionary terms all have plain-ASCII descriptions and valid target pages and anchors', () => {

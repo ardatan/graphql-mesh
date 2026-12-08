@@ -268,6 +268,19 @@ function writeMarkdownTwin(file, route, knownRoutes) {
   return { route, title, description };
 }
 
+/**
+ * Copy one skill directory tree (SKILL.md plus optional references/, scripts/, templates/).
+ * Requires SKILL.md at the skill root.
+ */
+export function copySkillTree(skillSourceDir, destSkillDir) {
+  const skillFile = path.join(skillSourceDir, 'SKILL.md');
+  if (!fs.existsSync(skillFile)) {
+    throw new Error(`Missing SKILL.md in ${skillSourceDir}`);
+  }
+  fs.rmSync(destSkillDir, { recursive: true, force: true });
+  fs.cpSync(skillSourceDir, destSkillDir, { recursive: true });
+}
+
 function copySkills() {
   const published = [];
   const publicSkillsRoot = path.join(publicRoot, 'skills');
@@ -276,11 +289,11 @@ function copySkills() {
   if (!fs.existsSync(skillsRoot)) return published;
   for (const entry of fs.readdirSync(skillsRoot, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const skillFile = path.join(skillsRoot, entry.name, 'SKILL.md');
+    const skillDir = path.join(skillsRoot, entry.name);
+    const skillFile = path.join(skillDir, 'SKILL.md');
     if (!fs.existsSync(skillFile)) continue;
-    const dest = path.join(publicSkillsRoot, entry.name, 'SKILL.md');
-    ensureDir(dest);
-    fs.copyFileSync(skillFile, dest);
+    const destDir = path.join(publicSkillsRoot, entry.name);
+    copySkillTree(skillDir, destDir);
     published.push({
       name: entry.name,
       url: `${siteUrl}/skills/${entry.name}/SKILL.md`,

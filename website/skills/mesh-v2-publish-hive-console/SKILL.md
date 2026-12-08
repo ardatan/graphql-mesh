@@ -2,12 +2,24 @@
 name: mesh-v2-publish-hive-console
 description: >-
   Check and publish GraphQL Mesh subgraph SDL files to Hive Console using @graphql-hive/cli (hive
-  schema:check and hive schema:publish), aligning --url with how subgraphs run. Use when publishing
-  GraphQL or Mesh subgraphs to Hive Console; if Connectors are present, Hive Console external
-  composition must be registered first (mesh-v2-hive-external-composition).
+  schema:check and hive schema:publish), aligning --url with how subgraphs run. Use this skill when:
+  (1) publishing GraphQL or Mesh subgraphs to Hive Console, (2) running hive schema:check before
+  publish, (3) Connectors are present and Hive external composition must be confirmed first, (4)
+  debugging Hive check/publish failures for Mesh SDL.
+metadata:
+  version: '1.1.0'
 ---
 
 # GraphQL Mesh: publish to Hive Console
+
+## Process
+
+- [ ] Step 1: Collect Hive target, token, gateway target, and subgraph list
+- [ ] Step 2: If Connectors are present, confirm external composition is registered
+- [ ] Step 3: Emit SDL and confirm `@composeDirective` pairs for non-Connect Mesh directives
+- [ ] Step 4: Run `hive schema:check`, then `hive schema:publish`
+- [ ] Step 5: Follow [validation](references/validation.md); use
+      [troubleshooting](references/troubleshooting.md) on failure
 
 ## Goal
 
@@ -81,18 +93,18 @@ pnpm exec hive schema:publish \
   <schema-file>
 ```
 
-## Verification
+## ALWAYS / NEVER / PREFER
 
-- Confirm `hive schema:check` and `hive schema:publish` exit `0` and report a valid composed
-  supergraph in Hive Console.
-- Continue to `mesh-v2-serve-hive-gateway` or `mesh-v2-serve-apollo-router` with a Hive CDN access
-  token (`HIVE_CDN_ENDPOINT` and `HIVE_CDN_KEY`).
+- ALWAYS confirm external composition before publishing Connectors to Hive Console
+- ALWAYS keep `HIVE_TOKEN` in the environment; never print or commit it
+- NEVER bypass failing schema checks
+- NEVER guess Hive target names, service names, or production subgraph URLs
+- PREFER continuing to `mesh-v2-serve-hive-gateway` or `mesh-v2-serve-apollo-router` after publish
 
-## Guardrails
+## Reference files
 
-- Never print, echo, log, or commit `HIVE_TOKEN` or any secret/token.
-- Never guess Hive target names, service names, or production subgraph URLs; ask for missing inputs.
-- Never bypass failing schema checks.
+- [Validation](references/validation.md)
+- [Troubleshooting](references/troubleshooting.md)
 
 ## Docs to fetch
 

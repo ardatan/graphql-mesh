@@ -36,27 +36,39 @@ installing a skill; use `llms.txt` only as a catalog.
 
 ## Install into a project
 
-Copy a skill into the directory your agent reads (names vary by tool), for example `.agents/skills/`
-(many agents) or `.cursor/skills/` (one IDE layout):
+Copy a skill directory into the folder your agent reads (names vary by tool), for example
+`.agents/skills/` (many agents) or `.cursor/skills/` (one IDE layout). Each skill ships `SKILL.md`
+plus optional `references/` files; install the whole tree so relative links resolve.
 
 ```bash
 # Production origin (override with a PR preview origin when testing previews)
 MESH_DOCS_BASE_URL=https://graphql-mesh.dev
 
-mkdir -p .agents/skills/mesh-v2-directive-first
-curl -fsSL "$MESH_DOCS_BASE_URL/skills/mesh-v2-directive-first/SKILL.md" \
-  -o .agents/skills/mesh-v2-directive-first/SKILL.md
+install_skill() {
+  local name="$1"
+  shift
+  mkdir -p ".agents/skills/$name/references"
+  curl -fsSL "$MESH_DOCS_BASE_URL/skills/$name/SKILL.md" \
+    -o ".agents/skills/$name/SKILL.md"
+  for ref in "$@"; do
+    curl -fsSL "$MESH_DOCS_BASE_URL/skills/$name/references/$ref" \
+      -o ".agents/skills/$name/references/$ref"
+  done
+}
 
-mkdir -p .agents/skills/mesh-v2-migration
-curl -fsSL "$MESH_DOCS_BASE_URL/skills/mesh-v2-migration/SKILL.md" \
-  -o .agents/skills/mesh-v2-migration/SKILL.md
+install_skill mesh-v2-directive-first \
+  selection-and-binders.md entity-patterns.md compose-errors.md
+
+install_skill mesh-v2-migration validation.md troubleshooting.md
 ```
 
 Set `MESH_DOCS_BASE_URL` to the docs origin (`https://graphql-mesh.dev` in production, or a PR
-preview origin).
+preview origin). Other scenario skills follow the same pattern with their `validation.md` and
+`troubleshooting.md` references.
 
 Or use **Copy prompt for agent** on the docs page that matches the work -- the prompt includes that
-page's Markdown twin plus the relevant skill URLs.
+page's Markdown twin plus the relevant skill URLs. Agents can also fetch linked `references/` files
+on demand from the same `/skills/<name>/` URL path.
 
 ## Related
 

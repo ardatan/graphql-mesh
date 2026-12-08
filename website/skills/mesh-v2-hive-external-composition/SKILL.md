@@ -4,10 +4,24 @@ description: >-
   Deploy @graphql-mesh/hive-external-composition (Docker, npm/Node.js, Cloudflare Workers, Bun,
   Azure Functions, or GCP) and register its /compose endpoint in Hive Console so Hive can compose
   GraphQL Mesh subgraphs using Connectors. Temporary workaround until Hive Console supports
-  Connectors natively.
+  Connectors natively. Use this skill when: (1) Hive Console must compose Mesh Connectors subgraphs,
+  (2) deploying the Mesh external composition service, (3) registering or testing the /compose
+  endpoint in Hive Console, (4) debugging health checks or signature verification for external
+  composition.
+metadata:
+  version: '1.1.0'
 ---
 
 # GraphQL Mesh: Hive Console external composition
+
+## Process
+
+- [ ] Step 1: Confirm package/image availability (unpublished builds must stop clearly)
+- [ ] Step 2: Collect runtime, public HTTPS base URL, and `SECRET`
+- [ ] Step 3: Deploy the selected runtime behind HTTPS on a standard port for Hive Cloud
+- [ ] Step 4: Register `<base-url>/compose` and `SECRET` in Hive Console; click Test
+- [ ] Step 5: Follow [validation](references/validation.md); use
+      [troubleshooting](references/troubleshooting.md) on failure
 
 ## Important notices
 
@@ -80,17 +94,19 @@ docker run -d \
    - Enter the exact `SECRET` value used by the service.
    - Save and click **Test**.
 
-## Verification
+## ALWAYS / NEVER / PREFER
 
-- `curl <base-url>/health` returns HTTP `200` with `{"status":"ok"}`.
-- Clicking **Test** in Hive Console succeeds (reachability and `x-hive-signature-256` verified).
-- Continue to `mesh-v2-publish-hive-console` to check and publish subgraphs.
+- ALWAYS stop clearly when the package or image is unpublished
+- ALWAYS keep `SECRET` in env or a secret manager
+- NEVER print, echo, log, or commit `SECRET` or any Hive token
+- NEVER hardcode `SECRET` in `wrangler.jsonc`, Dockerfiles, source files, or git commits
+- NEVER guess the hosting runtime or public hostname
+- PREFER Docker or Node/Bun for very large supergraphs over Workers memory limits
 
-## Guardrails
+## Reference files
 
-- Never print, echo, log, or commit `SECRET` or any Hive token.
-- Never hardcode `SECRET` in `wrangler.jsonc`, Dockerfiles, source files, or git commits.
-- Never guess the hosting runtime or public hostname; ask for missing inputs.
+- [Validation](references/validation.md)
+- [Troubleshooting](references/troubleshooting.md)
 
 ## Docs to fetch
 

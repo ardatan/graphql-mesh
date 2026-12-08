@@ -4,10 +4,24 @@ description: >-
   Serve a GraphQL Mesh supergraph with Apollo Router using Apollo GraphOS Uplink, Hive Console CDN
   (custom Apollo Router build / hive-apollo-router-plugin), or a local supergraph file, including
   hosting non-Connect Mesh subgraphs via Serve Subgraph and matching published subgraph URLs. Use
-  when configuring or running Apollo Router with Mesh subgraphs.
+  this skill when: (1) configuring or running Apollo Router with Mesh subgraphs, (2) choosing
+  GraphOS, Hive CDN, or a local supergraph file as the source, (3) hosting non-Connect Mesh
+  subgraphs via Serve Subgraph for Router, (4) debugging Router startup or subgraph routing with
+  Mesh SDL.
+metadata:
+  version: '1.1.0'
 ---
 
 # GraphQL Mesh: serve with Apollo Router
+
+## Process
+
+- [ ] Step 1: Collect supergraph source, listen address, and subgraph kinds/URLs
+- [ ] Step 2: Host every non-Connect Mesh subgraph via Serve Subgraph (or switch to Hive Gateway)
+- [ ] Step 3: Align published or composed URLs with live subgraph endpoints
+- [ ] Step 4: Write `router.yaml` and start Router for the chosen source
+- [ ] Step 5: Follow [validation](references/validation.md); use
+      [troubleshooting](references/troubleshooting.md) on failure
 
 ## Goal
 
@@ -93,17 +107,18 @@ docker run -p 4000:4000 \
 ./router --config ./router.yaml --supergraph supergraph.graphql
 ```
 
-## Verification
+## ALWAYS / NEVER / PREFER
 
-- Send a test GraphQL query to `http://<listen-address>/` exercising Connect fields and any GraphQL
-  or Serve Subgraph fields, confirming HTTP `200` and no subgraph routing errors.
+- ALWAYS host non-Connect Mesh subgraphs via Serve Subgraph when using Apollo Router
+- ALWAYS keep secrets in the environment; never print them
+- NEVER point Apollo Router directly at unserved non-Connect Mesh directives
+- NEVER guess subgraph URLs, graph refs, or CDN endpoints
+- PREFER `mesh-v2-serve-hive-gateway` when many Mesh protocol transports should run in-process
 
-## Guardrails
+## Reference files
 
-- Never print, echo, log, or commit `APOLLO_KEY`, `HIVE_CDN_KEY`, `HIVE_TOKEN`, or any secret.
-- Never point Apollo Router directly at unserved non-Connect Mesh directives; always serve them via
-  Serve Subgraph or use `mesh-v2-serve-hive-gateway` instead.
-- Never guess subgraph URLs, graph refs, or CDN endpoints; ask for missing inputs.
+- [Validation](references/validation.md)
+- [Troubleshooting](references/troubleshooting.md)
 
 ## Docs to fetch
 

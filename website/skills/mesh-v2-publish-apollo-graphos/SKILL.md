@@ -3,10 +3,25 @@ name: mesh-v2-publish-apollo-graphos
 description: >-
   Check and publish GraphQL Mesh subgraph SDL files to Apollo GraphOS using Rover (rover subgraph
   check and rover subgraph publish), aligning --routing-url with how each subgraph is served
-  (GraphQL, Connect-only, or Serve Subgraph). Use when publishing Mesh subgraphs to Apollo GraphOS.
+  (GraphQL, Connect-only, or Serve Subgraph). Use this skill when: (1) publishing Mesh subgraphs to
+  Apollo GraphOS, (2) running rover subgraph check before publish, (3) aligning routing URLs for
+  GraphQL, Connect-only, or Serve Subgraph peers, (4) debugging GraphOS publish or composition
+  failures for Mesh SDL.
+metadata:
+  version: '1.1.0'
 ---
 
 # GraphQL Mesh: publish to Apollo GraphOS
+
+## Process
+
+- [ ] Step 1: Collect inputs (graph ref, subgraph list, kinds, routing URLs)
+- [ ] Step 2: Emit subgraph SDL from `mesh.config.ts` when needed
+- [ ] Step 3: Validate Mesh-specific requirements (Connect versions, Serve Subgraph peers)
+- [ ] Step 4: Optional local `rover supergraph compose`
+- [ ] Step 5: `rover subgraph check`, then `rover subgraph publish`
+- [ ] Step 6: Follow [validation](references/validation.md); use
+      [troubleshooting](references/troubleshooting.md) on failure
 
 ## Goal
 
@@ -78,17 +93,18 @@ rover subgraph publish "$APOLLO_GRAPH_REF" \
   --routing-url <routingUrl>
 ```
 
-## Verification
+## ALWAYS / NEVER / PREFER
 
-- Confirm every `rover subgraph check` and `rover subgraph publish` exits `0` and reports a composed
-  supergraph with no composition errors.
-- Continue to `mesh-v2-serve-apollo-router` (or `mesh-v2-serve-hive-gateway`) to serve from GraphOS.
+- ALWAYS keep `APOLLO_KEY` in the environment; never print or commit it
+- ALWAYS match `--routing-url` to the live Serve Subgraph or GraphQL URL
+- NEVER guess graph refs, subgraph names, or production routing URLs
+- PREFER local `rover supergraph compose` when iterating on multiple subgraphs
+- PREFER continuing to `mesh-v2-serve-apollo-router` or `mesh-v2-serve-hive-gateway` after publish
 
-## Guardrails
+## Reference files
 
-- Never print, echo, log, or commit `APOLLO_KEY` or any secret/token.
-- Never hardcode credentials into `supergraph.yaml`, scripts, or CI workflows.
-- Never guess graph refs, subgraph names, or production routing URLs; ask for missing inputs.
+- [Validation](references/validation.md)
+- [Troubleshooting](references/troubleshooting.md)
 
 ## Docs to fetch
 

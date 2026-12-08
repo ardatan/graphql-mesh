@@ -3,10 +3,24 @@ name: mesh-v2-serve-hive-gateway
 description: >-
   Configure and run Hive Gateway (@graphql-hive/gateway) to serve a GraphQL Mesh supergraph from
   Hive Console CDN, Apollo GraphOS Uplink, or a local supergraph file, matching published subgraph
-  URLs and Node/CLI or serverless transports. Use when serving a Mesh supergraph on Hive Gateway.
+  URLs and Node/CLI or serverless transports. Use this skill when: (1) serving a Mesh supergraph on
+  Hive Gateway, (2) wiring Hive CDN, Apollo GraphOS, or a local supergraph file as the source, (3)
+  installing Mesh transport packages stamped in the supergraph, (4) debugging Hive Gateway startup
+  or subgraph transport issues.
+metadata:
+  version: '1.1.0'
 ---
 
 # GraphQL Mesh: serve with Hive Gateway
+
+## Process
+
+- [ ] Step 1: Collect supergraph source, runtime target, transports, and secrets
+- [ ] Step 2: Install `@graphql-hive/gateway` plus required `@graphql-mesh/transport-*` packages
+- [ ] Step 3: Align publish/compose URLs and Connect external composition when needed
+- [ ] Step 4: Configure and start Hive Gateway for the chosen source
+- [ ] Step 5: Follow [validation](references/validation.md); use
+      [troubleshooting](references/troubleshooting.md) on failure
 
 ## Goal
 
@@ -113,18 +127,18 @@ pnpm exec hive-gateway supergraph "$APOLLO_GRAPH_REF" \
 pnpm exec hive-gateway supergraph ./supergraph.graphql
 ```
 
-## Verification
+## ALWAYS / NEVER / PREFER
 
-- Send a sample GraphQL query to `http://localhost:4000/graphql` exercising every configured
-  subgraph (GraphQL, Connect, and Mesh transport subgraphs) and confirm HTTP `200` with expected
-  data.
+- ALWAYS install every transport package stamped in the supergraph
+- ALWAYS keep CDN and GraphOS secrets in the environment
+- NEVER hardcode credentials into `gateway.config.ts`, scripts, or commits
+- NEVER guess CDN endpoints, graph refs, subgraph URLs, or required transport packages
+- PREFER Hive Gateway when the supergraph includes non-Connect Mesh protocols in-process
 
-## Guardrails
+## Reference files
 
-- Never print, echo, log, or commit `HIVE_CDN_KEY`, `APOLLO_KEY`, or any secret/token.
-- Never hardcode credentials into `gateway.config.ts`, scripts, or commits.
-- Never guess CDN endpoints, graph refs, subgraph URLs, or required transport packages; ask for
-  missing inputs.
+- [Validation](references/validation.md)
+- [Troubleshooting](references/troubleshooting.md)
 
 ## Docs to fetch
 
