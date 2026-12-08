@@ -1360,10 +1360,7 @@ function expandAbstractSelectionsForSubschema(
       });
       return;
     }
-    if (
-      multiCandidate &&
-      !memberPresentOnAllCandidates(parentTypeName, concreteName, candidates)
-    ) {
+    if (multiCandidate && !memberPresentOnAllCandidates(parentTypeName, concreteName, candidates)) {
       return;
     }
     const nested = partitionSelectionsForSubschema(
@@ -1922,13 +1919,79 @@ function isEntityMergedType(merged: StitchingInfo['mergedTypes'][string] | undef
 }
 
 /**
+ * Whether `source` can supply the entity key required to hop to `target`
+ * (same test the delegation planner uses for proxiable targets).
+ */
+function sourceCanSupplyTargetEntityKey(
+  merged: NonNullable<StitchingInfo['mergedTypes'][string]>,
+  source: Subschema,
+  target: Subschema,
+): boolean {
+  const entrySels = merged.entryPointSelectionSets?.get(target);
+  if (entrySels != null && entrySels.length > 0) {
+    return entrySels.some(ss => sourceTypeContainsSelectionSet(merged.typeName, source, ss));
+  }
+  const selectionSet = merged.selectionSets.get(target);
+  if (selectionSet == null) {
+    return true;
+  }
+  return sourceTypeContainsSelectionSet(merged.typeName, source, selectionSet);
+}
+
+function sourceTypeContainsSelectionSet(
+  typeName: string,
+  source: Subschema,
+  selectionSet: SelectionSetNode,
+): boolean {
+  const type = source.transformedSchema.getType(typeName) ?? source.schema.getType(typeName);
+  if (type == null || (!isObjectType(type) && !isInterfaceType(type) && !isUnionType(type))) {
+    return false;
+  }
+  return compositeTypeContainsSelectionSet(type, selectionSet);
+}
+
+function compositeTypeContainsSelectionSet(
+  type: GraphQLObjectType | GraphQLInterfaceType | GraphQLUnionType,
+  selectionSet: SelectionSetNode,
+): boolean {
+  const fields = isUnionType(type)
+    ? Object.assign(Object.create(null), ...type.getTypes().map(member => member.getFields()))
+    : type.getFields();
+  for (const selection of selectionSet.selections) {
+    if (selection.kind === Kind.FIELD) {
+      const field = fields[selection.name.value];
+      if (field == null) {
+        return false;
+      }
+      if (selection.selectionSet != null) {
+        const nested = getNamedType(field.type);
+        if (!isObjectType(nested) && !isInterfaceType(nested) && !isUnionType(nested)) {
+          return false;
+        }
+        if (!compositeTypeContainsSelectionSet(nested, selection.selectionSet)) {
+          return false;
+        }
+      }
+    } else if (
+      selection.kind === Kind.INLINE_FRAGMENT &&
+      (selection.typeCondition == null || selection.typeCondition.name.value === type.name)
+    ) {
+      if (!compositeTypeContainsSelectionSet(type, selection.selectionSet)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
  * Refine shareable-path candidates while descending `parentType.fieldName`.
  *
  * - Non-entity parents: keep `prev` (protects simple partial-union).
  * - `uniqueFields`: collapse to that owner (q4 `bWrapper` → B).
  * - `nonUniqueFields` under an entity: re-expand to every shareable owner
- *   reachable from `prev` via continue-here or `_entities` targets (q0/q1
- *   `Container.wrapper` / `Wrapper.actions` → {A,B}).
+ *   reachable from `prev` via continue-here or `_entities` targets that the
+ *   source can key (q0/q1 `Container.wrapper` / `Wrapper.actions` → {A,B}).
  */
 function refinePathCandidates(
   stitchingInfo: StitchingInfo,
@@ -1954,7 +2017,7 @@ function refinePathCandidates(
       next.add(source);
     }
     for (const target of merged.targetSubschemas.get(source) ?? []) {
-      if (nonUnique.includes(target)) {
+      if (nonUnique.includes(target) && sourceCanSupplyTargetEntityKey(merged, source, target)) {
         next.add(target);
       }
     }
@@ -1984,15 +2047,12 @@ function memberPresentUnderParentOnSubschema(
   memberName: string,
 ): boolean {
   const parent =
-    subschema.transformedSchema.getType(parentTypeName) ??
-    subschema.schema.getType(parentTypeName);
+    subschema.transformedSchema.getType(parentTypeName) ?? subschema.schema.getType(parentTypeName);
   if (isUnionType(parent)) {
     return parent.getTypes().some(t => t.name === memberName);
   }
   if (isInterfaceType(parent)) {
-    return subschema.transformedSchema
-      .getPossibleTypes(parent)
-      .some(t => t.name === memberName);
+    return subschema.transformedSchema.getPossibleTypes(parent).some(t => t.name === memberName);
   }
   return typePresentOnSubschema(subschema, memberName);
 }
@@ -2544,15 +2604,85 @@ function partitionSelectionsForSubschema(
               if (!isObjectType(concrete) || !implNames.has(concrete.name)) {
                 continue;
               }
-              const exclusive = !memberPresentOnAllCandidates(
-                typeName,
-                concrete.name,
-                candidates,
-              );
+              const exclusive = !memberPresentOnAllCandidates(typeName, concrete.name, candidates);
               const onThis =
                 typePresentOnSubschema(subschema, concrete.name) ||
                 (isUnionType(parentType) &&
                   parentType.getTypes().some(t => t.name === concrete.name));
+              if (exclusive) {
+                if (onThis) {
+                  available.push({
+                    kind: Kind.INLINE_FRAGMENT,
+                    typeCondition: {
+                      kind: Kind.NAMED_TYPE,
+                      name: { kind: Kind.NAME, value: concrete.name },
+                    },
+                    directives: selection.directives,
+                    selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                  });
+                }
+                continue;
+              }
+              const nested = partitionSelectionsForSubschema(
+                subschema,
+                concrete.name,
+                selection.selectionSet,
+                fragments,
+                planCtx,
+                providedFieldNames,
+                stitchingInfo,
+                gatewaySchema,
+                providesOrigin,
+                candidates,
+              );
+              if (nested.available.length) {
+                available.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: selection.directives,
+                  selectionSet: selectionSetOf(nested.available),
+                });
+              }
+              if (nested.unavailable.length) {
+                unavailable.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: selection.directives,
+                  selectionSet: selectionSetOf(nested.unavailable),
+                });
+              }
+            }
+            continue;
+          }
+        }
+        const unionCond = isUnionType(condType) ? condType : isUnionType(gwCond) ? gwCond : null;
+        // Multi-candidate shareable path: expand nested union conditions onto
+        // object members shared with the parent union so nested intersection
+        // selections (e.g. Other → Common.tag) are not dropped wholesale.
+        if (multiCandidate && parentIsUnion && unionCond != null && typeCondition !== typeName) {
+          const unionParent = isUnionType(parentType)
+            ? parentType
+            : isUnionType(gwParent)
+              ? gwParent
+              : null;
+          if (unionParent != null) {
+            const condMembers = new Set(unionCond.getTypes().map(t => t.name));
+            for (const concrete of unionParent.getTypes()) {
+              if (!isObjectType(concrete) || !condMembers.has(concrete.name)) {
+                continue;
+              }
+              const exclusive = !memberPresentOnAllCandidates(typeName, concrete.name, candidates);
+              const onThis = memberPresentUnderParentOnSubschema(
+                subschema,
+                typeName,
+                concrete.name,
+              );
               if (exclusive) {
                 if (onThis) {
                   available.push({
@@ -2612,13 +2742,16 @@ function partitionSelectionsForSubschema(
           parentIsUnion &&
           typeCondition !== typeName &&
           ifaceCond == null &&
+          unionCond == null &&
           !memberPresentOnAllCandidates(typeName, typeCondition, candidates);
         if (typeOnSubschema) {
           if (exclusiveUnionMember) {
-            available.push({
-              ...selection,
-              selectionSet: selectionSetOf([TYPENAME_FIELD]),
-            });
+            if (memberPresentUnderParentOnSubschema(subschema, typeName, typeCondition)) {
+              available.push({
+                ...selection,
+                selectionSet: selectionSetOf([TYPENAME_FIELD]),
+              });
+            }
             continue;
           }
           const nested = partitionSelectionsForSubschema(
@@ -2673,10 +2806,7 @@ function partitionSelectionsForSubschema(
           gatewaySchema != null
         ) {
           const impl = new Set(gatewaySchema.getPossibleTypes(gwCond).map(t => t.name));
-          const spreadDirsGw = [
-            ...(fragment.directives ?? []),
-            ...(selection.directives ?? []),
-          ];
+          const spreadDirsGw = [...(fragment.directives ?? []), ...(selection.directives ?? [])];
           for (const concrete of parentType.getTypes()) {
             if (!isObjectType(concrete) || !impl.has(concrete.name)) {
               continue;
@@ -2775,15 +2905,93 @@ function partitionSelectionsForSubschema(
               if (!isObjectType(concrete) || !implNames.has(concrete.name)) {
                 continue;
               }
-              const exclusive = !memberPresentOnAllCandidates(
-                typeName,
-                concrete.name,
-                candidates,
-              );
+              const exclusive = !memberPresentOnAllCandidates(typeName, concrete.name, candidates);
               const onThis =
                 typePresentOnSubschema(subschema, concrete.name) ||
                 (isUnionType(parentType) &&
                   parentType.getTypes().some(t => t.name === concrete.name));
+              if (exclusive) {
+                if (onThis) {
+                  available.push({
+                    kind: Kind.INLINE_FRAGMENT,
+                    typeCondition: {
+                      kind: Kind.NAMED_TYPE,
+                      name: { kind: Kind.NAME, value: concrete.name },
+                    },
+                    directives: spreadDirs,
+                    selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                  });
+                }
+                continue;
+              }
+              const nested = partitionSelectionsForSubschema(
+                subschema,
+                concrete.name,
+                fragment.selectionSet,
+                fragments,
+                planCtx,
+                providedFieldNames,
+                stitchingInfo,
+                gatewaySchema,
+                providesOrigin,
+                candidates,
+              );
+              if (nested.available.length) {
+                available.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: spreadDirs,
+                  selectionSet: selectionSetOf(nested.available),
+                });
+              }
+              if (nested.unavailable.length) {
+                unavailable.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: spreadDirs,
+                  selectionSet: selectionSetOf(nested.unavailable),
+                });
+              }
+            }
+            continue;
+          }
+        }
+        const unionCondSpread = isUnionType(condType)
+          ? condType
+          : isUnionType(gwCond)
+            ? gwCond
+            : null;
+        // Multi-candidate shareable path: expand nested union spreads onto
+        // object members shared with the parent union.
+        if (
+          multiCandidate &&
+          parentIsUnionSpread &&
+          unionCondSpread != null &&
+          typeCondition !== typeName
+        ) {
+          const unionParent = isUnionType(parentType)
+            ? parentType
+            : isUnionType(gwParentSpread)
+              ? gwParentSpread
+              : null;
+          if (unionParent != null) {
+            const condMembers = new Set(unionCondSpread.getTypes().map(t => t.name));
+            for (const concrete of unionParent.getTypes()) {
+              if (!isObjectType(concrete) || !condMembers.has(concrete.name)) {
+                continue;
+              }
+              const exclusive = !memberPresentOnAllCandidates(typeName, concrete.name, candidates);
+              const onThis = memberPresentUnderParentOnSubschema(
+                subschema,
+                typeName,
+                concrete.name,
+              );
               if (exclusive) {
                 if (onThis) {
                   available.push({
@@ -2841,8 +3049,12 @@ function partitionSelectionsForSubschema(
           parentIsUnionSpread &&
           typeCondition !== typeName &&
           ifaceCondSpread == null &&
+          unionCondSpread == null &&
           !memberPresentOnAllCandidates(typeName, typeCondition, candidates);
-        if (exclusiveUnionMemberSpread && typePresentOnSubschema(subschema, typeCondition)) {
+        if (
+          exclusiveUnionMemberSpread &&
+          memberPresentUnderParentOnSubschema(subschema, typeName, typeCondition)
+        ) {
           available.push({
             kind: Kind.INLINE_FRAGMENT,
             typeCondition: fragment.typeCondition,
