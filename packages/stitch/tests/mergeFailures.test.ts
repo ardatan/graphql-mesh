@@ -1,7 +1,7 @@
-import { graphql, GraphQLError, GraphQLSchema } from 'graphql';
+import { buildSchema, graphql, GraphQLError, GraphQLSchema } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { stitchSchemas } from '@graphql-tools/stitch';
-import { assertSome, type ExecutionResult } from '@graphql-tools/utils';
+import { assertSome, type ExecutionResult, type Executor } from '@graphql-tools/utils';
 
 describe('merge failures', () => {
   const firstSchema = makeExecutableSchema({
@@ -265,6 +265,97 @@ describe('merge failures', () => {
             manufacturer: null,
           },
         ],
+      },
+      errors: [
+        {
+          message: 'Record not found',
+          path: ['products', 0, 'manufacturer', 'name'],
+          extensions: { code: 'NOT_FOUND' },
+        },
+      ],
+    });
+  });
+
+  test('preserves extensions from plain formatted list-slot errors', async () => {
+    // Custom executors may return GraphQLFormattedError-shaped plain objects
+    // (not instanceof GraphQLError). Leaf expansion must keep message/extensions.
+    const productsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          upc: ID!
+          name: String
+          manufacturer: Manufacturer
+        }
+        type Manufacturer {
+          id: ID!
+        }
+        type Query {
+          products(upcs: [ID!]!): [Product]!
+        }
+      `,
+      resolvers: {
+        Query: {
+          products: () => [{ upc: '6', name: 'Baseball Glove', manufacturer: { id: '99' } }],
+        },
+      },
+    });
+
+    const manufacturersSchema = buildSchema(/* GraphQL */ `
+      type Manufacturer {
+        id: ID!
+        name: String!
+      }
+      type Query {
+        manufacturers(ids: [ID!]!): [Manufacturer]!
+      }
+    `);
+
+    const manufacturersExecutor: Executor = () =>
+      ({
+        data: { manufacturers: [null] },
+        errors: [
+          {
+            message: 'Record not found',
+            path: ['manufacturers', 0],
+            extensions: { code: 'NOT_FOUND' },
+          } as unknown as GraphQLError,
+        ],
+      }) as ExecutionResult;
+
+    const gatewaySchema = stitchSchemas({
+      subschemas: [
+        { schema: productsSchema },
+        {
+          schema: manufacturersSchema,
+          executor: manufacturersExecutor,
+          merge: {
+            Manufacturer: {
+              selectionSet: '{ id }',
+              fieldName: 'manufacturers',
+              key: ({ id }) => id,
+              argsFromKeys: ids => ({ ids }),
+            },
+          },
+        },
+      ],
+    });
+
+    const result = await graphql({
+      schema: gatewaySchema,
+      source: /* GraphQL */ `
+        query {
+          products(upcs: ["6"]) {
+            manufacturer {
+              name
+            }
+          }
+        }
+      `,
+    });
+
+    expect(result).toMatchObject({
+      data: {
+        products: [{ manufacturer: null }],
       },
       errors: [
         {
