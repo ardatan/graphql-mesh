@@ -762,9 +762,7 @@ describe('raw hop variable wire vs coerced (Upload-like)', () => {
         Upload,
       },
     });
-    expect((schema.getType('Upload') as GraphQLScalarType).parseValue(upload)).toBe(
-      upload.promise,
-    );
+    expect((schema.getType('Upload') as GraphQLScalarType).parseValue(upload)).toBe(upload.promise);
 
     const result = await graphql({
       schema,
@@ -782,4 +780,3 @@ describe('raw hop variable wire vs coerced (Upload-like)', () => {
     expect(seenHopFile).not.toBe(upload);
   });
 });
-
