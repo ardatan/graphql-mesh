@@ -86,7 +86,11 @@ type ResolveReferenceFn = (reference: any, context: any, info: GraphQLResolveInf
  * Direct object returns stay as-is. Status / error unions (OpenAPI) wire every
  * `@key` object member; if none carry `@key`, fall back to all object members.
  */
-function getConnectEntityReturnTypes(fieldType: GraphQLOutputType): GraphQLObjectType[] {
+function getConnectEntityReturnTypes(
+  // Field maps on object/interface/input share `getFields()`; Query entity
+  // fields are output types, but TS keeps the broader field-type union here.
+  fieldType: Parameters<typeof getNamedType>[0],
+): GraphQLObjectType[] {
   const named = getNamedType(fieldType);
   if (isObjectType(named)) {
     return [named];
