@@ -2437,6 +2437,25 @@ function partitionSelectionsForSubschema(
             if (!isObjectType(concrete) || !impl.has(concrete.name)) {
               continue;
             }
+            // Multi-candidate shareable path: exclusive members stay typename-only
+            // even when reached via a gateway-only interface condition.
+            if (
+              multiCandidate &&
+              !memberPresentOnAllCandidates(typeName, concrete.name, candidates)
+            ) {
+              if (typePresentOnSubschema(subschema, concrete.name)) {
+                available.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: selection.directives,
+                  selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                });
+              }
+              continue;
+            }
             const nested = partitionSelectionsForSubschema(
               subschema,
               concrete.name,
@@ -2654,8 +2673,31 @@ function partitionSelectionsForSubschema(
           gatewaySchema != null
         ) {
           const impl = new Set(gatewaySchema.getPossibleTypes(gwCond).map(t => t.name));
+          const spreadDirsGw = [
+            ...(fragment.directives ?? []),
+            ...(selection.directives ?? []),
+          ];
           for (const concrete of parentType.getTypes()) {
             if (!isObjectType(concrete) || !impl.has(concrete.name)) {
+              continue;
+            }
+            // Multi-candidate shareable path: exclusive members stay typename-only
+            // even when reached via a gateway-only interface spread.
+            if (
+              multiCandidate &&
+              !memberPresentOnAllCandidates(typeName, concrete.name, candidates)
+            ) {
+              if (typePresentOnSubschema(subschema, concrete.name)) {
+                available.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: spreadDirsGw,
+                  selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                });
+              }
               continue;
             }
             const nested = partitionSelectionsForSubschema(
@@ -2677,7 +2719,7 @@ function partitionSelectionsForSubschema(
                   kind: Kind.NAMED_TYPE,
                   name: { kind: Kind.NAME, value: concrete.name },
                 },
-                directives: [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+                directives: spreadDirsGw,
                 selectionSet: selectionSetOf(nested.available),
               });
             }
@@ -2688,7 +2730,7 @@ function partitionSelectionsForSubschema(
                   kind: Kind.NAMED_TYPE,
                   name: { kind: Kind.NAME, value: concrete.name },
                 },
-                directives: [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+                directives: spreadDirsGw,
                 selectionSet: selectionSetOf(nested.unavailable),
               });
             }
