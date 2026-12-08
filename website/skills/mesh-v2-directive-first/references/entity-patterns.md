@@ -46,8 +46,11 @@ type Book @key(fields: "id") {
 ## ALWAYS / NEVER / PREFER
 
 - ALWAYS declare `@key` on shared entity types before adding cross-subgraph fields
-- ALWAYS align entity fills (`$this` / `entity: true` / `@lookup`) with the key fields
+- ALWAYS align entity fills (`$this` / `$batch` / `entity: true` / `@lookup`) with the key fields
 - NEVER leave a resolvable `@key` without a way for the subgraph to load that entity
+- PREFER type-level `@connect` `$batch` (plus `batch.maxSize` when needed) **after** Connect entity
+  batching lands, when the upstream has a list/batch endpoint; PREFER `$this` per-entity HTTP only
+  when no batch endpoint exists
 - PREFER `@merge` for list/batch entry; PREFER `@lookup` / single-object fills for ById
 - PREFER `@resolveTo` only when Federation entity hops are not enough
 

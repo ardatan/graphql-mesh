@@ -30,12 +30,12 @@ rename fields or rewrite a mapping. Full variable / `->` method / fallback refer
 
 ## Binders you will see
 
-| Binder     | Meaning                                                         |
-| ---------- | --------------------------------------------------------------- |
-| `$args`    | Arguments on the GraphQL field being resolved                   |
-| `$this`    | Fields already selected on the parent / entity object           |
-| `$batch`   | Batched parents on `@resolveTo` string `args`                   |
-| Path forms | `$args.id`, `$this.TrackId`, nested objects / lists per dialect |
+| Binder     | Meaning                                                                              |
+| ---------- | ------------------------------------------------------------------------------------ |
+| `$args`    | Arguments on the GraphQL field being resolved                                        |
+| `$this`    | Fields already selected on the parent / entity object                                |
+| `$batch`   | Batched parents on `@resolveTo` string `args`, or type-level `@connect` entity batch |
+| Path forms | `$args.id`, `$this.TrackId`, nested objects / lists per dialect                      |
 
 Exact operators (`->split`, `->match`, `->get`, ...) are part of **Connect JSONSelection**. SQL /
 Mongo / Protobuf dialects reuse `$args` / `$this` but not the full JSONSelection expression
@@ -81,7 +81,13 @@ type Track
 
 - `{$this.id}` in the URL is the **request** side (parent entity key).
 - The `selection` block is the **response** side (JSON keys -> GraphQL fields).
-- Entity / batch patterns add `$batch` and `entity: true` -- see
+- `http.queryParams` is an object mapping (named fields / bare `$args` / null omit / repeated
+  arrays). Expand nested keys at compose time or use `->jsonStringify()`; do not rely on runtime
+  deepObject flatten.
+- Entity fill: `$this` is one HTTP per entity today. Type-level `$batch` (list `selection` +
+  optional `batch.maxSize`) is one HTTP for many refs **after** Connect entity batching lands; until
+  then use `$this` or `@resolveTo` `$batch`. Query-field `entity: true` is a separate Composition
+  stamp for ById roots. See
   [HTTP/REST Connectors mapping](https://www.apollographql.com/docs/graphos/connectors/mapping) and
   [Entity resolution](/v2/concepts/federation/entity-resolution).
 

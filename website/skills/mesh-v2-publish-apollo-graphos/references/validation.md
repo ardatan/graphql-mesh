@@ -3,7 +3,8 @@
 ## Checklist
 
 - [ ] Subgraph SDL files exist (from Hand-write or `mesh-compose --subgraph` / `--subgraph-all`)
-- [ ] Connect subgraphs use Federation `v2.14` (`2.14.1+`) when on `connect/v0.4`
+- [ ] Connect subgraphs use Federation `v2.14` (`2.14.1+`) when on `connect/v0.4`, with GraphOS
+      build pipeline `2.14.1+`
 - [ ] Non-Connect Mesh subgraphs either keep `@composeDirective` + `directive` defs for Hive Gateway
       serve, or are hosted via Serve Subgraph with matching `--routing-url`
 - [ ] `APOLLO_KEY` and `APOLLO_GRAPH_REF` are set (values not printed)

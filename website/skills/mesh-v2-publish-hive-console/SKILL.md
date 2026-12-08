@@ -15,10 +15,11 @@ metadata:
 ## Process
 
 - [ ] Step 1: Collect Hive target, token, gateway target, and subgraph list
-- [ ] Step 2: If Connectors are present, confirm external composition is registered
-- [ ] Step 3: Emit SDL and confirm `@composeDirective` pairs for non-Connect Mesh directives
-- [ ] Step 4: Run `hive schema:check`, then `hive schema:publish`
-- [ ] Step 5: Follow [validation](references/validation.md); use
+- [ ] Step 2: Emit subgraph SDL when inputs come from `mesh.config.ts`
+- [ ] Step 3: If Connectors are present, confirm external composition is registered
+- [ ] Step 4: Confirm `@composeDirective` pairs for non-Connect Mesh directives
+- [ ] Step 5: Run `hive schema:check`, then `hive schema:publish`
+- [ ] Step 6: Follow [validation](references/validation.md); use
       [troubleshooting](references/troubleshooting.md) on failure
 
 ## Goal
@@ -47,18 +48,14 @@ directly.
 
 ## Ordered steps
 
-1. Inspect the subgraph SDL for `@source`, `@connect`, or Federation `v2.14`. If present, confirm
-   Hive Console external composition is registered (the Test in Hive Console passed). If it is not
-   registered, stop and send the user to `mesh-v2-hive-external-composition`
-   (`/v2/registry/hive-console/external-composition`). If it is registered, continue with the
-   remaining steps.
-2. Ensure `@graphql-hive/cli` is installed as a devDependency:
+1. Ensure `@graphql-hive/cli` is installed as a devDependency:
 
 ```sh
 npm i -D @graphql-hive/cli
 ```
 
-3. Emit subgraph SDL if any subgraph comes from `mesh.config.ts`:
+2. Emit subgraph SDL if any subgraph comes from `mesh.config.ts` (so later inspection has a file
+   even when the input was only a config subgraph name):
 
 ```bash
 mesh-compose --subgraph catalog -o catalog-subgraph.graphql
@@ -66,6 +63,11 @@ mesh-compose --subgraph catalog -o catalog-subgraph.graphql
 mesh-compose --subgraph-all -o subgraphs
 ```
 
+3. Inspect the subgraph SDL for `@source`, `@connect`, or Federation `v2.14`. If present, confirm
+   Hive Console external composition is registered (the Test in Hive Console passed). If it is not
+   registered, stop and send the user to `mesh-v2-hive-external-composition`
+   (`/v2/registry/hive-console/external-composition`). If it is registered, continue with the
+   remaining steps.
 4. Confirm non-Connect Mesh directives in the SDL include `@composeDirective` and matching
    `directive` definitions so Hive Console preserves them.
 5. Confirm `HIVE_TOKEN` (and `HIVE_TARGET` for org-scoped tokens) are set in the environment without

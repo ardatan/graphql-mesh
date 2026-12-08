@@ -91,14 +91,17 @@ APOLLO_KEY="$APOLLO_KEY" \
   ./router --config ./router.yaml
 ```
 
-- **Hive Console** (use a build based on Apollo Router `2.15.0+` when Connect `v0.4` is present):
+- **Hive Console** (use a build based on Apollo Router `2.15.0+` when Connect `v0.4` is present).
+  Mount the `router.yaml` from step 3 so listen settings and the Connect `v0.4` preview flag apply:
 
 ```bash
 docker run -p 4000:4000 \
   --env HIVE_CDN_ENDPOINT="$HIVE_CDN_ENDPOINT" \
   --env HIVE_CDN_KEY="$HIVE_CDN_KEY" \
+  -v "$(pwd)/router.yaml:/dist/config/router.yaml" \
   --rm \
-  ghcr.io/graphql-hive/apollo-router:latest
+  ghcr.io/graphql-hive/apollo-router:latest \
+  --config /dist/config/router.yaml
 ```
 
 - **Local supergraph file:**

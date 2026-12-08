@@ -20,5 +20,5 @@ pnpm exec hive-gateway supergraph ./supergraph.graphql
 Emit a single subgraph when debugging one source:
 
 ```bash
-pnpm exec mesh-compose --subgraph < name > -o < name > -subgraph.graphql
+pnpm exec mesh-compose --subgraph catalog -o catalog-subgraph.graphql
 ```

@@ -52,8 +52,8 @@ mesh-compose --subgraph-all -o subgraphs
 ```
 
 2. Validate Mesh specifics before checking:
-   - Connectors (`connect/v0.4` with `@source` / `@connect`) require Federation `v2.14` (`2.14.1+`)
-     and Apollo Router `2.15.0+`.
+   - Connectors (`connect/v0.4` with `@source` / `@connect`) require Federation `v2.14` (`2.14.1+`),
+     Apollo Router `2.15.0+`, and a GraphOS build pipeline of at least `2.14.1`.
    - Non-Connect Mesh protocols (`@sql`, `@protobuf__rpc`, `@mongo__*`, binary `@thrift__rpc`,
      Neo4j, SOAP-as-Connect) are not executed directly by Apollo Router; confirm each is hosted via
      Serve Subgraph (`hive-gateway subgraph` or `buildSubgraphSchema`) and `routingUrl` matches its

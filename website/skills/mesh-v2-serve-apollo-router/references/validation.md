@@ -8,8 +8,8 @@
 - [ ] `router.yaml` includes `preview_connect_v0_4: true` on Router 2.15.x when using connect `v0.4`
       (omit on Router 2.16.0+)
 - [ ] Router process starts without config errors
-- [ ] A test GraphQL query returns HTTP `200` with no subgraph routing errors for Connect and Serve
-      Subgraph fields
+- [ ] A test GraphQL query returns HTTP `200`, the expected field data for Connect and Serve
+      Subgraph fields, and no GraphQL `errors` (including subgraph routing failures)
 
 ## Sample query check
 

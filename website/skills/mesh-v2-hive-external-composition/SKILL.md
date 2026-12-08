@@ -82,9 +82,11 @@ docker run -d \
   `Bun.serve({ port: Number(process.env.PORT ?? 3069), fetch: handler })`.
 - **Azure Functions (v4):** create `src/functions/hiveExternalComposition.ts` with
   `app.http('hiveExternalComposition', { route: '{*path}', methods: ['GET', 'HEAD', 'POST'], authLevel: 'anonymous', handler: (request, context) => handler.fetch(request as unknown as Request, { context }) })`.
-- **Google Cloud Functions / Cloud Run:** register `http('hiveExternalComposition', handler)` with
-  `@google-cloud/functions-framework`, or deploy
-  `ghcr.io/ardatan/mesh-hive-external-composition:latest` to Cloud Run on port `3069` with `SECRET`.
+  Set `extensions.http.routePrefix` to `""` in `host.json` so `/compose` and `/health` are not
+  prefixed with `/api`.
+- **Google Cloud Functions / Cloud Run:** for Functions Framework, bridge `req.rawBody` into
+  `handler.fetch` (preserve original signed bytes; do not re-serialize `req.body`). For Cloud Run,
+  deploy `ghcr.io/ardatan/mesh-hive-external-composition:latest` on port `3069` with `SECRET`.
 
 3. Put the service behind HTTPS on a public hostname and standard port (`443` or `80`) for Hive
    Cloud.

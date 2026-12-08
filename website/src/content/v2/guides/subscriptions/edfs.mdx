@@ -233,6 +233,13 @@ const schema = await buildSubgraphSchema(
       Query: {
         product: (_root, { id }) => ({ id, name: 'Gadget', description: 'A gadget' })
       },
+      Product: {
+        __resolveReference: reference => ({
+          id: reference.id,
+          name: 'Gadget',
+          description: 'A gadget'
+        })
+      },
       Mutation: {
         createProduct: (_root, { name }) => ({
           id: '7',

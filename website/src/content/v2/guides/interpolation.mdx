@@ -41,24 +41,25 @@ every operator. `??` / `?!` / `->match` run in JSONSelection only (see [Fallback
 
 ## Variables
 
-| Variable                   | Meaning                                                                           | String interpolation (`{...}`) | JSONSelection (`@connect` / `@resolveTo`) | Notes                                                                           |
-| -------------------------- | --------------------------------------------------------------------------------- | ------------------------------ | ----------------------------------------- | ------------------------------------------------------------------------------- |
-| `$args`                    | Arguments on the GraphQL field being resolved                                     | Yes (`{$args.x}`)              | Yes                                       |                                                                                 |
-| `$this`                    | Parent / entity object (resolver `root`)                                          | Yes (`{$this.x}`)              | Yes                                       | Alias of legacy `{root.x}` in string interpolation                              |
-| `$context`                 | Mesh GraphQL **execution** context                                                | Yes                            | Yes                                       | Not Connectors `@context` variables                                             |
-| `$env`                     | Environment map                                                                   | Yes                            | Yes                                       |                                                                                 |
-| `$request.headers.<name>`  | Incoming client request header **value list**                                     | Yes (`{$request.headers...}`)  | No (not a `lookupVar` root)               | See [Request headers](#request-headers)                                         |
-| `$batch`                   | Batch of parent objects (field projection: `$batch.authorId` -> list of values)   | No                             | Yes on `@resolveTo` string `args`         | See [`$batch`](#batch)                                                          |
-| `$config`                  | Connect source / transport config bag                                             | No                             | Yes in Connect JSONSelection              | Not wired on `@resolveTo` selection vars                                        |
-| `$status`                  | Upstream HTTP status                                                              | No                             | Yes on Connect **response** `selection`   | Not in Mesh string interpolation                                                |
-| `$response.headers.<name>` | Upstream response header list (Fetch `Headers.get` wrapped as a one-element list) | No                             | Yes on Connect **response** `selection`   | Array form. For a scalar, wrap then peel: `$($response.headers.x-token)->first` |
+| Variable                   | Meaning                                                                           | String interpolation (`{...}`) | JSONSelection (`@connect` / `@resolveTo`)                                    | Notes                                                                           |
+| -------------------------- | --------------------------------------------------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `$args`                    | Arguments on the GraphQL field being resolved                                     | Yes (`{$args.x}`)              | Yes                                                                          |                                                                                 |
+| `$this`                    | Parent / entity object (resolver `root`)                                          | Yes (`{$this.x}`)              | Yes                                                                          | Alias of legacy `{root.x}` in string interpolation                              |
+| `$context`                 | Mesh GraphQL **execution** context                                                | Yes                            | Yes                                                                          | Not Connectors `@context` variables                                             |
+| `$env`                     | Environment map                                                                   | Yes                            | Yes                                                                          |                                                                                 |
+| `$request.headers.<name>`  | Incoming client request header **value list**                                     | Yes (`{$request.headers...}`)  | No (not a `lookupVar` root)                                                  | See [Request headers](#request-headers)                                         |
+| `$batch`                   | Batch of parent objects (field projection: `$batch.authorId` / `$batch.id`)       | No                             | Yes on `@resolveTo` string `args` and type-level `@connect` request bindings | See [`$batch`](#batch)                                                          |
+| `$config`                  | Connect source / transport config bag                                             | No                             | Yes in Connect JSONSelection                                                 | Not wired on `@resolveTo` selection vars                                        |
+| `$status`                  | Upstream HTTP status                                                              | No                             | Yes on Connect **response** `selection`                                      | Not in Mesh string interpolation                                                |
+| `$response.headers.<name>` | Upstream response header list (Fetch `Headers.get` wrapped as a one-element list) | No                             | Yes on Connect **response** `selection`                                      | Array form. For a scalar, wrap then peel: `$($response.headers.x-token)->first` |
 
 Not supported in Mesh string interpolation: `$response`, `$status`, `$config`, `$batch`.
 
 ### Where each variable is valid
 
 - **`@connect` request side** (`http` path / query / headers / body binders): `$args`, `$this`,
-  `$env`, `$context`, and (in braced templates) `$request.headers...`. Body / selection
+  `$env`, `$context`, and (in braced templates) `$request.headers...`. Type-level entity connectors
+  may use `$batch.<key>` in those bindings (with optional `batch: { maxSize }`). Body / selection
   JSONSelection also accepts `$config`. Entity response mapping can use `$status` and
   `$response.headers`.
 - **`@connect` virtual connector** (no `http`): `$args` / `$this` / literals only. `$batch`,
@@ -106,18 +107,32 @@ args: { token: "{$request.headers.authorization->first}" }
 
 <a id="batch" />
 
-### `$batch` (only `@resolveTo` JSONSelection)
+### `$batch` (`@resolveTo` and type-level `@connect`)
 
-`$batch` is valid inside a **string** `@resolveTo(args:)` JSONSelection. When the selection
-references `$batch`, Mesh plans a **batch hop** (one subgraph call for many parents).
+`$batch` is the list of parent objects for a batch hop (unique by the mapped `$batch.*` fields).
 
-- `$batch` is the list of parent objects in the batch (deduped by the mapped `$batch.*` fields).
-- `$batch.authorId` projects `authorId` from each parent into a list (same idea as Connect entity
-  `$batch`).
+**`@resolveTo` string `args`:** when the selection references `$batch`, Mesh plans a **batch hop**
+(one subgraph call for many parents).
+
+- `$batch.authorId` projects `authorId` from each parent into a list.
 - Mixing `$this` and `$batch` in the same `args` selection is a **plan-time error**.
 - `valueKeyField` rematches unordered results back onto parents (field on each returned row). When
   omitted, Mesh matches by list order.
-- `$batch` is not available in Mesh string-interpolation braced templates.
+
+**Type-level `@connect`:** `$batch.<key>` in `queryParams`, path, body, or header `value` coalesces
+entity refs into one HTTP request (for example `id: $batch.id` inside `http.queryParams`). Keep a
+list `selection` that includes the key fields for rematch. Optional `batch: { maxSize: N }` chunks
+the list. Do not mix `$this` and `$batch` on the same connector. Per-entity `$this` fills remain
+valid when the upstream has no list/batch endpoint.
+
+Connect `http.queryParams` is an **object mapping** on master (named fields, bare `$args`, null
+omit, repeated arrays; source then connect append). Nested objects must be expanded at compose time
+or use `->jsonStringify()` — runtime deepObject flatten for queryParams is gone.
+
+Type-level Connect `$batch` / `batch.maxSize` is the entity-batching path; document and prefer it
+**after** that feature merges. `@resolveTo` `$batch` hops above already work on master.
+
+`$batch` is not available in Mesh string-interpolation braced templates.
 
 ```graphql
 extend type Book {
