@@ -1,11 +1,8 @@
 import {
   batchFieldPathsFromJsonSelection,
   deepGetPath as deepGetPathShared,
-  stableBatchArgsIdentity,
 } from '@graphql-mesh/json-selection';
 import { parseResolveToResultSegments } from '../write.js';
-
-export { stableBatchArgsIdentity };
 
 /**
  * Peel `$.rows { … }` / `$root.rows { … }` envelope selections so valueKeyField

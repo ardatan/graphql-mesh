@@ -1,4 +1,5 @@
 import { getArgumentValues, isInterfaceType, isObjectType, type GraphQLOutputType } from 'graphql';
+import { stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
 import { asGetArgumentValuesVariables, getDefinedRootType } from '@graphql-tools/utils';
 import { isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
@@ -24,12 +25,7 @@ import { isPlanResolvedField, markPlanResolvedField } from '../../../planResolve
 import type { BackboneExecutionContext, StitchPlanNode } from '../../../types.js';
 import { defineDataProperty } from '../../hydrateEventPayload.js';
 import { parentAndAncestorsMatchTypeGuards } from '../../typeGuards.js';
-import {
-  clonePlainBatchArgs,
-  deepGetPath,
-  jsonBatchParentIdentity,
-  stableBatchArgsIdentity,
-} from './identity.js';
+import { clonePlainBatchArgs, deepGetPath, jsonBatchParentIdentity } from './identity.js';
 import { runResolveToBatchGroup } from './runGroup.js';
 import type { BatchArgGroup, ResolveToBatchParent } from './types.js';
 
