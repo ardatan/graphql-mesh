@@ -220,4 +220,36 @@ describe('federation @requires deferral across shared _entities', () => {
       ]),
     );
   });
+
+  it('keeps Product merge keys when only acceptsNewReviews is selected under reviews', async () => {
+    reviewsSeenParents.length = 0;
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query {
+          user(id: "1") {
+            reviews {
+              product {
+                acceptsNewReviews
+              }
+            }
+          }
+        }
+      `),
+    });
+
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      user: {
+        reviews: [
+          { product: { acceptsNewReviews: true } },
+          { product: { acceptsNewReviews: false } },
+        ],
+      },
+    });
+    const acceptsParents = reviewsSeenParents.filter(
+      p => p.upc != null && Object.prototype.hasOwnProperty.call(p, 'unitsInStock'),
+    );
+    expect(acceptsParents.length).toBeGreaterThanOrEqual(2);
+  });
 });

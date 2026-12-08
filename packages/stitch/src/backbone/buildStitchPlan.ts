@@ -792,6 +792,64 @@ function shallowMergedNestedSelections(
       ),
     });
   }
+
+  // When stripComputedLeaves drops a nested entity's only computed leaves
+  // (e.g. product { acceptsNewReviews }), keep merge keys so follow-up hops
+  // can still identify the object. Mirrors shallowEntityBoundarySelections.
+  if (stripComputedLeaves) {
+    const mergeKeys = mergeKeyNamesForType(parentTypeName, schema, stitchingInfo);
+    const keptNames = new Set(
+      next.filter((s): s is FieldNode => s.kind === Kind.FIELD).map(s => s.name.value),
+    );
+    for (const key of mergeKeys) {
+      if (keptNames.has(key)) {
+        continue;
+      }
+      // Prefer keys that exist on this parent type (shared interface keys like
+      // Product.upc). Concrete-only keys stay under type-conditioned fragments.
+      if (
+        fieldAvailableOnSubschema(subschema, parentTypeName, key) ||
+        (isObjectType(parentType) && parentType.getFields()[key] != null) ||
+        (isInterfaceType(parentType) && parentType.getFields()[key] != null)
+      ) {
+        next.push({
+          kind: Kind.FIELD,
+          name: { kind: Kind.NAME, value: key },
+        });
+        keptNames.add(key);
+      }
+    }
+    if (isInterfaceType(parentType) || isUnionType(parentType)) {
+      for (const pt of schema.getPossibleTypes(parentType)) {
+        const ptKeys = mergeKeyNamesForType(pt.name, schema, stitchingInfo);
+        if (!ptKeys.size) {
+          continue;
+        }
+        const fragIdx = next.findIndex(
+          s => s.kind === Kind.INLINE_FRAGMENT && s.typeCondition?.name.value === pt.name,
+        );
+        if (fragIdx < 0) {
+          continue;
+        }
+        const frag = next[fragIdx] as Extract<SelectionNode, { kind: Kind.INLINE_FRAGMENT }>;
+        const inner = [...frag.selectionSet.selections];
+        const names = new Set(
+          inner.filter((s): s is FieldNode => s.kind === Kind.FIELD).map(s => s.name.value),
+        );
+        for (const k of ptKeys) {
+          if (!names.has(k)) {
+            inner.push({ kind: Kind.FIELD, name: { kind: Kind.NAME, value: k } });
+            names.add(k);
+          }
+        }
+        next[fragIdx] = { ...frag, selectionSet: selectionSetOf(inner) };
+      }
+    }
+    if (!keptNames.has('__typename')) {
+      next.unshift(TYPENAME_FIELD);
+    }
+  }
+
   return selectionSetOf(next);
 }
 

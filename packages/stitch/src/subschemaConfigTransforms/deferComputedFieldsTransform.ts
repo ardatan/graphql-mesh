@@ -1,5 +1,6 @@
 import {
   getNamedType,
+  isAbstractType,
   isInterfaceType,
   isObjectType,
   Kind,
@@ -100,6 +101,7 @@ export class DeferComputedFieldsTransform<TContext = Record<string, any>> implem
         originalRequest,
         delegationContext,
         this.mergeEntryFieldToTypes,
+        this.schema,
       );
       // Dedicated merge entries (e.g. `_products` for Product only) preserve
       // computed fields on that type. Shared `_entities` hops only preserve
@@ -129,6 +131,24 @@ export class DeferComputedFieldsTransform<TContext = Record<string, any>> implem
 }
 
 /**
+ * Expand abstract registered merge types to their possible concretes. A
+ * dedicated `_products` entry may register only `Product` while selections use
+ * `... on Book { price }` and Book inherits Product's computed config.
+ */
+function expandWithPossibleTypes(types: Set<string>, schema: GraphQLSchema): Set<string> {
+  const out = new Set(types);
+  for (const name of types) {
+    const t = schema.getType(name);
+    if (t && isAbstractType(t)) {
+      for (const pt of schema.getPossibleTypes(t)) {
+        out.add(pt.name);
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * Entity type names this merge hop is fetching. Prefer `__typename` on the
  * representations / keys argument; fall back to top-level inline fragments
  * under the merge field; finally fall back to every type that uses this merge
@@ -140,18 +160,21 @@ function entityTypesBeingMerged(
   request: ExecutionRequest,
   delegationContext: DelegationContext<any>,
   mergeEntryFieldToTypes: Map<string, Set<string>>,
+  schema: GraphQLSchema,
 ): Set<string> | undefined {
   const registered = mergeEntryFieldToTypes.get(delegationContext.fieldName);
 
-  // Dedicated merge entry (_products -> Product): always preserve that type.
+  // Dedicated merge entry (_products -> Product): always preserve that type
+  // and concretes that inherit the interface merge entry.
   if (registered?.size === 1) {
-    return registered;
+    return expandWithPossibleTypes(registered, schema);
   }
 
   const fromReps = typenamesFromRepresentationArgs(delegationContext.args, request.variables);
   if (fromReps?.size) {
     if (registered?.size) {
-      const filtered = new Set([...fromReps].filter(t => registered.has(t)));
+      const expandedRegistered = expandWithPossibleTypes(registered, schema);
+      const filtered = new Set([...fromReps].filter(t => expandedRegistered.has(t)));
       if (filtered.size) {
         return filtered;
       }
@@ -165,7 +188,7 @@ function entityTypesBeingMerged(
     return fromDoc;
   }
 
-  return registered;
+  return registered ? expandWithPossibleTypes(registered, schema) : registered;
 }
 
 /** Argument / variable names that carry batched entity keys or representations. */

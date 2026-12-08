@@ -360,6 +360,61 @@ describe('deferComputedFieldsTransformer', () => {
     expect(print(mergeHop.document)).toContain('shippingEstimate');
   });
 
+  it('preserves computed fields on concretes that inherit an interface merge entry', () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        interface Product {
+          upc: ID!
+          price: Int
+        }
+        type Book implements Product {
+          upc: ID!
+          weight: Int
+          price: Int
+        }
+        type Query {
+          _products(keys: [ID!]!): [Product]
+        }
+      `,
+    });
+    const [config] = deferComputedFieldsTransformer({
+      schema,
+      merge: {
+        Product: {
+          selectionSet: '{ upc }',
+          fieldName: '_products',
+          fields: {
+            price: {
+              selectionSet: '{ weight }',
+              computed: true,
+            },
+          },
+        },
+      },
+    });
+    const transform = config!.transforms![0] as TransformLike;
+    const mergeHop = transform.transformRequest(
+      {
+        document: parse(/* GraphQL */ `
+          {
+            _products(keys: ["1"]) {
+              ... on Book {
+                price
+              }
+            }
+          }
+        `),
+      },
+      {
+        fieldName: '_products',
+        skipTypeMerging: true,
+        args: { keys: ['1'] },
+      },
+    );
+    // Book inherits Product's merge entry; price must stay on this hop.
+    expect(print(mergeHop.document)).toContain('price');
+  });
+
   it('does not treat an aliased key field as the literal merge key', () => {
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
