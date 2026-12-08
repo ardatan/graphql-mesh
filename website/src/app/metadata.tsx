@@ -7,10 +7,14 @@ export const websiteDescription = PRODUCTS.MESH.title;
 // Always the production URL, also for PR previews, so shared links never depend on a preview host.
 export const ogImageUrl = 'https://graphql-mesh.dev/graphql-mesh-og.png';
 
+const canonicalOrigin = process.env.SITE_URL || 'https://graphql-mesh.dev';
+
 export const rootMetadata = getDefaultMetadata({
   description: websiteDescription,
   websiteName,
   productName: 'MESH',
+  // Prefer graphql-mesh.dev even if a local build omits SITE_URL.
+  metadataBase: new URL(canonicalOrigin),
   icons: {
     icon: [
       {

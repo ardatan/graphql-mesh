@@ -4,6 +4,7 @@ import '@theguild/components/style.css';
 import { HiveLayout } from '@theguild/components/server';
 import { SiteFooter } from '../components/site-footer';
 import { SiteHeader } from '../components/site-header';
+import { TheGuildDevHostRedirect } from '../components/the-guild-dev-host-redirect';
 import { rootMetadata } from './metadata';
 import { VersionDropdown } from './version-dropdown.client';
 import './global.css';
@@ -26,7 +27,7 @@ const RootLayout: FC<{
       className="[&>.light_#h-navmenu-container]:max-w-[1392px]"
       fontFamily={neueMontreal.style.fontFamily}
       docsRepositoryBase="https://github.com/ardatan/graphql-mesh/tree/master/website"
-      head={null}
+      head={<TheGuildDevHostRedirect />}
       lightOnlyPages={['/', '/examples']}
       navbar={
         <SiteHeader>
