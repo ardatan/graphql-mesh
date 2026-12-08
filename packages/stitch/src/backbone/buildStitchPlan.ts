@@ -1170,6 +1170,60 @@ function wrapFieldWithSkipIncludeGates(
   };
 }
 
+/**
+ * Response keys still occupied after gated leaves are rewritten into inline
+ * fragments (`availableNames` drops the plain key so a later sibling can wrap).
+ * Walks shallow wrap contents so `__mesh_rss_*` isolation sees them.
+ */
+function collectOccupiedResponseKeys(
+  available: readonly SelectionNode[],
+  availableNames: ReadonlyMap<string, number>,
+): Set<string> {
+  const occupied = new Set(availableNames.keys());
+  for (const sel of available) {
+    if (sel.kind === Kind.FIELD) {
+      occupied.add(sel.alias?.value ?? sel.name.value);
+      continue;
+    }
+    if (sel.kind !== Kind.INLINE_FRAGMENT) {
+      continue;
+    }
+    for (const nested of sel.selectionSet.selections) {
+      if (nested.kind === Kind.FIELD) {
+        occupied.add(nested.alias?.value ?? nested.name.value);
+      }
+    }
+  }
+  return occupied;
+}
+
+/** First field (plain or inside a gated wrap) that claims `responseKey`. */
+function findFieldOccupyingResponseKey(
+  available: readonly SelectionNode[],
+  responseKey: string,
+): FieldNode | undefined {
+  for (const sel of available) {
+    if (sel.kind === Kind.FIELD) {
+      if ((sel.alias?.value ?? sel.name.value) === responseKey) {
+        return sel;
+      }
+      continue;
+    }
+    if (sel.kind !== Kind.INLINE_FRAGMENT) {
+      continue;
+    }
+    for (const nested of sel.selectionSet.selections) {
+      if (
+        nested.kind === Kind.FIELD &&
+        (nested.alias?.value ?? nested.name.value) === responseKey
+      ) {
+        return nested;
+      }
+    }
+  }
+  return undefined;
+}
+
 /** Merge two field nodes that share a response key (union nested selections). */
 function mergeFieldNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
   if (!incoming.selectionSet) {
@@ -2399,7 +2453,7 @@ function partitionSelectionsForSubschema(
           // selection as the client-facing key. Merging by response key alone
           // would retain the dependency's args.
           if (stitchingInfo && fieldNodeKey(prev) !== fieldNodeKey(sel)) {
-            const occupied = new Set(availableNames.keys());
+            const occupied = collectOccupiedResponseKeys(available, availableNames);
             const isolated = isolateResolveToDepAgainstSelection(
               stitchingInfo,
               planCtx,
@@ -2416,6 +2470,10 @@ function partitionSelectionsForSubschema(
           // Independently gated leaves (`@include($a)` vs `@include($b)`):
           // wrap each so they coexist as gated scopes (OR). Merging into one
           // field would strip gates and execute when both are false.
+          // Drop the plain key from availableNames so a later wrap can land,
+          // but collectOccupiedResponseKeys still sees the nested fields so a
+          // requiredSelectionSet dep with different args isolates under
+          // __mesh_rss_* instead of reclaiming `profile`.
           const prevGates = (prev.directives ?? []).filter(isSkipOrIncludeDirective);
           const selGates = (sel.directives ?? []).filter(isSkipOrIncludeDirective);
           if (
@@ -2430,6 +2488,29 @@ function partitionSelectionsForSubschema(
           available[idx] = mergeFieldNodes(prev, sel);
         }
         return;
+      }
+      // Plain key absent from availableNames, but gated wraps may still claim
+      // it (after independently gated leaves were rewritten). Isolate deps with
+      // different args; skip a same-identity twin under the plain key.
+      const wrapField = findFieldOccupyingResponseKey(available, key);
+      if (wrapField) {
+        if (stitchingInfo && fieldNodeKey(wrapField) !== fieldNodeKey(sel)) {
+          const occupied = collectOccupiedResponseKeys(available, availableNames);
+          const isolated = isolateResolveToDepAgainstSelection(
+            stitchingInfo,
+            planCtx,
+            typeName,
+            sel,
+            occupied,
+          );
+          const aliasKey = isolated.alias?.value ?? isolated.name.value;
+          availableNames.set(aliasKey, available.length);
+          available.push(isolated);
+          return;
+        }
+        if (fieldNodeKey(wrapField) === fieldNodeKey(sel)) {
+          return;
+        }
       }
       availableNames.set(key, available.length);
     }
@@ -2519,13 +2600,17 @@ function partitionSelectionsForSubschema(
                 const responseKey = dep.alias?.value ?? dep.name.value;
                 const idx = availableNames.get(responseKey);
                 const prev = idx != null ? available[idx] : undefined;
+                const occupying =
+                  prev?.kind === Kind.FIELD && !prev.selectionSet
+                    ? prev
+                    : findFieldOccupyingResponseKey(available, responseKey);
                 if (
                   stitchingInfo &&
-                  prev?.kind === Kind.FIELD &&
-                  !prev.selectionSet &&
-                  fieldNodeKey(prev) !== fieldNodeKey(dep)
+                  occupying != null &&
+                  !occupying.selectionSet &&
+                  fieldNodeKey(occupying) !== fieldNodeKey(dep)
                 ) {
-                  const occupied = new Set(availableNames.keys());
+                  const occupied = collectOccupiedResponseKeys(available, availableNames);
                   pushAvailable(
                     isolateResolveToDepAgainstSelection(
                       stitchingInfo,
@@ -2575,16 +2660,22 @@ function partitionSelectionsForSubschema(
                 };
                 // Same response-key / different args (client profile(lang:"en")
                 // vs required profile(lang:"tr")) must isolate under __mesh_rss_*
-                // — pushAvailable merges by response key only.
+                // — including when client occurrences live in gated wraps after
+                // independently gated leaves were rewritten (availableNames no
+                // longer holds the plain key).
                 const responseKey = toPush.alias?.value ?? toPush.name.value;
                 const idx = availableNames.get(responseKey);
                 const prev = idx != null ? available[idx] : undefined;
+                const occupying =
+                  prev?.kind === Kind.FIELD
+                    ? prev
+                    : findFieldOccupyingResponseKey(available, responseKey);
                 if (
                   stitchingInfo &&
-                  prev?.kind === Kind.FIELD &&
-                  fieldNodeKey(prev) !== fieldNodeKey(toPush)
+                  occupying != null &&
+                  fieldNodeKey(occupying) !== fieldNodeKey(toPush)
                 ) {
-                  const occupied = new Set(availableNames.keys());
+                  const occupied = collectOccupiedResponseKeys(available, availableNames);
                   pushAvailable(
                     isolateResolveToDepAgainstSelection(
                       stitchingInfo,
