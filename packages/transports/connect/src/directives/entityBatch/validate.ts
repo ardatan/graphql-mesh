@@ -1,5 +1,5 @@
 import { GraphQLError } from 'graphql';
-import { validateBatchMaxSize } from '@graphql-mesh/json-selection';
+import { selectionIncludesOutputPath, validateBatchMaxSize } from '@graphql-mesh/json-selection';
 import {
   collectConnectBatchKeyPaths,
   connectHttpUsesBatch,
@@ -51,9 +51,8 @@ export function validateConnectEntityBatchArgs(
 
   const selection = connectArgs.selection ?? '';
   for (const path of keyPaths) {
-    const head = path.split('.')[0]!;
-    // Selection must surface the GraphQL key field (possibly aliased) so rematch works.
-    if (!selectionIncludesKeyField(selection, head)) {
+    // Require the selected *output* path (aliases / nesting), not a source-side name hit.
+    if (!selectionIncludesOutputPath(selection, path)) {
       throw new GraphQLError(
         `@connect on ${locationLabel} batch key "${path}" is not reflected in selection`,
         { extensions: { code: 'CONNECT_BATCH_KEY_NOT_IN_SELECTION' } },
@@ -67,13 +66,4 @@ export function validateConnectEntityBatchArgs(
       extensions: { code: 'CONNECT_BATCH_MAX_SIZE_INVALID' },
     });
   }
-}
-
-function selectionIncludesKeyField(selection: string, fieldName: string): boolean {
-  if (!selection.trim()) {
-    return false;
-  }
-  // Accept `id`, `id: product_id`, nested `store { id }` for dotted keys' heads.
-  const re = new RegExp(`(?:^|[\\s{])${fieldName}\\b`);
-  return re.test(selection);
 }

@@ -1,5 +1,5 @@
 import DataLoader from 'dataloader';
-import type { GraphQLResolveInfo } from 'graphql';
+import type { DocumentNode, GraphQLResolveInfo, OperationDefinitionNode } from 'graphql';
 import { chunkByMaxSize } from '@graphql-mesh/json-selection';
 import { fakePromise, handleMaybePromise, iterateAsync } from '@whatwg-node/promise-helpers';
 import { entityBatchIdentityKey, rematchEntityBatchResults } from './rematch.js';
@@ -50,6 +50,24 @@ export type EntityBatchResolveReferenceFn = (
   info: GraphQLResolveInfo,
 ) => any;
 
+type LoaderBucket = {
+  loader: DataLoader<Record<string, any>, any>;
+  infoByRef: WeakMap<object, GraphQLResolveInfo>;
+};
+
+function operationKey(info: GraphQLResolveInfo): object {
+  const op = info.operation as OperationDefinitionNode | undefined;
+  if (op && typeof op === 'object') {
+    return op;
+  }
+  const doc = (info as GraphQLResolveInfo & { document?: DocumentNode }).document;
+  if (doc && typeof doc === 'object') {
+    return doc;
+  }
+  // Last resort: new object each call (no same-tick coalesce without operation AST).
+  return Object.create(null);
+}
+
 /**
  * Wrap a type-level Connect resolver so many `resolveReference` calls coalesce
  * into one HTTP with `$batch`, then rematch rows by key paths.
@@ -60,24 +78,21 @@ export function createEntityBatchResolveReference(opts: {
   maxSize?: number;
 }): EntityBatchResolveReferenceFn {
   const { resolve, keyPaths, maxSize } = opts;
-  const loaders = new WeakMap<object, DataLoader<Record<string, any>, any>>();
-  // Stable fallback when execute omits contextValue. Do not key by `info`: each
-  // field resolve gets a distinct info object, which would defeat same-tick
-  // coalesce for stub hydration (same pattern as OData batch fetch).
-  const noContextKey = Object.freeze({});
+  const loaders = new WeakMap<object, LoaderBucket>();
 
-  const getLoader = (context: any, info: GraphQLResolveInfo) => {
-    const ctxKey = context != null && typeof context === 'object' ? context : noContextKey;
-    let loader = loaders.get(ctxKey);
-    if (!loader) {
-      loader = new DataLoader<Record<string, any>, any>(
+  const getBucket = (context: any, info: GraphQLResolveInfo): LoaderBucket => {
+    // Prefer GraphQL context; without it, scope by operation AST so loaders do not
+    // leak across executes (frozen singleton would pin the first execute's info).
+    const ctxKey = context != null && typeof context === 'object' ? context : operationKey(info);
+    let bucket = loaders.get(ctxKey);
+    if (!bucket) {
+      const infoByRef = new WeakMap<object, GraphQLResolveInfo>();
+      const loader = new DataLoader<Record<string, any>, any>(
         representations => {
           const refs = representations as Record<string, any>[];
           const results: Array<Record<string, any> | null | Error> = new Array(refs.length);
           const chunks = chunkByMaxSize(refs, maxSize);
           let offset = 0;
-          // Sequential chunks (maxSize pages): sync resolve stays sync via helpers.
-          // DataLoader requires PromiseLike; fakePromise wraps sync MaybePromise results.
           return fakePromise(
             handleMaybePromise(
               () =>
@@ -85,8 +100,11 @@ export function createEntityBatchResolveReference(opts: {
                   const chunkOffset = offset;
                   offset += chunk.length;
                   const httpChunk = uniqueRepresentationsByKey(chunk, keyPaths);
+                  // Prefer the first ref's own info from this chunk (not a closed-over create-time info).
+                  const chunkInfo = chunk.map(r => infoByRef.get(r)).find(i => i != null) ?? info;
                   return handleMaybePromise(
-                    () => resolve({ [MESH_CONNECT_ENTITY_BATCH]: httpChunk }, {}, context, info),
+                    () =>
+                      resolve({ [MESH_CONNECT_ENTITY_BATCH]: httpChunk }, {}, context, chunkInfo),
                     selected => {
                       const matched = rematchEntityBatchResults(chunk, selected, keyPaths);
                       for (let i = 0; i < matched.length; i++) {
@@ -106,20 +124,22 @@ export function createEntityBatchResolveReference(opts: {
           );
         },
         {
-          // Entity refs are objects; identity within one GraphQL operation tick.
           cache: false,
         },
       );
-      loaders.set(ctxKey, loader);
+      bucket = { loader, infoByRef };
+      loaders.set(ctxKey, bucket);
     }
-    return loader;
+    return bucket;
   };
 
   return (reference, context, info) => {
     if (reference == null || typeof reference !== 'object') {
       return null;
     }
-    return getLoader(context, info).load(reference as Record<string, any>);
+    const bucket = getBucket(context, info);
+    bucket.infoByRef.set(reference as object, info);
+    return bucket.loader.load(reference as Record<string, any>);
   };
 }
 

@@ -2,6 +2,7 @@ import {
   batchFieldPathsFromJsonSelection,
   collectConnectHttpMappingStrings,
   jsonSelectionReferencesOutsideQuotes,
+  preferBatchLeafPaths,
   type ConnectHttpMapping,
 } from '@graphql-mesh/json-selection';
 
@@ -31,7 +32,8 @@ export function collectConnectBatchKeyPaths(connectArgs: ConnectBatchArgs): stri
       paths.add(path);
     }
   }
-  return [...paths];
+  // Rematch compares key leaves only; prefixes break object identity (`author` vs `author.id`).
+  return preferBatchLeafPaths([...paths]);
 }
 
 export function isConnectEntityBatchConnector(connectArgs: ConnectBatchArgs): boolean {

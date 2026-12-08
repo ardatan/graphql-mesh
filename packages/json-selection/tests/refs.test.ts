@@ -7,7 +7,9 @@ import { topLevelJsonSelectionArgNames } from '../src/refs/args.js';
 import {
   batchFieldPathsFromJsonSelection,
   joinKeyFieldFromBatchJsonSelection,
+  preferBatchLeafPaths,
 } from '../src/refs/batch.js';
+import { selectionIncludesOutputPath } from '../src/refs/selectionOutputs.js';
 import { lookupVar } from '../src/selection.js';
 
 describe('topLevelJsonSelectionArgNames', () => {
@@ -57,6 +59,49 @@ describe('batchFieldPathsFromJsonSelection + projectBatchVar', () => {
       lookupVar('$batch.id', { args: {}, thisValue: { id: 'solo' }, env: {}, context: {} }),
     ).toBeUndefined();
   });
+
+  it('projects nested $batch.organization.id per representation', () => {
+    const batch = projectBatchVar([{ organization: { id: 'a' } }, { organization: { id: 'b' } }]);
+    expect(
+      lookupVar('$batch.organization.id', {
+        args: {},
+        thisValue: {},
+        env: {},
+        context: {},
+        batch,
+      }),
+    ).toEqual(['a', 'b']);
+  });
+
+  it('JSON.stringify of $batch keeps array length when items own length', () => {
+    const batch = projectBatchVar([
+      { id: 'a', length: 10 },
+      { id: 'b', length: 20 },
+    ]);
+    expect(JSON.parse(JSON.stringify(batch))).toEqual([
+      { id: 'a', length: 10 },
+      { id: 'b', length: 20 },
+    ]);
+    expect(
+      lookupVar('$batch.length', { args: {}, thisValue: {}, env: {}, context: {}, batch }),
+    ).toEqual([10, 20]);
+  });
+});
+
+describe('preferBatchLeafPaths + selection output paths', () => {
+  it('drops prefixes when a longer leaf exists', () => {
+    expect(preferBatchLeafPaths(['author', 'author.id', 'author.name']).sort()).toEqual([
+      'author.id',
+      'author.name',
+    ]);
+  });
+
+  it('matches selection output paths including aliases', () => {
+    expect(selectionIncludesOutputPath('id: product_id name', 'id')).toBe(true);
+    expect(selectionIncludesOutputPath('product_id: id name', 'id')).toBe(false);
+    expect(selectionIncludesOutputPath('product { id }', 'id')).toBe(false);
+    expect(selectionIncludesOutputPath('product { id }', 'product.id')).toBe(true);
+  });
 });
 
 describe('deepGetPath + stableBatchArgsIdentity', () => {
@@ -68,7 +113,12 @@ describe('deepGetPath + stableBatchArgsIdentity', () => {
 
   it('stringifies batch identities with sorted object keys', () => {
     expect(stableBatchArgsIdentity({ b: 1, a: 2 })).toBe(stableBatchArgsIdentity({ a: 2, b: 1 }));
-    expect(stableBatchArgsIdentity({ z: 1, a: 'x' })).toBe('{"a":"x","z":1}');
+    expect(stableBatchArgsIdentity({ z: 'x', a: 'y' })).toBe('{"a":"y","z":"x"}');
+  });
+
+  it('treats numeric ID-like string and number as the same identity', () => {
+    expect(stableBatchArgsIdentity(1)).toBe(stableBatchArgsIdentity('1'));
+    expect(stableBatchArgsIdentity(true)).not.toBe(stableBatchArgsIdentity('true'));
   });
 });
 

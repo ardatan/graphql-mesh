@@ -7,7 +7,12 @@ export {
 } from './pubsub-directive-args.js';
 export { projectBatchVar } from './batch/project.js';
 export { stableBatchArgsIdentity } from './batch/identity.js';
-export { chunkByMaxSize, validateBatchMaxSize, type BatchSettings } from './batch/settings.js';
+export {
+  BatchSettingsInput,
+  chunkByMaxSize,
+  validateBatchMaxSize,
+  type BatchSettings,
+} from './batch/settings.js';
 export { deepGetPath } from './path/deepGet.js';
 export {
   collectConnectHttpMappingStrings,
@@ -16,7 +21,12 @@ export {
 export {
   batchFieldPathsFromJsonSelection,
   joinKeyFieldFromBatchJsonSelection,
+  preferBatchLeafPaths,
 } from './refs/batch.js';
+export {
+  connectSelectionOutputPaths,
+  selectionIncludesOutputPath,
+} from './refs/selectionOutputs.js';
 export { jsonSelectionReferencesOutsideQuotes } from './refs/quotes.js';
 export { topLevelJsonSelectionArgNames } from './refs/args.js';
 export {

@@ -27,6 +27,15 @@ export function batchFieldPathsFromJsonSelection(selection: string | undefined):
 }
 
 /**
+ * Drop path prefixes when a longer leaf exists (`author` when `author.id` is present).
+ * Connect rematch needs only leaves; Stitch plan deps keep full
+ * {@link batchFieldPathsFromJsonSelection} including prefixes.
+ */
+export function preferBatchLeafPaths(paths: readonly string[]): string[] {
+  return paths.filter(p => !paths.some(other => other !== p && other.startsWith(`${p}.`)));
+}
+
+/**
  * Join key for a `$batch` JSONSelection: `$batch.path`, `$batch.path { leaf }` →
  * `path.leaf` when exactly one nested leaf, or a single-field `$batch { key }`.
  * Multiple brace leaves without a unique `$batch.path` key are ambiguous.

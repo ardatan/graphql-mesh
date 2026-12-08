@@ -1,10 +1,16 @@
 /**
  * When `$batch` is a list of parent / entity objects, `$batch.field` collects that
  * field from each item (Connectors entity batch + `@resolveTo` batch hops).
+ * Nested paths (`$batch.organization.id`) keep projecting per representation.
+ * `JSON.stringify($batch)` uses a real array via `toJSON` so own `length` fields
+ * do not collapse the serialized list.
  */
 export function projectBatchVar(parents: Record<string, any>[]): Record<string, any> {
   return new Proxy(parents, {
     get(target, prop, receiver) {
+      if (prop === 'toJSON') {
+        return () => target.slice();
+      }
       if (typeof prop === 'symbol') {
         return Reflect.get(target, prop, receiver);
       }
@@ -22,7 +28,7 @@ export function projectBatchVar(parents: Record<string, any>[]): Record<string, 
           for (const item of target) {
             out.push(item?.[prop]);
           }
-          return out;
+          return projectBatchContinuation(out);
         }
         if (prop === 'length' || prop in Array.prototype) {
           const value = Reflect.get(target, prop, receiver);
@@ -32,9 +38,25 @@ export function projectBatchVar(parents: Record<string, any>[]): Record<string, 
         for (const item of target) {
           out.push(item?.[prop]);
         }
-        return out;
+        return projectBatchContinuation(out);
       }
       return Reflect.get(target, prop, receiver);
     },
   }) as unknown as Record<string, any>;
+}
+
+/** Continue `$batch.a.b` after projecting `a` into a per-item value list. */
+function projectBatchContinuation(values: any[]): any {
+  if (
+    values.some(
+      v =>
+        v != null &&
+        typeof v === 'object' &&
+        !Array.isArray(v) &&
+        Object.getPrototypeOf(v) === Object.prototype,
+    )
+  ) {
+    return projectBatchVar(values as Record<string, any>[]);
+  }
+  return values;
 }

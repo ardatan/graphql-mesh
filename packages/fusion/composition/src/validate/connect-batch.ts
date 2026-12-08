@@ -10,6 +10,8 @@ import {
   batchFieldPathsFromJsonSelection,
   collectConnectHttpMappingStrings,
   jsonSelectionReferencesOutsideQuotes,
+  preferBatchLeafPaths,
+  selectionIncludesOutputPath,
   validateBatchMaxSize,
 } from '@graphql-mesh/json-selection';
 import { constDirectiveArgsToJs } from './directive-utils.js';
@@ -24,11 +26,6 @@ function usesThis(http: Record<string, unknown> | undefined): boolean {
   return collectConnectHttpMappingStrings(http).some(s =>
     jsonSelectionReferencesOutsideQuotes(s, '$this'),
   );
-}
-
-function selectionIncludesKeyField(selection: string, fieldName: string): boolean {
-  const re = new RegExp(`(?:^|[\\s{])${fieldName}\\b`);
-  return re.test(selection);
 }
 
 function validateConnectDirective(
@@ -90,7 +87,8 @@ function validateConnectDirective(
       keyPaths.add(path);
     }
   }
-  if (!keyPaths.size) {
+  const leafKeyPaths = preferBatchLeafPaths([...keyPaths]);
+  if (!leafKeyPaths.length) {
     errors.push(
       new GraphQLError(
         `@connect on ${locationLabel} uses $batch without a scalar key path (e.g. $batch.id)`,
@@ -102,9 +100,8 @@ function validateConnectDirective(
     );
   }
   const selection = typeof args.selection === 'string' ? args.selection : '';
-  for (const path of keyPaths) {
-    const head = path.split('.')[0]!;
-    if (!selectionIncludesKeyField(selection, head)) {
+  for (const path of leafKeyPaths) {
+    if (!selectionIncludesOutputPath(selection, path)) {
       errors.push(
         new GraphQLError(
           `@connect on ${locationLabel} batch key "${path}" is not reflected in selection`,
