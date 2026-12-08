@@ -1,5 +1,34 @@
-Check API Reference for more information about this package;
-https://www.graphql-tools.com/docs/api/modules/stitching_directives_src
+<p align="center">
+  <a href="https://graphql-mesh.dev">
+    <img src="https://raw.githubusercontent.com/ardatan/graphql-mesh/ardatan/mesh-v2-docs-scaffold-37e4/website/public/logo.svg" height="80" alt="GraphQL Mesh" />
+  </a>
+</p>
 
-You can also learn more about Schema Stitching Directives in this chapter;
-https://www.graphql-tools.com/docs/stitch-directives-sdl
+# `@graphql-tools/stitching-directives`
+
+[![npm version](https://img.shields.io/npm/v/@graphql-tools/stitching-directives.svg)](https://www.npmjs.com/package/@graphql-tools/stitching-directives)
+[![license](https://img.shields.io/npm/l/@graphql-tools/stitching-directives.svg)](https://github.com/ardatan/graphql-mesh/blob/master/LICENSE)
+
+SDL directives for GraphQL schema stitching
+
+## Installation
+
+```bash
+npm i @graphql-tools/stitching-directives
+# or
+pnpm add @graphql-tools/stitching-directives
+```
+
+## Usage
+
+```ts
+import { stitchingDirectives } from '@graphql-tools/stitching-directives'
+
+const { stitchingDirectivesTransformer } = stitchingDirectives()
+```
+
+## Documentation
+
+- [GraphQL Mesh docs](https://graphql-mesh.dev/v2/concepts/stitching)
+- [GitHub repository](https://github.com/ardatan/graphql-mesh)
+- [Issue tracker](https://github.com/ardatan/graphql-mesh/issues)

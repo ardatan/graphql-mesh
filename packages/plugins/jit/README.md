@@ -1,0 +1,34 @@
+<p align="center">
+  <a href="https://graphql-mesh.dev">
+    <img src="https://raw.githubusercontent.com/ardatan/graphql-mesh/ardatan/mesh-v2-docs-scaffold-37e4/website/public/logo.svg" height="80" alt="GraphQL Mesh" />
+  </a>
+</p>
+
+# `@graphql-mesh/plugin-jit`
+
+[![npm version](https://img.shields.io/npm/v/@graphql-mesh/plugin-jit.svg)](https://www.npmjs.com/package/@graphql-mesh/plugin-jit)
+[![license](https://img.shields.io/npm/l/@graphql-mesh/plugin-jit.svg)](https://github.com/ardatan/graphql-mesh/blob/master/LICENSE)
+
+Mesh plugin that JIT-compiles GraphQL operations for faster execution.
+
+## Installation
+
+```bash
+npm i @graphql-mesh/plugin-jit
+# or
+pnpm add @graphql-mesh/plugin-jit
+```
+
+## Usage
+
+```ts
+import { useJIT } from '@graphql-mesh/plugin-jit'
+
+const plugins = [useJIT()]
+```
+
+## Documentation
+
+- [GraphQL Mesh docs](https://graphql-mesh.dev/v2/guides)
+- [GitHub repository](https://github.com/ardatan/graphql-mesh)
+- [Issue tracker](https://github.com/ardatan/graphql-mesh/issues)
