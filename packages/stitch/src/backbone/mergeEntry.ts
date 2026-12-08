@@ -19,6 +19,7 @@ import {
 } from 'graphql';
 import type { MergedTypeEntryPoint, Subschema } from '@graphql-tools/delegate';
 import { parseSelectionSet } from '@graphql-tools/utils';
+import { readStitchedMergeKeyField } from './stitchKeyAlias.js';
 
 export type BatchedMergeEntry = {
   fieldName: string;
@@ -33,18 +34,6 @@ export type BatchedMergeEntry = {
  * Used so multi-entry pick does not treat `{ upc: undefined }` from a naive
  * `({ upc }) => ({ upc })` key as a usable representation.
  */
-const STITCH_KEY_ALIAS_RE = /^__stitch_key_(.+)_(\d+)$/;
-
-function parentFieldForMergeKey(parent: Record<string, any>, fieldName: string): any {
-  for (const key of Object.keys(parent)) {
-    const m = STITCH_KEY_ALIAS_RE.exec(key);
-    if (m?.[1] === fieldName) {
-      return parent[key];
-    }
-  }
-  return parent[fieldName];
-}
-
 export function entryPointAppliesToParent(
   entryPoint: Pick<MergedTypeEntryPoint, 'selectionSet'>,
   parent: any,
@@ -60,7 +49,7 @@ export function entryPointAppliesToParent(
     if (sel.kind !== Kind.FIELD || sel.name.value === '__typename') {
       continue;
     }
-    if (parentFieldForMergeKey(parent, sel.name.value) === undefined) {
+    if (readStitchedMergeKeyField(parent, sel.name.value) === undefined) {
       return false;
     }
   }

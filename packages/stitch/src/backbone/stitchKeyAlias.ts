@@ -1,0 +1,143 @@
+import { Kind, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
+
+/**
+ * Planner-injected merge-key aliases use `__stitch_key_<field>_<n>` when the
+ * natural response key is taken by a different client field (`upc: tag`).
+ * Values are stamped onto this Symbol so execute never treats a *client*
+ * alias of the same shape as an injected identity key.
+ */
+export const STITCH_KEY_VALUES = Symbol.for('@graphql-tools/stitch.stitchKeyValues');
+
+/** `__stitch_key_upc_0` → `upc` */
+const STITCH_KEY_ALIAS_RE = /^__stitch_key_(.+)_(\d+)$/;
+
+export function stitchKeyFieldNameFromAlias(alias: string): string | undefined {
+  const m = STITCH_KEY_ALIAS_RE.exec(alias);
+  return m?.[1];
+}
+
+/**
+ * True when this field is a planner inject: alias parses to the GraphQL field
+ * name. Client `__stitch_key_upc_0: tag` has name `tag` ≠ parsed `upc`.
+ */
+export function isPlannerStitchKeyField(alias: string | undefined, fieldName: string): boolean {
+  return alias != null && stitchKeyFieldNameFromAlias(alias) === fieldName;
+}
+
+type StitchKeyMap = Record<string, unknown>;
+
+function stitchKeyMapOf(obj: object): StitchKeyMap {
+  const record = obj as Record<PropertyKey, unknown>;
+  let map = record[STITCH_KEY_VALUES] as StitchKeyMap | undefined;
+  if (map == null) {
+    map = Object.create(null) as StitchKeyMap;
+    record[STITCH_KEY_VALUES] = map;
+  }
+  return map;
+}
+
+/**
+ * Walk result data parallel to the hop selectionSet and record planner-injected
+ * `__stitch_key_*` values under {@link STITCH_KEY_VALUES}.
+ */
+export function stampStitchKeyAliases(
+  value: unknown,
+  selectionSet: SelectionSetNode | undefined,
+  fragments?: Record<string, FragmentDefinitionNode>,
+  seenSpreads?: Set<string>,
+): void {
+  if (value == null || selectionSet == null) {
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      stampStitchKeyAliases(item, selectionSet, fragments, seenSpreads);
+    }
+    return;
+  }
+  if (typeof value !== 'object') {
+    return;
+  }
+  const obj = value as Record<string | symbol, any>;
+  const seen = seenSpreads ?? new Set<string>();
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      const responseKey = sel.alias?.value ?? sel.name.value;
+      if (isPlannerStitchKeyField(sel.alias?.value, sel.name.value) && responseKey in obj) {
+        stitchKeyMapOf(obj)[sel.name.value] = obj[responseKey];
+      }
+      if (sel.selectionSet != null && obj[responseKey] != null) {
+        stampStitchKeyAliases(obj[responseKey], sel.selectionSet, fragments, seen);
+      }
+      continue;
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      stampStitchKeyAliases(obj, sel.selectionSet, fragments, seen);
+      continue;
+    }
+    if (sel.kind === Kind.FRAGMENT_SPREAD && fragments) {
+      const name = sel.name.value;
+      if (seen.has(name)) {
+        continue;
+      }
+      const frag = fragments[name];
+      if (!frag) {
+        continue;
+      }
+      seen.add(name);
+      stampStitchKeyAliases(obj, frag.selectionSet, fragments, seen);
+    }
+  }
+}
+
+export function readStitchedMergeKeyField(parent: Record<string, any>, fieldName: string): unknown {
+  const map = (parent as Record<PropertyKey, unknown>)[STITCH_KEY_VALUES] as
+    StitchKeyMap | undefined;
+  if (map != null && Object.prototype.hasOwnProperty.call(map, fieldName)) {
+    return map[fieldName];
+  }
+  return parent[fieldName];
+}
+
+export function parentHasStitchedMergeKeyField(
+  parent: Record<string, any>,
+  fieldName: string,
+): boolean {
+  const map = (parent as Record<PropertyKey, unknown>)[STITCH_KEY_VALUES] as
+    StitchKeyMap | undefined;
+  if (map != null && Object.prototype.hasOwnProperty.call(map, fieldName)) {
+    return true;
+  }
+  return Object.prototype.hasOwnProperty.call(parent, fieldName);
+}
+
+/**
+ * Prefer stamped planner inject values over a same-named response key that may
+ * hold a different field. Proxy so classic merge resolvers still write onto
+ * the real parent.
+ */
+export function parentWithStitchKeysAsFields(parent: Record<string, any>): Record<string, any> {
+  const map = (parent as Record<PropertyKey, unknown>)[STITCH_KEY_VALUES] as
+    StitchKeyMap | undefined;
+  if (map == null) {
+    return parent;
+  }
+  const fields = Object.keys(map);
+  if (!fields.length) {
+    return parent;
+  }
+  return new Proxy(parent, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(map, prop)) {
+        return map[prop];
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+    has(target, prop) {
+      if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(map, prop)) {
+        return true;
+      }
+      return Reflect.has(target, prop);
+    },
+  });
+}

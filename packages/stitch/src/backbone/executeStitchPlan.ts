@@ -109,6 +109,13 @@ import {
 import { runStitchPlanPublish } from './pubsub/publish/run.js';
 import { getOriginalRootResolve } from './rootProxyingResolvers.js';
 import { ensureVariableValue, evaluateRunIf } from './runIf.js';
+import {
+  parentHasStitchedMergeKeyField,
+  parentWithStitchKeysAsFields,
+  readStitchedMergeKeyField,
+  stampStitchKeyAliases,
+  stitchKeyFieldNameFromAlias,
+} from './stitchKeyAlias.js';
 import type {
   BackboneExecutionContext,
   PathSegment,
@@ -1332,46 +1339,6 @@ function mergeKeyFieldNames(selectionSet: SelectionSetNode | undefined): string[
   return names;
 }
 
-/** `__stitch_key_upc_0` → `upc` (planner alias when client stole the natural response key). */
-const STITCH_KEY_ALIAS_RE = /^__stitch_key_(.+)_(\d+)$/;
-
-function stitchKeyFieldNameFromAlias(alias: string): string | undefined {
-  const m = STITCH_KEY_ALIAS_RE.exec(alias);
-  return m?.[1];
-}
-
-/**
- * Prefer `__stitch_key_<field>_<n>` over a same-named response key that may hold
- * a different field (client `upc: name`). Returns `parent` unchanged when unused.
- * Proxy so classic merge resolvers still write results onto the real parent.
- */
-function parentWithStitchKeysAsFields(parent: Record<string, any>): Record<string, any> {
-  const overlays = new Map<string, any>();
-  for (const key of Object.keys(parent)) {
-    const fieldName = stitchKeyFieldNameFromAlias(key);
-    if (fieldName != null) {
-      overlays.set(fieldName, parent[key]);
-    }
-  }
-  if (!overlays.size) {
-    return parent;
-  }
-  return new Proxy(parent, {
-    get(target, prop, receiver) {
-      if (typeof prop === 'string' && overlays.has(prop)) {
-        return overlays.get(prop);
-      }
-      return Reflect.get(target, prop, receiver);
-    },
-    has(target, prop) {
-      if (typeof prop === 'string' && overlays.has(prop)) {
-        return true;
-      }
-      return Reflect.has(target, prop);
-    },
-  });
-}
-
 /**
  * True when every merge-key leaf was selected onto `parent` (runtime
  * satisfiability). Explicit `null` counts as present (federation null-keys:
@@ -1380,9 +1347,8 @@ function parentWithStitchKeysAsFields(parent: Record<string, any>): Record<strin
  * `email: undefined` and produce a variable error instead of SATISFIABILITY_ERROR.
  */
 function parentHasMergeKeys(parent: Record<string, any>, keyFields: readonly string[]): boolean {
-  const keyed = parentWithStitchKeysAsFields(parent);
   for (const key of keyFields) {
-    if (!(key in keyed)) {
+    if (!parentHasStitchedMergeKeyField(parent, key)) {
       return false;
     }
   }
@@ -1391,9 +1357,11 @@ function parentHasMergeKeys(parent: Record<string, any>, keyFields: readonly str
 
 /** True when any merge-key leaf is explicitly null (null-key entity). */
 function parentHasNullMergeKey(parent: Record<string, any>, keyFields: readonly string[]): boolean {
-  const keyed = parentWithStitchKeysAsFields(parent);
   for (const key of keyFields) {
-    if (key in keyed && keyed[key] == null) {
+    if (
+      parentHasStitchedMergeKeyField(parent, key) &&
+      readStitchedMergeKeyField(parent, key) == null
+    ) {
       return true;
     }
   }
@@ -1808,8 +1776,12 @@ function mergeEntityIntoParent(
   schema: GraphQLSchema,
   subschema: Subschema,
   ctx?: BackboneExecutionContext,
+  hopSelectionSet?: SelectionSetNode,
 ): void {
   mergeEntityIntoParentOne(parent, resolverResult, schema, subschema);
+  if (hopSelectionSet) {
+    stampStitchKeyAliases(parent, hopSelectionSet, ctx?.fragments);
+  }
   const forksMap = ctx?.entityForks;
   if (!forksMap) {
     return;
@@ -1823,6 +1795,9 @@ function mergeEntityIntoParent(
     }
     seen.add(fork);
     mergeEntityIntoParentOne(fork, resolverResult, schema, subschema);
+    if (hopSelectionSet) {
+      stampStitchKeyAliases(fork, hopSelectionSet, ctx?.fragments);
+    }
     const next = forksMap.get(fork);
     if (next?.length) {
       queue.push(...next);
@@ -2599,6 +2574,8 @@ function tryExecuteEntitiesBatchWithContext(
         entityResult as Record<string, any>,
         ctx.schema,
         node.subschema,
+        undefined,
+        node.selectionSet,
       );
       rememberEntityForReuse(
         ctx,
@@ -3845,6 +3822,9 @@ function executeFetchNode(
         } else {
           ctx.data[responseKey] = annotated;
         }
+        if (rootFieldNode.selectionSet) {
+          stampStitchKeyAliases(ctx.data[responseKey], rootFieldNode.selectionSet, ctx.fragments);
+        }
         // Root Query results (users / topProducts) share entity IDs with later
         // nested stubs — seed reuse so overlapping `_entities` hops skip HTTP.
         {
@@ -4191,7 +4171,7 @@ function executeFetchNode(
         }
         const entity = resolverResult as Record<string, any>;
         for (const { parent: p } of siblings) {
-          mergeEntityIntoParent(p, entity, ctx.schema, node.subschema, ctx);
+          mergeEntityIntoParent(p, entity, ctx.schema, node.subschema, ctx, node.selectionSet);
           rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, p);
         }
       },
@@ -4369,6 +4349,7 @@ function tryExecuteEntitiesBatch(
         ctx.schema,
         node.subschema,
         ctx,
+        node.selectionSet,
       );
       rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parents[i]!);
     }
@@ -5671,12 +5652,16 @@ function executeBatchFetchNode(
                 );
                 continue;
               }
+              const aliasSelection = node.aliases.find(
+                a => a.alias === prep.alias || a.entityTypeName === prep.entityTypeName,
+              )?.selectionSet;
               mergeEntityIntoParent(
                 prep.parents[i]!,
                 entity as Record<string, any>,
                 ctx.schema,
                 node.subschema,
                 ctx,
+                aliasSelection,
               );
               rememberEntityForReuse(ctx, node.subschema, prep.entityTypeName, prep.parents[i]!);
             }

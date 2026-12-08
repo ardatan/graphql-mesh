@@ -293,4 +293,43 @@ describe('federation @requires deferral across shared _entities', () => {
       ]),
     );
   });
+
+  it('does not treat a client __stitch_key_* alias as the injected Product key', async () => {
+    reviewsSeenParents.length = 0;
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query {
+          user(id: "1") {
+            reviews {
+              product {
+                __stitch_key_upc_0: tag
+                acceptsNewReviews
+              }
+            }
+          }
+        }
+      `),
+    });
+
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      user: {
+        reviews: [
+          { product: { __stitch_key_upc_0: 'label-1', acceptsNewReviews: true } },
+          { product: { __stitch_key_upc_0: 'label-2', acceptsNewReviews: false } },
+        ],
+      },
+    });
+    // Planner still injects real upc; client alias must not replace it.
+    const acceptsParents = reviewsSeenParents.filter(
+      p => p.upc != null && Object.prototype.hasOwnProperty.call(p, 'unitsInStock'),
+    );
+    expect(acceptsParents).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ upc: '1', unitsInStock: 7 }),
+        expect.objectContaining({ upc: '2', unitsInStock: 0 }),
+      ]),
+    );
+  });
 });
