@@ -1316,9 +1316,13 @@ function expandAbstractSelectionsForSubschema(
   gatewaySchema: GraphQLSchema,
   providedFieldNames?: ReadonlySet<string>,
   providesOrigin?: ProvidesOrigin,
+  pathCandidates?: readonly Subschema[],
 ): { available: SelectionNode[]; unavailable: SelectionNode[] } {
   const available: SelectionNode[] = [];
   const unavailable: SelectionNode[] = [];
+  const candidates: readonly Subschema[] =
+    pathCandidates && pathCandidates.length ? pathCandidates : [subschema];
+  const multiCandidate = candidates.length > 1;
 
   const providedForConcrete = (concreteName: string): Set<string> | undefined => {
     const originSS = providesOrigin?.providedSelectionSet;
@@ -1338,6 +1342,27 @@ function expandAbstractSelectionsForSubschema(
     /** Preserve occurrence `@skip`/`@include` when expanding abstract parents. */
     gateDirectives?: readonly DirectiveNode[],
   ) => {
+    // Multi-candidate shareable path: exclusive concretes stay typename-only.
+    if (
+      multiCandidate &&
+      !memberPresentOnAllCandidates(concreteName, candidates) &&
+      typePresentOnSubschema(subschema, concreteName)
+    ) {
+      const dirs = gateDirectives?.length ? [...gateDirectives] : undefined;
+      available.push({
+        kind: Kind.INLINE_FRAGMENT,
+        typeCondition: {
+          kind: Kind.NAMED_TYPE,
+          name: { kind: Kind.NAME, value: concreteName },
+        },
+        directives: dirs,
+        selectionSet: selectionSetOf([TYPENAME_FIELD]),
+      });
+      return;
+    }
+    if (multiCandidate && !memberPresentOnAllCandidates(concreteName, candidates)) {
+      return;
+    }
     const nested = partitionSelectionsForSubschema(
       subschema,
       concreteName,
@@ -1348,6 +1373,7 @@ function expandAbstractSelectionsForSubschema(
       stitchingInfo,
       gatewaySchema,
       providesOrigin,
+      candidates,
     );
     const dirs = gateDirectives?.length ? [...gateDirectives] : undefined;
     if (nested.available.length) {
@@ -1557,6 +1583,7 @@ function expandAbstractSelectionsForSubschema(
             stitchingInfo,
             gatewaySchema,
             providesOrigin,
+            candidates,
           );
           for (const a of nested.available) {
             available.push(a);
@@ -1617,6 +1644,7 @@ function expandAbstractSelectionsForSubschema(
                 stitchingInfo,
                 gatewaySchema,
                 providesOrigin,
+                candidates,
               );
               if (nested.available.length) {
                 available.push({
@@ -1677,6 +1705,7 @@ function expandAbstractSelectionsForSubschema(
         gatewaySchema,
         providedFieldNames,
         providesOrigin,
+        candidates,
       );
       // Re-home under parent: concrete fragments stay; fields wrap in condition.
       for (const a of expanded.available) {
@@ -1878,8 +1907,84 @@ function getNestedProvidesSelectionSet(
 }
 
 /**
+ * Entity-keyed merge info (has @key / entryPoints). Value types that are only
+ * `@shareable` across subgraphs must not re-expand path candidates — that would
+ * wrongly strip exclusives on simple `partial-union`.
+ */
+function isEntityMergedType(merged: StitchingInfo['mergedTypes'][string] | undefined): boolean {
+  if (merged == null) {
+    return false;
+  }
+  return (merged.selectionSets?.size ?? 0) > 0 || (merged.entryPointSelectionSets?.size ?? 0) > 0;
+}
+
+/**
+ * Refine shareable-path candidates while descending `parentType.fieldName`.
+ *
+ * - Non-entity parents: keep `prev` (protects simple partial-union).
+ * - `uniqueFields`: collapse to that owner (q4 `bWrapper` → B).
+ * - `nonUniqueFields` under an entity: re-expand to every shareable owner
+ *   reachable from `prev` via continue-here or `_entities` targets (q0/q1
+ *   `Container.wrapper` / `Wrapper.actions` → {A,B}).
+ */
+function refinePathCandidates(
+  stitchingInfo: StitchingInfo,
+  parentTypeName: string,
+  fieldName: string,
+  prev: readonly Subschema[],
+): Subschema[] {
+  const merged = stitchingInfo.mergedTypes[parentTypeName];
+  if (!isEntityMergedType(merged)) {
+    return prev.length ? [...prev] : [];
+  }
+  const unique = merged.uniqueFields[fieldName];
+  if (unique) {
+    return [unique];
+  }
+  const nonUnique = merged.nonUniqueFields[fieldName];
+  if (!nonUnique?.length) {
+    return prev.length ? [...prev] : [];
+  }
+  const next = new Set<Subschema>();
+  for (const source of prev) {
+    if (nonUnique.includes(source)) {
+      next.add(source);
+    }
+    for (const target of merged.targetSubschemas.get(source) ?? []) {
+      if (nonUnique.includes(target)) {
+        next.add(target);
+      }
+    }
+  }
+  if (next.size) {
+    return [...next];
+  }
+  // No prior candidates (e.g. empty seed): fall back to all shareable owners.
+  return [...nonUnique];
+}
+
+function typePresentOnSubschema(subschema: Subschema, typeName: string): boolean {
+  return (
+    subschema.transformedSchema.getType(typeName) != null ||
+    subschema.schema.getType(typeName) != null
+  );
+}
+
+function memberPresentOnAllCandidates(
+  memberName: string,
+  candidates: readonly Subschema[],
+): boolean {
+  return candidates.length > 0 && candidates.every(s => typePresentOnSubschema(s, memberName));
+}
+
+/**
  * Split a selection set into fields available on `subschema` vs the rest.
  * Used when building a root/entity Fetch for one subgraph.
+ *
+ * `pathCandidates` tracks subgraphs that can still resolve the current
+ * entity-representable shareable path. When more than one candidate remains at
+ * a union, exclusive member field selections are omitted (typename-only) so
+ * clients see null for unsafe exclusive fields.
  */
 function partitionSelectionsForSubschema(
   subschema: Subschema,
@@ -1892,9 +1997,13 @@ function partitionSelectionsForSubschema(
   /** Gateway schema - needed to resolve nested return types for @provides fields absent from the subgraph SDL. */
   gatewaySchema?: GraphQLSchema,
   providesOrigin?: ProvidesOrigin,
+  pathCandidates?: readonly Subschema[],
 ): { available: SelectionNode[]; unavailable: SelectionNode[] } {
   const available: SelectionNode[] = [];
   const unavailable: SelectionNode[] = [];
+  const candidates: readonly Subschema[] =
+    pathCandidates && pathCandidates.length ? pathCandidates : [subschema];
+  const multiCandidate = candidates.length > 1;
   // Resolve the provides selection set for this origin (root lookup or nested subtree).
   const originSelectionSet =
     providesOrigin?.providedSelectionSet ??
@@ -2090,6 +2199,10 @@ function partitionSelectionsForSubschema(
                 pushAvailable({ ...dep, selectionSet: undefined });
                 continue;
               }
+              const nestedDepCandidates =
+                stitchingInfo != null
+                  ? refinePathCandidates(stitchingInfo, typeName, dep.name.value, candidates)
+                  : candidates;
               const nestedDep = partitionSelectionsForSubschema(
                 subschema,
                 depReturn.name,
@@ -2103,6 +2216,7 @@ function partitionSelectionsForSubschema(
                   parentTypeName: typeName,
                   parentFieldName: dep.name.value,
                 },
+                nestedDepCandidates,
               );
               if (nestedDep.available.length) {
                 const toPush: FieldNode = {
@@ -2206,6 +2320,10 @@ function partitionSelectionsForSubschema(
                 parentFieldName: selection.name.value,
               }
             : undefined;
+        const nestedCandidates =
+          stitchingInfo != null
+            ? refinePathCandidates(stitchingInfo, typeName, selection.name.value, candidates)
+            : candidates;
         const nested = partitionSelectionsForSubschema(
           subschema,
           nestedTypeName,
@@ -2216,6 +2334,7 @@ function partitionSelectionsForSubschema(
           stitchingInfo,
           gatewaySchema,
           nestedOrigin,
+          nestedCandidates,
         );
         if (nested.available.length) {
           // Nested entities need __typename so later Flatten/entity Fetches
@@ -2281,6 +2400,7 @@ function partitionSelectionsForSubschema(
               stitchingInfo,
               gatewaySchema,
               providesOrigin,
+              candidates,
             );
             if (nested.available.length) {
               available.push({
@@ -2325,7 +2445,23 @@ function partitionSelectionsForSubschema(
             typeOnSubschema = false;
           }
         }
+        const gwParent = gatewaySchema?.getType(typeName);
+        const parentIsUnion = isUnionType(parentType) || isUnionType(gwParent);
+        // Multi-candidate shareable path: exclusive union members are not
+        // guaranteed safe — keep __typename only.
+        const exclusiveUnionMember =
+          multiCandidate &&
+          parentIsUnion &&
+          typeCondition !== typeName &&
+          !memberPresentOnAllCandidates(typeCondition, candidates);
         if (typeOnSubschema) {
+          if (exclusiveUnionMember) {
+            available.push({
+              ...selection,
+              selectionSet: selectionSetOf([TYPENAME_FIELD]),
+            });
+            continue;
+          }
           const nested = partitionSelectionsForSubschema(
             subschema,
             typeCondition,
@@ -2337,6 +2473,7 @@ function partitionSelectionsForSubschema(
             stitchingInfo,
             gatewaySchema,
             providesOrigin,
+            candidates,
           );
           if (nested.available.length) {
             available.push({
@@ -2350,6 +2487,9 @@ function partitionSelectionsForSubschema(
               selectionSet: selectionSetOf(nested.unavailable),
             });
           }
+        } else if (exclusiveUnionMember) {
+          // Other candidates may own this member; do not schedule remnant hops.
+          continue;
         } else {
           unavailable.push(selection);
         }
@@ -2388,6 +2528,7 @@ function partitionSelectionsForSubschema(
               stitchingInfo,
               gatewaySchema,
               providesOrigin,
+              candidates,
             );
             if (nested.available.length) {
               available.push({
@@ -2414,6 +2555,25 @@ function partitionSelectionsForSubschema(
           }
           continue;
         }
+        const gwParentSpread = gatewaySchema?.getType(typeName);
+        const parentIsUnionSpread = isUnionType(parentType) || isUnionType(gwParentSpread);
+        const exclusiveUnionMemberSpread =
+          multiCandidate &&
+          parentIsUnionSpread &&
+          typeCondition !== typeName &&
+          !memberPresentOnAllCandidates(typeCondition, candidates);
+        if (exclusiveUnionMemberSpread && typePresentOnSubschema(subschema, typeCondition)) {
+          available.push({
+            kind: Kind.INLINE_FRAGMENT,
+            typeCondition: fragment.typeCondition,
+            directives: [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+            selectionSet: selectionSetOf([TYPENAME_FIELD]),
+          });
+          continue;
+        }
+        if (exclusiveUnionMemberSpread) {
+          continue;
+        }
         const nested = partitionSelectionsForSubschema(
           subschema,
           typeCondition,
@@ -2424,6 +2584,7 @@ function partitionSelectionsForSubschema(
           stitchingInfo,
           gatewaySchema,
           providesOrigin,
+          candidates,
         );
         if (nested.available.length) {
           available.push({
@@ -6383,6 +6544,7 @@ function planRootField(
           fragments,
         ),
       );
+      const rootCandidates: readonly Subschema[] = [owner];
       const expanded = expandAbstractSelectionsForSubschema(
         owner,
         returnTypeName!,
@@ -6393,6 +6555,7 @@ function planRootField(
         schema,
         provided,
         mediaProvidesOrigin,
+        rootCandidates,
       );
       const available: SelectionNode[] = [...expanded.available];
       const unavailable: SelectionNode[] = [...expanded.unavailable];
@@ -6438,6 +6601,12 @@ function planRootField(
           ...nestedProvided,
           ...(fromNestedOrigin ?? []),
         ]);
+        const nestedRootCandidates = refinePathCandidates(
+          stitchingInfo,
+          returnTypeName!,
+          sel.name.value,
+          rootCandidates,
+        );
         if (isAbstractType(nestedReturn)) {
           const nested = expandAbstractSelectionsForSubschema(
             owner,
@@ -6453,6 +6622,7 @@ function planRootField(
               parentFieldName: sel.name.value,
               providedSelectionSet: nestedProvidesSs,
             },
+            nestedRootCandidates,
           );
           const idx = available.indexOf(sel);
           if (nested.available.length) {
@@ -6485,6 +6655,7 @@ function planRootField(
             parentFieldName: sel.name.value,
             providedSelectionSet: nestedProvidesSs,
           },
+          nestedRootCandidates,
         );
         const idx = available.indexOf(sel);
         if (nested.available.length) {
@@ -6543,6 +6714,8 @@ function planRootField(
       stitchingInfo,
       schema,
       { parentTypeName: rootType.name, parentFieldName: fieldName },
+      // Seed with the root owner; shareable entity fields re-expand candidates.
+      [owner],
     );
     return {
       owner,
