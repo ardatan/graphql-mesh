@@ -14,6 +14,7 @@ import {
   type GraphQLOutputType,
   type GraphQLSchema,
   type OperationDefinitionNode,
+  type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
 import { process } from '@graphql-mesh/cross-helpers';
@@ -155,30 +156,84 @@ function resolvePublishTypename(value: unknown, typenameAlias: string): string |
   return undefined;
 }
 
-/** Project an unkeyed publish payload to the client's selected subfields. */
-function projectClientSelectedPayload(value: unknown, fieldNode: FieldNode | undefined): unknown {
-  if (value == null || !fieldNode?.selectionSet) {
+/**
+ * Project an unkeyed publish payload to the client's selected subfields,
+ * including merged field nodes and inline / named fragments.
+ */
+function projectClientSelectedPayload(
+  value: unknown,
+  selections: readonly SelectionNode[] | undefined,
+  fragments: Record<string, FragmentDefinitionNode>,
+  runtimeTypename?: string,
+): unknown {
+  if (value == null || !selections?.length) {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map(entry => projectClientSelectedPayload(entry, fieldNode));
+    return value.map(entry =>
+      projectClientSelectedPayload(entry, selections, fragments, runtimeTypename),
+    );
   }
   if (typeof value !== 'object') {
     return value;
   }
   const record = value as Record<string, unknown>;
   const out: Record<string, unknown> = {};
-  for (const sel of fieldNode.selectionSet.selections) {
-    if (sel.kind !== Kind.FIELD || sel.name.value.startsWith('__')) {
-      continue;
+  const visit = (sels: readonly SelectionNode[]) => {
+    for (const sel of sels) {
+      if (sel.kind === Kind.FIELD) {
+        if (sel.name.value.startsWith('__')) {
+          continue;
+        }
+        const key = sel.alias?.value ?? sel.name.value;
+        if (!(key in record)) {
+          continue;
+        }
+        const child = record[key];
+        out[key] = sel.selectionSet
+          ? projectClientSelectedPayload(
+              child,
+              sel.selectionSet.selections,
+              fragments,
+              typeof child === 'object' &&
+                child &&
+                typeof (child as Record<string, unknown>).__typename === 'string'
+                ? ((child as Record<string, unknown>).__typename as string)
+                : undefined,
+            )
+          : child;
+        continue;
+      }
+      if (sel.kind === Kind.INLINE_FRAGMENT) {
+        if (
+          sel.typeCondition &&
+          runtimeTypename != null &&
+          runtimeTypename !== sel.typeCondition.name.value
+        ) {
+          continue;
+        }
+        if (sel.selectionSet) {
+          visit(sel.selectionSet.selections);
+        }
+        continue;
+      }
+      if (sel.kind === Kind.FRAGMENT_SPREAD) {
+        const frag = fragments[sel.name.value];
+        if (!frag?.selectionSet) {
+          continue;
+        }
+        if (
+          frag.typeCondition &&
+          runtimeTypename != null &&
+          runtimeTypename !== frag.typeCondition.name.value
+        ) {
+          continue;
+        }
+        visit(frag.selectionSet.selections);
+      }
     }
-    const key = sel.alias?.value ?? sel.name.value;
-    if (!(key in record)) {
-      continue;
-    }
-    const child = record[key];
-    out[key] = sel.selectionSet ? projectClientSelectedPayload(child, sel) : child;
-  }
+  };
+  visit(selections);
   return out;
 }
 
@@ -186,11 +241,16 @@ function projectKeyedPublishPayload(
   meta: PubsubPublishMetadata,
   value: unknown,
   injectCtx: PublishInjectContext,
-  fieldNode?: FieldNode,
+  fieldNodes: readonly FieldNode[] | undefined,
+  fragments: Record<string, FragmentDefinitionNode>,
+  outputType: GraphQLOutputType | undefined,
+  schema: GraphQLSchema,
 ): unknown {
   if (Array.isArray(value)) {
     // Keep one event with the same list shape; pick keys per item typename.
-    return value.map(entry => projectKeyedPublishPayload(meta, entry, injectCtx, fieldNode));
+    return value.map(entry =>
+      projectKeyedPublishPayload(meta, entry, injectCtx, fieldNodes, fragments, outputType, schema),
+    );
   }
   const typename = resolvePublishTypename(value, injectCtx.typenameAlias);
   const fromAbstractMap =
@@ -206,17 +266,19 @@ function projectKeyedPublishPayload(
       entityInfo,
       injectCtx.keyAliasPrefix,
       injectCtx.typenameAlias,
-      { retainTypename: fromAbstractMap },
+      { retainTypename: fromAbstractMap, schema, outputType },
     );
   }
   const materialized = materializeInjectedPubSubKeys(
     value,
     injectCtx.keyAliasPrefix,
     injectCtx.typenameAlias,
+    outputType ? { schema, outputType } : undefined,
   );
+  const selections = fieldNodes?.flatMap(node => node.selectionSet?.selections ?? []) ?? [];
   // Unkeyed fallback: keep the client-selected shape so sibling inject/source
   // fields do not leak onto the bus.
-  const shaped = projectClientSelectedPayload(materialized, fieldNode);
+  const shaped = projectClientSelectedPayload(materialized, selections, fragments, typename);
   if (
     shaped &&
     typeof shaped === 'object' &&
@@ -236,13 +298,17 @@ function firePubSubPublish(
   pubsub: PubSubLike,
   request: ExecutionRequest,
   injectCtx: PublishInjectContext,
-  fieldNode?: FieldNode,
+  fieldNodes: readonly FieldNode[],
+  fragments: Record<string, FragmentDefinitionNode>,
+  outputType: GraphQLOutputType,
+  schema: GraphQLSchema,
 ) {
   try {
     const materialized = materializeInjectedPubSubKeys(
       value,
       injectCtx.keyAliasPrefix,
       injectCtx.typenameAlias,
+      { schema, outputType },
     );
     const resolverData = {
       root: materialized,
@@ -262,7 +328,15 @@ function firePubSubPublish(
         env: process.env,
       });
     } else {
-      payload = projectKeyedPublishPayload(meta, materialized, injectCtx, fieldNode);
+      payload = projectKeyedPublishPayload(
+        meta,
+        materialized,
+        injectCtx,
+        fieldNodes,
+        fragments,
+        outputType,
+        schema,
+      );
     }
     const maybePromise = pubsub.publish(topic, payload);
     if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
@@ -427,7 +501,10 @@ function visitPublishObject(
         runtime.pubsub,
         runtime.request,
         runtime.injectCtx,
-        fieldNode,
+        fieldNodes,
+        runtime.fragments,
+        fieldDef.type,
+        runtime.schema,
       );
     }
     visitPublishValue(runtime, fieldValue, fieldDef.type, fieldNodes);

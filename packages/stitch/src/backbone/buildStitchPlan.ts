@@ -5996,25 +5996,25 @@ function planRootField(
   let usedPartitions = meaningful.length ? meaningful : contributing;
 
   // Prefer owners that cover more of the client selection (override / provides).
-  // Ignore gateway `@pubsubPublish` inject aliases so key hydration cannot
-  // change which mutation owner wins a shared-root tie.
-  const clientCoveredCount = (sels: readonly SelectionNode[]) =>
-    sels.filter(sel => {
-      if (sel.kind !== Kind.FIELD) {
-        return true;
-      }
+  // Ignore gateway `@pubsubPublish` inject aliases / inject-only fragments so
+  // key hydration cannot change which mutation owner wins a shared-root tie.
+  const isInjectOnlySelection = (sel: SelectionNode): boolean => {
+    if (sel.kind === Kind.FIELD) {
       const key = sel.alias?.value ?? sel.name.value;
-      if (key.startsWith(PUBSUB_PUBLISH_KEY_ALIAS_PREFIX)) {
-        return false;
-      }
-      if (
+      return (
+        key.startsWith(PUBSUB_PUBLISH_KEY_ALIAS_PREFIX) ||
         key === PUBSUB_PUBLISH_TYPENAME_ALIAS ||
         key.startsWith(`${PUBSUB_PUBLISH_TYPENAME_ALIAS}_`)
-      ) {
-        return false;
-      }
-      return true;
-    }).length;
+      );
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {
+      const nested = sel.selectionSet.selections;
+      return nested.length > 0 && nested.every(isInjectOnlySelection);
+    }
+    return false;
+  };
+  const clientCoveredCount = (sels: readonly SelectionNode[]) =>
+    sels.filter(sel => !isInjectOnlySelection(sel)).length;
   usedPartitions.sort((a, b) => clientCoveredCount(b.available) - clientCoveredCount(a.available));
 
   // Mutations must not fan out to every declared owner (addCategory on A+B would

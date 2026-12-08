@@ -121,26 +121,32 @@ describe('pubsub publish key helpers', () => {
   });
 
   it('keeps custom scalar JSON opaque during materialization', () => {
+    const schema = buildSchema(federationKeySdl, { assumeValid: true });
+    const productType = schema.getType('Product');
     const prefix = PUBSUB_PUBLISH_KEY_ALIAS_PREFIX;
     const injectedAlias = encodePubSubPublishKeyAlias(prefix, 'Product', 'id');
-    const businessKey = injectedAlias;
+    const nestedStyleBusinessKey = `${prefix}id`;
+    const topLevelStyleBusinessKey = injectedAlias;
     const materialized = materializeInjectedPubSubKeys(
       {
         name: 'Gadget',
         [injectedAlias]: '7',
         meta: {
           id: 'business-id',
-          [businessKey]: 'business-value',
+          [nestedStyleBusinessKey]: 'nested-lookalike',
+          [topLevelStyleBusinessKey]: 'toplevel-lookalike',
         },
       },
       prefix,
       PUBSUB_PUBLISH_TYPENAME_ALIAS,
+      { schema, outputType: productType as any },
     ) as Record<string, unknown>;
 
     expect(materialized.id).toBe('7');
     expect(materialized.meta).toEqual({
       id: 'business-id',
-      [businessKey]: 'business-value',
+      [nestedStyleBusinessKey]: 'nested-lookalike',
+      [topLevelStyleBusinessKey]: 'toplevel-lookalike',
     });
   });
 

@@ -2,6 +2,7 @@ import type {
   DocumentNode,
   FieldNode,
   FragmentDefinitionNode,
+  GraphQLOutputType,
   GraphQLSchema,
   InlineFragmentNode,
   SelectionNode,
@@ -9,10 +10,12 @@ import type {
 } from 'graphql';
 import {
   getNamedType,
+  getNullableType,
   getOperationAST,
   isAbstractType,
   isInterfaceType,
   isLeafType,
+  isListType,
   isObjectType,
   isRequiredArgument,
   Kind,
@@ -865,32 +868,174 @@ export function injectPubSubPublishKeyFields(
   };
 }
 
-/** True when `rest` after the alias prefix is a length-prefixed top-level key. */
-function isTopLevelStyleAliasRest(rest: string): boolean {
-  const firstSep = rest.indexOf('_');
-  if (firstSep <= 0) {
-    return false;
-  }
-  return /^\d+$/.test(rest.slice(0, firstSep));
-}
+export type MaterializeInjectedPubSubKeysOptions = {
+  /** When set with `outputType`, leaf/custom scalar values stay opaque. */
+  schema?: GraphQLSchema;
+  outputType?: GraphQLOutputType;
+};
 
 /**
  * Copy injected aliased key fields onto their GraphQL field names so publish
  * projection / JSONSelection can read them as normal leaves.
  *
- * Nested plain objects without nested-style inject aliases are treated as
- * opaque (custom scalar JSON): top-level-style aliases inside them are not
- * decoded, so business keys that collide with the alias prefix stay intact.
+ * With `schema` + `outputType`, custom scalar / enum / leaf values are opaque:
+ * nested lookalike keys are not decoded. Without them, only plain objects that
+ * already carry inject aliases are walked (legacy callers / unit fixtures).
  */
 export function materializeInjectedPubSubKeys(
   value: unknown,
   keyAliasPrefix: string,
   typenameAlias: string,
-  depth = 0,
+  options?: MaterializeInjectedPubSubKeysOptions,
+): unknown {
+  if (options?.schema && options.outputType) {
+    return materializeAlongOutputType(
+      value,
+      options.schema,
+      options.outputType,
+      keyAliasPrefix,
+      typenameAlias,
+    );
+  }
+  return materializePlainObjectsWithInjects(value, keyAliasPrefix, typenameAlias);
+}
+
+function materializeAlongOutputType(
+  value: unknown,
+  schema: GraphQLSchema,
+  outputType: GraphQLOutputType,
+  keyAliasPrefix: string,
+  typenameAlias: string,
+): unknown {
+  if (value == null) {
+    return value;
+  }
+  const nullable = getNullableType(outputType);
+  if (isListType(nullable)) {
+    if (!Array.isArray(value)) {
+      return value;
+    }
+    return value.map(entry =>
+      materializeAlongOutputType(entry, schema, nullable.ofType, keyAliasPrefix, typenameAlias),
+    );
+  }
+  if (isLeafType(nullable)) {
+    // Custom scalars / enums stay opaque (no deep alias decode).
+    return value;
+  }
+  if (isAbstractType(nullable)) {
+    if (typeof value !== 'object' || value == null) {
+      return value;
+    }
+    const record = value as Record<string, unknown>;
+    const typename =
+      (typeof record[typenameAlias] === 'string' ? record[typenameAlias] : undefined) ??
+      (typeof record.__typename === 'string' ? record.__typename : undefined);
+    const concrete = typename ? schema.getType(typename) : null;
+    if (!concrete || !isObjectType(concrete)) {
+      return materializeObjectRecord(record, null, schema, keyAliasPrefix, typenameAlias);
+    }
+    return materializeObjectRecord(record, concrete, schema, keyAliasPrefix, typenameAlias);
+  }
+  if (isObjectType(nullable)) {
+    if (typeof value !== 'object' || value == null) {
+      return value;
+    }
+    return materializeObjectRecord(
+      value as Record<string, unknown>,
+      nullable,
+      schema,
+      keyAliasPrefix,
+      typenameAlias,
+    );
+  }
+  return value;
+}
+
+function materializeObjectRecord(
+  record: Record<string, unknown>,
+  objectType: ReturnType<GraphQLSchema['getType']> | null,
+  schema: GraphQLSchema,
+  keyAliasPrefix: string,
+  typenameAlias: string,
+): Record<string, unknown> {
+  const proto = Object.getPrototypeOf(record);
+  if (proto != null && proto !== Object.prototype) {
+    return record;
+  }
+  const fields =
+    objectType && (isObjectType(objectType) || isInterfaceType(objectType))
+      ? objectType.getFields()
+      : null;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(record)) {
+    if (isInjectResponseKey(key, keyAliasPrefix, typenameAlias)) {
+      // Decoded below onto the GraphQL field name.
+      continue;
+    }
+    const child = record[key];
+    const fieldDef = fields?.[key];
+    if (fieldDef) {
+      out[key] = materializeAlongOutputType(
+        child,
+        schema,
+        fieldDef.type,
+        keyAliasPrefix,
+        typenameAlias,
+      );
+    } else {
+      // Unknown response key: keep as-is (do not walk opaque bags).
+      out[key] = child;
+    }
+  }
+  if (typeof record[typenameAlias] === 'string') {
+    out.__typename = record[typenameAlias];
+  }
+  for (const key of Object.keys(record)) {
+    if (!key.startsWith(keyAliasPrefix)) {
+      continue;
+    }
+    const fieldName = decodePubSubPublishKeyAlias(key, keyAliasPrefix);
+    if (!fieldName) {
+      continue;
+    }
+    const injectedValue = record[key];
+    const fieldDef = fields?.[fieldName];
+    const materializedInjected = fieldDef
+      ? materializeAlongOutputType(
+          injectedValue,
+          schema,
+          fieldDef.type,
+          keyAliasPrefix,
+          typenameAlias,
+        )
+      : injectedValue;
+    out[fieldName] =
+      out[fieldName] === undefined
+        ? materializedInjected
+        : mergePreferIncoming(out[fieldName], materializedInjected);
+  }
+  return out;
+}
+
+function isInjectResponseKey(key: string, keyAliasPrefix: string, typenameAlias: string): boolean {
+  return key === typenameAlias || key.startsWith(keyAliasPrefix);
+}
+
+/**
+ * Schema-free fallback: decode inject aliases on this object only. Non-inject
+ * field values are copied as-is so custom-scalar JSON (including nested-style
+ * lookalike keys) stays opaque. Inject alias values are materialized as their
+ * own roots so composite key payloads still expand.
+ */
+function materializePlainObjectsWithInjects(
+  value: unknown,
+  keyAliasPrefix: string,
+  typenameAlias: string,
 ): unknown {
   if (Array.isArray(value)) {
     return value.map(entry =>
-      materializeInjectedPubSubKeys(entry, keyAliasPrefix, typenameAlias, depth),
+      materializePlainObjectsWithInjects(entry, keyAliasPrefix, typenameAlias),
     );
   }
   if (typeof value !== 'object' || value == null) {
@@ -901,37 +1046,19 @@ export function materializeInjectedPubSubKeys(
     return value;
   }
   const record = value as Record<string, unknown>;
+  const hasInject = Object.keys(record).some(k =>
+    isInjectResponseKey(k, keyAliasPrefix, typenameAlias),
+  );
+  if (!hasInject) {
+    return value;
+  }
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(record)) {
-    const child = record[key];
-    if (
-      depth > 0 &&
-      child &&
-      typeof child === 'object' &&
-      !Array.isArray(child) &&
-      (Object.getPrototypeOf(child) == null || Object.getPrototypeOf(child) === Object.prototype)
-    ) {
-      const childRec = child as Record<string, unknown>;
-      const hasNestedInject = Object.keys(childRec).some(k => {
-        if (k === typenameAlias) {
-          return true;
-        }
-        if (!k.startsWith(keyAliasPrefix)) {
-          return false;
-        }
-        // Nested inject uses `__prefix__field`; length-prefixed keys inside a
-        // scalar object are business data, not gateway injects.
-        return !isTopLevelStyleAliasRest(k.slice(keyAliasPrefix.length));
-      });
-      if (!hasNestedInject) {
-        out[key] = child;
-        continue;
-      }
+    if (isInjectResponseKey(key, keyAliasPrefix, typenameAlias)) {
+      continue;
     }
-    out[key] = materializeInjectedPubSubKeys(child, keyAliasPrefix, typenameAlias, depth + 1);
+    out[key] = record[key];
   }
-  // Prefer the gateway-injected typename over a client response alias that
-  // reuses the `__typename` response key (for example `__typename: id`).
   if (typeof record[typenameAlias] === 'string') {
     out.__typename = record[typenameAlias];
   }
@@ -939,19 +1066,13 @@ export function materializeInjectedPubSubKeys(
     if (!key.startsWith(keyAliasPrefix)) {
       continue;
     }
-    const rest = key.slice(keyAliasPrefix.length);
-    // Inside nested GraphQL objects only decode nested-style aliases.
-    if (depth > 0 && isTopLevelStyleAliasRest(rest)) {
-      continue;
-    }
     const fieldName = decodePubSubPublishKeyAlias(key, keyAliasPrefix);
     if (!fieldName) {
       continue;
     }
-    // Injected key leaves win over client aliases (e.g. `id: name`) and merge
-    // into existing composite selections (e.g. organization { name } + key id).
+    const next = materializePlainObjectsWithInjects(record[key], keyAliasPrefix, typenameAlias);
     out[fieldName] =
-      out[fieldName] === undefined ? out[key] : mergePreferIncoming(out[fieldName], out[key]);
+      out[fieldName] === undefined ? next : mergePreferIncoming(out[fieldName], next);
   }
   return out;
 }
@@ -962,12 +1083,15 @@ export function projectPubSubKeyStub(
   entityInfo: Record<string, SelectionSetNode> | undefined,
   keyAliasPrefix: string,
   typenameAlias: string,
-  options?: { retainTypename?: boolean },
+  options?: MaterializeInjectedPubSubKeysOptions & { retainTypename?: boolean },
 ): unknown {
   if (value == null) {
     return value;
   }
-  const materialized = materializeInjectedPubSubKeys(value, keyAliasPrefix, typenameAlias);
+  const materialized = materializeInjectedPubSubKeys(value, keyAliasPrefix, typenameAlias, {
+    schema: options?.schema,
+    outputType: options?.outputType,
+  });
   const keySet = unionEntityKeySelectionSet(entityInfo);
   if (!keySet) {
     return omitTopLevelTypename(materialized);
