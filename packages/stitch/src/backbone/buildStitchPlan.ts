@@ -1257,10 +1257,7 @@ function findGatedWrapOccupyingResponseKey(
  * wrap instead of dropping the later occurrence (`{ id }` then `{ lang }`).
  * Returns true when a matching wrap was found (and updated in place).
  */
-function mergeFieldIntoMatchingGatedWrap(
-  available: SelectionNode[],
-  field: FieldNode,
-): boolean {
+function mergeFieldIntoMatchingGatedWrap(available: SelectionNode[], field: FieldNode): boolean {
   const responseKey = field.alias?.value ?? field.name.value;
   const selGates = (field.directives ?? []).filter(isSkipOrIncludeDirective);
   const selGateId = directivesIdentity(selGates);
