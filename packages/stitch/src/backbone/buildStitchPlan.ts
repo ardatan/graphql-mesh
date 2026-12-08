@@ -1253,11 +1253,35 @@ function findGatedWrapOccupyingResponseKey(
 }
 
 /**
+ * Collect `@skip`/`@include` only. Spread→inline rewrites must not copy
+ * FRAGMENT_SPREAD-only directives onto INLINE_FRAGMENT (subgraph validation).
+ */
+function skipIncludeDirectives(
+  ...groups: Array<readonly DirectiveNode[] | undefined>
+): DirectiveNode[] | undefined {
+  const out: DirectiveNode[] = [];
+  for (const group of groups) {
+    for (const d of group ?? []) {
+      if (isSkipOrIncludeDirective(d)) {
+        out.push(d);
+      }
+    }
+  }
+  return out.length ? out : undefined;
+}
+
+/**
  * Same gate + field identity already wrapped: merge child selections into that
  * wrap instead of dropping the later occurrence (`{ id }` then `{ lang }`).
  * Returns true when a matching wrap was found (and updated in place).
+ * Do not merge into a narrower type condition than `typeName` (e.g. Book wrap
+ * must not absorb an interface-level Node.profile).
  */
-function mergeFieldIntoMatchingGatedWrap(available: SelectionNode[], field: FieldNode): boolean {
+function mergeFieldIntoMatchingGatedWrap(
+  available: SelectionNode[],
+  field: FieldNode,
+  typeName: string,
+): boolean {
   const responseKey = field.alias?.value ?? field.name.value;
   const selGates = (field.directives ?? []).filter(isSkipOrIncludeDirective);
   const selGateId = directivesIdentity(selGates);
@@ -1272,6 +1296,10 @@ function mergeFieldIntoMatchingGatedWrap(available: SelectionNode[], field: Fiel
   for (let i = 0; i < available.length; i++) {
     const wrap = available[i]!;
     if (wrap.kind !== Kind.INLINE_FRAGMENT) {
+      continue;
+    }
+    const wrapCond = wrap.typeCondition?.name.value;
+    if (wrapCond != null && wrapCond !== typeName) {
       continue;
     }
     const wrapGates = (wrap.directives ?? []).filter(isSkipOrIncludeDirective);
@@ -1720,13 +1748,15 @@ function expandAbstractSelectionsForSubschema(
         }
         // Reuse inline-fragment condition handling so a spread on OnlyA does
         // not leak onto Common when flattening under a shared interface.
-        const gates = [...(fragment.directives ?? []), ...(sel.directives ?? [])];
+        // Only @skip/@include move onto the synthetic inline (spread-only
+        // directives are illegal on INLINE_FRAGMENT).
+        const gates = skipIncludeDirectives(fragment.directives, sel.directives);
         out.push(
           ...flattenOntoConcrete(concreteName, [
             {
               kind: Kind.INLINE_FRAGMENT,
               typeCondition: fragment.typeCondition,
-              directives: gates.length ? gates : undefined,
+              directives: gates,
               selectionSet: fragment.selectionSet,
             },
           ]),
@@ -1994,10 +2024,12 @@ function expandAbstractSelectionsForSubschema(
       }
       // Keep the parent abstract in scope (union/interface) so named spreads
       // expand like equivalent inline fragments under that parent.
+      // Only @skip/@include — FRAGMENT_SPREAD-only directives must not land on
+      // INLINE_FRAGMENT (subgraph location validation).
       const syntheticInline: InlineFragmentNode = {
         kind: Kind.INLINE_FRAGMENT,
         typeCondition: fragment.typeCondition,
-        directives: [...(fragment.directives ?? []), ...(sel.directives ?? [])],
+        directives: skipIncludeDirectives(fragment.directives, sel.directives),
         selectionSet: fragment.selectionSet,
       };
       const expanded = expandAbstractSelectionsForSubschema(
@@ -2312,12 +2344,29 @@ function hopSelectionSetAvailable(
         return false;
       }
       if (selection.selectionSet != null) {
-        const nested = getNamedType(field.type);
-        if (!isObjectType(nested) && !isInterfaceType(nested) && !isUnionType(nested)) {
+        const sourceNested = getNamedType(field.type);
+        if (
+          !isObjectType(sourceNested) &&
+          !isInterfaceType(sourceNested) &&
+          !isUnionType(sourceNested)
+        ) {
           return false;
         }
-        // Nested objects: both sides use the nested named type from source.
-        if (!hopSelectionSetAvailable(nested, nested, selection.selectionSet)) {
+        // Target decides which nested type-condition arms apply; source must
+        // supply the required fields on its own return type.
+        const targetField = fieldMapForComposite(targetType)[selection.name.value];
+        if (targetField == null) {
+          return false;
+        }
+        const targetNested = getNamedType(targetField.type);
+        if (
+          !isObjectType(targetNested) &&
+          !isInterfaceType(targetNested) &&
+          !isUnionType(targetNested)
+        ) {
+          return false;
+        }
+        if (!hopSelectionSetAvailable(sourceNested, targetNested, selection.selectionSet)) {
           return false;
         }
       }
@@ -2594,8 +2643,9 @@ function partitionSelectionsForSubschema(
           return;
         }
         if (fieldNodeKey(wrapField) === fieldNodeKey(sel)) {
-          // Same gate already wrapped: merge children (`{ id }` + `{ lang }`).
-          if (mergeFieldIntoMatchingGatedWrap(available, sel)) {
+          // Same gate already wrapped: merge children (`{ id }` + `{ lang }`),
+          // but not into a narrower type condition than this partition.
+          if (mergeFieldIntoMatchingGatedWrap(available, sel, typeName)) {
             return;
           }
           const selGates = (sel.directives ?? []).filter(isSkipOrIncludeDirective);
@@ -2732,10 +2782,10 @@ function partitionSelectionsForSubschema(
                 pushAvailable({ ...dep, selectionSet: undefined });
                 continue;
               }
-              const nestedDepCandidates =
-                stitchingInfo != null
-                  ? refinePathCandidates(stitchingInfo, typeName, dep.name.value, candidates)
-                  : candidates;
+              // Required dependency selections stay on this subschema alone —
+              // do not refinePathCandidates / multi-candidate prune (would
+              // strip exclusive OnlyA.tag to __typename while author still
+              // needs the real field).
               const nestedDep = partitionSelectionsForSubschema(
                 subschema,
                 depReturn.name,
@@ -2749,7 +2799,7 @@ function partitionSelectionsForSubschema(
                   parentTypeName: typeName,
                   parentFieldName: dep.name.value,
                 },
-                nestedDepCandidates,
+                [subschema],
               );
               if (nestedDep.available.length) {
                 const toPush: FieldNode = {
@@ -3252,7 +3302,7 @@ function partitionSelectionsForSubschema(
           gatewaySchema != null
         ) {
           const impl = new Set(gatewaySchema.getPossibleTypes(gwCond).map(t => t.name));
-          const spreadDirsGw = [...(fragment.directives ?? []), ...(selection.directives ?? [])];
+          const spreadDirsGw = skipIncludeDirectives(fragment.directives, selection.directives);
           for (const concrete of parentType.getTypes()) {
             if (!isObjectType(concrete) || !impl.has(concrete.name)) {
               continue;
@@ -3320,7 +3370,9 @@ function partitionSelectionsForSubschema(
           : isInterfaceType(gwCond)
             ? gwCond
             : null;
-        const spreadDirs = [...(fragment.directives ?? []), ...(selection.directives ?? [])];
+        // Only @skip/@include on rewritten inline fragments (spread-only
+        // directives are not valid INLINE_FRAGMENT locations).
+        const spreadDirs = skipIncludeDirectives(fragment.directives, selection.directives);
         // Multi-candidate shareable path: expand interface spreads onto
         // concrete union members so exclusion is per-member.
         if (

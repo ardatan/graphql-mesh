@@ -174,6 +174,7 @@ describe('resolveTo requiredSelectionSet', () => {
     // Two gated profile(lang:"en") wraps drop the plain key from availableNames;
     // required profile(lang:"tr") must still isolate under __mesh_rss_*.
     const seen: Array<{ ids: string[] }> = [];
+    const profileLangCalls: Array<string | undefined> = [];
     const authors = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Author {
@@ -224,10 +225,13 @@ describe('resolveTo requiredSelectionSet', () => {
           }),
         },
         Book: {
-          profile: (_parent: { id: string }, { lang }: { lang?: string }) => ({
-            id: lang === 'tr' ? '1' : 'from-en',
-            lang: lang ?? '',
-          }),
+          profile: (_parent: { id: string }, { lang }: { lang?: string }) => {
+            profileLangCalls.push(lang);
+            return {
+              id: lang === 'tr' ? '1' : 'from-en',
+              lang: lang ?? '',
+            };
+          },
         },
       },
     });
@@ -337,6 +341,7 @@ describe('resolveTo requiredSelectionSet', () => {
     });
 
     seen.length = 0;
+    profileLangCalls.length = 0;
     const neither = await exec(executor, {
       document,
       variables: { a: false, b: false },
@@ -344,6 +349,9 @@ describe('resolveTo requiredSelectionSet', () => {
     });
     expect(neither.errors).toBeUndefined();
     expect(seen).toEqual([{ ids: ['1'] }]);
+    // Both gates false must not fetch English profile — only the Turkish
+    // requiredSelectionSet dependency may run Book.profile.
+    expect(profileLangCalls).toEqual(['tr']);
     expect(neither.data).toEqual({
       library: {
         books: [
