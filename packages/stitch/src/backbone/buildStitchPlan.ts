@@ -5256,38 +5256,36 @@ function planMergedTypeFollowUps(
 
   // Avoid planning the same nested entity path twice - once from a delegation
   // map selection (deep reviews tree) and again from the original fieldNodes.
-  // Track field names per path: a shallowed first pass may only keep
-  // `... on Toy { price }` (no Book.price). The later client-field pass must
-  // still plan Book when it adds fields the shallow pass omitted.
-  const plannedNestedFields = new Map<string, Set<string>>();
+  //
+  // Object / abstract-entry paths: plan once (Set). Re-planning the full client
+  // selection after a shallow pass inflated planning-large order_history (+3).
+  //
+  // Abstract concrete fan-out (Product -> Book|Toy): track field names. A
+  // shallowed first pass may keep only `... on Toy { price }`; the later
+  // client-field pass must still plan omitted computed leaves (Book.price)
+  // without re-planning fields already covered.
+  const plannedNestedKeys = new Set<string>();
+  const plannedAbstractConcreteFields = new Map<string, Set<string>>();
   const nestedKey = (hopType: string, path: Array<string | number>): string =>
     `${hopType}::${path.join('\0')}`;
-  const fieldNamesOf = (fields: readonly FieldNode[]): Set<string> =>
-    new Set(fields.map(f => f.name.value).filter(n => n !== '__typename'));
-  const alreadyPlannedSuperset = (key: string, fields: readonly FieldNode[]): boolean => {
-    const prev = plannedNestedFields.get(key);
+  const unplannedAbstractFields = (key: string, fields: readonly FieldNode[]): FieldNode[] => {
+    const prev = plannedAbstractConcreteFields.get(key);
+    const meaningful = fields.filter(f => f.name.value !== '__typename');
     if (!prev) {
-      return false;
+      return meaningful;
     }
-    const next = fieldNamesOf(fields);
-    if (!next.size) {
-      return prev.size > 0;
-    }
-    for (const name of next) {
-      if (!prev.has(name)) {
-        return false;
-      }
-    }
-    return true;
+    return meaningful.filter(f => !prev.has(f.name.value));
   };
-  const markPlannedFields = (key: string, fields: readonly FieldNode[]): void => {
-    let set = plannedNestedFields.get(key);
+  const markAbstractFields = (key: string, fields: readonly FieldNode[]): void => {
+    let set = plannedAbstractConcreteFields.get(key);
     if (!set) {
       set = new Set();
-      plannedNestedFields.set(key, set);
+      plannedAbstractConcreteFields.set(key, set);
     }
-    for (const name of fieldNamesOf(fields)) {
-      set.add(name);
+    for (const f of fields) {
+      if (f.name.value !== '__typename') {
+        set.add(f.name.value);
+      }
     }
   };
 
@@ -5419,7 +5417,7 @@ function planMergedTypeFollowUps(
               }
             }
           }
-          if (!alreadyPlannedSuperset(absKey, interfaceFields)) {
+          if (!plannedNestedKeys.has(absKey)) {
             let childPlan: StitchPlanNode | null = null;
             for (const candidate of sourcesToTry) {
               childPlan = planMergedTypeFollowUps(
@@ -5441,7 +5439,7 @@ function planMergedTypeFollowUps(
               }
             }
             if (childPlan) {
-              markPlannedFields(absKey, interfaceFields);
+              plannedNestedKeys.add(absKey);
               stages.push(childPlan);
               continue;
             }
@@ -5463,10 +5461,8 @@ function planMergedTypeFollowUps(
             fragments,
             schema,
           );
-          if (!forConcrete.length) {
-            continue;
-          }
-          if (alreadyPlannedSuperset(key, forConcrete)) {
+          const toPlan = unplannedAbstractFields(key, forConcrete);
+          if (!toPlan.length) {
             continue;
           }
           let childPlan: StitchPlanNode | null = null;
@@ -5476,7 +5472,7 @@ function planMergedTypeFollowUps(
               stitchingInfo,
               concrete.name,
               candidate,
-              forConcrete,
+              toPlan,
               fragments,
               variableValues,
               childPath,
@@ -5490,7 +5486,7 @@ function planMergedTypeFollowUps(
             }
           }
           if (childPlan) {
-            markPlannedFields(key, forConcrete);
+            markAbstractFields(key, toPlan);
             nestedFollowUps.push(childPlan);
           }
         }
@@ -5526,7 +5522,7 @@ function planMergedTypeFollowUps(
         continue;
       }
       const key = nestedKey(childTypeName, childPath);
-      if (alreadyPlannedSuperset(key, nestedFieldNodes)) {
+      if (plannedNestedKeys.has(key)) {
         continue;
       }
       let childPlan: StitchPlanNode | null = null;
@@ -5550,7 +5546,7 @@ function planMergedTypeFollowUps(
         }
       }
       if (childPlan) {
-        markPlannedFields(key, nestedFieldNodes);
+        plannedNestedKeys.add(key);
         stages.push(childPlan);
       }
     }
