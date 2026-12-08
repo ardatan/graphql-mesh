@@ -100,7 +100,14 @@ export function injectPubSubPublishKeyFields(
     /** `OwnerType.fieldName` site keys for explicit selection sources. */
     siteKeys: string[];
   };
+  type ImplPublishBinding = {
+    implName: string;
+    siteKey: string;
+    returns: Set<string>;
+  };
   const publishReturnStack: Array<PublishFrame | null> = [];
+  /** Abstract-parent fields whose inject must stay under implementer type conditions. */
+  const pendingImplScopedFields = new Map<FieldNode, ImplPublishBinding[]>();
   // Depth of abstract selection sets enclosing the current position. When a
   // `@pubsubPublish` field is entered, every enclosing abstract depth is marked
   // so leave injects a collision-safe typename for cleanup.
@@ -200,6 +207,92 @@ export function injectPubSubPublishKeyFields(
           (!sel.alias && sel.name.value === '__typename' && typenameAlias === '__typename')),
     );
 
+  const withScopedFrame = <T>(binding: ImplPublishBinding, fn: () => T): T => {
+    publishReturnStack.push({
+      returns: binding.returns,
+      siteKeys: [binding.siteKey],
+    });
+    try {
+      return fn();
+    } finally {
+      publishReturnStack.pop();
+    }
+  };
+
+  const injectScopedFieldSelection = (
+    field: FieldNode,
+    binding: ImplPublishBinding,
+    returnType: ReturnType<typeof getNamedType>,
+  ): FieldNode => {
+    if (!field.selectionSet || !returnType) {
+      return field;
+    }
+    return withScopedFrame(binding, () => {
+      if (isObjectType(returnType) && binding.returns.has(returnType.name)) {
+        const existingAliases = new Set<string>();
+        for (const sel of field.selectionSet!.selections) {
+          if (sel.kind === Kind.FIELD && sel.alias) {
+            existingAliases.add(sel.alias.value);
+          }
+        }
+        const injected = injectFieldsForType(
+          returnType.name,
+          field.selectionSet!.selections,
+          keyAliasPrefix,
+          existingAliases,
+        );
+        if (!injected.length) {
+          return field;
+        }
+        return {
+          ...field,
+          selectionSet: {
+            ...field.selectionSet!,
+            selections: [...field.selectionSet!.selections, ...injected],
+          },
+        };
+      }
+      if (isAbstractType(returnType)) {
+        const extraFragments: InlineFragmentNode[] = [];
+        for (const concrete of schema.getPossibleTypes(returnType)) {
+          if (!binding.returns.has(concrete.name)) {
+            continue;
+          }
+          const injected = injectFieldsForType(
+            concrete.name,
+            field.selectionSet!.selections,
+            keyAliasPrefix,
+          );
+          if (!injected.length) {
+            continue;
+          }
+          extraFragments.push({
+            kind: Kind.INLINE_FRAGMENT,
+            typeCondition: {
+              kind: Kind.NAMED_TYPE,
+              name: { kind: Kind.NAME, value: concrete.name },
+            },
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [typenameFieldNode(), ...injected],
+            },
+          });
+        }
+        if (!extraFragments.length) {
+          return field;
+        }
+        return {
+          ...field,
+          selectionSet: {
+            ...field.selectionSet!,
+            selections: [...field.selectionSet!.selections, ...extraFragments],
+          },
+        };
+      }
+      return field;
+    });
+  };
+
   const nextDoc = visit(
     document,
     visitWithTypeInfo(typeInfo, {
@@ -238,7 +331,7 @@ export function injectPubSubPublishKeyFields(
             return undefined;
           }
 
-          let nextSelections = node.selections;
+          let nextSelections = node.selections as SelectionNode[];
           let replaced = false;
 
           if (isObjectType(parentType)) {
@@ -261,6 +354,44 @@ export function injectPubSubPublishKeyFields(
               }
             }
           } else if (isAbstractType(parentType)) {
+            // Expand implementer-only `@pubsubPublish` fields under type
+            // conditions so Product.notice injects do not run for User.notice.
+            const expanded: SelectionNode[] = [];
+            let didExpandImplScoped = false;
+            for (const sel of nextSelections) {
+              if (sel.kind !== Kind.FIELD || !pendingImplScopedFields.has(sel)) {
+                expanded.push(sel);
+                continue;
+              }
+              didExpandImplScoped = true;
+              const bindings = pendingImplScopedFields.get(sel)!;
+              pendingImplScopedFields.delete(sel);
+              const byImpl = new Map(bindings.map(b => [b.implName, b]));
+              for (const concrete of schema.getPossibleTypes(parentType)) {
+                const binding = byImpl.get(concrete.name);
+                const implField = concrete.getFields()[sel.name.value];
+                let fieldSel: FieldNode = sel;
+                if (binding && implField) {
+                  fieldSel = injectScopedFieldSelection(sel, binding, getNamedType(implField.type));
+                }
+                expanded.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  selectionSet: {
+                    kind: Kind.SELECTION_SET,
+                    selections: [fieldSel],
+                  },
+                });
+              }
+            }
+            if (didExpandImplScoped) {
+              nextSelections = expanded;
+              replaced = true;
+            }
+
             const extraFragments: InlineFragmentNode[] = [];
             if (allowedReturns) {
               const possibleTypes = schema.getPossibleTypes(parentType);
@@ -270,7 +401,7 @@ export function injectPubSubPublishKeyFields(
                 }
                 const injectedFields = injectFieldsForType(
                   concrete.name,
-                  node.selections,
+                  nextSelections,
                   keyAliasPrefix,
                 );
                 if (!injectedFields.length) {
@@ -297,7 +428,7 @@ export function injectPubSubPublishKeyFields(
             }
 
             if (
-              (needsAncestorTypename || extraFragments.length > 0) &&
+              (needsAncestorTypename || extraFragments.length > 0 || didExpandImplScoped) &&
               !hasTypenameAlias(nextSelections)
             ) {
               nextSelections = [...nextSelections, typenameFieldNode()];
@@ -327,21 +458,43 @@ export function injectPubSubPublishKeyFields(
           const parentType = typeInfo.getParentType();
           const returns = new Set<string>();
           const siteKeys: string[] = [];
-          if (fieldDef && fieldDefinesPubSubPublish(fieldDef)) {
-            addReturnsForFieldType(returns, getNamedType(fieldDef.type));
+          const ifaceHasPublish = !!(fieldDef && fieldDefinesPubSubPublish(fieldDef));
+          if (ifaceHasPublish) {
+            addReturnsForFieldType(returns, getNamedType(fieldDef!.type));
             siteKeys.push(publishFieldHintKey(parentType?.name ?? '', node.name.value));
           }
           if (parentType && isAbstractType(parentType)) {
+            const bindings: ImplPublishBinding[] = [];
             for (const impl of schema.getPossibleTypes(parentType)) {
               const implField = impl.getFields()[node.name.value];
               if (!implField || !fieldDefinesPubSubPublish(implField)) {
                 continue;
               }
-              addReturnsForFieldType(returns, getNamedType(implField.type));
+              const implReturns = new Set<string>();
+              addReturnsForFieldType(implReturns, getNamedType(implField.type));
               const siteKey = publishFieldHintKey(impl.name, node.name.value);
-              if (!siteKeys.includes(siteKey)) {
-                siteKeys.push(siteKey);
+              bindings.push({
+                implName: impl.name,
+                siteKey,
+                returns: implReturns,
+              });
+              if (ifaceHasPublish) {
+                // Interface field already publishes: keep shared return inject.
+                for (const name of implReturns) {
+                  returns.add(name);
+                }
+                if (!siteKeys.includes(siteKey)) {
+                  siteKeys.push(siteKey);
+                }
               }
+            }
+            if (bindings.length && !ifaceHasPublish) {
+              // Defer inject until abstract SelectionSet leave expands
+              // `... on Product { notice { … } }` / `... on User { notice { … } }`.
+              pendingImplScopedFields.set(node, bindings);
+              markEnclosingAbstractsForTypename();
+              publishReturnStack.push(null);
+              return undefined;
             }
           }
           if (siteKeys.length) {

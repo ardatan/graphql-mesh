@@ -1,4 +1,4 @@
-import { buildSchema, parse } from 'graphql';
+import { buildSchema, GraphQLError, parse, type ExecutionResult } from 'graphql';
 import { handleFederationSupergraph } from '../../../src/federation/supergraph.js';
 import { getTransportEntryMapUsingFusionAndFederationDirectives } from '../../../src/utils.js';
 import { buildPubSubSupergraph } from '../../transport-entry-map-helpers.js';
@@ -108,16 +108,11 @@ describe('pubsub publish/subscribe runtime wiring: failures', () => {
       onSubgraphExecute() {
         return {
           data: { createItem: null },
-          errors: [
-            {
-              message: 'boom',
-              path: ['createItem'],
-            },
-          ],
+          errors: [new GraphQLError('boom', { path: ['createItem'] })],
         };
       },
     });
-    const result = await executor({
+    const result = (await executor({
       document: parse(/* GraphQL */ `
         mutation {
           ...MutRoot
@@ -130,7 +125,7 @@ describe('pubsub publish/subscribe runtime wiring: failures', () => {
         }
       `),
       context: { pubsub },
-    });
+    })) as ExecutionResult;
     // Finalize still returns the null field bag when the root was selected
     // only through a fragment; publish must not fire on that failed non-null.
     expect(result.data).toEqual({ createItem: null });

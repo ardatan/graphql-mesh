@@ -1,12 +1,10 @@
 import {
   getDirectiveValues,
-  getNamedType,
   getNullableType,
   GraphQLIncludeDirective,
   GraphQLSkipDirective,
   isAbstractType,
   isInterfaceType,
-  isLeafType,
   isListType,
   isObjectType,
   Kind,
@@ -19,22 +17,6 @@ import {
 import { projectPubSubKeyStub } from '@graphql-tools/stitch';
 import { asGetArgumentValuesVariables } from '@graphql-tools/utils';
 import type { PubsubPublishMetadata } from '../metadata.js';
-
-/** Complete a leaf with GraphQL serialize; keep already-wire values on throw. */
-function completePublishLeaf(outputType: GraphQLOutputType | undefined, value: unknown): unknown {
-  if (value == null || !outputType) {
-    return value;
-  }
-  const named = getNamedType(getNullableType(outputType));
-  if (!named || !isLeafType(named)) {
-    return value;
-  }
-  try {
-    return named.serialize(value);
-  } catch {
-    return value;
-  }
-}
 
 export type PublishInjectContext = {
   keyAliasPrefix: string;
@@ -214,35 +196,26 @@ export function projectClientSelectedPayload(
     groups,
     new Set(),
   );
-  const parentType = runtimeTypename != null ? schema.getType(runtimeTypename) : undefined;
   for (const [key, group] of groups) {
     if (!(key in record)) {
       continue;
     }
     const child = record[key];
-    let projected: unknown;
-    if (group.childSelections.length) {
-      projected = projectClientSelectedPayload(
-        child,
-        group.childSelections,
-        fragments,
-        schema,
-        variableValues,
-        typeof child === 'object' &&
-          child &&
-          typeof (child as Record<string, unknown>).__typename === 'string'
-          ? ((child as Record<string, unknown>).__typename as string)
-          : undefined,
-      );
-    } else if (
-      parentType &&
-      (isObjectType(parentType) || isInterfaceType(parentType)) &&
-      parentType.getFields()[group.fieldName]
-    ) {
-      projected = completePublishLeaf(parentType.getFields()[group.fieldName]!.type, child);
-    } else {
-      projected = child;
-    }
+    // `value` is already client-projected; do not re-serialize leaves.
+    const projected = group.childSelections.length
+      ? projectClientSelectedPayload(
+          child,
+          group.childSelections,
+          fragments,
+          schema,
+          variableValues,
+          typeof child === 'object' &&
+            child &&
+            typeof (child as Record<string, unknown>).__typename === 'string'
+            ? ((child as Record<string, unknown>).__typename as string)
+            : undefined,
+        )
+      : child;
     Object.defineProperty(out, key, {
       value: projected,
       enumerable: true,
@@ -309,10 +282,10 @@ export function projectKeyedPublishPayload(
   }
   const selections = fieldNodes?.flatMap(node => node.selectionSet?.selections ?? []) ?? [];
   if (!selections.length) {
-    // Scalar / enum publish field: use completed client leaf when available.
-    return completePublishLeaf(outputType, completedValue);
+    // Scalar / enum publish field: keep the completed client leaf as-is.
+    return completedValue;
   }
-  // Unkeyed fallback: project the completed client shape (serialized leaves).
+  // Unkeyed fallback: project the completed client shape (no second serialize).
   const completedTypename =
     resolvePublishTypename(completedValue, injectCtx.typenameAlias) ?? typename;
   return projectClientSelectedPayload(

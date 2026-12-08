@@ -202,6 +202,68 @@ describe('pubsub publish keys: inject', () => {
     });
   });
 
+  it('scopes implementer-only @pubsubPublish inject under parent type conditions', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @key(fields: String!) repeatable on OBJECT | INTERFACE
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+
+        interface Node {
+          id: ID!
+          notice: Notice
+        }
+
+        type Notice @key(fields: "id") {
+          id: ID!
+          secret: String!
+        }
+
+        type Product implements Node {
+          id: ID!
+          notice: Notice @pubsubPublish(pubsubTopic: "product_notice", selection: "{ id secret }")
+        }
+
+        type User implements Node {
+          id: ID!
+          notice: Notice
+        }
+
+        type Query {
+          hello: String
+        }
+
+        type Mutation {
+          update: Node!
+        }
+      `,
+      { assumeValid: true },
+    );
+    const map = buildPubSubEntityResolutionMap(schema);
+    const hints = buildPubSubPublishKeyHints(schema, map);
+    const document = parse(/* GraphQL */ `
+      mutation {
+        update {
+          notice {
+            id
+          }
+        }
+      }
+    `);
+    const inject = injectPubSubPublishKeyFields(document, schema, hints);
+    expect(inject.didInject).toBe(true);
+    const printed = print(inject.document);
+    expect(printed).toMatch(/\.\.\.\s*on\s+Product\s*\{[\s\S]*notice/);
+    expect(printed).toMatch(/\.\.\.\s*on\s+User\s*\{[\s\S]*notice/);
+    // Product branch receives the explicit selection source; User does not.
+    const productBlock = printed.slice(
+      printed.search(/\.\.\.\s*on\s+Product/),
+      printed.search(/\.\.\.\s*on\s+User/),
+    );
+    const userBlock = printed.slice(printed.search(/\.\.\.\s*on\s+User/));
+    expect(productBlock).toMatch(/secret/);
+    expect(userBlock).not.toMatch(/secret/);
+  });
+
   it('preserves configured key-field arguments when injecting aliases', () => {
     const schema = buildSchema(
       /* GraphQL */ `

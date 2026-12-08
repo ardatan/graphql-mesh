@@ -1,4 +1,4 @@
-import { buildSchema, GraphQLScalarType, Kind, parse, print } from 'graphql';
+import { buildSchema, GraphQLScalarType, Kind, parse, print, type ExecutionResult } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { getBackboneExecutorBySchema, stitchSchemas } from '@graphql-tools/stitch';
 import { handleFederationSupergraph } from '../../../src/federation/supergraph.js';
@@ -421,15 +421,85 @@ describe('gateway @pubsubPublish key inject: unkeyed projection', () => {
       subscribe: () => (async function* () {})(),
     };
     const executor = wrapExecutorWithPubsubPublish(schema, getBackboneExecutorBySchema(schema));
-    const mutRes = await executor({
+    const mutRes = (await executor({
       document: parse(/* GraphQL */ `
         mutation {
           tick
         }
       `),
       context: { pubsub },
-    });
+    })) as ExecutionResult;
     expect(mutRes.data).toBeNull();
     expect(published).toEqual([]);
+  });
+
+  it('does not re-serialize completed client leaves for non-idempotent scalars', async () => {
+    const Counter = new GraphQLScalarType({
+      name: 'Counter',
+      serialize(value) {
+        if (typeof value !== 'number') {
+          throw new TypeError('Counter.serialize expects number');
+        }
+        return value + 1;
+      },
+      parseValue(value) {
+        if (typeof value !== 'number') {
+          throw new TypeError('Counter.parseValue expects number');
+        }
+        return value;
+      },
+      parseLiteral(ast) {
+        if (ast.kind !== Kind.INT) {
+          throw new TypeError('Counter.parseLiteral expects int');
+        }
+        return Number(ast.value);
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ping: String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+        scalar Counter
+        type Query {
+          ping: String
+        }
+        type Mutation {
+          bump: Counter! @pubsubPublish(pubsubTopic: "bumped")
+        }
+      `,
+      resolvers: {
+        Counter,
+        Mutation: { bump: () => 0 },
+      },
+    });
+    const published: Array<{ topic: string; payload: unknown }> = [];
+    const pubsub = {
+      publish(topic: string, payload: unknown) {
+        published.push({ topic, payload });
+      },
+      subscribe: () => (async function* () {})(),
+    };
+    const executor = wrapExecutorWithPubsubPublish(schema, getBackboneExecutorBySchema(schema));
+    const mutRes = (await executor({
+      document: parse(/* GraphQL */ `
+        mutation {
+          bump
+        }
+      `),
+      context: { pubsub },
+    })) as ExecutionResult;
+    expect(mutRes).toEqual({ data: { bump: 1 } });
+    expect(published).toEqual([{ topic: 'bumped', payload: 1 }]);
   });
 });
