@@ -153,23 +153,79 @@ describe('buildHTTPExecutor', () => {
     expect(result.errors?.length).toBeGreaterThan(0);
   });
 
-  it('gates request url/body in extensions behind exposeHTTPDetailsInExtensions', async () => {
+  it('keeps success-path HTTP details gated behind exposeHTTPDetailsInExtensions', async () => {
     const executor = buildHTTPExecutor({
       endpoint: 'http://localhost/graphql',
       exposeHTTPDetailsInExtensions: false,
       fetch: async () =>
-        new Response(JSON.stringify({ errors: [{ message: 'nope' }] }), {
+        new Response(JSON.stringify({ data: { hello: 'world' } }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
         }),
     });
     const result: any = await executor({ document: queryDoc });
-    const extensions = result.errors?.[0]?.extensions as any;
-    // Method may still be present on the internal object, but url/body must not be assigned when disabled.
-    // When expose is false, extensions are not merged onto the result at all.
+    expect(result).toEqual({ data: { hello: 'world' } });
     expect(result.extensions).toBeUndefined();
-    expect(extensions?.request?.url).toBeUndefined();
-    expect(extensions?.request?.body).toBeUndefined();
+  });
+
+  it('always puts request.body on upstream error extensions without the expose flag', async () => {
+    const executor = buildHTTPExecutor({
+      endpoint: 'http://localhost/graphql',
+      exposeHTTPDetailsInExtensions: false,
+      fetch: async () => Promise.reject(new TypeError('fetch failed')),
+    });
+    const result: any = await executor({ document: queryDoc });
+    const extensions = result.errors?.[0]?.extensions as any;
+    expect(result.extensions).toBeUndefined();
+    expect(extensions?.request?.method).toBe('POST');
+    expect(typeof extensions?.request?.body).toBe('string');
+    expect(JSON.parse(extensions.request.body).query).toContain('hello');
+  });
+
+  it('always puts request.url on upstream error extensions for GET without the expose flag', async () => {
+    const executor = buildHTTPExecutor({
+      endpoint: 'http://localhost/graphql',
+      useGETForQueries: true,
+      exposeHTTPDetailsInExtensions: false,
+      fetch: async () => Promise.reject(new TypeError('fetch failed')),
+    });
+    const result: any = await executor({ document: queryDoc });
+    const extensions = result.errors?.[0]?.extensions as any;
+    expect(extensions?.request?.method).toBe('GET');
+    expect(typeof extensions?.request?.url).toBe('string');
+    expect(extensions?.request?.url).toContain('http://localhost/graphql');
+  });
+
+  it('dedupes concurrent identical requests across contexts and distinct AbortSignals', async () => {
+    let finish!: (response: Response) => void;
+    const response = new Promise<Response>(resolve => {
+      finish = resolve;
+    });
+    const fetch = jest.fn(() => response);
+    await using executor = buildHTTPExecutor({
+      endpoint: 'http://localhost/graphql',
+      deduplicateInflightRequestsPerContext: false,
+      fetch,
+    });
+    const a = new AbortController();
+    const b = new AbortController();
+    const c = new AbortController();
+    const pending = [
+      executor({ document: queryDoc, context: { id: 1 }, signal: a.signal }),
+      executor({ document: queryDoc, context: { id: 2 }, signal: b.signal }),
+      executor({ document: queryDoc, context: { id: 3 }, signal: c.signal }),
+    ];
+    expect(fetch).toHaveBeenCalledTimes(1);
+    finish(
+      new Response(JSON.stringify({ data: { hello: 'world' } }), {
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    const results = await Promise.all(pending);
+    for (const result of results) {
+      expect(result).toEqual({ data: { hello: 'world' } });
+    }
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('normalizes nullish fetch rejection reasons', async () => {

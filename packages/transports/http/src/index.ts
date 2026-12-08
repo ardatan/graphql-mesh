@@ -22,6 +22,7 @@ export type HTTPTransportOptions<
   | 'retry'
   | 'apq'
   | 'deduplicateInflightRequests'
+  | 'deduplicateInflightRequestsPerContext'
 > & {
   subscriptions?: TransportEntry<TSubscriptionTransportOptions>;
 };
@@ -45,11 +46,6 @@ const httpTransport: Transport<HTTPTransportOptions> = {
       ? getInterpolatedStringFactory(payload.transportEntry.location)
       : undefined;
 
-    // Cross-context dedupe is only safe when fetch ignores request context
-    // (arity < 3). Context-aware fetch (auth, etc.) keeps per-context dedupe.
-    const fetchFn = payload.fetch as ((...args: any[]) => any) | undefined;
-    const fetchIndependentOfContext = fetchFn == null || fetchFn.length < 3;
-
     const httpExecutor = buildHTTPExecutor({
       endpoint: endpointFactory
         ? execReq =>
@@ -69,12 +65,14 @@ const httpTransport: Transport<HTTPTransportOptions> = {
               info: execReq?.info,
             })
         : undefined,
+      // Default: identical in-flight subgraph queries from different clients
+      // share one upstream fetch. Override via transportEntry.options.
+      deduplicateInflightRequestsPerContext: false,
       ...payload.transportEntry.options,
       // Always pass through multipart patches (like the default schema
-      // executor). Must stay after options spread so gateway consumers cannot
+      // executor). Must stay after options spread so consumers cannot
       // accidentally re-enable legacy accumulate via transportEntries.
       mergeIncremental: false,
-      deduplicateInflightRequestsPerContext: !fetchIndependentOfContext,
       getDisposeReason: payload.getDisposeReason,
       fetch: payload.fetch as any,
     });

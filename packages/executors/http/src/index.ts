@@ -177,9 +177,10 @@ export interface HTTPExecutorOptions {
   deduplicateInflightRequestsPerContext?: boolean;
 
   /**
-   * This option allows you to include the response detauls in the result extensions when a request fails.
-   * This can be useful for debugging and error handling purposes, as it provides additional context about the response that led to the error.
-   * However, be cautious when enabling this option, as response headers may contain sensitive information.
+   * Include HTTP details (including response headers) on successful `result.extensions`.
+   * Upstream error extensions always include `request.method` / `request.body` (POST) or
+   * `request.url` (GET) for debugging; this flag does not gate those error fields.
+   * Be cautious when enabling this option, as response headers may contain sensitive information.
    *
    * @default false
    */
@@ -262,16 +263,6 @@ export function buildHTTPExecutor(
     Map<InflightRequestId, Promise<ExecutionResult>>
   >();
   const inflightRequestsWithoutContext = new Map<InflightRequestId, Promise<ExecutionResult>>();
-  const abortSignalIds = new WeakMap<AbortSignal, number>();
-  let nextAbortSignalId = 0;
-  function getAbortSignalId(signal: AbortSignal): number {
-    let id = abortSignalIds.get(signal);
-    if (id == null) {
-      id = ++nextAbortSignalId;
-      abortSignalIds.set(signal, id);
-    }
-    return id;
-  }
   let disposeCtrl: AbortController | undefined;
   const executorFetch = options?.fetch ?? defaultFetch;
   const baseExecutor = (
@@ -364,7 +355,7 @@ export function buildHTTPExecutor(
       Object.assign(headers, request.extensions.headers);
     }
 
-    const signals = [];
+    const signals: AbortSignal[] = [];
     if (disposeCtrl?.signal) {
       signals.push(disposeCtrl.signal);
     }
@@ -660,11 +651,6 @@ export function buildHTTPExecutor(
       if (isCustomHeader) {
         inflightRequestId += `|${JSON.stringify(inflightRequestOptions.headers)}`;
       }
-      // Requests with different abort signals must not share one in-flight fetch,
-      // otherwise aborting one consumer cancels the others.
-      if (signalFromRequest) {
-        inflightRequestId += `|abort:${getAbortSignalId(signalFromRequest)}`;
-      }
       let joinedExisting = false;
       let inflightRequest: MaybePromise<ExecutionResult> | undefined =
         inflightRequests.get(inflightRequestId);
@@ -756,18 +742,14 @@ export function buildHTTPExecutor(
               signal,
               credentials: options?.credentials,
             };
-            if (options?.exposeHTTPDetailsInExtensions) {
-              upstreamErrorExtensions.request.url = finalUrl;
-            }
+            upstreamErrorExtensions.request.url = finalUrl;
             return handleMaybePromise(
               () => handleInflightRequest(inflightRequestOptions, request.context, request.info),
               releaseSignal,
             );
           }
           case 'POST': {
-            if (options?.exposeHTTPDetailsInExtensions) {
-              upstreamErrorExtensions.request.body = body;
-            }
+            upstreamErrorExtensions.request.body = body;
             return handleMaybePromise(
               () =>
                 createFormDataFromVariables(body, {
@@ -776,9 +758,7 @@ export function buildHTTPExecutor(
                 }),
               body => {
                 if (typeof body === 'string' && !headers['content-type']) {
-                  if (options?.exposeHTTPDetailsInExtensions) {
-                    upstreamErrorExtensions.request.body = body;
-                  }
+                  upstreamErrorExtensions.request.body = body;
                   headers['content-type'] = 'application/json';
                 }
                 const inflightRequestOptions: InflightRequestOptions = {
