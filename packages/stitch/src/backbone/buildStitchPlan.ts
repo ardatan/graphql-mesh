@@ -80,6 +80,7 @@ import {
 import { resolveToBatchInputPathSuffixes } from './plan/resolveTo/planBatch/deps.js';
 import { wireResolveToBatchArgDeps } from './plan/resolveTo/planBatch/wire.js';
 import { readPubSubTopicConfig } from './plan/resolveTo/pubsubTopic.js';
+import { inferResolveToValueKeyField } from './plan/resolveTo/valueKey.js';
 import {
   ancestorTypeGuardsCanOverlap,
   ancestorTypeGuardsImpliedBy,
@@ -3466,32 +3467,6 @@ function planLocalFieldIsland(
     } = compileResolveToJsonArgs(resolveTo);
 
     if (subschema && remoteHasField && !configErrors.length && isResolveToBatch) {
-      // Inject valueKeyField into the client subtree first, then wrap under
-      // `result` (`{ items { name id } }`, not `{ items { name } id }`), unless
-      // `sourceSelectionSet` supplies the full remote selection. Prefer the
-      // abstract-result wrapper when schemas are available.
-      // JSON resultSelection must go through resolveToSourceSelection so remote
-      // source fields (e.g. `name: displayName`) are fetched on BatchFetch hops.
-      const sourceSelection =
-        resolveTo.sourceSelectionSet || resolveTo.resultSelection
-          ? resolveToSourceSelection(
-              fieldNode.selectionSet,
-              resolveTo.resultSelection ? { ...resolveTo, result: undefined } : resolveTo,
-            )
-          : resolveToBatchSourceSelection(
-              fieldNode.selectionSet,
-              resolveTo.result,
-              resolveTo.valueKeyField,
-              {
-                schema,
-                sourceSchema: remoteFieldSchema ?? subschema.schema,
-                sourceTypeName: resolveTo.sourceTypeName,
-                sourceFieldName: remoteFieldName,
-                targetTypeName: parentTypeName,
-                targetFieldName: fieldNode.name.value,
-                resultType: resolveTo.resultType,
-              },
-            );
       const keysArgTop = resolveTo.keysArg
         ? parseResolveToArgPath(resolveTo.keysArg)![0]!
         : undefined;
@@ -3540,6 +3515,50 @@ function planLocalFieldIsland(
           keyField = parts.join('.');
         }
       }
+      const sourceSchemaForKeys = remoteFieldSchema ?? subschema.schema;
+      // Explicit valueKeyField wins; otherwise fill from an unambiguous single-field
+      // `@key` on the subgraph result type when the batch join means that field.
+      const valueKeyField = inferResolveToValueKeyField({
+        explicit: resolveTo.valueKeyField,
+        keyField,
+        keysArg: resolveTo.keysArg,
+        sourceArgsJsonSelection: remappedSourceArgsJson,
+        sourceSchema: sourceSchemaForKeys,
+        sourceTypeName: resolveTo.sourceTypeName,
+        sourceFieldName: remoteFieldName,
+        resultPath: resolveTo.resultSelection ? undefined : resolveTo.result,
+        resultType: resolveTo.resultType,
+      });
+      const resolveToWithValueKey =
+        valueKeyField === resolveTo.valueKeyField ? resolveTo : { ...resolveTo, valueKeyField };
+      // Inject valueKeyField into the client subtree first, then wrap under
+      // `result` (`{ items { name id } }`, not `{ items { name } id }`), unless
+      // `sourceSelectionSet` supplies the full remote selection. Prefer the
+      // abstract-result wrapper when schemas are available.
+      // JSON resultSelection must go through resolveToSourceSelection so remote
+      // source fields (e.g. `name: displayName`) are fetched on BatchFetch hops.
+      const sourceSelection =
+        resolveToWithValueKey.sourceSelectionSet || resolveToWithValueKey.resultSelection
+          ? resolveToSourceSelection(
+              fieldNode.selectionSet,
+              resolveToWithValueKey.resultSelection
+                ? { ...resolveToWithValueKey, result: undefined }
+                : resolveToWithValueKey,
+            )
+          : resolveToBatchSourceSelection(
+              fieldNode.selectionSet,
+              resolveToWithValueKey.result,
+              valueKeyField,
+              {
+                schema,
+                sourceSchema: sourceSchemaForKeys,
+                sourceTypeName: resolveTo.sourceTypeName,
+                sourceFieldName: remoteFieldName,
+                targetTypeName: parentTypeName,
+                targetFieldName: fieldNode.name.value,
+                resultType: resolveTo.resultType,
+              },
+            );
       const argNames = new Set<string>();
       if (keysArgTop && !sourceArgsJsonBatch) {
         argNames.add(keysArgTop);
@@ -3602,7 +3621,7 @@ function planLocalFieldIsland(
           responseKey,
           keyField,
           keysArg: sourceArgsJsonBatch ? undefined : resolveTo.keysArg,
-          valueKeyField: resolveTo.valueKeyField,
+          valueKeyField,
           listReturnType: isGatewayListField(field?.type),
           resultPath: resolveTo.resultSelection ? undefined : resolveTo.result,
           resultSelection: resolveTo.resultSelection,

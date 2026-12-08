@@ -331,14 +331,30 @@ Internally, `resolveTo` wraps a single `resolveTo` call in a `DataLoader` scoped
 The Array of values must be the same length as the Array of keys, and each index in the Array of
 values must correspond to the same index in the Array of keys.
 
+When `valueKeyField` is planned (explicitly or from a matching single-field `@key`), rematch is by
+that result field instead of by position.
+
 </Callout>
 
 ### Matching results by a field (`valueKeyField`)
 
 Many GraphQL/REST/SQL collection endpoints (`WHERE id IN (...)`, Strapi filters, Hasura `where`, …)
 return rows in their own order and may omit missing keys or return multiple rows per key. For those
-sources, positional mapping is unsafe. Set `valueKeyField` to the field on each **result** used to
-correlate it back to a batched key:
+sources, positional mapping is unsafe.
+
+`valueKeyField` is the field on each **result** used to correlate it back to a batched key. You can
+set it explicitly. Mesh also fills it at plan time when all of the following hold and you omitted
+it:
+
+- the subgraph result type has exactly one `@key` and that key is a single field (for example
+  `@key(fields: "id")`)
+- the batch join key means that same field: `keyField` / `$batch.<field>` leaf name equals the
+  `@key` field, or the keys argument is linked to it with `@is` / `@lookup`
+
+So for `keyField: "id"` against `Author @key(fields: "id")`, you usually omit `valueKeyField`. When
+the join field differs from `@key` (for example parent `sku` vs `@key(fields: "id")`), Mesh keeps
+positional rematch unless you set `valueKeyField` yourself. Explicit `valueKeyField` always wins
+over inference.
 
 ```ts filename="mesh.config.ts"
 import { defineConfig } from '@graphql-mesh/compose-cli'

@@ -176,7 +176,7 @@
       },
       "implementers": {
         "compose": "Encapsulate / additional type definitions import `@resolveTo` under core when used. Preserve args through Supergraph printing so runtime can rebuild the from->to binding. Single-object entity recall may use Federation `@lookup`; list/batch type-merging entry points use Mesh `@merge` (documented on this family).",
-        "runtime": "For each annotated field (from), install a gateway resolver:\n- Source delegation: normalize `subgraph`/`coordinate`/`args` onto classic `sourceName`/`sourceTypeName`/`sourceFieldName`/`sourceArgs`; resolve the subgraph executor; look up `Type.field` (to); ensure `requiredSelectionSet` on the parent; evaluate `args` / `sourceArgs`; build the delegated operation (apply `sourceSelectionSet` when present); return the payload, optionally projected by `result` / `resultSelection` / `resultType`.\n- Batch: collect `keyField` values across parents, or plan from `$batch` in string `args`; rematch with `valueKeyField` when set.\n- PubSub: subscribe/publish on the gateway's topic bus for `pubsubTopic`; apply `filterBy`; register webhook routes for `webhook:` topics when ingress is on.\nGiving both an old name and its new counterpart is a composition / planning error.",
+        "runtime": "For each annotated field (from), install a gateway resolver:\n- Source delegation: normalize `subgraph`/`coordinate`/`args` onto classic `sourceName`/`sourceTypeName`/`sourceFieldName`/`sourceArgs`; resolve the subgraph executor; look up `Type.field` (to); ensure `requiredSelectionSet` on the parent; evaluate `args` / `sourceArgs`; build the delegated operation (apply `sourceSelectionSet` when present); return the payload, optionally projected by `result` / `resultSelection` / `resultType`.\n- Batch: collect `keyField` values across parents, or plan from `$batch` in string `args`; rematch with `valueKeyField` when set (explicit or planned from an unambiguous single-field `@key` that matches the join key).\n- PubSub: subscribe/publish on the gateway's topic bus for `pubsubTopic`; apply `filterBy`; register webhook routes for `webhook:` topics when ingress is on.\nGiving both an old name and its new counterpart is a composition / planning error.",
         "validation": "For source delegation, require a subgraph (`subgraph` or `sourceName`) and a target field (`coordinate` or `sourceTypeName`+`sourceFieldName`). Accept only plain `Type.field` coordinates. Pure PubSub apps may omit source fields when `pubsubTopic` is set. Do not default `sourceTypeName` to `Query`."
       },
       "args": {
@@ -255,10 +255,10 @@
           "implementers": "Pass collected keys into this arg on the single batched to call."
         },
         "valueKeyField": {
-          "defaults": "Optional.",
+          "defaults": "Optional. Often omit when the subgraph result type has a single-field `@key` that matches the batch join key (same field name, or `@is` / `@lookup` linking the keys argument to that `@key` field). Explicit `valueKeyField` always wins. When unset and that match does not hold, rematch stays positional.",
           "constraints": "Field path on each source result used to match keys (order-independent batching).",
-          "authors": "On the batch path: field on each to result used to rematch keys when order / gaps differ.",
-          "implementers": "Index results by this field; still request the field even if the client omitted it.",
+          "authors": "On the batch path: field on each to result used to rematch keys when order / gaps differ. Usually unnecessary when the result type `@key` is already that field and the batch keys are that key; set it when the join field differs (for example parent `sku` vs `@key(fields: \"id\")`) or when you need a non-key rematch field.",
+          "implementers": "At plan time, when `valueKeyField` is omitted, fill it from an unambiguous single-field `@key` on the subgraph result type only if the batch join means that field; otherwise leave unset (positional). Index results by this field; still request the field even if the client omitted it.",
           "example": "valueKeyField: \"sku\""
         },
         "pubsubTopic": {
