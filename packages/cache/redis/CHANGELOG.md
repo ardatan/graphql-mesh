@@ -1,5 +1,15 @@
 # @graphql-mesh/cache-redis
 
+## 0.109.1
+
+### Patch Changes
+
+- [#10088](https://github.com/ardatan/graphql-mesh/pull/10088)
+  [`4c19767`](https://github.com/ardatan/graphql-mesh/commit/4c197673f70ca2b2eef2b158a465c5a91f8fd28d)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`ioredis-mock@^9.0.0` ↗︎](https://www.npmjs.com/package/ioredis-mock/v/9.0.0)
+    (from `^8.13.1`, in `dependencies`)
+
 ## 0.109.0
 
 ### Minor Changes

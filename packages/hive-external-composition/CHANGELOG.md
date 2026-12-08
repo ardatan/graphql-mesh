@@ -1,5 +1,19 @@
 # @graphql-mesh/hive-external-composition
 
+## 0.1.1
+
+### Patch Changes
+
+- [#10087](https://github.com/ardatan/graphql-mesh/pull/10087)
+  [`3879510`](https://github.com/ardatan/graphql-mesh/commit/3879510493a339c2d1e229ebbf1a5d2b52b5d0a4)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency
+    [`@theguild/federation-composition@^0.28.0` ↗︎](https://www.npmjs.com/package/@theguild/federation-composition/v/0.28.0)
+    (from `^0.27.0`, in `dependencies`)
+- Updated dependencies
+  [[`3879510`](https://github.com/ardatan/graphql-mesh/commit/3879510493a339c2d1e229ebbf1a5d2b52b5d0a4)]:
+  - @graphql-mesh/fusion-composition@0.12.3
+
 ## 0.1.0
 
 ### Minor Changes

@@ -1,5 +1,36 @@
 # @graphql-tools/stitch
 
+## 12.0.2
+
+### Patch Changes
+
+- [#10091](https://github.com/ardatan/graphql-mesh/pull/10091)
+  [`048408d`](https://github.com/ardatan/graphql-mesh/commit/048408df8abbe39591c32777646147aeb1bad7c8)
+  Thanks [@ardatan](https://github.com/ardatan)! - Restore Mesh v1 behavior where `@resolveTo` on an
+  interface field applies to implementing type fields that declare the same field without repeating
+  the directive.
+
+  When the stitch backbone plans a local field on a concrete type with no `@resolveTo`, it falls
+  back to the same field on implemented interfaces (new-form `subgraph` / `coordinate` / `args` and
+  classic `sourceName` / `sourceTypeName` / `sourceFieldName` / `sourceArgs` both work; short names
+  normalize onto the classic plan config). Mesh runtime also lifts interface `@resolveTo` /
+  `@additionalField` from composed subgraph SDL the same way as object fields.
+
+  Migration: none needed. Behavior restored.
+
+- [#10078](https://github.com/ardatan/graphql-mesh/pull/10078)
+  [`9ad1a08`](https://github.com/ardatan/graphql-mesh/commit/9ad1a08d1b32e670fbe97870f6da5ca2704796bc)
+  Thanks [@ardatan](https://github.com/ardatan)! - Fix Mesh stitch backbone raw-hop variables for
+  Upload-like scalars on GraphQL 17.
+
+  GraphQL 17 `sources[].value` wire is still preferred for enum names and JSON, but when that wire
+  value is a non-plain runtime object (graphql-upload `Upload`, `File`, `Promise`) hops fall back to
+  the coerced `parseValue` result again so multipart / FormData forwarding keeps working.
+
+  ### Migration
+
+  None needed.
+
 ## 12.0.1
 
 ### Patch Changes
