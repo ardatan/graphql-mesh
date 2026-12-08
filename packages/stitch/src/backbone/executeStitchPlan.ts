@@ -1219,7 +1219,6 @@ function pushMergeFailureErrors(
   runtimeTypeName?: string,
 ): void {
   const leaves = leafResponseKeysFromSelection(selectionSet, ctx.schema, runtimeTypeName);
-  const targets = leaves.length ? leaves : [flattenPath.at(-1)].filter(x => x != null);
 
   let message: string;
   let originalError: Error | undefined;
@@ -1236,6 +1235,11 @@ function pushMergeFailureErrors(
     source = gqlErr.source;
     positions = gqlErr.positions;
     extensions = gqlErr.extensions;
+  } else if (err instanceof Error) {
+    // Before the plain-object `{ message }` branch: Error also has a string
+    // message, and consumers need originalError / stack preserved.
+    message = err.message;
+    originalError = err;
   } else if (
     typeof err === 'object' &&
     err != null &&
@@ -1248,27 +1252,40 @@ function pushMergeFailureErrors(
     };
     message = formatted.message;
     extensions = formatted.extensions;
-  } else if (err instanceof Error) {
-    message = err.message;
-    originalError = err;
   } else {
     message = String(err);
   }
 
-  for (const leaf of targets) {
-    const path = [...flattenPath, leaf as string | number];
-    ctx.errors.push(
-      new GraphQLError(message, {
-        originalError,
-        // Keep subgraph locations/nodes (proxies errors on object).
-        nodes,
-        source,
-        positions,
-        path,
-        extensions,
-      }),
-    );
+  if (leaves.length) {
+    for (const leaf of leaves) {
+      ctx.errors.push(
+        new GraphQLError(message, {
+          originalError,
+          // Keep subgraph locations/nodes (proxies errors on object).
+          nodes,
+          source,
+          positions,
+          path: [...flattenPath, leaf],
+          extensions,
+        }),
+      );
+    }
+    return;
   }
+  // No applicable leaves after runtime filtering (e.g. StubMajor under a hop
+  // that only selected other union members). Stamp on the entity path itself -
+  // do not append flattenPath[-1], which would duplicate the last segment into
+  // an invalid path like ['student', 'major', 'major'].
+  ctx.errors.push(
+    new GraphQLError(message, {
+      originalError,
+      nodes,
+      source,
+      positions,
+      path: [...flattenPath],
+      extensions,
+    }),
+  );
 }
 
 function formatSubschemaLabel(subschema: Subschema | undefined, fallback: string): string {

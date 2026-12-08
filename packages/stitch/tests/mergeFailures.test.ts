@@ -367,6 +367,88 @@ describe('merge failures', () => {
     });
   });
 
+  test('keeps originalError for ordinary Error merge failures', async () => {
+    const firstSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Thing {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          thing(id: ID!): Thing
+        }
+      `,
+      resolvers: {
+        Query: {
+          thing: (_root, { id }) => ({ id, name: 'The Thing' }),
+        },
+      },
+    });
+
+    const secondSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Thing {
+          id: ID!
+          description: String!
+        }
+        type Query {
+          _thing(id: ID!): Thing
+        }
+      `,
+      resolvers: {
+        Query: {
+          _thing: () => {
+            throw new Error('internal detail');
+          },
+        },
+      },
+    });
+
+    const gatewaySchema = stitchSchemas({
+      subschemas: [
+        {
+          schema: firstSchema,
+          merge: {
+            Thing: {
+              selectionSet: '{ id }',
+              fieldName: 'thing',
+              args: ({ id }) => ({ id }),
+            },
+          },
+        },
+        {
+          schema: secondSchema,
+          merge: {
+            Thing: {
+              selectionSet: '{ id }',
+              fieldName: '_thing',
+              args: ({ id }) => ({ id }),
+            },
+          },
+        },
+      ],
+    });
+
+    const result = await graphql({
+      schema: gatewaySchema,
+      source: /* GraphQL */ `
+        query {
+          thing(id: 23) {
+            id
+            name
+            description
+          }
+        }
+      `,
+    });
+
+    assertSome(result.errors);
+    const stamped = result.errors.find(e => e.message === 'internal detail');
+    expect(stamped).toBeDefined();
+    expect(stamped?.originalError).toBeInstanceOf(Error);
+    expect(stamped?.originalError?.message).toBe('internal detail');
+  });
+
   it('proxies inappropriate null', async () => {
     const secondSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
