@@ -1,6 +1,10 @@
 import type { GraphQLResolveInfo } from 'graphql';
 import DataLoader from 'dataloader';
-import { handleMaybePromise, iterateAsync } from '@whatwg-node/promise-helpers';
+import {
+  fakePromise,
+  handleMaybePromise,
+  iterateAsync,
+} from '@whatwg-node/promise-helpers';
 import { rematchEntityBatchResults } from './rematch.js';
 
 /** Root marker: type-level batch execute passes representations via this symbol. */
@@ -63,34 +67,37 @@ export function createEntityBatchResolveReference(opts: {
           const chunks = chunkArray(refs, maxSize);
           let offset = 0;
           // Sequential chunks (maxSize pages): sync resolve stays sync via helpers.
-          return handleMaybePromise(
-            () =>
-              iterateAsync(chunks, chunk => {
-                const chunkOffset = offset;
-                offset += chunk.length;
-                return handleMaybePromise(
-                  () =>
-                    resolve(
-                      { [MESH_CONNECT_ENTITY_BATCH]: chunk },
-                      {},
-                      context,
-                      info,
-                    ),
-                  selected => {
-                    const matched = rematchEntityBatchResults(chunk, selected, keyPaths);
-                    for (let i = 0; i < matched.length; i++) {
-                      results[chunkOffset + i] = matched[i];
-                    }
-                  },
-                  err => {
-                    const error = err instanceof Error ? err : new Error(String(err));
-                    for (let i = 0; i < chunk.length; i++) {
-                      results[chunkOffset + i] = error;
-                    }
-                  },
-                );
-              }),
-            () => results,
+          // DataLoader requires PromiseLike; fakePromise wraps sync MaybePromise results.
+          return fakePromise(
+            handleMaybePromise(
+              () =>
+                iterateAsync(chunks, chunk => {
+                  const chunkOffset = offset;
+                  offset += chunk.length;
+                  return handleMaybePromise(
+                    () =>
+                      resolve(
+                        { [MESH_CONNECT_ENTITY_BATCH]: chunk },
+                        {},
+                        context,
+                        info,
+                      ),
+                    selected => {
+                      const matched = rematchEntityBatchResults(chunk, selected, keyPaths);
+                      for (let i = 0; i < matched.length; i++) {
+                        results[chunkOffset + i] = matched[i];
+                      }
+                    },
+                    err => {
+                      const error = err instanceof Error ? err : new Error(String(err));
+                      for (let i = 0; i < chunk.length; i++) {
+                        results[chunkOffset + i] = error;
+                      }
+                    },
+                  );
+                }),
+              () => results,
+            ),
           );
         },
         {
