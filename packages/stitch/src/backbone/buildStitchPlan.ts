@@ -5256,9 +5256,40 @@ function planMergedTypeFollowUps(
 
   // Avoid planning the same nested entity path twice - once from a delegation
   // map selection (deep reviews tree) and again from the original fieldNodes.
-  const plannedNestedKeys = new Set<string>();
+  // Track field names per path: a shallowed first pass may only keep
+  // `... on Toy { price }` (no Book.price). The later client-field pass must
+  // still plan Book when it adds fields the shallow pass omitted.
+  const plannedNestedFields = new Map<string, Set<string>>();
   const nestedKey = (hopType: string, path: Array<string | number>): string =>
     `${hopType}::${path.join('\0')}`;
+  const fieldNamesOf = (fields: readonly FieldNode[]): Set<string> =>
+    new Set(fields.map(f => f.name.value).filter(n => n !== '__typename'));
+  const alreadyPlannedSuperset = (key: string, fields: readonly FieldNode[]): boolean => {
+    const prev = plannedNestedFields.get(key);
+    if (!prev) {
+      return false;
+    }
+    const next = fieldNamesOf(fields);
+    if (!next.size) {
+      return prev.size > 0;
+    }
+    for (const name of next) {
+      if (!prev.has(name)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const markPlannedFields = (key: string, fields: readonly FieldNode[]): void => {
+    let set = plannedNestedFields.get(key);
+    if (!set) {
+      set = new Set();
+      plannedNestedFields.set(key, set);
+    }
+    for (const name of fieldNamesOf(fields)) {
+      set.add(name);
+    }
+  };
 
   const appendNestedForFields = (
     fields: readonly FieldNode[],
@@ -5338,57 +5369,57 @@ function planMergedTypeFollowUps(
 
         if (absHasTargets) {
           const absKey = nestedKey(namedReturn.name, childPath);
-          if (!plannedNestedKeys.has(absKey)) {
-            const interfaceFields: FieldNode[] = [];
-            const concreteFragments: SelectionNode[] = [];
-            for (const sel of fieldNode.selectionSet.selections) {
-              if (sel.kind === Kind.FIELD) {
-                if (sel.name.value !== '__typename') {
-                  interfaceFields.push(sel);
-                }
-              } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-                const cond = sel.typeCondition?.name.value;
-                if (!cond) {
-                  continue;
-                }
-                const nested = flattenToFieldNodes(sel.selectionSet.selections, fragments).filter(
-                  fn => fn.name.value !== '__typename',
-                );
-                if (!nested.length) {
-                  continue;
-                }
-                if (cond === namedReturn.name) {
-                  interfaceFields.push(...nested);
-                } else {
-                  concreteFragments.push({
-                    ...sel,
-                    selectionSet: selectionSetOf(nested),
-                  });
-                }
-              } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
-                const fragment = fragments[sel.name.value];
-                if (!fragment) {
-                  continue;
-                }
-                const cond = fragment.typeCondition.name.value;
-                const nested = flattenToFieldNodes(
-                  fragment.selectionSet.selections,
-                  fragments,
-                ).filter(fn => fn.name.value !== '__typename');
-                if (!nested.length) {
-                  continue;
-                }
-                if (cond === namedReturn.name) {
-                  interfaceFields.push(...nested);
-                } else {
-                  concreteFragments.push({
-                    kind: Kind.INLINE_FRAGMENT,
-                    typeCondition: fragment.typeCondition,
-                    selectionSet: selectionSetOf(nested),
-                  });
-                }
+          const interfaceFields: FieldNode[] = [];
+          const concreteFragments: SelectionNode[] = [];
+          for (const sel of fieldNode.selectionSet.selections) {
+            if (sel.kind === Kind.FIELD) {
+              if (sel.name.value !== '__typename') {
+                interfaceFields.push(sel);
+              }
+            } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+              const cond = sel.typeCondition?.name.value;
+              if (!cond) {
+                continue;
+              }
+              const nested = flattenToFieldNodes(sel.selectionSet.selections, fragments).filter(
+                fn => fn.name.value !== '__typename',
+              );
+              if (!nested.length) {
+                continue;
+              }
+              if (cond === namedReturn.name) {
+                interfaceFields.push(...nested);
+              } else {
+                concreteFragments.push({
+                  ...sel,
+                  selectionSet: selectionSetOf(nested),
+                });
+              }
+            } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+              const fragment = fragments[sel.name.value];
+              if (!fragment) {
+                continue;
+              }
+              const cond = fragment.typeCondition.name.value;
+              const nested = flattenToFieldNodes(
+                fragment.selectionSet.selections,
+                fragments,
+              ).filter(fn => fn.name.value !== '__typename');
+              if (!nested.length) {
+                continue;
+              }
+              if (cond === namedReturn.name) {
+                interfaceFields.push(...nested);
+              } else {
+                concreteFragments.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: fragment.typeCondition,
+                  selectionSet: selectionSetOf(nested),
+                });
               }
             }
+          }
+          if (!alreadyPlannedSuperset(absKey, interfaceFields)) {
             let childPlan: StitchPlanNode | null = null;
             for (const candidate of sourcesToTry) {
               childPlan = planMergedTypeFollowUps(
@@ -5410,7 +5441,7 @@ function planMergedTypeFollowUps(
               }
             }
             if (childPlan) {
-              plannedNestedKeys.add(absKey);
+              markPlannedFields(absKey, interfaceFields);
               stages.push(childPlan);
               continue;
             }
@@ -5425,9 +5456,6 @@ function planMergedTypeFollowUps(
             continue;
           }
           const key = nestedKey(concrete.name, childPath);
-          if (plannedNestedKeys.has(key)) {
-            continue;
-          }
           const forConcrete = collectFieldsForConcreteType(
             namedReturn,
             concrete,
@@ -5436,6 +5464,9 @@ function planMergedTypeFollowUps(
             schema,
           );
           if (!forConcrete.length) {
+            continue;
+          }
+          if (alreadyPlannedSuperset(key, forConcrete)) {
             continue;
           }
           let childPlan: StitchPlanNode | null = null;
@@ -5459,7 +5490,7 @@ function planMergedTypeFollowUps(
             }
           }
           if (childPlan) {
-            plannedNestedKeys.add(key);
+            markPlannedFields(key, forConcrete);
             nestedFollowUps.push(childPlan);
           }
         }
@@ -5495,7 +5526,7 @@ function planMergedTypeFollowUps(
         continue;
       }
       const key = nestedKey(childTypeName, childPath);
-      if (plannedNestedKeys.has(key)) {
+      if (alreadyPlannedSuperset(key, nestedFieldNodes)) {
         continue;
       }
       let childPlan: StitchPlanNode | null = null;
@@ -5519,7 +5550,7 @@ function planMergedTypeFollowUps(
         }
       }
       if (childPlan) {
-        plannedNestedKeys.add(key);
+        markPlannedFields(key, nestedFieldNodes);
         stages.push(childPlan);
       }
     }
