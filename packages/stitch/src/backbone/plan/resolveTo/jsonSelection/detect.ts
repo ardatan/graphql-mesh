@@ -56,32 +56,6 @@ export function joinKeyFieldFromBatchSourceArgs(selection: string | undefined): 
   return candidates.size === 1 ? [...candidates][0] : undefined;
 }
 
-/**
- * Every parent field path a `$batch` JSONSelection reads: `$batch.path` dots and
- * leaves inside `$batch { … }` / `$batch.path { … }` braces.
- */
-export function batchFieldPathsFromJsonSelection(selection: string | undefined): string[] {
-  if (!selection?.trim()) {
-    return [];
-  }
-  const paths = new Set<string>();
-  const stripped = blankQuotedRegions(selection);
-  for (const m of stripped.matchAll(BATCH_DOT_PATH)) {
-    paths.add(m[1]!);
-  }
-  for (const hit of collectVarBraceSelections(selection)) {
-    if (hit.varName !== '$batch') {
-      continue;
-    }
-    for (const leaf of collectLeafPathsFromInlineBody(hit.body, hit.prefix)) {
-      if (leaf.length) {
-        paths.add(leaf.join('.'));
-      }
-    }
-  }
-  return [...paths];
-}
-
 export function resolveToJsonSelectionsNeedFieldArgs(
   ...selections: Array<string | undefined>
 ): boolean {

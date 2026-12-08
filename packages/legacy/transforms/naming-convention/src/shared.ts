@@ -79,6 +79,7 @@ export const IGNORED_TYPE_NAMES = [
   'SourceHTTP',
   'HTTPHeaderMapping',
   'ConnectorErrors',
+  'BatchSettings',
   'JSONSelection',
   'URLPathTemplate',
   ...Object.keys(scalarsResolversMap),

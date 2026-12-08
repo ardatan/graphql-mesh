@@ -29,6 +29,8 @@ import {
   evalConnectorsVarExpr,
   evalPath,
   lookupVar,
+  materializeBatchProxies,
+  projectBatchVar,
   splitConnectorsMethodCall,
   type ConnectSelectionExtras,
 } from '@graphql-mesh/json-selection';
@@ -41,6 +43,16 @@ import { getHeadersObj, installQueryField } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, memoize1 } from '@graphql-tools/utils';
 import { Blob, fetch as defaultFetch, File, FormData } from '@whatwg-node/fetch';
 import { fakePromise } from '@whatwg-node/promise-helpers';
+import {
+  collectConnectBatchKeyPaths,
+  isConnectEntityBatchConnector,
+} from './entityBatch/detect.js';
+import {
+  createEntityBatchResolveReference,
+  readEntityBatchRepresentations,
+} from './entityBatch/loader.js';
+import { collectIdKeyPaths } from './entityBatch/rematch.js';
+import { validateConnectEntityBatchArgs } from './entityBatch/validate.js';
 import { isFileUpload } from './isFileUpload.js';
 import { joinConnectorUrl } from './joinConnectorUrl.js';
 import { createODataBatchFetch, type ODataBatchMode } from './odataBatch.js';
@@ -162,6 +174,17 @@ type ConnectArgs = {
   entity?: boolean;
   errors?: ConnectorErrors;
   isSuccess?: string;
+  /** Entity `$batch` settings (`maxSize` chunks representations per HTTP call). */
+  batch?: { maxSize?: number | null };
+};
+
+type ConnectTemplateVars = {
+  args: Record<string, any>;
+  thisValue: any;
+  env: Record<string, string | undefined>;
+  context: any;
+  config?: Record<string, any>;
+  batch?: Record<string, any>;
 };
 
 type SourceArgs = {
@@ -346,13 +369,7 @@ function isEmptyTemplateValue(value: unknown): boolean {
  */
 function resolveTemplate(
   template: string,
-  vars: {
-    args: Record<string, any>;
-    thisValue: any;
-    env: Record<string, string | undefined>;
-    context: any;
-    config?: Record<string, any>;
-  },
+  vars: ConnectTemplateVars,
   options: { encodeValues?: boolean; skipEncode?: (path: string) => boolean } = {},
 ): string {
   if (!template) {
@@ -365,6 +382,7 @@ function resolveTemplate(
     root: vars.thisValue,
     this: vars.thisValue,
     config: vars.config,
+    batch: vars.batch,
   };
   if (!options.encodeValues) {
     // Strip Connect-only `|preEncoded` only from `{…}` placeholder inners so quoted
@@ -562,13 +580,7 @@ function isCompleteConnectorsLiteralExpr(expr: string): boolean {
 function applyQueryParams(
   fullPath: string,
   queryParamsSelection: string | undefined,
-  vars: {
-    args: Record<string, any>;
-    thisValue: any;
-    env: Record<string, string | undefined>;
-    context: any;
-    config?: Record<string, any>;
-  },
+  vars: ConnectTemplateVars,
   resolveArg?: (argName: string, value: any, opts?: { listElement?: boolean }) => any,
 ): string {
   if (!queryParamsSelection) {
@@ -601,13 +613,7 @@ function applyQueryParams(
 
 function collectQueryParams(
   queryParamsSelection: string,
-  vars: {
-    args: Record<string, any>;
-    thisValue: any;
-    env: Record<string, string | undefined>;
-    context: any;
-    config?: Record<string, any>;
-  },
+  vars: ConnectTemplateVars,
   resolveArg?: (argName: string, value: any, opts?: { listElement?: boolean }) => any,
 ): Record<string, any> {
   const trimmed = queryParamsSelection.trim();
@@ -650,12 +656,13 @@ function collectQueryParams(
     const evalExpr = jsonStringify
       ? exprTrimmed.slice(0, -'->jsonStringify()'.length).trim()
       : exprTrimmed;
-    const selectionVars = {
+    const selectionVars: ConnectTemplateVars = {
       args: vars.args,
       thisValue: vars.thisValue,
       env: vars.env,
       context: vars.context,
       config: vars.config || {},
+      batch: vars.batch,
     };
     // Complete `$()` literals (incl. `$({"x":1})`) must hit evalConnectorsExpr before
     // the braced-template check; mixed values like `$("item")-{$args.id}` stay on
@@ -737,13 +744,7 @@ function parseQueryParamsEntries(selection: string): Array<[string, string]> {
 function applyHeaders(
   headers: Record<string, string>,
   mappings: Array<{ name: string; value?: string; from?: string }> | undefined,
-  vars: {
-    args: Record<string, any>;
-    thisValue: any;
-    env: Record<string, string | undefined>;
-    context: any;
-    config?: Record<string, any>;
-  },
+  vars: ConnectTemplateVars,
 ) {
   if (!mappings) return;
   for (const mapping of mappings) {
@@ -1005,13 +1006,7 @@ function clonePreservingUploads(value: any): any {
  */
 function evaluateConnectBodySelection(
   bodySelection: string | undefined,
-  vars: {
-    args: Record<string, any>;
-    thisValue: any;
-    env: Record<string, string | undefined>;
-    context: any;
-    config?: Record<string, any>;
-  },
+  vars: ConnectTemplateVars,
   opts: {
     schema?: GraphQLSchema;
     field?: GraphQLField<any, any>;
@@ -1040,12 +1035,13 @@ function evaluateConnectBodySelection(
     );
   };
 
-  const selectionVars = {
+  const selectionVars: ConnectTemplateVars = {
     args: vars.args,
     thisValue: vars.thisValue,
     env: vars.env,
     context: vars.context,
     config: vars.config || {},
+    batch: vars.batch,
   };
   // Object body with baked base literals + `...$args.input` (Connectors-friendly merge).
   if (trimmed.startsWith('{') && trimmed.includes('$args')) {
@@ -1416,7 +1412,9 @@ function buildBody(
 ): string | undefined {
   const value = evaluateConnectBodySelection(bodySelection, vars, opts);
   if (value === undefined) return undefined;
-  return JSON.stringify(value);
+  // Materialize `$batch` proxies before stringify so own `length` + `toJSON`
+  // parent fields cannot collapse the serialized array to `[]`.
+  return JSON.stringify(materializeBatchProxies(value));
 }
 
 export function addConnectFieldResolver(
@@ -1588,12 +1586,17 @@ export function addConnectFieldResolver(
         return value;
       },
     });
-    const vars = {
+    // Type-level entity `$batch`: DataLoader passes representations on the root symbol.
+    const entityBatchReps = readEntityBatchRepresentations(root);
+    const isEntityBatch = Array.isArray(entityBatchReps);
+    const vars: ConnectTemplateVars = {
       args: argsSerializeProxy as Record<string, any>,
-      thisValue: root,
+      // Batch HTTP mappings must not see a single-entity `$this`.
+      thisValue: isEntityBatch ? undefined : root,
       env: process.env,
       context: context || {},
       config: opts.config || {},
+      batch: isEntityBatch ? projectBatchVar(entityBatchReps) : undefined,
     };
 
     const baseURL = resolveTemplate(source?.http?.baseURL || '', vars);
@@ -1821,6 +1824,7 @@ export function addConnectFieldResolver(
         env: vars.env as Record<string, string>,
         context: vars.context,
         config: vars.config || {},
+        batch: vars.batch,
       },
     };
     // Mesh OpenAPI status unions put `$status` in selection; treat as success so mapping runs.
@@ -1996,8 +2000,15 @@ export function addConnectFieldResolver(
     );
     // Normalize after selection so mappings like `$.products { id }` (object → array) work.
     // Do not wrap a null/undefined selection as `[null]` - GraphQL list fields stay null.
+    // Entity `$batch` must keep the full list for key-based rematch (do not take `[0]`).
     const isListReturnType = isListTypeOrNonNullListType(field.type);
-    if (isListReturnType && selected != null && !Array.isArray(selected)) {
+    if (isEntityBatch) {
+      if (selected == null) {
+        selected = [];
+      } else if (!Array.isArray(selected)) {
+        selected = [selected];
+      }
+    } else if (isListReturnType && selected != null && !Array.isArray(selected)) {
       selected = [selected];
     } else if (!isListReturnType && Array.isArray(selected)) {
       selected = selected[0];
@@ -2291,6 +2302,7 @@ export function processConnectDirectives(
         fieldOpts.preserveExistingFieldResolvers && getTypeResolveReference(type);
       if (!skipTypeConnect) {
         const connectArgs = typeDirectives[0];
+        validateConnectEntityBatchArgs(connectArgs, `type ${typeName}`, { onType: true });
         const syntheticField = {
           name: '__resolveReference',
           type: type as any,
@@ -2300,9 +2312,29 @@ export function processConnectDirectives(
         addConnectFieldResolver(schema, syntheticField, connectArgs, fieldOpts, typeName);
         const resolve = syntheticField.resolve;
         if (resolve) {
-          setTypeResolveReference(type, (reference, context, info) =>
-            resolve(reference, {}, context, info),
-          );
+          if (isConnectEntityBatchConnector(connectArgs)) {
+            const keyPaths = collectConnectBatchKeyPaths(connectArgs);
+            const maxSize =
+              typeof connectArgs.batch?.maxSize === 'number'
+                ? connectArgs.batch.maxSize
+                : undefined;
+            const idKeyPaths = isObjectType(type)
+              ? collectIdKeyPaths(type, keyPaths)
+              : new Set<string>();
+            setTypeResolveReference(
+              type,
+              createEntityBatchResolveReference({
+                resolve: (root, args, context, info) => resolve(root, args, context, info),
+                keyPaths,
+                idKeyPaths,
+                maxSize,
+              }),
+            );
+          } else {
+            setTypeResolveReference(type, (reference, context, info) =>
+              resolve(reference, {}, context, info),
+            );
+          }
         }
       }
     }
@@ -2322,6 +2354,9 @@ export function processConnectDirectives(
       }
       // First connect wins for execution (repeatable for schema merge cases)
       const connectArgs = directives[0];
+      validateConnectEntityBatchArgs(connectArgs, `${typeName}.${fieldName}`, {
+        onType: false,
+      });
       addConnectFieldResolver(
         schema,
         field as GraphQLField<any, any>,

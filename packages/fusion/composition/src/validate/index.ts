@@ -1,5 +1,6 @@
 import { parse, type GraphQLError } from 'graphql';
 import type { ServiceDefinition } from '@theguild/federation-composition';
+import { validateConnectBatchOnDocument } from './connect-batch.js';
 import { validateFederationLookupOnDocument } from './federation-lookup-document.js';
 import {
   assertNoPackedSchemaDirectives,
@@ -12,6 +13,7 @@ export {
   assertNoPackedSchemaDirectives,
   assertValidTransportArgs,
   ensureMeshDirectiveCompanionScalars,
+  validateConnectBatchOnDocument,
   validateSupergraphSdl,
 };
 
@@ -30,6 +32,7 @@ export {
  *   non-SCHEMA `@transport` directives)
  * - Mesh `@hoist(pathConfig:)` array shape
  * - Federation Spec draft `@lookup`, `@is`, and `@internal` rules
+ * - Connect entity `$batch` rules (type-only, keys in selection, maxSize)
  */
 export function validateAnnotatedSubgraphs(
   annotatedSubgraphs: ServiceDefinition[],
@@ -45,6 +48,7 @@ export function validateAnnotatedSubgraphs(
     assertNoPackedSchemaDirectives(subgraph.name, doc);
     validateMeshDirectivesOnDocument(subgraph.name, doc, errors);
     validateFederationLookupOnDocument(doc, errors);
+    validateConnectBatchOnDocument(doc, errors);
   }
 
   return errors;

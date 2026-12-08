@@ -1,5 +1,7 @@
-import { isDangerousObjectKey } from '@graphql-tools/utils';
-import { batchFieldPathsFromJsonSelection } from '../../../plan/resolveTo/jsonSelection/index.js';
+import {
+  batchFieldPathsFromJsonSelection,
+  deepGetPath as deepGetPathShared,
+} from '@graphql-mesh/json-selection';
 import { parseResolveToResultSegments } from '../write.js';
 
 /**
@@ -27,23 +29,9 @@ export function peelJsonResultSelectionListEnvelope(
   return { rows: list, body: match[2]!.trim() };
 }
 
+/** Dot/bracket path walk for resolveTo result / key fields (lodash-style segments). */
 export function deepGetPath(obj: any, path: string): any {
-  // Same dot/bracket segments as plan-time valueKeyField / result path parsing.
-  const parts = parseResolveToResultSegments(path);
-  let cur: any = obj;
-  for (const seg of parts) {
-    // Reject `__proto__` / `constructor` / `prototype` (CodeQL / pollution).
-    if (cur == null || isDangerousObjectKey(seg)) {
-      return undefined;
-    }
-    // Numeric segments index arrays; otherwise property access.
-    if (Array.isArray(cur) && /^\d+$/.test(seg)) {
-      cur = cur[Number(seg)];
-    } else {
-      cur = cur[seg];
-    }
-  }
-  return cur;
+  return deepGetPathShared(obj, parseResolveToResultSegments(path));
 }
 
 /** Clone plain args without JSON round-trip (preserves BigInt / Date / custom scalars). */
@@ -95,25 +83,4 @@ export function jsonBatchParentIdentity(
     return deepGetPath(keySource, paths[0]!);
   }
   return keyField ? deepGetPath(keySource, keyField) : keySource;
-}
-
-/** Stable group key for evaluated extra args without requiring lossless JSON. */
-export function stableBatchArgsIdentity(value: unknown): string {
-  return JSON.stringify(value, (_key, v) => {
-    if (typeof v === 'bigint') {
-      return `\0bigint:${v}`;
-    }
-    if (v instanceof Date) {
-      return `\0date:${v.toISOString()}`;
-    }
-    if (v && typeof v === 'object' && !Array.isArray(v)) {
-      const record = v as Record<string, unknown>;
-      const sorted: Record<string, unknown> = Object.create(null);
-      for (const k of Object.keys(record).sort()) {
-        sorted[k] = record[k];
-      }
-      return sorted;
-    }
-    return v;
-  });
 }

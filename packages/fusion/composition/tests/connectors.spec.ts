@@ -23,6 +23,7 @@ import {
   parseEntityStubTypesFromSelection,
   rewriteArgsToThis,
   skipsMeshSourceAnnotations,
+  validateConnectBatchOnDocument,
 } from '../src/index.js';
 import { createPrefixTransform } from '../src/transforms/prefix.js';
 import { createRenameTransform } from '../src/transforms/rename.js';
@@ -2555,5 +2556,65 @@ describe('Federation Connectors composition', () => {
     const sg = composed.supergraphSdl!;
     expect(sg).toMatch(/\$args\.article\}/);
     expect(sg).not.toMatch(/\|preEncoded/);
+  });
+});
+
+describe('Connect entity $batch composition validation', () => {
+  it('rejects $batch mixed with $this on type-level @connect', () => {
+    const errors = [];
+    validateConnectBatchOnDocument(
+      parse(/* GraphQL */ `
+        type Product
+          @connect(
+            http: { GET: "/p/{$this.id}", queryParams: "id: $batch.id" }
+            selection: "id name"
+          ) {
+          id: ID!
+          name: String
+        }
+      `),
+      errors,
+    );
+    expect(errors.some(e => e.extensions?.code === 'CONNECT_BATCH_AND_THIS')).toBe(true);
+  });
+
+  it('rejects field-level $batch', () => {
+    const errors = [];
+    validateConnectBatchOnDocument(
+      parse(/* GraphQL */ `
+        type Query {
+          products: [Product]
+            @connect(http: { GET: "/p", queryParams: "id: $batch.id" }, selection: "id")
+        }
+        type Product {
+          id: ID!
+        }
+      `),
+      errors,
+    );
+    expect(errors.some(e => e.extensions?.code === 'CONNECT_BATCH_ON_FIELD')).toBe(true);
+  });
+
+  it('validates aliased @apiConnect the same as @connect', () => {
+    const errors = [];
+    validateConnectBatchOnDocument(
+      parse(/* GraphQL */ `
+        extend schema
+          @link(
+            url: "https://specs.apollo.dev/connect/v0.2"
+            import: [{ name: "@connect", as: "@apiConnect" }, "@source"]
+          )
+        type Product
+          @apiConnect(
+            http: { GET: "/p/{$this.id}", queryParams: "id: $batch.id" }
+            selection: "id name"
+          ) {
+          id: ID!
+          name: String
+        }
+      `),
+      errors,
+    );
+    expect(errors.some(e => e.extensions?.code === 'CONNECT_BATCH_AND_THIS')).toBe(true);
   });
 });

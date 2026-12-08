@@ -10,6 +10,7 @@ import {
   Kind,
   type ValueNode,
 } from 'graphql';
+import { BatchSettingsInput } from '@graphql-mesh/json-selection';
 
 /**
  * Shared Federation Connectors `@connect` / `@source` / `@link` directive defs.
@@ -84,6 +85,8 @@ export const ConnectorErrorsInput = new GraphQLInputObjectType({
   },
 });
 
+export { BatchSettingsInput };
+
 /** Mesh `@connect` field/object mapping - HTTP + JSONSelection. */
 export const ConnectDirective = new GraphQLDirective({
   name: 'connect',
@@ -102,10 +105,11 @@ export const ConnectDirective = new GraphQLDirective({
     errors: { type: ConnectorErrorsInput },
     /** Selection that must be truthy for a successful response. */
     isSuccess: { type: JSONSelectionScalar },
+    /** Entity `$batch` chunk size (`maxSize`). */
+    batch: { type: BatchSettingsInput },
   },
   isRepeatable: true,
 });
-
 /** Schema-level HTTP source (`baseURL` + default headers). */
 export const SourceDirective = new GraphQLDirective({
   name: 'source',

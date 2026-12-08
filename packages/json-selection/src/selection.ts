@@ -91,8 +91,9 @@ export function lookupVar(path: string, vars: JSONSelectionVars): any {
       cur = vars.thisValue;
       break;
     case '$batch':
-      // Entity batch keys (Apollo `$batch.id`) - prefer explicit batch, else parent/root.
-      cur = vars.batch ?? vars.thisValue;
+      // Entity / `@resolveTo` batch keys. Do not fall back to `$this` - missing
+      // `vars.batch` must evaluate as undefined so callers cannot silently N+1.
+      cur = vars.batch;
       break;
     case '$env':
       cur = vars.env;

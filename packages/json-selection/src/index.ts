@@ -5,11 +5,35 @@ export {
   pubSubSelectionExtras,
   toPubSubTopicKey,
 } from './pubsub-directive-args.js';
+export { materializeBatchProxies, projectBatchVar } from './batch/project.js';
+export { stableBatchArgsIdentity, stableIdLikeBatchIdentity } from './batch/identity.js';
 export {
+  BatchSettingsInput,
+  chunkByMaxSize,
+  validateBatchMaxSize,
+  type BatchSettings,
+} from './batch/settings.js';
+export { deepGetPath } from './path/deepGet.js';
+export {
+  batchFieldPathsFromConnectHttp,
+  collectConnectHttpMappingEntries,
+  collectConnectHttpMappingStrings,
+  connectHttpMappingReferencesVar,
+  type ConnectHttpMapping,
+  type ConnectHttpMappingEntry,
+  type ConnectHttpMappingKind,
+} from './connect/httpMappings.js';
+export {
+  batchFieldPathsFromJsonSelection,
   joinKeyFieldFromBatchJsonSelection,
-  jsonSelectionReferencesOutsideQuotes,
-  topLevelJsonSelectionArgNames,
-} from './refs/index.js';
+  preferBatchLeafPaths,
+} from './refs/batch.js';
+export {
+  connectSelectionOutputPaths,
+  selectionIncludesOutputPath,
+} from './refs/selectionOutputs.js';
+export { jsonSelectionReferencesOutsideQuotes } from './refs/quotes.js';
+export { topLevelJsonSelectionArgNames } from './refs/args.js';
 export {
   applySelection,
   evalPath,

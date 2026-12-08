@@ -164,6 +164,9 @@ const CONNECT_SUPPORT_SDL = /* GraphQL */ `
     message: JSONSelection
     extensions: JSONSelection
   }
+  input BatchSettings {
+    maxSize: Int
+  }
   directive @connect(
     source: String
     http: ConnectHTTP
@@ -171,6 +174,7 @@ const CONNECT_SUPPORT_SDL = /* GraphQL */ `
     entity: Boolean
     errors: ConnectorErrors
     isSuccess: JSONSelection
+    batch: BatchSettings
   ) repeatable on FIELD_DEFINITION | OBJECT
   directive @source(
     name: String!
@@ -422,7 +426,7 @@ function getStringArg(directive: ConstDirectiveNode, name: string): string | und
  * to bare `@connect` across directive applications, definitions, `@composeDirective`
  * references, and `@link` imports before federation composition.
  */
-function canonicalizeAliasedConnect(doc: DocumentNode): DocumentNode {
+export function canonicalizeAliasedConnect(doc: DocumentNode): DocumentNode {
   const aliasedConnectNames = new Set<string>();
   const { composeDirectiveLocalNames } = collectComposeDirectiveNames(doc);
   for (const def of doc.definitions) {

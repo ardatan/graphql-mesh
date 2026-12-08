@@ -6,6 +6,7 @@ import {
   type FieldNode,
   type GraphQLNamedType,
 } from 'graphql';
+import { stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
 import { delegateToSchema } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
@@ -22,11 +23,7 @@ import {
 } from '../../../plan/resolveTo/jsonSelection/index.js';
 import type { BackboneExecutionContext } from '../../../types.js';
 import { resolveToHopReturnType } from '../write.js';
-import {
-  clonePlainBatchArgs,
-  jsonBatchParentIdentity,
-  stableBatchArgsIdentity,
-} from './identity.js';
+import { clonePlainBatchArgs, jsonBatchParentIdentity } from './identity.js';
 import { mapResolveToBatchResults } from './mapResults.js';
 import type { BatchArgGroup, ResolveToBatchNode, ResolveToBatchParent } from './types.js';
 

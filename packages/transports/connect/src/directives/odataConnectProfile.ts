@@ -23,6 +23,12 @@ import { getDirectiveExtensions } from '@graphql-tools/utils';
 const ODATA_METADATA_ACCEPT_RE = /;\s*odata\.metadata\s*=/i;
 
 /**
+ * When set on GraphQLResolveInfo, skip `$select` / `$expand` entirely (including
+ * automatic `@key` selects). Used by entity `$batch` when chunk infos disagree.
+ */
+export const MESH_CONNECT_SKIP_ODATA_SELECT = Symbol.for('mesh.connect.skipODataSelect');
+
+/**
  * Dual-runtime OData signal: when `@source` / `@connect` send
  * `Accept: application/json;odata.metadata=…`, Apollo Router treats it as a normal
  * header; Hive enables `$select` / `$expand` projection on top of the same SDL.
@@ -751,6 +757,9 @@ export function buildODataSelectExpand(
   expandNavProps = false,
 ): { select: string[]; expand: string[] } {
   const empty = { select: [] as string[], expand: [] as string[] };
+  if ((info as { [MESH_CONNECT_SKIP_ODATA_SELECT]?: unknown })[MESH_CONNECT_SKIP_ODATA_SELECT]) {
+    return empty;
+  }
   const returnType = unwrapOutputType(info.returnType);
   const projectionType = isObjectType(returnType) ? returnType : pickEntityMemberType(returnType);
   if (!projectionType) {
