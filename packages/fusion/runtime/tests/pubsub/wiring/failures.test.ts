@@ -126,9 +126,10 @@ describe('pubsub publish/subscribe runtime wiring: failures', () => {
       `),
       context: { pubsub },
     })) as ExecutionResult;
-    // Finalize still returns the null field bag when the root was selected
-    // only through a fragment; publish must not fire on that failed non-null.
-    expect(result.data).toEqual({ createItem: null });
+    // Publish must not fire on a failed non-null root selected only through a
+    // fragment. Do not lock in a non-null `{ createItem: null }` data bag —
+    // correct fragment-aware finalization may yield `data: null` instead.
+    expect(result.errors?.length).toBeGreaterThan(0);
     expect(published).toEqual([]);
   });
 });

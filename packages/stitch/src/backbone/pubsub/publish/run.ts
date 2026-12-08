@@ -29,12 +29,24 @@ type PendingStitchPublish = {
 /** Publish after client projection so rejected scalars never reach the broker. */
 const pendingStitchPublishByContext = new WeakMap<object, PendingStitchPublish>();
 
-function clonePlainPublishData(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(clonePlainPublishData);
-  }
+function clonePlainPublishData(
+  value: unknown,
+  seen: WeakMap<object, unknown> = new WeakMap(),
+): unknown {
   if (value == null || typeof value !== 'object') {
     return value;
+  }
+  const cached = seen.get(value);
+  if (cached !== undefined) {
+    return cached;
+  }
+  if (Array.isArray(value)) {
+    const out: unknown[] = new Array(value.length);
+    seen.set(value, out);
+    for (let i = 0; i < value.length; i++) {
+      out[i] = clonePlainPublishData(value[i], seen);
+    }
+    return out;
   }
   const proto = Object.getPrototypeOf(value);
   if (proto != null && proto !== Object.prototype) {
@@ -42,9 +54,10 @@ function clonePlainPublishData(value: unknown): unknown {
   }
   const record = value as Record<string, unknown>;
   const out: Record<string, unknown> = Object.create(null);
+  seen.set(value, out);
   for (const key of Object.keys(record)) {
     Object.defineProperty(out, key, {
-      value: clonePlainPublishData(record[key]),
+      value: clonePlainPublishData(record[key], seen),
       enumerable: true,
       configurable: true,
       writable: true,

@@ -433,6 +433,133 @@ describe('gateway @pubsubPublish key inject: unkeyed projection', () => {
     expect(published).toEqual([]);
   });
 
+  it('clones cyclic plain scalar values without failing the mutation', async () => {
+    const cyclic: Record<string, unknown> = { label: 'loop' };
+    cyclic.self = cyclic;
+    const Cyclic = new GraphQLScalarType({
+      name: 'Cyclic',
+      serialize(value) {
+        return value;
+      },
+      parseValue(value) {
+        return value;
+      },
+      parseLiteral(ast) {
+        if (ast.kind !== Kind.STRING) {
+          throw new TypeError('Cyclic.parseLiteral expects string');
+        }
+        return ast.value;
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ping: String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+        scalar Cyclic
+        type Query {
+          ping: String
+        }
+        type Mutation {
+          stamp: Cyclic! @pubsubPublish(pubsubTopic: "stamped")
+        }
+      `,
+      resolvers: {
+        Cyclic,
+        Mutation: { stamp: () => cyclic },
+      },
+    });
+    const published: Array<{ topic: string; payload: unknown }> = [];
+    const pubsub = {
+      publish(topic: string, payload: unknown) {
+        published.push({ topic, payload });
+      },
+      subscribe: () => (async function* () {})(),
+    };
+    const executor = wrapExecutorWithPubsubPublish(schema, getBackboneExecutorBySchema(schema));
+    const mutRes = (await executor({
+      document: parse(/* GraphQL */ `
+        mutation {
+          stamp
+        }
+      `),
+      context: { pubsub },
+    })) as ExecutionResult;
+    expect(mutRes.errors).toBeUndefined();
+    expect(mutRes.data).toEqual({ stamp: cyclic });
+    expect(published).toHaveLength(1);
+    expect(published[0]?.topic).toBe('stamped');
+    const payload = published[0]?.payload as Record<string, unknown>;
+    expect(payload).toMatchObject({ label: 'loop' });
+    expect(payload.self).toBe(payload);
+  });
+
+  it('publishes completed null when projection nulls a nullable list', async () => {
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ping: String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+        scalar EpochMillis
+        type Query {
+          ping: String
+        }
+        type Item {
+          ticks: [EpochMillis!]
+        }
+        type Mutation {
+          updateItem: Item! @pubsubPublish(pubsubTopic: "item_updated")
+        }
+      `,
+      resolvers: {
+        EpochMillis: epochMillisScalar(),
+        Mutation: {
+          updateItem: () => ({ ticks: ['not-a-number'] }),
+        },
+      },
+    });
+    const published: Array<{ topic: string; payload: unknown }> = [];
+    const pubsub = {
+      publish(topic: string, payload: unknown) {
+        published.push({ topic, payload });
+      },
+      subscribe: () => (async function* () {})(),
+    };
+    const executor = wrapExecutorWithPubsubPublish(schema, getBackboneExecutorBySchema(schema));
+    const mutRes = (await executor({
+      document: parse(/* GraphQL */ `
+        mutation {
+          updateItem {
+            ticks
+          }
+        }
+      `),
+      context: { pubsub },
+    })) as ExecutionResult;
+    expect(mutRes.data).toEqual({ updateItem: { ticks: null } });
+    expect(published).toEqual([{ topic: 'item_updated', payload: { ticks: null } }]);
+  });
+
   it('does not re-serialize completed client leaves for non-idempotent scalars', async () => {
     const Counter = new GraphQLScalarType({
       name: 'Counter',

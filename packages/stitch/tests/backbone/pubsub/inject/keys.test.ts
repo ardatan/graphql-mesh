@@ -300,4 +300,50 @@ describe('pubsub publish keys: inject', () => {
     expect(printed).toMatch(/sku\s*\(\s*region:\s*"US"\s*\)/);
     expect(printed).toMatch(/__pubsubPublishKey_\d+_Product_sku\s*:\s*sku/);
   });
+
+  it('still injects composite key children when the client selects a sibling leaf', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @key(fields: String!) repeatable on OBJECT | INTERFACE
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+
+        type Organization {
+          id: ID!
+          name: String!
+        }
+
+        type Product @key(fields: "organization { id }") {
+          name: String!
+          organization: Organization!
+        }
+
+        type Query {
+          hello: String
+        }
+
+        type Mutation {
+          createProduct(name: String!): Product! @pubsubPublish(pubsubTopic: "product_added")
+        }
+      `,
+      { assumeValid: true },
+    );
+    const map = buildPubSubEntityResolutionMap(schema);
+    const hints = buildPubSubPublishKeyHints(schema, map);
+    const document = parse(/* GraphQL */ `
+      mutation {
+        createProduct(name: "Gadget") {
+          organization {
+            name
+          }
+        }
+      }
+    `);
+    const inject = injectPubSubPublishKeyFields(document, schema, hints);
+    expect(inject.didInject).toBe(true);
+    const printed = print(inject.document);
+    // Sibling `name` must not suppress the composite key fetch for `id`.
+    expect(printed).toMatch(
+      /__pubsubPublishKey_\d+_Product_organization\s*:\s*organization\s*\{[\s\S]*id/,
+    );
+  });
 });

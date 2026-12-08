@@ -5991,11 +5991,11 @@ function planRootField(
         }
       }
       // Own the root even when only concrete fragments were requested: fetch
-      // interface __typename + merge keys so entity hops can run. Ignore
-      // inject-only aliases so `@pubsubPublish` does not skip this fallback
-      // and change mutation-owner ranking.
+      // interface __typename + merge keys so entity hops can run. Only when
+      // available is empty or inject-only — a client-selected `__typename`
+      // must still block this fallback so mutation-owner ranking is unchanged.
       if (
-        !available.some(isClientMeaningfulSelection) &&
+        !available.some(sel => !isInjectOnlySelection(sel)) &&
         unavailable.length > 0 &&
         owner.transformedSchema.getType(returnTypeName) != null
       ) {

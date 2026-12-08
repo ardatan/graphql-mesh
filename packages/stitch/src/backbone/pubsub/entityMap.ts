@@ -282,7 +282,10 @@ function stableArgumentSignature(args: readonly ArgumentNode[] | undefined): str
     .join('\n');
 }
 
-/** True when an unconditional unaliased field matches name and arguments. */
+/**
+ * True when an unconditional unaliased field matches name and arguments, and
+ * for composite keys every required child is covered the same way.
+ */
 export function hasMatchingUnconditionalField(
   selections: readonly SelectionNode[],
   field: FieldNode,
@@ -295,7 +298,19 @@ export function hasMatchingUnconditionalField(
     if (sel.name.value !== field.name.value) {
       return false;
     }
-    return stableArgumentSignature(sel.arguments) === wantArgs;
+    if (stableArgumentSignature(sel.arguments) !== wantArgs) {
+      return false;
+    }
+    if (!field.selectionSet) {
+      return true;
+    }
+    if (!sel.selectionSet) {
+      return false;
+    }
+    // `organization { name }` must not suppress `organization { id }`.
+    return collectKeyFieldNodes(field.selectionSet).every(child =>
+      hasMatchingUnconditionalField(sel.selectionSet!.selections, child),
+    );
   });
 }
 

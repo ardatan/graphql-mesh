@@ -247,6 +247,11 @@ export function projectKeyedPublishPayload(
         elementType = nullable.ofType;
       }
     }
+    // Projection can null a nullable list (e.g. invalid `[EpochMillis!]` item).
+    // Keep that completed null instead of republishing the raw array.
+    if (completedValue === null) {
+      return null;
+    }
     const completedList = Array.isArray(completedValue) ? completedValue : value;
     // Keep one event with the same list shape; pick keys per item typename.
     return value.map((entry, index) =>
