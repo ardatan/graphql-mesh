@@ -10,11 +10,11 @@
  * Prefer this over `yarn pack`, which rewrites workspace: during packing and
  * would hide the bug that `npm publish` still has.
  */
-import { readFileSync, existsSync, mkdtempSync, rmSync, readdirSync, statSync } from 'node:fs';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -110,7 +110,12 @@ let checked = 0;
 for (const { name, version, publishDir, manifestPath } of packages) {
   const onDiskLeaks = findWorkspaceLeaks(loadJson(manifestPath));
   if (onDiskLeaks.length) {
-    failures.push({ name, version, source: manifestPath.replace(root + '/', ''), leaks: onDiskLeaks });
+    failures.push({
+      name,
+      version,
+      source: manifestPath.replace(root + '/', ''),
+      leaks: onDiskLeaks,
+    });
     continue;
   }
 
@@ -164,7 +169,9 @@ for (const { name, version, publishDir, manifestPath } of packages) {
 }
 
 if (failures.length) {
-  console.error('check-publish-manifests: FAILED — workspace: ranges found in publish manifests:\n');
+  console.error(
+    'check-publish-manifests: FAILED — workspace: ranges found in publish manifests:\n',
+  );
   for (const failure of failures) {
     console.error(`- ${failure.name}@${failure.version} (${failure.source})`);
     for (const leak of failure.leaks) {
@@ -177,4 +184,6 @@ if (failures.length) {
   process.exit(1);
 }
 
-console.log(`check-publish-manifests: OK — checked ${checked} packed package(s), no workspace: ranges`);
+console.log(
+  `check-publish-manifests: OK — checked ${checked} packed package(s), no workspace: ranges`,
+);
