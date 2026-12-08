@@ -46,7 +46,7 @@ reference: [Directives](/v2/directives).
 
 ## Keys across subgraphs
 
-As schemas grow, keep each subgraph in its own SDL (or loader emit). The `@key` directive names
+As schemas grow, each subgraph stays in its own SDL (or loader emit). The `@key` directive names
 which field(s) identify the entity everywhere it appears.
 
 {/* prettier-ignore */}
@@ -59,7 +59,7 @@ type Book @key(fields: "id") {
 }
 ```
 
-Another subgraph that only needs to **point at** a book repeats the key. Use `resolvable: false` for
+Another subgraph that only needs to **point at** a book repeats the key. `resolvable: false` fits
 that reference-only stub: it adds no fields and cannot fill the entity by itself. A subgraph that
 **adds fields** keeps the key resolvable (see the next section):
 
@@ -121,11 +121,11 @@ mapping: [Selection mapping](/v2/guides/selection-mapping). HTTP/REST Connectors
 SQL / protobuf / other protocols use the same entity idea with their own directives (`@sql` with
 `$this`, `@protobuf__rpc`, ...). See [Entity resolution](/v2/concepts/federation/entity-resolution).
 
-## Prefer entity references over raw foreign keys
+## Entity references over raw foreign keys
 
 Upstream payloads often expose `productId` / `authorId`. Exposing that scalar forever duplicates
-lookups. Prefer nesting an **entity reference** in the response map so the gateway resolves the
-related type through its existing entity entry:
+lookups. Nesting an **entity reference** in the response map lets the gateway resolve the related
+type through its existing entity entry:
 
 {/* prettier-ignore */}
 ```graphql
@@ -258,9 +258,9 @@ subgraphs.
 
 {/* prettier-ignore-start */}
 
-Entity stubs + Connect / `@lookup` / `@merge` are the default for **shared types**. Use
-<DirectiveRef name="resolveTo" /> (or Hive Gateway `additionalResolvers`) when you need a **field
-hop** that is not shaped as entity recall: nest `Store.bookSells`, map `Book.authorId` into a gRPC
+Entity stubs + Connect / `@lookup` / `@merge` are the default for **shared types**.
+<DirectiveRef name="resolveTo" /> (or Hive Gateway `additionalResolvers`) fits a **field hop** that
+is not shaped as entity recall: nest `Store.bookSells`, map `Book.authorId` into a gRPC
 `GetAuthor` input, or wire a one-off delegation without promoting both sides to the same `@key`
 graph yet.
 
@@ -285,8 +285,8 @@ extend type Book {
 }
 ```
 
-Prefer migrating such hops to `@key` + entity entry / Connect when both sides are stable entities.
-Guide: [Schema extensions](/v2/guides/schema-extensions).
+Migrating such hops to `@key` + entity entry / Connect works well once both sides are stable
+entities. Guide: [Schema extensions](/v2/guides/schema-extensions).
 
 ## First Gateway and Music Store
 

@@ -24,8 +24,8 @@ This guide is the shared mental model. Per-directive args live on the
 | GraphQL -> wire | `args`, `where`, `http`, `set`, ... | Field arguments and parent fields become HTTP / SQL / RPC / doc input |
 | Wire -> GraphQL | `selection`                         | JSON, rows, protobuf fields, or documents become GraphQL fields       |
 
-Both sides use the same binder vocabulary (`$args`, `$this`, ...). Trace those binders before you
-rename fields or rewrite a mapping. Full variable / `->` method / fallback reference:
+Both sides use the same binder vocabulary (`$args`, `$this`, ...). Tracing those binders first
+helps when renaming fields or rewriting a mapping. Full variable / `->` method / fallback reference:
 [Variables and methods](/v2/guides/interpolation).
 
 ## Binders you will see
@@ -47,13 +47,14 @@ language. See [Variables and methods](/v2/guides/interpolation) for every implem
 ## Mesh string interpolation
 
 Some Mesh core directives interpolate **string** arguments at runtime (for example `@resolveTo`
-`pubsubTopic`, Connect `http` paths, and `operationHeaders`). Prefer `$`-prefixed braced forms
-(`{$args.x}`, `{$this.x}`, `{$env.X}`, `{$context.x}`, `{$request.headers.x->first}`). Full rules,
-legacy map, and fallbacks: [Variables and methods](/v2/guides/interpolation).
+`pubsubTopic`, Connect `http` paths, and `operationHeaders`). `$`-prefixed braced forms
+(`{$args.x}`, `{$this.x}`, `{$env.X}`, `{$context.x}`, `{$request.headers.x->first}`) are the
+documented spelling. Full rules, legacy map, and fallbacks:
+[Variables and methods](/v2/guides/interpolation).
 
-For `@resolveTo`, prefer `subgraph` + `coordinate` with string JSONSelection `args` /
-`resultSelection` (`$this`, `$args`, `$context`, `$env`, `$batch`) instead of braced `{root.*}` /
-`{context.*}` maps. See [Directives: `@resolveTo`](/v2/directives#resolveTo).
+For `@resolveTo`, `subgraph` + `coordinate` with string JSONSelection `args` / `resultSelection`
+(`$this`, `$args`, `$context`, `$env`, `$batch`) is the form used for new schemas instead of braced
+`{root.*}` / `{context.*}` maps. See [Directives: `@resolveTo`](/v2/directives#resolveTo).
 
 ## Connect HTTP (`selection` + URL / body)
 
@@ -82,12 +83,12 @@ type Track
 - `{$this.id}` in the URL is the **request** side (parent entity key).
 - The `selection` block is the **response** side (JSON keys -> GraphQL fields).
 - `http.queryParams` is an object mapping (named fields / bare `$args` / null omit / repeated
-  arrays). Expand nested keys at compose time or use `->jsonStringify()`; do not rely on runtime
-  deepObject flatten.
+  arrays). Nested keys are expanded at compose time or via `->jsonStringify()`; runtime deepObject
+  flatten is not available.
 - Entity fill: `$this` is one HTTP per entity today. Type-level `$batch` (list `selection` +
   optional `batch.maxSize`) is one HTTP for many refs **after** Connect entity batching lands; until
-  then use `$this` or `@resolveTo` `$batch`. Query-field `entity: true` is a separate Composition
-  stamp for ById roots. See
+  then `$this` or `@resolveTo` `$batch` remain valid. Query-field `entity: true` is a separate
+  Composition stamp for ById roots. See
   [HTTP/REST Connectors mapping](https://www.apollographql.com/docs/graphos/connectors/mapping) and
   [Entity resolution](/v2/concepts/federation/entity-resolution).
 
@@ -234,14 +235,15 @@ types. See [Protobuf / gRPC](/v2/protocols/protobuf) / [Thrift](/v2/protocols/th
 
 ## Conventions that help
 
-1. Start from one root field you already queried; read its directive top to bottom.
-2. Circle every `$args` / `$this` (and `$batch`) before renaming GraphQL or wire fields.
-3. Prefer editing `selection` / binders over inventing a new directive when the transport already
-   fits.
-4. After edits, re-compose and re-query -- the same practice as
-   [Generate-then-edit](/v2/paths/generate-then-edit).
-5. For entity wiring, match [ById conventions](/v2/compose#semantic-conventions) or stamp
-   `entity: true` / type-level `$this` yourself
+1. One root field you already queried is a good entry point; read its directive top to bottom.
+2. Circling every `$args` / `$this` (and `$batch`) before renaming GraphQL or wire fields keeps
+   binders aligned.
+3. Editing `selection` / binders works well when the transport already fits, instead of inventing a
+   new directive.
+4. After edits, re-compose and re-query (the same practice as
+   [Generate-then-edit](/v2/paths/generate-then-edit)).
+5. Entity wiring follows [ById conventions](/v2/compose#semantic-conventions), or
+   `entity: true` / type-level `$this` stamps on the SDL
    ([Entity resolution](/v2/concepts/federation/entity-resolution)).
 
 <Callout type="info">

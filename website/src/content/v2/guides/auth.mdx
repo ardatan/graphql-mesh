@@ -7,9 +7,9 @@ import { Callout, Cards } from '@theguild/components'
 
 # Authentication and authorization
 
-Auth on a Mesh supergraph is mostly a **Hive Gateway** concern. Annotate subgraph SDL with
-Federation auth directives (and Mesh `@skipAuth` when you need opt-outs), then enable the matching
-gateway plugins. Full gateway setup:
+Auth on a Mesh supergraph is mostly a **Hive Gateway** concern. Subgraph SDL can carry Federation
+auth directives (and Mesh `@skipAuth` for opt-outs), and matching gateway plugins enforce them.
+Full gateway setup:
 [Hive Gateway authorization and authentication](https://the-guild.dev/graphql/hive/docs/gateway/authorization-authentication).
 
 <Callout type="info">
@@ -20,7 +20,7 @@ gateway plugins. Full gateway setup:
 
 ## Federation auth directives
 
-Import Federation auth directives and protect fields:
+Federation auth directives protect fields once they are imported:
 
 ```graphql
 extend schema
@@ -36,14 +36,14 @@ type Query {
 }
 ```
 
-Configure JWT / Generic Auth on Hive Gateway so those directives are enforced -- see the Hive
-Gateway auth guide linked above.
+JWT / Generic Auth on Hive Gateway enforces those directives (see the Hive Gateway auth guide
+linked above).
 
 ## Opt out with `@skipAuth`
 
-When the gateway runs **complete protection** (everything authenticated by default), mark public
-fields with Mesh `@skipAuth`. Include the directive definition and `@composeDirective` or
-composition / the gateway will drop it:
+When the gateway runs **complete protection** (everything authenticated by default), Mesh
+`@skipAuth` marks public fields. The directive definition and `@composeDirective` keep it through
+composition; without them, composition or the gateway drops it:
 
 ```graphql
 extend schema
@@ -61,9 +61,9 @@ type Query {
 }
 ```
 
-`@skipAuth` is **not** part of Mesh `core` (`@transport` / `@resolveTo` / ...). Use the **auth**
-family URL above (`https://specs.graphql-mesh.dev/auth/v0.1`) -- same family pattern as
-`rate-limit`, not `core/v0.1`.
+`@skipAuth` is **not** part of Mesh `core` (`@transport` / `@resolveTo` / ...). The **auth** family
+URL above (`https://specs.graphql-mesh.dev/auth/v0.1`) is the right import (same family pattern as
+`rate-limit`, not `core/v0.1`).
 
 ## Related
 
