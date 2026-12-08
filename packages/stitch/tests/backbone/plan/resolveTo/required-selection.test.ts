@@ -1,7 +1,7 @@
 import { parse, print } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import type { ExecutionResult } from '@graphql-tools/utils';
+import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../src/backbone/index';
 import { stitchSchemas } from '../../../../src/stitchSchemas';
 
@@ -1545,15 +1545,16 @@ describe('resolveTo requiredSelectionSet', () => {
         },
       },
     });
+    const booksExecutor = createDefaultExecutor(books);
     const schema = stitchSchemas({
       subschemas: [
         { name: 'people', schema: people, executor: createDefaultExecutor(people) },
         {
           name: 'books',
           schema: books,
-          executor: (req: any) => {
-            booksQueries.push(print(req.document));
-            return createDefaultExecutor(books)(req);
+          executor: (request: ExecutionRequest) => {
+            booksQueries.push(print(request.document));
+            return booksExecutor(request);
           },
         },
         {
