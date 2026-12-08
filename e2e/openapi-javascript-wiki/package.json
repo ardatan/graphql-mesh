@@ -10,7 +10,7 @@
     "@graphql-codegen/cli": "^8.0.0",
     "@graphql-hive/gateway": "^3.0.1",
     "@graphql-mesh/compose-cli": "^2.0.0",
-    "@graphql-mesh/incontext-sdk-codegen": "^0.4.0",
+    "@graphql-mesh/incontext-sdk-codegen": "^0.4.1",
     "@omnigraph/openapi": "^0.113.0",
     "graphql": "17.1.0",
     "graphql-scalars": "^2.0.1",

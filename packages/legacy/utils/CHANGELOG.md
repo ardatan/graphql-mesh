@@ -1,5 +1,32 @@
 # @graphql-mesh/utils
 
+## 0.108.1
+
+### Patch Changes
+
+- [#10072](https://github.com/ardatan/graphql-mesh/pull/10072)
+  [`3bb25bd`](https://github.com/ardatan/graphql-mesh/commit/3bb25bd846dcf08b266e6d700d1a9427bd3c0423)
+  Thanks [@ardatan](https://github.com/ardatan)! - Fix npm publish leaking Yarn `workspace:`
+  dependency ranges.
+
+  The Mesh v2 stable release published tarballs whose `package.json` still contained `workspace:*`
+  for internal packages (for example `@graphql-mesh/fusion-runtime`, `@graphql-tools/federation`,
+  `@graphql-tools/stitch`, and `@graphql-tools/delegate`). Consumers outside this monorepo cannot
+  resolve those ranges, so installs fail with errors like `Workspace not found`.
+
+  Root cause: bob copies dependency ranges into `dist/package.json` unchanged, and
+  `changeset publish` uses `npm publish` rather than `yarn npm publish`, so Yarn never rewrites
+  `workspace:` before upload. This patch republishes the affected packages with concrete semver
+  ranges and adds a pre-publish rewrite plus pack guard so the next CI release cannot leak
+  `workspace:` again.
+
+- Updated dependencies
+  [[`3bb25bd`](https://github.com/ardatan/graphql-mesh/commit/3bb25bd846dcf08b266e6d700d1a9427bd3c0423)]:
+  - @graphql-mesh/string-interpolation@0.6.1
+  - @graphql-tools/batch-delegate@11.0.2
+  - @graphql-tools/delegate@14.0.1
+  - @graphql-tools/wrap@12.0.2
+
 ## 0.108.0
 
 ### Minor Changes
