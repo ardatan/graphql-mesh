@@ -1,0 +1,204 @@
+import {
+  buildSchema,
+  Kind,
+  parse,
+  print,
+  type FieldNode,
+  type OperationDefinitionNode,
+  type SelectionNode,
+} from 'graphql';
+import {
+  buildPubSubEntityResolutionMap,
+  buildPubSubPublishKeyHints,
+  encodePubSubPublishKeyAlias,
+  injectPubSubPublishKeyFields,
+  materializeInjectedPubSubKeys,
+  projectPubSubKeyStub,
+  PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
+  PUBSUB_PUBLISH_TYPENAME_ALIAS,
+  sourceFieldsFromPubSubSelection,
+} from '../../../src/backbone/pubsub/publishKeys.js';
+import { prepareMutationPubSubPublishPlan } from '../../../src/backbone/pubsub/publishPlan.js';
+import { stripInjectedPubSubKeys } from '../../../src/backbone/pubsub/stripInjectedKeys.js';
+import { federationKeySdl, productIdAlias } from './publish-keys-fixtures.js';
+
+describe('pubsub publish keys: inject', () => {
+  it('injects typename on abstract ancestors of nested @pubsubPublish fields', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @key(fields: String!) repeatable on OBJECT | INTERFACE
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+
+        interface Node {
+          id: ID!
+          publishProduct(name: String!): Product! @pubsubPublish(pubsubTopic: "product_added")
+        }
+
+        type Product implements Node @key(fields: "id") {
+          id: ID!
+          name: String!
+          publishProduct(name: String!): Product! @pubsubPublish(pubsubTopic: "product_added")
+        }
+
+        type Wrapper {
+          node: Node!
+        }
+
+        type Query {
+          hello: String
+        }
+
+        type Mutation {
+          wrapNode: Wrapper!
+        }
+      `,
+      { assumeValid: true },
+    );
+    const map = buildPubSubEntityResolutionMap(schema);
+    const hints = buildPubSubPublishKeyHints(schema, map);
+    const document = parse(/* GraphQL */ `
+      mutation {
+        wrapNode {
+          node {
+            publishProduct(name: "Gadget") {
+              name
+            }
+          }
+        }
+      }
+    `);
+    const inject = injectPubSubPublishKeyFields(document, schema, hints);
+    expect(inject.didInject).toBe(true);
+    const printed = print(inject.document);
+    expect(printed).toContain(inject.typenameAlias);
+    expect(printed).toContain(productIdAlias(inject.keyAliasPrefix));
+  });
+
+  it('injects ancestor typename when nested publish lives in a named fragment', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @key(fields: String!) repeatable on OBJECT | INTERFACE
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+
+        interface Node {
+          id: ID!
+          publishProduct(name: String!): Product! @pubsubPublish(pubsubTopic: "product_added")
+        }
+
+        type Product implements Node @key(fields: "id") {
+          id: ID!
+          name: String!
+          meta: JSON
+          publishProduct(name: String!): Product! @pubsubPublish(pubsubTopic: "product_added")
+        }
+
+        type Wrapper {
+          node: Node!
+        }
+
+        scalar JSON
+
+        type Query {
+          hello: String
+        }
+
+        type Mutation {
+          wrapNode: Wrapper!
+        }
+      `,
+      { assumeValid: true },
+    );
+    const map = buildPubSubEntityResolutionMap(schema);
+    const hints = buildPubSubPublishKeyHints(schema, map);
+    // Abstract Node only reaches @pubsubPublish through a named fragment on Product.
+    const document = parse(/* GraphQL */ `
+      mutation {
+        wrapNode {
+          node {
+            ...ProductPublish
+          }
+        }
+      }
+      fragment ProductPublish on Product {
+        publishProduct(name: "Gadget") {
+          name
+          meta
+        }
+      }
+    `);
+    const inject = injectPubSubPublishKeyFields(document, schema, hints);
+    expect(inject.didInject).toBe(true);
+    const printed = print(inject.document);
+    expect(printed).toContain(inject.typenameAlias);
+    expect(printed).toContain(productIdAlias(inject.keyAliasPrefix));
+    // Typename alias must land on the abstract ancestor `node` selection set,
+    // not only inside a later fragment definition.
+    const op = inject.document.definitions.find(
+      (def): def is OperationDefinitionNode => def.kind === Kind.OPERATION_DEFINITION,
+    );
+    expect(op).toBeDefined();
+    const findField = (
+      sels: readonly SelectionNode[] | undefined,
+      name: string,
+    ): FieldNode | undefined => {
+      for (const sel of sels ?? []) {
+        if (sel.kind === Kind.FIELD && sel.name.value === name) {
+          return sel;
+        }
+        if (
+          (sel.kind === Kind.INLINE_FRAGMENT || sel.kind === Kind.FIELD) &&
+          'selectionSet' in sel &&
+          sel.selectionSet
+        ) {
+          const nested = findField(sel.selectionSet.selections, name);
+          if (nested) {
+            return nested;
+          }
+        }
+      }
+      return undefined;
+    };
+    const nodeField = findField(op!.selectionSet.selections, 'node');
+    expect(
+      nodeField?.selectionSet?.selections.some(
+        sel =>
+          sel.kind === Kind.FIELD &&
+          sel.name.value === '__typename' &&
+          sel.alias?.value === inject.typenameAlias,
+      ),
+    ).toBe(true);
+
+    const injectedAlias = productIdAlias(inject.keyAliasPrefix);
+    const stripped = stripInjectedPubSubKeys(
+      {
+        wrapNode: {
+          node: {
+            [inject.typenameAlias]: 'Product',
+            publishProduct: {
+              name: 'Gadget',
+              [injectedAlias]: '7',
+              meta: { [injectedAlias]: 'business-value' },
+            },
+          },
+        },
+      },
+      {
+        didInject: true,
+        schema,
+        document: inject.document,
+        keyAliasPrefix: inject.keyAliasPrefix,
+        typenameAlias: inject.typenameAlias,
+      },
+    );
+    expect(stripped).toEqual({
+      wrapNode: {
+        node: {
+          publishProduct: {
+            name: 'Gadget',
+            meta: { [injectedAlias]: 'business-value' },
+          },
+        },
+      },
+    });
+  });
+});
