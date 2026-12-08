@@ -116,7 +116,7 @@
     "lint-staged": "17.6.3",
     "lru-cache": "11.2.6",
     "minimatch": "11.0.10",
-    "node-gyp": "^13.0.1",
+    "node-gyp": "^13.1.0",
     "prettier": "3.10.2",
     "threads": "^1.7.0",
     "ts-jest": "29.4.12",
