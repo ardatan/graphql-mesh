@@ -36,7 +36,7 @@ export function MeshHero(props: HeroContainerProps) {
       </HeroFeatures>
       <HeroLinks>
         <CallToAction variant="primary-inverted" href="/v2">
-          Documentation
+          Get Started
         </CallToAction>
         <CallToAction
           variant="secondary"
