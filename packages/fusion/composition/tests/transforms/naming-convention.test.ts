@@ -763,4 +763,206 @@ describe('Naming Convention', () => {
       expect(itemCount?.value).toMatchObject({ kind: 'IntValue', value: '1' });
     }
   });
+
+  describe('@connect selection rewrites', () => {
+    const connectDirectives = /* GraphQL */ `
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
+      directive @source(name: String!, http: SourceHTTP!) repeatable on SCHEMA
+      directive @connect(
+        source: String
+        http: ConnectHTTP
+        selection: String!
+        entity: Boolean
+      ) repeatable on FIELD_DEFINITION | OBJECT
+
+      input ConnectHTTP {
+        GET: String
+        headers: [HTTPHeaderMapping!]
+        queryParams: String
+        body: String
+      }
+
+      input SourceHTTP {
+        baseURL: String!
+        headers: [HTTPHeaderMapping!]
+        queryParams: String
+      }
+
+      input HTTPHeaderMapping {
+        name: String!
+        value: String
+        from: String
+      }
+    `;
+
+    it('aliases camelCase GraphQL picks to snake_case upstream JSON paths', () => {
+      const schema = buildSchema(/* GraphQL */ `
+        ${connectDirectives}
+        schema
+          @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+          @source(name: "books", http: { baseURL: "https://books.example.com" }) {
+          query: Query
+        }
+        type Query {
+          get_books: [Book!]!
+            @connect(
+              source: "books"
+              http: { GET: "/books" }
+              selection: """
+              id
+              title
+              author_id
+              """
+            )
+        }
+        type Book {
+          id: ID!
+          title: String!
+          author_id: String!
+        }
+      `);
+      const transform = createNamingConventionTransform({
+        fieldNames: 'camelCase',
+      });
+      const next = transform(schema, { name: 'books', schema });
+      const field = (next.getType('Query') as GraphQLObjectType).getFields().getBooks;
+      expect(field).toBeDefined();
+      const selection = getDirectiveExtensions(field)?.connect?.[0]?.selection as string;
+      expect(selection).toContain('authorId: author_id');
+      expect(selection).not.toMatch(/(^|\n)authorId(\n|$)/);
+      expect(selection).not.toContain('authorId: authorId');
+      expect((next.getType('Book') as GraphQLObjectType).getFields().authorId).toBeDefined();
+    });
+
+    it('keeps existing aliases, nested picks, and $args binders correct', () => {
+      const schema = buildSchema(/* GraphQL */ `
+        ${connectDirectives}
+        schema
+          @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+          @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+          query: Query
+        }
+        type Query {
+          get_user(user_id: ID!): User
+            @connect(
+              source: "rest"
+              http: { GET: "/users/{$args.user_id}" }
+              selection: """
+              id
+              display_name: full_name
+              profile {
+                first_name
+              }
+              home_address {
+                street_name
+              }
+              """
+            )
+        }
+        type User {
+          id: ID!
+          display_name: String
+          profile: Profile
+          home_address: Address
+        }
+        type Profile {
+          first_name: String
+        }
+        type Address {
+          street_name: String
+        }
+      `);
+      const transform = createNamingConventionTransform({
+        fieldNames: 'camelCase',
+        fieldArgumentNames: 'camelCase',
+      });
+      const next = transform(schema, { name: 'rest', schema });
+      const field = (next.getType('Query') as GraphQLObjectType).getFields().getUser;
+      expect(field.args.map(arg => arg.name)).toEqual(['userId']);
+      const connect = getDirectiveExtensions(field)?.connect?.[0];
+      expect(connect?.http?.GET).toBe('/users/{$args.userId}');
+      const selection = connect?.selection as string;
+      expect(selection).toContain('displayName: full_name');
+      expect(selection).not.toContain('displayName: display_name');
+      expect(selection).toMatch(/profile \{\s*firstName: first_name\s*\}/);
+      expect(selection).toContain('homeAddress: home_address {');
+      expect(selection).toMatch(/streetName: street_name/);
+    });
+
+    it('aliases snake_case GraphQL picks to camelCase upstream JSON paths', () => {
+      const schema = buildSchema(/* GraphQL */ `
+        ${connectDirectives}
+        schema
+          @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+          @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+          query: Query
+        }
+        type Query {
+          getBook: Book
+            @connect(
+              source: "rest"
+              http: { GET: "/books" }
+              selection: """
+              id
+              authorId
+              """
+            )
+        }
+        type Book {
+          id: ID!
+          authorId: String!
+        }
+      `);
+      const transform = createNamingConventionTransform({
+        fieldNames: 'snakeCase',
+      });
+      const next = transform(schema, { name: 'rest', schema });
+      const field = (next.getType('Query') as GraphQLObjectType).getFields().get_book;
+      const selection = getDirectiveExtensions(field)?.connect?.[0]?.selection as string;
+      expect(selection).toContain('author_id: authorId');
+      expect(selection).not.toMatch(/(^|\n)author_id(\n|$)/);
+      expect((next.getType('Book') as GraphQLObjectType).getFields().author_id).toBeDefined();
+    });
+
+    it('rewrites __typename arms with typeNames and keeps upstream field paths', () => {
+      const schema = buildSchema(/* GraphQL */ `
+        ${connectDirectives}
+        schema
+          @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+          @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+          query: Query
+        }
+        type Query {
+          node: node
+            @connect(
+              source: "rest"
+              http: { GET: "/node" }
+              selection: """
+              __typename: $("user")
+              id
+              author_id
+              """
+            )
+        }
+        type node {
+          id: ID!
+          author_id: String
+        }
+        type user {
+          id: ID!
+        }
+      `);
+      const transform = createNamingConventionTransform({
+        typeNames: 'pascalCase',
+        fieldNames: 'camelCase',
+      });
+      const next = transform(schema, { name: 'rest', schema });
+      const field = (next.getType('Query') as GraphQLObjectType).getFields().node;
+      const selection = getDirectiveExtensions(field)?.connect?.[0]?.selection as string;
+      expect(selection).toContain('__typename: $("User")');
+      expect(selection).toContain('authorId: author_id');
+      expect(next.getType('Node')).toBeDefined();
+      expect(next.getType('User')).toBeDefined();
+    });
+  });
 });

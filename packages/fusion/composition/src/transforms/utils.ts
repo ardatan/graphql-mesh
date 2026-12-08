@@ -79,42 +79,45 @@ function rewriteOutsideQuotes(value: string, fn: (segment: string) => string): s
 }
 
 /**
- * SQL selection bare picks (`name` → `displayName: name`) with colon lookbehind on
- * the full mapping string. Skips quoted spans and `#` comments (same regions as
- * {@link rewriteOutsideQuotes}), but keeps absolute offsets so
- * `key: # comment\\n  name` and `key:\\n  # comment\\n  name` are not rewritten
- * as a second bare pick.
+ * True when `offset` continues a prior `key:` mapping (same-line `#` comments,
+ * blank lines, and full-line `#` comments may appear before the RHS).
+ * Used so `key:\n  # c\n  name` / `key: name {` are not treated as bare picks.
+ * Allows trailing horizontal whitespace after `:` and `\r\n` line endings.
  */
-function rewriteSqlBarePicks(value: string, reBare: RegExp, lookup: Map<string, string>): string {
+function isSelectionRhsAfterColon(value: string, offset: number): boolean {
+  let prefix = value.slice(0, offset);
+  // `(^|\n)` bare-pick pre may start after the CR of a CRLF pair.
+  if (prefix.endsWith('\r')) {
+    prefix = prefix.slice(0, -1);
+  }
+  return /:[ \t]*(?:#.*)?(?:\r?\n[ \t]*(?:#.*)?)*$/.test(prefix);
+}
+
+/**
+ * True when `nameEnd` is a selection key whose `:` arrives on a later line
+ * (`name\n: upstream`). Those are already key renames, not bare picks.
+ */
+function isSelectionKeyBeforeColon(value: string, nameEnd: number): boolean {
+  return /^[\t ]*(?:#.*)?(?:\r?\n[\t ]*(?:#.*)?)*:/.test(value.slice(nameEnd));
+}
+
+/**
+ * Walk a selection string outside quotes and apply `replace` to each unquoted
+ * span (absolute offsets preserved). Unlike {@link rewriteOutsideQuotes}, `#`
+ * comments stay inside the span so alias keys can match across
+ * `name # note\\n: rhs`.
+ */
+function rewriteOutsideQuotesKeepComments(
+  value: string,
+  replace: (segment: string, base: number) => string,
+): string {
   let out = '';
   let i = 0;
   let segmentStart = 0;
-  const apply = (segment: string, base: number): string =>
-    segment.replace(reBare, (m, pre: string, ws: string, from: string, offset: number) => {
-      // Skip tokens that continue a prior `key:` mapping. After the colon, only
-      // same-line `#` comments, blank lines, and full-line `#` comments may appear
-      // before the RHS (`key:\n  # c\n  name` must not become a second bare pick).
-      if (/:(?:[ \t]*#.*)?(?:\n[ \t]*(?:#.*)?)*$/.test(value.slice(0, base + offset))) {
-        return m;
-      }
-      return `${pre}${ws}${lookup.get(from) ?? from}: ${from}`;
-    });
   while (i < value.length) {
     const c = value[i];
-    if (c === '#') {
-      out += apply(value.slice(segmentStart, i), segmentStart);
-      const eol = value.indexOf('\n', i);
-      if (eol === -1) {
-        out += value.slice(i);
-        return out;
-      }
-      out += value.slice(i, eol + 1);
-      i = eol + 1;
-      segmentStart = i;
-      continue;
-    }
     if (c === '"' || c === "'") {
-      out += apply(value.slice(segmentStart, i), segmentStart);
+      out += replace(value.slice(segmentStart, i), segmentStart);
       const q = c;
       out += c;
       i++;
@@ -132,8 +135,103 @@ function rewriteSqlBarePicks(value: string, reBare: RegExp, lookup: Map<string, 
     }
     i++;
   }
-  out += apply(value.slice(segmentStart), segmentStart);
+  out += replace(value.slice(segmentStart), segmentStart);
   return out;
+}
+
+/**
+ * Walk a selection string outside quotes / `#` comments and apply `replace` to
+ * each unquoted segment (absolute offsets preserved for colon lookbehind).
+ */
+function rewriteSelectionOutsideQuotes(
+  value: string,
+  replace: (segment: string, base: number) => string,
+): string {
+  let out = '';
+  let i = 0;
+  let segmentStart = 0;
+  while (i < value.length) {
+    const c = value[i];
+    if (c === '#') {
+      out += replace(value.slice(segmentStart, i), segmentStart);
+      const eol = value.indexOf('\n', i);
+      if (eol === -1) {
+        out += value.slice(i);
+        return out;
+      }
+      out += value.slice(i, eol + 1);
+      i = eol + 1;
+      segmentStart = i;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      out += replace(value.slice(segmentStart, i), segmentStart);
+      const q = c;
+      out += c;
+      i++;
+      while (i < value.length && value[i] !== q) {
+        if (value[i] === '\\') {
+          out += value[i++];
+          if (i < value.length) out += value[i++];
+          continue;
+        }
+        out += value[i++];
+      }
+      if (i < value.length) out += value[i++];
+      segmentStart = i;
+      continue;
+    }
+    i++;
+  }
+  out += replace(value.slice(segmentStart), segmentStart);
+  return out;
+}
+
+/**
+ * SQL selection bare picks (`name` -> `displayName: name`) with colon lookbehind on
+ * the full mapping string. Skips quoted spans and `#` comments (same regions as
+ * {@link rewriteOutsideQuotes}), but keeps absolute offsets so
+ * `key: # comment\\n  name` and `key:\\n  # comment\\n  name` are not rewritten
+ * as a second bare pick.
+ */
+function rewriteSqlBarePicks(value: string, reBare: RegExp, lookup: Map<string, string>): string {
+  return rewriteSelectionOutsideQuotes(value, (segment, base) =>
+    segment.replace(reBare, (m, pre: string, ws: string, from: string, offset: number) => {
+      const nameEnd = base + offset + pre.length + ws.length + from.length;
+      if (isSelectionRhsAfterColon(value, base + offset)) {
+        return m;
+      }
+      // `a\n: upstream` is a multiline key rewrite, not a bare pick.
+      if (isSelectionKeyBeforeColon(value, nameEnd)) {
+        return m;
+      }
+      return `${pre}${ws}${lookup.get(from) ?? from}: ${from}`;
+    }),
+  );
+}
+
+/**
+ * Connect / thrift / Mongo nested object picks (`name {` -> `newName: name {`)
+ * with the same colon lookbehind as {@link rewriteSqlBarePicks}, so
+ * `alias: name {` keeps the upstream path on the RHS.
+ */
+function rewriteConnectBracePicks(
+  value: string,
+  reBrace: RegExp,
+  lookup: Map<string, string>,
+): string {
+  return rewriteSelectionOutsideQuotes(value, (segment, base) =>
+    segment.replace(
+      reBrace,
+      (m, pre: string, ws: string, from: string, brace: string, offset: number) => {
+        if (isSelectionRhsAfterColon(value, base + offset)) {
+          return m;
+        }
+        const next = lookup.get(from) ?? from;
+        return `${pre}${ws}${next}: ${from}${brace}`;
+      },
+    ),
+  );
 }
 
 /**
@@ -1527,10 +1625,14 @@ function protobufRpcDirectiveKey(
  * renames. These skip Mesh `@source` / `@meshSource`; transforms keep directive
  * binds on the public GraphQL names instead.
  *
- * When `fieldRenameMap` is set, also rewrite selection aliases of the form
- * `newName: oldName` / leading `oldName` field picks so rename/prefix transforms
- * keep Connectors (and thrift/protobuf/SQL/Mongo compact) selection in sync with
- * GraphQL field names. SQL and Mongo also rewrite `$this.<field>` parent picks.
+ * When `fieldRenameMap` is set, also rewrite selection aliases so rename /
+ * naming-convention / prefix transforms keep Connectors (and thrift/SQL/Mongo)
+ * selection in sync with GraphQL field names while preserving upstream paths:
+ * bare `oldName` becomes `newName: oldName`, and existing `oldName: ...` aliases
+ * rename the GraphQL key only. Connect nested object picks become
+ * `newName: oldName { ... }`; SQL/Mongo/thrift nested `{ ... }` blocks rename
+ * the GraphQL key in place (grouping syntax). SQL and Mongo also rewrite
+ * `$this.<field>` picks.
  *
  * When `typeRenameMap` is set, rewrite `__typename: "Old"` / `__typename: $("Old")`
  * in selections so prefix/rename/naming-convention keep polymorphic Connect arms valid.
@@ -1620,7 +1722,11 @@ export function rewriteConnectArgReferences(
     }
     return out;
   };
-  /** Connect / thrift / Mongo selection: rename response picks on both sides of `name: name`. */
+  /**
+   * Non-selection Connect expression strings (HTTP body / queryParams / headers,
+   * isSuccess, errors): rename binder paths and response-shaped picks on both
+   * sides of `name: name` when a flat field rename map is supplied.
+   */
   const rewriteExpr = (value: unknown): unknown => {
     if (typeof value !== 'string') {
       return value;
@@ -1654,7 +1760,8 @@ export function rewriteConnectArgReferences(
   /**
    * SQL `@sql(selection:)`: rename GraphQL keys / nested relation keys, but keep
    * physical column references on the RHS (`first_name: first_name` → `firstName: first_name`).
-   * Bare picks become `newKey: oldKey`.
+   * Bare picks become `newKey: oldKey`. Nested relation keys before `{` are renamed
+   * in place (`tracks {` -> `playlistTracks {`) without an upstream alias.
    */
   const rewriteSqlSelection = (value: unknown): unknown => {
     if (typeof value !== 'string') {
@@ -1662,24 +1769,74 @@ export function rewriteConnectArgReferences(
     }
     let out = value;
     if (fieldRenameMap?.size) {
-      // Single pass with a lookup so `a→b` then `b→c` does not cascade `a` into `c`.
+      // Single pass with a lookup so `a->b` then `b->c` does not cascade `a` into `c`.
       const entries = [...fieldRenameMap.entries()]
         .filter(([from, to]) => from && to && from !== to)
         .sort((a, b) => b[0].length - a[0].length);
       if (entries.length) {
         const lookup = new Map(entries);
         const names = entries.map(([from]) => escapeRegExp(from)).join('|');
-        const reKey = new RegExp(`(^|[\\n\\s])(${names})(\\s*[:{])`, 'g');
-        const reBare = new RegExp(`(^|[\\n])([\\t ]*)(${names})(?=[\\t ]*(?:#.*)?$)`, 'gm');
-        // Key renames stay quote/comment-aware via rewriteOutsideQuotes.
-        out = rewriteOutsideQuotes(out, segment =>
-          segment.replace(reKey, (_m, pre: string, from: string, suf: string) => {
-            return `${pre}${lookup.get(from) ?? from}${suf}`;
+        // Allow spaces, `#` comments, and blank lines between the key and `:` / `{`.
+        const reKey = new RegExp(
+          `(^|[\\n\\s])(${names})([ \\t]*(?:#[^\\n]*)?(?:\\r?\\n[ \\t]*(?:#.*)?)*)([:{])`,
+          'g',
+        );
+        // Inline tokens inside `{ ... }` as well as newline-delimited picks.
+        const reBare = new RegExp(
+          `(^|[\\r\\n{]|[\\t ]+)([\\t ]*)(${names})(?=[\\t ]*(?:#.*)?(?:$|[\\r\\n}]))`,
+          'gm',
+        );
+        out = rewriteOutsideQuotesKeepComments(out, (segment, _base) =>
+          segment.replace(reKey, (_m, pre: string, from: string, mid: string, suf: string) => {
+            return `${pre}${lookup.get(from) ?? from}${mid}${suf}`;
           }),
         );
         // Bare identity picks → `newKey: oldKey`. Run with absolute offsets on the
         // full string so lookbehind still sees `key: # comment` when
         // rewriteOutsideQuotes splits the segment at `#`.
+        out = rewriteSqlBarePicks(out, reBare, lookup);
+      }
+    }
+    return rewriteBindersAndTypenames(out);
+  };
+  /**
+   * Connect `@connect(selection:)`: rename GraphQL keys, but keep upstream JSON
+   * paths on the RHS (same idea as SQL: `author_id` -> `authorId: author_id`).
+   * Nested object picks become `newKey: oldKey { ... }` so Connect still reads the
+   * physical upstream key. Mongo / thrift use {@link rewriteSqlSelection} instead:
+   * their nested `{ ... }` blocks are grouping syntax and cannot take a path before `{`.
+   */
+  const rewriteConnectSelection = (value: unknown): unknown => {
+    if (typeof value !== 'string') {
+      return value;
+    }
+    let out = value;
+    if (fieldRenameMap?.size) {
+      // Single pass with a lookup so `a->b` then `b->c` does not cascade `a` into `c`.
+      const entries = [...fieldRenameMap.entries()]
+        .filter(([from, to]) => from && to && from !== to)
+        .sort((a, b) => b[0].length - a[0].length);
+      if (entries.length) {
+        const lookup = new Map(entries);
+        const names = entries.map(([from]) => escapeRegExp(from)).join('|');
+        // Alias LHS only; allow spaces, `#` comments, and blank lines before `:`.
+        const reKey = new RegExp(
+          `(^|[\\n\\s])(${names})([ \\t]*(?:#[^\\n]*)?(?:\\r?\\n[ \\t]*(?:#.*)?)*)(:)`,
+          'g',
+        );
+        // Nested object picks (`author_id {` / inline `user { author_id {`).
+        const reBrace = new RegExp(`(^|[\\r\\n{]|[\\t ]+)([\\t ]*)(${names})(\\s*\\{)`, 'gm');
+        // Bare picks: newline-delimited or inline inside `{ ... }`.
+        const reBare = new RegExp(
+          `(^|[\\r\\n{]|[\\t ]+)([\\t ]*)(${names})(?=[\\t ]*(?:#.*)?(?:$|[\\r\\n}]))`,
+          'gm',
+        );
+        out = rewriteOutsideQuotesKeepComments(out, (segment, _base) =>
+          segment.replace(reKey, (_m, pre: string, from: string, mid: string, suf: string) => {
+            return `${pre}${lookup.get(from) ?? from}${mid}${suf}`;
+          }),
+        );
+        out = rewriteConnectBracePicks(out, reBrace, lookup);
         out = rewriteSqlBarePicks(out, reBare, lookup);
       }
     }
@@ -1747,7 +1904,7 @@ export function rewriteConnectArgReferences(
         http: rewriteHttp(connectArgs?.http),
         selection:
           typeof connectArgs?.selection === 'string'
-            ? rewriteExpr(connectArgs.selection)
+            ? rewriteConnectSelection(connectArgs.selection)
             : connectArgs?.selection,
         isSuccess:
           typeof connectArgs?.isSuccess === 'string'
@@ -1770,9 +1927,10 @@ export function rewriteConnectArgReferences(
       thrift__rpc: nextDirectives.thrift__rpc.map((rpcArgs: any) => ({
         ...rpcArgs,
         args: typeof rpcArgs?.args === 'string' ? rewriteExpr(rpcArgs.args) : rpcArgs?.args,
+        // Thrift nested `{ ... }` is wire grouping (like Mongo), not a JSON path.
         selection:
           typeof rpcArgs?.selection === 'string'
-            ? rewriteExpr(rpcArgs.selection)
+            ? rewriteSqlSelection(rpcArgs.selection)
             : rpcArgs?.selection,
         throws: typeof rpcArgs?.throws === 'string' ? rewriteExpr(rpcArgs.throws) : rpcArgs?.throws,
       })),
@@ -1916,10 +2074,12 @@ export function rewriteConnectArgReferences(
           const rewritten: Record<string, unknown> = { ...mongoArgs };
           for (const key of mongoStringArgs) {
             if (typeof mongoArgs?.[key] !== 'string') continue;
-            // Selection keeps pick rewrites; query/set/… stay binder-only.
+            // Selection: scalar picks keep upstream paths (newKey: oldKey); nested
+            // grouping blocks rename in place (`homeAddress {`) so Mongo parse stays valid.
+            // query/set/... stay binder-only.
             rewritten[key] =
               key === 'selection'
-                ? rewriteExpr(mongoArgs[key])
+                ? rewriteSqlSelection(mongoArgs[key])
                 : rewriteMongoBinder(mongoArgs[key]);
           }
           return rewritten;

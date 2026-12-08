@@ -1247,7 +1247,100 @@ describe('rewriteConnectArgReferences @sql', () => {
       new Map([['name', 'fullName']]),
     );
     expect(rewritten!.connect[0].selection).toContain('"display name: legacy"');
-    expect(rewritten!.connect[0].selection).toMatch(/(^|\n)fullName(\n|$)/);
+    // Connect bare picks keep the upstream JSON path (SQL-style newKey: oldKey).
+    expect(rewritten!.connect[0].selection).toMatch(/(^|\n)fullName: name(\n|$)/);
+  });
+
+  it('Connect selection keeps upstream JSON paths when renaming fields', async () => {
+    const { rewriteConnectArgReferences } = await import('../../src/transforms/utils.js');
+    const rewritten = rewriteConnectArgReferences(
+      {
+        connect: [
+          {
+            selection:
+              'id\ntitle\nauthor_id\nauthor_id: author_id\nprofile {\n  first_name\n}\nhome_address {\n  street_name\n}\nalias: home_address {\n  street_name\n}',
+          },
+        ],
+      },
+      new Map(),
+      new Map([
+        ['author_id', 'authorId'],
+        ['first_name', 'firstName'],
+        ['home_address', 'homeAddress'],
+        ['street_name', 'streetName'],
+      ]),
+    );
+    const selection = rewritten!.connect[0].selection as string;
+    expect(selection).toContain('authorId: author_id');
+    expect(selection).not.toMatch(/(^|\n)authorId(\n|$)/);
+    expect(selection).not.toContain('authorId: authorId');
+    expect(selection).toMatch(/profile \{\s*firstName: first_name\s*\}/);
+    expect(selection).toContain('homeAddress: home_address {');
+    expect(selection).toContain('alias: home_address {');
+    expect(selection).toMatch(/streetName: street_name/);
+  });
+
+  it('does not reprocess a renamed multiline key as a bare pick', async () => {
+    const { rewriteConnectArgReferences } = await import('../../src/transforms/utils.js');
+    const rewritten = rewriteConnectArgReferences(
+      {
+        connect: [{ selection: 'a\n: upstream' }],
+      },
+      new Map(),
+      new Map([
+        ['a', 'b'],
+        ['b', 'c'],
+      ]),
+    );
+    expect(rewritten!.connect[0].selection).toBe('b\n: upstream');
+  });
+
+  it('rewrites inline Connect picks inside `{ ... }`', async () => {
+    const { rewriteConnectArgReferences } = await import('../../src/transforms/utils.js');
+    const rewritten = rewriteConnectArgReferences(
+      {
+        connect: [{ selection: 'user { author_id }' }],
+      },
+      new Map(),
+      new Map([['author_id', 'authorId']]),
+    );
+    expect(rewritten!.connect[0].selection).toBe('user { authorId: author_id }');
+  });
+
+  it('renames alias keys separated from `:` by a `#` comment once', async () => {
+    const { rewriteConnectArgReferences } = await import('../../src/transforms/utils.js');
+    const rewritten = rewriteConnectArgReferences(
+      {
+        connect: [{ selection: 'a # keep\n: upstream' }],
+      },
+      new Map(),
+      new Map([
+        ['a', 'b'],
+        ['b', 'c'],
+      ]),
+    );
+    expect(rewritten!.connect[0].selection).toBe('b # keep\n: upstream');
+  });
+
+  it('keeps multiline alias RHS when colon has trailing whitespace or CRLF', async () => {
+    const { rewriteConnectArgReferences } = await import('../../src/transforms/utils.js');
+    const spaced = rewriteConnectArgReferences(
+      {
+        connect: [{ selection: 'display: \n  author_id' }],
+      },
+      new Map(),
+      new Map([['author_id', 'authorId']]),
+    );
+    expect(spaced!.connect[0].selection).toBe('display: \n  author_id');
+
+    const crlf = rewriteConnectArgReferences(
+      {
+        connect: [{ selection: 'display:\r\n  author_id' }],
+      },
+      new Map(),
+      new Map([['author_id', 'authorId']]),
+    );
+    expect(crlf!.connect[0].selection).toBe('display:\r\n  author_id');
   });
 
   it('rewrites type-level @sql selection keys via applySqlTypeFieldRenames', async () => {
@@ -1575,7 +1668,7 @@ describe('rewriteConnectArgReferences @mongo__*', () => {
       ]),
     );
     expect(rewritten!.mongo__findOne[0].query).toBe('_id: $this.secondaryId');
-    expect(rewritten!.mongo__findOne[0].selection).toBe('secondaryId');
+    expect(rewritten!.mongo__findOne[0].selection).toBe('secondaryId: primaryId');
   });
 
   it('rewrites $this after # comments that contain apostrophes', async () => {
@@ -1630,7 +1723,7 @@ describe('rewriteConnectArgReferences @mongo__*', () => {
       new Map([['old_name', 'oldName']]),
     );
     expect(rewritten!.mongo__findOne[0].query).toBe('status: " old_name "');
-    expect(rewritten!.mongo__findOne[0].selection).toBe('oldName');
+    expect(rewritten!.mongo__findOne[0].selection).toBe('oldName: old_name');
   });
 
   it('preserves quoted literals inside Mongo selection while renaming bare picks', async () => {
@@ -1647,6 +1740,29 @@ describe('rewriteConnectArgReferences @mongo__*', () => {
       new Map(),
       new Map([['old_name', 'oldName']]),
     );
-    expect(rewritten!.mongo__findOne[0].selection).toBe('oldName\nnote: " old_name "');
+    expect(rewritten!.mongo__findOne[0].selection).toBe('oldName: old_name\nnote: " old_name "');
+  });
+
+  it('renames Mongo grouping blocks in place (no path before `{`)', async () => {
+    const { rewriteConnectArgReferences } = await import('../../src/transforms/utils.js');
+    const rewritten = rewriteConnectArgReferences(
+      {
+        mongo__findOne: [
+          {
+            collection: 'users',
+            selection: 'home_address {\n  street_name\n}\nid: _id',
+          },
+        ],
+      },
+      new Map(),
+      new Map([
+        ['home_address', 'homeAddress'],
+        ['street_name', 'streetName'],
+      ]),
+    );
+    const selection = rewritten!.mongo__findOne[0].selection as string;
+    expect(selection).toContain('homeAddress {');
+    expect(selection).not.toContain('homeAddress: home_address');
+    expect(selection).toContain('streetName: street_name');
   });
 });
