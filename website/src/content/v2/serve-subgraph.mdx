@@ -56,10 +56,10 @@ Default path remains Compose → Serve Supergraph. Serve Subgraph is the opt-in 
 be a real Federation peer.
 
 <Callout type="info">
-  If you [Serve Supergraph](/v2/serve) on **Hive Gateway**, you often **do not** need a separate
-  Serve Subgraph step -- Hive can run Mesh subgraphs under the hood as part of the supergraph
-  runtime. Use this page when another Federation-compatible gateway (Apollo Router, etc.) must call
-  a Mesh-backed subgraph URL, or when you host the subgraph yourself with{' '}
+  If you [Serve Supergraph](/v2/serve) on **Hive Gateway**, a separate Serve Subgraph step is often
+  unnecessary -- Hive can run Mesh subgraphs under the hood as part of the supergraph runtime. This
+  page applies when another Federation-compatible gateway (Apollo Router, etc.) must call a
+  Mesh-backed subgraph URL, or when you host the subgraph yourself with{' '}
   <code>buildSubgraphSchema</code>.
 </Callout>
 
@@ -70,7 +70,7 @@ a Federation subgraph. Architecture calls this the
 [Hive Gateway subgraph proxy](/v2/architecture#patterns) pattern: non-Connect Mesh subgraphs stay on
 Hive; a foreign router still speaks GraphQL to that process.
 
-Use this when:
+This path fits when:
 
 - The subgraph stamps Mesh protocol directives (`@sql`, `@protobuf__rpc`, …) that Apollo Router will
   not execute.
@@ -93,8 +93,8 @@ pnpm exec hive-gateway subgraph chinook-subgraph.graphql
 ```
 
 Register the same Mesh transports in `gatewayConfig` as you would for
-[Serve Supergraph](/v2/serve/hive-gateway). For Connect-only subgraphs you can often skip a Mesh
-subgraph process and let Apollo Router execute `@connect` from the supergraph instead.
+[Serve Supergraph](/v2/serve/hive-gateway). For Connect-only subgraphs a Mesh subgraph process is
+often unnecessary; Apollo Router can execute `@connect` from the supergraph instead.
 
 ## `buildSubgraphSchema` with other GraphQL servers
 
@@ -162,8 +162,8 @@ pnpm exec mesh-compose --subgraph reviews -o reviews.graphql
 
 ### Resolvers for `@lookup`
 
-Prefer Federation draft `@lookup` / `@is` / `@internal` for **entity entry fields that return one
-object** (not a list). Type Merging `@merge` stays for **list / batch** entry fields --
+Federation draft `@lookup` / `@is` / `@internal` fit **entity entry fields that return one object**
+(not a list). Type Merging `@merge` stays for **list / batch** entry fields --
 [Directives: @lookup](/v2/directives#lookup) / [Directives: @merge](/v2/directives#merge).
 
 - If the entry field is fully described by Mesh / Connect / protocol directives,
@@ -191,9 +191,9 @@ entity hops). Full package comparison: [buildSubgraphSchema](/v2/guides/build-su
 
 ## When this is useful
 
-| Situation                                                           | Prefer                                                                                                                                             |
+| Situation                                                           | Good fit                                                                                                                                           |
 | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| One Mesh supergraph, all transports on Hive                         | [Serve Supergraph](/v2/serve) -- skip Serve Subgraph                                                                                               |
+| One Mesh supergraph, all transports on Hive                         | [Serve Supergraph](/v2/serve) -- Serve Subgraph is unnecessary                                                                                     |
 | Connect-only graph on Hive Gateway and Apollo Router                | Serve Supergraph; Connectors are native in both; Router executes Connect from composed SDL                                                         |
 | Community Connectors SDL as a Fed peer in an existing fleet         | **Hive Gateway subgraph** or **`buildSubgraphSchema`** -- [Community Connectors](/v2/examples/community-connectors#serve-as-a-federation-subgraph) |
 | Non-Connect Mesh subgraph behind Apollo Router (or another gateway) | **Hive Gateway subgraph** or **`buildSubgraphSchema`** (`@graphql-mesh/subgraph`)                                                                  |

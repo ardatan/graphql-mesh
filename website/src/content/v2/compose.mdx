@@ -77,7 +77,7 @@ pnpm exec mesh-compose --subgraph reviews -o reviews-subgraph.graphql
 
 Generated and hand-written subgraphs share the same compose and
 [schema registry](/v2/concepts/schema-registry) path. [Transform Subgraph](/v2/transforms) is
-optional -- skip it when Hand-write or Generate-then-edit already owns the SDL.
+optional when Hand-write or Generate-then-edit already owns the SDL.
 
 <a id="routing-url" />
 
@@ -116,10 +116,10 @@ export const composeConfig = defineComposeConfig({
 })
 ```
 
-Without Mesh Compose (Rover, Apollo Router overlays, registry publish `--url`), use Router / Rover
-`routing_url` for the same split -- see
+Without Mesh Compose (Rover, Apollo Router overlays, registry publish `--url`), Router / Rover
+`routing_url` covers the same split -- see
 [buildSubgraphSchema: URL split](/v2/guides/build-subgraph-schema#url-split). That overlay path does
-not replace `routingUrl` when you compose with Mesh; pick one place to own the join URL.
+not replace `routingUrl` when you compose with Mesh; one place should own the join URL.
 
 ## Hand-written SDL
 
@@ -130,7 +130,7 @@ not replace `routingUrl` when you compose with Mesh; pick one place to own the j
 }
 ```
 
-Use this for join-only subgraphs, fully authored Connect SDL, and edited loader output. FHIR's
+This fits join-only subgraphs, fully authored Connect SDL, and edited loader output. FHIR's
 `reference-resource.graphql` is the canonical join-only example.
 
 <a id="mesh-directive-validation" />
@@ -196,13 +196,13 @@ Naming is matched in snake_case. Typical patterns (key field often `id`):
 
 Examples: `Query.bookById`, OpenAPI Billing `getCustomer` (`Query.getCustomer` + `entity: true`).
 
-If your schema almost matches but names differ, use a
-[rename / naming-convention transform](/v2/transforms/automatic) so the field fits the convention --
-or stamp entities yourself with `createFederationTransform` (see
+If your schema almost matches but names differ, a
+[rename / naming-convention transform](/v2/transforms/automatic) can reshape the field to fit the
+convention, or `createFederationTransform` can stamp entities by hand (see
 [Federation](/v2/concepts/federation/entity-resolution)).
 
-Disable with `ignoreSemanticConventions: true` on the compose config when you want full manual
-control:
+`ignoreSemanticConventions: true` on the compose config turns conventions off when you want full
+manual control:
 
 ```ts
 export const composeConfig = defineComposeConfig({
@@ -220,9 +220,9 @@ the SDL came from a loader or a hand-written file.
 
 ### Emit one subgraph SDL
 
-Use `--subgraph` with the subgraph name from your Compose config (loader name or `name:` for a
-file). Output is Federation-compatible subgraph SDL -- same shape for SQL emit, Connect emit, or
-authored `.graphql`. This flag is also the **Generate** emit path -- see
+`--subgraph` takes the subgraph name from your Compose config (loader name or `name:` for a file).
+Output is Federation-compatible subgraph SDL -- same shape for SQL emit, Connect emit, or authored
+`.graphql`. This flag is also the **Generate** emit path -- see
 [Generate: CLI](/v2/paths/generate#cli-mesh-compose):
 
 ```bash
@@ -270,8 +270,8 @@ one subgraph as a Federation endpoint: [Serve Subgraph](/v2/serve-subgraph).
 <Callout type="info">
   Stable consumer UX: `mesh-compose` / `mesh-compose --subgraph` emit, then publish or serve. Hand
   SDL uses `schema:` the same as loader emit. To **execute** Mesh subgraph SDL in your own GraphQL
-  server (Yoga, ...), use `buildSubgraphSchema` from `@graphql-mesh/subgraph` -- same input for
-  Generate, Generate-then-edit, and Hand-write
+  server (Yoga, ...), `buildSubgraphSchema` from `@graphql-mesh/subgraph` is the entry point -- same
+  input for Generate, Generate-then-edit, and Hand-write
   ([buildSubgraphSchema](/v2/guides/build-subgraph-schema) / [Serve Subgraph](/v2/serve-subgraph)).
 </Callout>
 

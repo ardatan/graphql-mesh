@@ -51,18 +51,18 @@ hand SDL.
 
 Beyond merging Federation types, Mesh Compose may:
 
-- Stamp **semantic ById / ByIds** entity wiring (`entity: true`, type-level `$this`, Federation
+- Apply **semantic ById / ByIds** entity wiring (`entity: true`, type-level `$this`, Federation
   `@lookup` for one-object GraphQL hops, or Type Merging `@merge` for list/batch) -- see
   [Composition](/v2/compose#semantic-conventions), [Directives: @lookup](/v2/directives#lookup), and
   [Directives: @merge](/v2/directives#merge).
 - Rewrite `$args` inside <ProtocolRef name="http-rest" /> `@connect`,
   <ProtocolRef name="protobuf" /> `@protobuf__rpc`, and <ProtocolRef name="thrift" /> `@thrift__rpc`
   when rename transforms change GraphQL arg names.
-- Stamp `@composeDirective` (loaders) so **non-Connect** Mesh directives survive into the supergraph
+- Emit `@composeDirective` (loaders) so **non-Connect** Mesh directives survive into the supergraph
   -- hand SDL must pair each stamp with a local `directive` definition. Connect `@connect` /
   `@source` do **not** need `@composeDirective` ([Directives](/v2/directives#federation)).
 
-Opt out of conventions with `ignoreSemanticConventions: true` when you need full manual control.
+`ignoreSemanticConventions: true` turns conventions off when you need full manual control.
 
 ## Short example
 

@@ -28,11 +28,11 @@ stamp Federation annotations before [Composition](/v2/compose). **Transform Subg
   ]}
 />
 
-Skip Transform Subgraph when Generate-then-edit or Hand-write already owns the public names you
-want. Prefer **Automatic** for small, repeatable rewrites that should stay in config. Prefer
-**Manual** when the edit is the source of truth -- worked SDL diffs live on that page.
+Transform Subgraph is unnecessary when Generate-then-edit or Hand-write already owns the public
+names you want. **Automatic** fits small, repeatable rewrites that should stay in config.
+**Manual** fits when the edit is the source of truth -- worked SDL diffs live on that page.
 
-Apply transforms on the **subgraph that owns the names** (`subgraphs[].transforms`). Supergraph-wide
+Transforms apply on the **subgraph that owns the names** (`subgraphs[].transforms`). Supergraph-wide
 root transforms are **not supported** -- reshape where the field / type lives so binder rewrites
 (`$args` / `$this` / protocol maps) stay local to the SDL Hive Gateway and Apollo Router will
 execute. Catalog of helpers:

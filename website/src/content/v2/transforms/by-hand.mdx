@@ -8,8 +8,8 @@ import { Callout, Cards } from '@theguild/components'
 
 **Manual** Transform Subgraph means the reshape lives in the committed `.graphql` -- not in
 `transforms: []`. You change GraphQL names, drop fields, and update directive binders in the same
-file Compose (or `buildSubgraphSchema`) will load. Use this when the edited schema is the source of
-truth; use [Automatic](/v2/transforms/automatic) when you want Compose to rewrite for you.
+file Compose (or `buildSubgraphSchema`) will load. This fits when the edited schema is the source of
+truth; [Automatic](/v2/transforms/automatic) fits when Compose should rewrite for you.
 
 This is the same edit muscle as [Generate-then-edit](/v2/paths/generate-then-edit), scoped to
 **transform** jobs (rename, prune, stamp keys) rather than inventing a new subgraph from scratch.
@@ -63,8 +63,8 @@ Same pattern for HTTP/REST Connectors: rename `Query.getCustomer(id:)` args and 
 
 ## Worked example: prune generated noise
 
-OpenAPI emit includes admin fields you do not want in the supergraph. Delete the field (and
-selection lines); keep binders consistent:
+OpenAPI emit includes admin fields you do not want in the supergraph. Removing the field (and
+selection lines) leaves binders consistent:
 
 {/* prettier-ignore */}
 ```diff
@@ -103,11 +103,12 @@ wins when the prune is one-off or you want the slim file reviewed in git.
 
 ## Worked example: stamp Federation by editing SDL
 
-Plain GraphQL source, no entity annotations: add `@key` and a Federation draft `@lookup` entry field
-for one-object hops (for example single-argument `product(upc:)`). Use Type Merging `@merge` (with
-its own `keyField` / `keyArg` on that entry field) when `@lookup` cannot cover the hop: list/batch,
-multi-arg such as `product(sku:, locale:)`, `argsExpr`, non-Query, or non-direct `keyArg`. See
-[Directives: @lookup](/v2/directives#lookup) / [Directives: @merge](/v2/directives#merge).
+Plain GraphQL source, no entity annotations: adding `@key` and a Federation draft `@lookup` entry
+field covers one-object hops (for example single-argument `product(upc:)`). Type Merging `@merge`
+(with its own `keyField` / `keyArg` on that entry field) fits when `@lookup` cannot cover the hop:
+list/batch, multi-arg such as `product(sku:, locale:)`, `argsExpr`, non-Query, or non-direct
+`keyArg`. See [Directives: @lookup](/v2/directives#lookup) /
+[Directives: @merge](/v2/directives#merge).
 
 Minimal case (arg name matches the entity field -- no `@is` / `@internal` required):
 
@@ -150,15 +151,15 @@ Import those from the same Federation draft `@link` only when you need them -- f
 
 Automatic equivalent for the example above:
 `createFederationTransform({ Product: { key: { fields: 'upc', resolveReference: { fieldName: 'product' } } } })`
--- see [Entity resolution](/v2/concepts/federation/entity-resolution). Prefer Manual when the
-subgraph file is already under authorship (Hand-write / Generate-then-edit).
+-- see [Entity resolution](/v2/concepts/federation/entity-resolution). Manual fits when the subgraph
+file is already under authorship (Hand-write / Generate-then-edit).
 
 ## Checklist after a hand transform
 
 1. Public GraphQL names match what clients and other subgraphs expect.
 2. Every `$args.*` / `$this.*` / compact `args:` map still points at those names.
 3. Dropped fields are gone from both the type **and** any `selection` / `args` blocks.
-4. Re-compose (and run Connect slices on Hive Gateway + Apollo Router when relevant).
+4. Re-compose (and serve Connect slices on Hive Gateway + Apollo Router when relevant).
 5. Optional: serve the same file with `buildSubgraphSchema` from `@graphql-mesh/subgraph` --
    [buildSubgraphSchema](/v2/guides/build-subgraph-schema).
 

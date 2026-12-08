@@ -19,10 +19,10 @@ On Connect / protocol Query fields that look up one entity by its key, compositi
 stamp `entity: true` (or a type-level `@connect` / `@sql` / `@protobuf__rpc` with `$this.<key>`).
 That wires Hive Gateway / Apollo Router `_entities` -> `resolveReference`.
 
-For **hand-written GraphQL** subgraphs, prefer Federation Spec `@lookup` / `@is` / `@internal` for
-an entity entry field that returns **one object**, imported from
+For **hand-written GraphQL** subgraphs, Federation Spec `@lookup` / `@is` / `@internal` fit an
+entity entry field that returns **one object**, imported from
 [graphql-federation-spec/draft](https://graphql.github.io/graphql-federation-spec/draft) -- not from
-`specs.graphql-mesh.dev`. For **list/batch** entry fields use Type Merging `@merge` -- see
+`specs.graphql-mesh.dev`. For **list/batch** entry fields, Type Merging `@merge` is the hop -- see
 [Directives: @lookup](/v2/directives#lookup) and [Directives: @merge](/v2/directives#merge).
 
 | Pattern                                       | What you get                                                                  |
@@ -99,8 +99,8 @@ list/batch hops may use Type Merging `@merge`. Full table and opt-out:
 
 ### Federation transform
 
-When a GraphQL (or other) source is **not** already a federated subgraph, use
-`createFederationTransform` on that subgraph to stamp Federation directives and point `@key`
+When a GraphQL (or other) source is **not** already a federated subgraph,
+`createFederationTransform` on that subgraph stamps Federation directives and points `@key`
 `resolveReference` at an existing ById field. Config keys are types and fields (`Product`,
 `Type.field` where supported). Argument targeting still uses nested directive config objects today.
 
@@ -121,9 +121,9 @@ transforms: [
 ```
 
 API shape and more options:
-[Automatic -- Federation stamp](/v2/transforms/automatic#federation-stamp). Prefer
-loader/composition `entity: true` when Connect / protocol SDL already owns the lookup; use
-`createFederationTransform` when you need to **annotate** an existing GraphQL schema into a
+[Automatic -- Federation stamp](/v2/transforms/automatic#federation-stamp). Loader/composition
+`entity: true` is a natural fit when Connect / protocol SDL already owns the lookup;
+`createFederationTransform` fits when you need to **annotate** an existing GraphQL schema into a
 subgraph.
 
 ## Short example
@@ -162,9 +162,9 @@ conventions: [Composition](/v2/compose#semantic-conventions).
 
 {/* prettier-ignore-start */}
 
-Prefer Federation `@lookup` / `@is` / `@internal` (or `@key` + Connect / protocol `entity: true`)
-for one-object entity entry fields -- [Directives: @lookup](/v2/directives#lookup). Use Type Merging
-<DirectiveRef name="merge" /> for list/batch entry fields. <DirectiveRef name="resolveTo" />
+Federation `@lookup` / `@is` / `@internal` (or `@key` + Connect / protocol `entity: true`) fit
+one-object entity entry fields -- [Directives: @lookup](/v2/directives#lookup). Type Merging
+<DirectiveRef name="merge" /> fits list/batch entry fields. <DirectiveRef name="resolveTo" />
 remains for field delegation when entity stubs are not enough.
 
 {/* prettier-ignore-end */}

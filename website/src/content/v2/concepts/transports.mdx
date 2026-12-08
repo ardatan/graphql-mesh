@@ -18,10 +18,10 @@ gRPC, Thrift, ... Transports do **not** design schema;
 {/* prettier-ignore-end */}
 
 Hive Gateway resolves transports from `@transport(kind: ...)` (and built-in Connect). On **Node /
-Hive Gateway CLI**, you do not need a gateway config at all to serve a composed supergraph: install
-the `transport-*` packages and run `hive-gateway supergraph`; the runtime dynamic-imports
-`@graphql-mesh/transport-${kind}`. Pass an **explicit `transports` map** (via `gatewayConfig` /
-`gateway.config.ts`) for bundled / serverless deployments and `@graphql-hive/gateway-runtime` (no
+Hive Gateway CLI**, a gateway config is not required to serve a composed supergraph: with the
+`transport-*` packages installed, `hive-gateway supergraph` dynamic-imports
+`@graphql-mesh/transport-${kind}`. An **explicit `transports` map** (via `gatewayConfig` /
+`gateway.config.ts`) fits bundled / serverless deployments and `@graphql-hive/gateway-runtime` (no
 dynamic import). Apollo Router executes Connect-compatible `@connect` / `@source` without Mesh
 transport packages.
 
