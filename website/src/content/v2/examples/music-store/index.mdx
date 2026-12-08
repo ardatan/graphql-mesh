@@ -56,15 +56,16 @@ Path pages teach the skill; this example walks the stages in order, then compose
 **Why this mapping:** SQL generate puts the federation hub (Track <DirectiveRef name="key" />) first
 and matches Mesh's introspect→emit win. Reviews OpenAPI is the natural Generate-then-edit surface
 (`@connect` shape to dislike and own). gRPC Hand-write is a smaller authored surface after you have
-seen real emitted directive SDL. Stages 2-3 extend Track (<DirectiveRef name="connect" /> `entity: true` / `@protobuf__rpc` + `@key`).
+seen real emitted directive SDL. Stages 2-3 extend Track (<DirectiveRef name="connect" />
+`entity: true` / `@protobuf__rpc` + `@key`).
 
 ## Gateway matrix
 
-| Slice                     | Hive Gateway (JS/TS) | Apollo Router                                                                                          |
-| ------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------ |
-| Full multi-protocol graph | Yes (all in process) | Yes when SQL and protobuf peers use [Serve Subgraph](/v2/serve-subgraph); Reviews Connect stays native |
-| Connect Reviews           | Yes                  | Yes (Connectors native inside Router)                                                                  |
-| Chinook `@sql` / gRPC peers | Yes                | Via Hive Gateway subgraph or `buildSubgraphSchema` ([Serve Subgraph](/v2/serve-subgraph))              |
+| Slice                       | Hive Gateway (JS/TS) | Apollo Router                                                                                          |
+| --------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------ |
+| Full multi-protocol graph   | Yes (all in process) | Yes when SQL and protobuf peers use [Serve Subgraph](/v2/serve-subgraph); Reviews Connect stays native |
+| Connect Reviews             | Yes                  | Yes (Connectors native inside Router)                                                                  |
+| Chinook `@sql` / gRPC peers | Yes                  | Via Hive Gateway subgraph or `buildSubgraphSchema` ([Serve Subgraph](/v2/serve-subgraph))              |
 
 ## Packages
 
@@ -312,7 +313,8 @@ Skill: [Composition](/v2/compose) | Serve Supergraph: [Hive Gateway](/v2/serve/h
 
 1. List all three subgraphs in one `mesh.config.ts` (catalog + reviews + recommendations).
 2. Compose to a supergraph GraphQL file (`mesh-compose -o supergraph.graphql`).
-3. Run the **full** graph on Hive Gateway (JS/TS): SQL + Connect + protobuf transports in one process.
+3. Run the **full** graph on Hive Gateway (JS/TS): SQL + Connect + protobuf transports in one
+   process.
 4. On Apollo Router, Reviews Connect runs inside Router. Chinook SQL and gRPC recommendations run as
    Mesh [Serve Subgraph](/v2/serve-subgraph) peers (`hive-gateway subgraph` or
    `buildSubgraphSchema`), with `routingUrl` / publish URLs pointing at those Mesh processes.

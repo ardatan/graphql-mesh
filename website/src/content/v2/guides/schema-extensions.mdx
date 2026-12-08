@@ -9,8 +9,8 @@ import { ConceptRef, DirectiveRef } from '../../../components/v2-directive-ref'
 
 # Schema extensions
 
-In Mesh, extend across subgraphs with **Federation entities** and hand-written join SDL.
-Composition treats hand-written `.graphql` the same as SDL emitted by a loader
+In Mesh, extend across subgraphs with **Federation entities** and hand-written join SDL. Composition
+treats hand-written `.graphql` the same as SDL emitted by a loader
 ([Hand-write](/v2/paths/hand-write), [Composition](/v2/compose)).
 
 <Callout type="info">
@@ -89,9 +89,8 @@ extend type Book {
 ```
 
 This file only extends types owned by other subgraphs, so Compose treats it as an extension slice
-beside those owners rather than as a standalone subgraph.
-`additionalTypeDefs` is how Compose applies it after composing the real subgraphs (it is not listed
-under `subgraphs`):
+beside those owners rather than as a standalone subgraph. `additionalTypeDefs` is how Compose
+applies it after composing the real subgraphs (it is not listed under `subgraphs`):
 
 ```ts filename="mesh.config.ts"
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'

@@ -10,11 +10,11 @@ import { Cards } from '@theguild/components'
 Three ways to produce Mesh Federation subgraph SDL. Compose and the gateway treat loader emit and
 hand-written files the same.
 
-| Path                   | When it fits                                                                 | Page                                                      |
-| ---------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------- |
-| Generate               | An upstream description (OpenAPI, SQL, `.proto`, ...) can drive the schema   | [Generate](/v2/paths/generate)                            |
-| Hand-write             | You own the GraphQL surface and map fields with Connect or Mesh directives   | [Hand-write](/v2/paths/hand-write)                        |
-| Generate-then-edit     | Start from a loader emit, then pin and edit the `.graphql` file as the source of truth | [Generate-then-edit](/v2/paths/generate-then-edit) |
+| Path               | When it fits                                                                           | Page                                               |
+| ------------------ | -------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| Generate           | An upstream description (OpenAPI, SQL, `.proto`, ...) can drive the schema             | [Generate](/v2/paths/generate)                     |
+| Hand-write         | You own the GraphQL surface and map fields with Connect or Mesh directives             | [Hand-write](/v2/paths/hand-write)                 |
+| Generate-then-edit | Start from a loader emit, then pin and edit the `.graphql` file as the source of truth | [Generate-then-edit](/v2/paths/generate-then-edit) |
 
 After you have subgraph SDL, continue with optional [Transform Subgraph](/v2/transforms),
 [Composition](/v2/compose), [Serve Subgraph](/v2/serve-subgraph) when you need a standalone

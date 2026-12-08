@@ -269,8 +269,7 @@ await buildSubgraphSchema(
 module (first argument), not in Mesh options.
 
 `pubsub` wires `@pubsubOperation` and `@pubsubPublish` in the subgraph; without it those directives
-are a no-op. Engines and examples:
-[PubSub Engines](/v2/guides/subscriptions/pubsub-engines).
+are a no-op. Engines and examples: [PubSub Engines](/v2/guides/subscriptions/pubsub-engines).
 
 <a id="url-split" />
 
@@ -368,8 +367,7 @@ From the SDL directives, `buildSubgraphSchema` builds executable behavior:
 Federation `@lookup` / `@is` / `@internal` work well for one-object entity entry fields that should
 feed `_entities`. Mesh `@merge` fields are ordinary Query fields here: `__resolveReference` on the
 entity type, or `@lookup`, covers the case when a gateway must resolve representations through this
-process ([Directives: @lookup](/v2/directives#lookup) /
-[Directives: @merge](/v2/directives#merge)).
+process ([Directives: @lookup](/v2/directives#lookup) / [Directives: @merge](/v2/directives#merge)).
 
 <Callout type="info">
   Serving with `buildSubgraphSchema` does **not** replace{' '}
@@ -383,8 +381,8 @@ process ([Directives: @lookup](/v2/directives#lookup) /
 
 1. Loader + Compose emit subgraph SDL ([Generate](/v2/paths/generate)).
 2. Read it ([Reading generated SDL](/v2/guides/reading-generated-sdl)).
-3. That SDL is valid `typeDefs` for `buildSubgraphSchema` when you serve the subgraph yourself, **or**
-   Hive Gateway / Apollo Router can keep executing from the composed supergraph.
+3. That SDL is valid `typeDefs` for `buildSubgraphSchema` when you serve the subgraph yourself,
+   **or** Hive Gateway / Apollo Router can keep executing from the composed supergraph.
 
 ### Generate-then-edit
 

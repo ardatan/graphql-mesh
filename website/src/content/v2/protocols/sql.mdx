@@ -11,8 +11,8 @@ Mesh's SQL protocol (`@sql` + `@transport(kind: "sql")`) fits when database tabl
 GraphQL types with **typed** query / mutation fields, FK navigation, and Federation `@key` entity
 fill, without wrapping the DB in REST. This is a **Mesh protocol** (not HTTP/REST Connectors). The
 loader emits <DirectiveRef name="sql" /> with a `kind` discriminator; Hive Gateway runs
-`@graphql-mesh/transport-sql`. On Apollo Router, run `@sql` via
-[Serve Subgraph](/v2/serve-subgraph) (or serve the supergraph on Hive Gateway).
+`@graphql-mesh/transport-sql`. On Apollo Router, run `@sql` via [Serve Subgraph](/v2/serve-subgraph)
+(or serve the supergraph on Hive Gateway).
 
 | Piece         | Detail                                                                            |
 | ------------- | --------------------------------------------------------------------------------- |

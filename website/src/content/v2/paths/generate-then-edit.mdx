@@ -226,9 +226,9 @@ import { readFileSync } from 'node:fs'
 const schema = await buildSubgraphSchema({ typeDefs: readFileSync('./reviews.graphql', 'utf8') })
 ```
 
-Federation `@lookup` fits one-object entity entry fields; Type Merging `@merge` is for list/batch
--- [Directives](/v2/directives#lookup). Guide:
-[buildSubgraphSchema](/v2/guides/build-subgraph-schema) / [Serve Subgraph](/v2/serve-subgraph).
+Federation `@lookup` fits one-object entity entry fields; Type Merging `@merge` is for list/batch --
+[Directives](/v2/directives#lookup). Guide: [buildSubgraphSchema](/v2/guides/build-subgraph-schema)
+/ [Serve Subgraph](/v2/serve-subgraph).
 
 <Cards>
   <Cards.Card arrow title="Generate" href="/v2/paths/generate" />

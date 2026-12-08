@@ -67,10 +67,9 @@ docker run -d \
 - **Cloudflare Workers:** create `src/index.ts` calling
   `createExternalCompositionHandler({ secret, maxBodyBytes })` (pass `maxBodyBytes` here; Workers do
   not read `MAX_BODY_BYTES`) and `wrangler.jsonc` with `"limits": { "cpu_ms": 60000 }`, then run
-  `wrangler secret put SECRET`.
-  Account for Workers limits: Free plan 10 ms CPU is too low (use Workers Paid, 30 s default, set
-  `limits.cpu_ms` to at least `60000` for Hive's 60 s timeout), and isolates have a 128 MB memory
-  limit (use Docker or Node.js/Bun for very large supergraphs).
+  `wrangler secret put SECRET`. Account for Workers limits: Free plan 10 ms CPU is too low (use
+  Workers Paid, 30 s default, set `limits.cpu_ms` to at least `60000` for Hive's 60 s timeout), and
+  isolates have a 128 MB memory limit (use Docker or Node.js/Bun for very large supergraphs).
 - **Bun:** create `server.ts` with
   `Bun.serve({ port: Number(process.env.PORT ?? 3069), fetch: handler })`.
 - **Azure Functions (v4):** create `src/functions/hiveExternalComposition.ts` with

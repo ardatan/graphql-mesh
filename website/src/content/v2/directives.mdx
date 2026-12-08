@@ -411,8 +411,8 @@ See [Entity resolution](/v2/concepts/federation/entity-resolution) and
 SDL form of **additional resolvers** / field-level **delegation**: resolve this field by calling
 another subgraph's Query (or type) field, optionally with batched args. Still valid Mesh core; new
 entity joins fit Federation `@key` stubs plus Connect / protocol directives, or `@lookup` on an
-entry field that returns one object (Music Store / FHIR). Compose validates `subgraph` / field /
-arg names at compose time.
+entry field that returns one object (Music Store / FHIR). Compose validates `subgraph` / field / arg
+names at compose time.
 
 Place `@resolveTo` in Compose `additionalTypeDefs` **or** in a subgraph `.graphql` (extra Compose
 subgraph entry / hand SDL). `additionalTypeDefs` is not required for `@resolveTo`. Type-only
@@ -458,9 +458,9 @@ parents). Using `$this` and `$batch` in the same `args` selection is a plan-time
 `valueKeyField` rematches unordered (or differently keyed) rows onto parents. Set it when rematch
 must use a result field instead of list order. When omitted, Mesh matches by list order. Unordered
 rematch needs a **distinct** result key per parent. When several parents share the same
-`valueKeyField` value (for example `$batch.authorId` plus `$batch.locale` while rematching on
-`id`), the upstream must preserve relative order among those same-key rows; Mesh assigns them in
-response order.
+`valueKeyField` value (for example `$batch.authorId` plus `$batch.locale` while rematching on `id`),
+the upstream must preserve relative order among those same-key rows; Mesh assigns them in response
+order.
 
 For `resultSelection`, the root value is the subgraph delegation payload before GraphQL field
 projection. Selection shapes by protocol: [Selection mapping](/v2/guides/selection-mapping).

@@ -62,8 +62,8 @@ disagree on types, fields, or directives. Locally that is <ApiRef name="compose"
 **Validation** checks subgraph SDL and the composed supergraph for syntax errors, conflicting field
 types, and missing directive definitions (such as `@composeDirective` pairs). Running `mesh-compose`
 locally validates the current composition only. Breaking-change checks compare a new schema against
-the one already published, so CI typically runs `hive schema:check` or `rover subgraph check`
-before traffic reaches production. See [Publish to a registry](/v2/registry).
+the one already published, so CI typically runs `hive schema:check` or `rover subgraph check` before
+traffic reaches production. See [Publish to a registry](/v2/registry).
 
 ## Satisfiability check
 

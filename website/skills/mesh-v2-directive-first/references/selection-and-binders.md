@@ -5,13 +5,13 @@ mappings. Trace every binder before renaming GraphQL or wire fields.
 
 ## Core binders
 
-| Binder     | Meaning                                                                                         |
-| ---------- | ----------------------------------------------------------------------------------------------- |
-| `$args`    | Arguments on the GraphQL field being resolved                                                   |
-| `$this`    | Fields already selected on the parent or entity object                                          |
-| `$batch`   | List of parent objects for a batch hop (`@resolveTo` string `args`, or type-level `@connect`)   |
-| `$env`     | Environment values (never print secrets)                                                        |
-| `$context` | Gateway or server context values when configured                                                |
+| Binder     | Meaning                                                                                                                                            |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `$args`    | Arguments on the GraphQL field being resolved                                                                                                      |
+| `$this`    | Fields already selected on the parent or entity object                                                                                             |
+| `$batch`   | List of parent objects for a batch hop (`@resolveTo` string `args`, or type-level `@connect`)                                                      |
+| `$env`     | Environment values (never print secrets)                                                                                                           |
+| `$context` | Gateway or server context values when configured                                                                                                   |
 | `$config`  | Connect source / transport config bag (`{$config...}` in Connect HTTP templates and JSONSelection; other interpolators only if they supply config) |
 
 Path forms: `$args.id`, `$this.TrackId`, `$batch.id`, nested objects and lists per protocol dialect.

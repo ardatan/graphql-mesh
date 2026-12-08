@@ -16,9 +16,9 @@ Omnigraph-generated or hand-written subgraphs.
 
 {/* prettier-ignore-end */}
 
-This is the GraphQL HTTP / Federation peer path. There is no `@connect` emit unless you also author Connect
-fields. Apollo Router Connectors apply only when the **composed** supergraph is Connect-shaped; a
-pure GraphQL-HTTP subgraph is a normal Federation peer.
+This is the GraphQL HTTP / Federation peer path. There is no `@connect` emit unless you also author
+Connect fields. Apollo Router Connectors apply only when the **composed** supergraph is
+Connect-shaped; a pure GraphQL-HTTP subgraph is a normal Federation peer.
 
 | Piece         | Detail                                                       |
 | ------------- | ------------------------------------------------------------ |
@@ -77,8 +77,8 @@ loadGraphQLHTTPSubgraph('users', {
 ```
 
 Mesh Compose treats it as a Federation peer next to `@sql`, Connect, and `@protobuf__rpc` subgraphs.
-See [Music Store Example](/v2/examples/music-store) for multi-protocol composition (swap in a GraphQL
-HTTP source the same way).
+See [Music Store Example](/v2/examples/music-store) for multi-protocol composition (swap in a
+GraphQL HTTP source the same way).
 
 ### SDL file instead of live introspection
 
@@ -116,8 +116,8 @@ GraphQL-HTTP subgraph participates as a standard Federation subgraph. Connect-co
 required only for the subgraphs that Router must execute as Connectors (`@connect` / `@source`).
 
 <Callout type="info">
-  Omnigraph loaders fit REST, SQL, gRPC, and similar sources that emit Mesh / Connect
-  directives. GraphQL HTTP fits when the upstream is already GraphQL.
+  Omnigraph loaders fit REST, SQL, gRPC, and similar sources that emit Mesh / Connect directives.
+  GraphQL HTTP fits when the upstream is already GraphQL.
 </Callout>
 
 ## Related

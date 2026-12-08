@@ -23,13 +23,14 @@ emit and hand-written files. New to these terms? See [Federation terms](/v2/conc
 ## Mesh Compose vs Federation composition
 
 Mesh Compose and Federation composition both produce a
+
 <ConceptRef name="supergraph">supergraph</ConceptRef>, but they start from different inputs.
 
-| | Mesh Compose (`mesh-compose`) | Federation composition (Rover, Hive Console built-in, …) |
-| --- | --- | --- |
-| Inputs | Mesh sources: loader emit (OpenAPI, SQL, gRPC, …) and/or hand-written Mesh / Connect / Federation SDL | Federation subgraph SDL that already describes GraphQL subgraphs |
-| Extra Mesh work | Semantic ById / ByIds stamps, Mesh directive validation, protocol binder rewrites, Connect vs Mesh `@source` handling | Merges Federation types, keys, and join metadata |
-| Typical output | Local supergraph file, or per-subgraph SDL for registry publish / [Serve Subgraph](/v2/serve-subgraph) | Supergraph SDL stored in a schema registry or written by Rover |
+|                 | Mesh Compose (`mesh-compose`)                                                                                         | Federation composition (Rover, Hive Console built-in, …)         |
+| --------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Inputs          | Mesh sources: loader emit (OpenAPI, SQL, gRPC, …) and/or hand-written Mesh / Connect / Federation SDL                 | Federation subgraph SDL that already describes GraphQL subgraphs |
+| Extra Mesh work | Semantic ById / ByIds stamps, Mesh directive validation, protocol binder rewrites, Connect vs Mesh `@source` handling | Merges Federation types, keys, and join metadata                 |
+| Typical output  | Local supergraph file, or per-subgraph SDL for registry publish / [Serve Subgraph](/v2/serve-subgraph)                | Supergraph SDL stored in a schema registry or written by Rover   |
 
 You can use both in one pipeline. Mesh Compose (or a loader) builds Federation-compatible subgraph
 SDL; Hive Console or Rover then compose those subgraphs when you publish. Hive Console runs its own
@@ -49,7 +50,8 @@ Typical `mesh.config.ts`:
   string.
 - Shared options: optional [Transform Subgraph](/v2/transforms) (Automatic or Manual), additional
   type defs, output mode (`graphql` / binary formats as supported).
-- Optional `ignoreSemanticConventions` (see [Semantic conventions](#semantic-conventions-byid--byids)).
+- Optional `ignoreSemanticConventions` (see
+  [Semantic conventions](#semantic-conventions-byid--byids)).
 
 ```ts
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
@@ -109,10 +111,10 @@ join URL is often different from the **upstream** API the Mesh transport or Conn
 
 Mesh Compose keeps the two concerns separate:
 
-| Concern | Where it lives |
-| --- | --- |
+| Concern                                         | Where it lives                                                                            |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Upstream API (REST, SQL, gRPC, HTTP GraphQL, …) | `@transport(location:)` or Connectors `@source(http.baseURL)` from the loader or hand SDL |
-| Gateway-facing subgraph URL | `@join__graph(url:)` |
+| Gateway-facing subgraph URL                     | `@join__graph(url:)`                                                                      |
 
 Optional `subgraphs[].routingUrl` writes the join graph URL. When set, Compose stamps it on
 `@join__graph(url:)` and leaves `@transport(location:)` (or `@source`) as the upstream endpoint.
@@ -140,9 +142,9 @@ upstream. Common cases:
    or a distinct `routingUrl`. Omitting `routingUrl` lets the join URL follow
    `@transport(location:)` / `@source`. You still set `routingUrl` (or publish `--url`) for any
    subgraph you host separately via Serve Subgraph while the rest stays in-process.
-4. **Per subgraph vs defaults.** Set `routingUrl` only on subgraphs whose gateway-facing URL
-   differs from upstream. Leave it unset when join and upstream are the same URL, or when Hive
-   Gateway will execute that subgraph in process from transport / Connect metadata.
+4. **Per subgraph vs defaults.** Set `routingUrl` only on subgraphs whose gateway-facing URL differs
+   from upstream. Leave it unset when join and upstream are the same URL, or when Hive Gateway will
+   execute that subgraph in process from transport / Connect metadata.
 
 ```ts
 import {
@@ -177,8 +179,8 @@ pnpm exec hive-gateway subgraph catalog-subgraph.graphql --port 4001
 # Gateway / Router uses routingUrl; Mesh transport still opens file:chinook.db inside that process
 ```
 
-Without Mesh Compose (Rover overlays, registry publish `--routing-url` / `--url`), the same split
-is owned at publish time. Those overlays do not replace `routingUrl` when you already compose with
+Without Mesh Compose (Rover overlays, registry publish `--routing-url` / `--url`), the same split is
+owned at publish time. Those overlays do not replace `routingUrl` when you already compose with
 Mesh; keep one place as the source of truth for the join URL. Details:
 [buildSubgraphSchema: URL split](/v2/guides/build-subgraph-schema#url-split),
 [Serve Subgraph](/v2/serve-subgraph).

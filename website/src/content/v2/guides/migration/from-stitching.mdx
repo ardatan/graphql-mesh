@@ -31,12 +31,12 @@ background: [Schema Stitching](/v2/concepts/stitching) vs [Federation](/v2/conce
 
 These “merge” / hop ideas are easy to confuse:
 
-| Name                                               | What it is                                                                                         | Use in Mesh?                                                                 |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Stitching `merge: { Type: { fieldName, … } }`      | Programmatic config on `stitchSchemas`                                                             | Maps to SDL `@key` + `@lookup` / Type Merging                                |
-| GraphQL Tools Schema Stitching Directives `@merge` | SDL directive from the **stitching package**                                                       | **No** -- not valid Mesh subgraph SDL                                        |
-| Mesh Type Merging `@merge`                         | Mesh core directive for **list / batch** entry fields ([Directives: @merge](/v2/directives#merge)) | Yes -- only for ByIds-style hops; Federation `@lookup` fits one-object hops  |
-| Federation `@lookup`                               | Spec draft entry field that returns **one** object                                                 | Yes -- default for single-id hops                                            |
+| Name                                               | What it is                                                                                         | Use in Mesh?                                                                |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Stitching `merge: { Type: { fieldName, … } }`      | Programmatic config on `stitchSchemas`                                                             | Maps to SDL `@key` + `@lookup` / Type Merging                               |
+| GraphQL Tools Schema Stitching Directives `@merge` | SDL directive from the **stitching package**                                                       | **No** -- not valid Mesh subgraph SDL                                       |
+| Mesh Type Merging `@merge`                         | Mesh core directive for **list / batch** entry fields ([Directives: @merge](/v2/directives#merge)) | Yes -- only for ByIds-style hops; Federation `@lookup` fits one-object hops |
+| Federation `@lookup`                               | Spec draft entry field that returns **one** object                                                 | Yes -- default for single-id hops                                           |
 
 ## Mapping cheat sheet
 

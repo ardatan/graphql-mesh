@@ -98,8 +98,8 @@ Like Books, you can pass a definition file (`.proto`) plus endpoint, or only `en
 reflection is enabled. Authors in the sample supports reflection; the companion v2 config also pins
 a `.proto` path for reproducible CI.
 
-Protobuf loader emit uses Mesh protocol directives (`@protobuf__rpc`, `@transport`), not Connect. Hive
-Gateway runs `transport-protobuf`. For Apollo Router, serve that slice on Hive Gateway or via
+Protobuf loader emit uses Mesh protocol directives (`@protobuf__rpc`, `@transport`), not Connect.
+Hive Gateway runs `transport-protobuf`. For Apollo Router, serve that slice on Hive Gateway or via
 [Serve Subgraph](/v2/serve-subgraph).
 
 We clean Authors field names later under **Shaping the unified schema**.
@@ -346,7 +346,9 @@ Apply the same idea to `Store.bookSells` and `Sells.book`:
 
 ```ts filename="mesh.config.ts"
 export const composeConfig = defineComposeConfig({
-  subgraphs: [/* Books, Authors, Stores from earlier in this guide -- plus any rename / hide transforms */],
+  subgraphs: [
+    /* Books, Authors, Stores from earlier in this guide -- plus any rename / hide transforms */
+  ],
   additionalTypeDefs: /* GraphQL */ `
     extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
 

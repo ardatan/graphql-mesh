@@ -24,8 +24,8 @@ This guide is the shared mental model. Per-directive args live on the
 | GraphQL -> wire | `args`, `where`, `http`, `set`, ... | Field arguments and parent fields become HTTP / SQL / RPC / doc input |
 | Wire -> GraphQL | `selection`                         | JSON, rows, protobuf fields, or documents become GraphQL fields       |
 
-Both sides use the same binder vocabulary (`$args`, `$this`, ...). Tracing those binders first
-helps when renaming fields or rewriting a mapping. Full variable / `->` method / fallback reference:
+Both sides use the same binder vocabulary (`$args`, `$this`, ...). Tracing those binders first helps
+when renaming fields or rewriting a mapping. Full variable / `->` method / fallback reference:
 [Variables and methods](/v2/guides/interpolation).
 
 ## Binders you will see
@@ -38,9 +38,9 @@ helps when renaming fields or rewriting a mapping. Full variable / `->` method /
 | Path forms | `$args.id`, `$this.TrackId`, nested objects / lists per dialect                      |
 
 Exact operators (`->split`, `->match`, `->get`, ...) are part of **Connect JSONSelection**. SQL /
-Mesh `@mongo__*` and `@protobuf__rpc` binders reuse `$args` / `$this` but not the full JSONSelection expression
-language. See [Variables and methods](/v2/guides/interpolation) for every implemented `->` method,
-`$request.headers` list semantics, and JSONSelection `??` / `?!` / `->match` fallbacks.
+Mesh `@mongo__*` and `@protobuf__rpc` binders reuse `$args` / `$this` but not the full JSONSelection
+expression language. See [Variables and methods](/v2/guides/interpolation) for every implemented
+`->` method, `$request.headers` list semantics, and JSONSelection `??` / `?!` / `->match` fallbacks.
 
 <a id="mesh-string-interpolation" />
 
@@ -138,9 +138,9 @@ Protocol page: [HTTP / REST](/v2/protocols/http-rest).
 
 ## SQL (`where` / `args` + `selection`)
 
-Mesh `@sql` emit uses <DirectiveRef name="sql" /> (kind discriminator: `ROW` / `ROWS` /
-`CONNECTION` / `COUNT` / `INSERT` / `UPDATE` / `DELETE`). Request binders land in `where` /
-structured `args`; column maps land in `selection`. Chinook aliases SQL columns to GraphQL names:
+Mesh `@sql` emit uses <DirectiveRef name="sql" /> (kind discriminator: `ROW` / `ROWS` / `CONNECTION`
+/ `COUNT` / `INSERT` / `UPDATE` / `DELETE`). Request binders land in `where` / structured `args`;
+column maps land in `selection`. Chinook aliases SQL columns to GraphQL names:
 
 {/* prettier-ignore */}
 ```graphql
@@ -243,8 +243,8 @@ types. See [Protobuf / gRPC](/v2/protocols/protobuf) / [Thrift](/v2/protocols/th
    new directive.
 4. After edits, re-compose and re-query (the same practice as
    [Generate-then-edit](/v2/paths/generate-then-edit)).
-5. Entity wiring follows [ById conventions](/v2/compose#semantic-conventions), or
-   `entity: true` / type-level `$this` stamps on the SDL
+5. Entity wiring follows [ById conventions](/v2/compose#semantic-conventions), or `entity: true` /
+   type-level `$this` stamps on the SDL
    ([Entity resolution](/v2/concepts/federation/entity-resolution)).
 
 <Callout type="info">
