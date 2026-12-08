@@ -127,7 +127,7 @@ valid when the upstream has no list/batch endpoint.
 
 Connect `http.queryParams` is an **object mapping** on master (named fields, bare `$args`, null
 omit, repeated arrays; source then connect append). Nested objects must be expanded at compose time
-or use `->jsonStringify()` — runtime deepObject flatten for queryParams is gone.
+or use `->jsonStringify()`. Runtime deepObject flatten for queryParams is gone.
 
 Type-level Connect `$batch` / `batch.maxSize` is the entity-batching path; document and prefer it
 **after** that feature merges. `@resolveTo` `$batch` hops above already work on master.
