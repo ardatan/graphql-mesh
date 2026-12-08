@@ -397,4 +397,118 @@ describe('buildSubgraphSchema', () => {
     expect(arrayResult.errors).toBeUndefined();
     expect(arrayResult.data).toEqual({ hello: 'hi', goodbye: 'bye' });
   });
+
+  it('wires encapsulate @resolveTo so gql namespace resolves without upstream gql field', async () => {
+    // Mesh encapsulate emits:
+    //   Query.gql @resolveTo(sourceFieldName: "__typename")
+    //   gqlQuery.books @resolveTo(..._encapsulated_gql_books) + @meshSource
+    // Subgraph-only serve (no stitch planner) must install local resolvers;
+    // otherwise HTTP wrapSchema forwards `{gql{books…}}` and upstream rejects it.
+    const fetches: string[] = [];
+    const typeDefs = /* GraphQL */ `
+      directive @transport(
+        subgraph: String!
+        kind: String!
+        location: String
+        headers: [[String]]
+        options: TransportOptions
+      ) repeatable on SCHEMA
+      directive @resolveTo(
+        sourceName: String
+        sourceTypeName: String
+        sourceFieldName: String
+        subgraph: String
+      ) on FIELD_DEFINITION
+      directive @meshSource(
+        name: String!
+        type: String
+        subgraph: String!
+      ) repeatable on SCALAR | OBJECT | FIELD_DEFINITION | ARGUMENT_DEFINITION | INTERFACE | UNION | ENUM | ENUM_VALUE | INPUT_OBJECT | INPUT_FIELD_DEFINITION
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
+      directive @composeDirective(name: String) repeatable on SCHEMA
+      directive @inaccessible on FIELD_DEFINITION | OBJECT | INTERFACE | UNION | ARGUMENT_DEFINITION | SCALAR | ENUM | ENUM_VALUE | INPUT_OBJECT | INPUT_FIELD_DEFINITION
+      directive @key(fields: String!, resolvable: Boolean = true) repeatable on OBJECT | INTERFACE
+      directive @shareable repeatable on FIELD_DEFINITION | OBJECT
+
+      schema
+        @transport(kind: "http", subgraph: "GQL", location: "http://upstream/graphql")
+        @link(
+          url: "https://specs.graphql-mesh.dev/core/v0.1"
+          import: ["@resolveTo", "@transport", { name: "@source", as: "@meshSource" }]
+        )
+        @link(
+          url: "https://specs.apollo.dev/federation/v2.6"
+          import: ["@composeDirective", "@inaccessible", "@key", "@shareable"]
+        )
+        @link(url: "https://specs.apollo.dev/link/v1.0")
+        @composeDirective(name: "@resolveTo")
+        @composeDirective(name: "@transport")
+        @composeDirective(name: "@meshSource") {
+        query: Query
+      }
+
+      type Query @shareable {
+        _encapsulated_gql_books: [Book!]!
+          @meshSource(name: "books", type: "[Book!]!", subgraph: "GQL")
+          @inaccessible
+        gql: gqlQuery!
+          @resolveTo(sourceName: "GQL", sourceTypeName: "Query", sourceFieldName: "__typename")
+      }
+
+      type Book @meshSource(name: "Book", subgraph: "GQL") @key(fields: "id") @shareable {
+        id: ID!
+        title: String!
+      }
+
+      type gqlQuery @shareable {
+        books: [Book!]!
+          @meshSource(name: "books", type: "[Book!]!", subgraph: "GQL")
+          @resolveTo(
+            sourceName: "GQL"
+            sourceTypeName: "Query"
+            sourceFieldName: "_encapsulated_gql_books"
+          )
+      }
+
+      scalar TransportOptions
+    `;
+
+    const schema = await buildSubgraphSchema(typeDefs, {
+      fetch: (async (_url: string, init?: { body?: string }) => {
+        fetches.push(String(init?.body ?? ''));
+        return Response.json({
+          data: {
+            books: [
+              { id: '1', title: 'Book 1' },
+              { id: '2', title: 'Book 2' },
+            ],
+          },
+        });
+      }) as any,
+    });
+
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          gql {
+            books {
+              id
+              title
+            }
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      gql: {
+        books: [
+          { id: '1', title: 'Book 1' },
+          { id: '2', title: 'Book 2' },
+        ],
+      },
+    });
+    expect(fetches).toEqual(['{"query":"{books{id title}}"}']);
+  });
 });

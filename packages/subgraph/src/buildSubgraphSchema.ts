@@ -28,6 +28,7 @@ import {
   type ApplyTransportOptions,
   type TransportsOption,
 } from './transports.js';
+import { wireResolveToDirectives } from './wire-resolve-to.js';
 
 /**
  * Mesh subgraph SDL (generated or hand-written), a parsed document, or an
@@ -299,6 +300,10 @@ export function buildSubgraphSchema(
     }
     // Optional pubsub: wire Mesh `@pubsubOperation` / `@pubsubPublish`, or no-op.
     next = wirePubSubDirectives(next, options.pubsub);
+    // Subgraph-only `@resolveTo` (encapsulate namespace / same-schema hops).
+    // Supergraph stitch plans these in the backbone; wrapSchema must not forward
+    // namespace fields like `gql` to upstream.
+    next = wireResolveToDirectives(next);
     // After transports / Mesh `@source` wrap rebuild types, re-apply user
     // `__resolveReference` (public type names) then `@lookup` / `@is`.
     for (const resolvers of resolversList) {
