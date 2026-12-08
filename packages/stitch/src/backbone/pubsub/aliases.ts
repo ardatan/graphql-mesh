@@ -46,15 +46,6 @@ export function decodePubSubPublishKeyAlias(key: string, keyAliasPrefix: string)
   return afterLen.slice(len + 1) || null;
 }
 
-export type PubSubEntityResolutionMap = Map<string, Record<string, SelectionSetNode>>;
-
-export type InjectPubSubPublishKeysResult = {
-  document: DocumentNode;
-  didInject: boolean;
-  keyAliasPrefix: string;
-  typenameAlias: string;
-};
-
 export function mergeFieldSelectionNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
   if (!existing.selectionSet && !incoming.selectionSet) {
     return incoming;

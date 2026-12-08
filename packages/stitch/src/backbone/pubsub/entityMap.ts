@@ -1,4 +1,10 @@
-import type { DocumentNode, GraphQLSchema, SelectionNode, SelectionSetNode } from 'graphql';
+import type {
+  DocumentNode,
+  FieldNode,
+  GraphQLSchema,
+  SelectionNode,
+  SelectionSetNode,
+} from 'graphql';
 import { isAbstractType, isInterfaceType, isObjectType, Kind, visit } from 'graphql';
 import { getDirectiveExtensions, parseSelectionSet } from '@graphql-tools/utils';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
