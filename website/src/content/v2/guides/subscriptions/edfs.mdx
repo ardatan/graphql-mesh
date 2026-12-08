@@ -146,8 +146,9 @@ type Subscription {
 }
 ```
 
-`result` is applied by Hive Gateway. A subgraph served with `buildSubgraphSchema` passes the payload
-through unchanged, so the published payload is the entity itself there.
+Both Hive Gateway and `buildSubgraphSchema` apply `result`. Keep the envelope when `result` is set
+(for example publish `{ "product": { "id": "42" } }` for `result: "product"`). For an unwrapped
+entity payload, omit `result` so the published object is the field value.
 
 ## Dynamic topic: `productUpdated`
 
@@ -188,7 +189,7 @@ type Subscription {
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pubsubTopic` | Topic to listen on. `{$args.id}`, `{$context.*}`, `{$env.*}`, and `{$request.headers.*}` are interpolated ([Variables and methods](/v2/guides/interpolation)) |
 | `filterBy`    | JavaScript expression with `root` (the payload), `args`, `context`, `info`. Only `true` lets an event pass                                                    |
-| `result`      | Path into the payload that becomes the field value. Hive Gateway applies it; `buildSubgraphSchema` does not                                                   |
+| `result`      | Path into the payload that becomes the field value. Applied by Hive Gateway and by `buildSubgraphSchema`                                                      |
 | `subgraph`    | Name stamp added by loaders; hand-written SDL can omit it                                                                                                     |
 
 ## @pubsubPublish

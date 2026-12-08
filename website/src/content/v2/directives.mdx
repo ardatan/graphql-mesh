@@ -456,7 +456,11 @@ When the `args` string references `$batch`, Mesh plans a **batch hop** (one subg
 parents). Using `$this` and `$batch` in the same `args` selection is a plan-time error.
 
 `valueKeyField` rematches unordered (or differently keyed) rows onto parents. Set it when rematch
-must use a result field instead of list order. When omitted, Mesh matches by list order.
+must use a result field instead of list order. When omitted, Mesh matches by list order. Unordered
+rematch needs a **distinct** result key per parent. When several parents share the same
+`valueKeyField` value (for example `$batch.authorId` plus `$batch.locale` while rematching on
+`id`), the upstream must preserve relative order among those same-key rows; Mesh assigns them in
+response order.
 
 For `resultSelection`, the root value is the subgraph delegation payload before GraphQL field
 projection. Selection shapes by protocol: [Selection mapping](/v2/guides/selection-mapping).

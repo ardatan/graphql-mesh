@@ -36,8 +36,8 @@ guidance stays on [Selection mapping](/v2/guides/selection-mapping).
 | JSONSelection                   | `id: $this.authorId`, `$args.ids->first`, `$($.x ?? 0)` | `@graphql-mesh/json-selection` (`applySelection`)               |
 | Connect http / header templates | `GET: "/items/{$args.id}"`                              | Connect resolves `{$...}` exprs, then Mesh string interpolation |
 
-Braced Mesh templates and JSONSelection share variable names (`$args`, `$this`, ...) but **not**
-every operator. `??` / `?!` / `->match` run in JSONSelection only (see [Fallbacks](#fallbacks)).
+Braced Mesh templates and JSONSelection share variable names (`$args`, `$this`, ...) and many
+operators. See [Fallbacks](#fallbacks) for `??` / `?!` / `->match` on both surfaces.
 
 ## Variables
 
@@ -49,19 +49,21 @@ every operator. `??` / `?!` / `->match` run in JSONSelection only (see [Fallback
 | `$env`                     | Environment map                                                                   | Yes                            | Yes                                                                          |                                                                                 |
 | `$request.headers.<name>`  | Incoming client request header **value list**                                     | Yes (`{$request.headers...}`)  | No (not a `lookupVar` root)                                                  | See [Request headers](#request-headers)                                         |
 | `$batch`                   | Batch of parent objects (field projection: `$batch.authorId` / `$batch.id`)       | No                             | Yes on `@resolveTo` string `args` and type-level `@connect` request bindings | See [`$batch`](#batch)                                                          |
-| `$config`                  | Connect source / transport config bag                                             | No                             | Yes in Connect JSONSelection                                                 | Not wired on `@resolveTo` selection vars                                        |
+| `$config`                  | Connect source / transport config bag                                             | Yes in Connect HTTP templates (`{$config...}`) | Yes in Connect JSONSelection                                                 | Needs transport/source `options.config`; not wired on `@resolveTo` / pubsubTopic |
 | `$status`                  | Upstream HTTP status                                                              | No                             | Yes on Connect **response** `selection`                                      | Not in Mesh string interpolation                                                |
 | `$response.headers.<name>` | Upstream response header list (Fetch `Headers.get` wrapped as a one-element list) | No                             | Yes on Connect **response** `selection`                                      | Array form. For a scalar, wrap then peel: `$($response.headers.x-token)->first` |
 
-Not supported in Mesh string interpolation: `$response`, `$status`, `$config`, `$batch`.
+Not supported in general Mesh string interpolation (pubsubTopic / `@resolveTo` object-form args /
+`operationHeaders`): `$response`, `$status`, `$batch`. `$config` is for Connect HTTP templates and
+Connect JSONSelection when the transport supplies `options.config`.
 
 ### Where each variable is valid
 
 - **`@connect` request side** (`http` path / query / headers / body binders): `$args`, `$this`,
-  `$env`, `$context`, and (in braced templates) `$request.headers...`. Type-level entity connectors
-  may use `$batch.<key>` in those bindings (with optional `batch: { maxSize }`). Body / selection
-  JSONSelection also accepts `$config`. Entity response mapping can use `$status` and
-  `$response.headers`.
+  `$env`, `$context`, `$config` (from transport/source `options.config`), and (in braced templates)
+  `$request.headers...`. Type-level entity connectors may use `$batch.<key>` in those bindings
+  (with optional `batch: { maxSize }`). Body / selection JSONSelection also accepts `$config`.
+  Entity response mapping can use `$status` and `$response.headers`.
 - **`@connect` virtual connector** (no `http`): `$args` / `$this` / literals only. `$batch`,
   `$status`, `$response`, and `$root` are rejected.
 - **`@resolveTo` string `args` / `resultSelection`**: `$this`, `$args`, `$context`, `$env`, and
@@ -117,7 +119,8 @@ args: { token: "{$request.headers.authorization->first}" }
 - `$batch.authorId` projects `authorId` from each parent into a list.
 - Mixing `$this` and `$batch` in the same `args` selection is a **plan-time error**.
 - `valueKeyField` rematches unordered results onto parents by a result field. When omitted, Mesh
-  matches by list order.
+  matches by list order. Unordered rematch needs distinct result keys; when several parents share
+  the same key, the upstream must keep relative order among those same-key rows.
 
 **Type-level `@connect`:** `$batch.<key>` in `queryParams`, path, body, or header `value` coalesces
 entity refs into one HTTP request (for example `id: $batch.id` inside `http.queryParams`). A list
@@ -156,12 +159,13 @@ JSONSelection methods are implemented in `@graphql-mesh/json-selection` (`evalPa
 | Method    | Args         | Behavior                                                          |
 | --------- | ------------ | ----------------------------------------------------------------- |
 | `->first` | none         | First element of an array; non-arrays pass through                |
+| `->last`  | none         | Last element of an array; non-arrays pass through                 |
 | `->size`  | none         | `array.length`, object key count, or string length; otherwise `0` |
 | `->slice` | `start,end?` | `Array` / `string` `.slice`                                       |
 
-`->last` is **not** a JSONSelection `evalPath` method. It exists only as a no-arg peel helper
-(`splitArrowMethods` / `applyArrowMethods`) used by Mesh string interpolation for header lists
-(`{$request.headers.x->last}`).
+`->first` / `->last` / `->size` are JSONSelection `evalPath` methods (shared registry in
+`@graphql-mesh/json-selection`). The same no-arg names also peel in braced Mesh string templates
+for header lists (`{$request.headers.x->last}`).
 
 ### String / encode
 
@@ -197,6 +201,7 @@ Examples:
 
 ```text
 $args.ids->first
+$args.ids->last
 $args.ids->size
 $this.reference->split("/")->get(0)
 $->entries->filter(@.key->ne("fixed"))
@@ -207,16 +212,17 @@ $args.enabled->match([true, 1], [false, 0], [@, 0])
 
 ### No-arg peels in string interpolation
 
-For braced templates only, Mesh peels trailing no-arg `->first` / `->last` / `->size` before lookup
+For braced templates, Mesh also peels trailing no-arg `->first` / `->last` / `->size` before lookup
 (same helpers as `@graphql-mesh/json-selection` `arrow-methods`). That is how
-`{$request.headers.x->first}` works without running the full JSONSelection evaluator.
+`{$request.headers.x->first}` works when the rest of the expression does not need the full
+JSONSelection evaluator.
 
 <a id="fallbacks" />
 
 ## Fallbacks
 
-These JSONSelection fallback operators (`@graphql-mesh/json-selection` `applySelection`) apply on
-`@connect` `selection` / `http.body` and `@resolveTo` string `args` / `resultSelection`:
+JSONSelection fallback forms (`@graphql-mesh/json-selection` `applySelection`) on `@connect`
+`selection` / `http.body` and `@resolveTo` string `args` / `resultSelection`:
 
 | Form                            | Meaning                                              |
 | ------------------------------- | ---------------------------------------------------- |
@@ -230,14 +236,12 @@ $($args.limit ?! 10)
 $status->match([200, "ok"], [@, "error"])
 ```
 
-Braced Mesh string templates (`{$args.x}`, `{$env.X}`, `{$request.headers.x->first}` in
-`operationHeaders`, `pubsubTopic`, object-form `args` values, and Connect `http` path / header
-strings) do **not** evaluate `??`, `?!`, or `->match`. When a fallback is required, JSONSelection
-(or GraphQL args / `$env`) can supply the value; braced templates have no local fallback syntax.
-
-Connect `http` path bodies that already contain `->` or `[` are evaluated with `evalPath`, so
-`->match` (and `??` inside `$()`) can appear there when the expression is a Connectors method chain.
-A bare `{$env.API_HOST ?? "localhost"}` without `->` / `[` is not evaluated as JSONSelection.
+Braced Mesh string templates (`{$args.x}`, `{$env.X}`, `{$request.headers.x->first}`, Connect
+`http` path / header strings, `operationHeaders`, `pubsubTopic`, object-form `args` values) evaluate
+`??` / `?!` fallbacks in `@graphql-mesh/string-interpolation` (for example
+`{$env.API_HOST ?? "localhost"}`, `{$args.missing ?? $("unknown")}`). Method chains such as
+`->match` go through the shared JSONSelection `evalPath` registry when the braced expression needs
+them (Connect `http` templates that contain `->` or `[`, and other interpolator selection keys).
 
 ## Legacy syntax map
 

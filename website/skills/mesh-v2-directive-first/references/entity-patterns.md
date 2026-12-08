@@ -33,7 +33,10 @@ type Book @key(fields: "id", resolvable: false) {
 
 ```graphql
 # DO - when contributing fields, keep @key resolvable and define how to load the entity
-type Book @key(fields: "id") {
+# (type-level @connect registers resolveReference; field-level reviews alone does not)
+type Book
+  @key(fields: "id")
+  @connect(source: "reviews", http: { GET: "/books/{$this.id}" }, selection: "id") {
   id: ID!
   reviews: [Review]
     @connect(source: "reviews", http: { GET: "/books/{$this.id}/reviews" }, selection: "id rating")

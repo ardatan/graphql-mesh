@@ -58,9 +58,10 @@ npm i -D @graphql-hive/cli
    even when the input was only a config subgraph name):
 
 ```bash
-mesh-compose --subgraph catalog -o catalog-subgraph.graphql
+pnpm exec mesh-compose --subgraph catalog -o catalog-subgraph.graphql
 # or emit every subgraph in one run:
-mesh-compose --subgraph-all -o subgraphs
+pnpm exec mesh-compose --subgraph-all -o subgraphs
+# (npx mesh-compose … works the same when you prefer npm)
 ```
 
 3. Inspect the subgraph SDL for `@source`, `@connect`, or Federation `v2.14`. If present, confirm

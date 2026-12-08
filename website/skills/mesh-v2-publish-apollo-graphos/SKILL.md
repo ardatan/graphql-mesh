@@ -46,9 +46,10 @@ Check and publish GraphQL Mesh subgraph SDL files to Apollo GraphOS using Rover 
 1. Emit subgraph SDL if any subgraph comes from `mesh.config.ts`:
 
 ```bash
-mesh-compose --subgraph catalog -o catalog-subgraph.graphql
+pnpm exec mesh-compose --subgraph catalog -o catalog-subgraph.graphql
 # or emit every subgraph in one run:
-mesh-compose --subgraph-all -o subgraphs
+pnpm exec mesh-compose --subgraph-all -o subgraphs
+# (npx mesh-compose … works the same when you prefer npm)
 ```
 
 2. Validate Mesh specifics before checking:

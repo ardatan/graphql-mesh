@@ -12,7 +12,7 @@ mappings. Trace every binder before renaming GraphQL or wire fields.
 | `$batch`   | List of parent objects for a batch hop (`@resolveTo` string `args`, or type-level `@connect`)   |
 | `$env`     | Environment values (never print secrets)                                                        |
 | `$context` | Gateway or server context values when configured                                                |
-| `$config`  | Connect source / transport config bag (Connect JSONSelection; not Mesh braced string templates) |
+| `$config`  | Connect source / transport config bag (`{$config...}` in Connect HTTP templates and JSONSelection; other interpolators only if they supply config) |
 
 Path forms: `$args.id`, `$this.TrackId`, `$batch.id`, nested objects and lists per protocol dialect.
 
@@ -75,6 +75,7 @@ Type-level `@connect` can fill an entity one of two ways:
 ```graphql
 # DO - type-level Connect entity batch (one HTTP for many refs; after entity batching lands)
 type Product
+  @key(fields: "id")
   @connect(
     source: "ecom"
     http: {
@@ -91,7 +92,9 @@ type Product
 }
 
 # DO - per-entity fill when the upstream has no list/batch endpoint (works today)
-type Product @connect(source: "ecom", http: { GET: "/products/{$this.id}" }, selection: "id name") {
+type Product
+  @key(fields: "id")
+  @connect(source: "ecom", http: { GET: "/products/{$this.id}" }, selection: "id name") {
   id: ID!
   name: String
 }

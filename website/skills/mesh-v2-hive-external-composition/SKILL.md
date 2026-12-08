@@ -64,8 +64,10 @@ docker run -d \
   `SECRET="$SECRET" PORT=3069 npx mesh-hive-external-composition` (or embed
   `createExternalCompositionHandler` with `server.requestTimeout = 60_000`, or
   `createExternalCompositionServer` from `@graphql-mesh/hive-external-composition/node`).
-- **Cloudflare Workers:** create `src/index.ts` calling `createExternalCompositionHandler` and
-  `wrangler.jsonc` with `"limits": { "cpu_ms": 60000 }`, then run `wrangler secret put SECRET`.
+- **Cloudflare Workers:** create `src/index.ts` calling
+  `createExternalCompositionHandler({ secret, maxBodyBytes })` (pass `maxBodyBytes` here; Workers do
+  not read `MAX_BODY_BYTES`) and `wrangler.jsonc` with `"limits": { "cpu_ms": 60000 }`, then run
+  `wrangler secret put SECRET`.
   Account for Workers limits: Free plan 10 ms CPU is too low (use Workers Paid, 30 s default, set
   `limits.cpu_ms` to at least `60000` for Hive's 60 s timeout), and isolates have a 128 MB memory
   limit (use Docker or Node.js/Bun for very large supergraphs).
