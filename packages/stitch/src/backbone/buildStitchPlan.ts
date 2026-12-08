@@ -1133,10 +1133,32 @@ function shallowMergedNestedSelections(
   return selectionSetOf(next);
 }
 
+function isSkipOrIncludeDirective(d: DirectiveNode): boolean {
+  return d.name.value === 'skip' || d.name.value === 'include';
+}
+
 /** Merge two field nodes that share a response key (union nested selections). */
 function mergeFieldNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
   if (!incoming.selectionSet) {
-    return existing.selectionSet ? existing : incoming;
+    if (existing.selectionSet) {
+      return existing;
+    }
+    // Both leaves: independently gated occurrences (`@include($a)` vs `@include($b)`)
+    // must OR at plan time — GraphQL cannot AND them on one field. Strip the
+    // conflicting gates so the fetch still runs when either occurrence is active.
+    const existingGates = (existing.directives ?? []).filter(isSkipOrIncludeDirective);
+    const incomingGates = (incoming.directives ?? []).filter(isSkipOrIncludeDirective);
+    if (directivesIdentity(existingGates) !== directivesIdentity(incomingGates)) {
+      const nonGates = [
+        ...(existing.directives ?? []).filter(d => !isSkipOrIncludeDirective(d)),
+        ...(incoming.directives ?? []).filter(d => !isSkipOrIncludeDirective(d)),
+      ];
+      return {
+        ...existing,
+        directives: nonGates.length ? nonGates : undefined,
+      };
+    }
+    return existing;
   }
   if (!existing.selectionSet) {
     return incoming;
@@ -1412,16 +1434,29 @@ function expandAbstractSelectionsForSubschema(
     }
   };
 
-  /** Stamp fragment `@include`/`@skip` onto rewritten nested selections. */
+  /**
+   * Re-apply fragment directives after flattening onto a concrete.
+   * Only `@include`/`@skip` are stamped onto fields (valid FIELD locations).
+   * Any other directive stays on an inline fragment wrapping those fields.
+   */
   const withFragmentGates = (
     nested: readonly SelectionNode[],
     gateDirectives: readonly DirectiveNode[] | undefined,
+    concreteName: string,
   ): SelectionNode[] => {
     if (!gateDirectives?.length) {
       return [...nested];
     }
-    return nested.map(n => {
-      if (n.kind === Kind.FIELD || n.kind === Kind.INLINE_FRAGMENT) {
+    const gates = gateDirectives.filter(isSkipOrIncludeDirective);
+    const other = gateDirectives.filter(d => !isSkipOrIncludeDirective(d));
+    const stamped = nested.map(n => {
+      if (n.kind === Kind.FIELD && gates.length) {
+        return {
+          ...n,
+          directives: [...(n.directives ?? []), ...gates],
+        };
+      }
+      if (n.kind === Kind.INLINE_FRAGMENT) {
         return {
           ...n,
           directives: [...(n.directives ?? []), ...gateDirectives],
@@ -1429,6 +1464,26 @@ function expandAbstractSelectionsForSubschema(
       }
       return n;
     });
+    if (!other.length) {
+      return stamped;
+    }
+    const fields = stamped.filter(n => n.kind === Kind.FIELD);
+    const rest = stamped.filter(n => n.kind !== Kind.FIELD);
+    if (!fields.length) {
+      return stamped;
+    }
+    return [
+      ...rest,
+      {
+        kind: Kind.INLINE_FRAGMENT,
+        typeCondition: {
+          kind: Kind.NAMED_TYPE,
+          name: { kind: Kind.NAME, value: concreteName },
+        },
+        directives: other,
+        selectionSet: selectionSetOf(fields),
+      },
+    ];
   };
 
   /** Flatten nested interface/union fragments onto a concrete (Toaster ← WithWarranty). */
@@ -1448,6 +1503,7 @@ function expandAbstractSelectionsForSubschema(
             ...withFragmentGates(
               flattenOntoConcrete(concreteName, sel.selectionSet.selections),
               gates,
+              concreteName,
             ),
           );
           continue;
@@ -1478,6 +1534,7 @@ function expandAbstractSelectionsForSubschema(
               ...withFragmentGates(
                 flattenOntoConcrete(concreteName, sel.selectionSet.selections),
                 gates,
+                concreteName,
               ),
             );
           }
@@ -1492,6 +1549,7 @@ function expandAbstractSelectionsForSubschema(
             ...withFragmentGates(
               flattenOntoConcrete(concreteName, sel.selectionSet.selections),
               gates,
+              concreteName,
             ),
           );
         } else if (cond === parentTypeName) {
@@ -1499,6 +1557,7 @@ function expandAbstractSelectionsForSubschema(
             ...withFragmentGates(
               flattenOntoConcrete(concreteName, sel.selectionSet.selections),
               gates,
+              concreteName,
             ),
           );
         }
@@ -1512,6 +1571,7 @@ function expandAbstractSelectionsForSubschema(
           ...withFragmentGates(
             flattenOntoConcrete(concreteName, fragment.selectionSet.selections),
             gates.length ? gates : undefined,
+            concreteName,
           ),
         );
       }
