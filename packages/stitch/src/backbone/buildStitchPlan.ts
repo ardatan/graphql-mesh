@@ -598,7 +598,7 @@ function shallowEntityBoundarySelections(
             planCtx.fragments,
           )
         ) {
-          inner.push(keyNode);
+          inner.push(mergeKeyFieldForInjection(keyNode, selectionSetOf(inner), planCtx.fragments));
         }
       }
       if (
@@ -632,7 +632,7 @@ function shallowEntityBoundarySelections(
         }
         continue;
       }
-      kept.push(keyNode);
+      kept.push(mergeKeyFieldForInjection(keyNode, ss(), planCtx.fragments));
     }
     if (!hasTypename) {
       kept.unshift(TYPENAME_FIELD);
@@ -673,7 +673,9 @@ function shallowEntityBoundarySelections(
                 planCtx.fragments,
               )
             ) {
-              inner.push(keyNode);
+              inner.push(
+                mergeKeyFieldForInjection(keyNode, selectionSetOf(inner), planCtx.fragments),
+              );
             }
           }
           if (
@@ -794,6 +796,125 @@ function selectionSetHasUnaliasedField(
     }
   }
   return false;
+}
+
+/** Response keys that land on the same object (fields + nested type conditions). */
+function collectObjectResponseKeys(
+  selectionSet: SelectionSetNode,
+  fragments?: Record<string, FragmentDefinitionNode>,
+  seenSpreads?: Set<string>,
+): Set<string> {
+  const names = new Set<string>();
+  const seen = seenSpreads ?? new Set<string>();
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      names.add(sel.alias?.value ?? sel.name.value);
+      continue;
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      for (const n of collectObjectResponseKeys(sel.selectionSet, fragments, seen)) {
+        names.add(n);
+      }
+      continue;
+    }
+    if (sel.kind === Kind.FRAGMENT_SPREAD && fragments) {
+      const name = sel.name.value;
+      if (seen.has(name)) {
+        continue;
+      }
+      const frag = fragments[name];
+      if (!frag) {
+        continue;
+      }
+      seen.add(name);
+      for (const n of collectObjectResponseKeys(frag.selectionSet, fragments, seen)) {
+        names.add(n);
+      }
+    }
+  }
+  return names;
+}
+
+/**
+ * True when response key `keyName` is already used by a *different* field
+ * (e.g. client `upc: name`). Same-field selections (`upc` / `... on Toy { upc }`)
+ * are not collisions.
+ */
+function responseKeyTakenByDifferentField(
+  selectionSet: SelectionSetNode,
+  keyName: string,
+  fragments?: Record<string, FragmentDefinitionNode>,
+  seenSpreads?: Set<string>,
+): boolean {
+  const seen = seenSpreads ?? new Set<string>();
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      const responseKey = sel.alias?.value ?? sel.name.value;
+      if (responseKey === keyName && sel.name.value !== keyName) {
+        return true;
+      }
+      continue;
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      if (responseKeyTakenByDifferentField(sel.selectionSet, keyName, fragments, seen)) {
+        return true;
+      }
+      continue;
+    }
+    if (sel.kind === Kind.FRAGMENT_SPREAD && fragments) {
+      const name = sel.name.value;
+      if (seen.has(name)) {
+        continue;
+      }
+      const frag = fragments[name];
+      if (!frag) {
+        continue;
+      }
+      seen.add(name);
+      if (responseKeyTakenByDifferentField(frag.selectionSet, keyName, fragments, seen)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function allocateStitchKeyResponseName(fieldName: string, usedResponseNames: Set<string>): string {
+  if (!usedResponseNames.has(fieldName)) {
+    usedResponseNames.add(fieldName);
+    return fieldName;
+  }
+  let i = 0;
+  let candidate: string;
+  do {
+    candidate = `__stitch_key_${fieldName}_${i++}`;
+  } while (usedResponseNames.has(candidate));
+  usedResponseNames.add(candidate);
+  return candidate;
+}
+
+/**
+ * Inject a merge-key FieldNode without stealing a client alias response key
+ * (`upc: name` + injected `upc` would both use response key `upc`). Follow-up
+ * hops read `__stitch_key_*` aliases via parentWithStitchKeysAsFields in execute.
+ */
+function mergeKeyFieldForInjection(
+  keyNode: FieldNode,
+  selectionSet: SelectionSetNode,
+  fragments?: Record<string, FragmentDefinitionNode>,
+): FieldNode {
+  if (!responseKeyTakenByDifferentField(selectionSet, keyNode.name.value, fragments)) {
+    return keyNode;
+  }
+  const used = collectObjectResponseKeys(selectionSet, fragments);
+  const responseName = allocateStitchKeyResponseName(keyNode.name.value, used);
+  if (responseName === keyNode.name.value) {
+    return keyNode;
+  }
+  return {
+    ...keyNode,
+    alias: { kind: Kind.NAME, value: responseName },
+  };
 }
 
 /**
@@ -966,7 +1087,7 @@ function shallowMergedNestedSelections(
         (isObjectType(parentType) && parentType.getFields()[key] != null) ||
         (isInterfaceType(parentType) && parentType.getFields()[key] != null)
       ) {
-        next.push(keyNode);
+        next.push(mergeKeyFieldForInjection(keyNode, ss(), planCtx.fragments));
       }
     }
     if (isInterfaceType(parentType) || isUnionType(parentType)) {
@@ -993,7 +1114,9 @@ function shallowMergedNestedSelections(
               planCtx.fragments,
             )
           ) {
-            inner.push(keyNode);
+            inner.push(
+              mergeKeyFieldForInjection(keyNode, selectionSetOf(inner), planCtx.fragments),
+            );
           }
         }
         next[fragIdx] = { ...frag, selectionSet: selectionSetOf(inner) };

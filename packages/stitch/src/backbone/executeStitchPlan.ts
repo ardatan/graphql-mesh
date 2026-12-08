@@ -478,9 +478,10 @@ function representationHash(
   const sub = hopSubschema.name ?? `anon:${entityTypeName}`;
   const withContext = (base: string) =>
     contextIdentity != null && contextIdentity !== '' ? `${base}::ctx:${contextIdentity}` : base;
+  const keyedParent = parentWithStitchKeysAsFields(parent);
   const entry = getBatchedMergeEntry(hopSubschema, entityTypeName);
   if (entry) {
-    const key = entry.key(parent);
+    const key = entry.key(keyedParent);
     if (key == null) {
       return null;
     }
@@ -504,7 +505,7 @@ function representationHash(
       // both yield distinct key fields (not a single `id,region` property).
       for (const part of ss.replace(/[{}]/g, ' ').split(/[\s,]+/)) {
         if (part && part !== '__typename') {
-          keyFields[part] = parent[part];
+          keyFields[part] = keyedParent[part];
         }
       }
     }
@@ -512,7 +513,7 @@ function representationHash(
   }
   if (typeof mergeConfig.args === 'function') {
     try {
-      const args = mergeConfig.args(parent);
+      const args = mergeConfig.args(keyedParent);
       if (args == null) {
         return null;
       }
@@ -522,7 +523,7 @@ function representationHash(
     }
   }
   if (typeof mergeConfig.key === 'function') {
-    const key = mergeConfig.key(parent);
+    const key = mergeConfig.key(keyedParent);
     if (key == null) {
       return null;
     }
@@ -1331,6 +1332,46 @@ function mergeKeyFieldNames(selectionSet: SelectionSetNode | undefined): string[
   return names;
 }
 
+/** `__stitch_key_upc_0` → `upc` (planner alias when client stole the natural response key). */
+const STITCH_KEY_ALIAS_RE = /^__stitch_key_(.+)_(\d+)$/;
+
+function stitchKeyFieldNameFromAlias(alias: string): string | undefined {
+  const m = STITCH_KEY_ALIAS_RE.exec(alias);
+  return m?.[1];
+}
+
+/**
+ * Prefer `__stitch_key_<field>_<n>` over a same-named response key that may hold
+ * a different field (client `upc: name`). Returns `parent` unchanged when unused.
+ * Proxy so classic merge resolvers still write results onto the real parent.
+ */
+function parentWithStitchKeysAsFields(parent: Record<string, any>): Record<string, any> {
+  const overlays = new Map<string, any>();
+  for (const key of Object.keys(parent)) {
+    const fieldName = stitchKeyFieldNameFromAlias(key);
+    if (fieldName != null) {
+      overlays.set(fieldName, parent[key]);
+    }
+  }
+  if (!overlays.size) {
+    return parent;
+  }
+  return new Proxy(parent, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && overlays.has(prop)) {
+        return overlays.get(prop);
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+    has(target, prop) {
+      if (typeof prop === 'string' && overlays.has(prop)) {
+        return true;
+      }
+      return Reflect.has(target, prop);
+    },
+  });
+}
+
 /**
  * True when every merge-key leaf was selected onto `parent` (runtime
  * satisfiability). Explicit `null` counts as present (federation null-keys:
@@ -1339,8 +1380,9 @@ function mergeKeyFieldNames(selectionSet: SelectionSetNode | undefined): string[
  * `email: undefined` and produce a variable error instead of SATISFIABILITY_ERROR.
  */
 function parentHasMergeKeys(parent: Record<string, any>, keyFields: readonly string[]): boolean {
+  const keyed = parentWithStitchKeysAsFields(parent);
   for (const key of keyFields) {
-    if (!(key in parent)) {
+    if (!(key in keyed)) {
       return false;
     }
   }
@@ -1349,8 +1391,9 @@ function parentHasMergeKeys(parent: Record<string, any>, keyFields: readonly str
 
 /** True when any merge-key leaf is explicitly null (null-key entity). */
 function parentHasNullMergeKey(parent: Record<string, any>, keyFields: readonly string[]): boolean {
+  const keyed = parentWithStitchKeysAsFields(parent);
   for (const key of keyFields) {
-    if (key in parent && parent[key] == null) {
+    if (key in keyed && keyed[key] == null) {
       return true;
     }
   }
@@ -1456,7 +1499,7 @@ function emitSatisfiabilityIfUnresolvable(
   // Attribute to client fields only — skip injected merge-key leaves (`email`
   // for a `bio` hop) so the path is `['user','bio']` not `['user','email']`.
   const clientLeaves = leafResponseKeysFromSelection(selectionSet).filter(
-    k => !keyFields.includes(k),
+    k => !keyFields.includes(k) && stitchKeyFieldNameFromAlias(k) == null,
   );
   const targets = clientLeaves.length ? clientLeaves : leafResponseKeysFromSelection(selectionSet);
   for (const leaf of targets) {
@@ -4110,7 +4153,7 @@ function executeFetchNode(
     return handleMaybePromise(
       () =>
         resolver(
-          primary.parent,
+          parentWithStitchKeysAsFields(primary.parent),
           ctx.contextValue,
           info,
           hopSubschema,
@@ -4243,7 +4286,7 @@ function tryExecuteEntitiesBatch(
       anyUnsatisfiable = true;
       continue;
     }
-    const key = keyFn(parents[i]!);
+    const key = keyFn(parentWithStitchKeysAsFields(parents[i]!));
     if (key == null) {
       parentKeyIndex[i] = -1;
       continue;
@@ -5302,7 +5345,7 @@ function projectRepresentations(
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex: number[] = new Array(parents.length);
   for (let i = 0; i < parents.length; i++) {
-    const key = entry.key(parents[i]!);
+    const key = entry.key(parentWithStitchKeysAsFields(parents[i]!));
     if (key == null) {
       parentKeyIndex[i] = -1;
       continue;

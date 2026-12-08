@@ -94,6 +94,7 @@ describe('federation @requires deferral across shared _entities', () => {
         acceptsNewReviews: Boolean @requires(fields: "unitsInStock")
         upc: ID! @external
         unitsInStock: Int @external
+        tag: String
       }
       type Query {
         review(id: ID!): Review
@@ -108,6 +109,7 @@ describe('federation @requires deferral across shared _entities', () => {
         }),
       },
       Product: {
+        tag: (product: { upc?: string }) => `label-${product.upc ?? '?'}`,
         acceptsNewReviews: (product: { unitsInStock?: number }) => {
           reviewsSeenParents.push({ ...product });
           return (product.unitsInStock ?? 0) > 0;
@@ -251,5 +253,44 @@ describe('federation @requires deferral across shared _entities', () => {
       p => p.upc != null && Object.prototype.hasOwnProperty.call(p, 'unitsInStock'),
     );
     expect(acceptsParents.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('keeps real Product upc when the client aliases upc onto another field', async () => {
+    reviewsSeenParents.length = 0;
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query {
+          user(id: "1") {
+            reviews {
+              product {
+                upc: tag
+                acceptsNewReviews
+              }
+            }
+          }
+        }
+      `),
+    });
+
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      user: {
+        reviews: [
+          { product: { upc: 'label-1', acceptsNewReviews: true } },
+          { product: { upc: 'label-2', acceptsNewReviews: false } },
+        ],
+      },
+    });
+    // Follow-up must use identity upc (1/2), not the aliased tag labels.
+    const acceptsParents = reviewsSeenParents.filter(
+      p => p.upc != null && Object.prototype.hasOwnProperty.call(p, 'unitsInStock'),
+    );
+    expect(acceptsParents).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ upc: '1', unitsInStock: 7 }),
+        expect.objectContaining({ upc: '2', unitsInStock: 0 }),
+      ]),
+    );
   });
 });
