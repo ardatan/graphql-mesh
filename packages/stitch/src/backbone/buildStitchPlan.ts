@@ -1336,15 +1336,23 @@ function expandAbstractSelectionsForSubschema(
     return new Set([...(providedFieldNames ?? []), ...typed]);
   };
 
+  const parentTypeForExclusive =
+    subschema.transformedSchema.getType(parentTypeName) ??
+    subschema.schema.getType(parentTypeName) ??
+    gatewaySchema.getType(parentTypeName);
+  const parentIsUnionForExclusive = isUnionType(parentTypeForExclusive);
+
   const pushConcreteFields = (
     concreteName: string,
     fieldSelections: readonly SelectionNode[],
     /** Preserve occurrence `@skip`/`@include` when expanding abstract parents. */
     gateDirectives?: readonly DirectiveNode[],
   ) => {
-    // Multi-candidate shareable path: exclusive concretes stay typename-only.
+    // Multi-candidate shareable path: exclusive union members stay typename-only.
+    // Interface parents are out of scope for this exclusion (partial-union only).
     if (
       multiCandidate &&
+      parentIsUnionForExclusive &&
       !memberPresentOnAllCandidates(parentTypeName, concreteName, candidates) &&
       typePresentOnSubschema(subschema, concreteName)
     ) {
@@ -1360,7 +1368,11 @@ function expandAbstractSelectionsForSubschema(
       });
       return;
     }
-    if (multiCandidate && !memberPresentOnAllCandidates(parentTypeName, concreteName, candidates)) {
+    if (
+      multiCandidate &&
+      parentIsUnionForExclusive &&
+      !memberPresentOnAllCandidates(parentTypeName, concreteName, candidates)
+    ) {
       return;
     }
     const nested = partitionSelectionsForSubschema(
@@ -1634,26 +1646,40 @@ function expandAbstractSelectionsForSubschema(
               }
             }
             if (isInterfaceType(subCond)) {
-              const nested = partitionSelectionsForSubschema(
-                subschema,
-                cond,
-                sel.selectionSet,
-                fragments,
-                planCtx,
-                providedFieldNames,
-                stitchingInfo,
-                gatewaySchema,
-                providesOrigin,
-                candidates,
-              );
-              if (nested.available.length) {
-                available.push({
-                  ...sel,
-                  selectionSet: selectionSetOf(nested.available),
-                });
-              }
-              for (const u of nested.unavailable) {
-                unavailable.push(u);
+              // Multi-candidate under a union: expand local implementers onto
+              // concrete union members so exclusive arms stay typename-only.
+              if (multiCandidate) {
+                for (const concrete of subschema.transformedSchema.getPossibleTypes(subCond)) {
+                  if (!parentSub.getTypes().some(t => t.name === concrete.name)) {
+                    continue;
+                  }
+                  const flattened = flattenOntoConcrete(concrete.name, sel.selectionSet.selections);
+                  if (flattened.length) {
+                    pushConcreteFields(concrete.name, flattened, sel.directives);
+                  }
+                }
+              } else {
+                const nested = partitionSelectionsForSubschema(
+                  subschema,
+                  cond,
+                  sel.selectionSet,
+                  fragments,
+                  planCtx,
+                  providedFieldNames,
+                  stitchingInfo,
+                  gatewaySchema,
+                  providesOrigin,
+                  candidates,
+                );
+                if (nested.available.length) {
+                  available.push({
+                    ...sel,
+                    selectionSet: selectionSetOf(nested.available),
+                  });
+                }
+                for (const u of nested.unavailable) {
+                  unavailable.push(u);
+                }
               }
             } else if (!targets.length) {
               unavailable.push(sel);
@@ -1950,6 +1976,30 @@ function sourceTypeContainsSelectionSet(
   return compositeTypeContainsSelectionSet(type, selectionSet);
 }
 
+function typeConditionAppliesToComposite(
+  type: GraphQLObjectType | GraphQLInterfaceType | GraphQLUnionType,
+  typeConditionName: string,
+): boolean {
+  if (type.name === typeConditionName) {
+    return true;
+  }
+  if (isObjectType(type)) {
+    if (type.getInterfaces().some(i => i.name === typeConditionName)) {
+      return true;
+    }
+    // Object member of a union condition — uncommon for keys, but cheap to check.
+    return false;
+  }
+  if (isInterfaceType(type)) {
+    // Interface implementing another interface is not modeled here; name match above.
+    return false;
+  }
+  if (isUnionType(type)) {
+    return type.getTypes().some(t => t.name === typeConditionName);
+  }
+  return false;
+}
+
 function compositeTypeContainsSelectionSet(
   type: GraphQLObjectType | GraphQLInterfaceType | GraphQLUnionType,
   selectionSet: SelectionSetNode,
@@ -1972,23 +2022,38 @@ function compositeTypeContainsSelectionSet(
           return false;
         }
       }
-    } else if (
-      selection.kind === Kind.INLINE_FRAGMENT &&
-      (selection.typeCondition == null || selection.typeCondition.name.value === type.name)
-    ) {
-      if (!compositeTypeContainsSelectionSet(type, selection.selectionSet)) {
-        return false;
+    } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+      const condName = selection.typeCondition?.name.value;
+      if (condName == null || typeConditionAppliesToComposite(type, condName)) {
+        if (!compositeTypeContainsSelectionSet(type, selection.selectionSet)) {
+          return false;
+        }
       }
+      // Else: typed arm does not apply to this source type — skip it.
     }
   }
   return true;
 }
 
+function subschemaDefinesTypeField(
+  subschema: Subschema,
+  typeName: string,
+  fieldName: string,
+): boolean {
+  const t = subschema.transformedSchema.getType(typeName) ?? subschema.schema.getType(typeName);
+  if (isObjectType(t) || isInterfaceType(t)) {
+    return t.getFields()[fieldName] != null;
+  }
+  return false;
+}
+
 /**
  * Refine shareable-path candidates while descending `parentType.fieldName`.
  *
- * - Non-entity parents: keep `prev` (protects simple partial-union).
- * - `uniqueFields`: collapse to that owner (q4 `bWrapper` → B).
+ * - Non-entity parents: keep `prev` narrowed to schemas that define the field
+ *   (protects simple partial-union; do not re-expand).
+ * - `uniqueFields`: keep locally resolvable incoming candidates; collapse to
+ *   the registered owner only when no local candidate supplies the field.
  * - `nonUniqueFields` under an entity: re-expand to every shareable owner
  *   reachable from `prev` via continue-here or `_entities` targets that the
  *   source can key (q0/q1 `Container.wrapper` / `Wrapper.actions` → {A,B}).
@@ -2001,10 +2066,18 @@ function refinePathCandidates(
 ): Subschema[] {
   const merged = stitchingInfo.mergedTypes[parentTypeName];
   if (!isEntityMergedType(merged)) {
-    return prev.length ? [...prev] : [];
+    if (!prev.length) {
+      return [];
+    }
+    const withField = prev.filter(s => subschemaDefinesTypeField(s, parentTypeName, fieldName));
+    return withField.length ? withField : [...prev];
   }
   const unique = merged.uniqueFields[fieldName];
   if (unique) {
+    const local = prev.filter(s => subschemaDefinesTypeField(s, parentTypeName, fieldName));
+    if (local.length) {
+      return local;
+    }
     return [unique];
   }
   const nonUnique = merged.nonUniqueFields[fieldName];
