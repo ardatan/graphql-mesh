@@ -471,6 +471,46 @@ describe('OData $batch json coalescing', () => {
     expect(byAuth['Bearer tenant-a']).toEqual(['/A', '/C']);
     expect(byAuth['Bearer tenant-b']).toEqual(['/B', '/D']);
   });
+
+  it('aborts outer /$batch only after every per-request AbortSignal aborts', async () => {
+    let batchAbortSignal: AbortSignal | undefined;
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      if (!String(url).includes('/$batch')) {
+        return Response.json({ ok: true });
+      }
+      batchAbortSignal = init?.signal ?? undefined;
+      const parsed = JSON.parse(String(init?.body));
+      return Response.json({
+        responses: parsed.requests.map((req: { id: string }) => ({
+          id: req.id,
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: { ok: true },
+        })),
+      });
+    }) as any;
+
+    const batchFetch = createODataBatchFetch({
+      fetchFn,
+      endpoint: 'https://odata.example.com',
+      batchMode: 'json',
+    });
+    const context = {};
+    const a = new AbortController();
+    const b = new AbortController();
+    await Promise.all([
+      batchFetch('https://odata.example.com/A', { signal: a.signal }, context),
+      batchFetch('https://odata.example.com/B', { signal: b.signal }, context),
+    ]);
+
+    expect(batchAbortSignal).toBeDefined();
+    expect(batchAbortSignal!.aborted).toBe(false);
+    a.abort();
+    // One cancelled client must not kill the shared /$batch; siblings still need results.
+    expect(batchAbortSignal!.aborted).toBe(false);
+    b.abort();
+    expect(batchAbortSignal!.aborted).toBe(true);
+  });
 });
 
 describe('rebuildOpenInputObjects', () => {
