@@ -532,12 +532,7 @@ export function buildPubSubPublishKeyHints(
           let keySet = unionEntityKeySelectionSet(entityResolutionMap.get(concreteName));
           // Prefer concrete keys; when absent, fall back to the abstract return
           // type's declared key (runtime stub uses the same fallback).
-          if (
-            !keySet &&
-            isAbstractType(returnType) &&
-            concreteType &&
-            isObjectType(concreteType)
-          ) {
+          if (!keySet && isAbstractType(returnType) && concreteType && isObjectType(concreteType)) {
             const abstractKeySet = unionEntityKeySelectionSet(
               entityResolutionMap.get(returnType.name),
             );
@@ -967,10 +962,7 @@ export function injectPubSubPublishKeyFields(
                     ? schema.getPossibleTypes(returnType).map(t => t.name)
                     : [returnType.name],
                 ),
-                siteKey: publishFieldHintKey(
-                  parentType?.name ?? '',
-                  node.name.value,
-                ),
+                siteKey: publishFieldHintKey(parentType?.name ?? '', node.name.value),
               };
               markEnclosingAbstractsForTypename();
             }
@@ -1174,9 +1166,14 @@ function materializeAlongOutputType(
       return value;
     }
     const record = value as Record<string, unknown>;
+    const fromAlias = record[ctx.typenameAlias];
+    const fromTypename = record.__typename;
     const typename =
-      (typeof record[ctx.typenameAlias] === 'string' ? record[ctx.typenameAlias] : undefined) ??
-      (typeof record.__typename === 'string' ? record.__typename : undefined);
+      typeof fromAlias === 'string'
+        ? fromAlias
+        : typeof fromTypename === 'string'
+          ? fromTypename
+          : undefined;
     const concrete = typename ? schema.getType(typename) : null;
     if (!concrete || !isObjectType(concrete)) {
       return materializeObjectRecord(record, null, schema, ctx, selections);
@@ -1227,13 +1224,7 @@ function materializeObjectRecord(
     const fieldDef = fields?.[schemaFieldName];
     if (fieldDef) {
       const childSelections = childSelectionsForResponseKey(selections, key, ctx.fragments);
-      out[key] = materializeAlongOutputType(
-        child,
-        schema,
-        fieldDef.type,
-        ctx,
-        childSelections,
-      );
+      out[key] = materializeAlongOutputType(child, schema, fieldDef.type, ctx, childSelections);
     } else {
       // Unknown response key: keep as-is (do not walk opaque bags).
       out[key] = child;
