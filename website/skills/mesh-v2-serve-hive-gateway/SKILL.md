@@ -59,7 +59,7 @@ transports.
      live GraphQL URLs as `--url` for GraphQL / Serve Subgraph peers). If any subgraph uses
      Connectors (`@source` / `@connect`), confirm external composition is registered first via
      `mesh-v2-hive-external-composition` (temporary workaround needed only until Hive Console
-     supports Connectors natively; package and Docker image from PR #9972 are not released yet).
+     supports Connectors natively).
    - **Apollo GraphOS:** ensure subgraphs are published via `mesh-v2-publish-apollo-graphos` with
      `@composeDirective` and matching `directive` definitions on non-Connect Mesh subgraphs (or host
      them via Serve Subgraph and publish their live GraphQL URLs as `--routing-url`).

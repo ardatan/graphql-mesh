@@ -16,11 +16,10 @@ metadata:
 
 ## Process
 
-- [ ] Step 1: Confirm package/image availability (unpublished builds must stop clearly)
-- [ ] Step 2: Collect runtime, public HTTPS base URL, and `SECRET`
-- [ ] Step 3: Deploy the selected runtime behind HTTPS on a standard port for Hive Cloud
-- [ ] Step 4: Register `<base-url>/compose` and `SECRET` in Hive Console; click Test
-- [ ] Step 5: Follow [validation](references/validation.md); use
+- [ ] Step 1: Collect runtime, public HTTPS base URL, and `SECRET`
+- [ ] Step 2: Deploy the selected runtime behind HTTPS on a standard port for Hive Cloud
+- [ ] Step 3: Register `<base-url>/compose` and `SECRET` in Hive Console; click Test
+- [ ] Step 4: Follow [validation](references/validation.md); use
       [troubleshooting](references/troubleshooting.md) on failure
 
 ## Important notices
@@ -29,11 +28,6 @@ metadata:
   until Hive Console supports Connectors natively (including newer Federation versions such as
   Federation v2.14). Once that native support lands, this service is no longer needed and Hive
   Console will compose Mesh supergraphs directly.
-- **Release status:** `@graphql-mesh/hive-external-composition` and
-  `ghcr.io/ardatan/mesh-hive-external-composition` are introduced in PR #9972
-  (`https://github.com/ardatan/graphql-mesh/pull/9972`) and are **not released yet** on npm or GHCR.
-  Check registry availability before running `npm install` or `docker pull`; stop and report clearly
-  if still unpublished instead of faking an install.
 
 ## Goal
 
@@ -54,10 +48,7 @@ WebCrypto) and register its `/compose` URL and signature secret in Hive Console.
 
 ## Ordered steps
 
-1. Verify whether `@graphql-mesh/hive-external-composition` or
-   `ghcr.io/ardatan/mesh-hive-external-composition` is published. If unpublished, stop and inform
-   the user.
-2. Set up the selected runtime:
+1. Set up the selected runtime:
    - **Docker:**
 
 ```bash
@@ -88,9 +79,9 @@ docker run -d \
   `handler.fetch` (preserve original signed bytes; do not re-serialize `req.body`). For Cloud Run,
   deploy `ghcr.io/ardatan/mesh-hive-external-composition:latest` on port `3069` with `SECRET`.
 
-3. Put the service behind HTTPS on a public hostname and standard port (`443` or `80`) for Hive
+2. Put the service behind HTTPS on a public hostname and standard port (`443` or `80`) for Hive
    Cloud.
-4. Register in Hive Console:
+3. Register in Hive Console:
    - Open the Federation project -> **Settings -> External Composition**.
    - Enter `<base-url>/compose` (must end in `/compose`).
    - Enter the exact `SECRET` value used by the service.
@@ -98,7 +89,6 @@ docker run -d \
 
 ## ALWAYS / NEVER / PREFER
 
-- ALWAYS stop clearly when the package or image is unpublished
 - ALWAYS keep `SECRET` in env or a secret manager
 - NEVER print, echo, log, or commit `SECRET` or any Hive token
 - NEVER hardcode `SECRET` in `wrangler.jsonc`, Dockerfiles, source files, or git commits

@@ -67,8 +67,7 @@ subgraph endpoint:
   (`rover subgraph publish "$APOLLO_GRAPH_REF" --name <name> --schema <file> --routing-url <liveUrl>`).
 - **Hive Console:** if Connectors are present, confirm external composition is configured first via
   `mesh-v2-hive-external-composition` (temporary workaround until Hive Console supports Connectors
-  natively; package and Docker image from PR #9972 are not released yet). Publish with
-  `hive schema:publish --service <name> --url "<liveUrl>" <file>`.
+  natively). Publish with `hive schema:publish --service <name> --url "<liveUrl>" <file>`.
 - **Local file:** set `routingUrl: '<liveUrl>'` on each subgraph in `mesh.config.ts` and run
   `mesh-compose -o supergraph.graphql`.
 

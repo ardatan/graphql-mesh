@@ -16,13 +16,6 @@ import { ApiRef, ConceptRef } from '../../../../components/v2-directive-ref'
   Console will compose Mesh supergraphs directly.
 </Callout>
 
-<Callout type="info">
-  **Release status:** The `@graphql-mesh/hive-external-composition` package and the
-  `ghcr.io/ardatan/mesh-hive-external-composition` Docker image are introduced in [PR
-  #9972](https://github.com/ardatan/graphql-mesh/pull/9972) and are **not released yet** on npm or
-  GHCR.
-</Callout>
-
 {/* prettier-ignore-start */}
 
 <ApiRef name="hive-console" />
@@ -58,8 +51,8 @@ Cloud Functions / Cloud Run.
 
 ## Deploy with Docker
 
-Multi-arch image (`linux/amd64` and `linux/arm64`): `ghcr.io/ardatan/mesh-hive-external-composition`
-(not released yet).
+Multi-arch image (`linux/amd64` and `linux/arm64`):
+`ghcr.io/ardatan/mesh-hive-external-composition`.
 
 ```bash
 export SECRET="$(openssl rand -hex 32)"
@@ -80,7 +73,7 @@ curl http://localhost:3069/health
 
 ## Deploy with npm (Node.js)
 
-Install the package alongside `graphql` (not released yet):
+Install the package alongside `graphql`:
 
 ```sh npm2yarn
 npm install @graphql-mesh/hive-external-composition graphql
