@@ -201,13 +201,12 @@ export const handleFederationSupergraph = function ({
     }
     return subgraph;
   }
-  // @pubsubPublish: wrap the backbone executor with plan-owned publish
-  // (descriptor + callback). Do not mapSchema Mutation fields.
+  // @pubsubPublish: attach STITCH_PUBLISH_RESULT; plan/execute owns inject,
+  // publish, and strip. Do not mapSchema Mutation fields.
   // getBackboneExecutorBySchema is memoize1 and always returns an Executor.
   const executor = wrapExecutorWithPubsubPublish(
     executableUnifiedGraph,
     getBackboneExecutorBySchema(executableUnifiedGraph),
-    { backbonePlanPublish: true },
   );
 
   return {

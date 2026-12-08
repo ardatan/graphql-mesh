@@ -33,8 +33,11 @@ async function connectNats() {
   return {
     nats,
     async [Symbol.asyncDispose]() {
-      await nats.flush();
-      await nats.close();
+      try {
+        await nats.flush();
+      } finally {
+        await nats.close();
+      }
     },
   };
 }

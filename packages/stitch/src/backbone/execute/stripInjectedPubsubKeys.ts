@@ -76,6 +76,7 @@ export function stripInjectedPubSubKeys<T>(
         keyAliasPrefix,
         typenameAlias,
         fragments,
+        new Set(),
       ) as T;
     }
   }
@@ -85,6 +86,36 @@ export function stripInjectedPubSubKeys<T>(
 
 function isInjectedKey(key: string, keyAliasPrefix: string, typenameAlias: string): boolean {
   return key === typenameAlias || key.startsWith(keyAliasPrefix);
+}
+
+/**
+ * Keep stitch execution annotations (subschema stamps, local-leaf markers,
+ * non-enumerable runtime typename) when cloning a response object for cleanup.
+ */
+function copyExecutionAnnotations(
+  from: object,
+  to: object,
+  keyAliasPrefix: string,
+  typenameAlias: string,
+) {
+  for (const sym of Object.getOwnPropertySymbols(from)) {
+    const desc = Object.getOwnPropertyDescriptor(from, sym);
+    if (desc) {
+      Object.defineProperty(to, sym, desc);
+    }
+  }
+  for (const key of Object.getOwnPropertyNames(from)) {
+    if (Object.prototype.propertyIsEnumerable.call(from, key)) {
+      continue;
+    }
+    if (isInjectedKey(key, keyAliasPrefix, typenameAlias)) {
+      continue;
+    }
+    const desc = Object.getOwnPropertyDescriptor(from, key);
+    if (desc) {
+      Object.defineProperty(to, key, desc);
+    }
+  }
 }
 
 function walkAllPlainObjects(
@@ -104,6 +135,7 @@ function walkAllPlainObjects(
   }
   const record = value as Record<string, unknown>;
   const cleaned: Record<string, unknown> = {};
+  copyExecutionAnnotations(record, cleaned, keyAliasPrefix, typenameAlias);
   for (const key of Object.keys(record)) {
     if (isInjectedKey(key, keyAliasPrefix, typenameAlias)) {
       continue;
@@ -139,6 +171,9 @@ function asStripParent(type: unknown): StripParentType | null {
  * has no runtime typename: injected keys are still dropped, and typed inline
  * fragments / fragment spreads continue so nested publish aliases are removed
  * without walking opaque custom scalar leaves.
+ *
+ * `visitedFragments` is per response object so overlapping spreads do not
+ * explode; each child object / list item starts a fresh set.
  */
 function stripAlongSelection(
   value: unknown,
@@ -148,6 +183,7 @@ function stripAlongSelection(
   keyAliasPrefix: string,
   typenameAlias: string,
   fragments: Record<string, FragmentDefinitionNode>,
+  visitedFragments: Set<string>,
 ): unknown {
   if (Array.isArray(value)) {
     return value.map(entry =>
@@ -159,6 +195,7 @@ function stripAlongSelection(
         keyAliasPrefix,
         typenameAlias,
         fragments,
+        new Set(),
       ),
     );
   }
@@ -171,6 +208,7 @@ function stripAlongSelection(
   }
   const record = value as Record<string, unknown>;
   const cleaned: Record<string, unknown> = {};
+  copyExecutionAnnotations(record, cleaned, keyAliasPrefix, typenameAlias);
 
   for (const key of Object.keys(record)) {
     if (isInjectedKey(key, keyAliasPrefix, typenameAlias)) {
@@ -181,7 +219,12 @@ function stripAlongSelection(
 
   for (const selection of selections) {
     if (selection.kind === Kind.FRAGMENT_SPREAD) {
-      const frag = fragments[selection.name.value];
+      const fragName = selection.name.value;
+      if (visitedFragments.has(fragName)) {
+        continue;
+      }
+      visitedFragments.add(fragName);
+      const frag = fragments[fragName];
       if (!frag?.selectionSet) {
         continue;
       }
@@ -195,9 +238,11 @@ function stripAlongSelection(
         keyAliasPrefix,
         typenameAlias,
         fragments,
+        visitedFragments,
       );
       if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
         Object.assign(cleaned, nested);
+        copyExecutionAnnotations(nested, cleaned, keyAliasPrefix, typenameAlias);
       }
       continue;
     }
@@ -212,9 +257,11 @@ function stripAlongSelection(
         keyAliasPrefix,
         typenameAlias,
         fragments,
+        visitedFragments,
       );
       if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
         Object.assign(cleaned, nested);
+        copyExecutionAnnotations(nested, cleaned, keyAliasPrefix, typenameAlias);
       }
       continue;
     }
@@ -300,6 +347,7 @@ function stripValueForOutputType(
         keyAliasPrefix,
         typenameAlias,
         fragments,
+        new Set(),
       );
     }
     // No runtime typename: interfaces still expose shared fields; unions rely
@@ -313,6 +361,7 @@ function stripValueForOutputType(
       keyAliasPrefix,
       typenameAlias,
       fragments,
+      new Set(),
     );
   }
   if (isObjectType(nullable)) {
@@ -327,6 +376,7 @@ function stripValueForOutputType(
       keyAliasPrefix,
       typenameAlias,
       fragments,
+      new Set(),
     );
   }
   return value;

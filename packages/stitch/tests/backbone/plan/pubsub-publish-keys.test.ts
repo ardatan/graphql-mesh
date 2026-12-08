@@ -120,6 +120,70 @@ describe('pubsub publish key helpers', () => {
     });
   });
 
+  it('keeps custom scalar JSON opaque during materialization', () => {
+    const prefix = PUBSUB_PUBLISH_KEY_ALIAS_PREFIX;
+    const injectedAlias = encodePubSubPublishKeyAlias(prefix, 'Product', 'id');
+    const businessKey = injectedAlias;
+    const materialized = materializeInjectedPubSubKeys(
+      {
+        name: 'Gadget',
+        [injectedAlias]: '7',
+        meta: {
+          id: 'business-id',
+          [businessKey]: 'business-value',
+        },
+      },
+      prefix,
+      PUBSUB_PUBLISH_TYPENAME_ALIAS,
+    ) as Record<string, unknown>;
+
+    expect(materialized.id).toBe('7');
+    expect(materialized.meta).toEqual({
+      id: 'business-id',
+      [businessKey]: 'business-value',
+    });
+  });
+
+  it('preserves execution symbol annotations while stripping inject aliases', () => {
+    const injectedAlias = productIdAlias();
+    const marker = Symbol('object-subschema');
+    const data = {
+      createProduct: Object.assign(
+        {
+          name: 'Gadget',
+          [injectedAlias]: '7',
+        },
+        {},
+      ),
+    };
+    Object.defineProperty(data.createProduct, marker, {
+      value: 'subgraph-a',
+      enumerable: false,
+      configurable: true,
+    });
+    const schema = buildSchema(federationKeySdl, { assumeValid: true });
+    const document = parse(/* GraphQL */ `
+      mutation {
+        createProduct(name: "Gadget") {
+          name
+        }
+      }
+    `);
+    const stripped = stripInjectedPubSubKeys(data, {
+      didInject: true,
+      schema,
+      document,
+    }) as typeof data;
+    expect(stripped).toEqual({
+      createProduct: {
+        name: 'Gadget',
+      },
+    });
+    expect(Object.getOwnPropertyDescriptor(stripped.createProduct, marker)?.value).toBe(
+      'subgraph-a',
+    );
+  });
+
   it('decodes length-prefixed aliases when the type name ends with underscore', () => {
     const prefix = PUBSUB_PUBLISH_KEY_ALIAS_PREFIX;
     const alias = encodePubSubPublishKeyAlias(prefix, 'Product_', 'id');

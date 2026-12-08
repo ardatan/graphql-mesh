@@ -12,17 +12,15 @@ import {
   getOperationAST,
   isAbstractType,
   isInterfaceType,
+  isLeafType,
   isObjectType,
+  isRequiredArgument,
   Kind,
   TypeInfo,
   visit,
   visitWithTypeInfo,
 } from 'graphql';
-import {
-  getDirectiveExtensions,
-  parseSelectionSet,
-  type ExecutionRequest,
-} from '@graphql-tools/utils';
+import { getDirectiveExtensions, parseSelectionSet } from '@graphql-tools/utils';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 
 /** Prefixed response keys injected for gateway `@pubsubPublish` key hydration. */
@@ -433,9 +431,21 @@ export function buildPubSubPublishKeyHints(
             const concreteType = schema.getType(concreteName);
             const concreteFields =
               concreteType && 'getFields' in concreteType ? concreteType.getFields() : null;
+            // Only inject argument-free leaf sources. Composites need a
+            // subselection (entity keys cover those); required-arg leaves would
+            // fail the mutation fetch if synthesized bare.
             const validExtras = concreteFields
-              ? extras.filter(name => concreteFields[name] != null)
-              : extras;
+              ? extras.filter(name => {
+                  const field = concreteFields[name];
+                  if (!field || !('args' in field)) {
+                    return false;
+                  }
+                  if (field.args.some(arg => isRequiredArgument(arg))) {
+                    return false;
+                  }
+                  return isLeafType(getNamedType(field.type));
+                })
+              : [];
             if (validExtras.length) {
               const prev = extraFieldsByReturnType.get(concreteName) ?? [];
               extraFieldsByReturnType.set(concreteName, [...new Set([...prev, ...validExtras])]);
@@ -855,17 +865,33 @@ export function injectPubSubPublishKeyFields(
   };
 }
 
+/** True when `rest` after the alias prefix is a length-prefixed top-level key. */
+function isTopLevelStyleAliasRest(rest: string): boolean {
+  const firstSep = rest.indexOf('_');
+  if (firstSep <= 0) {
+    return false;
+  }
+  return /^\d+$/.test(rest.slice(0, firstSep));
+}
+
 /**
  * Copy injected aliased key fields onto their GraphQL field names so publish
  * projection / JSONSelection can read them as normal leaves.
+ *
+ * Nested plain objects without nested-style inject aliases are treated as
+ * opaque (custom scalar JSON): top-level-style aliases inside them are not
+ * decoded, so business keys that collide with the alias prefix stay intact.
  */
 export function materializeInjectedPubSubKeys(
   value: unknown,
   keyAliasPrefix: string,
   typenameAlias: string,
+  depth = 0,
 ): unknown {
   if (Array.isArray(value)) {
-    return value.map(entry => materializeInjectedPubSubKeys(entry, keyAliasPrefix, typenameAlias));
+    return value.map(entry =>
+      materializeInjectedPubSubKeys(entry, keyAliasPrefix, typenameAlias, depth),
+    );
   }
   if (typeof value !== 'object' || value == null) {
     return value;
@@ -877,7 +903,32 @@ export function materializeInjectedPubSubKeys(
   const record = value as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(record)) {
-    out[key] = materializeInjectedPubSubKeys(record[key], keyAliasPrefix, typenameAlias);
+    const child = record[key];
+    if (
+      depth > 0 &&
+      child &&
+      typeof child === 'object' &&
+      !Array.isArray(child) &&
+      (Object.getPrototypeOf(child) == null || Object.getPrototypeOf(child) === Object.prototype)
+    ) {
+      const childRec = child as Record<string, unknown>;
+      const hasNestedInject = Object.keys(childRec).some(k => {
+        if (k === typenameAlias) {
+          return true;
+        }
+        if (!k.startsWith(keyAliasPrefix)) {
+          return false;
+        }
+        // Nested inject uses `__prefix__field`; length-prefixed keys inside a
+        // scalar object are business data, not gateway injects.
+        return !isTopLevelStyleAliasRest(k.slice(keyAliasPrefix.length));
+      });
+      if (!hasNestedInject) {
+        out[key] = child;
+        continue;
+      }
+    }
+    out[key] = materializeInjectedPubSubKeys(child, keyAliasPrefix, typenameAlias, depth + 1);
   }
   // Prefer the gateway-injected typename over a client response alias that
   // reuses the `__typename` response key (for example `__typename: id`).
@@ -886,6 +937,11 @@ export function materializeInjectedPubSubKeys(
   }
   for (const key of Object.keys(record)) {
     if (!key.startsWith(keyAliasPrefix)) {
+      continue;
+    }
+    const rest = key.slice(keyAliasPrefix.length);
+    // Inside nested GraphQL objects only decode nested-style aliases.
+    if (depth > 0 && isTopLevelStyleAliasRest(rest)) {
       continue;
     }
     const fieldName = decodePubSubPublishKeyAlias(key, keyAliasPrefix);
@@ -1006,89 +1062,6 @@ function projectSelectionSetLocal(data: unknown, selectionSet: SelectionSetNode)
     }
   }
   return projected;
-}
-
-function mutationDocumentHasDeferOrStream(
-  document: DocumentNode,
-  operationName?: string | null,
-): boolean {
-  const operation = getOperationAST(document, operationName ?? undefined);
-  if (!operation || operation.operation !== 'mutation') {
-    return false;
-  }
-  const fragments = new Map<string, FragmentDefinitionNode>();
-  for (const def of document.definitions) {
-    if (def.kind === Kind.FRAGMENT_DEFINITION) {
-      fragments.set(def.name.value, def);
-    }
-  }
-  const visitedFrags = new Set<string>();
-  const stack = [...operation.selectionSet.selections];
-  const hasIncremental = (directives: readonly { name: { value: string } }[] | undefined) =>
-    directives?.some(d => d.name.value === 'defer' || d.name.value === 'stream') === true;
-  if (hasIncremental(operation.directives)) {
-    return true;
-  }
-  while (stack.length) {
-    const sel = stack.pop()!;
-    if (hasIncremental('directives' in sel ? sel.directives : undefined)) {
-      return true;
-    }
-    if ((sel.kind === Kind.FIELD || sel.kind === Kind.INLINE_FRAGMENT) && sel.selectionSet) {
-      stack.push(...sel.selectionSet.selections);
-    } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
-      const name = sel.name.value;
-      if (visitedFrags.has(name)) {
-        continue;
-      }
-      visitedFrags.add(name);
-      const frag = fragments.get(name);
-      if (frag) {
-        if (hasIncremental(frag.directives)) {
-          return true;
-        }
-        stack.push(...frag.selectionSet.selections);
-      }
-    }
-  }
-  return false;
-}
-
-export function preparePubSubPublishRequest(
-  schema: GraphQLSchema,
-  request: ExecutionRequest,
-  entityResolutionMap: PubSubEntityResolutionMap,
-): {
-  request: ExecutionRequest;
-  inject: InjectPubSubPublishKeysResult;
-} {
-  // Skip key injection for incremental mutations: the wrapper returns
-  // AsyncIterable results without stripping, so aliases would leak to clients.
-  if (mutationDocumentHasDeferOrStream(request.document, request.operationName)) {
-    return {
-      request,
-      inject: {
-        document: request.document,
-        didInject: false,
-        keyAliasPrefix: PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
-        typenameAlias: PUBSUB_PUBLISH_TYPENAME_ALIAS,
-      },
-    };
-  }
-  const hints = buildPubSubPublishKeyHints(schema, entityResolutionMap);
-  const inject = injectPubSubPublishKeyFields(
-    request.document,
-    schema,
-    hints,
-    request.operationName,
-  );
-  if (!inject.didInject) {
-    return { request, inject };
-  }
-  return {
-    request: { ...request, document: inject.document },
-    inject,
-  };
 }
 
 export { topLevelFieldNames };

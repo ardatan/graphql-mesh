@@ -1,10 +1,6 @@
-import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
+import type { ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import {
-  STITCH_PUBLISH_DONE,
-  STITCH_PUBLISH_RESULT,
-  type StitchPublishResultFn,
-} from '../plan/pubsubPublishPlan.js';
+import { STITCH_PUBLISH_RESULT, type StitchPublishResultFn } from '../plan/pubsubPublishPlan.js';
 import type { BackboneExecutionContext, StitchPlan } from '../types.js';
 import { stripInjectedPubSubKeys } from './stripInjectedPubsubKeys.js';
 
@@ -59,25 +55,5 @@ export function runStitchPlanPublish(
       }),
     afterPublish,
     afterPublish,
-  );
-}
-
-/** Mark an ExecutionResult so fusion wrap skips legacy publish/strip. */
-export function markStitchPublishDone(result: ExecutionResult): ExecutionResult {
-  Object.defineProperty(result, STITCH_PUBLISH_DONE, {
-    value: true,
-    enumerable: false,
-    configurable: true,
-    writable: true,
-  });
-  return result;
-}
-
-export function isStitchPublishDone(result: unknown): boolean {
-  return (
-    result != null &&
-    typeof result === 'object' &&
-    STITCH_PUBLISH_DONE in (result as object) &&
-    (result as Record<symbol, unknown>)[STITCH_PUBLISH_DONE] === true
   );
 }

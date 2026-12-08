@@ -26,12 +26,6 @@ import {
  */
 export const STITCH_PUBLISH_RESULT = Symbol.for('graphql-tools.stitch.publishResult');
 
-/**
- * Result flag: backbone already published + stripped injected aliases.
- * Fusion wrap skips its legacy handleResult path when this is set.
- */
-export const STITCH_PUBLISH_DONE = Symbol.for('graphql-tools.stitch.publishDone');
-
 export type StitchPublishResultArgs = {
   schema: GraphQLSchema;
   data: Record<string, unknown>;

@@ -67,7 +67,7 @@ import {
   stableStringifyContext,
 } from './contextArguments.js';
 import { defineDataProperty } from './execute/hydrateEventPayload.js';
-import { markStitchPublishDone, runStitchPlanPublish } from './execute/pubsubPublish.js';
+import { runStitchPlanPublish } from './execute/pubsubPublish.js';
 import { planHasActiveConcreteResolveToWrite } from './execute/resolveTo/activeConcreteHop.js';
 import { executeResolveToBatchFetch } from './execute/resolveTo/batch/index.js';
 import { executeSubscription, findRootSubscription } from './execute/resolveTo/subscription.js';
@@ -5683,13 +5683,7 @@ export function executeStitchPlan(
     () =>
       handleMaybePromise(
         () => runStitchPlanPublish(plan, ctx, request),
-        () => {
-          const result = finalizeRootResult(ctx);
-          if (plan.publish) {
-            markStitchPublishDone(result);
-          }
-          return result;
-        },
+        () => finalizeRootResult(ctx),
       ),
     undefined,
     () => {

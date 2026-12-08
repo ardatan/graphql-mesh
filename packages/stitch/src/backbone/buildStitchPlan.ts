@@ -45,6 +45,10 @@ import {
 } from './contextArguments.js';
 import { isLocalField } from './localFields.js';
 import { getBatchedMergeEntry, inferMergeArgName } from './mergeEntry.js';
+import {
+  PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
+  PUBSUB_PUBLISH_TYPENAME_ALIAS,
+} from './plan/pubsubPublishKeys.js';
 import { prepareMutationPubSubPublishPlan } from './plan/pubsubPublishPlan.js';
 import {
   argsFromFieldArgTemplates,
@@ -5992,7 +5996,26 @@ function planRootField(
   let usedPartitions = meaningful.length ? meaningful : contributing;
 
   // Prefer owners that cover more of the client selection (override / provides).
-  usedPartitions.sort((a, b) => b.available.length - a.available.length);
+  // Ignore gateway `@pubsubPublish` inject aliases so key hydration cannot
+  // change which mutation owner wins a shared-root tie.
+  const clientCoveredCount = (sels: readonly SelectionNode[]) =>
+    sels.filter(sel => {
+      if (sel.kind !== Kind.FIELD) {
+        return true;
+      }
+      const key = sel.alias?.value ?? sel.name.value;
+      if (key.startsWith(PUBSUB_PUBLISH_KEY_ALIAS_PREFIX)) {
+        return false;
+      }
+      if (
+        key === PUBSUB_PUBLISH_TYPENAME_ALIAS ||
+        key.startsWith(`${PUBSUB_PUBLISH_TYPENAME_ALIAS}_`)
+      ) {
+        return false;
+      }
+      return true;
+    }).length;
+  usedPartitions.sort((a, b) => clientCoveredCount(b.available) - clientCoveredCount(a.available));
 
   // Mutations must not fan out to every declared owner (addCategory on A+B would
   // run twice). Keep the single best-covering subgraph.
