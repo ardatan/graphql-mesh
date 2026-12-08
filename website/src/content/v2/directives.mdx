@@ -365,18 +365,23 @@ explicit `argsExpr`, more than one argument, a non-Query field, a dotted or non-
 an input-object `keyArg` without `keyField`. Connect / protocol `entity: true` remains the loader
 path for HTTP/REST and protocol subgraphs.
 
+`@merge` sits on the **entry field itself** (not a from-to hop like `@resolveTo`). Authors still
+name `keyField` (which entity field is the merge key) and `keyArg` (which argument on this field
+receives those keys). That is not replaced by `@resolveTo`'s `subgraph` / `coordinate` / `args`
+triad.
+
 **Import**
 
 ```graphql
 extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@merge"])
 ```
 
-| Arg        | Meaning                                                    |
-| ---------- | ---------------------------------------------------------- |
-| `subgraph` | Owning subgraph name                                       |
-| `keyField` | Entity key field on the type (e.g. `id`)                   |
-| `keyArg`   | Query argument that carries that key (e.g. `ids`)          |
-| `argsExpr` | Optional richer arg expression when `keyArg` is not enough |
+| Arg        | Meaning                                                         |
+| ---------- | --------------------------------------------------------------- |
+| `subgraph` | Owning subgraph name                                            |
+| `keyField` | Entity key field on the type (e.g. `id`)                        |
+| `keyArg`   | Argument on this entry field that carries that key (e.g. `ids`) |
+| `argsExpr` | Optional richer arg expression when `keyArg` is not enough      |
 
 ### Scenario: list / batch ByIds hop
 
@@ -426,14 +431,16 @@ extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@
 | `subgraph`             | Target subgraph name (preferred; classic alias `sourceName`)                                                                     |
 | `coordinate`           | Target field as plain `Type.field` (preferred; classic aliases `sourceTypeName` + `sourceFieldName`)                             |
 | `args`                 | String [JSONSelection](#resolveTo-jsonSelection) mapping into the target field arguments (preferred; classic alias `sourceArgs`) |
-| `valueKeyField`        | Batch hops: field on each returned row used to match parents (order match when omitted)                                          |
+| `valueKeyField`        | Batch hops only: result field used to rematch rows onto parents (see note below)                                                 |
 | `resultSelection`      | JSONSelection mapping the subgraph response onto this field (Connectors-style response `selection`)                              |
 | `requiredSelectionSet` | Optional. Parent selection Mesh must fetch before the hop when inference is not enough (see note below)                          |
 | `pubsubTopic`          | Subscription / webhook wiring without a subgraph target                                                                          |
 | `filterBy`             | Optional JS expression for pubsub payloads (`root`, `args`, `context`, `info`; must be `true`)                                   |
 
-Do not set a preferred name together with its classic alias (`subgraph` with `sourceName`,
-`coordinate` with `sourceTypeName` / `sourceFieldName`, or `args` with `sourceArgs`).
+Author-facing hops use `subgraph` + `coordinate` + `args`. Prefer `$batch` inside string `args` for
+batch joins. Classic `sourceName` / `sourceTypeName` / `sourceFieldName` / `sourceArgs` and classic
+`keyField` + `keysArg` remain aliases for older SDL; do not set a preferred name together with its
+classic alias.
 
 <a id="resolveTo-jsonSelection" />
 
@@ -447,7 +454,11 @@ variable / `->` method / fallback reference: [Variables and methods](/v2/guides/
 
 When the `args` string references `$batch`, Mesh plans a **batch hop** (one subgraph call for all
 parents). Using `$this` and `$batch` in the same `args` selection is a plan-time error.
-`valueKeyField` rematches unordered rows onto parents.
+
+`valueKeyField` rematches unordered (or differently keyed) rows onto parents. Set it when rematch
+must use a result field instead of list order. When the batch join leaf means the same single-field
+`@key` on the result type, plan can fill `valueKeyField` for you (inference shipping separately);
+set it explicitly when rematch needs another field or inference does not apply.
 
 For `resultSelection`, the root value is the subgraph delegation payload before GraphQL field
 projection. Selection shapes by protocol: [Selection mapping](/v2/guides/selection-mapping).
@@ -455,11 +466,11 @@ projection. Selection shapes by protocol: [Selection mapping](/v2/guides/selecti
 Mesh string interpolation (`{$env}`, `{$args}`, `{$context}`, `{$this}`, `{$request.headers...}`)
 covers `pubsubTopic`, Connect paths, `operationHeaders`, and object-form `args` values.
 
-Plan-time dependency inference already walks `$this` / `$batch` paths in string `args` (and
-`{root.*}` / `$this` leaves in object maps), plus `keyField` when present, so ordinary hops do
-**not** need `requiredSelectionSet`. Add it only when the parent selection must carry field
-arguments, aliases, `@skip` / `@include`, or nested shapes that inference cannot express (and when
-those collide with the client selection, Mesh isolates them under `__mesh_rss_*` aliases).
+Plan-time dependency inference already walks `$this` / `$batch` paths in string `args` (and `$this`
+/ classic `{root.*}` leaves in object maps), so ordinary hops do **not** need
+`requiredSelectionSet`. Add it only when the parent selection must carry field arguments, aliases,
+`@skip` / `@include`, or nested shapes that inference cannot express (and when those collide with
+the client selection, Mesh isolates them under `__mesh_rss_*` aliases).
 
 ### Scenario: single-id delegation
 
@@ -483,8 +494,8 @@ input: { id: $this.authorId }
 ### Scenario: batch join by foreign key
 
 Books carry `authorId`; Authors expose `authors(ids:)`. Reference `$batch` in `args` to fan parent
-keys into one list arg; set `valueKeyField` when returned rows must be matched by a field other than
-list order.
+keys into one list arg. `valueKeyField: "id"` rematches rows by `id` when order is not enough (often
+inferable from `@key(fields: "id")` when that matches the batch leaf).
 
 ```graphql
 extend type Book {

@@ -116,8 +116,8 @@ args: { token: "{$request.headers.authorization->first}" }
 
 - `$batch.authorId` projects `authorId` from each parent into a list.
 - Mixing `$this` and `$batch` in the same `args` selection is a **plan-time error**.
-- `valueKeyField` rematches unordered results back onto parents (field on each returned row). When
-  omitted, Mesh matches by list order.
+- `valueKeyField` rematches unordered results onto parents by a result field. When omitted, Mesh
+  matches by list order, or fills from a matching single-field `@key` when plan inference applies.
 
 **Type-level `@connect`:** `$batch.<key>` in `queryParams`, path, body, or header `value` coalesces
 entity refs into one HTTP request (for example `id: $batch.id` inside `http.queryParams`). Keep a
@@ -255,8 +255,9 @@ Legacy braced forms still work at runtime. v2 docs and new examples use only the
 them as part of v2 docs work.
 
 Object-form `@resolveTo(args: { id: "{root.authorId}" })` also remains supported; prefer string
-JSONSelection (`args: "id: $this.authorId"`) for new schemas. Classic aliases `sourceName` /
-`sourceTypeName` / `sourceFieldName` / `sourceArgs` remain supported.
+JSONSelection (`args: "id: $this.authorId"`) with `subgraph` + `coordinate` for new schemas. Classic
+`sourceName` / `sourceTypeName` / `sourceFieldName` / `sourceArgs` (and classic `keyField` +
+`keysArg`) are aliases only.
 
 ## See also
 

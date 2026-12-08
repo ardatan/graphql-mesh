@@ -103,11 +103,11 @@ wins when the prune is one-off or you want the slim file reviewed in git.
 
 ## Worked example: stamp Federation by editing SDL
 
-Plain GraphQL source, no entity annotations -- add `@key` and a Federation draft `@lookup` entry
-field for one-object hops (for example single-argument `product(upc:)`). Use Type Merging `@merge`
-when `@lookup` cannot cover the hop: list/batch, multi-arg such as `product(sku:, locale:)`,
-`argsExpr`, non-Query, or non-direct `keyArg` -- [Directives: @lookup](/v2/directives#lookup) /
-[Directives: @merge](/v2/directives#merge).
+Plain GraphQL source, no entity annotations: add `@key` and a Federation draft `@lookup` entry field
+for one-object hops (for example single-argument `product(upc:)`). Use Type Merging `@merge` (with
+its own `keyField` / `keyArg` on that entry field) when `@lookup` cannot cover the hop: list/batch,
+multi-arg such as `product(sku:, locale:)`, `argsExpr`, non-Query, or non-direct `keyArg`. See
+[Directives: @lookup](/v2/directives#lookup) / [Directives: @merge](/v2/directives#merge).
 
 Minimal case (arg name matches the entity field -- no `@is` / `@internal` required):
 

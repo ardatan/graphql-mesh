@@ -353,8 +353,9 @@ extend type Book {
 }
 ```
 
-When the upstream returns rows out of key order (or keyed by a different field), set `valueKeyField`
--- see [Directives: @resolveTo](/v2/directives#resolveTo).
+When rematch must use a result field instead of list order, set `valueKeyField` (often inferable
+from a matching single-field `@key` when the batch leaf means that field). See
+[Directives: @resolveTo](/v2/directives#resolveTo).
 
 {/* prettier-ignore */}
 ```diff

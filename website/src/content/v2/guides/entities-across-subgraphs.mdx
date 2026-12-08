@@ -210,7 +210,8 @@ type Book @key(fields: "id") {
 }
 ```
 
-List / batch entry with Type Merging `@merge`:
+List / batch entry with Type Merging `@merge` (`keyField` / `keyArg` name the entity key and this
+field's key argument; `@merge` is not a `@resolveTo` hop):
 
 {/* prettier-ignore */}
 ```graphql
@@ -218,7 +219,7 @@ extend schema @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@
 
 type Query {
   booksByIds(ids: [ID!]!): [Book]!
-    @merge(keyField: "id", keyArg: "ids")
+    @merge(subgraph: "books", keyField: "id", keyArg: "ids")
 }
 
 type Book @key(fields: "id") {
