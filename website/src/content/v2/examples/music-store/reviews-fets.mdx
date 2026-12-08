@@ -242,7 +242,8 @@ Next steps live on the Music Store overview:
 
 1. Copy to an owned file (`cp reviews-subgraph.graphql reviews.graphql`).
 2. Dislike / edit field names or the Track join shape ([Manual](/v2/transforms/by-hand)).
-3. Recompose and serve the Connect slice on Hive Gateway **and** Apollo Router.
+3. Recompose and serve on Hive Gateway, or on Apollo Router with Mesh Serve Subgraph peers for any
+   non-Connect subgraphs (see [Music Store Composition](/v2/examples/music-store#composition-all-three-then-serve)).
 
 Full stage storyboard (edit stubs, Track join, two-config shell):
 [Music Store Example -- Stage 2](/v2/examples/music-store#stage-2----generate-reviews-then-edit).

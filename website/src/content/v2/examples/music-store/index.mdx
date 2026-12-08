@@ -61,11 +61,11 @@ seen real emitted directive SDL. Stages 2-3 extend Track (<DirectiveRef name="co
 
 ## Gateway matrix
 
-| Slice                     | Hive Gateway (JS/TS) | Apollo Router                                                                               |
-| ------------------------- | -------------------- | ------------------------------------------------------------------------------------------- |
-| Full multi-protocol graph | Yes                  | No -- use [Serve Subgraph](/v2/serve-subgraph) for SQL/protobuf peers                       |
-| Connect Reviews slice     | Yes                  | Yes (Connectors native)                                                                     |
-| gRPC slice                | Yes                  | No -- Hive Gateway subgraph or `buildSubgraphSchema` ([Serve Subgraph](/v2/serve-subgraph)) |
+| Slice                     | Hive Gateway (JS/TS) | Apollo Router                                                                                          |
+| ------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------ |
+| Full multi-protocol graph | Yes (all in process) | Yes when SQL and protobuf peers use [Serve Subgraph](/v2/serve-subgraph); Reviews Connect stays native |
+| Connect Reviews           | Yes                  | Yes (Connectors native inside Router)                                                                  |
+| Chinook SQL / gRPC peers  | Yes                  | Via Hive Gateway subgraph or `buildSubgraphSchema` ([Serve Subgraph](/v2/serve-subgraph))              |
 
 ## Packages
 
@@ -187,7 +187,8 @@ Skill: [Generate-then-edit](/v2/paths/generate-then-edit) | Protocol:
 4. **Dislike** something concrete (field names, noisy types, Track join shape).
 5. Edit the emitted `.graphql` ([Manual](/v2/transforms/by-hand)) or apply optional
    [Automatic](/v2/transforms/automatic) transforms for rename-only cases.
-6. Re-compose. Run the Connect slice on **Hive Gateway** and **Apollo Router**.
+6. Re-compose. Serve on **Hive Gateway**, or on **Apollo Router** with Mesh
+   [Serve Subgraph](/v2/serve-subgraph) peers for any non-Connect subgraphs (see Composition below).
 
 Two-config shell (details: [Generate-then-edit](/v2/paths/generate-then-edit#two-configs)):
 
@@ -203,10 +204,8 @@ cp reviews-subgraph.graphql reviews.graphql
 # Config 2: schema: './reviews.graphql' (+ chinook still loaded or owned)
 pnpm exec mesh-compose -o supergraph.graphql
 pnpm exec hive-gateway supergraph
-# Apollo Router cannot run @sql: compose a Connect-only Reviews supergraph for it
-# (mesh.router.config.ts lists only reviews, see the composition section below)
-pnpm exec mesh-compose -c ./mesh.router.config.ts -o router-supergraph.graphql
-./router --supergraph router-supergraph.graphql
+# Apollo Router path: Reviews Connect runs inside Router; Chinook SQL (and later gRPC)
+# run as Mesh Serve Subgraph peers (see Composition below)
 ```
 
 ```ts
@@ -306,8 +305,10 @@ Skill: [Composition](/v2/compose) | Serve Supergraph: [Hive Gateway](/v2/serve/h
 
 1. List all three subgraphs in one `mesh.config.ts` (catalog + reviews + recommendations).
 2. Compose to a supergraph GraphQL file (`mesh-compose -o supergraph.graphql`).
-3. Run the **full** graph on Hive Gateway (JS/TS) -- SQL + Connect + protobuf transports.
-4. Run the **Connect Reviews** slice on Apollo Router when demonstrating Connect compatibility.
+3. Run the **full** graph on Hive Gateway (JS/TS): SQL + Connect + protobuf transports in one process.
+4. On Apollo Router, Reviews Connect runs inside Router. Chinook SQL and gRPC recommendations run as
+   Mesh [Serve Subgraph](/v2/serve-subgraph) peers (`hive-gateway subgraph` or
+   `buildSubgraphSchema`), with `routingUrl` / publish URLs pointing at those Mesh processes.
 5. Optional: publish each subgraph SDL to a schema registry with the same UX as generated subgraphs.
 
 ```ts
@@ -334,16 +335,10 @@ export const gatewayConfig = defineGatewayConfig({
 })
 ```
 
-Apollo Router only executes Connect, so it gets its own Connect-only config that lists just the
-Reviews subgraph (no SQL or protobuf):
-
-```ts filename="mesh.router.config.ts"
-import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
-
-export const composeConfig = defineComposeConfig({
-  subgraphs: [{ name: 'reviews', schema: './reviews.graphql' }]
-})
-```
+Hive Gateway can execute all three subgraphs from one composed supergraph. Apollo Router executes
+Reviews Connect from the supergraph SDL, and reaches catalog / recommendations over GraphQL at the
+Mesh Serve Subgraph URLs you set with `routingUrl` (or registry publish `--routing-url` / `--url`).
+See [Apollo Router](/v2/serve/apollo-router#example-topology) for the same Reviews + SQL topology.
 
 ```bash
 # Assumes Packages install above
@@ -351,9 +346,14 @@ export const composeConfig = defineComposeConfig({
 pnpm exec mesh-compose -o supergraph.graphql
 pnpm exec hive-gateway supergraph
 
-# Connect Reviews slice on Apollo Router (separate Connect-only supergraph)
-pnpm exec mesh-compose -c ./mesh.router.config.ts -o router-supergraph.graphql
-./router --supergraph router-supergraph.graphql
+# Apollo Router: start Mesh peers for non-Connect subgraphs, then compose/publish with those URLs
+pnpm exec mesh-compose --subgraph catalog -o catalog-subgraph.graphql
+pnpm exec hive-gateway subgraph catalog-subgraph.graphql --port 4001
+pnpm exec mesh-compose --subgraph recommendations -o recommendations-subgraph.graphql
+pnpm exec hive-gateway subgraph recommendations-subgraph.graphql --port 4002
+# Set routingUrl (or registry publish URLs) to http://127.0.0.1:4001/ and :4002/, recompose,
+# then start Router on that supergraph. Reviews Connect needs no Mesh peer process.
+./router --supergraph supergraph.graphql
 ```
 
 ## Further / what else you can do next
