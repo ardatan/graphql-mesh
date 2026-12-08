@@ -1,5 +1,5 @@
 import { buildSchema, parse, print } from 'graphql';
-import { handleFederationSupergraph } from '../src/federation/supergraph.js';
+import { handleFederationSupergraph } from '../../src/federation/supergraph.js';
 
 describe('gateway @pubsubPublish key inject (GM-183)', () => {
   it('publishes a key stub and strips injected aliases when the client omits keys', async () => {
@@ -721,12 +721,19 @@ describe('gateway @pubsubPublish key inject (GM-183)', () => {
     const { executor } = handleFederationSupergraph({
       unifiedGraph,
       getUnifiedGraphSDL: () => supergraphSdl,
-      onSubgraphExecute() {
-        return {
-          data: {
-            createNode: { __typename: 'Product', id: '7', name: 'Gadget' },
-          },
+      onSubgraphExecute(_name, execReq) {
+        const printed = print(execReq.document);
+        const aliasMatch = printed.match(/(__pubsubPublishKey_\d+_Product_id)\s*:\s*id/);
+        const createNode: Record<string, unknown> = {
+          __typename: 'Product',
+          name: 'Gadget',
         };
+        if (aliasMatch) {
+          createNode[aliasMatch[1]!] = '7';
+        } else if (/\bid\b/.test(printed)) {
+          createNode.id = '7';
+        }
+        return { data: { createNode } };
       },
     });
 

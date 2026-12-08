@@ -15,10 +15,7 @@ import {
   type GraphQLSchema,
   type SelectionNode,
 } from 'graphql';
-import {
-  PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
-  PUBSUB_PUBLISH_TYPENAME_ALIAS,
-} from '../plan/pubsubPublishKeys.js';
+import { PUBSUB_PUBLISH_KEY_ALIAS_PREFIX, PUBSUB_PUBLISH_TYPENAME_ALIAS } from './publishKeys.js';
 
 export type StripInjectedPubSubKeysOptions = {
   didInject?: boolean;
@@ -217,92 +214,32 @@ function stripAlongSelection(
     cleaned[key] = record[key];
   }
 
-  for (const selection of selections) {
-    if (selection.kind === Kind.FRAGMENT_SPREAD) {
-      const fragName = selection.name.value;
-      if (visitedFragments.has(fragName)) {
-        continue;
-      }
-      visitedFragments.add(fragName);
-      const frag = fragments[fragName];
-      if (!frag?.selectionSet) {
-        continue;
-      }
-      const typeCond = frag.typeCondition?.name.value;
-      const narrowed = typeCond ? asStripParent(schema.getType(typeCond)) : parentType;
-      const nested = stripAlongSelection(
-        cleaned,
-        schema,
-        narrowed,
-        frag.selectionSet.selections,
-        keyAliasPrefix,
-        typenameAlias,
-        fragments,
-        visitedFragments,
-      );
-      if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
-        Object.assign(cleaned, nested);
-        copyExecutionAnnotations(nested, cleaned, keyAliasPrefix, typenameAlias);
-      }
-      continue;
-    }
-    if (selection.kind === Kind.INLINE_FRAGMENT && selection.selectionSet) {
-      const typeCond = selection.typeCondition?.name.value;
-      const narrowed = typeCond ? asStripParent(schema.getType(typeCond)) : parentType;
-      const nested = stripAlongSelection(
-        cleaned,
-        schema,
-        narrowed,
-        selection.selectionSet.selections,
-        keyAliasPrefix,
-        typenameAlias,
-        fragments,
-        visitedFragments,
-      );
-      if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
-        Object.assign(cleaned, nested);
-        copyExecutionAnnotations(nested, cleaned, keyAliasPrefix, typenameAlias);
-      }
-      continue;
-    }
-  }
+  // Collect fields from the selection set and from fragments into one group map
+  // so the same response key is cleaned once (direct field + fragment overlap).
+  const runtimeTypename = resolveConcreteTypename(record, typenameAlias);
+  const fieldGroups = new Map<
+    string,
+    { fieldName: string; childSelections: SelectionNode[]; fieldParent: StripParentType | null }
+  >();
+  collectStripFieldGroups(
+    selections,
+    parentType,
+    schema,
+    fragments,
+    visitedFragments,
+    runtimeTypename,
+    fieldGroups,
+  );
 
-  // Group overlapping field selections by response key and clean each child once.
-  const fieldGroups = new Map<string, { fieldName: string; childSelections: SelectionNode[] }>();
-  for (const selection of selections) {
-    if (selection.kind !== Kind.FIELD) {
-      continue;
-    }
-    if (selection.name.value.startsWith('__')) {
-      continue;
-    }
-    const responseKey = selection.alias?.value ?? selection.name.value;
+  for (const [responseKey, group] of fieldGroups) {
     if (!(responseKey in cleaned)) {
       continue;
     }
-    const childSelections = selection.selectionSet?.selections
-      ? [...selection.selectionSet.selections]
-      : [];
-    const existing = fieldGroups.get(responseKey);
-    if (existing) {
-      existing.childSelections.push(...childSelections);
-    } else {
-      fieldGroups.set(responseKey, {
-        fieldName: selection.name.value,
-        childSelections,
-      });
+    const fieldParent = group.fieldParent;
+    if (!fieldParent) {
+      continue;
     }
-  }
-
-  if (!parentType) {
-    // Union (or unknown) without typename: cannot resolve field output types
-    // safely. Leave selected values as-is (injected keys already dropped at
-    // this level; typed fragments above handle concrete nests).
-    return cleaned;
-  }
-
-  for (const [responseKey, group] of fieldGroups) {
-    const fieldDef = parentType.getFields()[group.fieldName];
+    const fieldDef = fieldParent.getFields()[group.fieldName];
     if (!fieldDef) {
       continue;
     }
@@ -318,6 +255,110 @@ function stripAlongSelection(
   }
 
   return cleaned;
+}
+
+function typeConditionApplies(
+  schema: GraphQLSchema,
+  typeCondName: string | undefined,
+  runtimeTypename: string | undefined,
+): boolean {
+  if (!typeCondName) {
+    return true;
+  }
+  if (!runtimeTypename) {
+    return true;
+  }
+  if (runtimeTypename === typeCondName) {
+    return true;
+  }
+  const cond = schema.getType(typeCondName);
+  const concrete = schema.getType(runtimeTypename);
+  if (!cond || !concrete || !isObjectType(concrete)) {
+    return false;
+  }
+  return isAbstractType(cond) && schema.isSubType(cond, concrete);
+}
+
+function collectStripFieldGroups(
+  selections: readonly SelectionNode[],
+  parentType: StripParentType | null,
+  schema: GraphQLSchema,
+  fragments: Record<string, FragmentDefinitionNode>,
+  visitedFragments: Set<string>,
+  runtimeTypename: string | undefined,
+  fieldGroups: Map<
+    string,
+    { fieldName: string; childSelections: SelectionNode[]; fieldParent: StripParentType | null }
+  >,
+): void {
+  for (const selection of selections) {
+    if (selection.kind === Kind.FRAGMENT_SPREAD) {
+      const fragName = selection.name.value;
+      if (visitedFragments.has(fragName)) {
+        continue;
+      }
+      visitedFragments.add(fragName);
+      const frag = fragments[fragName];
+      if (!frag?.selectionSet) {
+        continue;
+      }
+      const typeCond = frag.typeCondition?.name.value;
+      if (!typeConditionApplies(schema, typeCond, runtimeTypename)) {
+        continue;
+      }
+      const narrowed = typeCond ? asStripParent(schema.getType(typeCond)) : parentType;
+      collectStripFieldGroups(
+        frag.selectionSet.selections,
+        narrowed ?? parentType,
+        schema,
+        fragments,
+        visitedFragments,
+        runtimeTypename,
+        fieldGroups,
+      );
+      continue;
+    }
+    if (selection.kind === Kind.INLINE_FRAGMENT && selection.selectionSet) {
+      const typeCond = selection.typeCondition?.name.value;
+      if (!typeConditionApplies(schema, typeCond, runtimeTypename)) {
+        continue;
+      }
+      const narrowed = typeCond ? asStripParent(schema.getType(typeCond)) : parentType;
+      collectStripFieldGroups(
+        selection.selectionSet.selections,
+        narrowed ?? parentType,
+        schema,
+        fragments,
+        visitedFragments,
+        runtimeTypename,
+        fieldGroups,
+      );
+      continue;
+    }
+    if (selection.kind !== Kind.FIELD) {
+      continue;
+    }
+    if (selection.name.value.startsWith('__')) {
+      continue;
+    }
+    const responseKey = selection.alias?.value ?? selection.name.value;
+    const childSelections = selection.selectionSet?.selections
+      ? [...selection.selectionSet.selections]
+      : [];
+    const existing = fieldGroups.get(responseKey);
+    if (existing) {
+      existing.childSelections.push(...childSelections);
+      if (!existing.fieldParent && parentType) {
+        existing.fieldParent = parentType;
+      }
+    } else {
+      fieldGroups.set(responseKey, {
+        fieldName: selection.name.value,
+        childSelections,
+        fieldParent: parentType,
+      });
+    }
+  }
 }
 
 function stripValueForOutputType(

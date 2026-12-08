@@ -1026,13 +1026,39 @@ type MaterializeCtx = {
   fragments: Record<string, FragmentDefinitionNode>;
 };
 
+function fragmentAppliesToRuntime(
+  schema: GraphQLSchema | undefined,
+  typeCondName: string | undefined,
+  runtimeTypename: string | undefined,
+): boolean {
+  if (!typeCondName) {
+    return true;
+  }
+  if (!runtimeTypename || !schema) {
+    return true;
+  }
+  if (runtimeTypename === typeCondName) {
+    return true;
+  }
+  const cond = schema.getType(typeCondName);
+  const concrete = schema.getType(runtimeTypename);
+  if (!cond || !concrete || !isObjectType(concrete)) {
+    return false;
+  }
+  return isAbstractType(cond) && schema.isSubType(cond, concrete);
+}
+
 /**
  * Map response keys to schema field names from the active selection set
- * (including inline / named fragments at this level).
+ * (including inline / named fragments at this level). When `runtimeTypename`
+ * is known, skip fragments that do not apply so a later sibling cannot
+ * overwrite the mapping for the concrete type.
  */
 function responseKeyToFieldNameMap(
   selections: readonly SelectionNode[] | undefined,
   fragments: Record<string, FragmentDefinitionNode>,
+  schema?: GraphQLSchema,
+  runtimeTypename?: string,
   visitedFragments: Set<string> = new Set(),
 ): Map<string, string> | undefined {
   if (!selections?.length) {
@@ -1046,6 +1072,10 @@ function responseKeyToFieldNameMap(
         continue;
       }
       if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {
+        const typeCond = sel.typeCondition?.name.value;
+        if (!fragmentAppliesToRuntime(schema, typeCond, runtimeTypename)) {
+          continue;
+        }
         visit(sel.selectionSet.selections);
         continue;
       }
@@ -1056,6 +1086,10 @@ function responseKeyToFieldNameMap(
         }
         const frag = fragments[name];
         if (!frag?.selectionSet) {
+          continue;
+        }
+        const typeCond = frag.typeCondition?.name.value;
+        if (!fragmentAppliesToRuntime(schema, typeCond, runtimeTypename)) {
           continue;
         }
         visitedFragments.add(name);
@@ -1071,6 +1105,8 @@ function childSelectionsForResponseKey(
   selections: readonly SelectionNode[] | undefined,
   responseKey: string,
   fragments: Record<string, FragmentDefinitionNode>,
+  schema?: GraphQLSchema,
+  runtimeTypename?: string,
   visitedFragments: Set<string> = new Set(),
 ): SelectionNode[] | undefined {
   if (!selections?.length) {
@@ -1087,6 +1123,10 @@ function childSelectionsForResponseKey(
         continue;
       }
       if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {
+        const typeCond = sel.typeCondition?.name.value;
+        if (!fragmentAppliesToRuntime(schema, typeCond, runtimeTypename)) {
+          continue;
+        }
         visit(sel.selectionSet.selections);
         continue;
       }
@@ -1097,6 +1137,10 @@ function childSelectionsForResponseKey(
         }
         const frag = fragments[name];
         if (!frag?.selectionSet) {
+          continue;
+        }
+        const typeCond = frag.typeCondition?.name.value;
+        if (!fragmentAppliesToRuntime(schema, typeCond, runtimeTypename)) {
           continue;
         }
         visitedFragments.add(name);
@@ -1210,7 +1254,15 @@ function materializeObjectRecord(
     objectType && (isObjectType(objectType) || isInterfaceType(objectType))
       ? objectType.getFields()
       : null;
-  const keyToField = responseKeyToFieldNameMap(selections, ctx.fragments);
+  const runtimeTypename =
+    objectType && isObjectType(objectType)
+      ? objectType.name
+      : typeof record[ctx.typenameAlias] === 'string'
+        ? (record[ctx.typenameAlias] as string)
+        : typeof record.__typename === 'string'
+          ? record.__typename
+          : undefined;
+  const keyToField = responseKeyToFieldNameMap(selections, ctx.fragments, schema, runtimeTypename);
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(record)) {
     if (isInjectResponseKey(key, ctx.keyAliasPrefix, ctx.typenameAlias)) {
@@ -1223,7 +1275,13 @@ function materializeObjectRecord(
     const schemaFieldName = keyToField?.get(key) ?? key;
     const fieldDef = fields?.[schemaFieldName];
     if (fieldDef) {
-      const childSelections = childSelectionsForResponseKey(selections, key, ctx.fragments);
+      const childSelections = childSelectionsForResponseKey(
+        selections,
+        key,
+        ctx.fragments,
+        schema,
+        runtimeTypename,
+      );
       out[key] = materializeAlongOutputType(child, schema, fieldDef.type, ctx, childSelections);
     } else {
       // Unknown response key: keep as-is (do not walk opaque bags).

@@ -7,7 +7,6 @@ import {
   type OperationDefinitionNode,
   type SelectionNode,
 } from 'graphql';
-import { stripInjectedPubSubKeys } from '../../../src/backbone/execute/stripInjectedPubsubKeys.js';
 import {
   buildPubSubEntityResolutionMap,
   buildPubSubPublishKeyHints,
@@ -18,8 +17,9 @@ import {
   PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
   PUBSUB_PUBLISH_TYPENAME_ALIAS,
   sourceFieldsFromPubSubSelection,
-} from '../../../src/backbone/plan/pubsubPublishKeys.js';
-import { prepareMutationPubSubPublishPlan } from '../../../src/backbone/plan/pubsubPublishPlan.js';
+} from '../../../src/backbone/pubsub/publishKeys.js';
+import { prepareMutationPubSubPublishPlan } from '../../../src/backbone/pubsub/publishPlan.js';
+import { stripInjectedPubSubKeys } from '../../../src/backbone/pubsub/stripInjectedKeys.js';
 
 const federationKeySdl = /* GraphQL */ `
   directive @key(fields: String!) repeatable on OBJECT | INTERFACE
@@ -214,6 +214,138 @@ describe('pubsub publish key helpers', () => {
     // Without alias awareness, `details` would resolve to ItemDetails and decode
     // the lookalike key. With `details: meta`, the JSON value stays opaque.
     expect(materialized.details).toEqual({ [injectLookalike]: 'leaked', id: 'keep' });
+  });
+
+  it('filters fragment response-key maps by runtime typename during materialize', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @key(fields: String!) repeatable on OBJECT | INTERFACE
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+        scalar JSON
+
+        type A {
+          id: ID!
+          meta: JSON
+          otherMeta: Nested
+        }
+
+        type B {
+          id: ID!
+          otherMeta: JSON
+          meta: Nested
+        }
+
+        type Nested {
+          first: String
+        }
+
+        union Item = A | B
+
+        type Query {
+          hello: String
+        }
+
+        type Mutation {
+          updateItem: Item! @pubsubPublish(pubsubTopic: "item_updated")
+        }
+      `,
+      { assumeValid: true },
+    );
+    const prefix = PUBSUB_PUBLISH_KEY_ALIAS_PREFIX;
+    const injectLookalike = `${prefix}id`;
+    const clientSelections = parse(/* GraphQL */ `
+      {
+        __typename
+        ... on A {
+          details: meta
+        }
+        ... on B {
+          details: otherMeta
+        }
+      }
+    `).definitions[0] as { selectionSet: { selections: readonly unknown[] } };
+    const materialized = materializeInjectedPubSubKeys(
+      {
+        __typename: 'A',
+        details: { [injectLookalike]: 'leaked', id: 'keep' },
+      },
+      prefix,
+      PUBSUB_PUBLISH_TYPENAME_ALIAS,
+      {
+        schema,
+        outputType: schema.getMutationType()!.getFields().updateItem.type,
+        selections: clientSelections.selectionSet.selections as any,
+      },
+    ) as Record<string, unknown>;
+    // Later `... on B { details: otherMeta }` must not overwrite A's `details: meta`
+    // mapping; otherwise Nested would walk the JSON and decode lookalike keys.
+    expect(materialized.details).toEqual({ [injectLookalike]: 'leaked', id: 'keep' });
+  });
+
+  it('strips overlapping fragment fields once per response key', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @key(fields: String!) repeatable on OBJECT | INTERFACE
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+
+        type Nested {
+          id: ID!
+          name: String!
+        }
+
+        type Item {
+          id: ID!
+          nested: Nested!
+        }
+
+        type Query {
+          hello: String
+        }
+
+        type Mutation {
+          updateItem: Item! @pubsubPublish(pubsubTopic: "item_updated")
+        }
+      `,
+      { assumeValid: true },
+    );
+    const prefix = PUBSUB_PUBLISH_KEY_ALIAS_PREFIX;
+    const nestedAlias = encodePubSubPublishKeyAlias(prefix, 'Nested', 'id');
+    const document = parse(/* GraphQL */ `
+      mutation {
+        updateItem {
+          nested {
+            name
+          }
+          ... on Item {
+            nested {
+              name
+            }
+          }
+        }
+      }
+    `);
+    const data = {
+      updateItem: {
+        nested: {
+          name: 'n',
+          [nestedAlias]: 'nested-id',
+        },
+      },
+    };
+    const stripped = stripInjectedPubSubKeys(data, {
+      didInject: true,
+      keyAliasPrefix: prefix,
+      typenameAlias: PUBSUB_PUBLISH_TYPENAME_ALIAS,
+      schema,
+      document,
+    });
+    expect(stripped).toEqual({
+      updateItem: {
+        nested: {
+          name: 'n',
+        },
+      },
+    });
   });
 
   it('allocates a non-colliding typename alias', () => {

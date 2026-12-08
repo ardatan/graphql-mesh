@@ -18,7 +18,7 @@ import {
   PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
   PUBSUB_PUBLISH_TYPENAME_ALIAS,
   type InjectPubSubPublishKeysResult,
-} from './pubsubPublishKeys.js';
+} from './publishKeys.js';
 
 /**
  * Context key for the execute-time publisher callback (fusion / Mesh sets this;

@@ -67,7 +67,6 @@ import {
   stableStringifyContext,
 } from './contextArguments.js';
 import { defineDataProperty } from './execute/hydrateEventPayload.js';
-import { runStitchPlanPublish } from './execute/pubsubPublish.js';
 import { planHasActiveConcreteResolveToWrite } from './execute/resolveTo/activeConcreteHop.js';
 import { executeResolveToBatchFetch } from './execute/resolveTo/batch/index.js';
 import { executeSubscription, findRootSubscription } from './execute/resolveTo/subscription.js';
@@ -106,6 +105,7 @@ import {
   freshWaits,
   type ScheduledHop,
 } from './planSchedule.js';
+import { runStitchPlanPublish } from './pubsub/publish.js';
 import { getOriginalRootResolve } from './rootProxyingResolvers.js';
 import { ensureVariableValue, evaluateRunIf } from './runIf.js';
 import type {

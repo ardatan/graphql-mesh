@@ -45,8 +45,6 @@ import {
 } from './contextArguments.js';
 import { isLocalField } from './localFields.js';
 import { getBatchedMergeEntry, inferMergeArgName } from './mergeEntry.js';
-import { decodePubSubPublishKeyAlias } from './plan/pubsubPublishKeys.js';
-import { prepareMutationPubSubPublishPlan } from './plan/pubsubPublishPlan.js';
 import {
   argsFromFieldArgTemplates,
   argsFromParentTemplates,
@@ -96,6 +94,8 @@ import {
 import { buildPlanSchedule, collectExecutableHops, planHasCondition } from './planSchedule.js';
 import { flattenPlanControlFlow } from './planShape.js';
 import { preparePlanDocuments } from './preparePlanDocuments.js';
+import { decodePubSubPublishKeyAlias } from './pubsub/publishKeys.js';
+import { prepareMutationPubSubPublishPlan } from './pubsub/publishPlan.js';
 import {
   andRunIf,
   collectVariableDefaults,
@@ -5993,7 +5993,9 @@ function planRootField(
     if (!pubsubInject) {
       return false;
     }
-    if (key === pubsubInject.typenameAlias || key.startsWith(`${pubsubInject.typenameAlias}_`)) {
+    // Exact allocated typename alias only. A client alias like
+    // `__pubsubPublishTypename_label: name` must still count as coverage.
+    if (key === pubsubInject.typenameAlias) {
       return true;
     }
     if (!key.startsWith(pubsubInject.keyAliasPrefix)) {

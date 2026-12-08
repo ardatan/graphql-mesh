@@ -1,6 +1,6 @@
 import { buildSchema, parse, print } from 'graphql';
 import { MemPubSub } from '@graphql-hive/pubsub';
-import { handleFederationSupergraph } from '../src/federation/supergraph.js';
+import { handleFederationSupergraph } from '../../src/federation/supergraph.js';
 
 function productScenarioSupergraphSdl() {
   return /* GraphQL */ `

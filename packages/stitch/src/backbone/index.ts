@@ -56,9 +56,9 @@ export {
   type InjectPubSubPublishKeysResult,
   type PubSubEntityResolutionMap,
   type PubSubPublishKeyHints,
-} from './plan/pubsubPublishKeys.js';
-export { stripInjectedPubSubKeys } from './execute/stripInjectedPubsubKeys.js';
-export { runStitchPlanPublish } from './execute/pubsubPublish.js';
+} from './pubsub/publishKeys.js';
+export { stripInjectedPubSubKeys } from './pubsub/stripInjectedKeys.js';
+export { runStitchPlanPublish } from './pubsub/publish.js';
 export {
   getStitchPublishResult,
   prepareMutationPubSubPublishPlan,
@@ -66,4 +66,4 @@ export {
   STITCH_PUBLISH_RESULT,
   type StitchPublishResultArgs,
   type StitchPublishResultFn,
-} from './plan/pubsubPublishPlan.js';
+} from './pubsub/publishPlan.js';
