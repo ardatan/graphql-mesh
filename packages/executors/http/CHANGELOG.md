@@ -1,5 +1,16 @@
 # @graphql-tools/executor-http
 
+## 4.0.3
+
+### Patch Changes
+
+- [#10074](https://github.com/ardatan/graphql-mesh/pull/10074)
+  [`b5c5bc2`](https://github.com/ardatan/graphql-mesh/commit/b5c5bc2874ecd2c1499f9fcaf878b05ba4aa1443)
+  Thanks [@ardatan](https://github.com/ardatan)! - Restores Gateway-era inflight dedupe and upstream
+  error extensions: identical in-flight queries coalesce without partitioning by client AbortSignal,
+  and error extensions always include request.body (POST) and request.url (GET) independent of
+  exposeHTTPDetailsInExtensions.
+
 ## 4.0.2
 
 ### Patch Changes
