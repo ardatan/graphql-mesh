@@ -5,7 +5,7 @@ schema @source(name:"example_api" http:{baseURL:"http://localhost:3000/api"}) @l
 directive @regexp(subgraph:String pattern:String) repeatable on SCALAR
 directive @typescript(subgraph:String
 type:String) repeatable on SCALAR | ENUM
-directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection) repeatable on FIELD_DEFINITION | OBJECT
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
 directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {"""Return a list of users.""" getUsers("""Limit of the number of users to return.""" limit:Int!):[user] @connect(source:"example_api" http:{GET:"/users" queryParams:"""{limit:$args.limit}"""} selection:"""username name address {street city} address2 {street city} employerId hobbies status nomenclature {suborder family familyCircular {family} genus species}""") """Returns a user from the system.""" getUserByUsername("""Identifier of a user.""" username:String! """any user
@@ -65,6 +65,7 @@ scalar URLPathTemplate
 input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
 scalar JSONSelection
 input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
 input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;

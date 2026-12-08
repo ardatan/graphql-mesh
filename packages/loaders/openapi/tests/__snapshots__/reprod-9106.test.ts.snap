@@ -5,7 +5,7 @@ schema @source(name:"test" http:{baseURL:"https://apis.usps.com/oauth2/v3"}) @li
 directive @typescript(subgraph:String
 type:String) repeatable on SCALAR | ENUM
 directive @example(subgraph:String value:ObjMap) repeatable on FIELD_DEFINITION | OBJECT | INPUT_OBJECT | ENUM | SCALAR
-directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection) repeatable on FIELD_DEFINITION | OBJECT
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
 directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA """The credentials of the client application that are verified by the authorization server."""
 type OAuth_Client_Credentials_Request implements Base_Token_Request {grant_type:TokenRequest_grant_type! """The OAuth scope being requested by the client application, specified as a list of space-delimited, case-sensitive strings. If ommitted then the default scope configured for the client application will be used.""" scope:String """The unique identifier issued to the client application making the request. Used for authenticating the client application. You will need to add an app to get a client Id and secret. These are the Consumer Key and Consumer Secret values respectfully in the API developer portal.""" client_id:String """The shared secret issued to the client application making the request. Used for authenticating the client application. You will need to add an app to get a client Id and secret. These are the Consumer Key and Consumer Secret values respectfully in the API developer portal.""" client_secret:String} """The base object for an OAuth token request, in accordance with OAuth industry standards."""
@@ -40,6 +40,7 @@ scalar URLPathTemplate
 input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
 scalar JSONSelection
 input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
 input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;

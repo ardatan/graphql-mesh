@@ -164,6 +164,9 @@ const CONNECT_SUPPORT_SDL = /* GraphQL */ `
     message: JSONSelection
     extensions: JSONSelection
   }
+  input BatchSettings {
+    maxSize: Int
+  }
   directive @connect(
     source: String
     http: ConnectHTTP
@@ -171,6 +174,7 @@ const CONNECT_SUPPORT_SDL = /* GraphQL */ `
     entity: Boolean
     errors: ConnectorErrors
     isSuccess: JSONSelection
+    batch: BatchSettings
   ) repeatable on FIELD_DEFINITION | OBJECT
   directive @source(
     name: String!

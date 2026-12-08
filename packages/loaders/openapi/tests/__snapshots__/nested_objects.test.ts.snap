@@ -2,7 +2,7 @@
 
 exports[`OpanAPI: nested objects should generate the schema correctly 1`] = `
 schema @source(name:"example_api" http:{baseURL:"http://localhost:3000"}) @link(url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]) @link(url:"https://specs.graphql-mesh.dev/core/v0.1" import:["@transport"]) @link(url:"https://specs.apollo.dev/federation/v2.6" import:["@composeDirective"]) @transport(subgraph:"example_api" kind:"connect" location:"http://localhost:3000" options:{queryStringOptions:{allowDots:true}}) @composeDirective(name:"@transport") {query:Query}
-directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection) repeatable on FIELD_DEFINITION | OBJECT
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
 directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 directive @transport(subgraph:String! kind:String! location:String headers:[[String]] options:TransportOptions) repeatable on SCHEMA
@@ -29,6 +29,7 @@ scalar URLPathTemplate
 input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
 scalar JSONSelection
 input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
 input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 scalar TransportOptions
 
