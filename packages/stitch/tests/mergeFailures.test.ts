@@ -160,6 +160,122 @@ describe('merge failures', () => {
     ]);
   });
 
+  test('proxies GraphQLError list-slot errors onto selected leaves', async () => {
+    // Mirrors schema-stitching type-merging-arrays: a batched manufacturers(ids)
+    // resolver returns GraphQLError for a missing id. graphql-js turns that into
+    // data[null] + errors[{ path: [manufacturers, 0] }]; the gateway must keep
+    // the original message/extensions on the selected non-null leaf path.
+    const manufacturers = [
+      { id: '1', name: 'Apple' },
+      { id: '2', name: 'Macmillan' },
+    ];
+    const products = [{ upc: '6', name: 'Baseball Glove', manufacturerId: '99' }];
+
+    const manufacturersSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Manufacturer {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          manufacturers(ids: [ID!]!): [Manufacturer]!
+        }
+      `,
+      resolvers: {
+        Query: {
+          manufacturers: (_root, { ids }) =>
+            ids.map((id: string) => {
+              const found = manufacturers.find(m => m.id === id);
+              return (
+                found ??
+                new GraphQLError('Record not found', {
+                  extensions: { code: 'NOT_FOUND' },
+                })
+              );
+            }),
+        },
+      },
+    });
+
+    const productsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          upc: ID!
+          name: String
+          manufacturer: Manufacturer
+        }
+        type Manufacturer {
+          id: ID!
+        }
+        type Query {
+          products(upcs: [ID!]!): [Product]!
+        }
+      `,
+      resolvers: {
+        Query: {
+          products: (_root, { upcs }) =>
+            upcs.map((upc: string) => products.find(p => p.upc === upc) ?? null),
+        },
+        Product: {
+          manufacturer: product => ({ id: product.manufacturerId }),
+        },
+      },
+    });
+
+    const gatewaySchema = stitchSchemas({
+      subschemas: [
+        {
+          schema: productsSchema,
+        },
+        {
+          schema: manufacturersSchema,
+          merge: {
+            Manufacturer: {
+              selectionSet: '{ id }',
+              fieldName: 'manufacturers',
+              key: ({ id }) => id,
+              argsFromKeys: ids => ({ ids }),
+            },
+          },
+        },
+      ],
+    });
+
+    const result = await graphql({
+      schema: gatewaySchema,
+      source: /* GraphQL */ `
+        query {
+          products(upcs: ["6"]) {
+            upc
+            name
+            manufacturer {
+              name
+            }
+          }
+        }
+      `,
+    });
+
+    expect(result).toMatchObject({
+      data: {
+        products: [
+          {
+            upc: '6',
+            name: 'Baseball Glove',
+            manufacturer: null,
+          },
+        ],
+      },
+      errors: [
+        {
+          message: 'Record not found',
+          path: ['products', 0, 'manufacturer', 'name'],
+          extensions: { code: 'NOT_FOUND' },
+        },
+      ],
+    });
+  });
+
   it('proxies inappropriate null', async () => {
     const secondSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `

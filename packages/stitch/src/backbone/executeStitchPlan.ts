@@ -4194,6 +4194,11 @@ function tryExecuteEntitiesBatch(
     return anyUnsatisfiable ? Promise.resolve() : undefined;
   }
 
+  // Key indices whose list-slot subgraph errors were expanded onto selected
+  // leaves. Skip markNullEntityKeys for those so defaultMergedResolver can
+  // still throw the stamped message instead of returning a preset null.
+  const keyIndicesWithLeafErrors = new Set<number>();
+
   const mergeResults = (results: any) => {
     if (!Array.isArray(results)) {
       if (results instanceof Error) {
@@ -4219,6 +4224,9 @@ function tryExecuteEntitiesBatch(
         continue;
       }
       if (entity == null || typeof entity !== 'object') {
+        if (keyIndicesWithLeafErrors.has(ki)) {
+          continue;
+        }
         markNullEntityKeys(
           parents[i]!,
           hopSubschema,
@@ -4273,7 +4281,18 @@ function tryExecuteEntitiesBatch(
                 continue;
               }
               const gatewayPrefix = parentGatewayPaths[i] ?? [mergeField];
-              ctx.errors.push(relocatedError(error, [...gatewayPrefix, ...path.slice(2)]));
+              // List-slot error with no field suffix (`manufacturers.0` from a
+              // resolver GraphQLError that graphql-js turned into null+errors):
+              // stamp onto selected leaves like classic mergeFields / Error
+              // array items and contextual batch remapping. Do not relocate
+              // onto the entity path alone — that loses message/extensions and
+              // lets markNullEntityKeys preset leaves to null.
+              if (path.length === 2) {
+                pushMergeFailureErrors(ctx, error, gatewayPrefix, node.selectionSet);
+                keyIndicesWithLeafErrors.add(keyIdx);
+              } else {
+                ctx.errors.push(relocatedError(error, [...gatewayPrefix, ...path.slice(2)]));
+              }
               remapped = true;
             }
             if (!remapped) {
