@@ -66,6 +66,7 @@ import {
   resolveContextAncestor,
   stableStringifyContext,
 } from './contextArguments.js';
+import { hopVariableValue } from './execute/hopVariableValue.js';
 import { defineDataProperty } from './execute/hydrateEventPayload.js';
 import { planHasActiveConcreteResolveToWrite } from './execute/resolveTo/activeConcreteHop.js';
 import { executeResolveToBatchFetch } from './execute/resolveTo/batch/index.js';
@@ -2724,7 +2725,8 @@ function pickClientVariables(
   for (const def of op.variableDefinitions ?? []) {
     const name = def.variable.name.value;
     // Same raw-hop rules: only forward client-supplied names; prefer wire
-    // form (enum names) over coerced internals; keep explicit nulls.
+    // form (enum names / JSON) over coerced internals, with coerced fallback
+    // for non-plain runtime objects (Upload-like); keep explicit nulls.
     if (!shouldForwardRawHopVariable(ctx, name)) {
       continue;
     }
@@ -2732,10 +2734,10 @@ function pickClientVariables(
       Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
       ctx.variableValues[name] !== undefined
     ) {
-      out[name] =
-        wire != null && Object.prototype.hasOwnProperty.call(wire, name) && wire[name] !== undefined
-          ? wire[name]
-          : ctx.variableValues[name];
+      out[name] = hopVariableValue(
+        wire != null && Object.prototype.hasOwnProperty.call(wire, name) ? wire[name] : undefined,
+        ctx.variableValues[name],
+      );
     }
   }
   return out;
@@ -3838,14 +3840,15 @@ function executeFetchNode(
           Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
           ctx.variableValues[name] !== undefined
         ) {
-          // Prefer wire/source value for subgraph JSON (enum names, not internals).
+          // Prefer wire/source for subgraph JSON (enum names); coerced for
+          // non-plain runtime objects (Upload-like scalars).
           const wire = ctx.wireVariableValues;
-          variables[name] =
-            wire != null &&
-            Object.prototype.hasOwnProperty.call(wire, name) &&
-            wire[name] !== undefined
+          variables[name] = hopVariableValue(
+            wire != null && Object.prototype.hasOwnProperty.call(wire, name)
               ? wire[name]
-              : ctx.variableValues[name];
+              : undefined,
+            ctx.variableValues[name],
+          );
         }
       }
     }
@@ -5283,10 +5286,10 @@ function bindMergeHopVariables(
       ctx.variableValues[name] !== undefined
     ) {
       const wire = ctx.wireVariableValues;
-      variables[name] =
-        wire != null && Object.prototype.hasOwnProperty.call(wire, name) && wire[name] !== undefined
-          ? wire[name]
-          : ctx.variableValues[name];
+      variables[name] = hopVariableValue(
+        wire != null && Object.prototype.hasOwnProperty.call(wire, name) ? wire[name] : undefined,
+        ctx.variableValues[name],
+      );
     }
   }
   return variables;
@@ -5552,15 +5555,12 @@ function executeBatchFetchNode(
 }
 
 /**
- * Build the dual variable bags for execute:
- * - `wire`: client/source values for raw subgraph hops (enum names, uploads)
- * - `coerced`: runtime values for Island / local `getArgumentValues`
- *
- * Does not mutate `request.variables` (Arda pass-through identity).
- */
-/**
  * Dual wire/coerced bags for execute and projection. Request identity is
- * unchanged — callers pass `request` through and read bags from the result.
+ * unchanged - callers pass `request` through and read bags from the result.
+ *
+ * - `wire`: client/source values for raw subgraph hops (enum names, JSON)
+ * - `coerced`: runtime values for Island / local `getArgumentValues`, and for
+ *   Upload-like non-plain wire fallbacks on raw hops
  */
 export function buildDualVariableBags(
   schema: GraphQLSchema,
