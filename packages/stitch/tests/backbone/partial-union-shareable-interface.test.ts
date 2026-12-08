@@ -697,6 +697,7 @@ describe('shareable partial-union nested union condition', () => {
 describe('shareable partial-union requiredSelectionSet exclusive dep', () => {
   function buildAuthorSchema(
     onSubgraphExecute?: (name: string, request: ExecutionRequest) => void,
+    requiredSelectionSet = '{ action { ... on OnlyA { tag } } }',
   ) {
     const authorsSeen: Array<{ ids: string[] }> = [];
     const authors = makeExecutableSchema({
@@ -859,7 +860,7 @@ describe('shareable partial-union requiredSelectionSet exclusive dep', () => {
             keyField: 'action.tag',
             keysArg: 'ids',
             valueKeyField: 'id',
-            requiredSelectionSet: '{ action { ... on OnlyA { tag } } }',
+            requiredSelectionSet,
           },
         ],
       },
@@ -867,7 +868,10 @@ describe('shareable partial-union requiredSelectionSet exclusive dep', () => {
     return { schema, authorsSeen };
   }
 
-  async function runClientAndAuthor(fieldOrder: 'action-first' | 'author-first'): Promise<{
+  async function runClientAndAuthor(
+    fieldOrder: 'action-first' | 'author-first',
+    requiredSelectionSet?: string,
+  ): Promise<{
     data: unknown;
     authorsSeen: Array<{ ids: string[] }>;
     joined: string;
@@ -875,7 +879,7 @@ describe('shareable partial-union requiredSelectionSet exclusive dep', () => {
     const subgraphQueries: string[] = [];
     const { schema, authorsSeen } = buildAuthorSchema((_name, request) => {
       subgraphQueries.push(print(request.document));
-    });
+    }, requiredSelectionSet);
     const actionSel = /* GraphQL */ `
       action {
         ... on Tagged {
@@ -931,6 +935,26 @@ describe('shareable partial-union requiredSelectionSet exclusive dep', () => {
     // Reverse field order: author visit inserts unaliased action dep first;
     // later pruned client action must not merge OnlyA.tag onto the client key.
     const { data, authorsSeen, joined } = await runClientAndAuthor('author-first');
+    expect(data).toEqual({
+      parent: {
+        id: '1',
+        action: { tag: null },
+        author: { id: '7', name: 'A7' },
+      },
+    });
+    expect(authorsSeen).toEqual([{ ids: ['7'] }]);
+    expect(joined).toMatch(/__mesh_rss_action\s*:\s*action/);
+    expect(joined).toMatch(/__mesh_rss_action[\s\S]*\.\.\. on OnlyA \{[^}]*\btag\b/);
+  });
+
+  it('isolates nested Action/OnlyA requiredSelectionSet from exclusive client tag', async () => {
+    // Dep retains `... on Action { ... on OnlyA { tag } }` while the client
+    // partition only has an OnlyA typename stub — compare across enclosing
+    // fragment scopes so tag stays isolated (not leaked as "7").
+    const { data, authorsSeen, joined } = await runClientAndAuthor(
+      'action-first',
+      '{ action { ... on Action { ... on OnlyA { tag } } } }',
+    );
     expect(data).toEqual({
       parent: {
         id: '1',

@@ -622,6 +622,12 @@ export function isolateResolveToDepAgainstSelection(
   typeName: string,
   dep: FieldNode,
   occupiedResponseKeys: ReadonlySet<string>,
+  /**
+   * After combining every same-key owner's nested children, optionally refine
+   * the merged field (e.g. re-partition for the fetch subschema) so foreign
+   * children are not restored onto the aliased selection.
+   */
+  refineMerged?: (merged: FieldNode) => FieldNode,
 ): FieldNode {
   const naturalKey = dep.alias?.value ?? dep.name.value;
   const alias = allocateResolveToRssAlias(dep.name.value, occupiedResponseKeys);
@@ -648,8 +654,9 @@ export function isolateResolveToDepAgainstSelection(
           sameKeyDeps.filter(d => d !== dep),
         ).find(d => fieldNodeKeyIgnoringAlias(d) === fieldNodeKeyIgnoringAlias(dep)) ?? dep)
       : dep;
+  const refined = refineMerged ? refineMerged(withAllChildren) : withAllChildren;
   const aliased: FieldNode = {
-    ...withAllChildren,
+    ...refined,
     alias: { kind: Kind.NAME, value: alias },
   };
   if (mergedType) {

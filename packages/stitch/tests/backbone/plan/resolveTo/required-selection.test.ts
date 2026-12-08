@@ -1465,4 +1465,192 @@ describe('resolveTo requiredSelectionSet', () => {
       ],
     });
   });
+
+  it('does not restore foreign profile children onto the books subgraph fetch', async () => {
+    // author needs profile { id }; extra owner also lists foreignChild which
+    // only exists on another subgraph. Isolating against client profile(en)
+    // must keep id on the aliased books fetch and must not send foreignChild.
+    const authorsSeen: Array<{ ids: string[] }> = [];
+    const booksQueries: string[] = [];
+    const people = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          authors(ids: [ID]): [Author]
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: (_: unknown, args: { ids: string[] }) => {
+            authorsSeen.push(args);
+            return args.ids.map(id => ({ id, name: `A${id}` }));
+          },
+        },
+      },
+    });
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Profile {
+          id: ID!
+          lang: String
+        }
+        type Book {
+          id: ID!
+          profile(lang: String): Profile
+        }
+        type Query {
+          books: [Book]
+        }
+      `,
+      resolvers: {
+        Query: {
+          books: () => [{ id: '0', profile: null }],
+        },
+        Book: {
+          profile: (_: unknown, { lang }: { lang?: string }) => ({
+            id: lang === 'tr' ? '1' : 'from-en',
+            lang: lang ?? 'en',
+          }),
+        },
+      },
+    });
+    const extras = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Profile {
+          id: ID!
+          foreignChild: String
+        }
+        type Book {
+          id: ID!
+          profile(lang: String): Profile
+          extra: String
+        }
+        type Query {
+          bookById(id: ID!): Book
+        }
+      `,
+      resolvers: {
+        Query: {
+          bookById: (_: unknown, { id }: { id: string }) => ({
+            id,
+            profile: null,
+            extra: 'x',
+          }),
+        },
+        Book: {
+          profile: () => ({ id: '1', foreignChild: 'foreign' }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'people', schema: people, executor: createDefaultExecutor(people) },
+        {
+          name: 'books',
+          schema: books,
+          executor: (req: any) => {
+            booksQueries.push(print(req.document));
+            return createDefaultExecutor(books)(req);
+          },
+        },
+        {
+          name: 'extras',
+          schema: extras,
+          executor: createDefaultExecutor(extras),
+          merge: {
+            Book: {
+              selectionSet: '{ id }',
+              fieldName: 'bookById',
+              key: ({ id }: { id: string }) => id,
+              args: ({ id }: { id: string }) => ({ id }),
+            },
+          },
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Book {
+          author: Author
+          spacer: Author
+        }
+      `,
+      resolvers: {
+        Book: {
+          author: () => null,
+          spacer: () => null,
+        },
+      },
+    });
+    const bookFields = (schema.getType('Book') as any).getFields();
+    bookFields.author.extensions = {
+      ...bookFields.author.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'people',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'authors',
+            keyField: 'profile.id',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+            requiredSelectionSet: '{ profile(lang: "tr") { id } }',
+          },
+        ],
+      },
+    };
+    // Second owner shares the same profile(lang:"tr") identity but also
+    // requires foreignChild (extras-only) — isolation must not put that child
+    // on the books subgraph aliased fetch.
+    bookFields.spacer.extensions = {
+      ...bookFields.spacer.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'people',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'authors',
+            keyField: 'profile.id',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+            requiredSelectionSet: '{ profile(lang: "tr") { id foreignChild } }',
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        books {
+          profile(lang: "en") {
+            id
+          }
+          author {
+            id
+            name
+          }
+          spacer {
+            id
+            name
+          }
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(authorsSeen).toEqual([{ ids: ['1'] }, { ids: ['1'] }]);
+    expect(result.data).toEqual({
+      books: [
+        {
+          profile: { id: 'from-en' },
+          author: { id: '1', name: 'A1' },
+          spacer: { id: '1', name: 'A1' },
+        },
+      ],
+    });
+    const joined = booksQueries.join('\n');
+    expect(joined).toMatch(/__mesh_rss_profile\s*:\s*profile\s*\(\s*lang:\s*"tr"\s*\)/);
+    expect(joined).not.toMatch(/foreignChild/);
+  });
 });

@@ -1337,9 +1337,36 @@ function mergeFieldIntoMatchingGatedWrap(
 
 /** Merge two field nodes that share a response key (union nested selections). */
 /**
+ * Find a typed inline fragment in `set`, including under enclosing abstract
+ * arms (`... on Action { ... on OnlyA { … } }` vs a top-level OnlyA stub).
+ */
+function findTypedInlineFragment(
+  set: SelectionSetNode,
+  typeName: string,
+): InlineFragmentNode | undefined {
+  for (const m of set.selections) {
+    if (m.kind === Kind.INLINE_FRAGMENT && m.typeCondition?.name.value === typeName) {
+      return m;
+    }
+  }
+  for (const m of set.selections) {
+    if (m.kind === Kind.INLINE_FRAGMENT && m.selectionSet) {
+      const nested = findTypedInlineFragment(m.selectionSet, typeName);
+      if (nested) {
+        return nested;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
  * True when `extra` selects non-__typename fields under a typed inline fragment
  * that `base` only carries as a typename stub (exclusive shareable prune).
  * Merging those would undo intersection-null and leak exclusive values.
+ * Compares across enclosing fragment scopes so
+ * `{ ... on Action { ... on OnlyA { tag } } }` still matches a client
+ * `... on OnlyA { __typename }` stub.
  */
 function expandsTypenameOnlyArms(base: FieldNode, extra: FieldNode): boolean {
   if (!base.selectionSet || !extra.selectionSet) {
@@ -1349,10 +1376,7 @@ function expandsTypenameOnlyArms(base: FieldNode, extra: FieldNode): boolean {
     for (const sel of extraSet.selections) {
       if (sel.kind === Kind.INLINE_FRAGMENT && sel.typeCondition) {
         const cond = sel.typeCondition.name.value;
-        const baseFrag = baseSet.selections.find(
-          (m): m is InlineFragmentNode =>
-            m.kind === Kind.INLINE_FRAGMENT && m.typeCondition?.name.value === cond,
-        );
+        const baseFrag = findTypedInlineFragment(baseSet, cond);
         if (baseFrag?.selectionSet) {
           const baseOnlyTypename = baseFrag.selectionSet.selections.every(
             s => s.kind === Kind.FIELD && s.name.value === '__typename' && !s.alias,
@@ -1366,6 +1390,10 @@ function expandsTypenameOnlyArms(base: FieldNode, extra: FieldNode): boolean {
           if (expandsSet(baseFrag.selectionSet, sel.selectionSet)) {
             return true;
           }
+        } else if (expandsSet(baseSet, sel.selectionSet)) {
+          // Enclosing abstract arm in `extra` with no peer in `base` — compare
+          // its nested concrete selections against this baseSet.
+          return true;
         }
         continue;
       }
@@ -2632,6 +2660,53 @@ function partitionSelectionsForSubschema(
   const availableNames = new Map<string, number>();
   /** Fields injected as requiredSelectionSet / key deps (not client selections). */
   const depOriginFields = new WeakSet<FieldNode>();
+  /**
+   * After isolate merges every same-key owner's nested children, drop fields
+   * this subschema cannot fetch (e.g. Profile.foreignChild) so the aliased
+   * selection stays valid for the outbound root document.
+   */
+  const refineMergedDepForReturnType = (merged: FieldNode, returnTypeName: string): FieldNode => {
+    if (!merged.selectionSet) {
+      return merged;
+    }
+    const nested = partitionSelectionsForSubschema(
+      subschema,
+      returnTypeName,
+      merged.selectionSet,
+      fragments,
+      planCtx,
+      providedFieldNames,
+      stitchingInfo,
+      gatewaySchema,
+      undefined,
+      [subschema],
+    );
+    if (!nested.available.length) {
+      return { ...merged, selectionSet: undefined };
+    }
+    return {
+      ...merged,
+      selectionSet: ensureTypename(selectionSetOf(nested.available)),
+    };
+  };
+  const refineMergedDepField = (merged: FieldNode): FieldNode => {
+    if (!merged.selectionSet) {
+      return merged;
+    }
+    const rawParent = subschema.schema.getType(typeName);
+    const rawField =
+      rawParent && 'getFields' in rawParent
+        ? (rawParent as GraphQLObjectType).getFields()[merged.name.value]
+        : undefined;
+    if (!rawField) {
+      return merged;
+    }
+    const ret = getNamedType(rawField.type);
+    if (!ret || (!isObjectType(ret) && !isAbstractType(ret))) {
+      return merged;
+    }
+    return refineMergedDepForReturnType(merged, ret.name);
+  };
   const pushAvailable = (sel: SelectionNode, asDep = false) => {
     if (sel.kind === Kind.FIELD) {
       const key = sel.alias?.value ?? sel.name.value;
@@ -2652,6 +2727,7 @@ function partitionSelectionsForSubschema(
               typeName,
               prev,
               occupied,
+              refineMergedDepField,
             );
             available[idx] = sel;
             if (asDep) {
@@ -2697,6 +2773,7 @@ function partitionSelectionsForSubschema(
               typeName,
               prev,
               occupied,
+              refineMergedDepField,
             );
             available[idx] = sel;
             const aliasKey = isolated.alias?.value ?? isolated.name.value;
@@ -2728,6 +2805,7 @@ function partitionSelectionsForSubschema(
             typeName,
             sel,
             occupied,
+            refineMergedDepField,
           );
           const aliasKey = isolated.alias?.value ?? isolated.name.value;
           availableNames.set(aliasKey, available.length);
@@ -2867,6 +2945,7 @@ function partitionSelectionsForSubschema(
                       typeName,
                       dep,
                       occupied,
+                      refineMergedDepField,
                     ),
                     true,
                   );
@@ -2926,6 +3005,7 @@ function partitionSelectionsForSubschema(
                     expandsTypenameOnlyArms(occupying, toPush))
                 ) {
                   const occupied = collectOccupiedResponseKeys(available, availableNames);
+                  const returnTypeName = depReturn.name;
                   pushAvailable(
                     isolateResolveToDepAgainstSelection(
                       stitchingInfo,
@@ -2933,6 +3013,7 @@ function partitionSelectionsForSubschema(
                       typeName,
                       toPush,
                       occupied,
+                      merged => refineMergedDepForReturnType(merged, returnTypeName),
                     ),
                     true,
                   );
