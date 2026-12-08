@@ -45,11 +45,6 @@ const httpTransport: Transport<HTTPTransportOptions> = {
       ? getInterpolatedStringFactory(payload.transportEntry.location)
       : undefined;
 
-    // Cross-context dedupe is only safe when fetch ignores request context
-    // (arity < 3). Context-aware fetch (auth, etc.) keeps per-context dedupe.
-    const fetchFn = payload.fetch as ((...args: any[]) => any) | undefined;
-    const fetchIndependentOfContext = fetchFn == null || fetchFn.length < 3;
-
     const httpExecutor = buildHTTPExecutor({
       endpoint: endpointFactory
         ? execReq =>
@@ -74,7 +69,9 @@ const httpTransport: Transport<HTTPTransportOptions> = {
       // executor). Must stay after options spread so gateway consumers cannot
       // accidentally re-enable legacy accumulate via transportEntries.
       mergeIncremental: false,
-      deduplicateInflightRequestsPerContext: !fetchIndependentOfContext,
+      // Identical in-flight subgraph queries from different clients share one
+      // upstream fetch (Hive Gateway #2717). Must stay after options spread.
+      deduplicateInflightRequestsPerContext: false,
       getDisposeReason: payload.getDisposeReason,
       fetch: payload.fetch as any,
     });
