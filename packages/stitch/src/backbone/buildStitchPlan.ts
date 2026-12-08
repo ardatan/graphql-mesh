@@ -763,6 +763,38 @@ function mergeFieldNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
         merged[idx] = mergeFieldNodes(merged[idx] as FieldNode, sel);
         return;
       }
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      // Self-merge of a field (client selection plus the same dependency node)
+      // used to append the fragment twice. Same type condition and directives
+      // are one fragment; nested fields still merge by response key.
+      const cond = sel.typeCondition?.name.value ?? '';
+      const dirKey = directivesIdentity(sel.directives);
+      const idx = merged.findIndex(
+        m =>
+          m.kind === Kind.INLINE_FRAGMENT &&
+          (m.typeCondition?.name.value ?? '') === cond &&
+          directivesIdentity(m.directives) === dirKey,
+      );
+      if (idx >= 0) {
+        const prev = merged[idx] as InlineFragmentNode;
+        const combined = mergeFieldNodes(
+          {
+            kind: Kind.FIELD,
+            name: { kind: Kind.NAME, value: '__fragment__' },
+            selectionSet: prev.selectionSet,
+          },
+          {
+            kind: Kind.FIELD,
+            name: { kind: Kind.NAME, value: '__fragment__' },
+            selectionSet: sel.selectionSet,
+          },
+        );
+        merged[idx] = {
+          ...prev,
+          selectionSet: combined.selectionSet ?? prev.selectionSet,
+        };
+        return;
+      }
     }
     merged.push(sel);
   };
@@ -1556,6 +1588,43 @@ function partitionSelectionsForSubschema(
     for (const selection of selections) {
       if (selection.kind === Kind.FIELD) {
         if (!fetchable(selection.name.value)) {
+          // Interface/union field missing on the abstract type but present on a
+          // concrete (ProductOffering.name on storefronts lives only on
+          // ProductDeal). Expand onto that concrete instead of dropping the
+          // field and leaving a non-null resolver with null.
+          const subParent =
+            subschema.transformedSchema.getType(typeName) ?? subschema.schema.getType(typeName);
+          const concreteOwnsField =
+            gatewaySchema != null &&
+            concretesOnSubschema(subschema, typeName, gatewaySchema).some(concrete =>
+              fieldAvailableOnSubschema(subschema, concrete.name, selection.name.value),
+            );
+          if (
+            stitchingInfo &&
+            gatewaySchema &&
+            concreteOwnsField &&
+            selection.name.value !== '__typename' &&
+            (isInterfaceType(subParent) || isUnionType(subParent))
+          ) {
+            const expanded = expandAbstractSelectionsForSubschema(
+              subschema,
+              typeName,
+              selectionSetOf([selection]),
+              fragments,
+              planCtx,
+              stitchingInfo,
+              gatewaySchema,
+              effectiveProvided,
+              providesOrigin,
+            );
+            for (const picked of expanded.available) {
+              available.push(picked);
+            }
+            for (const missed of expanded.unavailable) {
+              unavailable.push(missed);
+            }
+            continue;
+          }
           unavailable.push(selection);
           // Gateway-local / foreign field: still pull key deps that *are*
           // fetchable here (Book.author -> authorId) so nested Islands can run.
