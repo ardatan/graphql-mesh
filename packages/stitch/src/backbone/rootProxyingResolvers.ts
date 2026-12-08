@@ -479,9 +479,10 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
 
         let pending = cacheKey ? planPromiseByExecution.get(cacheKey) : undefined;
         if (!pending) {
-          // GraphQL 17: info.variableValues is `{ coerced, sources }` — unwrap
+          // GraphQL 17: info.variableValues is `{ coerced, sources }` - unwrap
           // coerced for Island/local; attach wire from sources[].value for raw
-          // hops (enum names, uploads). GQL16: serialize coerced back to wire.
+          // hops (enum names, JSON). Upload-like non-plain wire falls back to
+          // coerced at hop bind time. GQL16: serialize coerced back to wire.
           // Track `sources` keys so coerced defaults are not treated as
           // client-supplied on raw hops.
           const coercedVars = getCoercedVariableValues(info.variableValues) ?? {};

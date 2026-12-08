@@ -1,7 +1,8 @@
-import { graphql, GraphQLScalarType, Kind, parse } from 'graphql';
+import { graphql, GraphQLScalarType, Kind, parse, versionInfo } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import type { ExecutionResult } from '@graphql-tools/utils';
+import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
+import { hopVariableValue } from '../../src/backbone/execute/hopVariableValue.js';
 import {
   buildDualVariableBags,
   WIRE_VARIABLE_VALUES,
@@ -561,5 +562,221 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
     expect(result.data).toBeNull();
     expect(result.errors?.length).toBeGreaterThan(0);
     expect(parseCount).toBe(1);
+  });
+});
+
+describe('raw hop variable wire vs coerced (Upload-like)', () => {
+  /** Minimal graphql-upload Upload stand-in: class instance with `.promise`. */
+  class UploadLike {
+    promise: Promise<{ filename: string }>;
+    constructor(filename: string) {
+      this.promise = Promise.resolve({ filename });
+    }
+  }
+
+  function uploadScalar() {
+    return new GraphQLScalarType({
+      name: 'Upload',
+      serialize() {
+        throw new TypeError('Upload is input-only');
+      },
+      parseValue(value) {
+        if (value != null && typeof value === 'object' && 'promise' in (value as object)) {
+          return (value as UploadLike).promise;
+        }
+        return value;
+      },
+      parseLiteral() {
+        throw new TypeError('Upload literal is unsupported');
+      },
+    });
+  }
+
+  it('hopVariableValue keeps JSON/enum wire and falls back for non-plain objects', () => {
+    expect(hopVariableValue('RED', 1)).toBe('RED');
+    expect(hopVariableValue('2020-01-01', new Date('2020-01-01'))).toBe('2020-01-01');
+    expect(hopVariableValue({ a: 1 }, { a: 1 })).toEqual({ a: 1 });
+    expect(hopVariableValue([1, 2], [1, 2])).toEqual([1, 2]);
+    expect(hopVariableValue(null, 'x')).toBeNull();
+    expect(hopVariableValue(undefined, 'coerced')).toBe('coerced');
+
+    const upload = new UploadLike('a.txt');
+    const coerced = upload.promise;
+    expect(hopVariableValue(upload, coerced)).toBe(coerced);
+    expect(hopVariableValue(Promise.resolve(1), 1)).toBe(1);
+  });
+
+  it('raw Fetch prefers coerced when GQL17-style wire is Upload-like', async () => {
+    const upload = new UploadLike('doc.txt');
+    const coercedFile = upload.promise;
+    let seenHopFile: unknown;
+    const remote = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        scalar Upload
+        type Query {
+          read(file: Upload): String
+        }
+      `,
+      resolvers: {
+        Upload: uploadScalar(),
+        Query: {
+          read: () => 'ok',
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: remote,
+          executor: (async (req: ExecutionRequest) => {
+            seenHopFile = req.variables?.file;
+            return { data: { read: 'ok' } };
+          }) as any,
+        },
+      ],
+    });
+
+    const document = parse(/* GraphQL */ `
+      query ($file: Upload) {
+        read(file: $file)
+      }
+    `);
+    // Models GraphQL 17 root-proxy dual bag: sources[].value = Upload wrapper,
+    // coerced = parseValue Promise. Preferring wire alone breaks multipart.
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = (await executor({
+      document,
+      variables: { file: coercedFile },
+      [WIRE_VARIABLE_VALUES]: { file: upload },
+      context: {},
+    } as any)) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ read: 'ok' });
+    expect(seenHopFile).toBe(coercedFile);
+    expect(seenHopFile).not.toBe(upload);
+  });
+
+  it('raw Fetch still prefers Date string / enum name wire over coerced', async () => {
+    let seenHop: { when?: unknown; color?: unknown } | undefined;
+    const remote = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        scalar Date
+        enum Color {
+          RED
+          GREEN
+        }
+        type Query {
+          echo(when: Date, color: Color): String
+        }
+      `,
+      resolvers: {
+        Date: new GraphQLScalarType({
+          name: 'Date',
+          serialize(value) {
+            return value instanceof Date ? value.toISOString().slice(0, 10) : value;
+          },
+          parseValue(value) {
+            if (typeof value !== 'string') {
+              throw new TypeError('Date.parseValue expects string');
+            }
+            return new Date(`${value}T00:00:00.000Z`);
+          },
+          parseLiteral(ast) {
+            if (ast.kind !== Kind.STRING) {
+              throw new TypeError('Date.parseLiteral expects string');
+            }
+            return new Date(`${ast.value}T00:00:00.000Z`);
+          },
+        }),
+        Color: { RED: 1, GREEN: 2 },
+        Query: {
+          echo: () => 'ok',
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: remote,
+          executor: (async (req: ExecutionRequest) => {
+            seenHop = {
+              when: req.variables?.when,
+              color: req.variables?.color,
+            };
+            return { data: { echo: 'ok' } };
+          }) as any,
+        },
+      ],
+    });
+
+    const document = parse(/* GraphQL */ `
+      query ($when: Date, $color: Color) {
+        echo(when: $when, color: $color)
+      }
+    `);
+    const coercedWhen = new Date('2020-01-02T00:00:00.000Z');
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = (await executor({
+      document,
+      variables: { when: coercedWhen, color: 1 },
+      [WIRE_VARIABLE_VALUES]: { when: '2020-01-02', color: 'RED' },
+      context: {},
+    } as any)) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ echo: 'ok' });
+    expect(seenHop).toEqual({ when: '2020-01-02', color: 'RED' });
+  });
+
+  it('GraphQL 17 gateway root proxy forwards coerced Upload to the hop', async () => {
+    if (versionInfo.major < 17) {
+      return;
+    }
+    const upload = new UploadLike('via-graphql.txt');
+    const Upload = uploadScalar();
+    let seenHopFile: unknown;
+    const remote = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        scalar Upload
+        type Query {
+          read(file: Upload): String
+        }
+      `,
+      resolvers: {
+        Upload,
+        Query: { read: () => 'ok' },
+      },
+    });
+    // Re-install Upload on the gateway so GraphQL 17 coerce uses parseValue
+    // (Promise) while sources[].value stays the Upload wrapper.
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: remote,
+          executor: (async (req: ExecutionRequest) => {
+            seenHopFile = req.variables?.file;
+            return { data: { read: 'ok' } };
+          }) as any,
+        },
+      ],
+      resolvers: {
+        Upload,
+      },
+    });
+    expect((schema.getType('Upload') as GraphQLScalarType).parseValue(upload)).toBe(upload.promise);
+
+    const result = await graphql({
+      schema,
+      source: /* GraphQL */ `
+        query ($file: Upload) {
+          read(file: $file)
+        }
+      `,
+      variableValues: { file: upload },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ read: 'ok' });
+    // Coerced parseValue Promise, not the raw Upload wrapper from sources.
+    expect(seenHopFile).toBe(upload.promise);
+    expect(seenHopFile).not.toBe(upload);
   });
 });
