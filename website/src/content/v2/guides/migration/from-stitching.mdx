@@ -8,8 +8,8 @@ import { Callout, Cards } from '@theguild/components'
 
 # From Schema Stitching
 
-Leave a programmatic **`stitchSchemas`** (or legacy Mesh stitching / merger) gateway and land on
-**Federation-ready Mesh subgraphs** + [Composition](/v2/compose) +
+This guide moves you from a programmatic **`stitchSchemas`** (or legacy Mesh stitching / merger)
+gateway onto **Federation-ready Mesh subgraphs** + [Composition](/v2/compose) +
 [Serve Subgraph](/v2/serve-subgraph) / [Serve Supergraph](/v2/serve).
 
 If you run that gateway on **Yoga** (and Envelop plugins), moving to
@@ -25,17 +25,17 @@ background: [Schema Stitching](/v2/concepts/stitching) vs [Federation](/v2/conce
 | --------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | One process calls `stitchSchemas({ subschemas })`         | Each source is **subgraph SDL**; Compose (or a registry) builds a **supergraph**         |
 | Programmatic `merge: { User: { fieldName, args } }`       | Federation `@key` + `@lookup` (one-object) or Type Merging `@merge` (list/batch) on SDL  |
-| GraphQL Tools Schema Stitching Directives (`@merge`, …)   | Do **not** copy Tools stitching `@merge` -- use Fed `@lookup` or Mesh Type Merging       |
+| GraphQL Tools Schema Stitching Directives (`@merge`, …)   | Tools stitching `@merge` is not Mesh SDL -- Fed `@lookup` or Mesh Type Merging instead   |
 | Gateway schema is the stitched `GraphQLSchema` in-process | [Serve Supergraph](/v2/serve) on Hive Gateway / Apollo Router, or registry + your router |
 | Remote executors only                                     | Mesh loaders / Hand-write SDL + transports; optional `buildSubgraphSchema` subgraph URLs |
 
-Do not mix up these “merge” / hop ideas:
+These “merge” / hop ideas are easy to confuse:
 
 | Name                                               | What it is                                                                                         | Use in Mesh?                                                                 |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Stitching `merge: { Type: { fieldName, … } }`      | Programmatic config on `stitchSchemas`                                                             | Replace with SDL `@key` + `@lookup` / Type Merging                           |
-| GraphQL Tools Schema Stitching Directives `@merge` | SDL directive from the **stitching package**                                                       | **No** -- do not paste into Mesh subgraph SDL                                |
-| Mesh Type Merging `@merge`                         | Mesh core directive for **list / batch** entry fields ([Directives: @merge](/v2/directives#merge)) | Yes -- only for ByIds-style hops; prefer Federation `@lookup` for one-object |
+| Stitching `merge: { Type: { fieldName, … } }`      | Programmatic config on `stitchSchemas`                                                             | Maps to SDL `@key` + `@lookup` / Type Merging                                |
+| GraphQL Tools Schema Stitching Directives `@merge` | SDL directive from the **stitching package**                                                       | **No** -- not valid Mesh subgraph SDL                                        |
+| Mesh Type Merging `@merge`                         | Mesh core directive for **list / batch** entry fields ([Directives: @merge](/v2/directives#merge)) | Yes -- only for ByIds-style hops; Federation `@lookup` fits one-object hops  |
 | Federation `@lookup`                               | Spec draft entry field that returns **one** object                                                 | Yes -- default for single-id hops                                            |
 
 ## Mapping cheat sheet
@@ -92,7 +92,7 @@ The migration target is the same: **SDL subgraphs**, not an in-process stitch.
 
 ### 1. Express each subschema as Mesh / Federation SDL
 
-Users subgraph -- entity key + one-object `@lookup` entry (prefer this over stitching `merge` for
+Users subgraph -- entity key + one-object `@lookup` entry (a better fit than stitching `merge` for
 single-id hops):
 
 {/* prettier-ignore */}
@@ -118,8 +118,8 @@ type User @key(fields: "id") {
 }
 ```
 
-Posts subgraph -- same `User` key; join fields owned here. Use GraphQL HTTP / Connect / protocol
-directives for the upstream, or `buildSubgraphSchema` resolvers when the hop stays in code:
+Posts subgraph -- same `User` key; join fields owned here. GraphQL HTTP / Connect / protocol
+directives cover the upstream, or `buildSubgraphSchema` resolvers when the hop stays in code:
 
 {/* prettier-ignore */}
 ```graphql
@@ -144,10 +144,10 @@ type User @key(fields: "id") {
 
 List / batch hops that used stitching multi-key merge become **Mesh Type Merging** `@merge` on a
 list entry field -- see [Directives: @merge](/v2/directives#merge). That is a different directive
-from GraphQL Tools Schema Stitching Directives `@merge`; do not copy the stitching-package directive
-into Mesh SDL.
+from GraphQL Tools Schema Stitching Directives `@merge`; the stitching-package directive is not
+valid Mesh SDL.
 
-### 2. Wire Compose (replace `stitchSchemas`)
+### 2. Compose config in place of `stitchSchemas`
 
 ```ts {6-9,12-14}
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
@@ -170,8 +170,8 @@ export const composeConfig = defineComposeConfig({
 ```
 
 `transport` stamps `@transport` on each subgraph so the gateway knows where the service lives; it
-takes the place of the stitching `executor`. Add `routingUrl` only when the gateway-facing join URL
-differs from the upstream URL ([Composition: routingUrl](/v2/compose#routing-url)).
+takes the place of the stitching `executor`. `routingUrl` belongs only when the gateway-facing join
+URL differs from the upstream URL ([Composition: routingUrl](/v2/compose#routing-url)).
 
 ```bash
 # Supergraph for Hive Gateway / Apollo Router / registry
@@ -197,8 +197,8 @@ hive-gateway supergraph
 
 **Apollo Router / GraphOS:** the Router sends Federation `_entities` requests to each subgraph's
 join URL. Compose defaults that URL to the `transport` location, which is your plain GraphQL
-upstream and cannot answer `_entities`. Serve each subgraph with Serve Subgraph (next block) and set
-`routingUrl` to the served URL. `transport.location` stays the upstream API; `routingUrl` is the
+upstream and cannot answer `_entities`. Each subgraph goes through Serve Subgraph (next block) with
+`routingUrl` set to the served URL. `transport.location` stays the upstream API; `routingUrl` is the
 Federation URL of the Mesh-served subgraph ([Composition: routingUrl](/v2/compose#routing-url)):
 
 ```ts
@@ -267,8 +267,8 @@ field `resolve` that calls it). In Mesh that hop becomes SDL
 [`@resolveTo`](/v2/directives#resolveTo) -- the directive form of **additional resolvers** / field
 delegation.
 
-Prefer Federation `@key` + `@lookup` / Connect / protocol joins for **entity** hops when you can.
-Use `@resolveTo` when you still need an explicit field-level delegation (gateway
+Federation `@key` + `@lookup` / Connect / protocol joins fit **entity** hops well when the join is
+clean. `@resolveTo` is a good fit when you still need an explicit field-level delegation (gateway
 `additionalTypeDefs`, or a join that is not a clean entity entry).
 
 | Stitching (`delegateToSchema`)                        | Mesh (`@resolveTo`)                                     |
@@ -353,7 +353,7 @@ extend type Book {
 }
 ```
 
-When rematch must use a result field instead of list order, set `valueKeyField`. See
+When rematch needs a result field instead of list order, `valueKeyField` names that field. See
 [Directives: @resolveTo](/v2/directives#resolveTo).
 
 {/* prettier-ignore */}
@@ -402,9 +402,9 @@ When rematch must use a result field instead of list order, set `valueKeyField`.
    ([Directives: @resolveTo](/v2/directives#resolveTo)).
 3. Emit or Hand-write Federation-ready Mesh subgraph SDL per source
    ([Build your Subgraph](/v2/paths/generate)).
-4. Replace `stitchSchemas` with `composeConfig` + `mesh-compose`.
+4. Point Compose at `composeConfig` + `mesh-compose` instead of `stitchSchemas`.
 5. Serve Supergraph on your Federation gateway, **or** Serve Subgraph for Mesh-backed peers.
-6. Drop in-process stitch / legacy Mesh merger once the supergraph path is green.
+6. Retire in-process stitch / legacy Mesh merger once the supergraph path is green.
 
 ## Related
 

@@ -36,8 +36,8 @@ same call as [Generate](/v2/paths/generate) and [Hand-write](/v2/paths/hand-writ
 
 ## Two configs
 
-Treat Generate-then-edit as **two** `composeConfig` setups (often two checkouts of `mesh.config.ts`,
-or one file you flip after the emit lands in git):
+Generate-then-edit is usually **two** `composeConfig` setups (often two checkouts of
+`mesh.config.ts`, or one file you flip after the emit lands in git):
 
 | Step  | Config job                                    | Subgraph entry                           | Shell (below) |
 | ----- | --------------------------------------------- | ---------------------------------------- | ------------- |
@@ -108,7 +108,7 @@ then switch config.
 
 ### 2. Consume the edited subgraph for compose (config)
 
-Switch the subgraph entry from `sourceHandler` to **`schema:`** pointing at your edited file:
+The subgraph entry moves from `sourceHandler` to **`schema:`** pointing at your edited file:
 
 ```ts filename="mesh.config.ts" {6-8}
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
@@ -226,8 +226,8 @@ import { readFileSync } from 'node:fs'
 const schema = await buildSubgraphSchema({ typeDefs: readFileSync('./reviews.graphql', 'utf8') })
 ```
 
-Prefer Federation `@lookup` for one-object entity entry fields; Type Merging `@merge` only for
-list/batch -- [Directives](/v2/directives#lookup). Guide:
+Federation `@lookup` fits one-object entity entry fields; Type Merging `@merge` is for list/batch
+-- [Directives](/v2/directives#lookup). Guide:
 [buildSubgraphSchema](/v2/guides/build-subgraph-schema) / [Serve Subgraph](/v2/serve-subgraph).
 
 <Cards>

@@ -43,9 +43,9 @@ The same two directives work in two places, and both read a shared `pubsub` engi
 
 ## Directive reference
 
-Import both directives from the Mesh pubsub spec at `https://specs.graphql-mesh.dev/pubsub/v0.1`,
-list each in `@composeDirective` so the supergraph keeps it, and declare the directive definitions
-in the subgraph SDL. Both directives are valid on `FIELD_DEFINITION` only.
+Both directives come from the Mesh pubsub spec at `https://specs.graphql-mesh.dev/pubsub/v0.1`,
+each listed in `@composeDirective` so the supergraph keeps it, with the directive definitions
+declared in the subgraph SDL. Both directives are valid on `FIELD_DEFINITION` only.
 
 ```graphql
 extend schema
@@ -78,7 +78,7 @@ Loaders emit the directive definition with only `subgraph` and `pubsubTopic`. `f
 `result` are read by the runtime when you declare them in your own definition, as above.
 
 <Callout type="warning">
-  `filterBy` is compiled with `new Function`, so treat subgraph SDL as trusted code. A filter that
+  `filterBy` is compiled with `new Function`, so subgraph SDL counts as trusted code. A filter that
   throws (including a synchronous throw), rejects, or returns anything other than `true` skips the
   event and does not reject the subscription iterator.
 </Callout>
@@ -86,7 +86,7 @@ Loaders emit the directive definition with only `subgraph` and `pubsubTopic`. `f
 ## Compose-only subscriptions with `@resolveTo`
 
 When no subgraph owns the subscription field, extend the schema at compose time and let the gateway
-subscribe. Prefer `@pubsubOperation` on the subgraph when you own that SDL.
+subscribe. `@pubsubOperation` on the subgraph is the usual choice when you own that SDL.
 
 ```ts
 import {

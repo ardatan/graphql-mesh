@@ -22,7 +22,7 @@ webhook:<method>:<path>
 
 ## How the gateway handles a webhook
 
-Enable the route handling on Hive Gateway:
+Route handling turns on with Hive Gateway:
 
 ```ts
 import { defineConfig } from '@graphql-hive/gateway'
@@ -42,8 +42,8 @@ export const gatewayConfig = defineConfig({
 | `pubsub` required | The Hive Gateway CLI defaults to an in-memory pubsub; embedding `gateway-runtime` must pass one explicitly |
 
 With the in-memory default, the subscriber and the webhook request must reach the same gateway
-process. Use a shared engine from [PubSub Engines](/v2/guides/subscriptions/pubsub-engines) when you
-run replicas.
+process. A shared engine from [PubSub Engines](/v2/guides/subscriptions/pubsub-engines) fits when
+you run replicas.
 
 Topics may interpolate subscription arguments, for example
 `webhook:post:/api/{$args.userName}/devices/{$args.method}`. The subscriber's arguments fill the
@@ -386,7 +386,7 @@ export const composeConfig = defineComposeConfig({
 
 ## Filter events per subscriber
 
-When many clients share one webhook route, narrow with `filterBy` so each subscription only sees
+When many clients share one webhook route, `filterBy` can narrow so each subscription only sees
 matching payloads:
 
 ```graphql

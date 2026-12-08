@@ -12,14 +12,14 @@ import { V2FlowDiagram } from '../../../components/v2-flow-diagram'
 
 {/* prettier-ignore-start */}
 
-Turn the APIs and databases you already have into
+Existing APIs and databases become
 <ConceptRef name="federation">Federation</ConceptRef>-ready
-<ConceptRef name="subgraph">subgraphs</ConceptRef>. Point a Mesh
-<ConceptRef name="loaders">loader</ConceptRef> at a source in `composeConfig`, run
-<ApiRef name="compose">`mesh-compose`</ApiRef>, and read the emitted GraphQL SDL (stamped with Mesh
-/ <ConceptRef name="connectors">Connectors</ConceptRef> / Federation directives). Query the composed
-<ConceptRef name="supergraph">supergraph</ConceptRef> on <ApiRef name="hive-gateway" /> (and on
-<ApiRef name="apollo-router" /> when the SDL is Connect-compatible). You do not have to write
+<ConceptRef name="subgraph">subgraphs</ConceptRef> when a Mesh
+<ConceptRef name="loaders">loader</ConceptRef> points at a source in `composeConfig`,
+<ApiRef name="compose">`mesh-compose`</ApiRef> runs, and you read the emitted GraphQL SDL (stamped
+with Mesh / <ConceptRef name="connectors">Connectors</ConceptRef> / Federation directives). Query the
+composed <ConceptRef name="supergraph">supergraph</ConceptRef> on <ApiRef name="hive-gateway" /> (and
+on <ApiRef name="apollo-router" /> when the SDL is Connect-compatible). You do not have to write
 directive args by hand to get a first working query.
 
 {/* prettier-ignore-end */}
@@ -56,7 +56,7 @@ any GraphQL server) yourself -- see [buildSubgraphSchema](/v2/guides/build-subgr
 
 ## Config: `composeConfig` in `mesh.config.ts`
 
-Install Compose CLI, the loader for your source, Hive Gateway, and the matching transport(s):
+Compose CLI, the loader for your source, Hive Gateway, and the matching transport(s) are the usual installs:
 
 SQL example:
 
@@ -142,8 +142,8 @@ less chinook-subgraph.graphql
 # or: $EDITOR chinook-subgraph.graphql
 ```
 
-Open the file and practice [Reading generated SDL](/v2/guides/reading-generated-sdl). Next path if
-you own the file: [Generate-then-edit](/v2/paths/generate-then-edit).
+The file is where [Reading generated SDL](/v2/guides/reading-generated-sdl) practice starts. Next
+path if you own the file: [Generate-then-edit](/v2/paths/generate-then-edit).
 
 ### Compose the supergraph (serve next)
 
@@ -194,7 +194,7 @@ Reading guide: [Reading generated SDL](/v2/guides/reading-generated-sdl).
 
 Compose + Hive Gateway / Apollo Router is the default Mesh story. When you need a **subgraph
 process** that executes Mesh transports from the generated SDL (for example Yoga beside other
-services), pass the `--subgraph` file into `buildSubgraphSchema`:
+services), the `--subgraph` file is valid input to `buildSubgraphSchema`:
 
 ```sh npm2yarn
 npm i graphql graphql-yoga @graphql-mesh/subgraph
@@ -224,7 +224,7 @@ Same helper for [Generate-then-edit](/v2/paths/generate-then-edit) and
 
 ## Loaders (reference)
 
-Point a Mesh loader at a source; the product story is the emitted subgraph SDL.
+Each Mesh loader points at a source; the product story is the emitted subgraph SDL.
 
 | Family                    | Loader / package                | Protocol page                          |
 | ------------------------- | ------------------------------- | -------------------------------------- |

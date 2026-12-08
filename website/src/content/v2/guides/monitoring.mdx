@@ -39,9 +39,10 @@ Gateway page -- defaults and histogram buckets live there.
 
 ## OpenTelemetry
 
-Initialize OpenTelemetry **before** other imports (Hive docs recommend a `telemetry.ts` imported
-first from `gateway.config.ts`), then enable the gateway OTEL plugin. Mesh transports participate as
-upstream spans when the gateway instruments outbound calls -- no separate Mesh monitoring package.
+OpenTelemetry needs to initialize **before** other imports (Hive docs recommend a `telemetry.ts`
+imported first from `gateway.config.ts`), then the gateway OTEL plugin can turn on. Mesh transports
+participate as upstream spans when the gateway instruments outbound calls -- no separate Mesh
+monitoring package.
 
 ```ts filename="telemetry.ts"
 import { diag, DiagConsoleLogger, DiagLogLevel } from '@opentelemetry/api'
@@ -70,15 +71,15 @@ export const gatewayConfig = defineGatewayConfig({
 })
 ```
 
-Exact Hive Gateway OTEL option keys evolve with the gateway package -- use the
+Exact Hive Gateway OTEL option keys evolve with the gateway package -- the
 [Hive Gateway monitoring docs](https://the-guild.dev/graphql/hive/docs/gateway/monitoring-tracing)
-for the current shape after you import `telemetry.ts` first.
+have the current shape after `telemetry.ts` is imported first.
 
 ## Gateway product docs
 
 Logging detail, custom spans, Hive Console export, and Apollo Router's own telemetry live on the
-gateway product docs. From Mesh, the path is: compose → serve on Hive Gateway → turn on the same
-monitoring you would for any Hive Gateway supergraph.
+gateway product docs. From Mesh, the path is: compose → serve on Hive Gateway → the same monitoring
+you would enable for any Hive Gateway supergraph.
 
 <Callout type="info">
   Connect graphs on Apollo Router use Router's observability story for that slice; full

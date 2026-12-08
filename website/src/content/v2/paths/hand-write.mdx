@@ -147,7 +147,7 @@ type Review @key(fields: "id") {
   **v2.14** (**2.14.1+**) and Apollo Router **2.15.0+**.
 </Callout>
 
-### 2. Wire `mesh.config.ts`
+### 2. Compose config (`mesh.config.ts`)
 
 ```ts filename="mesh.config.ts"
 import { defineConfig as defineComposeConfig } from '@graphql-mesh/compose-cli'
@@ -372,7 +372,7 @@ type Album
 }
 ```
 
-### 3. Wire `mesh.config.ts`
+### 3. Compose config (`mesh.config.ts`)
 
 You can compose `catalog.graphql` alone or alongside `reviews.graphql` in the same `composeConfig`:
 
@@ -471,8 +471,8 @@ Connectors. Mesh doesn't have an editor extension yet.
   serve your `.graphql` subgraph on Hive Console or Apollo GraphOS.
 - **Serve the supergraph:** [Serve Supergraph](/v2/serve) ([Hive Gateway](/v2/serve/hive-gateway) or
   [Apollo Router](/v2/serve/apollo-router) for Connect-only graphs).
-- **Serve one subgraph in your own server:** Pass the same `.graphql` file to
-  [`buildSubgraphSchema`](/v2/guides/build-subgraph-schema) or run `hive-gateway subgraph`
+- **Serve one subgraph in your own server:** The same `.graphql` file works with
+  [`buildSubgraphSchema`](/v2/guides/build-subgraph-schema) or `hive-gateway subgraph`
   ([Serve Subgraph](/v2/serve-subgraph)).
 
 <Cards>

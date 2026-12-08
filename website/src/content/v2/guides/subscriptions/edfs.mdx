@@ -110,8 +110,9 @@ subscription {
 The gateway keeps `id` from the stub, resolves `description` from the subgraph that owns `Product`,
 and returns `{ productAdded: { description: "..." } }` to the subscriber.
 
-Inside a standalone subgraph served with `buildSubgraphSchema` there is no gateway hydration, so
-publish the full object the subscriber needs (or add field resolvers for the missing fields).
+Inside a standalone subgraph served with `buildSubgraphSchema` there is no gateway hydration, so the
+published payload needs the full object the subscriber needs (or field resolvers for the missing
+fields).
 
 Clients subscribe as usual:
 
@@ -146,7 +147,7 @@ type Subscription {
 ```
 
 `result` is applied by Hive Gateway. A subgraph served with `buildSubgraphSchema` passes the payload
-through unchanged, so publish the entity itself there.
+through unchanged, so the published payload is the entity itself there.
 
 ## Dynamic topic: `productUpdated`
 
@@ -168,8 +169,8 @@ A client that runs `subscription { productUpdated(id: "42") { name } }` listens 
 `product_updated.42`. The matching mutation publishes onto that same topic with a key stub such as
 `{ "id": "42" }`; the gateway hydrates `name` the same way as for `productAdded`.
 
-Use `filterBy` only when many clients share one topic and each subscription must drop payloads that
-belong to someone else:
+`filterBy` is a good fit when many clients share one topic and each subscription must drop payloads
+that belong to someone else:
 
 ```graphql
 type Subscription {
@@ -208,9 +209,10 @@ Where it runs changes what is published:
 
 <Callout type="warning">
   **Publish from one place.** If the supergraph carries `@pubsubPublish` and the subgraph was also
-  built with a `pubsub`, the same mutation is published twice. Keep `pubsub` off
-  `buildSubgraphSchema` when the gateway publishes (the directives are then a clear no-op in the
-  subgraph), or pass it there and do not compose `@pubsubPublish` into the supergraph.
+  built with a `pubsub`, the same mutation is published twice. Leaving `pubsub` off
+  `buildSubgraphSchema` when the gateway publishes makes the directives a clear no-op in the
+  subgraph; alternatively the subgraph can take `pubsub` when `@pubsubPublish` is not composed into
+  the supergraph.
 </Callout>
 
 ## Run it
@@ -256,8 +258,8 @@ createServer(createYoga({ schema })).listen(4001)
 ```
 
 Behind Hive Gateway, the gateway and every publishing process must share a broker and prefix, so
-swap `MemPubSub` for Redis or NATS on both sides. The gateway config, the subgraph config, and the
-external publish commands for each engine are on
+`MemPubSub` gives way to Redis or NATS on both sides. The gateway config, the subgraph config, and
+the external publish commands for each engine are on
 [PubSub Engines](/v2/guides/subscriptions/pubsub-engines).
 
 ## Related

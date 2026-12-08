@@ -9,8 +9,8 @@ import { Callout, Cards } from '@theguild/components'
 # PubSub Engines
 
 [EDFS](/v2/guides/subscriptions/edfs) and [HTTP Webhooks](/v2/guides/subscriptions/webhooks) both
-move events through a `pubsub` engine from `@graphql-hive/pubsub`. Pick the engine by how many
-processes must share events.
+move events through a `pubsub` engine from `@graphql-hive/pubsub`. Which engine fits depends on how
+many processes must share events.
 
 | Engine         | Class                 | Import from                           | Needs                                         |
 | -------------- | --------------------- | ------------------------------------- | --------------------------------------------- |
@@ -20,8 +20,8 @@ processes must share events.
 | NATS JetStream | `NATSJetStreamPubSub` | `@graphql-hive/pubsub/nats-jetstream` | `@nats-io/jetstream` 3 and an existing stream |
 
 `@graphql-hive/gateway` re-exports all four classes. The package does not ship a Kafka or other
-adapter; implement the `PubSub` interface (`publish`, `subscribe`, `subscribedTopics`, `dispose`)
-from `@graphql-hive/pubsub` if you need another broker.
+adapter; another broker can implement the `PubSub` interface (`publish`, `subscribe`,
+`subscribedTopics`, `dispose`) from `@graphql-hive/pubsub`.
 
 ```sh npm2yarn
 npm i @graphql-hive/pubsub ioredis
@@ -44,7 +44,7 @@ same prefix.
 
 ## Hive Gateway
 
-Set `pubsub` in the gateway config. Without it, the Hive Gateway CLI uses `MemPubSub`.
+`pubsub` goes in the gateway config. Without it, the Hive Gateway CLI uses `MemPubSub`.
 
 Redis:
 
@@ -116,8 +116,8 @@ connect, as with plain NATS. JetStream adds persistence for other consumers of t
 
 ## buildSubgraphSchema
 
-Pass the same engine in the second argument. Without it, `@pubsubOperation` and `@pubsubPublish` are
-a clear no-op in the subgraph.
+The same engine belongs in the second argument. Without it, `@pubsubOperation` and `@pubsubPublish`
+are a clear no-op in the subgraph.
 
 ```ts
 import { readFileSync } from 'node:fs'
@@ -162,8 +162,8 @@ configured with the same Redis and `channelPrefix: 'shop'` delivers it to subscr
 
 ## Publish from outside Mesh
 
-With a broker engine, any service can publish onto a topic. Use the wire name and a JSON body that
-contains at least the entity key:
+With a broker engine, any service can publish onto a topic. The wire name and a JSON body that
+contains at least the entity key are enough:
 
 ```sh
 redis-cli PUBLISH shop:new_product '{"id":"42"}'
