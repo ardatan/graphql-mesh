@@ -20,6 +20,7 @@ import {
   type Transform,
 } from '@graphql-tools/delegate';
 import { collectFields, parseSelectionSet, type ExecutionRequest } from '@graphql-tools/utils';
+import { markPlannerStitchKeyInject } from '../backbone/stitchKeyAlias.js';
 
 function hasConditionalDirectives(field: FieldNode): boolean {
   return (
@@ -435,10 +436,10 @@ function filterComputedSelections(
         const injected: FieldNode =
           responseName === keyField.name.value
             ? keyField
-            : {
+            : markPlannerStitchKeyInject({
                 ...keyField,
                 alias: { kind: Kind.NAME, value: responseName },
-              };
+              });
         presentUnconditionalUnaliased.set(keyField.name.value, next.length);
         next.push(injected);
         continue;

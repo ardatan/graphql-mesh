@@ -2,6 +2,7 @@ import {
   isObjectType,
   isTypeSubTypeOf,
   Kind,
+  type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLSchema,
   type SelectionSetNode,
@@ -15,6 +16,13 @@ import {
  */
 export const STITCH_KEY_VALUES = Symbol.for('@graphql-tools/stitch.stitchKeyValues');
 
+/**
+ * Set on FieldNodes created by planner/transform key injection. Naming alone
+ * is not enough: a client can select `__stitch_key_price_0: price(currency:
+ * "EUR")` while the required key uses different arguments.
+ */
+export const PLANNER_STITCH_KEY_INJECT = Symbol.for('@graphql-tools/stitch.plannerStitchKeyInject');
+
 /** `__stitch_key_upc_0` → `upc` */
 const STITCH_KEY_ALIAS_RE = /^__stitch_key_(.+)_(\d+)$/;
 
@@ -24,11 +32,25 @@ export function stitchKeyFieldNameFromAlias(alias: string): string | undefined {
 }
 
 /**
- * True when this field is a planner inject: alias parses to the GraphQL field
- * name. Client `__stitch_key_upc_0: tag` has name `tag` ≠ parsed `upc`.
+ * True when alias shape parses to the GraphQL field name. Prefer
+ * {@link isMarkedPlannerStitchKeyInject} for stamping — this alone accepts a
+ * same-named client field with different arguments.
  */
 export function isPlannerStitchKeyField(alias: string | undefined, fieldName: string): boolean {
   return alias != null && stitchKeyFieldNameFromAlias(alias) === fieldName;
+}
+
+/** Mark a FieldNode as a planner-allocated `__stitch_key_*` inject. */
+export function markPlannerStitchKeyInject(field: FieldNode): FieldNode {
+  (field as FieldNode & { [PLANNER_STITCH_KEY_INJECT]?: true })[PLANNER_STITCH_KEY_INJECT] = true;
+  return field;
+}
+
+export function isMarkedPlannerStitchKeyInject(field: FieldNode): boolean {
+  return (
+    (field as FieldNode & { [PLANNER_STITCH_KEY_INJECT]?: true })[PLANNER_STITCH_KEY_INJECT] ===
+    true
+  );
 }
 
 type StitchKeyMap = Record<string, unknown>;
@@ -101,7 +123,9 @@ export function stampStitchKeyAliases(
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.FIELD) {
       const responseKey = sel.alias?.value ?? sel.name.value;
-      if (isPlannerStitchKeyField(sel.alias?.value, sel.name.value) && responseKey in obj) {
+      // Only planner-marked injects — never infer from `__stitch_key_*` shape alone
+      // (client may reuse that alias on the same field name with different args).
+      if (isMarkedPlannerStitchKeyInject(sel) && responseKey in obj) {
         stitchKeyMapOf(obj)[sel.name.value] = obj[responseKey];
       }
       if (sel.selectionSet != null && obj[responseKey] != null) {

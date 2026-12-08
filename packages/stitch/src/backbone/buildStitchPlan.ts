@@ -109,6 +109,7 @@ import {
   runIfKey,
   stampRunIf,
 } from './runIf.js';
+import { markPlannerStitchKeyInject } from './stitchKeyAlias.js';
 import {
   EMPTY_FRAGMENTS,
   EMPTY_PARALLEL,
@@ -911,10 +912,10 @@ function mergeKeyFieldForInjection(
   if (responseName === keyNode.name.value) {
     return keyNode;
   }
-  return {
+  return markPlannerStitchKeyInject({
     ...keyNode,
     alias: { kind: Kind.NAME, value: responseName },
-  };
+  });
 }
 
 /**
