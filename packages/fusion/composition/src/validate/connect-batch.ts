@@ -8,45 +8,22 @@ import {
 } from 'graphql';
 import {
   batchFieldPathsFromJsonSelection,
+  collectConnectHttpMappingStrings,
   jsonSelectionReferencesOutsideQuotes,
+  validateBatchMaxSize,
 } from '@graphql-mesh/json-selection';
 import { constDirectiveArgsToJs } from './directive-utils.js';
 
-const HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
-
-function httpMappingStrings(http: Record<string, unknown> | undefined): string[] {
-  if (!http || typeof http !== 'object') {
-    return [];
-  }
-  const out: string[] = [];
-  for (const method of HTTP_METHODS) {
-    const path = http[method];
-    if (typeof path === 'string' && path.trim()) {
-      out.push(path);
-    }
-  }
-  if (typeof http.queryParams === 'string' && http.queryParams.trim()) {
-    out.push(http.queryParams);
-  }
-  if (typeof http.body === 'string' && http.body.trim()) {
-    out.push(http.body);
-  }
-  if (Array.isArray(http.headers)) {
-    for (const h of http.headers) {
-      if (h && typeof h === 'object' && typeof (h as any).value === 'string') {
-        out.push(String((h as any).value));
-      }
-    }
-  }
-  return out;
-}
-
 function usesBatch(http: Record<string, unknown> | undefined): boolean {
-  return httpMappingStrings(http).some(s => jsonSelectionReferencesOutsideQuotes(s, '$batch'));
+  return collectConnectHttpMappingStrings(http).some(s =>
+    jsonSelectionReferencesOutsideQuotes(s, '$batch'),
+  );
 }
 
 function usesThis(http: Record<string, unknown> | undefined): boolean {
-  return httpMappingStrings(http).some(s => jsonSelectionReferencesOutsideQuotes(s, '$this'));
+  return collectConnectHttpMappingStrings(http).some(s =>
+    jsonSelectionReferencesOutsideQuotes(s, '$this'),
+  );
 }
 
 function selectionIncludesKeyField(selection: string, fieldName: string): boolean {
@@ -108,7 +85,7 @@ function validateConnectDirective(
     );
   }
   const keyPaths = new Set<string>();
-  for (const mapping of httpMappingStrings(http)) {
+  for (const mapping of collectConnectHttpMappingStrings(http)) {
     for (const path of batchFieldPathsFromJsonSelection(mapping)) {
       keyPaths.add(path);
     }
@@ -139,10 +116,10 @@ function validateConnectDirective(
       );
     }
   }
-  const maxSize = args.batch?.maxSize;
-  if (maxSize != null && (!Number.isInteger(maxSize) || maxSize < 1)) {
+  const maxSizeError = validateBatchMaxSize(args.batch?.maxSize);
+  if (maxSizeError) {
     errors.push(
-      new GraphQLError(`@connect on ${locationLabel} batch.maxSize must be a positive integer`, {
+      new GraphQLError(`@connect on ${locationLabel} ${maxSizeError}`, {
         nodes: directive,
         extensions: { code: 'CONNECT_BATCH_MAX_SIZE_INVALID' },
       }),
@@ -150,9 +127,7 @@ function validateConnectDirective(
   }
 }
 
-function objectTypeName(
-  node: ObjectTypeDefinitionNode | ObjectTypeExtensionNode,
-): string {
+function objectTypeName(node: ObjectTypeDefinitionNode | ObjectTypeExtensionNode): string {
   return node.name.value;
 }
 
@@ -162,10 +137,7 @@ function objectTypeName(
  */
 export function validateConnectBatchOnDocument(doc: DocumentNode, errors: GraphQLError[]): void {
   for (const def of doc.definitions) {
-    if (
-      def.kind === Kind.OBJECT_TYPE_DEFINITION ||
-      def.kind === Kind.OBJECT_TYPE_EXTENSION
-    ) {
+    if (def.kind === Kind.OBJECT_TYPE_DEFINITION || def.kind === Kind.OBJECT_TYPE_EXTENSION) {
       const typeName = objectTypeName(def);
       for (const directive of def.directives || []) {
         validateConnectDirective(directive, `type ${typeName}`, true, errors);

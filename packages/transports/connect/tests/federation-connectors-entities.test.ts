@@ -518,11 +518,7 @@ describe('Federation Connectors entities / virtual', () => {
 
       type Product
         @key(fields: "id")
-        @connect(
-          source: "ecom"
-          http: { GET: "/products/{$this.id}" }
-          selection: "id name"
-        ) {
+        @connect(source: "ecom", http: { GET: "/products/{$this.id}" }, selection: "id name") {
         id: ID!
         name: String
       }
@@ -789,8 +785,7 @@ describe('Federation Connectors entities / virtual', () => {
       globalFetch: (async (url: string, init?: any) => {
         urls.push(String(url));
         const body = init?.body ? JSON.parse(String(init.body)) : null;
-        const header =
-          init?.headers?.['x-batch-size'] ?? init?.headers?.['X-Batch-Size'] ?? null;
+        const header = init?.headers?.['x-batch-size'] ?? init?.headers?.['X-Batch-Size'] ?? null;
         posts.push({ body, header: header != null ? String(header) : null });
         return Response.json([
           { id: 'y', name: 'Why' },

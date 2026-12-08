@@ -101,10 +101,7 @@ describe('Connect entity $batch Hive vs Apollo Router', () => {
     });
   }
 
-  async function runOn(
-    runner: ServeRunner,
-    query: string,
-  ): Promise<RunCapture> {
+  async function runOn(runner: ServeRunner, query: string): Promise<RunCapture> {
     await resetRequests();
     const { execute } = await serve({
       runner,
@@ -286,11 +283,7 @@ describe('Connect entity $batch Hive vs Apollo Router', () => {
     expect(hive.productReqs).toHaveLength(3);
     expect(hive.productReqs.every(r => r.method === 'GET')).toBe(true);
     const paths = hive.productReqs.map(r => r.url.split('?')[0]).sort();
-    expect(paths).toEqual([
-      '/products-this/1',
-      '/products-this/2',
-      '/products-this/3',
-    ]);
+    expect(paths).toEqual(['/products-this/1', '/products-this/2', '/products-this/3']);
     expect(hive.data).toEqual({
       reviewsThis: [
         { id: 'r1', product: { id: '1', name: 'n-1' } },

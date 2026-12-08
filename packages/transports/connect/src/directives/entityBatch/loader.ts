@@ -1,10 +1,7 @@
-import type { GraphQLResolveInfo } from 'graphql';
 import DataLoader from 'dataloader';
-import {
-  fakePromise,
-  handleMaybePromise,
-  iterateAsync,
-} from '@whatwg-node/promise-helpers';
+import type { GraphQLResolveInfo } from 'graphql';
+import { chunkByMaxSize } from '@graphql-mesh/json-selection';
+import { fakePromise, handleMaybePromise, iterateAsync } from '@whatwg-node/promise-helpers';
 import { entityBatchIdentityKey, rematchEntityBatchResults } from './rematch.js';
 
 /** Root marker: type-level batch execute passes representations via this symbol. */
@@ -53,17 +50,6 @@ export type EntityBatchResolveReferenceFn = (
   info: GraphQLResolveInfo,
 ) => any;
 
-function chunkArray<T>(items: readonly T[], maxSize: number | undefined): T[][] {
-  if (maxSize == null || maxSize < 1 || items.length <= maxSize) {
-    return [items.slice()];
-  }
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += maxSize) {
-    out.push(items.slice(i, i + maxSize));
-  }
-  return out;
-}
-
 /**
  * Wrap a type-level Connect resolver so many `resolveReference` calls coalesce
  * into one HTTP with `$batch`, then rematch rows by key paths.
@@ -92,7 +78,7 @@ export function createEntityBatchResolveReference(opts: {
         representations => {
           const refs = representations as Record<string, any>[];
           const results: Array<Record<string, any> | null | Error> = new Array(refs.length);
-          const chunks = chunkArray(refs, maxSize);
+          const chunks = chunkByMaxSize(refs, maxSize);
           let offset = 0;
           // Sequential chunks (maxSize pages): sync resolve stays sync via helpers.
           // DataLoader requires PromiseLike; fakePromise wraps sync MaybePromise results.
@@ -104,13 +90,7 @@ export function createEntityBatchResolveReference(opts: {
                   offset += chunk.length;
                   const httpChunk = uniqueRepresentationsByKey(chunk, keyPaths);
                   return handleMaybePromise(
-                    () =>
-                      resolve(
-                        { [MESH_CONNECT_ENTITY_BATCH]: httpChunk },
-                        {},
-                        context,
-                        info,
-                      ),
+                    () => resolve({ [MESH_CONNECT_ENTITY_BATCH]: httpChunk }, {}, context, info),
                     selected => {
                       const matched = rematchEntityBatchResults(chunk, selected, keyPaths);
                       for (let i = 0; i < matched.length; i++) {

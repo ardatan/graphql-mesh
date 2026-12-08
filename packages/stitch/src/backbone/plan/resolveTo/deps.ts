@@ -13,6 +13,7 @@ import {
   type OperationDefinitionNode,
   type SelectionSetNode,
 } from 'graphql';
+import { batchFieldPathsFromJsonSelection } from '@graphql-mesh/json-selection';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { parseSelectionSet } from '@graphql-tools/utils';
 import { fieldNodeKey, stampSkipIncludeOntoFields } from '../../buildStitchPlan.js';
@@ -30,7 +31,6 @@ import {
   type ResolveToArgValue,
   type ResolveToPlanConfig,
 } from './config.js';
-import { batchFieldPathsFromJsonSelection } from '@graphql-mesh/json-selection';
 import {
   isResolveToJsonSourceArgs,
   parentPathsFromJsonSelection,

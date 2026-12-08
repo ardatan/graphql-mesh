@@ -1,33 +1,4 @@
-function readPath(obj: unknown, path: string): unknown {
-  if (obj == null || typeof obj !== 'object') {
-    return undefined;
-  }
-  let cur: any = obj;
-  for (const segment of path.split('.')) {
-    if (cur == null || typeof cur !== 'object') {
-      return undefined;
-    }
-    cur = cur[segment];
-  }
-  return cur;
-}
-
-function stableKeyPart(value: unknown): string {
-  if (value === null) {
-    return 'null';
-  }
-  if (value === undefined) {
-    return 'undefined';
-  }
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    return JSON.stringify(value);
-  }
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
-}
+import { deepGetPath, stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
 
 /** Composite identity for entity-batch rematch (order-independent). */
 export function entityBatchIdentityKey(
@@ -39,11 +10,11 @@ export function entityBatchIdentityKey(
   }
   const parts: string[] = [];
   for (const path of keyPaths) {
-    const v = readPath(value, path);
+    const v = deepGetPath(value, path);
     if (v === undefined || v === null) {
       return undefined;
     }
-    parts.push(`${path}=${stableKeyPart(v)}`);
+    parts.push(`${path}=${stableBatchArgsIdentity(v)}`);
   }
   return parts.join('|');
 }

@@ -34,15 +34,6 @@ import {
   type ConnectSelectionExtras,
 } from '@graphql-mesh/json-selection';
 import {
-  collectConnectBatchKeyPaths,
-  isConnectEntityBatchConnector,
-} from './entityBatch/detect.js';
-import {
-  createEntityBatchResolveReference,
-  readEntityBatchRepresentations,
-} from './entityBatch/loader.js';
-import { validateConnectEntityBatchArgs } from './entityBatch/validate.js';
-import {
   resolveIncomingHeaderFromContext,
   stringInterpolator,
 } from '@graphql-mesh/string-interpolation';
@@ -51,6 +42,15 @@ import { getHeadersObj, installQueryField } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, memoize1 } from '@graphql-tools/utils';
 import { Blob, fetch as defaultFetch, File, FormData } from '@whatwg-node/fetch';
 import { fakePromise } from '@whatwg-node/promise-helpers';
+import {
+  collectConnectBatchKeyPaths,
+  isConnectEntityBatchConnector,
+} from './entityBatch/detect.js';
+import {
+  createEntityBatchResolveReference,
+  readEntityBatchRepresentations,
+} from './entityBatch/loader.js';
+import { validateConnectEntityBatchArgs } from './entityBatch/validate.js';
 import { isFileUpload } from './isFileUpload.js';
 import { joinConnectorUrl } from './joinConnectorUrl.js';
 import { createODataBatchFetch, type ODataBatchMode } from './odataBatch.js';

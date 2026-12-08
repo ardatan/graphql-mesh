@@ -1,9 +1,9 @@
+import { batchFieldPathsFromJsonSelection } from '@graphql-mesh/json-selection';
 import type { PathSegment, StitchPlanNode } from '../../../types.js';
 import {
   rootInputSuffixesFromResolveToTemplates,
   SIMPLE_RESOLVE_TO_PARENT_PATH,
 } from '../config.js';
-import { batchFieldPathsFromJsonSelection } from '@graphql-mesh/json-selection';
 import { parentPathsFromJsonSelection } from '../jsonSelection/index.js';
 
 export { wireResolveToBatchArgDeps } from './wire.js';

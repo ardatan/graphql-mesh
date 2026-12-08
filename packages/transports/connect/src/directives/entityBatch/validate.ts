@@ -1,4 +1,5 @@
 import { GraphQLError } from 'graphql';
+import { validateBatchMaxSize } from '@graphql-mesh/json-selection';
 import {
   collectConnectBatchKeyPaths,
   connectHttpUsesBatch,
@@ -60,12 +61,11 @@ export function validateConnectEntityBatchArgs(
     }
   }
 
-  const maxSize = connectArgs.batch?.maxSize;
-  if (maxSize != null && (!Number.isInteger(maxSize) || maxSize < 1)) {
-    throw new GraphQLError(
-      `@connect on ${locationLabel} batch.maxSize must be a positive integer`,
-      { extensions: { code: 'CONNECT_BATCH_MAX_SIZE_INVALID' } },
-    );
+  const maxSizeError = validateBatchMaxSize(connectArgs.batch?.maxSize);
+  if (maxSizeError) {
+    throw new GraphQLError(`@connect on ${locationLabel} ${maxSizeError}`, {
+      extensions: { code: 'CONNECT_BATCH_MAX_SIZE_INVALID' },
+    });
   }
 }
 

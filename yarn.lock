@@ -8847,7 +8847,11 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/json-selection@workspace:packages/json-selection"
   dependencies:
+    "@graphql-tools/utils": "npm:^13.2.3"
+    graphql: "npm:17.1.0"
     tslib: "npm:^2.4.0"
+  peerDependencies:
+    graphql: ^16.0.0 || ^17.0.0
   languageName: unknown
   linkType: soft
 

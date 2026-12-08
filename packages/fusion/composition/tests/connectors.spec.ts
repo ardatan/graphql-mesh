@@ -2559,7 +2559,6 @@ describe('Federation Connectors composition', () => {
   });
 });
 
-
 describe('Connect entity $batch composition validation', () => {
   it('rejects $batch mixed with $this on type-level @connect', () => {
     const errors = [];

@@ -3,7 +3,6 @@ import {
   GraphQLBoolean,
   GraphQLDirective,
   GraphQLInputObjectType,
-  GraphQLInt,
   GraphQLList,
   GraphQLNonNull,
   GraphQLScalarType,
@@ -11,6 +10,7 @@ import {
   Kind,
   type ValueNode,
 } from 'graphql';
+import { BatchSettingsInput } from '@graphql-mesh/json-selection';
 
 /**
  * Shared Federation Connectors `@connect` / `@source` / `@link` directive defs.
@@ -85,15 +85,6 @@ export const ConnectorErrorsInput = new GraphQLInputObjectType({
   },
 });
 
-/** Settings for type-level `@connect` that use `$batch` entity batching. */
-export const BatchSettingsInput = new GraphQLInputObjectType({
-  name: 'BatchSettings',
-  fields: {
-    /** Max entity refs per HTTP call; excess refs become additional requests. */
-    maxSize: { type: GraphQLInt },
-  },
-});
-
 /** Mesh `@connect` field/object mapping - HTTP + JSONSelection. */
 export const ConnectDirective = new GraphQLDirective({
   name: 'connect',
@@ -117,7 +108,6 @@ export const ConnectDirective = new GraphQLDirective({
   },
   isRepeatable: true,
 });
-
 /** Schema-level HTTP source (`baseURL` + default headers). */
 export const SourceDirective = new GraphQLDirective({
   name: 'source',

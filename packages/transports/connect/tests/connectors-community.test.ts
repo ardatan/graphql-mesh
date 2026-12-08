@@ -280,8 +280,20 @@ describe('connectors-community public APIs (mocked HTTP)', () => {
           urls.push(String(url));
           return Response.json({
             data: [
-              { id: 'prod_2', active: true, name: 'B', description: null, default_price: 'price_2' },
-              { id: 'prod_1', active: false, name: 'A', description: 'x', default_price: 'price_1' },
+              {
+                id: 'prod_2',
+                active: true,
+                name: 'B',
+                description: null,
+                default_price: 'price_2',
+              },
+              {
+                id: 'prod_1',
+                active: false,
+                name: 'A',
+                description: 'x',
+                default_price: 'price_1',
+              },
             ],
           });
         }) as any,

@@ -11,10 +11,18 @@ describe('resolveTo JSONSelection helpers (#10023)', () => {
     remapJsonSelectionParentRefs,
     resolveToJsonSourceArgsUsesBatch,
   } = jest.requireActual('../../../src/backbone/plan/resolveTo/jsonSelection/index.js');
-  const { batchFieldPathsFromJsonSelection, projectBatchVar } =
-    jest.requireActual('@graphql-mesh/json-selection');
-  const { jsonBatchParentIdentity, peelJsonResultSelectionListEnvelope, stableBatchArgsIdentity } =
-    jest.requireActual('../../../src/backbone/execute/resolveTo/batch/index.js');
+  const {
+    batchFieldPathsFromJsonSelection,
+    deepGetPath: sharedDeepGetPath,
+    projectBatchVar,
+    stableBatchArgsIdentity: sharedStableBatchArgsIdentity,
+  } = jest.requireActual('@graphql-mesh/json-selection');
+  const {
+    deepGetPath,
+    jsonBatchParentIdentity,
+    peelJsonResultSelectionListEnvelope,
+    stableBatchArgsIdentity,
+  } = jest.requireActual('../../../src/backbone/execute/resolveTo/batch/index.js');
   const { validateResolveToConfig } = jest.requireActual(
     '../../../src/backbone/plan/resolveTo/arg/index.js',
   );
@@ -103,6 +111,8 @@ describe('resolveTo JSONSelection helpers (#10023)', () => {
     expect(jsonBatchParentIdentity({ authorId: 'a1' }, 'authorId', 'ids: $batch.authorId')).toBe(
       'a1',
     );
+    expect(stableBatchArgsIdentity).toBe(sharedStableBatchArgsIdentity);
+    expect(deepGetPath({ a: { b: 1 } }, 'a.b')).toBe(sharedDeepGetPath({ a: { b: 1 } }, 'a.b'));
   });
 
   it('peels $.rows envelopes before valueKeyField capture', () => {
