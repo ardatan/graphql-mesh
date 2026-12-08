@@ -11,16 +11,12 @@ import {
   getNamedType,
   getOperationAST,
   isAbstractType,
-  isInterfaceType,
-  isLeafType,
   isObjectType,
-  isRequiredArgument,
   Kind,
   TypeInfo,
   visit,
   visitWithTypeInfo,
 } from 'graphql';
-import { getDirectiveExtensions } from '@graphql-tools/utils';
 import {
   encodePubSubPublishKeyAlias,
   PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
@@ -28,13 +24,16 @@ import {
 } from '../aliases.js';
 import {
   allocateNonConflictingPrefix,
+  buildAliasedKeyFieldNodes,
   buildKeyPathFieldNodes,
   collectClientResponseKeys,
+  collectKeyFieldNodes,
+  hasMatchingUnconditionalField,
   hasUnconditionalUnaliasedField,
-  selectionSetToPaths,
   type InjectPubSubPublishKeysResult,
 } from '../entityMap.js';
 import {
+  fieldDefinesPubSubPublish,
   filterKeySetToObjectType,
   fragmentTreeHasPubSubPublish,
   publishFieldHintKey,
@@ -98,8 +97,8 @@ export function injectPubSubPublishKeyFields(
   // `@pubsubPublish` field (not nested entity selections under that return).
   type PublishFrame = {
     returns: Set<string>;
-    /** `ParentType.fieldName` for scoping explicit selection sources. */
-    siteKey: string;
+    /** `OwnerType.fieldName` site keys for explicit selection sources. */
+    siteKeys: string[];
   };
   const publishReturnStack: Array<PublishFrame | null> = [];
   // Depth of abstract selection sets enclosing the current position. When a
@@ -121,22 +120,62 @@ export function injectPubSubPublishKeyFields(
     return publishReturnStack[publishReturnStack.length - 1] ?? null;
   };
 
-  const pathsForType = (typeName: string): string[][] => {
-    const paths: string[][] = [];
+  const addReturnsForFieldType = (
+    returns: Set<string>,
+    fieldType: ReturnType<typeof getNamedType>,
+  ) => {
+    if (!fieldType) {
+      return;
+    }
+    if (isAbstractType(fieldType)) {
+      for (const t of schema.getPossibleTypes(fieldType)) {
+        returns.add(t.name);
+      }
+    } else {
+      returns.add(fieldType.name);
+    }
+  };
+
+  /** Key fields (with args) plus argument-free extras for a concrete return. */
+  const injectFieldsForType = (
+    typeName: string,
+    selections: readonly SelectionNode[],
+    keyAliasPrefix: string,
+    existingAliases?: Set<string>,
+  ): FieldNode[] => {
+    const injected: FieldNode[] = [];
     const keySet = hints.keyedReturnTypes.get(typeName);
     if (keySet) {
-      paths.push(...selectionSetToPaths(keySet));
+      const needed = collectKeyFieldNodes(keySet).filter(
+        field => !hasMatchingUnconditionalField(selections, field),
+      );
+      injected.push(
+        ...buildAliasedKeyFieldNodes(needed, typeName, keyAliasPrefix, existingAliases),
+      );
     }
     const frame = currentPublishFrame();
-    const extras = frame
-      ? hints.extraFieldsByPublishField.get(frame.siteKey)?.get(typeName)
-      : undefined;
-    for (const field of extras ?? []) {
-      if (!paths.some(p => p.length === 1 && p[0] === field)) {
-        paths.push([field]);
+    const extraNames = new Set<string>();
+    for (const siteKey of frame?.siteKeys ?? []) {
+      for (const name of hints.extraFieldsByPublishField.get(siteKey)?.get(typeName) ?? []) {
+        extraNames.add(name);
       }
     }
-    return paths;
+    const extraPaths: string[][] = [];
+    for (const name of extraNames) {
+      if (hasUnconditionalUnaliasedField(selections, name)) {
+        continue;
+      }
+      if (injected.some(f => f.name.value === name && !f.arguments?.length)) {
+        continue;
+      }
+      extraPaths.push([name]);
+    }
+    if (extraPaths.length) {
+      injected.push(
+        ...buildKeyPathFieldNodes(extraPaths, typeName, keyAliasPrefix, existingAliases),
+      );
+    }
+    return injected;
   };
 
   // Only the current field frame. Skipping null frames reused an outer publish
@@ -204,32 +243,21 @@ export function injectPubSubPublishKeyFields(
 
           if (isObjectType(parentType)) {
             if (allowedReturns && allowedReturns.has(parentType.name)) {
-              const neededPaths = pathsForType(parentType.name).filter(path => {
-                if (
-                  path.length === 1 &&
-                  hasUnconditionalUnaliasedField(node.selections, path[0]!)
-                ) {
-                  return false;
+              const existingAliases = new Set<string>();
+              for (const sel of node.selections) {
+                if (sel.kind === Kind.FIELD && sel.alias) {
+                  existingAliases.add(sel.alias.value);
                 }
-                return true;
-              });
-              if (neededPaths.length) {
-                const existingAliases = new Set<string>();
-                for (const sel of node.selections) {
-                  if (sel.kind === Kind.FIELD && sel.alias) {
-                    existingAliases.add(sel.alias.value);
-                  }
-                }
-                const injectedFields = buildKeyPathFieldNodes(
-                  neededPaths,
-                  parentType.name,
-                  keyAliasPrefix,
-                  existingAliases,
-                );
-                if (injectedFields.length) {
-                  nextSelections = [...nextSelections, ...injectedFields];
-                  replaced = true;
-                }
+              }
+              const injectedFields = injectFieldsForType(
+                parentType.name,
+                node.selections,
+                keyAliasPrefix,
+                existingAliases,
+              );
+              if (injectedFields.length) {
+                nextSelections = [...nextSelections, ...injectedFields];
+                replaced = true;
               }
             }
           } else if (isAbstractType(parentType)) {
@@ -240,14 +268,15 @@ export function injectPubSubPublishKeyFields(
                 if (!allowedReturns.has(concrete.name)) {
                   continue;
                 }
-                const neededPaths = pathsForType(concrete.name);
-                if (!neededPaths.length) {
+                const injectedFields = injectFieldsForType(
+                  concrete.name,
+                  node.selections,
+                  keyAliasPrefix,
+                );
+                if (!injectedFields.length) {
                   continue;
                 }
-                const fragSelections: SelectionNode[] = [
-                  typenameFieldNode(),
-                  ...buildKeyPathFieldNodes(neededPaths, concrete.name, keyAliasPrefix),
-                ];
+                const fragSelections: SelectionNode[] = [typenameFieldNode(), ...injectedFields];
                 extraFragments.push({
                   kind: Kind.INLINE_FRAGMENT,
                   typeCondition: {
@@ -295,23 +324,29 @@ export function injectPubSubPublishKeyFields(
         enter(node) {
           const fieldDef = typeInfo.getFieldDef();
           let frame: PublishFrame | null = null;
-          if (fieldDef) {
-            const publishes = getDirectiveExtensions<{
-              pubsubPublish: { pubsubTopic?: string };
-            }>(fieldDef)?.pubsubPublish;
-            if (publishes?.some(p => p?.pubsubTopic)) {
-              const returnType = getNamedType(fieldDef.type);
-              const parentType = typeInfo.getParentType();
-              frame = {
-                returns: new Set(
-                  isAbstractType(returnType)
-                    ? schema.getPossibleTypes(returnType).map(t => t.name)
-                    : [returnType.name],
-                ),
-                siteKey: publishFieldHintKey(parentType?.name ?? '', node.name.value),
-              };
-              markEnclosingAbstractsForTypename();
+          const parentType = typeInfo.getParentType();
+          const returns = new Set<string>();
+          const siteKeys: string[] = [];
+          if (fieldDef && fieldDefinesPubSubPublish(fieldDef)) {
+            addReturnsForFieldType(returns, getNamedType(fieldDef.type));
+            siteKeys.push(publishFieldHintKey(parentType?.name ?? '', node.name.value));
+          }
+          if (parentType && isAbstractType(parentType)) {
+            for (const impl of schema.getPossibleTypes(parentType)) {
+              const implField = impl.getFields()[node.name.value];
+              if (!implField || !fieldDefinesPubSubPublish(implField)) {
+                continue;
+              }
+              addReturnsForFieldType(returns, getNamedType(implField.type));
+              const siteKey = publishFieldHintKey(impl.name, node.name.value);
+              if (!siteKeys.includes(siteKey)) {
+                siteKeys.push(siteKey);
+              }
             }
+          }
+          if (siteKeys.length) {
+            frame = { returns, siteKeys };
+            markEnclosingAbstractsForTypename();
           }
           publishReturnStack.push(frame);
           return undefined;

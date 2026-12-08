@@ -50,4 +50,90 @@ describe('pubsub publish/subscribe runtime wiring: failures', () => {
       ]);
     },
   );
+
+  it('suppresses publish when a failed non-null root is selected only through a named fragment', async () => {
+    const supergraphSdl = /* GraphQL */ `
+      schema
+        @link(url: "https://specs.apollo.dev/link/v1.0")
+        @link(url: "https://specs.apollo.dev/join/v0.5", for: EXECUTION)
+        @link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubPublish"]) {
+        query: Query
+        mutation: Mutation
+      }
+
+      directive @join__graph(name: String!, url: String!) on ENUM_VALUE
+      directive @join__type(graph: join__Graph!) repeatable on OBJECT
+      directive @join__directive(
+        graphs: [join__Graph!]
+        name: String!
+        args: join__DirectiveArguments
+      ) repeatable on FIELD_DEFINITION
+      directive @link(url: String, import: [link__Import]) repeatable on SCHEMA
+
+      scalar join__DirectiveArguments
+      scalar link__Import
+      enum join__Graph {
+        EVENTS @join__graph(name: "events", url: "http://localhost:4001/graphql")
+      }
+
+      type Query @join__type(graph: EVENTS) {
+        hello: String
+      }
+
+      type Mutation @join__type(graph: EVENTS) {
+        createItem(name: String!): Item!
+          @join__directive(
+            graphs: [EVENTS]
+            name: "pubsubPublish"
+            args: { pubsubTopic: "item_created" }
+          )
+      }
+
+      type Item @join__type(graph: EVENTS) {
+        id: ID!
+        name: String!
+      }
+    `;
+    const unifiedGraph = buildSchema(supergraphSdl, { assumeValid: true, assumeValidSDL: true });
+    const published: Array<{ topic: string; payload: unknown }> = [];
+    const pubsub = {
+      publish(topic: string, payload: unknown) {
+        published.push({ topic, payload });
+      },
+      subscribe: () => (async function* () {})(),
+    };
+    const { executor } = handleFederationSupergraph({
+      unifiedGraph,
+      getUnifiedGraphSDL: () => supergraphSdl,
+      onSubgraphExecute() {
+        return {
+          data: { createItem: null },
+          errors: [
+            {
+              message: 'boom',
+              path: ['createItem'],
+            },
+          ],
+        };
+      },
+    });
+    const result = await executor({
+      document: parse(/* GraphQL */ `
+        mutation {
+          ...MutRoot
+        }
+        fragment MutRoot on Mutation {
+          createItem(name: "Widget") {
+            id
+            name
+          }
+        }
+      `),
+      context: { pubsub },
+    });
+    // Finalize still returns the null field bag when the root was selected
+    // only through a fragment; publish must not fire on that failed non-null.
+    expect(result.data).toEqual({ createItem: null });
+    expect(published).toEqual([]);
+  });
 });

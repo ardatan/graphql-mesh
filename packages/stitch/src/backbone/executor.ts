@@ -21,6 +21,7 @@ import { planHasSubscription } from './execute/resolveTo/subscription.js';
 import { EXECUTION_ROOT } from './execute/runtimeTypename.js';
 import { COERCED_VARIABLE_VALUES, executeStitchPlan } from './executeStitchPlan.js';
 import { projectDataToOperation } from './projectResult.js';
+import { flushStitchPlanPublish } from './pubsub/publish/run.js';
 import { ensureVariableValue } from './runIf.js';
 import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type StitchPlan } from './types.js';
 
@@ -262,7 +263,13 @@ export function executor(
         request.info != null,
         request.rootValue,
       );
-      return result;
+      // Publish after projection so rejected non-null scalars never reach the
+      // broker, and unkeyed payloads see completed client leaf values.
+      return handleMaybePromise(
+        () => flushStitchPlanPublish(request.context, result),
+        () => result,
+        () => result,
+      );
     },
   );
 }

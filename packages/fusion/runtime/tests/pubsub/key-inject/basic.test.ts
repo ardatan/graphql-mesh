@@ -342,8 +342,6 @@ describe('gateway @pubsubPublish key inject: basic', () => {
       data: { updateProducts: [{ name: 'A' }, { name: 'B' }] },
     });
     expect(JSON.stringify(mutRes)).not.toContain('__pubsubPublishKey_');
-    expect(published).toEqual([
-      { topic: 'products_updated', payload: [{ id: '7' }, { id: '8' }] },
-    ]);
+    expect(published).toEqual([{ topic: 'products_updated', payload: [{ id: '7' }, { id: '8' }] }]);
   });
 });

@@ -58,7 +58,11 @@ export {
   type PubSubPublishKeyHints,
 } from './pubsub/publish/keys.js';
 export { stripInjectedPubSubKeys } from './pubsub/strip/injectedKeys.js';
-export { runStitchPlanPublish } from './pubsub/publish/run.js';
+export {
+  flushStitchPlanPublish,
+  mutationRootWouldNullWhole,
+  runStitchPlanPublish,
+} from './pubsub/publish/run.js';
 export {
   getStitchPublishResult,
   prepareMutationPubSubPublishPlan,

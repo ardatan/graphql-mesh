@@ -213,6 +213,14 @@ export function selectionsHaveNestedPubSubPublish(
       if (fieldDefinesPubSubPublish(fieldDef)) {
         return true;
       }
+      if (isInterfaceType(parentType)) {
+        for (const impl of schema.getPossibleTypes(parentType)) {
+          const implField = impl.getFields()[selection.name.value];
+          if (fieldDefinesPubSubPublish(implField)) {
+            return true;
+          }
+        }
+      }
       if (selection.selectionSet && fieldDef) {
         if (
           selectionsHaveNestedPubSubPublish(

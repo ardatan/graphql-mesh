@@ -48,15 +48,15 @@ export function firePubSubPublish(
   fragments: Record<string, FragmentDefinitionNode>,
   outputType: GraphQLOutputType,
   schema: GraphQLSchema,
+  /** Pre-strip value with inject aliases; falls back to `value`. */
+  rawValue: unknown = value,
 ) {
   try {
-    // Materialize for topic interpolation and explicit selections / keyed stubs.
-    // Unkeyed client-shape projection reads the raw value inside
-    // projectKeyedPublishPayload so inject aliases cannot overwrite aliases.
-    // Pass client selections so aliased leaves (e.g. `details: meta`) stay opaque.
+    // Materialize / keyed stubs read raw (inject aliases). Unkeyed projection
+    // uses the completed client value so local scalars match the HTTP response.
     const clientSelections = fieldNodes.flatMap(node => node.selectionSet?.selections ?? []);
     const materialized = materializeInjectedPubSubKeys(
-      value,
+      rawValue,
       injectCtx.keyAliasPrefix,
       injectCtx.typenameAlias,
       { schema, outputType, selections: clientSelections, fragments },
@@ -81,13 +81,14 @@ export function firePubSubPublish(
     } else {
       payload = projectKeyedPublishPayload(
         meta,
-        value,
+        rawValue,
         injectCtx,
         fieldNodes,
         fragments,
         outputType,
         schema,
         (request.variables ?? {}) as Record<string, unknown>,
+        value,
       );
     }
     const maybePromise = pubsub.publish(topic, payload);
@@ -112,7 +113,20 @@ export type PublishRuntime = {
   pubsub: PubSubLike;
   request: ExecutionRequest;
   injectCtx: PublishInjectContext;
+  /** Pre-strip root bag parallel to the completed `data` walk. */
+  rawData?: Record<string, unknown>;
 };
+
+function digPublishPath(root: unknown, path: readonly (string | number)[]): unknown {
+  let cur: unknown = root;
+  for (const seg of path) {
+    if (cur == null || typeof cur !== 'object') {
+      return undefined;
+    }
+    cur = (cur as Record<string | number, unknown>)[seg];
+  }
+  return cur;
+}
 
 /**
  * Resolve publish field args from the selection node at this response path.
@@ -167,7 +181,7 @@ export function publishAlongResult(runtime: PublishRuntime, data: Record<string,
     rootType,
     operation.selectionSet,
   );
-  visitPublishObject(runtime, data, rootType, fields);
+  visitPublishObject(runtime, data, rootType, fields, []);
 }
 
 export function visitPublishValue(
@@ -175,6 +189,7 @@ export function visitPublishValue(
   value: unknown,
   returnType: GraphQLOutputType,
   fieldNodes: readonly FieldNode[],
+  responsePath: readonly (string | number)[],
 ) {
   if (value == null) {
     return;
@@ -185,12 +200,17 @@ export function visitPublishValue(
       return;
     }
     for (let i = 0; i < value.length; i++) {
-      visitPublishValue(runtime, value[i], nullableType.ofType, fieldNodes);
+      visitPublishValue(runtime, value[i], nullableType.ofType, fieldNodes, [...responsePath, i]);
     }
     return;
   }
+  // Prefer raw typename alias when walking completed objects that already stripped it.
+  const rawAtPath =
+    runtime.rawData != null ? digPublishPath(runtime.rawData, responsePath) : undefined;
   if (isAbstractType(nullableType)) {
-    const typename = resolvePublishTypename(value, runtime.injectCtx.typenameAlias);
+    const typename =
+      resolvePublishTypename(rawAtPath, runtime.injectCtx.typenameAlias) ??
+      resolvePublishTypename(value, runtime.injectCtx.typenameAlias);
     const concrete =
       typeof typename === 'string' ? runtime.schema.getType(typename as string) : null;
     if (!isObjectType(concrete)) {
@@ -203,7 +223,7 @@ export function visitPublishValue(
       concrete,
       fieldNodes as FieldNode[],
     );
-    visitPublishObject(runtime, value as Record<string, unknown>, concrete, fields);
+    visitPublishObject(runtime, value as Record<string, unknown>, concrete, fields, responsePath);
     return;
   }
   if (isObjectType(nullableType)) {
@@ -214,7 +234,13 @@ export function visitPublishValue(
       nullableType,
       fieldNodes as FieldNode[],
     );
-    visitPublishObject(runtime, value as Record<string, unknown>, nullableType, fields);
+    visitPublishObject(
+      runtime,
+      value as Record<string, unknown>,
+      nullableType,
+      fields,
+      responsePath,
+    );
   }
 }
 
@@ -223,6 +249,7 @@ export function visitPublishObject(
   object: Record<string, unknown>,
   type: GraphQLObjectType,
   fieldNodeMap: Map<string, FieldNode[]>,
+  responsePath: readonly (string | number)[],
 ) {
   const typeMeta = runtime.metadata.get(type.name);
   for (const [responseKey, fieldNodes] of fieldNodeMap) {
@@ -243,6 +270,9 @@ export function visitPublishObject(
     if (fieldValue === undefined) {
       continue;
     }
+    const nextPath = [...responsePath, responseKey];
+    const rawFieldValue =
+      runtime.rawData != null ? digPublishPath(runtime.rawData, nextPath) : fieldValue;
     const publishMeta = typeMeta?.get(fieldName);
     if (publishMeta) {
       const args = resolvePublishArgs(runtime, fieldDef, fieldNode, publishMeta);
@@ -257,8 +287,9 @@ export function visitPublishObject(
         runtime.fragments,
         fieldDef.type,
         runtime.schema,
+        rawFieldValue === undefined ? fieldValue : rawFieldValue,
       );
     }
-    visitPublishValue(runtime, fieldValue, fieldDef.type, fieldNodes);
+    visitPublishValue(runtime, fieldValue, fieldDef.type, fieldNodes, nextPath);
   }
 }

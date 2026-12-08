@@ -1,11 +1,12 @@
 import type {
+  ArgumentNode,
   DocumentNode,
   FieldNode,
   GraphQLSchema,
   SelectionNode,
   SelectionSetNode,
 } from 'graphql';
-import { isAbstractType, isInterfaceType, isObjectType, Kind, visit } from 'graphql';
+import { isAbstractType, isInterfaceType, isObjectType, Kind, print, visit } from 'graphql';
 import { getDirectiveExtensions, parseSelectionSet } from '@graphql-tools/utils';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import { encodePubSubPublishKeyAlias, mergeSelectionSets } from './aliases.js';
@@ -269,6 +270,101 @@ export function hasUnconditionalUnaliasedField(
       sel.name.value === fieldName &&
       !sel.directives?.length,
   );
+}
+
+function stableArgumentSignature(args: readonly ArgumentNode[] | undefined): string {
+  if (!args?.length) {
+    return '';
+  }
+  return [...args]
+    .map(arg => print(arg))
+    .sort()
+    .join('\n');
+}
+
+/** True when an unconditional unaliased field matches name and arguments. */
+export function hasMatchingUnconditionalField(
+  selections: readonly SelectionNode[],
+  field: FieldNode,
+): boolean {
+  const wantArgs = stableArgumentSignature(field.arguments);
+  return selections.some(sel => {
+    if (sel.kind !== Kind.FIELD || sel.alias || sel.directives?.length) {
+      return false;
+    }
+    if (sel.name.value !== field.name.value) {
+      return false;
+    }
+    return stableArgumentSignature(sel.arguments) === wantArgs;
+  });
+}
+
+/** Flatten key selection sets to top-level field nodes (preserves arguments). */
+export function collectKeyFieldNodes(selectionSet: SelectionSetNode): FieldNode[] {
+  const fields: FieldNode[] = [];
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      fields.push(sel);
+    } else if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {
+      fields.push(...collectKeyFieldNodes(sel.selectionSet));
+    }
+  }
+  return fields;
+}
+
+function aliasNestedKeySelections(
+  selectionSet: SelectionSetNode,
+  keyAliasPrefix: string,
+): SelectionSetNode {
+  return {
+    kind: Kind.SELECTION_SET,
+    selections: selectionSet.selections.map(sel => {
+      if (sel.kind === Kind.FIELD) {
+        return {
+          ...sel,
+          alias: { kind: Kind.NAME, value: `${keyAliasPrefix}${sel.name.value}` },
+          ...(sel.selectionSet
+            ? { selectionSet: aliasNestedKeySelections(sel.selectionSet, keyAliasPrefix) }
+            : {}),
+        };
+      }
+      if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {
+        return {
+          ...sel,
+          selectionSet: aliasNestedKeySelections(sel.selectionSet, keyAliasPrefix),
+        };
+      }
+      return sel;
+    }),
+  };
+}
+
+/**
+ * Clone configured key fields with collision-safe aliases, keeping arguments
+ * (e.g. `sku(region: "US")`). Argument-free leaves such as `id` stay unchanged
+ * aside from the alias.
+ */
+export function buildAliasedKeyFieldNodes(
+  keyFields: readonly FieldNode[],
+  typeName: string,
+  keyAliasPrefix: string,
+  existingAliases?: Set<string>,
+): FieldNode[] {
+  const fields: FieldNode[] = [];
+  for (const field of keyFields) {
+    const alias = encodePubSubPublishKeyAlias(keyAliasPrefix, typeName, field.name.value);
+    if (existingAliases?.has(alias)) {
+      continue;
+    }
+    fields.push({
+      ...field,
+      alias: { kind: Kind.NAME, value: alias },
+      ...(field.selectionSet
+        ? { selectionSet: aliasNestedKeySelections(field.selectionSet, keyAliasPrefix) }
+        : {}),
+    });
+  }
+  return fields;
 }
 
 export function buildKeyPathFieldNodes(

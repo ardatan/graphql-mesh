@@ -1,5 +1,32 @@
-import { buildSchema, parse, print } from 'graphql';
+import { buildSchema, GraphQLScalarType, Kind, parse, print } from 'graphql';
+import { makeExecutableSchema } from '@graphql-tools/schema';
+import { getBackboneExecutorBySchema, stitchSchemas } from '@graphql-tools/stitch';
 import { handleFederationSupergraph } from '../../../src/federation/supergraph.js';
+import { wrapExecutorWithPubsubPublish } from '../../../src/pubsubPublish.js';
+
+function epochMillisScalar() {
+  return new GraphQLScalarType({
+    name: 'EpochMillis',
+    serialize(value) {
+      if (typeof value !== 'number') {
+        throw new TypeError('EpochMillis.serialize expects number');
+      }
+      return new Date(value).toISOString();
+    },
+    parseValue(value) {
+      if (typeof value !== 'string') {
+        throw new TypeError('EpochMillis.parseValue expects string');
+      }
+      return Date.parse(value);
+    },
+    parseLiteral(ast) {
+      if (ast.kind !== Kind.STRING) {
+        throw new TypeError('EpochMillis.parseLiteral expects string');
+      }
+      return Date.parse(ast.value);
+    },
+  });
+}
 
 describe('gateway @pubsubPublish key inject: unkeyed projection', () => {
   it('projects unkeyed payloads through inline fragments and omits sibling inject sources', async () => {
@@ -302,5 +329,107 @@ describe('gateway @pubsubPublish key inject: unkeyed projection', () => {
         payload: { name: 'One', details: { first: 'a', second: 'b' } },
       },
     ]);
+  });
+
+  it('publishes completed client scalar values for unkeyed leaf mutations', async () => {
+    const millis = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ping: String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+        scalar EpochMillis
+        type Query {
+          ping: String
+        }
+        type Mutation {
+          tick: EpochMillis! @pubsubPublish(pubsubTopic: "ticked")
+        }
+      `,
+      resolvers: {
+        EpochMillis: epochMillisScalar(),
+        Mutation: { tick: () => millis },
+      },
+    });
+
+    const published: Array<{ topic: string; payload: unknown }> = [];
+    const pubsub = {
+      publish(topic: string, payload: unknown) {
+        published.push({ topic, payload });
+      },
+      subscribe: () => (async function* () {})(),
+    };
+    const executor = wrapExecutorWithPubsubPublish(schema, getBackboneExecutorBySchema(schema));
+    const mutRes = await executor({
+      document: parse(/* GraphQL */ `
+        mutation {
+          tick
+        }
+      `),
+      context: { pubsub },
+    });
+    const iso = new Date(millis).toISOString();
+    expect(mutRes).toEqual({ data: { tick: iso } });
+    expect(published).toEqual([{ topic: 'ticked', payload: iso }]);
+  });
+
+  it('does not publish when client projection rejects a non-null scalar', async () => {
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ping: String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+        scalar EpochMillis
+        type Query {
+          ping: String
+        }
+        type Mutation {
+          tick: EpochMillis! @pubsubPublish(pubsubTopic: "ticked")
+        }
+      `,
+      resolvers: {
+        EpochMillis: epochMillisScalar(),
+        Mutation: { tick: () => 'not-a-number' },
+      },
+    });
+
+    const published: Array<{ topic: string; payload: unknown }> = [];
+    const pubsub = {
+      publish(topic: string, payload: unknown) {
+        published.push({ topic, payload });
+      },
+      subscribe: () => (async function* () {})(),
+    };
+    const executor = wrapExecutorWithPubsubPublish(schema, getBackboneExecutorBySchema(schema));
+    const mutRes = await executor({
+      document: parse(/* GraphQL */ `
+        mutation {
+          tick
+        }
+      `),
+      context: { pubsub },
+    });
+    expect(mutRes.data).toBeNull();
+    expect(published).toEqual([]);
   });
 });

@@ -1,11 +1,13 @@
 import {
   getOperationAST,
+  isAbstractType,
   Kind,
   TypeInfo,
   visit,
   visitWithTypeInfo,
   type DocumentNode,
   type FragmentDefinitionNode,
+  type GraphQLField,
   type GraphQLSchema,
   type OperationDefinitionNode,
 } from 'graphql';
@@ -31,7 +33,13 @@ const stitchPublishResultByContext = new WeakMap<object, StitchPublishResultFn>(
 
 export type StitchPublishResultArgs = {
   schema: GraphQLSchema;
+  /** Client-projected mutation data (completed scalars). */
   data: Record<string, unknown>;
+  /**
+   * Pre-strip clone with inject aliases for keyed stubs / topic materialize.
+   * When absent, publishers fall back to {@link data}.
+   */
+  rawData?: Record<string, unknown>;
   publish: StitchPlanPublish;
   requestDocument: DocumentNode;
   operationName?: string | null;
@@ -104,24 +112,41 @@ function collectPublishFieldsForOperation(
         if (!fieldDef || node.name.value.startsWith('__')) {
           return undefined;
         }
-        const publishes = getDirectiveExtensions<{
-          pubsubPublish: { pubsubTopic?: string; selection?: string };
-        }>(fieldDef)?.pubsubPublish;
         const parentType = typeInfo.getParentType();
-        if (!parentType || !publishes?.length) {
+        if (!parentType) {
           return undefined;
         }
-        for (const pub of publishes) {
-          if (!pub?.pubsubTopic) {
-            continue;
+        const pushPubs = (def: GraphQLField<unknown, unknown>, parentTypeName: string) => {
+          const publishes = getDirectiveExtensions<{
+            pubsubPublish: { pubsubTopic?: string; selection?: string };
+          }>(def)?.pubsubPublish;
+          if (!publishes?.length) {
+            return;
           }
-          fields.push({
-            parentTypeName: parentType.name,
-            fieldName: node.name.value,
-            responsePath: [...responsePath],
-            pubsubTopic: pub.pubsubTopic,
-            selection: pub.selection,
-          });
+          for (const pub of publishes) {
+            if (!pub?.pubsubTopic) {
+              continue;
+            }
+            fields.push({
+              parentTypeName,
+              fieldName: node.name.value,
+              responsePath: [...responsePath],
+              pubsubTopic: pub.pubsubTopic,
+              selection: pub.selection,
+            });
+          }
+        };
+        pushPubs(fieldDef, parentType.name);
+        // Interface/union selections: also collect `@pubsubPublish` on concrete
+        // implementers (e.g. Product.notice selected through Node.notice).
+        if (isAbstractType(parentType)) {
+          for (const impl of schema.getPossibleTypes(parentType)) {
+            const implField = impl.getFields()[node.name.value];
+            if (!implField || implField === fieldDef) {
+              continue;
+            }
+            pushPubs(implField, impl.name);
+          }
         }
         return undefined;
       },

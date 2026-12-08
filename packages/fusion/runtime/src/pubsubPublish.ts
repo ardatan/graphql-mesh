@@ -45,6 +45,11 @@ export type HandlePubSubPublishOptions = {
    * reject their own output still resolve `$args` topic strings.
    */
   variablesAlreadyCoerced?: boolean;
+  /**
+   * Pre-strip mutation bag with inject aliases. Keyed stubs / topic materialize
+   * read this; unkeyed client-shape projection uses `result.data`.
+   */
+  rawData?: Record<string, unknown>;
 };
 
 /**
@@ -138,6 +143,7 @@ export function handleResultWithPubSubPublish(
             keyAliasPrefix: inject.keyAliasPrefix,
             typenameAlias: inject.typenameAlias,
           },
+          rawData: options?.rawData,
         },
         result.data as Record<string, unknown>,
       );
@@ -166,7 +172,7 @@ function createStitchPublishResultCallback(
   schema: GraphQLSchema,
   metadata: Map<string, Map<string, PubsubPublishMetadata>>,
 ): StitchPublishResultFn {
-  return ({ data, publish, requestDocument, operationName, context, variableValues }) => {
+  return ({ data, rawData, publish, requestDocument, operationName, context, variableValues }) => {
     const pubsub = (context as { pubsub?: PubSubLike } | undefined)?.pubsub;
     if (pubsub == null || !metadata.size) {
       return;
@@ -177,7 +183,7 @@ function createStitchPublishResultCallback(
       context,
       variables: variableValues,
     };
-    // Publish only; backbone execute strips injected aliases after the callback.
+    // `data` is client-projected; `rawData` keeps inject aliases for keyed stubs.
     handleResultWithPubSubPublish(
       schema,
       metadata,
@@ -185,11 +191,11 @@ function createStitchPublishResultCallback(
       { data },
       {
         document: requestDocument,
-        didInject: false,
+        didInject: publish.didInjectKeys,
         keyAliasPrefix: publish.keyAliasPrefix,
         typenameAlias: publish.typenameAlias,
       },
-      { variablesAlreadyCoerced: true },
+      { variablesAlreadyCoerced: true, rawData },
     );
   };
 }

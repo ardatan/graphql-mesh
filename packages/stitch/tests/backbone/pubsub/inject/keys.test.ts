@@ -201,4 +201,41 @@ describe('pubsub publish keys: inject', () => {
       },
     });
   });
+
+  it('preserves configured key-field arguments when injecting aliases', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @key(fields: String!) repeatable on OBJECT | INTERFACE
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+
+        type Product @key(fields: "sku(region: \\"US\\")") {
+          sku(region: String!): String!
+          name: String!
+        }
+
+        type Query {
+          hello: String
+        }
+
+        type Mutation {
+          createProduct(name: String!): Product! @pubsubPublish(pubsubTopic: "product_added")
+        }
+      `,
+      { assumeValid: true },
+    );
+    const map = buildPubSubEntityResolutionMap(schema);
+    const hints = buildPubSubPublishKeyHints(schema, map);
+    const document = parse(/* GraphQL */ `
+      mutation {
+        createProduct(name: "Gadget") {
+          name
+        }
+      }
+    `);
+    const inject = injectPubSubPublishKeyFields(document, schema, hints);
+    expect(inject.didInject).toBe(true);
+    const printed = print(inject.document);
+    expect(printed).toMatch(/sku\s*\(\s*region:\s*"US"\s*\)/);
+    expect(printed).toMatch(/__pubsubPublishKey_\d+_Product_sku\s*:\s*sku/);
+  });
 });

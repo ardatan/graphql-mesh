@@ -108,4 +108,53 @@ describe('pubsub publish keys: plan', () => {
     );
     expect(paths).toHaveLength(2);
   });
+
+  it('collects @pubsubPublish on concrete implementers selected through an interface', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+
+        interface Node {
+          id: ID!
+          notice: String
+        }
+
+        type Product implements Node {
+          id: ID!
+          notice: String @pubsubPublish(pubsubTopic: "product_notice")
+        }
+
+        type User implements Node {
+          id: ID!
+          notice: String
+        }
+
+        type Query {
+          hello: String
+        }
+
+        type Mutation {
+          update: Node!
+        }
+      `,
+      { assumeValid: true },
+    );
+    const operation = parse(/* GraphQL */ `
+      mutation {
+        update {
+          __typename
+          notice
+        }
+      }
+    `).definitions[0] as OperationDefinitionNode;
+    const prepared = prepareMutationPubSubPublishPlan(schema, operation, {});
+    expect(prepared.publish?.fields).toEqual([
+      expect.objectContaining({
+        parentTypeName: 'Product',
+        fieldName: 'notice',
+        responsePath: ['update', 'notice'],
+        pubsubTopic: 'product_notice',
+      }),
+    ]);
+  });
 });
