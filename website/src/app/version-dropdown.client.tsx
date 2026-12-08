@@ -14,7 +14,7 @@ export const VersionDropdown: FC = () => {
       currentVersion={currentVersion}
       chevronPosition="right"
       versions={[
-        { label: 'Mesh v2 docs (draft)', href: addBasePath('/v2'), value: 'v2' },
+        { label: 'Mesh v2 docs', href: addBasePath('/v2'), value: 'v2' },
         { label: 'Mesh v1 docs', href: addBasePath('/v1'), value: 'v1' },
         { label: 'Mesh v0 docs', href: addBasePath('/docs'), value: 'v0' },
       ]}
