@@ -149,6 +149,24 @@ function expandWithPossibleTypes(types: Set<string>, schema: GraphQLSchema): Set
 }
 
 /**
+ * Expand concrete represented types with interfaces they implement. A Book
+ * representation must also preserve `... on Product { price }` when Book
+ * implements Product — stripComputedFields keys off the parent type name.
+ */
+function expandWithImplementedInterfaces(types: Set<string>, schema: GraphQLSchema): Set<string> {
+  const out = new Set(types);
+  for (const name of types) {
+    const t = schema.getType(name);
+    if (t && isObjectType(t)) {
+      for (const iface of t.getInterfaces()) {
+        out.add(iface.name);
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * Entity type names this merge hop is fetching. Prefer `__typename` on the
  * representations / keys argument; fall back to top-level inline fragments
  * under the merge field; finally fall back to every type that uses this merge
@@ -176,16 +194,16 @@ function entityTypesBeingMerged(
       const expandedRegistered = expandWithPossibleTypes(registered, schema);
       const filtered = new Set([...fromReps].filter(t => expandedRegistered.has(t)));
       if (filtered.size) {
-        return filtered;
+        return expandWithImplementedInterfaces(filtered, schema);
       }
     } else {
-      return fromReps;
+      return expandWithImplementedInterfaces(fromReps, schema);
     }
   }
 
   const fromDoc = typenamesFromMergeFieldFragments(request.document, delegationContext.fieldName);
   if (fromDoc?.size) {
-    return fromDoc;
+    return expandWithImplementedInterfaces(fromDoc, schema);
   }
 
   return registered ? expandWithPossibleTypes(registered, schema) : registered;

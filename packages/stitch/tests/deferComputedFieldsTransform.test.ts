@@ -415,6 +415,76 @@ describe('deferComputedFieldsTransformer', () => {
     expect(print(mergeHop.document)).toContain('price');
   });
 
+  it('on shared _nodes hops, preserves Product-conditioned computed fields for a Book representation', () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        interface Product {
+          upc: ID!
+          price: Int
+        }
+        type Book implements Product {
+          upc: ID!
+          weight: Int
+          price: Int
+        }
+        type User {
+          id: ID!
+        }
+        union _Entity = Book | User
+        type Query {
+          _nodes(representations: [_Any!]!): [_Entity]!
+        }
+        scalar _Any
+      `,
+    });
+    const [config] = deferComputedFieldsTransformer({
+      schema,
+      merge: {
+        Product: {
+          selectionSet: '{ upc }',
+          fieldName: '_nodes',
+          fields: {
+            price: {
+              selectionSet: '{ weight }',
+              computed: true,
+            },
+          },
+        },
+        User: {
+          selectionSet: '{ id }',
+          fieldName: '_nodes',
+        },
+      },
+    });
+    const transform = config!.transforms![0] as TransformLike;
+    const bookHop = transform.transformRequest(
+      {
+        document: parse(/* GraphQL */ `
+          query ($representations: [_Any!]!) {
+            _nodes(representations: $representations) {
+              ... on Product {
+                upc
+                price
+              }
+            }
+          }
+        `),
+        variables: {
+          representations: [{ __typename: 'Book', upc: '1', weight: 2 }],
+        },
+      },
+      {
+        fieldName: '_nodes',
+        skipTypeMerging: true,
+        args: {
+          representations: [{ __typename: 'Book', upc: '1', weight: 2 }],
+        },
+      },
+    );
+    // Book representation must keep Product-conditioned computed price.
+    expect(print(bookHop.document)).toContain('price');
+  });
+
   it('does not treat an aliased key field as the literal merge key', () => {
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
