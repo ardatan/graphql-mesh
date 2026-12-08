@@ -45,10 +45,7 @@ import {
 } from './contextArguments.js';
 import { isLocalField } from './localFields.js';
 import { getBatchedMergeEntry, inferMergeArgName } from './mergeEntry.js';
-import {
-  PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
-  PUBSUB_PUBLISH_TYPENAME_ALIAS,
-} from './plan/pubsubPublishKeys.js';
+import { decodePubSubPublishKeyAlias } from './plan/pubsubPublishKeys.js';
 import { prepareMutationPubSubPublishPlan } from './plan/pubsubPublishPlan.js';
 import {
   argsFromFieldArgTemplates,
@@ -5988,16 +5985,37 @@ function planRootField(
   // same root field -> Parallel root Fetches (results deep-merged at execute).
   const contributing = partitions.filter(p => p.leafField || p.available.length > 0);
 
-  // Ignore gateway `@pubsubPublish` inject aliases / inject-only fragments so
-  // key hydration cannot change which mutation owner wins a shared-root tie.
+  // Ignore only aliases allocated by this operation's `@pubsubPublish` inject.
+  // Do not reserve the base prefix: a client field like
+  // `__pubsubPublishKey_label: name` must still count as owner coverage.
+  const pubsubInject = planCtx.pubsubPublishInject;
+  const isAllocatedInjectKey = (key: string): boolean => {
+    if (!pubsubInject) {
+      return false;
+    }
+    if (
+      key === pubsubInject.typenameAlias ||
+      key.startsWith(`${pubsubInject.typenameAlias}_`)
+    ) {
+      return true;
+    }
+    if (!key.startsWith(pubsubInject.keyAliasPrefix)) {
+      return false;
+    }
+    // Length-prefixed aliases from encodePubSubPublishKeyAlias only.
+    const rest = key.slice(pubsubInject.keyAliasPrefix.length);
+    if (!/^\d+_/.test(rest)) {
+      return false;
+    }
+    return decodePubSubPublishKeyAlias(key, pubsubInject.keyAliasPrefix) != null;
+  };
   const isInjectOnlySelection = (sel: SelectionNode): boolean => {
+    if (!pubsubInject) {
+      return false;
+    }
     if (sel.kind === Kind.FIELD) {
       const key = sel.alias?.value ?? sel.name.value;
-      return (
-        key.startsWith(PUBSUB_PUBLISH_KEY_ALIAS_PREFIX) ||
-        key === PUBSUB_PUBLISH_TYPENAME_ALIAS ||
-        key.startsWith(`${PUBSUB_PUBLISH_TYPENAME_ALIAS}_`)
-      );
+      return isAllocatedInjectKey(key);
     }
     if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {
       const nested = sel.selectionSet.selections;
@@ -7381,6 +7399,14 @@ export function buildStitchPlan(
     fragments: planningFragments,
     fieldNodesByFieldOverlay: Object.create(null),
     resolveToRssRemaps: new Map(),
+    ...(preparedPublish.publish?.didInjectKeys
+      ? {
+          pubsubPublishInject: {
+            keyAliasPrefix: preparedPublish.publish.keyAliasPrefix,
+            typenameAlias: preparedPublish.publish.typenameAlias,
+          },
+        }
+      : {}),
   };
   try {
     const plan = buildCompletePlan(
@@ -7392,6 +7418,10 @@ export function buildStitchPlan(
       incompleteReasons,
       planCtx,
     );
+    // Hop Fetches already carry injected selections. Keep the client operation
+    // and fragments on the plan so projection never re-synthesizes inject aliases.
+    plan.operation = operation;
+    plan.fragments = fragments;
     if (preparedPublish.publish) {
       plan.publish = preparedPublish.publish;
     }
@@ -7402,10 +7432,10 @@ export function buildStitchPlan(
         ? `Plan build failed: ${err.message}`
         : `Plan build failed: ${String(err)}`;
     return {
-      operation: planningOperation,
-      fragments: planningFragments,
+      operation,
+      fragments,
       root: EMPTY_PARALLEL,
-      variableDefaults: collectVariableDefaults(planningOperation, schema),
+      variableDefaults: collectVariableDefaults(operation, schema),
       incomplete: true,
       incompleteReasons: incompleteReasons.length ? incompleteReasons : [reason],
       ...(preparedPublish.publish ? { publish: preparedPublish.publish } : {}),

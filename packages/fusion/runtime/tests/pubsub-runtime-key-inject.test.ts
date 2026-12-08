@@ -65,14 +65,16 @@ describe('gateway @pubsubPublish key inject (GM-183)', () => {
       unifiedGraph,
       getUnifiedGraphSDL: () => supergraphSdl,
       onSubgraphExecute(_name, execReq) {
-        // Subgraph returns the product including id even when the client only
-        // asked for name; the gateway maps injected aliases from this payload.
-        void execReq;
-        return {
-          data: {
-            createProduct: { id: '7', name: 'Gadget' },
-          },
-        };
+        // Return the product key only under the injected alias the hop selects.
+        const printed = print(execReq.document);
+        const aliasMatch = printed.match(/(__pubsubPublishKey_\d+_Product_id)\s*:\s*id/);
+        const createProduct: Record<string, unknown> = { name: 'Gadget' };
+        if (aliasMatch) {
+          createProduct[aliasMatch[1]!] = '7';
+        } else if (/\bid\b/.test(printed)) {
+          createProduct.id = '7';
+        }
+        return { data: { createProduct } };
       },
     });
 
@@ -436,7 +438,7 @@ describe('gateway @pubsubPublish key inject (GM-183)', () => {
     expect(published).toEqual([{ topic: 'product_added', payload: { id: '9', title: 'Lamp' } }]);
   });
 
-  it('does not inject key aliases when context.pubsub is absent', async () => {
+  it('strips injected key aliases from the response when context.pubsub is absent', async () => {
     const supergraphSdl = /* GraphQL */ `
       schema
         @link(url: "https://specs.apollo.dev/link/v1.0")
@@ -517,7 +519,7 @@ describe('gateway @pubsubPublish key inject (GM-183)', () => {
     });
     // Backbone plan injects keys into hop documents even without pubsub; execute
     // still strips aliases so the client response stays clean.
-    expect(seenDocument).toContain('__pubsubPublishKey_');
+    expect(seenDocument).toMatch(/__pubsubPublishKey_\d+_Product_id\s*:\s*id/);
     expect(mutRes).toEqual({ data: { createProduct: { name: 'Gadget' } } });
     expect(JSON.stringify(mutRes)).not.toContain('__pubsubPublishKey_');
   });

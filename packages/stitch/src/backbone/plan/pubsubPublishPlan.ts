@@ -26,6 +26,9 @@ import {
  */
 export const STITCH_PUBLISH_RESULT = Symbol.for('graphql-tools.stitch.publishResult');
 
+/** Fallback when the caller context is frozen / non-extensible. */
+const stitchPublishResultByContext = new WeakMap<object, StitchPublishResultFn>();
+
 export type StitchPublishResultArgs = {
   schema: GraphQLSchema;
   data: Record<string, unknown>;
@@ -38,82 +41,105 @@ export type StitchPublishResultArgs = {
 
 export type StitchPublishResultFn = (args: StitchPublishResultArgs) => void | Promise<void>;
 
+/**
+ * Attach the publisher callback without requiring an extensible context.
+ * Prefer the Symbol property; fall back to a WeakMap so frozen contexts and
+ * class instances with private fields keep their original identity.
+ */
+export function setStitchPublishResult(context: object, fn: StitchPublishResultFn): void {
+  try {
+    Object.defineProperty(context, STITCH_PUBLISH_RESULT, {
+      value: fn,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+  } catch {
+    // Frozen / sealed / non-extensible: WeakMap still delivers the callback.
+  }
+  stitchPublishResultByContext.set(context, fn);
+}
+
+export function getStitchPublishResult(context: unknown): StitchPublishResultFn | undefined {
+  if (context == null || typeof context !== 'object') {
+    return undefined;
+  }
+  const fromSymbol = (context as Record<symbol, unknown>)[STITCH_PUBLISH_RESULT];
+  if (typeof fromSymbol === 'function') {
+    return fromSymbol as StitchPublishResultFn;
+  }
+  return stitchPublishResultByContext.get(context as object);
+}
+
 function collectPublishFieldsForOperation(
   schema: GraphQLSchema,
   operation: OperationDefinitionNode,
   fragments: Record<string, FragmentDefinitionNode>,
 ): StitchPlanPublishField[] {
   const fields: StitchPlanPublishField[] = [];
-  const typeInfo = new TypeInfo(schema);
   const responsePath: string[] = [];
   const visitingFrags = new Set<string>();
+  // Mutable so nested fragment visits can swap TypeInfo without corrupting
+  // the outer operation walk stack.
+  let typeInfo = new TypeInfo(schema);
 
-  const document: DocumentNode = {
-    kind: Kind.DOCUMENT,
-    definitions: [operation, ...Object.values(fragments)],
+  // Visit the operation only. Expand fragment spreads at each spread site so
+  // the same fragment under `a` and `b` records both response paths. Never
+  // collect descriptors from standalone fragment definitions (empty path).
+  const visitors = {
+    Field: {
+      enter(node: { alias?: { value: string }; name: { value: string } }) {
+        const responseKey = node.alias?.value ?? node.name.value;
+        responsePath.push(responseKey);
+        const fieldDef = typeInfo.getFieldDef();
+        if (!fieldDef || node.name.value.startsWith('__')) {
+          return undefined;
+        }
+        const publishes = getDirectiveExtensions<{
+          pubsubPublish: { pubsubTopic?: string; selection?: string };
+        }>(fieldDef)?.pubsubPublish;
+        const parentType = typeInfo.getParentType();
+        if (!parentType || !publishes?.length) {
+          return undefined;
+        }
+        for (const pub of publishes) {
+          if (!pub?.pubsubTopic) {
+            continue;
+          }
+          fields.push({
+            parentTypeName: parentType.name,
+            fieldName: node.name.value,
+            responsePath: [...responsePath],
+            pubsubTopic: pub.pubsubTopic,
+            selection: pub.selection,
+          });
+        }
+        return undefined;
+      },
+      leave() {
+        responsePath.pop();
+        return undefined;
+      },
+    },
+    FragmentSpread: {
+      enter(node: { name: { value: string } }) {
+        const name = node.name.value;
+        const frag = fragments[name];
+        if (!frag || visitingFrags.has(name)) {
+          return false;
+        }
+        visitingFrags.add(name);
+        const outerTypeInfo = typeInfo;
+        typeInfo = new TypeInfo(schema);
+        visit(frag, visitWithTypeInfo(typeInfo, visitors));
+        typeInfo = outerTypeInfo;
+        visitingFrags.delete(name);
+        return false;
+      },
+    },
   };
 
-  visit(
-    document,
-    visitWithTypeInfo(typeInfo, {
-      OperationDefinition: {
-        enter(node) {
-          if (node !== operation) {
-            return false;
-          }
-          return undefined;
-        },
-      },
-      Field: {
-        enter(node) {
-          const responseKey = node.alias?.value ?? node.name.value;
-          responsePath.push(responseKey);
-          const fieldDef = typeInfo.getFieldDef();
-          if (!fieldDef || node.name.value.startsWith('__')) {
-            return undefined;
-          }
-          const publishes = getDirectiveExtensions<{
-            pubsubPublish: { pubsubTopic?: string; selection?: string };
-          }>(fieldDef)?.pubsubPublish;
-          const parentType = typeInfo.getParentType();
-          if (!parentType || !publishes?.length) {
-            return undefined;
-          }
-          for (const pub of publishes) {
-            if (!pub?.pubsubTopic) {
-              continue;
-            }
-            fields.push({
-              parentTypeName: parentType.name,
-              fieldName: node.name.value,
-              responsePath: [...responsePath],
-              pubsubTopic: pub.pubsubTopic,
-              selection: pub.selection,
-            });
-          }
-          return undefined;
-        },
-        leave() {
-          responsePath.pop();
-          return undefined;
-        },
-      },
-      FragmentSpread: {
-        enter(node) {
-          const name = node.name.value;
-          if (visitingFrags.has(name) || !fragments[name]) {
-            return false;
-          }
-          visitingFrags.add(name);
-          return undefined;
-        },
-        leave(node) {
-          visitingFrags.delete(node.name.value);
-          return undefined;
-        },
-      },
-    }),
-  );
+  visit(operation, visitWithTypeInfo(typeInfo, visitors));
 
   return fields;
 }

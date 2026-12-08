@@ -261,29 +261,112 @@ function selectionSetToPaths(selectionSet: SelectionSetNode, prefix: string[] = 
 }
 
 /**
- * Top-level source field names from a simple pubsub JSONSelection object
- * (`{ id title: name }` -> `id`, `name`). Skips `$args` / `$context` style paths.
+ * Peel one balanced outer `{ … }` wrapper when it spans the whole selection.
+ */
+function peelOuterPubSubSelectionObject(selection: string): string {
+  const body = selection.trim();
+  if (!body.startsWith('{') || !body.endsWith('}')) {
+    return body;
+  }
+  let depth = 0;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i]!;
+    if (c === '{') {
+      depth++;
+    } else if (c === '}') {
+      depth--;
+      if (depth === 0 && i !== body.length - 1) {
+        return body;
+      }
+    }
+  }
+  return depth === 0 ? body.slice(1, -1).trim() : body;
+}
+
+function skipBalancedBraces(body: string, start: number): number {
+  let depth = 0;
+  for (let i = start; i < body.length; i++) {
+    if (body[i] === '{') {
+      depth++;
+    } else if (body[i] === '}') {
+      depth--;
+      if (depth === 0) {
+        return i + 1;
+      }
+    }
+  }
+  return body.length;
+}
+
+/**
+ * Top-level source field names from a pubsub JSONSelection object
+ * (`{ id title: name }` -> `id`, `name`). Uses alias/source grammar so
+ * `title: name` contributes `name`, not `title`. Skips `$args` / `$context`
+ * paths and composite `{ … }` entries (entity keys cover those).
  */
 export function sourceFieldsFromPubSubSelection(selection: string | undefined): string[] {
   if (selection == null || selection === '') {
     return [];
   }
-  let body = selection.trim();
-  if (body.startsWith('{') && body.endsWith('}')) {
-    body = body.slice(1, -1);
-  }
+  const body = peelOuterPubSubSelectionObject(selection);
   const sources: string[] = [];
-  for (const part of body.split(/\s+/).filter(Boolean)) {
-    if (part.includes('$')) {
+  let i = 0;
+  while (i < body.length) {
+    while (i < body.length && /[\s,]/.test(body[i]!)) {
+      i++;
+    }
+    if (i >= body.length) {
+      break;
+    }
+    if (body[i] === '{') {
+      i = skipBalancedBraces(body, i);
       continue;
     }
-    const colon = part.indexOf(':');
-    const source = (colon >= 0 ? part.slice(colon + 1) : part).trim();
+    const nameMatch = /^([A-Za-z_][\w]*)/.exec(body.slice(i));
+    if (!nameMatch) {
+      i++;
+      continue;
+    }
+    let source = nameMatch[1]!;
+    i += source.length;
+    while (i < body.length && /\s/.test(body[i]!)) {
+      i++;
+    }
+    if (body[i] === ':') {
+      i++;
+      while (i < body.length && /\s/.test(body[i]!)) {
+        i++;
+      }
+      if (body[i] === '$') {
+        // `$args` / `$context` / `$this` — not a schema source field.
+        while (i < body.length && !/[\s,{]/.test(body[i]!)) {
+          i++;
+        }
+        if (body[i] === '{') {
+          i = skipBalancedBraces(body, i);
+        }
+        continue;
+      }
+      const srcMatch = /^([A-Za-z_][\w]*)/.exec(body.slice(i));
+      if (!srcMatch) {
+        continue;
+      }
+      source = srcMatch[1]!;
+      i += source.length;
+      while (i < body.length && /\s/.test(body[i]!)) {
+        i++;
+      }
+    }
+    if (body[i] === '{') {
+      // Composite mapping — leaf extras are not injected for these.
+      i = skipBalancedBraces(body, i);
+      continue;
+    }
     if (/^[_A-Za-z]\w*$/.test(source)) {
       sources.push(source);
     }
   }
-  return sources;
+  return [...new Set(sources)];
 }
 
 function hasUnconditionalUnaliasedField(
@@ -658,14 +741,15 @@ export function injectPubSubPublishKeyFields(
     return paths;
   };
 
+  // Only the current field frame. Skipping null frames reused an outer publish
+  // return across child fields (e.g. `related { name }` under `createProduct`).
+  // Fragments at the same response level do not push frames, so the publish
+  // entry stays visible across spreads/inlines.
   const currentPublishReturns = (): Set<string> | null => {
-    for (let i = publishReturnStack.length - 1; i >= 0; i--) {
-      const entry = publishReturnStack[i];
-      if (entry) {
-        return entry;
-      }
+    if (!publishReturnStack.length) {
+      return null;
     }
-    return null;
+    return publishReturnStack[publishReturnStack.length - 1] ?? null;
   };
 
   const typenameFieldNode = (): FieldNode => ({

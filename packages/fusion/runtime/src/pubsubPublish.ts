@@ -33,7 +33,7 @@ import {
   buildPubSubEntityResolutionMap,
   materializeInjectedPubSubKeys,
   projectPubSubKeyStub,
-  STITCH_PUBLISH_RESULT,
+  setStitchPublishResult,
   stripInjectedPubSubKeys,
   type InjectPubSubPublishKeysResult,
   type PubSubEntityResolutionMap,
@@ -247,14 +247,17 @@ function projectClientSelectedPayload(
     return value;
   }
   const record = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
+  // Null prototype so a client `__proto__` alias becomes an own property.
+  const out: Record<string, unknown> = Object.create(null);
   const visit = (sels: readonly SelectionNode[]) => {
     for (const sel of sels) {
       if (!selectionIsIncluded(sel, variableValues)) {
         continue;
       }
       if (sel.kind === Kind.FIELD) {
-        if (sel.name.value.startsWith('__')) {
+        // Keep client-selected `__typename` (including aliases like `type`).
+        // Other `__*` introspection fields are not part of publish payloads.
+        if (sel.name.value.startsWith('__') && sel.name.value !== '__typename') {
           continue;
         }
         const key = sel.alias?.value ?? sel.name.value;
@@ -276,7 +279,16 @@ function projectClientSelectedPayload(
                 : undefined,
             )
           : child;
-        out[key] = key in out ? mergeProjectedObjects(out[key], projected) : projected;
+        if (Object.prototype.hasOwnProperty.call(out, key)) {
+          out[key] = mergeProjectedObjects(out[key], projected);
+        } else {
+          Object.defineProperty(out, key, {
+            value: projected,
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+        }
         continue;
       }
       if (sel.kind === Kind.INLINE_FRAGMENT) {
@@ -346,33 +358,18 @@ function projectKeyedPublishPayload(
       { retainTypename: fromAbstractMap, schema, outputType },
     );
   }
-  const materialized = materializeInjectedPubSubKeys(
-    value,
-    injectCtx.keyAliasPrefix,
-    injectCtx.typenameAlias,
-    outputType ? { schema, outputType } : undefined,
-  );
   const selections = fieldNodes?.flatMap(node => node.selectionSet?.selections ?? []) ?? [];
-  // Unkeyed fallback: keep the client-selected shape so sibling inject/source
-  // fields do not leak onto the bus.
-  const shaped = projectClientSelectedPayload(
-    materialized,
+  // Unkeyed fallback: project from the raw result before materializing inject
+  // aliases so client aliases (e.g. `secret: name`) are not overwritten by
+  // injected source fields that share the same response key.
+  return projectClientSelectedPayload(
+    value,
     selections,
     fragments,
     schema,
     variableValues,
     typename,
   );
-  if (
-    shaped &&
-    typeof shaped === 'object' &&
-    !Array.isArray(shaped) &&
-    Object.prototype.hasOwnProperty.call(shaped, '__typename')
-  ) {
-    const { __typename: _ignored, ...rest } = shaped as Record<string, unknown>;
-    return rest;
-  }
-  return shaped;
 }
 
 function firePubSubPublish(
@@ -388,6 +385,9 @@ function firePubSubPublish(
   schema: GraphQLSchema,
 ) {
   try {
+    // Materialize for topic interpolation and explicit selections / keyed stubs.
+    // Unkeyed client-shape projection reads the raw value inside
+    // projectKeyedPublishPayload so inject aliases cannot overwrite aliases.
     const materialized = materializeInjectedPubSubKeys(
       value,
       injectCtx.keyAliasPrefix,
@@ -414,7 +414,7 @@ function firePubSubPublish(
     } else {
       payload = projectKeyedPublishPayload(
         meta,
-        materialized,
+        value,
         injectCtx,
         fieldNodes,
         fragments,
@@ -764,9 +764,9 @@ function createStitchPublishResultCallback(
  * No-op when the schema has no such directive.
  *
  * Publish is owned by the stitch plan/execute path: plan injects keys and
- * records descriptors; execute invokes {@link STITCH_PUBLISH_RESULT} then
+ * records descriptors; execute invokes the attached publisher callback then
  * strips aliases. This wrap only attaches that callback onto the caller's
- * context instance (no clone, no post-executor walk).
+ * context instance via {@link setStitchPublishResult} (no clone, no post-executor walk).
  */
 export function wrapExecutorWithPubsubPublish(schema: GraphQLSchema, executor: Executor): Executor {
   const entityResolutionMap = buildPubSubEntityResolutionMap(schema);
@@ -787,14 +787,9 @@ export function wrapExecutorWithPubsubPublish(schema: GraphQLSchema, executor: E
       return executor(request);
     }
 
-    // Attach on the caller's context so methods that close over private fields
-    // keep working (do not replace the instance).
-    Object.defineProperty(context, STITCH_PUBLISH_RESULT, {
-      value: publishCallback,
-      enumerable: false,
-      configurable: true,
-      writable: true,
-    });
+    // Attach on the caller's context (Symbol when extensible, WeakMap fallback
+    // when frozen) so private-field class instances keep their identity.
+    setStitchPublishResult(context, publishCallback);
     return executor(request);
   };
 }

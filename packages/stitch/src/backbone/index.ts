@@ -60,7 +60,9 @@ export {
 export { stripInjectedPubSubKeys } from './execute/stripInjectedPubsubKeys.js';
 export { runStitchPlanPublish } from './execute/pubsubPublish.js';
 export {
+  getStitchPublishResult,
   prepareMutationPubSubPublishPlan,
+  setStitchPublishResult,
   STITCH_PUBLISH_RESULT,
   type StitchPublishResultArgs,
   type StitchPublishResultFn,

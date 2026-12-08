@@ -1,4 +1,12 @@
-import { buildSchema, parse, print, type OperationDefinitionNode } from 'graphql';
+import {
+  buildSchema,
+  Kind,
+  parse,
+  print,
+  type FieldNode,
+  type OperationDefinitionNode,
+  type SelectionNode,
+} from 'graphql';
 import { stripInjectedPubSubKeys } from '../../../src/backbone/execute/stripInjectedPubsubKeys.js';
 import {
   buildPubSubEntityResolutionMap,
@@ -7,6 +15,7 @@ import {
   injectPubSubPublishKeyFields,
   materializeInjectedPubSubKeys,
   projectPubSubKeyStub,
+  sourceFieldsFromPubSubSelection,
   PUBSUB_PUBLISH_KEY_ALIAS_PREFIX,
   PUBSUB_PUBLISH_TYPENAME_ALIAS,
 } from '../../../src/backbone/plan/pubsubPublishKeys.js';
@@ -74,6 +83,12 @@ function productIdAlias(prefix = PUBSUB_PUBLISH_KEY_ALIAS_PREFIX) {
 }
 
 describe('pubsub publish key helpers', () => {
+  it('parses JSONSelection source fields with aliases', () => {
+    expect(sourceFieldsFromPubSubSelection('{ id title: name }')).toEqual(['id', 'name']);
+    expect(sourceFieldsFromPubSubSelection('{ title : name }')).toEqual(['name']);
+    expect(sourceFieldsFromPubSubSelection('{ id want: $args.id }')).toEqual(['id']);
+  });
+
   it('allocates a non-colliding typename alias', () => {
     const schema = buildSchema(federationKeySdl, { assumeValid: true });
     const map = buildPubSubEntityResolutionMap(schema);
@@ -584,10 +599,40 @@ describe('pubsub publish key helpers', () => {
     const printed = print(inject.document);
     expect(printed).toContain(inject.typenameAlias);
     expect(printed).toContain(productIdAlias(inject.keyAliasPrefix));
-    // Typename alias must land on the abstract ancestor selection, not only inside the fragment.
-    expect(printed).toMatch(
-      new RegExp(`node\\s*\\{[\\s\\S]*ProductPublish[\\s\\S]*${inject.typenameAlias}`),
+    // Typename alias must land on the abstract ancestor `node` selection set,
+    // not only inside a later fragment definition.
+    const op = inject.document.definitions.find(
+      (def): def is OperationDefinitionNode => def.kind === Kind.OPERATION_DEFINITION,
     );
+    expect(op).toBeDefined();
+    const findField = (
+      sels: readonly SelectionNode[] | undefined,
+      name: string,
+    ): FieldNode | undefined => {
+      for (const sel of sels ?? []) {
+        if (sel.kind === Kind.FIELD && sel.name.value === name) {
+          return sel;
+        }
+        if (
+          (sel.kind === Kind.INLINE_FRAGMENT || sel.kind === Kind.FIELD) &&
+          'selectionSet' in sel &&
+          sel.selectionSet
+        ) {
+          const nested = findField(sel.selectionSet.selections, name);
+          if (nested) {
+            return nested;
+          }
+        }
+      }
+      return undefined;
+    };
+    const nodeField = findField(op!.selectionSet.selections, 'node');
+    expect(nodeField?.selectionSet?.selections.some(
+      sel =>
+        sel.kind === Kind.FIELD &&
+        sel.name.value === '__typename' &&
+        sel.alias?.value === inject.typenameAlias,
+    )).toBe(true);
 
     const injectedAlias = productIdAlias(inject.keyAliasPrefix);
     const stripped = stripInjectedPubSubKeys(
@@ -645,6 +690,68 @@ describe('pubsub publish key helpers', () => {
     expect(prepared.publish!.didInjectKeys).toBe(true);
     expect(print(prepared.planningOperation)).toContain(productIdAlias());
     expect(print(operation)).not.toContain(PUBSUB_PUBLISH_KEY_ALIAS_PREFIX);
+  });
+
+  it('records publish response paths at each fragment spread site', () => {
+    const schema = buildSchema(
+      /* GraphQL */ `
+        directive @key(fields: String!) repeatable on OBJECT | INTERFACE
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+
+        type Product @key(fields: "id") {
+          id: ID!
+          name: String!
+          publishProduct(name: String!): Product! @pubsubPublish(pubsubTopic: "product_added")
+        }
+
+        type Wrapper {
+          publishProduct(name: String!): Product! @pubsubPublish(pubsubTopic: "product_added")
+        }
+
+        type Query {
+          hello: String
+        }
+
+        type Mutation {
+          a: Wrapper!
+          b: Wrapper!
+        }
+      `,
+      { assumeValid: true },
+    );
+    const document = parse(/* GraphQL */ `
+      mutation {
+        a {
+          ...PublishWrap
+        }
+        b {
+          ...PublishWrap
+        }
+      }
+      fragment PublishWrap on Wrapper {
+        publishProduct(name: "Gadget") {
+          name
+        }
+      }
+    `);
+    const operation = document.definitions.find(
+      (def): def is OperationDefinitionNode => def.kind === Kind.OPERATION_DEFINITION,
+    )!;
+    const fragments = Object.create(null);
+    for (const def of document.definitions) {
+      if (def.kind === Kind.FRAGMENT_DEFINITION) {
+        fragments[def.name.value] = def;
+      }
+    }
+    const prepared = prepareMutationPubSubPublishPlan(schema, operation, fragments);
+    const paths = prepared.publish?.fields.map(f => f.responsePath) ?? [];
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        ['a', 'publishProduct'],
+        ['b', 'publishProduct'],
+      ]),
+    );
+    expect(paths).toHaveLength(2);
   });
 
   it('resolves abstract cleanup from the injected typename alias', () => {

@@ -265,6 +265,14 @@ function stripAlongSelection(
       }
       continue;
     }
+  }
+
+  // Group overlapping field selections by response key and clean each child once.
+  const fieldGroups = new Map<
+    string,
+    { fieldName: string; childSelections: SelectionNode[] }
+  >();
+  for (const selection of selections) {
     if (selection.kind !== Kind.FIELD) {
       continue;
     }
@@ -275,13 +283,29 @@ function stripAlongSelection(
     if (!(responseKey in cleaned)) {
       continue;
     }
-    if (!parentType) {
-      // Union (or unknown) without typename: cannot resolve field output types
-      // safely. Leave the selected value as-is (injected keys already dropped
-      // at this level; typed fragments above handle concrete nests).
-      continue;
+    const childSelections = selection.selectionSet?.selections
+      ? [...selection.selectionSet.selections]
+      : [];
+    const existing = fieldGroups.get(responseKey);
+    if (existing) {
+      existing.childSelections.push(...childSelections);
+    } else {
+      fieldGroups.set(responseKey, {
+        fieldName: selection.name.value,
+        childSelections,
+      });
     }
-    const fieldDef = parentType.getFields()[selection.name.value];
+  }
+
+  if (!parentType) {
+    // Union (or unknown) without typename: cannot resolve field output types
+    // safely. Leave selected values as-is (injected keys already dropped at
+    // this level; typed fragments above handle concrete nests).
+    return cleaned;
+  }
+
+  for (const [responseKey, group] of fieldGroups) {
+    const fieldDef = parentType.getFields()[group.fieldName];
     if (!fieldDef) {
       continue;
     }
@@ -289,7 +313,7 @@ function stripAlongSelection(
       cleaned[responseKey],
       schema,
       fieldDef.type,
-      selection.selectionSet?.selections,
+      group.childSelections.length ? group.childSelections : undefined,
       keyAliasPrefix,
       typenameAlias,
       fragments,
