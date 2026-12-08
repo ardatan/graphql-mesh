@@ -1,9 +1,10 @@
 {
   "scalars": {
     "TransportOptions": {
-      "summary": "Transport-specific options for a `@transport` configuration. What keys mean varies by transport (`kind`).",
-      "authors": "Optional bag of extras for the chosen transport. See that transport's docs for which keys it accepts.",
-      "implementers": "Forward as the `options` field on the transport configuration. Do not invent new top-level `@transport` args for transport-specific settings."
+      "summary": "Transport-specific options for a `@transport` configuration. What keys mean varies by transport (`kind`). For `kind: \"connect\"`, optional `config` is the map exposed as `$config` / `{$config.*}` in Connect HTTP templates and JSONSelection.",
+      "authors": "Optional bag of extras for the chosen transport. For Connect, put non-secret shared values in `options.config` only when it is acceptable to stamp them into composed SDL; prefer runtime `transportEntries[].options.config` for secrets.",
+      "implementers": "Forward as the `options` field on the transport configuration. For Connect, pass `options.config` into directive processing so `$config` resolves in path, headers, queryParams, body, and selection evaluation. Do not invent new top-level `@transport` args for transport-specific settings.",
+      "example": "options: { config: { tenant: \"acme\" } }"
     },
     "_HoistConfig": {
       "summary": "Serialized hoist path (string list and/or `{ fieldName, filterArgs }` objects) describing how a nested field was lifted.",
@@ -11,21 +12,21 @@
       "implementers": "Preserve through composition so Gateway / Connectors selection rewrites can re-apply the path. Treat as structured JSON, not free text."
     },
     "ResolveToSourceArgs": {
-      "summary": "Arguments forwarded when delegating to a source field. Preferred: a JSONSelection string on `args` (`id: $this.id`). Classic object-map leaves use Mesh string interpolation (`{$this.*}`, `{$args.*}`, `{$context.*}`, `{$env.*}`, `{$request.headers.*}`, or older `{root.*}` / `{args.*}` forms).",
+      "summary": "Arguments forwarded when delegating to a source field. Preferred: a JSONSelection string on `args` (`id: $this.id`). Classic object-map leaves use Mesh string interpolation (`{$this.*}`, `{$args.*}`, `{$context.*}`, `{$env.*}`, `{$request.headers.*}`, optional `{$config.*}` when transport config is present, or older `{root.*}` / `{args.*}` forms).",
       "authors": "Prefer string JSONSelection on `args`: `args: \"id: $this.id\"`. Classic alias: `sourceArgs: \"id: $this.id\"` or object maps such as `sourceArgs: { id: \"{$this.id}\" }` (older `{root.id}` still works).",
       "implementers": "Accept a JSONSelection string or a string-keyed object map. Prefer compiling safe object maps to JSONSelection at plan time so execute and dependency inference share one path; keep mixed interpolator text / arrays / modifiers / `{$request.headers.*}` on the classic Mesh string-interpolator path (`@graphql-mesh/string-interpolation`)."
     },
     "JSONSelection": {
-      "summary": "JSONSelection expression used by `@resolveTo(resultSelection:)` and string `args` (classic alias: string `sourceArgs` / `additionalArgs`).",
-      "authors": "Write selections with `$this`, `$args`, `$batch`, `$context`, and `$env` roots. No-arg arrow methods such as `->first`, `->last`, and `->size` are available on list values.",
-      "implementers": "Evaluate with `@graphql-mesh/json-selection` (`applySelection`) against resolver-data vars. Do not invent a second evaluator; HTTP Connect transport may re-export the same helper."
+      "summary": "JSONSelection expression used by `@resolveTo(resultSelection:)` and string `args` (classic alias: string `sourceArgs` / `additionalArgs`), plus Connect HTTP mappings that share `@graphql-mesh/json-selection`.",
+      "authors": "Write selections with `$this`, `$args`, `$batch`, `$context`, `$env`, and (for Connect) `$config` roots. No-arg arrow methods such as `->first`, `->last`, and `->size` are available on list values. Aliased object selections (for example `items: reviews`) build objects; use a path extraction such as `$.reviews` when the field must return the list itself.",
+      "implementers": "Evaluate with `@graphql-mesh/json-selection` (`applySelection` / shared Connect helpers). Do not invent a second evaluator. HTTP Connect transport re-exports the same helpers for path, queryParams, body, and selection."
     }
   },
   "directives": {
     "@transport": {
       "summary": "Declares how the gateway reaches a subgraph: kind, location, optional headers, and `options`. Repeatable on SCHEMA so one schema document can describe multiple subgraphs.",
       "authors": {
-        "intro": "Every non-Connectors subgraph should carry `@transport`. Pair protocol field directives (`@sql`, `@mongo__*`, ...) with a matching `kind`. Do not use this for HTTP/REST Connectors `@source(http:)` - that lives under specs.apollo.dev/connect.",
+        "intro": "Every non-Connectors subgraph should carry `@transport`. Pair protocol field directives (`@sql`, `@mongo__*`, ...) with a matching `kind`. Do not use this for HTTP/REST Connectors `@source(http:)` - that lives under specs.apollo.dev/connect. When `kind` is `connect`, optional `options.config` feeds `$config` / `{$config.*}` in Connect HTTP templates and JSONSelection (including object-form `http.queryParams` mappings). Type-level Connect entity `$batch` (optional `batch.maxSize`) is documented with Connect `@connect`, not as Mesh core directive args; shared helpers live in `@graphql-mesh/json-selection` and the Connect transport.",
         "example": "extend schema\n  @link(url: \"https://specs.graphql-mesh.dev/core/v0.1\", import: [\"@transport\"])\n  @transport(\n    subgraph: \"shop\"\n    kind: \"sql\"\n    location: \"postgres://localhost/shop\"\n  )"
       },
       "implementers": {
@@ -70,10 +71,10 @@
         },
         "options": {
           "defaults": "Optional.",
-          "constraints": "`TransportOptions` - transport-specific; keys vary by `kind`.",
-          "authors": "Extra options for that transport. They are not shared across transports; check the transport you use.",
-          "implementers": "Attach as this configuration's `options`. Leave interpretation to the transport for that `kind`.",
-          "example": "options: { timeout: 30000 }",
+          "constraints": "`TransportOptions` - transport-specific; keys vary by `kind`. Connect may include `config` for `$config`.",
+          "authors": "Extra options for that transport. For `kind: \"connect\"`, `config` supplies `$config` / `{$config.*}` in Connect templates and selections (runtime transport entry preferred for secrets). Other keys vary by `kind`.",
+          "implementers": "Attach as this configuration's `options`. Connect reads `config` for `$config`. Leave other keys to the transport for that `kind`.",
+          "example": "options: { config: { tenant: \"acme\" } }\n# runtime equivalent: transportEntries.api.options.config",
           "validation": "When present must be an object, not an array or scalar."
         }
       }
@@ -171,8 +172,8 @@
     "@resolveTo": {
       "summary": "Binds a Supergraph field to another source field, a batched key lookup, and/or a PubSub topic (webhooks / subscriptions). The gateway resolves the annotated field by routing from that field to the configured target.",
       "authors": {
-        "intro": "Put `@resolveTo` on the Supergraph field the client selects (from). The gateway does not run a hand-written resolver for that field; it routes to a target (to) described by the args.\n\nPreferred from->to triad: `subgraph` (which source), `coordinate: \"Type.field\"` (plain GraphQL schema coordinate only), and `args` (JSONSelection string mapping into the to field). `requiredSelectionSet` guarantees parent fields needed before the hop (often keys used in `args`). Optional `sourceSelectionSet` shapes what is requested under the target field. Prefer `resultSelection` (JSONSelection) to project the return value.\n\nClassic aliases (supported; do not mix with the preferred names): `sourceName` for `subgraph`; `sourceTypeName` + `sourceFieldName` for `coordinate`; `sourceArgs` for `args`; dotted `result` / `resultType` for `resultSelection`.\n\nMesh string interpolation (classic object-map leaves, transport headers, and other braced templates): preferred roots are `{$env.*}`, `{$args.*}`, `{$context.*}`, `{$this.*}` (parent object; same as classic `{root.*}`), and `{$request.headers.<name>}`. `$context` is the Mesh GraphQL execution context (values you put on the context object, plus request-scoped data the gateway exposes there). `{$request.headers.x}` is always a list of header values (`[]` when missing; name match is case-insensitive). Use `->first` / `->last` / `->size` to take one value or count. A bare list embed in a larger string joins with `\", \"`; a whole-string placeholder returns the array. `$response`, `$status`, and `$config` are not supported in Mesh string interpolation.\n\nBatch path: put `$batch` inside string `args` so many parent objects share one call (parents are passed as `$batch`). `valueKeyField` is often unnecessary for ordinary batches; prefer omitting it when positional rematch is fine, and set it only when rematch must use a specific result field (for example `sku`). Classic alias batch trio: `keyField` + `keysArg` (+ `additionalArgs`).\n\nPubSub path: With `pubsubTopic` (and no source field), the annotated field listens on the gateway's topic bus instead of delegating to a subgraph field. Optional `filterBy` limits which payloads reach the subscriber. Webhook-form topics (`webhook:<method>:<path>`) also accept matching HTTP ingress when enabled.\n\nFor single-object entity resolution, prefer Federation Spec `@lookup` / `@is` / `@internal` (https://graphql.github.io/graphql-federation-spec/draft). For list/batch type merging entry points, use Mesh `@merge` on this family (supported; see `@merge`). `@merge` is a separate entry-field API (`keyField` / `keyArg` sit on the entry field); those names are not part of preferred `@resolveTo` authoring.",
-        "example": "type Product {\n  reviews: [Review]\n    @resolveTo(\n      subgraph: \"Reviews\"\n      coordinate: \"Query.reviewsByProduct\"\n      args: \"productId: $this.id first: 10\"\n      resultSelection: \"items: reviews\"\n    )\n  author: Author\n    @resolveTo(\n      subgraph: \"Authors\"\n      coordinate: \"Query.authorsByIds\"\n      args: \"ids: $batch.authorId\"\n    )\n}"
+        "intro": "Put `@resolveTo` on the Supergraph field the client selects (from). The gateway does not run a hand-written resolver for that field; it routes to a target (to) described by the args.\n\nPreferred from->to triad: `subgraph` (which source), `coordinate: \"Type.field\"` (plain GraphQL schema coordinate only), and `args` (JSONSelection string mapping into the to field). `requiredSelectionSet` guarantees parent fields needed before the hop (often keys used in `args`). Optional `sourceSelectionSet` shapes what is requested under the target field. Prefer `resultSelection` (JSONSelection) to project the return value. Use a path extraction such as `$.reviews` when the field returns a list taken from a wrapper payload; an aliased selection such as `items: reviews` builds an object `{ items: [...] }`, not the list itself.\n\nClassic aliases (supported; do not mix with the preferred names): `sourceName` for `subgraph`; `sourceTypeName` + `sourceFieldName` for `coordinate`; `sourceArgs` for `args`; dotted `result` / `resultType` for `resultSelection`; classic batch packing uses `keyField` + `keysArg` (+ `additionalArgs`).\n\nMesh string interpolation (classic object-map leaves, transport headers, and other braced templates): preferred roots are `{$env.*}`, `{$args.*}`, `{$context.*}`, `{$this.*}` (parent object; same as classic `{root.*}`), and `{$request.headers.<name>}`. `$context` is the Mesh GraphQL execution context (values you put on the context object, plus request-scoped data the gateway exposes there). `{$request.headers.x}` is always a list of header values (`[]` when missing; name match is case-insensitive). Use `->first` / `->last` / `->size` to take one value or count. A bare list embed in a larger string joins with `\", \"`; a whole-string placeholder returns the array. `{$config.*}` resolves when Connect (or another transport) supplies a `config` map via transport options / runtime transport entry. `$response` and `$status` are not Mesh string-interpolation roots.\n\nBatch path: put `$batch` inside string `args` so many parent objects share one call (parents are passed as `$batch`). Author with an unambiguous join path such as `ids: $batch.authorId`, or a single-field body such as `inputs: $batch { authorId }`. Multi-field `$batch { authorId locale }` bodies are ambiguous to the planner; do not use that form in preferred schemas (reshape the upstream args or keep a single join leaf in the `$batch` selection). `valueKeyField` is often unnecessary for ordinary batches; prefer omitting it when positional rematch is fine, and set it only when rematch must use a specific result field (for example `sku`).\n\nPubSub path: With `pubsubTopic` (and no source field), the annotated field listens on the gateway's topic bus instead of delegating to a subgraph field. Optional `filterBy` limits which payloads reach the subscriber. Webhook-form topics (`webhook:<method>:<path>`) also accept matching HTTP ingress when enabled.\n\nFor single-object entity resolution, prefer Federation Spec `@lookup` / `@is` / `@internal` (https://graphql.github.io/graphql-federation-spec/draft). For list/batch type merging entry points, use Mesh `@merge` on this family (supported; see `@merge`). `@merge` is a separate entry-field API (`keyField` / `keyArg` sit on the entry field); those names are not part of preferred `@resolveTo` authoring.",
+        "example": "type Product {\n  reviews: [Review]\n    @resolveTo(\n      subgraph: \"Reviews\"\n      coordinate: \"Query.reviewsByProduct\"\n      args: \"productId: $this.id first: 10\"\n      resultSelection: \"$.reviews\"\n    )\n  author: Author\n    @resolveTo(\n      subgraph: \"Authors\"\n      coordinate: \"Query.authorsByIds\"\n      args: \"ids: $batch.authorId\"\n    )\n}"
       },
       "implementers": {
         "compose": "Encapsulate / additional type definitions import `@resolveTo` under core when used. Preserve args through Supergraph printing so runtime can rebuild the from->to binding. Accept preferred `subgraph` / `coordinate` / `args` / `resultSelection` and classic aliases. Single-object entity recall may use Federation `@lookup`; list/batch type-merging entry points use Mesh `@merge` (documented on this family).",
@@ -246,14 +247,14 @@
         "keyField": {
           "defaults": "Optional.",
           "constraints": "Parent field path used as batch keys.",
-          "authors": "Classic alias batch path only. Prefer `$batch` inside string `args` for new batch hops. Parent path whose values become the collected keys list (paired with `keysArg`).",
-          "implementers": "Collect keys from each from parent for batching; pair with `keysArg`.",
+          "authors": "Classic alias batch path only (paired with `keysArg`). Prefer `$batch` inside string `args` for new batch hops (`ids: $batch.authorId` or a single-field `inputs: $batch { authorId }`). Parent path whose values become the collected keys list on the classic path.",
+          "implementers": "Collect keys from each from parent for classic `keysArg` batching. For JSONSelection `$batch` hops, prefer unambiguous `$batch.<path>` / single-field `$batch { key }` so a join leaf can be inferred; multi-field `$batch { a b }` bodies have no preferred authoring form.",
           "example": "args: \"ids: $batch.authorId\"\n# classic alias batch:\n# keyField: \"authorId\"\n# keysArg: \"ids\""
         },
         "keysArg": {
           "defaults": "Optional.",
           "constraints": "Source argument that accepts the batch keys array.",
-          "authors": "Classic alias batch path only. Prefer `$batch` inside string `args`. Argument name on the to field that receives the collected keys array (paired with `keyField`).",
+          "authors": "Classic alias for packing a keys list without `$batch`. Prefer `$batch` inside string `args`. Argument name on the to field that receives the collected keys array (paired with `keyField`).",
           "implementers": "Pass collected keys into this arg on the single batched to call.",
           "example": "args: \"ids: $batch.authorId\"\n# classic alias batch:\n# keysArg: \"ids\""
         },
@@ -290,14 +291,14 @@
           "constraints": "Dot path into the source payload to return.",
           "authors": "Classic alias projection after the to hop (or PubSub payload). Prefer `resultSelection` for new schemas.",
           "implementers": "Read the nested property at this path from the delegated result and return that as the field value.",
-          "example": "resultSelection: \"items: reviews\"\n# classic alias:\n# result: \"items.0\""
+          "example": "resultSelection: \"$.reviews\"\n# classic alias:\n# result: \"reviews\""
         },
         "resultSelection": {
           "defaults": "Optional.",
           "constraints": "JSONSelection mapping of the remote payload onto the gateway field value.",
-          "authors": "Preferred projection of the to-field payload into the from field value (JSONSelection, e.g. `items: reviews` or `$.items->first`). Do not set together with dotted `result`.",
+          "authors": "Preferred projection of the to-field payload into the from field value. Use a path extraction such as `$.reviews` or `$.items->first` when the field should return that extracted value. An aliased object selection such as `items: reviews` returns `{ items: [...] }`, not the list. Do not set together with dotted `result`.",
           "implementers": "Evaluate with `@graphql-mesh/json-selection` (`applySelection`) on the delegated result before write-back. Reject `$this` on batch hops.",
-          "example": "resultSelection: \"name: displayName\""
+          "example": "resultSelection: \"$.reviews\"\n# object mapping (returns an object, not a list):\n# resultSelection: \"name: displayName\""
         },
         "resultType": {
           "defaults": "Optional.",

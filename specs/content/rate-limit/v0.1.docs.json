@@ -3,7 +3,7 @@
     "@rateLimit": {
       "summary": "Declares a per-field rate limit (max requests in a time window, optionally keyed by a Mesh interpolation identifier).",
       "authors": {
-        "intro": "Import with `@link(url: \"https://specs.graphql-mesh.dev/rate-limit/v0.1\", import: [\"@rateLimit\"])` and `@composeDirective` so composition keeps the directive. Annotate fields that should be throttled. Without a conforming enforcer the annotation is inert. Prefer `identifier` for the full bucket key (include viewer identity and any args). See the Mesh interpolation guide for `{$request.headers...}`, `{$args...}`, `{$context...}`, `{$env...}`, and `??` / `?!`.",
+        "intro": "Import with `@link(url: \"https://specs.graphql-mesh.dev/rate-limit/v0.1\", import: [\"@rateLimit\"])` and `@composeDirective` so composition keeps the directive. Annotate fields that should be throttled. Without a conforming enforcer the annotation is inert. Prefer `identifier` for the full bucket key (include viewer identity and any args). `identifier` and `message` use the shared Mesh string interpolator (`{$request.headers...}`, `{$args...}`, `{$context...}`, `{$env...}`, and `??` / `?!`).",
         "example": "extend schema\n  @link(\n    url: \"https://specs.apollo.dev/federation/v2.6\"\n    import: [\"@composeDirective\"]\n  )\n  @link(url: \"https://specs.graphql-mesh.dev/rate-limit/v0.1\", import: [\"@rateLimit\"])\n  @composeDirective(name: \"@rateLimit\")\n\ntype Query {\n  search(q: String!): [Item!]!\n    @rateLimit(\n      max: 10\n      window: \"1s\"\n      identifier: \"{$request.headers.authorization->first ?? $request.headers['x-forwarded-for']->first}:{$args.q}\"\n      message: \"Too many searches for {$args.q}\"\n    )\n}"
       },
       "implementers": {
