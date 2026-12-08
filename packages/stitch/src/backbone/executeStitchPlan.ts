@@ -1203,33 +1203,89 @@ function leafResponseKeysFromSelection(
 
 /**
  * When an entity merge returns/throws Error, stamp one GraphQLError per requested
- * leaf at `[...flattenPath, leaf]` — classic mergeFields puts the Error on each
+ * leaf at `[...flattenPath, leaf]` - classic mergeFields puts the Error on each
  * response key so resolveExternalValue can surface it at the right path.
+ *
+ * Plain formatted error objects from custom executors (message + optional
+ * extensions, not necessarily `instanceof GraphQLError`) keep their message and
+ * extensions. When `runtimeTypeName` is set, typed inline fragments that do not
+ * apply to that runtime are skipped (same as contextual batch remapping).
  */
 function pushMergeFailureErrors(
   ctx: BackboneExecutionContext,
   err: unknown,
   flattenPath: PathSegment[],
   selectionSet: SelectionSetNode,
+  runtimeTypeName?: string,
 ): void {
-  const leaves = leafResponseKeysFromSelection(selectionSet, ctx.schema);
-  const targets = leaves.length ? leaves : [flattenPath.at(-1)].filter(x => x != null);
-  const message = err instanceof Error ? err.message : String(err);
-  const gqlErr = err instanceof GraphQLError ? err : undefined;
-  for (const leaf of targets) {
-    const path = [...flattenPath, leaf as string | number];
-    ctx.errors.push(
-      new GraphQLError(message, {
-        originalError: err instanceof Error ? err : undefined,
-        // Keep subgraph locations/nodes (proxies errors on object).
-        nodes: gqlErr?.nodes,
-        source: gqlErr?.source,
-        positions: gqlErr?.positions,
-        path,
-        extensions: gqlErr?.extensions,
-      }),
-    );
+  const leaves = leafResponseKeysFromSelection(selectionSet, ctx.schema, runtimeTypeName);
+
+  let message: string;
+  let originalError: Error | undefined;
+  let nodes: GraphQLError['nodes'];
+  let source: GraphQLError['source'];
+  let positions: GraphQLError['positions'];
+  let extensions: GraphQLError['extensions'] | undefined;
+
+  if (err instanceof GraphQLError || isGraphQLErrorLike(err)) {
+    const gqlErr = err as GraphQLError;
+    message = gqlErr.message;
+    originalError = gqlErr instanceof Error ? gqlErr : undefined;
+    nodes = gqlErr.nodes;
+    source = gqlErr.source;
+    positions = gqlErr.positions;
+    extensions = gqlErr.extensions;
+  } else if (err instanceof Error) {
+    // Before the plain-object `{ message }` branch: Error also has a string
+    // message, and consumers need originalError / stack preserved.
+    message = err.message;
+    originalError = err;
+  } else if (
+    typeof err === 'object' &&
+    err != null &&
+    typeof (err as { message?: unknown }).message === 'string'
+  ) {
+    // Custom executors may return GraphQLFormattedError-shaped plain objects.
+    const formatted = err as {
+      message: string;
+      extensions?: GraphQLError['extensions'];
+    };
+    message = formatted.message;
+    extensions = formatted.extensions;
+  } else {
+    message = String(err);
   }
+
+  if (leaves.length) {
+    for (const leaf of leaves) {
+      ctx.errors.push(
+        new GraphQLError(message, {
+          originalError,
+          // Keep subgraph locations/nodes (proxies errors on object).
+          nodes,
+          source,
+          positions,
+          path: [...flattenPath, leaf],
+          extensions,
+        }),
+      );
+    }
+    return;
+  }
+  // No applicable leaves after runtime filtering (e.g. StubMajor under a hop
+  // that only selected other union members). Stamp on the entity path itself -
+  // do not append flattenPath[-1], which would duplicate the last segment into
+  // an invalid path like ['student', 'major', 'major'].
+  ctx.errors.push(
+    new GraphQLError(message, {
+      originalError,
+      nodes,
+      source,
+      positions,
+      path: [...flattenPath],
+      extensions,
+    }),
+  );
 }
 
 function formatSubschemaLabel(subschema: Subschema | undefined, fallback: string): string {
@@ -4078,8 +4134,15 @@ function executeFetchNode(
         }
         if (resolverResult instanceof Error) {
           // Stamp per requested leaf at every grouped gateway path.
-          for (const { gatewayPath } of siblings) {
-            pushMergeFailureErrors(ctx, resolverResult, gatewayPath, node.selectionSet);
+          for (const { gatewayPath, parent: p } of siblings) {
+            const parentTypeName = p?.__typename;
+            pushMergeFailureErrors(
+              ctx,
+              resolverResult,
+              gatewayPath,
+              node.selectionSet,
+              typeof parentTypeName === 'string' ? parentTypeName : undefined,
+            );
           }
           return;
         }
@@ -4092,8 +4155,15 @@ function executeFetchNode(
       err => {
         // Subschema down / reject: keep parent object and record field errors
         // instead of failing the whole plan (microservice-down parity).
-        for (const { gatewayPath } of siblings) {
-          pushMergeFailureErrors(ctx, err, gatewayPath, node.selectionSet);
+        for (const { gatewayPath, parent: p } of siblings) {
+          const parentTypeName = p?.__typename;
+          pushMergeFailureErrors(
+            ctx,
+            err,
+            gatewayPath,
+            node.selectionSet,
+            typeof parentTypeName === 'string' ? parentTypeName : undefined,
+          );
         }
       },
     );
@@ -4194,6 +4264,11 @@ function tryExecuteEntitiesBatch(
     return anyUnsatisfiable ? Promise.resolve() : undefined;
   }
 
+  // Key indices whose list-slot subgraph errors were expanded onto selected
+  // leaves. Skip markNullEntityKeys for those so defaultMergedResolver can
+  // still throw the stamped message instead of returning a preset null.
+  const keyIndicesWithLeafErrors = new Set<number>();
+
   const mergeResults = (results: any) => {
     if (!Array.isArray(results)) {
       if (results instanceof Error) {
@@ -4201,7 +4276,14 @@ function tryExecuteEntitiesBatch(
           if (parentKeyIndex[i]! < 0) {
             continue;
           }
-          pushMergeFailureErrors(ctx, results, parentGatewayPaths[i] ?? [], node.selectionSet);
+          const parentTypeName = parents[i]?.__typename;
+          pushMergeFailureErrors(
+            ctx,
+            results,
+            parentGatewayPaths[i] ?? [],
+            node.selectionSet,
+            typeof parentTypeName === 'string' ? parentTypeName : undefined,
+          );
         }
       }
       return;
@@ -4214,11 +4296,21 @@ function tryExecuteEntitiesBatch(
       const entity = results[ki];
       if (entity instanceof Error) {
         // Error array from things(ids): stamp onto each leaf at this parent's
-        // concrete gateway path (['books', 1, 'title']) — not flattenPaths[0].
-        pushMergeFailureErrors(ctx, entity, parentGatewayPaths[i] ?? [], node.selectionSet);
+        // concrete gateway path (['books', 1, 'title']) - not flattenPaths[0].
+        const parentTypeName = parents[i]?.__typename;
+        pushMergeFailureErrors(
+          ctx,
+          entity,
+          parentGatewayPaths[i] ?? [],
+          node.selectionSet,
+          typeof parentTypeName === 'string' ? parentTypeName : undefined,
+        );
         continue;
       }
       if (entity == null || typeof entity !== 'object') {
+        if (keyIndicesWithLeafErrors.has(ki)) {
+          continue;
+        }
         markNullEntityKeys(
           parents[i]!,
           hopSubschema,
@@ -4273,7 +4365,25 @@ function tryExecuteEntitiesBatch(
                 continue;
               }
               const gatewayPrefix = parentGatewayPaths[i] ?? [mergeField];
-              ctx.errors.push(relocatedError(error, [...gatewayPrefix, ...path.slice(2)]));
+              // List-slot error with no field suffix (`manufacturers.0` from a
+              // resolver GraphQLError that graphql-js turned into null+errors):
+              // stamp onto selected leaves like classic mergeFields / Error
+              // array items and contextual batch remapping. Do not relocate
+              // onto the entity path alone - that loses message/extensions and
+              // lets markNullEntityKeys preset leaves to null.
+              if (path.length === 2) {
+                const parentTypeName = parents[i]?.__typename;
+                pushMergeFailureErrors(
+                  ctx,
+                  error,
+                  gatewayPrefix,
+                  node.selectionSet,
+                  typeof parentTypeName === 'string' ? parentTypeName : undefined,
+                );
+                keyIndicesWithLeafErrors.add(keyIdx);
+              } else {
+                ctx.errors.push(relocatedError(error, [...gatewayPrefix, ...path.slice(2)]));
+              }
               remapped = true;
             }
             if (!remapped) {
@@ -4286,11 +4396,13 @@ function tryExecuteEntitiesBatch(
               if (parentKeyIndex[i]! < 0) {
                 continue;
               }
+              const parentTypeName = parents[i]?.__typename;
               pushMergeFailureErrors(
                 ctx,
                 error,
                 parentGatewayPaths[i] ?? [mergeField],
                 node.selectionSet,
+                typeof parentTypeName === 'string' ? parentTypeName : undefined,
               );
             }
           } else {

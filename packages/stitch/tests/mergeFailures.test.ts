@@ -1,7 +1,7 @@
-import { graphql, GraphQLError, GraphQLSchema } from 'graphql';
+import { buildSchema, graphql, GraphQLError, GraphQLSchema } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { stitchSchemas } from '@graphql-tools/stitch';
-import { assertSome, type ExecutionResult } from '@graphql-tools/utils';
+import { assertSome, type ExecutionResult, type Executor } from '@graphql-tools/utils';
 
 describe('merge failures', () => {
   const firstSchema = makeExecutableSchema({
@@ -158,6 +158,295 @@ describe('merge failures', () => {
       { message: 'no thing', path: ['parent', 'thing', 'name'] },
       { message: 'no thing', path: ['parent', 'thing', 'desc'] },
     ]);
+  });
+
+  test('proxies GraphQLError list-slot errors onto selected leaves', async () => {
+    // Mirrors schema-stitching type-merging-arrays: a batched manufacturers(ids)
+    // resolver returns GraphQLError for a missing id. graphql-js turns that into
+    // data[null] + errors[{ path: [manufacturers, 0] }]; the gateway must keep
+    // the original message/extensions on the selected non-null leaf path.
+    const manufacturers = [
+      { id: '1', name: 'Apple' },
+      { id: '2', name: 'Macmillan' },
+    ];
+    const products = [{ upc: '6', name: 'Baseball Glove', manufacturerId: '99' }];
+
+    const manufacturersSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Manufacturer {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          manufacturers(ids: [ID!]!): [Manufacturer]!
+        }
+      `,
+      resolvers: {
+        Query: {
+          manufacturers: (_root, { ids }) =>
+            ids.map((id: string) => {
+              const found = manufacturers.find(m => m.id === id);
+              return (
+                found ??
+                new GraphQLError('Record not found', {
+                  extensions: { code: 'NOT_FOUND' },
+                })
+              );
+            }),
+        },
+      },
+    });
+
+    const productsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          upc: ID!
+          name: String
+          manufacturer: Manufacturer
+        }
+        type Manufacturer {
+          id: ID!
+        }
+        type Query {
+          products(upcs: [ID!]!): [Product]!
+        }
+      `,
+      resolvers: {
+        Query: {
+          products: (_root, { upcs }) =>
+            upcs.map((upc: string) => products.find(p => p.upc === upc) ?? null),
+        },
+        Product: {
+          manufacturer: product => ({ id: product.manufacturerId }),
+        },
+      },
+    });
+
+    const gatewaySchema = stitchSchemas({
+      subschemas: [
+        {
+          schema: productsSchema,
+        },
+        {
+          schema: manufacturersSchema,
+          merge: {
+            Manufacturer: {
+              selectionSet: '{ id }',
+              fieldName: 'manufacturers',
+              key: ({ id }) => id,
+              argsFromKeys: ids => ({ ids }),
+            },
+          },
+        },
+      ],
+    });
+
+    const result = await graphql({
+      schema: gatewaySchema,
+      source: /* GraphQL */ `
+        query {
+          products(upcs: ["6"]) {
+            upc
+            name
+            manufacturer {
+              name
+            }
+          }
+        }
+      `,
+    });
+
+    expect(result).toMatchObject({
+      data: {
+        products: [
+          {
+            upc: '6',
+            name: 'Baseball Glove',
+            manufacturer: null,
+          },
+        ],
+      },
+      errors: [
+        {
+          message: 'Record not found',
+          path: ['products', 0, 'manufacturer', 'name'],
+          extensions: { code: 'NOT_FOUND' },
+        },
+      ],
+    });
+  });
+
+  test('preserves extensions from plain formatted list-slot errors', async () => {
+    // Custom executors may return GraphQLFormattedError-shaped plain objects
+    // (not instanceof GraphQLError). Leaf expansion must keep message/extensions.
+    const productsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          upc: ID!
+          name: String
+          manufacturer: Manufacturer
+        }
+        type Manufacturer {
+          id: ID!
+        }
+        type Query {
+          products(upcs: [ID!]!): [Product]!
+        }
+      `,
+      resolvers: {
+        Query: {
+          products: () => [{ upc: '6', name: 'Baseball Glove', manufacturer: { id: '99' } }],
+        },
+      },
+    });
+
+    const manufacturersSchema = buildSchema(/* GraphQL */ `
+      type Manufacturer {
+        id: ID!
+        name: String!
+      }
+      type Query {
+        manufacturers(ids: [ID!]!): [Manufacturer]!
+      }
+    `);
+
+    const manufacturersExecutor: Executor = () =>
+      ({
+        data: { manufacturers: [null] },
+        errors: [
+          {
+            message: 'Record not found',
+            path: ['manufacturers', 0],
+            extensions: { code: 'NOT_FOUND' },
+          } as unknown as GraphQLError,
+        ],
+      }) as ExecutionResult;
+
+    const gatewaySchema = stitchSchemas({
+      subschemas: [
+        { schema: productsSchema },
+        {
+          schema: manufacturersSchema,
+          executor: manufacturersExecutor,
+          merge: {
+            Manufacturer: {
+              selectionSet: '{ id }',
+              fieldName: 'manufacturers',
+              key: ({ id }) => id,
+              argsFromKeys: ids => ({ ids }),
+            },
+          },
+        },
+      ],
+    });
+
+    const result = await graphql({
+      schema: gatewaySchema,
+      source: /* GraphQL */ `
+        query {
+          products(upcs: ["6"]) {
+            manufacturer {
+              name
+            }
+          }
+        }
+      `,
+    });
+
+    expect(result).toMatchObject({
+      data: {
+        products: [{ manufacturer: null }],
+      },
+      errors: [
+        {
+          message: 'Record not found',
+          path: ['products', 0, 'manufacturer', 'name'],
+          extensions: { code: 'NOT_FOUND' },
+        },
+      ],
+    });
+  });
+
+  test('keeps originalError for ordinary Error merge failures', async () => {
+    const firstSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Thing {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          thing(id: ID!): Thing
+        }
+      `,
+      resolvers: {
+        Query: {
+          thing: (_root, { id }) => ({ id, name: 'The Thing' }),
+        },
+      },
+    });
+
+    const secondSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Thing {
+          id: ID!
+          description: String!
+        }
+        type Query {
+          _thing(id: ID!): Thing
+        }
+      `,
+      resolvers: {
+        Query: {
+          _thing: () => {
+            throw new Error('internal detail');
+          },
+        },
+      },
+    });
+
+    const gatewaySchema = stitchSchemas({
+      subschemas: [
+        {
+          schema: firstSchema,
+          merge: {
+            Thing: {
+              selectionSet: '{ id }',
+              fieldName: 'thing',
+              args: ({ id }) => ({ id }),
+            },
+          },
+        },
+        {
+          schema: secondSchema,
+          merge: {
+            Thing: {
+              selectionSet: '{ id }',
+              fieldName: '_thing',
+              args: ({ id }) => ({ id }),
+            },
+          },
+        },
+      ],
+    });
+
+    const result = await graphql({
+      schema: gatewaySchema,
+      source: /* GraphQL */ `
+        query {
+          thing(id: 23) {
+            id
+            name
+            description
+          }
+        }
+      `,
+    });
+
+    assertSome(result.errors);
+    const stamped = result.errors.find(e => e.message === 'internal detail');
+    expect(stamped).toBeDefined();
+    expect(stamped?.originalError).toBeInstanceOf(Error);
+    expect(stamped?.originalError?.message).toBe('internal detail');
   });
 
   it('proxies inappropriate null', async () => {
