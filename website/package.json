@@ -27,7 +27,7 @@
     "@types/react": "19.3.3",
     "cross-env": "10.1.0",
     "eslint": "10.16.0",
-    "eslint-config-next": "16.4.5",
+    "eslint-config-next": "16.5.0",
     "pagefind": "1.6.0",
     "postcss": "8.5.34",
     "postcss-import": "17.0.1",
