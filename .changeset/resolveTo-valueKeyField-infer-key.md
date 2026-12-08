@@ -11,9 +11,8 @@ Before (join key and `@key` are both `id`):
 ```graphql
 author: Author
   @resolveTo(
-    sourceName: "Authors"
-    sourceTypeName: "Query"
-    sourceFieldName: "authors"
+    subgraph: "Authors"
+    coordinate: "Query.authors"
     keyField: "id"
     keysArg: "ids"
     valueKeyField: "id"
@@ -25,9 +24,8 @@ After (same rematch; `valueKeyField` optional):
 ```graphql
 author: Author
   @resolveTo(
-    sourceName: "Authors"
-    sourceTypeName: "Query"
-    sourceFieldName: "authors"
+    subgraph: "Authors"
+    coordinate: "Query.authors"
     keyField: "id"
     keysArg: "ids"
   )
