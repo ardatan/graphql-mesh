@@ -22,7 +22,7 @@ import { getVariableValues, type StitchingInfo } from '@graphql-tools/delegate';
 import { shouldIncludeNode } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { resolveLocalFieldResult } from '../../resolveLocalFieldResult.js';
-import { readResolveToConfig } from '../plan/resolveTo/config.js';
+import { readResolveToConfigForTypeField } from '../plan/resolveTo/interfaceInherit.js';
 import type { PathSegment, StitchPlanNode } from '../types.js';
 import { resolveAbstractObjectType } from './resolveAbstractType.js';
 import { readRuntimeTypename, RUNTIME_TYPENAME, writeRuntimeTypename } from './runtimeTypename.js';
@@ -611,7 +611,12 @@ function hydrateNestedSelections(
   let chain: MaybePromise<void>;
   for (const fieldNode of fieldNodes) {
     const field = fields[fieldNode.name.value];
-    if (field == null || readResolveToConfig(field) != null) {
+    // Skip fields planned as first-class `@resolveTo` hops (including when the
+    // directive lives only on an implemented interface field).
+    if (
+      field == null ||
+      readResolveToConfigForTypeField(concreteType, fieldNode.name.value) != null
+    ) {
       continue;
     }
     const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
