@@ -503,4 +503,229 @@ describe('Federation Connectors entities / virtual', () => {
       'https://odata.example.com/People/russellwhyte/',
     ]);
   });
+
+  it('batches type-level $batch.queryParams into one HTTP and rematches by key', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "ecom", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        _placeholder: String
+      }
+
+      type Product
+        @key(fields: "id")
+        @connect(
+          source: "ecom"
+          http: { GET: "/products", queryParams: "id: $batch.id" }
+          selection: "id name"
+        ) {
+        id: ID!
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        return Response.json([
+          { id: '2', name: 'Two' },
+          { id: '1', name: 'One' },
+        ]);
+      }) as any,
+    });
+
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($representations: [_Any!]!) {
+          _entities(representations: $representations) {
+            ... on Product {
+              id
+              name
+            }
+          }
+        }
+      `),
+      variableValues: {
+        representations: [
+          { __typename: 'Product', id: '1' },
+          { __typename: 'Product', id: '2' },
+          { __typename: 'Product', id: 'missing' },
+        ],
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toBe('https://api.example.com/products?id=1&id=2&id=missing');
+    expect(result.data).toEqual({
+      _entities: [{ id: '1', name: 'One' }, { id: '2', name: 'Two' }, null],
+    });
+  });
+
+  it('honors batch.maxSize with multiple HTTP chunks', async () => {
+    const urls: string[] = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "ecom", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        _placeholder: String
+      }
+
+      type Product
+        @key(fields: "id")
+        @connect(
+          source: "ecom"
+          http: { GET: "/products", queryParams: "id: $batch.id" }
+          selection: "id name"
+          batch: { maxSize: 2 }
+        ) {
+        id: ID!
+        name: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string) => {
+        urls.push(String(url));
+        const u = new URL(String(url));
+        const ids = u.searchParams.getAll('id');
+        return Response.json(ids.map(id => ({ id, name: `n-${id}` })));
+      }) as any,
+    });
+
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($reps: [_Any!]!) {
+          _entities(representations: $reps) {
+            ... on Product {
+              id
+              name
+            }
+          }
+        }
+      `),
+      variableValues: {
+        reps: [
+          { __typename: 'Product', id: 'a' },
+          { __typename: 'Product', id: 'b' },
+          { __typename: 'Product', id: 'c' },
+        ],
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(urls).toHaveLength(2);
+    expect(urls[0]).toContain('id=a');
+    expect(urls[0]).toContain('id=b');
+    expect(urls[1]).toContain('id=c');
+    expect(result.data).toEqual({
+      _entities: [
+        { id: 'a', name: 'n-a' },
+        { id: 'b', name: 'n-b' },
+        { id: 'c', name: 'n-c' },
+      ],
+    });
+  });
+
+  it('batches $batch body and headers mappings', async () => {
+    const urls: string[] = [];
+    const posts: Array<{ body: any; header: string | null }> = [];
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "ecom", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        _placeholder: String
+      }
+
+      type Product
+        @key(fields: "id")
+        @connect(
+          source: "ecom"
+          http: {
+            POST: "/products/batch"
+            body: "ids: $batch.id"
+            headers: [{ name: "X-Batch-Size", value: "{$batch.id->size}" }]
+          }
+          selection: "id title: name"
+        ) {
+        id: ID!
+        title: String
+      }
+    `;
+    const schema = processConnectDirectives(buildSchema(sdl), {
+      globalFetch: (async (url: string, init?: any) => {
+        urls.push(String(url));
+        const body = init?.body ? JSON.parse(String(init.body)) : null;
+        const header =
+          init?.headers?.['x-batch-size'] ?? init?.headers?.['X-Batch-Size'] ?? null;
+        posts.push({ body, header: header != null ? String(header) : null });
+        return Response.json([
+          { id: 'y', name: 'Why' },
+          { id: 'x', name: 'Ex' },
+        ]);
+      }) as any,
+    });
+
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($reps: [_Any!]!) {
+          _entities(representations: $reps) {
+            ... on Product {
+              id
+              title
+            }
+          }
+        }
+      `),
+      variableValues: {
+        reps: [
+          { __typename: 'Product', id: 'x' },
+          { __typename: 'Product', id: 'y' },
+        ],
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(urls).toEqual(['https://api.example.com/products/batch']);
+    expect(posts).toEqual([{ body: { ids: ['x', 'y'] }, header: '2' }]);
+    expect(result.data).toEqual({
+      _entities: [
+        { id: 'x', title: 'Ex' },
+        { id: 'y', title: 'Why' },
+      ],
+    });
+  });
+
+  it('rejects type-level @connect that mixes $batch and $this', () => {
+    const sdl = /* GraphQL */ `
+      ${CONNECTOR_DIRECTIVES}
+      schema @source(name: "ecom", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+
+      type Query {
+        _placeholder: String
+      }
+
+      type Product
+        @key(fields: "id")
+        @connect(
+          source: "ecom"
+          http: { GET: "/products/{$this.id}", queryParams: "also: $batch.id" }
+          selection: "id name"
+        ) {
+        id: ID!
+        name: String
+      }
+    `;
+    expect(() => processConnectDirectives(buildSchema(sdl), {})).toThrow(/\$batch and \$this/);
+  });
 });

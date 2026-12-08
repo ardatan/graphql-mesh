@@ -30,6 +30,7 @@ const CONNECTOR_DIRECTIVES = /* GraphQL */ `
     entity: Boolean
     errors: ConnectorErrors
     isSuccess: String
+    batch: BatchSettings
   ) repeatable on FIELD_DEFINITION | OBJECT
 
   input ConnectHTTP {
@@ -62,6 +63,10 @@ const CONNECTOR_DIRECTIVES = /* GraphQL */ `
   input ConnectorErrors {
     message: String
     extensions: String
+  }
+
+  input BatchSettings {
+    maxSize: Int
   }
 `;
 
@@ -260,5 +265,60 @@ describe('connectors-community public APIs (mocked HTTP)', () => {
     const user = schema.getType('User');
     expect(isObjectType(user)).toBe(true);
     expect(typeof (user as any).resolveReference).toBe('function');
+  });
+
+  it('stripe Product $batch coalesce: one HTTP for many _entities refs', async () => {
+    const sdl = readFileSync(join(FIXTURES_ROOT, 'stripe/products.graphql'), 'utf8');
+    const urls: string[] = [];
+    const schema = processConnectDirectives(
+      buildSchema(`${CONNECTOR_DIRECTIVES}\n${normalizeCommunitySchema(sdl)}`, {
+        assumeValidSDL: true,
+      }),
+      {
+        config: { apiKey: 'sk_test' },
+        globalFetch: (async (url: string) => {
+          urls.push(String(url));
+          return Response.json({
+            data: [
+              { id: 'prod_2', active: true, name: 'B', description: null, default_price: 'price_2' },
+              { id: 'prod_1', active: false, name: 'A', description: 'x', default_price: 'price_1' },
+            ],
+          });
+        }) as any,
+      },
+    );
+
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($representations: [_Any!]!) {
+          _entities(representations: $representations) {
+            ... on Product {
+              id
+              name
+              active
+            }
+          }
+        }
+      `),
+      variableValues: {
+        representations: [
+          { __typename: 'Product', id: 'prod_1' },
+          { __typename: 'Product', id: 'prod_2' },
+        ],
+      },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain('/products');
+    expect(urls[0]).toMatch(/ids%5B%5D=prod_1|ids\[\]=prod_1/);
+    expect(urls[0]).toMatch(/ids%5B%5D=prod_2|ids\[\]=prod_2/);
+    // Key rematch (response order differs from request order).
+    expect(result.data).toEqual({
+      _entities: [
+        { id: 'prod_1', name: 'A', active: false },
+        { id: 'prod_2', name: 'B', active: true },
+      ],
+    });
   });
 });

@@ -1,42 +1,11 @@
-import { applySelection, type JSONSelectionExtras } from '@graphql-mesh/json-selection';
+import {
+  applySelection,
+  projectBatchVar,
+  type JSONSelectionExtras,
+} from '@graphql-mesh/json-selection';
 
-/** When `$batch` is a parent list, `$batch.field` collects that field from each parent. */
-export function resolveToBatchVar(parents: Record<string, any>[]): Record<string, any> {
-  return new Proxy(parents, {
-    get(target, prop, receiver) {
-      if (typeof prop === 'symbol') {
-        return Reflect.get(target, prop, receiver);
-      }
-      if (typeof prop === 'string' && /^\d+$/.test(prop)) {
-        return Reflect.get(target, prop, receiver);
-      }
-      if (typeof prop === 'string') {
-        // Prefer projecting own parent fields even when the name collides with
-        // Array.prototype (e.g. `$batch.length` → `[10, 20]`, not `2`).
-        const anyHasOwn = target.some(
-          item => item != null && Object.prototype.hasOwnProperty.call(item, prop),
-        );
-        if (anyHasOwn) {
-          const out: any[] = [];
-          for (const item of target) {
-            out.push(item?.[prop]);
-          }
-          return out;
-        }
-        if (prop === 'length' || prop in Array.prototype) {
-          const value = Reflect.get(target, prop, receiver);
-          return typeof value === 'function' ? value.bind(target) : value;
-        }
-        const out: any[] = [];
-        for (const item of target) {
-          out.push(item?.[prop]);
-        }
-        return out;
-      }
-      return Reflect.get(target, prop, receiver);
-    },
-  }) as unknown as Record<string, any>;
-}
+/** Re-export shared `$batch` list projection (Connect + `@resolveTo`). */
+export { projectBatchVar as resolveToBatchVar } from '@graphql-mesh/json-selection';
 
 export function resolveToSelectionVars(
   resolverData: Record<string, any>,
@@ -50,7 +19,7 @@ export function resolveToSelectionVars(
   };
   if (batch !== undefined) {
     vars.batch = Array.isArray(batch)
-      ? resolveToBatchVar(batch as Record<string, any>[])
+      ? projectBatchVar(batch as Record<string, any>[])
       : (batch as Record<string, any>);
   }
   return vars;

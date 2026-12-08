@@ -1,0 +1,109 @@
+import type { GraphQLResolveInfo } from 'graphql';
+import DataLoader from 'dataloader';
+import { rematchEntityBatchResults } from './rematch.js';
+
+/** Root marker: type-level batch execute passes representations via this symbol. */
+export const MESH_CONNECT_ENTITY_BATCH = Symbol.for('mesh.connect.entityBatch');
+
+/** Field resolver used to run one Connect HTTP for a batch of representations. */
+export type EntityBatchFieldResolveFn = (
+  root: any,
+  args: Record<string, any>,
+  context: any,
+  info: GraphQLResolveInfo,
+) => any;
+
+/** Federation `resolveReference` shape: `(reference, context, info)`. */
+export type EntityBatchResolveReferenceFn = (
+  reference: any,
+  context: any,
+  info: GraphQLResolveInfo,
+) => any;
+
+function chunkArray<T>(items: readonly T[], maxSize: number | undefined): T[][] {
+  if (maxSize == null || maxSize < 1 || items.length <= maxSize) {
+    return [items.slice()];
+  }
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += maxSize) {
+    out.push(items.slice(i, i + maxSize));
+  }
+  return out;
+}
+
+/**
+ * Wrap a type-level Connect resolver so many `resolveReference` calls coalesce
+ * into one HTTP with `$batch`, then rematch rows by key paths.
+ */
+export function createEntityBatchResolveReference(opts: {
+  resolve: EntityBatchFieldResolveFn;
+  keyPaths: readonly string[];
+  maxSize?: number;
+}): EntityBatchResolveReferenceFn {
+  const { resolve, keyPaths, maxSize } = opts;
+  const loaders = new WeakMap<object, DataLoader<Record<string, any>, any>>();
+  // Stable fallback - `context ?? {}` would allocate per call and defeat coalescing
+  // when tests / execute omit contextValue (same pattern as OData batch fetch).
+  const noContextKey = Object.freeze({});
+
+  const getLoader = (context: any, info: GraphQLResolveInfo) => {
+    const ctxKey =
+      context != null && typeof context === 'object'
+        ? context
+        : info != null && typeof info === 'object'
+          ? info
+          : noContextKey;
+    let loader = loaders.get(ctxKey);
+    if (!loader) {
+      loader = new DataLoader<Record<string, any>, any>(
+        async representations => {
+          const refs = representations as Record<string, any>[];
+          const results: Array<Record<string, any> | null | Error> = new Array(refs.length);
+          let offset = 0;
+          for (const chunk of chunkArray(refs, maxSize)) {
+            try {
+              const selected = await resolve(
+                { [MESH_CONNECT_ENTITY_BATCH]: chunk },
+                {},
+                context,
+                info,
+              );
+              const matched = rematchEntityBatchResults(chunk, selected, keyPaths);
+              for (let i = 0; i < matched.length; i++) {
+                results[offset + i] = matched[i];
+              }
+            } catch (err) {
+              const error = err instanceof Error ? err : new Error(String(err));
+              for (let i = 0; i < chunk.length; i++) {
+                results[offset + i] = error;
+              }
+            }
+            offset += chunk.length;
+          }
+          return results;
+        },
+        {
+          // Entity refs are objects; identity within one GraphQL operation tick.
+          cache: false,
+        },
+      );
+      loaders.set(ctxKey, loader);
+    }
+    return loader;
+  };
+
+  return (reference, context, info) => {
+    if (reference == null || typeof reference !== 'object') {
+      return null;
+    }
+    return getLoader(context, info).load(reference as Record<string, any>);
+  };
+}
+
+export function readEntityBatchRepresentations(root: unknown): Record<string, any>[] | undefined {
+  if (root == null || typeof root !== 'object') {
+    return undefined;
+  }
+  const reps = (root as Record<symbol, unknown>)[MESH_CONNECT_ENTITY_BATCH];
+  return Array.isArray(reps) ? (reps as Record<string, any>[]) : undefined;
+}

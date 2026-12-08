@@ -1,6 +1,30 @@
 import { stripQuotedRegions } from './quotes.js';
 
 const BATCH_SIMPLE_PATH = /\$batch\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
+const BATCH_DOT_PATH_GLOBAL = /\$batch\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
+
+/**
+ * Every parent / entity field path a `$batch` JSONSelection reads:
+ * `$batch.path` dots and leaves inside `$batch { … }` / `$batch.path { … }` braces.
+ */
+export function batchFieldPathsFromJsonSelection(selection: string | undefined): string[] {
+  if (!selection?.trim()) {
+    return [];
+  }
+  const paths = new Set<string>();
+  const stripped = stripQuotedRegions(selection);
+  for (const m of stripped.matchAll(BATCH_DOT_PATH_GLOBAL)) {
+    paths.add(m[1]!);
+  }
+  for (const hit of collectBatchBraceSelections(stripped)) {
+    for (const leaf of collectBraceLeafPaths(hit.body, hit.prefix)) {
+      if (leaf.length) {
+        paths.add(leaf.join('.'));
+      }
+    }
+  }
+  return [...paths];
+}
 
 /**
  * Join key for a `$batch` JSONSelection: `$batch.path`, `$batch.path { leaf }` →

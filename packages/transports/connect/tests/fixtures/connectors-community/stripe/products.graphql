@@ -27,13 +27,15 @@ type Product
       """
     }
     selection: """
-    id
-    active
-    name
-    description
-    price: {
-          id: default_price
-        }
+    $.data {
+      id
+      active
+      name
+      description
+      price: {
+        id: default_price
+      }
+    }
     """
   ) {
   id: ID!

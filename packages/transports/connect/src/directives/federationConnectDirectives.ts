@@ -3,6 +3,7 @@ import {
   GraphQLBoolean,
   GraphQLDirective,
   GraphQLInputObjectType,
+  GraphQLInt,
   GraphQLList,
   GraphQLNonNull,
   GraphQLScalarType,
@@ -84,6 +85,15 @@ export const ConnectorErrorsInput = new GraphQLInputObjectType({
   },
 });
 
+/** Settings for type-level `@connect` that use `$batch` entity batching. */
+export const BatchSettingsInput = new GraphQLInputObjectType({
+  name: 'BatchSettings',
+  fields: {
+    /** Max entity refs per HTTP call; excess refs become additional requests. */
+    maxSize: { type: GraphQLInt },
+  },
+});
+
 /** Mesh `@connect` field/object mapping - HTTP + JSONSelection. */
 export const ConnectDirective = new GraphQLDirective({
   name: 'connect',
@@ -102,6 +112,8 @@ export const ConnectDirective = new GraphQLDirective({
     errors: { type: ConnectorErrorsInput },
     /** Selection that must be truthy for a successful response. */
     isSuccess: { type: JSONSelectionScalar },
+    /** Entity `$batch` chunk size (`maxSize`). */
+    batch: { type: BatchSettingsInput },
   },
   isRepeatable: true,
 });
