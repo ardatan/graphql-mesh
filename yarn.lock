@@ -30648,22 +30648,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ioredis-mock@patch:ioredis-mock@npm%3A9.0.0#~/.yarn/patches/ioredis-mock-npm-8.13.1-a1a567479e.patch":
-  version: 9.0.0
-  resolution: "ioredis-mock@patch:ioredis-mock@npm%3A9.0.0#~/.yarn/patches/ioredis-mock-npm-8.13.1-a1a567479e.patch::version=9.0.0&hash=2a6f20"
-  dependencies:
-    "@ioredis/as-callback": "npm:^3.0.0"
-    "@ioredis/commands": "npm:^2.0.0"
-    fengari: "npm:^0.1.4"
-    fengari-interop: "npm:^0.1.3"
-    semver: "npm:^7.7.2"
-  peerDependencies:
-    "@types/ioredis-mock": ^8
-    ioredis: ^5 || ^6
-  checksum: 10c0/24a78881c5e633eec01536205f04024fb5d943e5ee9ecbe81d2ac50f1ac6d0a19f2780b6a05f7dd85f9d40debba7de7dc0ab64462002e15d0ce9d1234b690f8e
-  languageName: node
-  linkType: hard
-
 "ioredis@npm:^5.11.1":
   version: 5.11.1
   resolution: "ioredis@npm:5.11.1"
