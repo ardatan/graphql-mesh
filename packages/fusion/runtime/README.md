@@ -22,7 +22,7 @@ pnpm add @graphql-mesh/fusion-runtime
 ## Usage
 
 ```ts
-import { UnifiedGraphManager, getExecutorForUnifiedGraph } from '@graphql-mesh/fusion-runtime'
+import { getExecutorForUnifiedGraph, UnifiedGraphManager } from '@graphql-mesh/fusion-runtime'
 ```
 
 ## Documentation
