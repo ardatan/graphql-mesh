@@ -1345,7 +1345,7 @@ function expandAbstractSelectionsForSubschema(
     // Multi-candidate shareable path: exclusive concretes stay typename-only.
     if (
       multiCandidate &&
-      !memberPresentOnAllCandidates(concreteName, candidates) &&
+      !memberPresentOnAllCandidates(parentTypeName, concreteName, candidates) &&
       typePresentOnSubschema(subschema, concreteName)
     ) {
       const dirs = gateDirectives?.length ? [...gateDirectives] : undefined;
@@ -1360,7 +1360,10 @@ function expandAbstractSelectionsForSubschema(
       });
       return;
     }
-    if (multiCandidate && !memberPresentOnAllCandidates(concreteName, candidates)) {
+    if (
+      multiCandidate &&
+      !memberPresentOnAllCandidates(parentTypeName, concreteName, candidates)
+    ) {
       return;
     }
     const nested = partitionSelectionsForSubschema(
@@ -1970,11 +1973,43 @@ function typePresentOnSubschema(subschema: Subschema, typeName: string): boolean
   );
 }
 
+/**
+ * True when `memberName` is a possible type of abstract parent `parentTypeName`
+ * on this subgraph (union member or interface implementer). Falls back to
+ * type presence when the parent is not abstract here.
+ */
+function memberPresentUnderParentOnSubschema(
+  subschema: Subschema,
+  parentTypeName: string,
+  memberName: string,
+): boolean {
+  const parent =
+    subschema.transformedSchema.getType(parentTypeName) ??
+    subschema.schema.getType(parentTypeName);
+  if (isUnionType(parent)) {
+    return parent.getTypes().some(t => t.name === memberName);
+  }
+  if (isInterfaceType(parent)) {
+    return subschema.transformedSchema
+      .getPossibleTypes(parent)
+      .some(t => t.name === memberName);
+  }
+  return typePresentOnSubschema(subschema, memberName);
+}
+
+/**
+ * True when every path candidate lists `memberName` under the named parent
+ * abstract type (not merely that the type exists somewhere on the SDL).
+ */
 function memberPresentOnAllCandidates(
+  parentTypeName: string,
   memberName: string,
   candidates: readonly Subschema[],
 ): boolean {
-  return candidates.length > 0 && candidates.every(s => typePresentOnSubschema(s, memberName));
+  return (
+    candidates.length > 0 &&
+    candidates.every(s => memberPresentUnderParentOnSubschema(s, parentTypeName, memberName))
+  );
 }
 
 /**
@@ -2355,6 +2390,18 @@ function partitionSelectionsForSubschema(
             ...selection,
             selectionSet: selectionSetOf([TYPENAME_FIELD]),
           });
+        } else if (
+          nestedCandidates.length > 1 &&
+          nestedReturn &&
+          (isObjectType(nestedReturn) || isAbstractType(nestedReturn))
+        ) {
+          // Exclusive-only fragments under a multi-candidate shareable path
+          // left nothing to fetch or hop; keep a typename stub so the field
+          // is not projected away as null.
+          pushAvailable({
+            ...selection,
+            selectionSet: selectionSetOf([TYPENAME_FIELD]),
+          });
         }
         // Always surface unavailable nested selections for later entity hops —
         // even when *all* nested selections are foreign (Major stubs with only
@@ -2447,13 +2494,106 @@ function partitionSelectionsForSubschema(
         }
         const gwParent = gatewaySchema?.getType(typeName);
         const parentIsUnion = isUnionType(parentType) || isUnionType(gwParent);
+        const ifaceCond = isInterfaceType(condType)
+          ? condType
+          : isInterfaceType(gwCond)
+            ? gwCond
+            : null;
+        // Multi-candidate shareable path: expand interface conditions onto
+        // concrete union members so exclusion is per-member, not per-interface
+        // (e.g. Named under Action must still select Common.label).
+        if (multiCandidate && parentIsUnion && ifaceCond != null && typeCondition !== typeName) {
+          const unionParent = isUnionType(parentType)
+            ? parentType
+            : isUnionType(gwParent)
+              ? gwParent
+              : null;
+          if (unionParent != null) {
+            const implNames = new Set<string>();
+            const gwIface =
+              gatewaySchema != null ? gatewaySchema.getType(ifaceCond.name) : undefined;
+            if (gatewaySchema != null && isInterfaceType(gwIface)) {
+              for (const t of gatewaySchema.getPossibleTypes(gwIface)) {
+                implNames.add(t.name);
+              }
+            } else if (isInterfaceType(condType)) {
+              for (const t of subschema.transformedSchema.getPossibleTypes(condType)) {
+                implNames.add(t.name);
+              }
+            }
+            for (const concrete of unionParent.getTypes()) {
+              if (!isObjectType(concrete) || !implNames.has(concrete.name)) {
+                continue;
+              }
+              const exclusive = !memberPresentOnAllCandidates(
+                typeName,
+                concrete.name,
+                candidates,
+              );
+              const onThis =
+                typePresentOnSubschema(subschema, concrete.name) ||
+                (isUnionType(parentType) &&
+                  parentType.getTypes().some(t => t.name === concrete.name));
+              if (exclusive) {
+                if (onThis) {
+                  available.push({
+                    kind: Kind.INLINE_FRAGMENT,
+                    typeCondition: {
+                      kind: Kind.NAMED_TYPE,
+                      name: { kind: Kind.NAME, value: concrete.name },
+                    },
+                    directives: selection.directives,
+                    selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                  });
+                }
+                continue;
+              }
+              const nested = partitionSelectionsForSubschema(
+                subschema,
+                concrete.name,
+                selection.selectionSet,
+                fragments,
+                planCtx,
+                providedFieldNames,
+                stitchingInfo,
+                gatewaySchema,
+                providesOrigin,
+                candidates,
+              );
+              if (nested.available.length) {
+                available.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: selection.directives,
+                  selectionSet: selectionSetOf(nested.available),
+                });
+              }
+              if (nested.unavailable.length) {
+                unavailable.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: selection.directives,
+                  selectionSet: selectionSetOf(nested.unavailable),
+                });
+              }
+            }
+            continue;
+          }
+        }
         // Multi-candidate shareable path: exclusive union members are not
-        // guaranteed safe — keep __typename only.
+        // guaranteed safe - keep __typename only.
         const exclusiveUnionMember =
           multiCandidate &&
           parentIsUnion &&
           typeCondition !== typeName &&
-          !memberPresentOnAllCandidates(typeCondition, candidates);
+          ifaceCond == null &&
+          !memberPresentOnAllCandidates(typeName, typeCondition, candidates);
         if (typeOnSubschema) {
           if (exclusiveUnionMember) {
             available.push({
@@ -2557,16 +2697,114 @@ function partitionSelectionsForSubschema(
         }
         const gwParentSpread = gatewaySchema?.getType(typeName);
         const parentIsUnionSpread = isUnionType(parentType) || isUnionType(gwParentSpread);
+        const ifaceCondSpread = isInterfaceType(condType)
+          ? condType
+          : isInterfaceType(gwCond)
+            ? gwCond
+            : null;
+        const spreadDirs = [...(fragment.directives ?? []), ...(selection.directives ?? [])];
+        // Multi-candidate shareable path: expand interface spreads onto
+        // concrete union members so exclusion is per-member.
+        if (
+          multiCandidate &&
+          parentIsUnionSpread &&
+          ifaceCondSpread != null &&
+          typeCondition !== typeName
+        ) {
+          const unionParent = isUnionType(parentType)
+            ? parentType
+            : isUnionType(gwParentSpread)
+              ? gwParentSpread
+              : null;
+          if (unionParent != null) {
+            const implNames = new Set<string>();
+            const gwIface =
+              gatewaySchema != null ? gatewaySchema.getType(ifaceCondSpread.name) : undefined;
+            if (gatewaySchema != null && isInterfaceType(gwIface)) {
+              for (const t of gatewaySchema.getPossibleTypes(gwIface)) {
+                implNames.add(t.name);
+              }
+            } else if (isInterfaceType(condType)) {
+              for (const t of subschema.transformedSchema.getPossibleTypes(condType)) {
+                implNames.add(t.name);
+              }
+            }
+            for (const concrete of unionParent.getTypes()) {
+              if (!isObjectType(concrete) || !implNames.has(concrete.name)) {
+                continue;
+              }
+              const exclusive = !memberPresentOnAllCandidates(
+                typeName,
+                concrete.name,
+                candidates,
+              );
+              const onThis =
+                typePresentOnSubschema(subschema, concrete.name) ||
+                (isUnionType(parentType) &&
+                  parentType.getTypes().some(t => t.name === concrete.name));
+              if (exclusive) {
+                if (onThis) {
+                  available.push({
+                    kind: Kind.INLINE_FRAGMENT,
+                    typeCondition: {
+                      kind: Kind.NAMED_TYPE,
+                      name: { kind: Kind.NAME, value: concrete.name },
+                    },
+                    directives: spreadDirs,
+                    selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                  });
+                }
+                continue;
+              }
+              const nested = partitionSelectionsForSubschema(
+                subschema,
+                concrete.name,
+                fragment.selectionSet,
+                fragments,
+                planCtx,
+                providedFieldNames,
+                stitchingInfo,
+                gatewaySchema,
+                providesOrigin,
+                candidates,
+              );
+              if (nested.available.length) {
+                available.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: spreadDirs,
+                  selectionSet: selectionSetOf(nested.available),
+                });
+              }
+              if (nested.unavailable.length) {
+                unavailable.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: spreadDirs,
+                  selectionSet: selectionSetOf(nested.unavailable),
+                });
+              }
+            }
+            continue;
+          }
+        }
         const exclusiveUnionMemberSpread =
           multiCandidate &&
           parentIsUnionSpread &&
           typeCondition !== typeName &&
-          !memberPresentOnAllCandidates(typeCondition, candidates);
+          ifaceCondSpread == null &&
+          !memberPresentOnAllCandidates(typeName, typeCondition, candidates);
         if (exclusiveUnionMemberSpread && typePresentOnSubschema(subschema, typeCondition)) {
           available.push({
             kind: Kind.INLINE_FRAGMENT,
             typeCondition: fragment.typeCondition,
-            directives: [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+            directives: spreadDirs,
             selectionSet: selectionSetOf([TYPENAME_FIELD]),
           });
           continue;
@@ -2590,7 +2828,7 @@ function partitionSelectionsForSubschema(
           available.push({
             kind: Kind.INLINE_FRAGMENT,
             typeCondition: fragment.typeCondition,
-            directives: [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+            directives: spreadDirs,
             selectionSet: selectionSetOf(nested.available),
           });
         }
@@ -2598,7 +2836,7 @@ function partitionSelectionsForSubschema(
           unavailable.push({
             kind: Kind.INLINE_FRAGMENT,
             typeCondition: fragment.typeCondition,
-            directives: [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+            directives: spreadDirs,
             selectionSet: selectionSetOf(nested.unavailable),
           });
         }
