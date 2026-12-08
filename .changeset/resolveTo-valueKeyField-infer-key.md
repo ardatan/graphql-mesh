@@ -2,32 +2,30 @@
 '@graphql-tools/stitch': minor
 ---
 
-`@resolveTo` batch hops: when `valueKeyField` is omitted, plan it from an unambiguous single-field `@key` on the subgraph result type if the batch join key means that field (`keyField` / `$batch.<field>` leaf name matches, or the keys argument is linked with `@is` / `@lookup`). Explicit `valueKeyField` always wins. Otherwise rematch stays positional (no error).
+`@resolveTo` batch hops: when `valueKeyField` is omitted, plan it from an unambiguous single-field `@key` on the subgraph result type if the batch join means that field (`$batch.<field>` leaf name matches, or the batched argument is linked with `@is` / `@lookup`). Explicit `valueKeyField` always wins. Otherwise rematch stays positional (no error).
 
 **Migration**
 
-Before (join key and `@key` are both `id`):
+Before (join and `@key` are both `id`; rematch field written by hand):
 
 ```graphql
 author: Author
   @resolveTo(
     subgraph: "Authors"
     coordinate: "Query.authors"
-    keyField: "id"
-    keysArg: "ids"
+    args: "ids: $batch.id"
     valueKeyField: "id"
   )
 ```
 
-After (same rematch; `valueKeyField` optional):
+After (same rematch; omit `valueKeyField`):
 
 ```graphql
 author: Author
   @resolveTo(
     subgraph: "Authors"
     coordinate: "Query.authors"
-    keyField: "id"
-    keysArg: "ids"
+    args: "ids: $batch.id"
   )
 ```
 
