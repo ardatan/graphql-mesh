@@ -469,11 +469,10 @@ exports[`should consistently explain the query plan 1`] = `
       price
       weight
     }
+    __typename
     upc
-    name
     price
     weight
-    __typename
   }
 }",
         "subgraphName": "products",
@@ -486,10 +485,8 @@ exports[`should consistently explain the query plan 1`] = `
       username
       name
     }
-    id
-    username
-    name
     __typename
+    id
   }
 }",
         "subgraphName": "accounts",
