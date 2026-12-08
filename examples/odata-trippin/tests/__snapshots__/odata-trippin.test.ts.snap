@@ -10,6 +10,17 @@ exports[`OData TripPin should generate correct schema: odata-trippin-schema 1`] 
             "defaultValue": null,
             "deprecationReason": null,
             "isDeprecated": false,
+            "name": "batch",
+            "type": {
+              "kind": "INPUT_OBJECT",
+              "name": "BatchSettings",
+              "ofType": null,
+            },
+          },
+          {
+            "defaultValue": null,
+            "deprecationReason": null,
+            "isDeprecated": false,
             "name": "entity",
             "type": {
               "kind": "SCALAR",
@@ -778,6 +789,29 @@ exports[`OData TripPin should generate correct schema: odata-trippin-schema 1`] 
         "isOneOf": false,
         "kind": "INPUT_OBJECT",
         "name": "AirportUpdateInput",
+        "possibleTypes": null,
+        "specifiedByURL": null,
+      },
+      {
+        "enumValues": null,
+        "fields": null,
+        "inputFields": [
+          {
+            "defaultValue": null,
+            "deprecationReason": null,
+            "isDeprecated": false,
+            "name": "maxSize",
+            "type": {
+              "kind": "SCALAR",
+              "name": "Int",
+              "ofType": null,
+            },
+          },
+        ],
+        "interfaces": null,
+        "isOneOf": false,
+        "kind": "INPUT_OBJECT",
+        "name": "BatchSettings",
         "possibleTypes": null,
         "specifiedByURL": null,
       },
@@ -5993,6 +6027,7 @@ exports[`OData TripPin should generate correct schema: odata-trippin-schema 1`] 
   },
 }
 `;
+
 exports[`OData TripPin should give correct response for example queries: example-query.graphql-query-result 1`] = `
 {
   "data": {

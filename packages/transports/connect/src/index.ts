@@ -84,6 +84,7 @@ export { processDirectives } from './directives/process.js';
 export type { ProcessDirectiveArgs } from './directives/process.js';
 export { processScalarType } from './directives/scalars.js';
 export {
+  BatchSettingsInput,
   CONNECT_LINK_URL,
   ConnectDirective,
   ConnectorErrorsInput,

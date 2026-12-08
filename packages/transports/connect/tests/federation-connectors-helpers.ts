@@ -25,6 +25,7 @@ export const CONNECTOR_DIRECTIVES = /* GraphQL */ `
     entity: Boolean
     errors: ConnectorErrors
     isSuccess: String
+    batch: BatchSettings
   ) repeatable on FIELD_DEFINITION | OBJECT
 
   input ConnectHTTP {
@@ -56,6 +57,10 @@ export const CONNECTOR_DIRECTIVES = /* GraphQL */ `
   input ConnectorErrors {
     message: String
     extensions: String
+  }
+
+  input BatchSettings {
+    maxSize: Int
   }
 `;
 

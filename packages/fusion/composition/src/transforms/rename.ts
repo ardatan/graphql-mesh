@@ -58,6 +58,7 @@ export const ignoreList = [
   'SourceHTTP',
   'HTTPHeaderMapping',
   'ConnectorErrors',
+  'BatchSettings',
   // Connect `@link` scalars - must stay unprefixed so finalize can drop exact names
   'JSONSelection',
   'URLPathTemplate',

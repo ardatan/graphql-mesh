@@ -5,7 +5,7 @@ schema @source(name:"test" http:{baseURL:"https://api.spotify.com/v1"}) @link(ur
 directive @typescript(subgraph:String
 type:String) repeatable on SCALAR | ENUM
 directive @example(subgraph:String value:ObjMap) repeatable on FIELD_DEFINITION | OBJECT | INPUT_OBJECT | ENUM | SCALAR
-directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection) repeatable on FIELD_DEFINITION | OBJECT
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
 directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {"""Get Spotify catalog information for a single album.""" get_an_album("""The [Spotify ID](/documentation/web-api/concepts/spotify-uris-ids) of the album.""" id:String! """An [ISO 3166-1 alpha-2 country code](https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2). If a country code is specified, only content that is available in that market will be returned.<br/> If a valid user access token is specified in the request header, the country associated with the user account will take priority over this parameter.<br/> _**Note**:If neither market or user country are provided, the content is considered unavailable for the client._<br/> Users can view the country that is associated with their account in the [account settings](https://www.spotify.com/se/account/overview/).""" market:String):AlbumObject @connect(source:"test" http:{GET:"/albums/{$args.id}" queryParams:"""{market:$args.market}"""} selection:"""album_type total_tracks available_markets external_urls {spotify} href id images {url height width} name release_date release_date_precision restrictions {reason}
@@ -386,6 +386,7 @@ scalar URLPathTemplate
 input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
 scalar JSONSelection
 input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
 input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;

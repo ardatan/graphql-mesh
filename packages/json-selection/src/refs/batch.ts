@@ -1,6 +1,43 @@
 import { stripQuotedRegions } from './quotes.js';
 
 const BATCH_SIMPLE_PATH = /\$batch\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
+const BATCH_DOT_PATH_GLOBAL = /\$batch\.([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/g;
+
+/**
+ * Every parent / entity field path a `$batch` JSONSelection reads:
+ * `$batch.path` dots, `$batch["id"]` brackets, and leaves inside
+ * `$batch { … }` / `$batch.path { … }` braces.
+ */
+export function batchFieldPathsFromJsonSelection(selection: string | undefined): string[] {
+  if (!selection?.trim()) {
+    return [];
+  }
+  const paths = new Set<string>();
+  // Rewrite `$batch["a"]["b"]` → `$batch.a.b` before quote stripping so bracket
+  // keys are not treated as ordinary string literals.
+  const normalized = rewriteBatchBracketAccessors(selection);
+  const stripped = stripQuotedRegions(normalized);
+  for (const m of stripped.matchAll(BATCH_DOT_PATH_GLOBAL)) {
+    paths.add(m[1]!);
+  }
+  for (const hit of collectBatchBraceSelections(stripped)) {
+    for (const leaf of collectBraceLeafPaths(hit.body, hit.prefix)) {
+      if (leaf.length) {
+        paths.add(leaf.join('.'));
+      }
+    }
+  }
+  return [...paths];
+}
+
+/**
+ * Drop path prefixes when a longer leaf exists (`author` when `author.id` is present).
+ * Connect rematch needs only leaves; Stitch plan deps keep full
+ * {@link batchFieldPathsFromJsonSelection} including prefixes.
+ */
+export function preferBatchLeafPaths(paths: readonly string[]): string[] {
+  return paths.filter(p => !paths.some(other => other !== p && other.startsWith(`${p}.`)));
+}
 
 /**
  * Join key for a `$batch` JSONSelection: `$batch.path`, `$batch.path { leaf }` →
@@ -13,7 +50,7 @@ export function joinKeyFieldFromBatchJsonSelection(
   if (!selection?.trim()) {
     return undefined;
   }
-  const trimmed = stripQuotedRegions(selection.trim());
+  const trimmed = stripQuotedRegions(rewriteBatchBracketAccessors(selection.trim()));
   const braceHits = collectBatchBraceSelections(trimmed);
   const dotMatch = BATCH_SIMPLE_PATH.exec(trimmed);
   BATCH_SIMPLE_PATH.lastIndex = 0;
@@ -38,6 +75,98 @@ export function joinKeyFieldFromBatchJsonSelection(
     }
   }
   return candidates.size === 1 ? [...candidates][0] : undefined;
+}
+
+/**
+ * Quote-aware rewrite of `$batch["id"]` / `$batch['a']['b']` into dotted form.
+ * Skips `$batch` that appears inside JSONSelection string literals.
+ */
+function rewriteBatchBracketAccessors(selection: string): string {
+  let out = '';
+  let i = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let escape = false;
+  while (i < selection.length) {
+    const c = selection[i]!;
+    if (escape) {
+      out += c;
+      escape = false;
+      i++;
+      continue;
+    }
+    if ((inSingle || inDouble) && c === '\\') {
+      out += c;
+      escape = true;
+      i++;
+      continue;
+    }
+    if (!inDouble && c === "'") {
+      inSingle = !inSingle;
+      out += c;
+      i++;
+      continue;
+    }
+    if (!inSingle && c === '"') {
+      inDouble = !inDouble;
+      out += c;
+      i++;
+      continue;
+    }
+    if (
+      !inSingle &&
+      !inDouble &&
+      selection.startsWith('$batch', i) &&
+      (i === 0 || !/[A-Za-z0-9_$]/.test(selection[i - 1]!)) &&
+      (selection[i + 6] == null || !/[A-Za-z0-9_$]/.test(selection[i + 6]!))
+    ) {
+      out += '$batch';
+      i += 6;
+      while (i < selection.length) {
+        while (i < selection.length && /\s/.test(selection[i]!)) {
+          i++;
+        }
+        if (selection[i] !== '[') {
+          break;
+        }
+        i++;
+        while (i < selection.length && /\s/.test(selection[i]!)) {
+          i++;
+        }
+        const quote = selection[i];
+        if (quote !== '"' && quote !== "'") {
+          break;
+        }
+        i++;
+        let key = '';
+        while (i < selection.length && selection[i] !== quote) {
+          if (selection[i] === '\\') {
+            i++;
+          }
+          if (i < selection.length) {
+            key += selection[i]!;
+            i++;
+          }
+        }
+        if (selection[i] === quote) {
+          i++;
+        }
+        while (i < selection.length && /\s/.test(selection[i]!)) {
+          i++;
+        }
+        if (selection[i] === ']') {
+          i++;
+        }
+        if (key && /^[A-Za-z_][\w]*$/.test(key)) {
+          out += `.${key}`;
+        }
+      }
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
 }
 
 function collectBatchBraceSelections(selection: string): Array<{ prefix: string[]; body: string }> {
@@ -115,17 +244,18 @@ function collectBraceLeafPaths(body: string, prefix: string[]): string[][] {
       i++;
     }
     if (body[i] === ':') {
-      // Skip `alias: source` — walk the source name as the leaf when simple.
+      // `alias: source` — keep the full dotted source (`organization.id`).
       i++;
       while (i < body.length && /\s/.test(body[i]!)) {
         i++;
       }
-      const src = /^([A-Za-z_][\w]*)/.exec(body.slice(i));
+      const src = /^([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)/.exec(body.slice(i));
       if (src) {
         i += src[1]!.length;
         while (i < body.length && /\s/.test(body[i]!)) {
           i++;
         }
+        const srcParts = src[1]!.split('.');
         if (body[i] === '{') {
           i++;
           let depth = 1;
@@ -141,11 +271,11 @@ function collectBraceLeafPaths(body: string, prefix: string[]): string[][] {
           paths.push(
             ...collectBraceLeafPaths(body.slice(innerStart, Math.max(innerStart, i - 1)), [
               ...prefix,
-              src[1]!,
+              ...srcParts,
             ]),
           );
         } else {
-          paths.push([...prefix, src[1]!]);
+          paths.push([...prefix, ...srcParts]);
         }
       }
       continue;

@@ -79,6 +79,7 @@ const CONNECTORS_INPUT_TYPES = new Set([
   'SourceHTTP',
   'HTTPHeaderMapping',
   'ConnectorErrors',
+  'BatchSettings',
 ]);
 
 /** Connect `@link` scalars — same as String/ID: do not rename/prefix. */

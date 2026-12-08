@@ -5,7 +5,7 @@ schema @source(name:"example_api" http:{baseURL:"/government/socialwork"}) @link
 directive @regexp(subgraph:String pattern:String) repeatable on SCALAR
 directive @typescript(subgraph:String
 type:String) repeatable on SCALAR | ENUM
-directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection) repeatable on FIELD_DEFINITION | OBJECT
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
 directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {"""Gets all \`Assessment\` types""" getAssessmentTypes("""to support API localization""" Content_Type:String! """to support API localization""" Accept_Language:String! """iPod Touch, iPhone, iPhone Simulator, iPad, iPad Simulator""" User_Agent:String! = "iPad" """1.1.0""" Api_Version:String! = "1.1.0" """offset for pagination (e.g. start at 40)""" offset:String! """limit for pagination (e.g. 20 at a time)""" limit:String!):[getAssessmentTypes_response] @connect(source:"example_api" http:{GET:"/assessment_types" headers:[{name:"Content-Type" value:"{$args.Content_Type}"} {name:"Accept-Language" value:"{$args.Accept_Language}"} {name:"User-Agent" value:"{$args.User_Agent:iPad}"} {name:"Api-Version" value:"{$args.Api_Version:1.1.0}"}] queryParams:"""{offset:$args.offset limit:$args.limit}"""} selection:"""__typename:$status->match([200, "getAssessmentTypes_200_response"], [@, "Error"]) errors {id message level} data {assessmentTypeId assessmentTypeDesc factorsTemplate {factorId factorName factorQuestionsTemplate {questionId questionText answerType:answerType->match(["N/A", "N_A"], [@, answerType])}}} pagination {count first last limit next offset previous} id message level""" isSuccess:"$status->match([200, true], [@, true])") """Gets case details for a given case id""" getCase("""to support API localization""" Content_Type:String! """to support API localization""" Accept_Language:String! """iPod Touch, iPhone, iPhone Simulator, iPad, iPad Simulator""" User_Agent:String! = "iPad" """1.1.0""" Api_Version:String! = "1.1.0" """Case Id""" caseId:String!):[getCase_response] @connect(source:"example_api" http:{GET:"/case/{$args.caseId}" headers:[{name:"Content-Type" value:"{$args.Content_Type}"} {name:"Accept-Language" value:"{$args.Accept_Language}"} {name:"User-Agent" value:"{$args.User_Agent:iPad}"} {name:"Api-Version" value:"{$args.Api_Version:1.1.0}"}]} selection:"""__typename:$status->match([200, "getCase_200_response"], [@, "Error"]) errors {id message level} data {caseId caseNarative location nextActionDate riskScore status title
@@ -191,6 +191,7 @@ scalar URLPathTemplate
 input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
 scalar JSONSelection
 input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
 input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;

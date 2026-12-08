@@ -20,6 +20,7 @@ on:
       - 'packages/legacy/utils/**'
       - 'packages/legacy/types/**'
       - 'packages/string-interpolation/**'
+      - 'packages/json-selection/**'
       - 'packages/json-machete/**'
       - 'packages/loaders/json-schema/**'
       - 'packages/loaders/openapi/**'
@@ -115,6 +116,7 @@ jobs:
             '@graphql-mesh/utils': 'packages/legacy/utils',
             '@graphql-mesh/types': 'packages/legacy/types',
             '@graphql-mesh/string-interpolation': 'packages/string-interpolation',
+            '@graphql-mesh/json-selection': 'packages/json-selection',
             'json-machete': 'packages/json-machete',
             '@omnigraph/json-schema': 'packages/loaders/json-schema',
             '@omnigraph/openapi': 'packages/loaders/openapi',

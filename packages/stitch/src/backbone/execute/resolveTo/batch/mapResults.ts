@@ -1,13 +1,11 @@
 import { GraphQLError, type FieldNode, type GraphQLOutputType } from 'graphql';
+import { batchFieldPathsFromJsonSelection } from '@graphql-mesh/json-selection';
 import {
   errorFromFetchThrow,
   errorPathSuffixUnder,
   isLeafOutputType,
 } from '../../../executeStitchPlan.js';
-import {
-  batchFieldPathsFromJsonSelection,
-  isResolveToDottedResultSelection,
-} from '../../../plan/resolveTo/jsonSelection/index.js';
+import { isResolveToDottedResultSelection } from '../../../plan/resolveTo/jsonSelection/index.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../../../types.js';
 import {
   coerceProjectedResolveToLeaf,

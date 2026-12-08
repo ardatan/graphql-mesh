@@ -5,15 +5,19 @@ describe('resolveTo JSONSelection helpers (#10023)', () => {
   const {
     applyResolveToJsonSelection,
     argsFromParentFromJsonSelection,
-    batchFieldPathsFromJsonSelection,
     isResolveToDottedResultSelection,
     joinKeyFieldFromBatchSourceArgs,
     parentPathsFromJsonSelection,
     remapJsonSelectionParentRefs,
-    resolveToBatchVar,
     resolveToJsonSourceArgsUsesBatch,
   } = jest.requireActual('../../../src/backbone/plan/resolveTo/jsonSelection/index.js');
-  const { jsonBatchParentIdentity, peelJsonResultSelectionListEnvelope, stableBatchArgsIdentity } =
+  const {
+    batchFieldPathsFromJsonSelection,
+    deepGetPath: sharedDeepGetPath,
+    projectBatchVar,
+    stableBatchArgsIdentity,
+  } = jest.requireActual('@graphql-mesh/json-selection');
+  const { deepGetPath, jsonBatchParentIdentity, peelJsonResultSelectionListEnvelope } =
     jest.requireActual('../../../src/backbone/execute/resolveTo/batch/index.js');
   const { validateResolveToConfig } = jest.requireActual(
     '../../../src/backbone/plan/resolveTo/arg/index.js',
@@ -58,7 +62,7 @@ describe('resolveTo JSONSelection helpers (#10023)', () => {
 
   it('evaluates whole-array $batch inline selections without throwing', () => {
     const parents = [{ authorId: 'a1' }, { authorId: 'a2' }];
-    const batch = resolveToBatchVar(parents);
+    const batch = projectBatchVar(parents);
     expect(typeof batch.map).toBe('function');
     const mapped = applyResolveToJsonSelection(
       'inputs: $batch { authorId }',
@@ -103,6 +107,7 @@ describe('resolveTo JSONSelection helpers (#10023)', () => {
     expect(jsonBatchParentIdentity({ authorId: 'a1' }, 'authorId', 'ids: $batch.authorId')).toBe(
       'a1',
     );
+    expect(deepGetPath({ a: { b: 1 } }, 'a.b')).toBe(sharedDeepGetPath({ a: { b: 1 } }, 'a.b'));
   });
 
   it('peels $.rows envelopes before valueKeyField capture', () => {
@@ -130,9 +135,9 @@ describe('resolveTo JSONSelection helpers (#10023)', () => {
   });
 
   it('projects parent length fields through $batch instead of array length', () => {
-    const batch = resolveToBatchVar([{ length: 10 }, { length: 20 }]);
+    const batch = projectBatchVar([{ length: 10 }, { length: 20 }]);
     expect(batch.length).toEqual([10, 20]);
-    expect(resolveToBatchVar([{ id: 'a' }, { id: 'b' }]).length).toBe(2);
+    expect(projectBatchVar([{ id: 'a' }, { id: 'b' }]).length).toBe(2);
   });
 
   it('keeps $batch->size as batch cardinality when parents own length', () => {
@@ -294,7 +299,7 @@ locale: $this.locale
       '../../../src/backbone/execute/resolveTo/batch/index.js',
     );
     const parents = [{ map: 'x' }, { map: 'y' }];
-    const batch = resolveToBatchVar(parents);
+    const batch = projectBatchVar(parents);
     const cloned = clonePlainBatchArgs({ inputs: batch });
     expect(cloned.inputs).toEqual([{ map: 'x' }, { map: 'y' }]);
     expect(cloned.inputs).not.toBe(batch);
@@ -302,7 +307,7 @@ locale: $this.locale
 
   it('projects parent map fields while array sub-selections still iterate', () => {
     const parents = [{ map: 'a' }, { map: 'b' }];
-    const batch = resolveToBatchVar(parents);
+    const batch = projectBatchVar(parents);
     expect(batch.map).toEqual(['a', 'b']);
     const mapped = applyResolveToJsonSelection(
       'inputs: $batch { map }',
