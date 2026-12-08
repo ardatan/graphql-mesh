@@ -68,12 +68,21 @@ export function stripAlongSelection(
     if (isInjectedKey(key, keyAliasPrefix, typenameAlias)) {
       continue;
     }
-    cleaned[key] = record[key];
+    Object.defineProperty(cleaned, key, {
+      value: record[key],
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
 
   // Collect fields from the selection set and from fragments into one group map
   // so the same response key is cleaned once (direct field + fragment overlap).
-  const runtimeTypename = resolveConcreteTypename(record, typenameAlias);
+  // Concrete parents match fragments by schema type; ignore a client
+  // `__typename` alias that may hold a non-type label (e.g. id).
+  const runtimeTypename = isObjectType(parentType)
+    ? parentType.name
+    : resolveConcreteTypename(record, typenameAlias);
   const fieldGroups = new Map<
     string,
     { fieldName: string; childSelections: SelectionNode[]; fieldParent: StripParentType | null }

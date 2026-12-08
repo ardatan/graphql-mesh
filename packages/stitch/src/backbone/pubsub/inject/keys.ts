@@ -188,7 +188,10 @@ export function injectPubSubPublishKeyFields(
           const needsAncestorTypename =
             leavingAbstract && abstractDepthsNeedingTypename.has(abstractSelectionDepth);
 
-          if (!parentType || rootTypeNames.has(parentType.name)) {
+          // Skip only the operation root selection set. A nested return typed
+          // as Query/Mutation/Subscription with an active publish frame still
+          // needs configured source injection.
+          if (!parentType || node === operation.selectionSet) {
             if (leavingAbstract) {
               abstractDepthsNeedingTypename.delete(abstractSelectionDepth);
               abstractSelectionDepth -= 1;

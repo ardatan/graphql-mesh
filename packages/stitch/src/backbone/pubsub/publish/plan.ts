@@ -64,11 +64,17 @@ export function getStitchPublishResult(context: unknown): StitchPublishResultFn 
   if (context == null || typeof context !== 'object') {
     return undefined;
   }
+  // Prefer WeakMap: set after Object.freeze still updates the map while the
+  // frozen Symbol property keeps the earlier callback.
+  const fromMap = stitchPublishResultByContext.get(context as object);
+  if (typeof fromMap === 'function') {
+    return fromMap;
+  }
   const fromSymbol = (context as Record<symbol, unknown>)[STITCH_PUBLISH_RESULT];
   if (typeof fromSymbol === 'function') {
     return fromSymbol as StitchPublishResultFn;
   }
-  return stitchPublishResultByContext.get(context as object);
+  return undefined;
 }
 
 function collectPublishFieldsForOperation(
@@ -79,6 +85,9 @@ function collectPublishFieldsForOperation(
   const fields: StitchPlanPublishField[] = [];
   const responsePath: string[] = [];
   const visitingFrags = new Set<string>();
+  // Same fragment at the same response path expands once (diamond fan-in).
+  // Distinct paths (a.publishProduct vs b.publishProduct) still both visit.
+  const visitedFragAtPath = new Set<string>();
   // Mutable so nested fragment visits can swap TypeInfo without corrupting
   // the outer operation walk stack.
   let typeInfo = new TypeInfo(schema);
@@ -125,9 +134,11 @@ function collectPublishFieldsForOperation(
       enter(node: { name: { value: string } }) {
         const name = node.name.value;
         const frag = fragments[name];
-        if (!frag || visitingFrags.has(name)) {
+        const pathKey = `${name}\0${responsePath.join('\0')}`;
+        if (!frag || visitingFrags.has(name) || visitedFragAtPath.has(pathKey)) {
           return false;
         }
+        visitedFragAtPath.add(pathKey);
         visitingFrags.add(name);
         const outerTypeInfo = typeInfo;
         typeInfo = new TypeInfo(schema);

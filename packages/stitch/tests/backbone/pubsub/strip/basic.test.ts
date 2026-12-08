@@ -129,6 +129,37 @@ describe('pubsub publish keys: strip basic', () => {
     );
   });
 
+  it('preserves an own enumerable __proto__ response key while stripping injects', () => {
+    const injectedAlias = productIdAlias();
+    const createProduct = Object.create(null) as Record<string, unknown>;
+    Object.defineProperty(createProduct, '__proto__', {
+      value: 'keep-me',
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    createProduct.name = 'Gadget';
+    createProduct[injectedAlias] = '7';
+    const data = { createProduct };
+    const schema = buildSchema(federationKeySdl, { assumeValid: true });
+    const document = parse(/* GraphQL */ `
+      mutation {
+        createProduct(name: "Gadget") {
+          name
+        }
+      }
+    `);
+    const stripped = stripInjectedPubSubKeys(data, {
+      didInject: true,
+      schema,
+      document,
+    }) as { createProduct: Record<string, unknown> };
+    expect(Object.prototype.hasOwnProperty.call(stripped.createProduct, '__proto__')).toBe(true);
+    expect(stripped.createProduct.__proto__).toBe('keep-me');
+    expect(stripped.createProduct.name).toBe('Gadget');
+    expect(stripped.createProduct[injectedAlias]).toBeUndefined();
+  });
+
   it('does not strip keys nested inside custom scalar values', () => {
     const schema = buildSchema(federationKeySdl, { assumeValid: true });
     const injectedAlias = productIdAlias();

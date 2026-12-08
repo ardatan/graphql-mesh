@@ -180,7 +180,7 @@ function skipBalancedBraces(body: string, start: number): number {
  * Top-level source field names from a pubsub JSONSelection object
  * (`{ id title: name }` -> `id`, `name`). Uses alias/source grammar so
  * `title: name` contributes `name`, not `title`. Skips `$args` / `$context`
- * paths and composite `{ … }` entries (entity keys cover those).
+ * paths and bare `$this` / composites; direct `$this.field` is a payload source.
  */
 export function sourceFieldsFromPubSubSelection(selection: string | undefined): string[] {
   if (selection == null || selection === '') {
@@ -216,23 +216,34 @@ export function sourceFieldsFromPubSubSelection(selection: string | undefined): 
         i++;
       }
       if (body[i] === '$') {
-        // `$args` / `$context` / `$this` — not a schema source field.
-        while (i < body.length && !/[\s,{]/.test(body[i]!)) {
+        // Direct `$this.field` reads the payload leaf; `$args` / `$context` /
+        // bare `$this` / `$this { … }` do not.
+        const thisField = /^\$this\.([A-Za-z_][\w]*)/.exec(body.slice(i));
+        if (thisField) {
+          source = thisField[1]!;
+          i += thisField[0].length;
+          while (i < body.length && /\s/.test(body[i]!)) {
+            i++;
+          }
+        } else {
+          while (i < body.length && !/[\s,{]/.test(body[i]!)) {
+            i++;
+          }
+          if (body[i] === '{') {
+            i = skipBalancedBraces(body, i);
+          }
+          continue;
+        }
+      } else {
+        const srcMatch = /^([A-Za-z_][\w]*)/.exec(body.slice(i));
+        if (!srcMatch) {
+          continue;
+        }
+        source = srcMatch[1]!;
+        i += source.length;
+        while (i < body.length && /\s/.test(body[i]!)) {
           i++;
         }
-        if (body[i] === '{') {
-          i = skipBalancedBraces(body, i);
-        }
-        continue;
-      }
-      const srcMatch = /^([A-Za-z_][\w]*)/.exec(body.slice(i));
-      if (!srcMatch) {
-        continue;
-      }
-      source = srcMatch[1]!;
-      i += source.length;
-      while (i < body.length && /\s/.test(body[i]!)) {
-        i++;
       }
     }
     if (body[i] === '{') {

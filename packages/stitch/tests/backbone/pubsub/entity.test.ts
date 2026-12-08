@@ -27,6 +27,10 @@ describe('pubsub publish keys: entity map and aliases', () => {
     expect(sourceFieldsFromPubSubSelection('{ id title: name }')).toEqual(['id', 'name']);
     expect(sourceFieldsFromPubSubSelection('{ title : name }')).toEqual(['name']);
     expect(sourceFieldsFromPubSubSelection('{ id want: $args.id }')).toEqual(['id']);
+    expect(sourceFieldsFromPubSubSelection('{ title: $this.name }')).toEqual(['name']);
+    expect(sourceFieldsFromPubSubSelection('{ title: $this.name want: $args.id }')).toEqual([
+      'name',
+    ]);
   });
 
   it('falls back to abstract keys when a concrete implementer has none', () => {

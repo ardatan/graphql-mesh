@@ -59,7 +59,12 @@ export function walkAllPlainObjects(
     if (isInjectedKey(key, keyAliasPrefix, typenameAlias)) {
       continue;
     }
-    cleaned[key] = walkAllPlainObjects(record[key], keyAliasPrefix, typenameAlias);
+    Object.defineProperty(cleaned, key, {
+      value: walkAllPlainObjects(record[key], keyAliasPrefix, typenameAlias),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
   return cleaned;
 }

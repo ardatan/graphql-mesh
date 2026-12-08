@@ -1,9 +1,11 @@
 import {
   getDirectiveValues,
+  getNullableType,
   GraphQLIncludeDirective,
   GraphQLSkipDirective,
   isAbstractType,
   isInterfaceType,
+  isListType,
   isObjectType,
   Kind,
   type FieldNode,
@@ -234,6 +236,14 @@ export function projectKeyedPublishPayload(
   variableValues: Record<string, unknown>,
 ): unknown {
   if (Array.isArray(value)) {
+    // Unwrap one list layer so materialize sees Product, not [Product!]!.
+    let elementType = outputType;
+    if (outputType) {
+      const nullable = getNullableType(outputType);
+      if (isListType(nullable)) {
+        elementType = nullable.ofType;
+      }
+    }
     // Keep one event with the same list shape; pick keys per item typename.
     return value.map(entry =>
       projectKeyedPublishPayload(
@@ -242,7 +252,7 @@ export function projectKeyedPublishPayload(
         injectCtx,
         fieldNodes,
         fragments,
-        outputType,
+        elementType,
         schema,
         variableValues,
       ),

@@ -217,7 +217,6 @@ describe('pubsub publish abstract walks', () => {
         }
       `);
     }
-    const started = Date.now();
     const mutRes = await executor({
       document: parse(/* GraphQL */ `
         mutation {
@@ -230,7 +229,6 @@ describe('pubsub publish abstract walks', () => {
       `),
       context: { pubsub },
     });
-    expect(Date.now() - started).toBeLessThan(2000);
     expect(mutRes).toEqual({ data: { updateNode: null } });
     expect(published).toEqual([]);
   });

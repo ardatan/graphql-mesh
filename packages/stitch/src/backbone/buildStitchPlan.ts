@@ -5753,6 +5753,51 @@ function planRootField(
         })()
       : undefined;
 
+  // Ignore only aliases allocated by this operation's `@pubsubPublish` inject.
+  // Do not reserve the base prefix: a client field like
+  // `__pubsubPublishKey_label: name` must still count as owner coverage.
+  // Declared before partition so the abstract-owner fallback can reuse it.
+  const pubsubInject = planCtx.pubsubPublishInject;
+  const isAllocatedInjectKey = (key: string): boolean => {
+    if (!pubsubInject) {
+      return false;
+    }
+    // Exact allocated typename alias only. A client alias like
+    // `__pubsubPublishTypename_label: name` must still count as coverage.
+    if (key === pubsubInject.typenameAlias) {
+      return true;
+    }
+    if (!key.startsWith(pubsubInject.keyAliasPrefix)) {
+      return false;
+    }
+    // Length-prefixed aliases from encodePubSubPublishKeyAlias only.
+    const rest = key.slice(pubsubInject.keyAliasPrefix.length);
+    if (!/^\d+_/.test(rest)) {
+      return false;
+    }
+    return decodePubSubPublishKeyAlias(key, pubsubInject.keyAliasPrefix) != null;
+  };
+  const isInjectOnlySelection = (sel: SelectionNode): boolean => {
+    if (!pubsubInject) {
+      return false;
+    }
+    if (sel.kind === Kind.FIELD) {
+      const key = sel.alias?.value ?? sel.name.value;
+      return isAllocatedInjectKey(key);
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {
+      const nested = sel.selectionSet.selections;
+      return nested.length > 0 && nested.every(isInjectOnlySelection);
+    }
+    return false;
+  };
+  const isClientMeaningfulSelection = (sel: SelectionNode): boolean => {
+    if (isInjectOnlySelection(sel)) {
+      return false;
+    }
+    return !(sel.kind === Kind.FIELD && sel.name.value === '__typename');
+  };
+
   // Per-owner partition: schema fields + @provides on this root field.
   type OwnerPartition = {
     owner: Subschema;
@@ -5946,18 +5991,27 @@ function planRootField(
         }
       }
       // Own the root even when only concrete fragments were requested: fetch
-      // interface __typename + merge keys so entity hops can run.
+      // interface __typename + merge keys so entity hops can run. Ignore
+      // inject-only aliases so `@pubsubPublish` does not skip this fallback
+      // and change mutation-owner ranking.
       if (
-        available.length === 0 &&
+        !available.some(isClientMeaningfulSelection) &&
         unavailable.length > 0 &&
         owner.transformedSchema.getType(returnTypeName) != null
       ) {
-        available.push(TYPENAME_FIELD);
+        if (!available.some(sel => sel.kind === Kind.FIELD && sel.name.value === '__typename')) {
+          available.push(TYPENAME_FIELD);
+        }
         if (fieldAvailableOnSubschema(owner, returnTypeName, 'id')) {
-          available.push({
-            kind: Kind.FIELD,
-            name: { kind: Kind.NAME, value: 'id' },
-          });
+          const hasId = available.some(
+            sel => sel.kind === Kind.FIELD && !sel.alias && sel.name.value === 'id',
+          );
+          if (!hasId) {
+            available.push({
+              kind: Kind.FIELD,
+              name: { kind: Kind.NAME, value: 'id' },
+            });
+          }
         }
       }
       return { owner, available, unavailable, provided };
@@ -5984,50 +6038,6 @@ function planRootField(
   // Shared-root: several subgraphs each contribute distinct selections for the
   // same root field -> Parallel root Fetches (results deep-merged at execute).
   const contributing = partitions.filter(p => p.leafField || p.available.length > 0);
-
-  // Ignore only aliases allocated by this operation's `@pubsubPublish` inject.
-  // Do not reserve the base prefix: a client field like
-  // `__pubsubPublishKey_label: name` must still count as owner coverage.
-  const pubsubInject = planCtx.pubsubPublishInject;
-  const isAllocatedInjectKey = (key: string): boolean => {
-    if (!pubsubInject) {
-      return false;
-    }
-    // Exact allocated typename alias only. A client alias like
-    // `__pubsubPublishTypename_label: name` must still count as coverage.
-    if (key === pubsubInject.typenameAlias) {
-      return true;
-    }
-    if (!key.startsWith(pubsubInject.keyAliasPrefix)) {
-      return false;
-    }
-    // Length-prefixed aliases from encodePubSubPublishKeyAlias only.
-    const rest = key.slice(pubsubInject.keyAliasPrefix.length);
-    if (!/^\d+_/.test(rest)) {
-      return false;
-    }
-    return decodePubSubPublishKeyAlias(key, pubsubInject.keyAliasPrefix) != null;
-  };
-  const isInjectOnlySelection = (sel: SelectionNode): boolean => {
-    if (!pubsubInject) {
-      return false;
-    }
-    if (sel.kind === Kind.FIELD) {
-      const key = sel.alias?.value ?? sel.name.value;
-      return isAllocatedInjectKey(key);
-    }
-    if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {
-      const nested = sel.selectionSet.selections;
-      return nested.length > 0 && nested.every(isInjectOnlySelection);
-    }
-    return false;
-  };
-  const isClientMeaningfulSelection = (sel: SelectionNode): boolean => {
-    if (isInjectOnlySelection(sel)) {
-      return false;
-    }
-    return !(sel.kind === Kind.FIELD && sel.name.value === '__typename');
-  };
 
   const meaningful = contributing.filter(
     p => p.leafField || p.available.some(isClientMeaningfulSelection),
