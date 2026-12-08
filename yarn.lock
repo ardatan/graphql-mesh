@@ -8756,7 +8756,7 @@ __metadata:
     "@graphql-tools/stitching-directives": "workspace:*"
     "@graphql-tools/utils": "npm:^13.2.3"
     "@repeaterjs/repeater": "npm:3.1.0"
-    "@theguild/federation-composition": "npm:^0.27.0"
+    "@theguild/federation-composition": "npm:^0.28.0"
     "@types/minimatch": "npm:6.0.0"
     "@types/pluralize": "npm:^0.0.33"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
@@ -8858,7 +8858,7 @@ __metadata:
     "@graphql-mesh/fusion-composition": "npm:^0.12.0"
     "@graphql-mesh/utils": "npm:^0.108.0"
     "@graphql-tools/utils": "npm:^13.2.3"
-    "@theguild/federation-composition": "npm:^0.27.0"
+    "@theguild/federation-composition": "npm:^0.28.0"
     "@whatwg-node/server": "npm:^0.13.3"
     esbuild: "npm:^0.28.2"
     fets: "npm:^0.8.14"
@@ -10600,7 +10600,7 @@ __metadata:
     "@graphql-tools/wrap": "workspace:*"
     "@graphql-yoga/plugin-defer-stream": "npm:^4.1.1"
     "@graphql-yoga/typed-event-target": "npm:^4.0.0"
-    "@theguild/federation-composition": "npm:^0.27.0"
+    "@theguild/federation-composition": "npm:^0.28.0"
     "@types/lodash": "npm:4.17.28"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     "@whatwg-node/events": "npm:^0.1.2"
@@ -18848,9 +18848,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@theguild/federation-composition@npm:^0.27.0":
-  version: 0.27.0
-  resolution: "@theguild/federation-composition@npm:0.27.0"
+"@theguild/federation-composition@npm:^0.28.0":
+  version: 0.28.0
+  resolution: "@theguild/federation-composition@npm:0.28.0"
   dependencies:
     constant-case: "npm:^3.0.4"
     debug: "npm:4.4.3"
@@ -18858,7 +18858,7 @@ __metadata:
     lodash.sortby: "npm:^4.7.0"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
-  checksum: 10c0/903cf52c0299fbd375eaa3f934f9ea7881f97fda97dca30616e2c401314754b8b40ae59be7dc1bb1335994367eb02704fa509c5c7c57e6b9a643478b8c369624
+  checksum: 10c0/fc741ffe3a24142b854d81b96b414f64de198e0e8e750bf3e30594c6e034083f11b22f560095bfde623dbd675629d02fbf3c8085be460e1411f794221f615092
   languageName: node
   linkType: hard
 
