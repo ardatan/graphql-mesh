@@ -1336,6 +1336,55 @@ function mergeFieldIntoMatchingGatedWrap(
 }
 
 /** Merge two field nodes that share a response key (union nested selections). */
+/**
+ * True when `extra` selects non-__typename fields under a typed inline fragment
+ * that `base` only carries as a typename stub (exclusive shareable prune).
+ * Merging those would undo intersection-null and leak exclusive values.
+ */
+function expandsTypenameOnlyArms(base: FieldNode, extra: FieldNode): boolean {
+  if (!base.selectionSet || !extra.selectionSet) {
+    return false;
+  }
+  const expandsSet = (baseSet: SelectionSetNode, extraSet: SelectionSetNode): boolean => {
+    for (const sel of extraSet.selections) {
+      if (sel.kind === Kind.INLINE_FRAGMENT && sel.typeCondition) {
+        const cond = sel.typeCondition.name.value;
+        const baseFrag = baseSet.selections.find(
+          (m): m is InlineFragmentNode =>
+            m.kind === Kind.INLINE_FRAGMENT && m.typeCondition?.name.value === cond,
+        );
+        if (baseFrag?.selectionSet) {
+          const baseOnlyTypename = baseFrag.selectionSet.selections.every(
+            s => s.kind === Kind.FIELD && s.name.value === '__typename' && !s.alias,
+          );
+          const extraHasMore = sel.selectionSet.selections.some(
+            s => !(s.kind === Kind.FIELD && s.name.value === '__typename' && !s.alias),
+          );
+          if (baseOnlyTypename && extraHasMore) {
+            return true;
+          }
+          if (expandsSet(baseFrag.selectionSet, sel.selectionSet)) {
+            return true;
+          }
+        }
+        continue;
+      }
+      if (sel.kind === Kind.FIELD && sel.selectionSet) {
+        const responseKey = sel.alias?.value ?? sel.name.value;
+        const baseField = baseSet.selections.find(
+          (m): m is FieldNode =>
+            m.kind === Kind.FIELD && (m.alias?.value ?? m.name.value) === responseKey,
+        );
+        if (baseField?.selectionSet && expandsSet(baseField.selectionSet, sel.selectionSet)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  return expandsSet(base.selectionSet, extra.selectionSet);
+}
+
 function mergeFieldNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
   if (!incoming.selectionSet) {
     // Prefer the existing leaf when both are leaves. Independently gated
@@ -2581,7 +2630,9 @@ function partitionSelectionsForSubschema(
   };
 
   const availableNames = new Map<string, number>();
-  const pushAvailable = (sel: SelectionNode) => {
+  /** Fields injected as requiredSelectionSet / key deps (not client selections). */
+  const depOriginFields = new WeakSet<FieldNode>();
+  const pushAvailable = (sel: SelectionNode, asDep = false) => {
     if (sel.kind === Kind.FIELD) {
       const key = sel.alias?.value ?? sel.name.value;
       const idx = availableNames.get(key);
@@ -2603,9 +2654,13 @@ function partitionSelectionsForSubschema(
               occupied,
             );
             available[idx] = sel;
+            if (asDep) {
+              depOriginFields.add(sel);
+            }
             const aliasKey = isolated.alias?.value ?? isolated.name.value;
             availableNames.set(aliasKey, available.length);
             available.push(isolated);
+            depOriginFields.add(isolated);
             return;
           }
           // Independently gated leaves (`@include($a)` vs `@include($b)`):
@@ -2626,7 +2681,35 @@ function partitionSelectionsForSubschema(
             available.push(wrapFieldWithSkipIncludeGates(sel, typeName));
             return;
           }
-          available[idx] = mergeFieldNodes(prev, sel);
+          // Dep inserted first (author before action): a later client selection
+          // that only has exclusive typename stubs must not merge into the dep
+          // and retain OnlyA.tag on the client-facing key — isolate the dep.
+          if (
+            stitchingInfo &&
+            !asDep &&
+            depOriginFields.has(prev) &&
+            expandsTypenameOnlyArms(sel, prev)
+          ) {
+            const occupied = collectOccupiedResponseKeys(available, availableNames);
+            const isolated = isolateResolveToDepAgainstSelection(
+              stitchingInfo,
+              planCtx,
+              typeName,
+              prev,
+              occupied,
+            );
+            available[idx] = sel;
+            const aliasKey = isolated.alias?.value ?? isolated.name.value;
+            availableNames.set(aliasKey, available.length);
+            available.push(isolated);
+            depOriginFields.add(isolated);
+            return;
+          }
+          const merged = mergeFieldNodes(prev, sel);
+          available[idx] = merged;
+          if (asDep || depOriginFields.has(prev)) {
+            depOriginFields.add(merged);
+          }
         }
         return;
       }
@@ -2649,6 +2732,9 @@ function partitionSelectionsForSubschema(
           const aliasKey = isolated.alias?.value ?? isolated.name.value;
           availableNames.set(aliasKey, available.length);
           available.push(isolated);
+          if (asDep) {
+            depOriginFields.add(isolated);
+          }
           return;
         }
         if (fieldNodeKey(wrapField) === fieldNodeKey(sel)) {
@@ -2666,12 +2752,18 @@ function partitionSelectionsForSubschema(
           // selections) so both-false still fetches — OR with an always-on arm.
           availableNames.set(key, available.length);
           available.push(sel);
+          if (asDep) {
+            depOriginFields.add(sel);
+          }
           return;
         }
       }
       availableNames.set(key, available.length);
     }
     available.push(sel);
+    if (asDep && sel.kind === Kind.FIELD) {
+      depOriginFields.add(sel);
+    }
   };
 
   const visit = (selections: readonly SelectionNode[]) => {
@@ -2776,9 +2868,10 @@ function partitionSelectionsForSubschema(
                       dep,
                       occupied,
                     ),
+                    true,
                   );
                 } else {
-                  pushAvailable(dep);
+                  pushAvailable(dep, true);
                 }
                 continue;
               }
@@ -2788,7 +2881,7 @@ function partitionSelectionsForSubschema(
               }
               const depReturn = getNamedType(depField.type);
               if (!depReturn || (!isObjectType(depReturn) && !isAbstractType(depReturn))) {
-                pushAvailable({ ...dep, selectionSet: undefined });
+                pushAvailable({ ...dep, selectionSet: undefined }, true);
                 continue;
               }
               // Required dependency selections stay on this subschema alone —
@@ -2815,13 +2908,10 @@ function partitionSelectionsForSubschema(
                   ...dep,
                   selectionSet: ensureTypename(selectionSetOf(nestedDep.available)),
                 };
-                // When the client already occupies this response key, always
-                // isolate the requiredSelectionSet dep under __mesh_rss_*.
-                // Merging same-identity nests (e.g. client Tagged.tag pruned to
-                // OnlyA { __typename } + dep OnlyA { tag }) would put exclusive
-                // dep fields on the client-facing selection and leak them into
-                // the response. Arg mismatches (profile(lang:"en") vs "tr") and
-                // gated wraps are covered the same way via occupied-key scan.
+                // Isolate under __mesh_rss_* when args differ, or when merging
+                // would expand a client exclusive typename stub (OnlyA { __typename }
+                // + dep OnlyA { tag }). Same-identity nests that only add ordinary
+                // children (account { num }) still merge so {root.account.num} stays.
                 const responseKey = toPush.alias?.value ?? toPush.name.value;
                 const idx = availableNames.get(responseKey);
                 const prev = idx != null ? available[idx] : undefined;
@@ -2829,7 +2919,12 @@ function partitionSelectionsForSubschema(
                   prev?.kind === Kind.FIELD
                     ? prev
                     : findFieldOccupyingResponseKey(available, responseKey);
-                if (stitchingInfo && occupying != null) {
+                if (
+                  stitchingInfo &&
+                  occupying != null &&
+                  (fieldNodeKey(occupying) !== fieldNodeKey(toPush) ||
+                    expandsTypenameOnlyArms(occupying, toPush))
+                ) {
                   const occupied = collectOccupiedResponseKeys(available, availableNames);
                   pushAvailable(
                     isolateResolveToDepAgainstSelection(
@@ -2839,9 +2934,10 @@ function partitionSelectionsForSubschema(
                       toPush,
                       occupied,
                     ),
+                    true,
                   );
                 } else {
-                  pushAvailable(toPush);
+                  pushAvailable(toPush, true);
                 }
               }
             }

@@ -1319,4 +1319,150 @@ describe('resolveTo requiredSelectionSet', () => {
       ],
     });
   });
+
+  it('keeps every owner child when isolating a shared profile dependency', async () => {
+    // author needs profile { id }, editor needs profile { editorId } with the
+    // same args. Isolating against client profile(lang:"en") must alias a
+    // merged __mesh_rss_profile that still carries editorId for the editor hop.
+    const authorsSeen: Array<{ ids: string[] }> = [];
+    const editorsSeen: Array<{ ids: string[] }> = [];
+    const people = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Author {
+          id: ID!
+          name: String!
+        }
+        type Editor {
+          id: ID!
+          name: String!
+        }
+        type Query {
+          authors(ids: [ID]): [Author]
+          editors(ids: [ID]): [Editor]
+        }
+      `,
+      resolvers: {
+        Query: {
+          authors: (_: unknown, args: { ids: string[] }) => {
+            authorsSeen.push(args);
+            return args.ids.map(id => ({ id, name: `A${id}` }));
+          },
+          editors: (_: unknown, args: { ids: string[] }) => {
+            editorsSeen.push(args);
+            return args.ids.map(id => ({ id, name: `E${id}` }));
+          },
+        },
+      },
+    });
+    const books = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Profile {
+          id: ID!
+          editorId: ID!
+          lang: String
+        }
+        type Book {
+          id: ID!
+          profile(lang: String): Profile
+        }
+        type Query {
+          books: [Book]
+        }
+      `,
+      resolvers: {
+        Query: {
+          books: () => [{ id: '0', profile: null }],
+        },
+        Book: {
+          profile: (_: unknown, { lang }: { lang?: string }) => ({
+            id: lang === 'tr' ? '1' : 'from-en',
+            editorId: lang === 'tr' ? '2' : 'from-en-ed',
+            lang: lang ?? 'en',
+          }),
+        },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { name: 'people', schema: people, executor: createDefaultExecutor(people) },
+        { name: 'books', schema: books, executor: createDefaultExecutor(books) },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Book {
+          author: Author
+          editor: Editor
+        }
+      `,
+      resolvers: {
+        Book: {
+          author: () => null,
+          editor: () => null,
+        },
+      },
+    });
+    const bookFields = (schema.getType('Book') as any).getFields();
+    bookFields.author.extensions = {
+      ...bookFields.author.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'people',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'authors',
+            keyField: 'profile.id',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+            requiredSelectionSet: '{ profile(lang: "tr") { id } }',
+          },
+        ],
+      },
+    };
+    bookFields.editor.extensions = {
+      ...bookFields.editor.extensions,
+      directives: {
+        resolveTo: [
+          {
+            sourceName: 'people',
+            sourceTypeName: 'Query',
+            sourceFieldName: 'editors',
+            keyField: 'profile.editorId',
+            keysArg: 'ids',
+            valueKeyField: 'id',
+            requiredSelectionSet: '{ profile(lang: "tr") { editorId } }',
+          },
+        ],
+      },
+    };
+    const document = parse(/* GraphQL */ `
+      {
+        books {
+          profile(lang: "en") {
+            id
+          }
+          author {
+            id
+            name
+          }
+          editor {
+            id
+            name
+          }
+        }
+      }
+    `);
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = await exec(executor, { document, context: {} });
+    expect(result.errors).toBeUndefined();
+    expect(authorsSeen).toEqual([{ ids: ['1'] }]);
+    expect(editorsSeen).toEqual([{ ids: ['2'] }]);
+    expect(result.data).toEqual({
+      books: [
+        {
+          profile: { id: 'from-en' },
+          author: { id: '1', name: 'A1' },
+          editor: { id: '2', name: 'E2' },
+        },
+      ],
+    });
+  });
 });

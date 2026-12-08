@@ -625,13 +625,33 @@ export function isolateResolveToDepAgainstSelection(
 ): FieldNode {
   const naturalKey = dep.alias?.value ?? dep.name.value;
   const alias = allocateResolveToRssAlias(dep.name.value, occupiedResponseKeys);
-  const aliased: FieldNode = {
-    ...dep,
-    alias: { kind: Kind.NAME, value: alias },
-  };
   const beforeKey = fieldNodeKey(dep);
   // Update overlay copies only — seed from stitch-time base when first touched.
+  // fieldNodeKey ignores children, so author.profile{id} and editor.profile{editorId}
+  // share a key: merge every owner's nested selections into the aliased fetch so
+  // remapped hops still see editorId / id (not only the first owner's children).
   const mergedType = planFieldNodesByField(stitchingInfo, planCtx)?.[typeName];
+  const sameKeyDeps: FieldNode[] = [];
+  if (mergedType) {
+    for (const ownerDeps of Object.values(mergedType)) {
+      for (const d of ownerDeps) {
+        if (fieldNodeKey(d) === beforeKey) {
+          sameKeyDeps.push(d);
+        }
+      }
+    }
+  }
+  const withAllChildren =
+    sameKeyDeps.length > 1
+      ? (mergeRequiredSelectionFields(
+          [dep],
+          sameKeyDeps.filter(d => d !== dep),
+        ).find(d => fieldNodeKeyIgnoringAlias(d) === fieldNodeKeyIgnoringAlias(dep)) ?? dep)
+      : dep;
+  const aliased: FieldNode = {
+    ...withAllChildren,
+    alias: { kind: Kind.NAME, value: alias },
+  };
   if (mergedType) {
     const byType = overlayDepsForType(planCtx, typeName);
     for (const [ownerField, ownerDeps] of Object.entries(mergedType)) {

@@ -867,33 +867,51 @@ describe('shareable partial-union requiredSelectionSet exclusive dep', () => {
     return { schema, authorsSeen };
   }
 
-  it('keeps OnlyA.tag for author dep when client also requests exclusive tag', async () => {
-    // Client selects Tagged.tag (exclusive OnlyA must stay intersection-null)
-    // while Parent.author requiredSelectionSet still needs OnlyA.tag for the hop.
+  async function runClientAndAuthor(fieldOrder: 'action-first' | 'author-first'): Promise<{
+    data: unknown;
+    authorsSeen: Array<{ ids: string[] }>;
+    joined: string;
+  }> {
     const subgraphQueries: string[] = [];
     const { schema, authorsSeen } = buildAuthorSchema((_name, request) => {
       subgraphQueries.push(print(request.document));
     });
+    const actionSel = /* GraphQL */ `
+      action {
+        ... on Tagged {
+          tag
+        }
+      }
+    `;
+    const authorSel = /* GraphQL */ `
+      author {
+        id
+        name
+      }
+    `;
+    const body =
+      fieldOrder === 'action-first'
+        ? `${actionSel}\n          ${authorSel}`
+        : `${authorSel}\n          ${actionSel}`;
     const document = parse(/* GraphQL */ `
       {
         parent(id: "1") {
           id
-          action {
-            ... on Tagged {
-              tag
-            }
-          }
-          author {
-            id
-            name
-          }
+          ${body}
         }
       }
     `);
     expect(validate(schema, document)).toEqual([]);
     const result = await exec(getBackboneExecutorBySchema(schema), { document });
     expect(result.errors).toBeUndefined();
-    expect(result.data).toEqual({
+    return { data: result.data, authorsSeen, joined: subgraphQueries.join('\n') };
+  }
+
+  it('keeps OnlyA.tag for author dep when client also requests exclusive tag', async () => {
+    // Client selects Tagged.tag (exclusive OnlyA must stay intersection-null)
+    // while Parent.author requiredSelectionSet still needs OnlyA.tag for the hop.
+    const { data, authorsSeen, joined } = await runClientAndAuthor('action-first');
+    expect(data).toEqual({
       parent: {
         id: '1',
         // Exclusive OnlyA on the shareable path: client still intersection-null
@@ -903,9 +921,24 @@ describe('shareable partial-union requiredSelectionSet exclusive dep', () => {
       },
     });
     expect(authorsSeen).toEqual([{ ids: ['7'] }]);
-    const joined = subgraphQueries.join('\n');
     // Dep must keep OnlyA.tag under an isolated __mesh_rss_* key so it does
     // not merge into the client-facing (pruned) action selection.
+    expect(joined).toMatch(/__mesh_rss_action\s*:\s*action/);
+    expect(joined).toMatch(/__mesh_rss_action[\s\S]*\.\.\. on OnlyA \{[^}]*\btag\b/);
+  });
+
+  it('isolates author dep when author is selected before exclusive client action', async () => {
+    // Reverse field order: author visit inserts unaliased action dep first;
+    // later pruned client action must not merge OnlyA.tag onto the client key.
+    const { data, authorsSeen, joined } = await runClientAndAuthor('author-first');
+    expect(data).toEqual({
+      parent: {
+        id: '1',
+        action: { tag: null },
+        author: { id: '7', name: 'A7' },
+      },
+    });
+    expect(authorsSeen).toEqual([{ ids: ['7'] }]);
     expect(joined).toMatch(/__mesh_rss_action\s*:\s*action/);
     expect(joined).toMatch(/__mesh_rss_action[\s\S]*\.\.\. on OnlyA \{[^}]*\btag\b/);
   });
