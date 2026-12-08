@@ -217,3 +217,199 @@ describe('shareable partial-union gateway-only interface', () => {
     expect(joined).not.toMatch(/\.\.\. on OnlyA \{[^}]*\btag\b/);
   });
 });
+
+/**
+ * Nested union conditions under a shareable partial parent union: subgraphs
+ * may define partial member lists for the condition union (A: Other=OnlyA,
+ * B: Other=Common) while the gateway merges both. Expansion must use the
+ * gateway union so Common.tag is kept.
+ */
+describe('shareable partial-union nested union condition', () => {
+  function buildSchema(onSubgraphExecute?: (name: string, request: ExecutionRequest) => void) {
+    const schemaA = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Parent {
+          id: ID!
+          actions: [Action!]!
+        }
+        union Action = Common | OnlyA
+        union Other = OnlyA
+        type Common {
+          id: ID!
+          tag: String
+        }
+        type OnlyA {
+          id: ID!
+          tag: String
+        }
+        type Query {
+          parent(id: ID!): Parent
+          parentById(id: ID!): Parent
+        }
+      `,
+      resolvers: {
+        Action: {
+          __resolveType: (obj: { __typename?: string }) => obj.__typename ?? null,
+        },
+        Other: {
+          __resolveType: (obj: { __typename?: string }) => obj.__typename ?? null,
+        },
+        Query: {
+          parent: () => ({
+            id: '1',
+            actions: [
+              { __typename: 'Common', id: 'c', tag: 'common-tag' },
+              { __typename: 'OnlyA', id: 'a', tag: 'only-a-tag' },
+            ],
+          }),
+          parentById: (_: unknown, { id }: { id: string }) => ({ id }),
+        },
+      },
+      resolverValidationOptions: { requireResolversForResolveType: 'ignore' },
+    });
+    const schemaB = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Parent {
+          id: ID!
+          actions: [Action!]!
+        }
+        union Action = Common | OnlyB
+        union Other = Common
+        type Common {
+          id: ID!
+          tag: String
+        }
+        type OnlyB {
+          id: ID!
+          tag: String
+        }
+        type Query {
+          parentById(id: ID!): Parent
+        }
+      `,
+      resolvers: {
+        Action: {
+          __resolveType: (obj: { __typename?: string }) => obj.__typename ?? null,
+        },
+        Other: {
+          __resolveType: (obj: { __typename?: string }) => obj.__typename ?? null,
+        },
+        Query: {
+          parentById: (_: unknown, { id }: { id: string }) => ({
+            id,
+            actions: [
+              { __typename: 'Common', id: 'c', tag: 'common-tag' },
+              { __typename: 'OnlyB', id: 'b', tag: 'only-b-tag' },
+            ],
+          }),
+        },
+      },
+      resolverValidationOptions: { requireResolversForResolveType: 'ignore' },
+    });
+
+    const wrap = (name: string, schema: typeof schemaA) => {
+      const base = createDefaultExecutor(schema);
+      return (request: ExecutionRequest) => {
+        onSubgraphExecute?.(name, request);
+        return base(request);
+      };
+    };
+
+    return stitchSchemas({
+      subschemas: [
+        {
+          name: 'a',
+          schema: schemaA,
+          executor: wrap('a', schemaA),
+          merge: {
+            Parent: {
+              selectionSet: '{ id }',
+              fieldName: 'parentById',
+              key: ({ id }: { id: string }) => id,
+              args: ({ id }: { id: string }) => ({ id }),
+            },
+          },
+        },
+        {
+          name: 'b',
+          schema: schemaB,
+          executor: wrap('b', schemaB),
+          merge: {
+            Parent: {
+              selectionSet: '{ id }',
+              fieldName: 'parentById',
+              key: ({ id }: { id: string }) => id,
+              args: ({ id }: { id: string }) => ({ id }),
+            },
+          },
+        },
+      ],
+      resolverValidationOptions: { requireResolversForResolveType: 'ignore' },
+    });
+  }
+
+  it('keeps intersection fields via gateway nested-union inline fragments', async () => {
+    const subgraphQueries: string[] = [];
+    const schema = buildSchema((_name, request) => {
+      subgraphQueries.push(print(request.document));
+    });
+    const result = await exec(getBackboneExecutorBySchema(schema), {
+      document: parse(/* GraphQL */ `
+        {
+          parent(id: "1") {
+            id
+            actions {
+              ... on Other {
+                tag
+              }
+            }
+          }
+        }
+      `),
+    });
+
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      parent: {
+        id: '1',
+        actions: [{ tag: 'common-tag' }, { tag: null }],
+      },
+    });
+    const joined = subgraphQueries.join('\n');
+    expect(joined).toMatch(/\.\.\. on Common \{\s*tag\s*\}/);
+    expect(joined).toMatch(/\.\.\. on OnlyA \{\s*__typename\s*\}/);
+  });
+
+  it('keeps intersection fields via gateway nested-union named spreads', async () => {
+    const subgraphQueries: string[] = [];
+    const schema = buildSchema((_name, request) => {
+      subgraphQueries.push(print(request.document));
+    });
+    const result = await exec(getBackboneExecutorBySchema(schema), {
+      document: parse(/* GraphQL */ `
+        {
+          parent(id: "1") {
+            id
+            actions {
+              ...OtherFields
+            }
+          }
+        }
+        fragment OtherFields on Other {
+          tag
+        }
+      `),
+    });
+
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      parent: {
+        id: '1',
+        actions: [{ tag: 'common-tag' }, { tag: null }],
+      },
+    });
+    const joined = subgraphQueries.join('\n');
+    expect(joined).toMatch(/\.\.\. on Common \{\s*tag\s*\}/);
+    expect(joined).toMatch(/\.\.\. on OnlyA \{\s*__typename\s*\}/);
+  });
+});

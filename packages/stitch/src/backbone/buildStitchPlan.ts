@@ -2661,7 +2661,9 @@ function partitionSelectionsForSubschema(
             continue;
           }
         }
-        const unionCond = isUnionType(condType) ? condType : isUnionType(gwCond) ? gwCond : null;
+        // Prefer the gateway union: subgraphs may define partial member lists
+        // (A: Other=OnlyA, B: Other=Common) while the gateway merges both.
+        const unionCond = isUnionType(gwCond) ? gwCond : isUnionType(condType) ? condType : null;
         // Multi-candidate shareable path: expand nested union conditions onto
         // object members shared with the parent union so nested intersection
         // selections (e.g. Other → Common.tag) are not dropped wholesale.
@@ -2962,10 +2964,11 @@ function partitionSelectionsForSubschema(
             continue;
           }
         }
-        const unionCondSpread = isUnionType(condType)
-          ? condType
-          : isUnionType(gwCond)
-            ? gwCond
+        // Prefer the gateway union for condition membership (partial subgraph unions).
+        const unionCondSpread = isUnionType(gwCond)
+          ? gwCond
+          : isUnionType(condType)
+            ? condType
             : null;
         // Multi-candidate shareable path: expand nested union spreads onto
         // object members shared with the parent union.
