@@ -1280,6 +1280,42 @@ describe('rewriteConnectArgReferences @sql', () => {
     expect(selection).toMatch(/streetName: street_name/);
   });
 
+  it('does not reprocess a renamed multiline key as a bare pick', async () => {
+    const { rewriteConnectArgReferences } = await import('../../src/transforms/utils.js');
+    const rewritten = rewriteConnectArgReferences(
+      {
+        connect: [{ selection: 'a\n: upstream' }],
+      },
+      new Map(),
+      new Map([
+        ['a', 'b'],
+        ['b', 'c'],
+      ]),
+    );
+    expect(rewritten!.connect[0].selection).toBe('b\n: upstream');
+  });
+
+  it('keeps multiline alias RHS when colon has trailing whitespace or CRLF', async () => {
+    const { rewriteConnectArgReferences } = await import('../../src/transforms/utils.js');
+    const spaced = rewriteConnectArgReferences(
+      {
+        connect: [{ selection: 'display: \n  author_id' }],
+      },
+      new Map(),
+      new Map([['author_id', 'authorId']]),
+    );
+    expect(spaced!.connect[0].selection).toBe('display: \n  author_id');
+
+    const crlf = rewriteConnectArgReferences(
+      {
+        connect: [{ selection: 'display:\r\n  author_id' }],
+      },
+      new Map(),
+      new Map([['author_id', 'authorId']]),
+    );
+    expect(crlf!.connect[0].selection).toBe('display:\r\n  author_id');
+  });
+
   it('rewrites type-level @sql selection keys via applySqlTypeFieldRenames', async () => {
     const { GraphQLObjectType, GraphQLSchema, GraphQLString, GraphQLNonNull } =
       await import('graphql');
@@ -1678,5 +1714,28 @@ describe('rewriteConnectArgReferences @mongo__*', () => {
       new Map([['old_name', 'oldName']]),
     );
     expect(rewritten!.mongo__findOne[0].selection).toBe('oldName: old_name\nnote: " old_name "');
+  });
+
+  it('renames Mongo grouping blocks in place (no path before `{`)', async () => {
+    const { rewriteConnectArgReferences } = await import('../../src/transforms/utils.js');
+    const rewritten = rewriteConnectArgReferences(
+      {
+        mongo__findOne: [
+          {
+            collection: 'users',
+            selection: 'home_address {\n  street_name\n}\nid: _id',
+          },
+        ],
+      },
+      new Map(),
+      new Map([
+        ['home_address', 'homeAddress'],
+        ['street_name', 'streetName'],
+      ]),
+    );
+    const selection = rewritten!.mongo__findOne[0].selection as string;
+    expect(selection).toContain('homeAddress {');
+    expect(selection).not.toContain('homeAddress: home_address');
+    expect(selection).toContain('streetName: street_name');
   });
 });
