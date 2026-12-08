@@ -111,9 +111,18 @@ to wire field ids:
 
 {/* prettier-ignore */}
 ```graphql
-# PostTweetResult = Tweet | TwitterUnavailable (union from throws)
+# With throws, the loader emits PostTweetSuccess { value: Tweet! } and a result union
 
-union PostTweetResult = Tweet | TwitterUnavailable
+union PostTweetResult = PostTweetSuccess | TwitterUnavailable
+
+type PostTweetSuccess {
+  value: Tweet!
+}
+
+type Tweet {
+  id: Int
+  text: String
+}
 
 type Query {
   postTweet(tweet: TweetInput!): PostTweetResult
@@ -124,12 +133,10 @@ type Query {
           1(string): text
         }
       """
+      # Client unwraps wire success slot 0 before selection; map Tweet fields only
       selection: """
-        # success slot -> Tweet fields
-        0(struct): {
-          1(i32): id
-          2(string): text
-        }
+        id: 1(i32)
+        text: 2(string)
       """
       # wire id 1 = TwitterUnavailable exception
       throws: """

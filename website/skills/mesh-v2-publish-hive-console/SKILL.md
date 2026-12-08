@@ -34,7 +34,9 @@ directly.
 
 ## Inputs to collect (ask for missing values instead of guessing)
 
-- `HIVE_TARGET`: `<org>/<project>/<target>` (or confirm a target-scoped token without `--target`)
+- `HIVE_TARGET`: `<org>/<project>/<target>` -- required for organization access tokens (even when
+  the token is limited to one target). Omit `--target` only for legacy registry access tokens that
+  are already bound to a single target.
 - `HIVE_TOKEN`: provided via environment variable (never pasted into code or chat)
 - Target gateway: `hive-gateway` | `apollo-router`
 - If any subgraph uses Connectors: whether Hive Console external composition is already registered
@@ -71,9 +73,10 @@ pnpm exec mesh-compose --subgraph-all -o subgraphs
    remaining steps.
 4. Confirm non-Connect Mesh directives in the SDL include `@composeDirective` and matching
    `directive` definitions so Hive Console preserves them.
-5. Confirm `HIVE_TOKEN` (and `HIVE_TARGET` for org-scoped tokens) are set in the environment without
-   printing their values.
-6. Run `hive schema:check` for each subgraph (omit `--target` for target-scoped tokens):
+5. Confirm `HIVE_TOKEN` (and `HIVE_TARGET` for organization access tokens) are set in the
+   environment without printing their values.
+6. Run `hive schema:check` for each subgraph (omit `--target` only for legacy registry access tokens
+   that are already bound to a single target):
 
 ```bash
 pnpm exec hive schema:check \

@@ -119,7 +119,10 @@ type Mutation {
   insertOneUser(document: UserDocumentInput!): User
     @mongo__insertOne(
       collection: "user_users"
-      set: "$args.document"
+      set: """
+        name: $args.document.name
+        age: $args.document.age
+      """
       selection: """
         id: _id
         name: name

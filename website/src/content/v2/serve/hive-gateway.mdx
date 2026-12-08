@@ -37,15 +37,24 @@ Hive Gateway executes Mesh transports and Connectors in-process and routes stand
 subgraphs over HTTP. What runs -- and which URL you publish or configure -- depends on the subgraph
 kind:
 
-| Subgraph kind                                                                                       | What runs at runtime                                                                                                         | URL Hive Gateway calls                                                                                      | URL you publish / configure                                                                                            |
-| --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Existing GraphQL / Federation subgraph                                                              | Your GraphQL HTTP service                                                                                                    | That GraphQL endpoint from `@join__graph(url: ...)` (for example `https://users.example.com/graphql`)       | Exact GraphQL endpoint URL                                                                                             |
-| HTTP/REST Connectors (`@connect` / `@source`)                                                       | Runs in-process inside Hive Gateway                                                                                          | Upstream REST API from `@source(http: { baseURL: ... })`                                                    | Backing GraphQL URL if hybrid, or a placeholder such as `https://reviews.invalid/graphql` if pure Connect              |
-| Non-Connect Mesh source (`@sql`, `@protobuf__rpc`, `@mongo__*`, binary `@thrift__rpc`, Neo4j, SOAP) | Runs in-process inside Hive Gateway via `@graphql-mesh/transport-*` (or separately via [Serve Subgraph](/v2/serve-subgraph)) | Upstream location from `@transport(location: ...)` (or the Serve Subgraph GraphQL URL if hosted separately) | Service URL or placeholder for in-process execution; exact live URL if hosted via [Serve Subgraph](/v2/serve-subgraph) |
+| Subgraph kind                                                                                       | What runs at runtime                                                                                                                                                                                                                   | URL Hive Gateway calls                                                                                | URL you publish / configure                                                                                                                                                                    |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Existing GraphQL / Federation subgraph                                                              | Your GraphQL HTTP service                                                                                                                                                                                                              | That GraphQL endpoint from `@join__graph(url: ...)` (for example `https://users.example.com/graphql`) | Exact GraphQL endpoint URL                                                                                                                                                                     |
+| HTTP/REST Connectors (`@connect` / `@source`)                                                       | Runs in-process inside Hive Gateway                                                                                                                                                                                                    | Upstream REST API from `@source(http: { baseURL: ... })`                                              | Backing GraphQL URL if hybrid, or a placeholder such as `https://reviews.invalid/graphql` if pure Connect                                                                                      |
+| Non-Connect Mesh source (`@sql`, `@protobuf__rpc`, `@mongo__*`, binary `@thrift__rpc`, Neo4j, SOAP) | **In-process:** Hive Gateway runs `@graphql-mesh/transport-*` from preserved Mesh transport metadata. **Remote peer:** [Serve Subgraph](/v2/serve-subgraph) runs those transports; the composing gateway must call that peer over HTTP | In-process: upstream from `@transport(location: ...)`. Remote: GraphQL URL of the Serve Subgraph peer | In-process: service URL or placeholder. Remote: exact live peer URL (`routingUrl` / `--routing-url`), and do not leave non-HTTP Mesh `@transport` on the gateway-facing supergraph (see below) |
 
 When publishing non-Connect Mesh subgraphs to a registry (Hive Console or Apollo GraphOS), keep
 `@composeDirective` and matching `directive` definitions in the subgraph SDL (emitted automatically
 by `mesh-compose --subgraph`) so composition preserves Mesh directives for Hive Gateway.
+
+**In-process vs remote peer:** Compose can stamp both `@join__graph(url:)` from `routingUrl` and
+non-HTTP Mesh transport metadata (`@transport` / `@join__directive(name: "transport")` for SQL,
+protobuf, and similar). Hive Gateway prefers that preserved Mesh transport over the join URL, so
+`--routing-url` alone does not switch a SQL (or other Mesh) subgraph to HTTP. Use the metadata-rich
+SDL when Hive Gateway should execute the upstream in-process. When a
+[Serve Subgraph](/v2/serve-subgraph) peer owns execution, publish or compose a gateway-facing graph
+that calls that peer over HTTP (strip or replace non-HTTP transport metadata on the gateway side;
+keep the full Mesh SDL on the peer).
 
 ## With Hive Console
 
@@ -107,8 +116,11 @@ export const gatewayConfig = defineConfig({
 ```
 
 Non-Connect Mesh subgraphs need `@composeDirective` and matching `directive` definitions so GraphOS
-preserves Mesh directives in the composed supergraph. You can also host them via
-[Serve Subgraph](/v2/serve-subgraph) and publish their live GraphQL URLs with `--routing-url`. See
+preserves Mesh directives in the composed supergraph. For **in-process** Mesh execution on Hive
+Gateway, keep that transport metadata. To call a [Serve Subgraph](/v2/serve-subgraph) peer over HTTP
+instead, publish the peer URL with `--routing-url` and ensure the gateway-facing supergraph uses
+HTTP for that subgraph (do not leave SQL or other non-HTTP `@transport` /
+`join__directive(name: "transport")` entries that would override the join URL). See
 [Hive Gateway supergraph sources](https://the-guild.dev/graphql/hive/docs/gateway/supergraph-proxy-source)
 for Uplink options.
 

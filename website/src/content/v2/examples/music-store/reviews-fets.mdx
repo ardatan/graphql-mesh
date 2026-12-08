@@ -80,12 +80,15 @@ const reviews: Review[] = [
 
 let nextId = 4
 
-const ReviewSchema = Type.Object({
-  id: Type.String(),
-  trackId: Type.String(),
-  rating: Type.Number(),
-  body: Type.String()
-})
+const ReviewSchema = Type.Object(
+  {
+    id: Type.String(),
+    trackId: Type.String(),
+    rating: Type.Number(),
+    body: Type.String()
+  },
+  { title: 'Review' }
+)
 
 const app = createRouter({
   openAPI: {

@@ -1035,7 +1035,10 @@ type Mutation {
   insertOneUser(document: UserDocumentInput!): User
     @mongo__insertOne(
       collection: "user_users"
-      set: "$args.document"
+      set: """
+        name: $args.document.name
+        age: $args.document.age
+      """
       selection: """
         id: _id
         name: name
@@ -1190,11 +1193,14 @@ type Query {
       function: "add"
       args: """
         1(struct): $args.request {
-          1(i32): left # Thrift field 1
-          2(i32): right # Thrift field 2
+          # Thrift field 1
+          1(i32): left
+          # Thrift field 2
+          2(i32): right
         }
       """
-      selection: "$(i32)" # unwrap success i32
+      # unwrap success i32
+      selection: "$(i32)"
       messageType: CALL
     )
 

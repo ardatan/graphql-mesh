@@ -357,10 +357,11 @@ pnpm exec hive-gateway supergraph
 
 # Apollo Router: start Mesh peers for non-Connect subgraphs, then compose/publish with those URLs
 pnpm exec mesh-compose --subgraph catalog -o catalog-subgraph.graphql
-pnpm exec hive-gateway subgraph catalog-subgraph.graphql --port 4001
+# Catalog peer on 4003 -- Reviews OpenAPI already uses 4001
+pnpm exec hive-gateway subgraph catalog-subgraph.graphql --port 4003
 pnpm exec mesh-compose --subgraph recommendations -o recommendations-subgraph.graphql
 pnpm exec hive-gateway subgraph recommendations-subgraph.graphql --port 4002
-# Set routingUrl (or registry publish URLs) to http://127.0.0.1:4001/ and :4002/, recompose,
+# Set routingUrl (or registry publish URLs) to http://127.0.0.1:4003/ and :4002/, recompose,
 # then start Router on that supergraph. Reviews Connect needs no Mesh peer process.
 ./router --supergraph supergraph.graphql
 ```
