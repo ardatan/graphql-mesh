@@ -5,7 +5,7 @@ export type BatchSettings = {
   maxSize?: number | null;
 };
 
-/** Apollo Connectors / Mesh `BatchSettings` input (`maxSize` chunks per call). */
+/** Shared `BatchSettings` input (`maxSize` chunks items per batch call). */
 export const BatchSettingsInput = new GraphQLInputObjectType({
   name: 'BatchSettings',
   fields: {

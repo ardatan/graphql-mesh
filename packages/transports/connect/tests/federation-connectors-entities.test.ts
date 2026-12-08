@@ -275,9 +275,9 @@ describe('Federation Connectors entities / virtual', () => {
 
   it('promotes bare resolveReference into extensions before _entities mapSchema rebuild', async () => {
     // preserveExistingFieldResolvers accepts a bare Product.resolveReference and skips
-    // replacement. Without promoting into Apollo extensions first, installQueryField's
-    // mapSchema drops the bare property and remirror cannot restore it — stub hydration
-    // then skips the type and missing fields stay null.
+    // replacement. Without promoting into extensions.apollo.subgraph first,
+    // installQueryField's mapSchema drops the bare property and remirror cannot
+    // restore it - stub hydration then skips the type and missing fields stay null.
     const sdl = /* GraphQL */ `
       ${CONNECTOR_DIRECTIVES}
       schema @source(name: "shop", http: { baseURL: "https://api.example.com" }) {
@@ -827,7 +827,7 @@ describe('Federation Connectors entities / virtual', () => {
     });
   });
 
-  it('single representation still sends a one-element $batch list (Apollo list shape)', async () => {
+  it('single representation still sends a one-element $batch list', async () => {
     // Federation `_entities` with one rep is normal. `$batch.id` is still a list
     // (`ids: ["solo"]`), not a bare scalar; DataLoader batch fn receives length 1.
     const posts: any[] = [];
