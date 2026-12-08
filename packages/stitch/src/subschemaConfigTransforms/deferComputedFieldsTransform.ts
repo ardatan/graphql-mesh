@@ -138,18 +138,12 @@ function entityTypesBeingMerged(
   delegationContext: DelegationContext<any>,
   mergeEntryFieldToTypes: Map<string, Set<string>>,
 ): Set<string> | undefined {
-  const fromReps = typenamesFromRepresentations(
-    delegationContext.args,
-    request.variables,
-  );
+  const fromReps = typenamesFromRepresentations(delegationContext.args, request.variables);
   if (fromReps?.size) {
     return fromReps;
   }
 
-  const fromDoc = typenamesFromMergeFieldFragments(
-    request.document,
-    delegationContext.fieldName,
-  );
+  const fromDoc = typenamesFromMergeFieldFragments(request.document, delegationContext.fieldName);
   if (fromDoc?.size) {
     return fromDoc;
   }

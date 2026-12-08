@@ -1,9 +1,6 @@
 import { execute, parse } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import {
-  federationToStitchingSDL,
-  stitchingDirectives,
-} from '@graphql-tools/stitching-directives';
+import { federationToStitchingSDL, stitchingDirectives } from '@graphql-tools/stitching-directives';
 import { stitchSchemas } from '../src/index.js';
 
 /**
