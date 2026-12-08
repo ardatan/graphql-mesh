@@ -1,14 +1,15 @@
 import { defaultFieldResolver, type GraphQLFieldConfig, type GraphQLSchema } from 'graphql';
 import type { PubSub } from '@graphql-hive/pubsub';
+import {
+  applyPubSubSelection,
+  toPubSubTopicKey,
+  type PubSubDirectiveArgs,
+  type PubSubOperationDirectiveArgs,
+} from '@graphql-mesh/json-selection';
+import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { getResolverForPubSubOperation } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, MapperKind, mapSchema } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
-
-interface PubSubDirectiveArgs {
-  pubsubTopic: string;
-  filterBy?: string;
-  result?: string;
-}
 
 /**
  * Wire Mesh `@pubsubOperation` / `@pubsubPublish` when a `pubsub` instance is
@@ -46,7 +47,7 @@ function wireFieldPubSub(
   pubsub: PubSub,
 ): GraphQLFieldConfig<any, any> {
   const dirs = getDirectiveExtensions<{
-    pubsubOperation: PubSubDirectiveArgs;
+    pubsubOperation: PubSubOperationDirectiveArgs;
     pubsubPublish: PubSubDirectiveArgs;
   }>(fieldConfig, schema);
 
@@ -61,6 +62,7 @@ function wireFieldPubSub(
         pubsubTopic: args.pubsubTopic,
         filterBy: args.filterBy,
         result: args.result,
+        selection: args.selection,
         pubsub,
       });
       subscribe = resolver.subscribe;
@@ -83,8 +85,28 @@ function wireFieldPubSub(
           () => originalResolve(root, args, context, info),
           payload => {
             const jobs: Promise<void>[] = [];
+            const resolverData = {
+              root,
+              args,
+              context,
+              info,
+              env: typeof process !== 'undefined' ? process.env : {},
+            };
             for (const pub of publishArgs) {
-              const job = pubsub.publish(pub.pubsubTopic, payload);
+              const topic = toPubSubTopicKey(
+                stringInterpolator.parse(pub.pubsubTopic, resolverData),
+              );
+              if (topic === undefined) {
+                continue;
+              }
+              const published = pub.selection
+                ? applyPubSubSelection(pub.selection, payload, {
+                    args,
+                    context,
+                    env: resolverData.env,
+                  })
+                : payload;
+              const job = pubsub.publish(topic, published);
               if (isPromise(job)) {
                 jobs.push(job);
               }

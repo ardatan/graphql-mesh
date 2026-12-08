@@ -1324,6 +1324,14 @@
         "sourceFieldName": {
           "type": "string"
         },
+        "subgraph": {
+          "type": "string",
+          "description": "Alias of sourceName (preferred short form for @resolveTo)."
+        },
+        "coordinate": {
+          "type": "string",
+          "description": "Schema coordinate Type.field; alias of sourceTypeName + sourceFieldName."
+        },
         "sourceSelectionSet": {
           "type": "string"
         },
@@ -1333,6 +1341,11 @@
         "sourceArgs": {
           "type": "object",
           "properties": {}
+        },
+        "args": {
+          "type": "object",
+          "properties": {},
+          "description": "Alias of sourceArgs (preferred short form for @resolveTo)."
         },
         "targetTypeName": {
           "type": "string"
@@ -1349,13 +1362,7 @@
           "description": "If return types don't match,\nyou can specify a result type to apply inline fragment"
         }
       },
-      "required": [
-        "sourceName",
-        "sourceTypeName",
-        "sourceFieldName",
-        "targetTypeName",
-        "targetFieldName"
-      ]
+      "required": ["targetTypeName", "targetFieldName"]
     },
     "AdditionalStitchingBatchResolverObject": {
       "additionalProperties": false,
@@ -1370,6 +1377,14 @@
         },
         "sourceFieldName": {
           "type": "string"
+        },
+        "subgraph": {
+          "type": "string",
+          "description": "Alias of sourceName (preferred short form for @resolveTo)."
+        },
+        "coordinate": {
+          "type": "string",
+          "description": "Schema coordinate Type.field; alias of sourceTypeName + sourceFieldName."
         },
         "sourceSelectionSet": {
           "type": "string"
@@ -1406,15 +1421,7 @@
           "description": "If return types don't match,\nyou can specify a result type to apply inline fragment"
         }
       },
-      "required": [
-        "sourceName",
-        "sourceTypeName",
-        "sourceFieldName",
-        "keyField",
-        "keysArg",
-        "targetTypeName",
-        "targetFieldName"
-      ]
+      "required": ["keyField", "keysArg", "targetTypeName", "targetFieldName"]
     },
     "AdditionalSubscriptionObject": {
       "additionalProperties": false,
@@ -1431,6 +1438,9 @@
           "type": "string"
         },
         "result": {
+          "type": "string"
+        },
+        "selection": {
           "type": "string"
         },
         "filterBy": {

@@ -1,4 +1,10 @@
-import { applySelection, type JSONSelectionExtras } from '../src/index.js';
+import {
+  applyPubSubSelection,
+  applySelection,
+  pubSubSelectionExtras,
+  toPubSubTopicKey,
+  type JSONSelectionExtras,
+} from '../src/index.js';
 
 function extrasWithArgs(args: Record<string, any> = {}): JSONSelectionExtras {
   return {
@@ -144,6 +150,66 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
 
   it('rewrites element @ inside ordinary lit arrays (not match arms)', () => {
     expect(applySelection('$.items->map(@->[@])', { items: [7] }, extras)).toEqual([[7]]);
+  });
+
+  it('keeps $ as the enclosing root inside map and filter args', () => {
+    const payload = {
+      title: 'root-title',
+      items: [{ name: 'a' }, { name: 'b' }],
+      users: [{ active: true }, { active: false }],
+    };
+    expect(applySelection('$.items->map({ n: @.name, t: $.title })', payload, extras)).toEqual([
+      { n: 'a', t: 'root-title' },
+      { n: 'b', t: 'root-title' },
+    ]);
+    expect(applySelection('$.items->map($.title)', payload, extras)).toEqual([
+      'root-title',
+      'root-title',
+    ]);
+    expect(applySelection('$.users->filter($.title)', payload, extras)).toEqual([
+      { active: true },
+      { active: false },
+    ]);
+    expect(applySelection('$.users->filter(@.active)', payload, extras)).toEqual([
+      { active: true },
+    ]);
+    // `$(@.…)` and `@["…"]` must resolve against the bound element, not as literals.
+    expect(applySelection('$.items->map($(@.name))', payload, extras)).toEqual(['a', 'b']);
+    expect(applySelection('$.users->filter(@["active"])', payload, extras)).toEqual([
+      { active: true },
+    ]);
+    expect(
+      applySelection(
+        '$.items->map(@.code->match([200, @.name]))',
+        { items: [{ code: 200, name: 'ok' }] },
+        extras,
+      ),
+    ).toEqual(['ok']);
+    // `@.path` match keys compare against the left value; bare `@` stays the fallback.
+    expect(
+      applySelection(
+        '$.items->map(@.code->match([@.expected, "yes"], [@, "no"]))',
+        {
+          items: [
+            { code: 1, expected: 1 },
+            { code: 2, expected: 9 },
+          ],
+        },
+        extras,
+      ),
+    ).toEqual(['yes', 'no']);
+    expect(
+      applySelection(
+        '$.items->filter(@.code->match([@.expected, true], [@, false]))',
+        {
+          items: [
+            { code: 1, expected: 1 },
+            { code: 2, expected: 9 },
+          ],
+        },
+        extras,
+      ),
+    ).toEqual([{ code: 1, expected: 1 }]);
   });
 
   it('struct union field0 is false when reply has no success field', () => {
@@ -359,5 +425,31 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
 
   it("single-quoted ')' after ?! does not hide ->size", () => {
     expect(applySelection("$($.missing ?! ')')->size", {}, extras)).toBe(1);
+  });
+});
+
+describe('toPubSubTopicKey', () => {
+  it('joins header value lists like embedded interpolation', () => {
+    expect(toPubSubTopicKey('plain')).toBe('plain');
+    expect(toPubSubTopicKey(['acme', 'beta'])).toBe('acme, beta');
+    expect(toPubSubTopicKey(null)).toBe('');
+    expect(toPubSubTopicKey('')).toBe('');
+    expect(toPubSubTopicKey({ id: 1 })).toBe('{"id":1}');
+    expect(toPubSubTopicKey(7)).toBe('7');
+  });
+
+  it('keeps unresolved undefined distinct from explicit empty string', () => {
+    expect(toPubSubTopicKey(undefined)).toBeUndefined();
+  });
+});
+
+describe('applyPubSubSelection', () => {
+  it('maps payload with shared pubsub vars ($args / $this)', () => {
+    const extras = pubSubSelectionExtras({ id: '1', name: 'Lamp' }, { args: { id: '1' } });
+    expect(extras.vars?.args).toEqual({ id: '1' });
+    expect(extras.vars?.thisValue).toEqual({ id: '1', name: 'Lamp' });
+    expect(
+      applyPubSubSelection('{ id title: name }', { id: '1', name: 'Lamp' }, { args: { id: '1' } }),
+    ).toEqual({ id: '1', title: 'Lamp' });
   });
 });

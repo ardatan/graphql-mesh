@@ -21,7 +21,8 @@ import {
   FEDERATION_LOOKUP_DIRECTIVES_SDL,
   importFederationLookupDirectives,
   MESH_SUPPORTED_SPEC_VERSIONS,
-  TRANSPORT_DIRECTIVE_SDL,
+  TRANSPORT_DIRECTIVE_DEF,
+  TRANSPORT_DIRECTIVE_DEF_WITHOUT_OPTIONS_SCALAR,
   validateMeshDirectives,
 } from '@graphql-mesh/utils';
 import { stitchingDirectives } from '@graphql-tools/stitching-directives';
@@ -59,6 +60,7 @@ import {
 import { validateFederationLookupDirectives } from './validate-federation-lookup.js';
 import {
   assertValidTransportArgs,
+  ensureMeshDirectiveCompanionScalars,
   validateAnnotatedSubgraphs,
   validateSupergraphSdl,
 } from './validate/index.js';
@@ -934,10 +936,12 @@ export function getAnnotatedSubgraphs(
         const hasTransportOptions = subgraphAST.definitions.some(
           d => d.kind === 'ScalarTypeDefinition' && d.name.value === 'TransportOptions',
         );
-        const transportSdl = hasTransportOptions
-          ? TRANSPORT_DIRECTIVE_SDL.replace(/^\s*scalar TransportOptions\s*/m, '')
-          : TRANSPORT_DIRECTIVE_SDL;
-        subgraphAST = concatAST([subgraphAST, parse(transportSdl, { noLocation: true })]);
+        subgraphAST = concatAST([
+          subgraphAST,
+          hasTransportOptions
+            ? TRANSPORT_DIRECTIVE_DEF_WITHOUT_OPTIONS_SCALAR
+            : TRANSPORT_DIRECTIVE_DEF,
+        ]);
       }
     }
 
@@ -1111,7 +1115,7 @@ export function composeAnnotatedSubgraphs(
       annotatedSubgraphs,
     };
   }
-  const finalSupergraphSdl = cacheTagStamped.supergraphSdl;
+  const finalSupergraphSdl = ensureMeshDirectiveCompanionScalars(cacheTagStamped.supergraphSdl);
   // Run shared post-composition validation (@merge, @resolveTo, native @lookup/@is/@internal).
   const supergraphValidationErrors = options.skipSupergraphValidation
     ? []

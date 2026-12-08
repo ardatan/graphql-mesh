@@ -1,3 +1,4 @@
+import { TRANSPORT_DIRECTIVE_SDL } from '@graphql-mesh/utils';
 import { finalizeMeshJoinDirectives } from '../src/mesh-join-supergraph.js';
 import { compactGql } from './compactGql.js';
 
@@ -354,14 +355,7 @@ describe('finalizeMeshJoinDirectives (GM-41)', () => {
           @join__field(graph: CALCULATOR)
       }
 
-      scalar TransportOptions
-      directive @transport(
-        subgraph: String!
-        kind: String!
-        location: String
-        headers: [[String]]
-        options: TransportOptions
-      ) repeatable on SCHEMA
+      ${TRANSPORT_DIRECTIVE_SDL}
     `;
     const out = finalizeMeshJoinDirectives(sdl);
     // Lean SG: apps are join only - `@transport` def stays for Apollo reconstitution.

@@ -55,6 +55,8 @@
     "@envelop/instrumentation": "^2.0.1",
     "@graphql-hive/logger": "^2.0.0",
     "@graphql-mesh/cross-helpers": "^0.4.18",
+    "@graphql-mesh/json-selection": "workspace:*",
+    "@graphql-mesh/string-interpolation": "workspace:*",
     "@graphql-mesh/transport-common": "workspace:*",
     "@graphql-mesh/types": "^0.107.3",
     "@graphql-mesh/utils": "^0.107.3",

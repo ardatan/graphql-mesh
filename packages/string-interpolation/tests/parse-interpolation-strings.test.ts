@@ -1,4 +1,11 @@
-import { Interpolator, stringInterpolator } from '../src/index.js';
+import {
+  getRequestHeaderValues,
+  headerValuesFromPlainObject,
+  Interpolator,
+  resolveIncomingHeaderFromContext,
+  stringInterpolator,
+  toConnectPathTemplate,
+} from '../src/index.js';
 
 describe('parseInterpolationStrings', () => {
   it('interpolates falsy values', () => {
@@ -81,6 +88,22 @@ describe('parseInterpolationStrings', () => {
     ).toBe('');
   });
 
+  it('resolves root. before this. for method chains when both exist', () => {
+    const data = {
+      root: { reference: 'Patient/1' },
+      this: { reference: 'Other/9' },
+    };
+    expect(stringInterpolator.parse('{root.reference}', data)).toBe('Patient/1');
+    expect(stringInterpolator.parse('{root.reference->split("/")->get(0)}', data)).toBe('Patient');
+  });
+
+  it('keeps arrows inside quoted keys as property lookups', () => {
+    const data = {
+      user: { 'a->b': ['x'] },
+    };
+    expect(stringInterpolator.parse('{user["a->b"]->first}', data)).toBe('x');
+  });
+
   it('supports $env and $args aliases alongside env and args', () => {
     const data = {
       env: { API_HOST: 'api.example.com', TOKEN: 'secret' },
@@ -106,6 +129,28 @@ describe('parseInterpolationStrings', () => {
     expect(stringInterpolator.parse('{$env.MISSING}', data)).toBeUndefined();
     expect(
       stringInterpolator.parse('{$env.X}', { $env: { X: 'explicit' }, env: { X: 'fallback' } }),
+    ).toBe('explicit');
+  });
+
+  it('supports $config and $batch aliases alongside config and batch', () => {
+    const data = {
+      config: { tenant: 'acme', apiKey: 'secret', nested: { key: 'val' }, 'a.b': 'bracketed' },
+      batch: { ids: ['1', '2'] },
+    };
+    expect(stringInterpolator.parse('/{$config.tenant}/items', data)).toBe('/acme/items');
+    expect(stringInterpolator.parse('/{config.tenant}/items', data)).toBe('/acme/items');
+    expect(stringInterpolator.parse('{$config.apiKey}', data)).toBe('secret');
+    expect(stringInterpolator.parse('{$config.nested.key}', data)).toBe('val');
+    expect(stringInterpolator.parse("{$config['a.b']}", data)).toBe('bracketed');
+    expect(stringInterpolator.parse('{$config}', data)).toEqual(data.config);
+    expect(stringInterpolator.parse('{$batch.ids->first}', data)).toBe('1');
+    expect(stringInterpolator.parse('{batch.ids->size}', data)).toBe(2);
+    expect(stringInterpolator.parse('{$config.MISSING}', data)).toBeUndefined();
+    expect(
+      stringInterpolator.parse('{$config.X}', {
+        $config: { X: 'explicit' },
+        config: { X: 'fallback' },
+      }),
     ).toBe('explicit');
   });
 
@@ -180,6 +225,15 @@ describe('parseInterpolationStrings', () => {
     expect(stringInterpolator.parse('{$request.headers.authorization}', legacy)).toEqual([
       'legacy-tok',
     ]);
+    // Empty Fetch Headers must not hide plain context.headers (gateway inject).
+    expect(
+      stringInterpolator.parse('{$request.headers.authorization->first}', {
+        context: {
+          request: { headers: new Headers() },
+          headers: { authorization: 'from-plain' },
+        },
+      }),
+    ).toBe('from-plain');
     expect(stringInterpolator.parse('{$request.headers.x-list}', legacy)).toEqual([
       'first',
       'second',
@@ -337,6 +391,149 @@ describe('parseInterpolationStrings', () => {
     expect(stringInterpolator.parse('{$args.missing ?? "a{b"}', data)).toBe('a{b');
     expect(stringInterpolator.parse('{$args.missing ?? {"a":1}}', data)).toEqual({ a: 1 });
 
+    // Connectors `$("…")` / `$(n)` literals in `??` RHS and Mesh `:default`.
+    expect(stringInterpolator.parse('{$args.missing ?? $("unknown")}', data)).toBe('unknown');
+    expect(stringInterpolator.parse('{$args.missing ?? $("a{b}")}', data)).toBe('a{b}');
+    expect(stringInterpolator.parse('prefix-$("Charles")-suffix', data)).toBe(
+      'prefix-Charles-suffix',
+    );
+    // Expanded `$()` contents are not re-parsed as placeholders.
+    expect(stringInterpolator.parse('prefix-$("a{b}")', { b: 'replacement' })).toBe('prefix-a{b}');
+    // A later real `{b}` must not replace `{b}` text inside an earlier `$("a{b}")`.
+    expect(stringInterpolator.parse('prefix-$("a{b}")-{b}', { b: 'replacement' })).toBe(
+      'prefix-a{b}-replacement',
+    );
+    // Inserted values that look like `$()` stay literal; only template-authored
+    // spans outside braces expand.
+    expect(stringInterpolator.parse('{$args.token}', { args: { token: '$("42")' } })).toBe(
+      '$("42")',
+    );
+    expect(stringInterpolator.parse('Bearer {$args.token}', { args: { token: '$("42")' } })).toBe(
+      'Bearer $("42")',
+    );
+    expect(stringInterpolator.parse('prefix-$("pet")', {})).toBe('prefix-pet');
+    expect(stringInterpolator.parse('{$args.missing ?? $( null ) ?? $("default")}', data)).toBe(
+      'default',
+    );
+    expect(stringInterpolator.parse('{$args.missing ?? $("9007199254740993")}', data)).toBe(
+      '9007199254740993',
+    );
+    expect(stringInterpolator.parse('{$args.missing ?? $(42)}', data)).toBe(42);
+    expect(stringInterpolator.parse('{$request.headers.missing:$(4001)}', data)).toBe(4001);
+    expect(
+      stringInterpolator.parse("{$request.headers['x-tenant']:public}", {
+        context: { headers: {} },
+      }),
+    ).toBe('public');
+
+    // Full method chains share JSONSelection `evalPath` (not only ->first/last/size).
+    // Connect queryParams methods also live here via the same evalPath / shared package.
+    expect(
+      stringInterpolator.parse('{$args.ids->joinNotNull(",")}', {
+        args: { ids: ['a', null, 'b'] },
+      }),
+    ).toBe('a,b');
+    expect(
+      stringInterpolator.parse('{$args.flag->jsonStringify()}', { args: { flag: true } }),
+    ).toBe('true');
+    expect(stringInterpolator.parse('{$args.n->toString()}', { args: { n: 7 } })).toBe('7');
+    expect(
+      stringInterpolator.parse('{$args.flag->match([true, "yes"], [@, "no"])}', {
+        args: { flag: false },
+      }),
+    ).toBe('no');
+    // `$this` method chains must use the same parent as unchained `$this` (Mesh `root`).
+    expect(
+      stringInterpolator.parse('{$this.reference}', {
+        root: { reference: 'Patient/abc' },
+        this: { reference: 'Device/xyz' },
+      }),
+    ).toBe('Patient/abc');
+    expect(
+      stringInterpolator.parse('{$this.reference->split("/")->get(0)}', {
+        root: { reference: 'Patient/abc' },
+        this: { reference: 'Device/xyz' },
+      }),
+    ).toBe('Patient');
+    // Double-quoted Connectors literals decode JSON escapes (shared with JSONSelection).
+    expect(stringInterpolator.parse('{$args.missing ?? $("a\\u0062")}', {})).toBe('ab');
+    expect(
+      stringInterpolator.parse('{$args.reference->split("/")->get(1)}', {
+        args: { reference: 'Patient/abc' },
+      }),
+    ).toBe('abc');
+    expect(
+      stringInterpolator.parse('{$args.reference->split("/")->first}', {
+        args: { reference: 'Patient/abc' },
+      }),
+    ).toBe('Patient');
+    expect(
+      stringInterpolator.parse(
+        '/{$args.reference->split("/")->get(0)}/{$args.reference->split("/")->get(1)}',
+        {
+          args: { reference: 'Patient/abc' },
+        },
+      ),
+    ).toBe('/Patient/abc');
+    // Header lookup then full remaining chain (methods with args).
+    expect(
+      stringInterpolator.parse('{$request.headers.authorization->first->split(" ")->get(1)}', {
+        context: { request: { headers: new Headers({ authorization: 'Bearer tok' }) } },
+      }),
+    ).toBe('tok');
+    // Peeled trailing ->first after evalPath on the header chain.
+    expect(
+      stringInterpolator.parse('{$request.headers.authorization->first->split(" ")->first}', {
+        context: { request: { headers: new Headers({ authorization: 'Bearer tok' }) } },
+      }),
+    ).toBe('Bearer');
+    // Hyphenated header names resolve before the method chain.
+    expect(
+      stringInterpolator.parse('{$request.headers.x-token->first->split(" ")->get(1)}', {
+        context: { request: { headers: new Headers({ 'x-token': 'Bearer tok' }) } },
+      }),
+    ).toBe('tok');
+    // Dollar-prefixed chain roots prefer `data.$args` like plain lookups.
+    expect(
+      stringInterpolator.parse('{$args.reference->split("/")->get(0)}', {
+        args: { reference: 'plain/x' },
+        $args: { reference: 'dollar/x' },
+      }),
+    ).toBe('dollar');
+    expect(
+      stringInterpolator.parse('{args.reference->split("/")->get(0)}', {
+        args: { reference: 'plain/x' },
+        $args: { reference: 'dollar/x' },
+      }),
+    ).toBe('plain');
+    // Empty preferred `$args` / `$this` still fall back per path for method chains
+    // (same as unchained `applyData` leaf lookup).
+    expect(
+      stringInterpolator.parse('{$args.reference}', {
+        $args: {},
+        args: { reference: 'Patient/abc' },
+      }),
+    ).toBe('Patient/abc');
+    expect(
+      stringInterpolator.parse('{$args.reference->split("/")->get(0)}', {
+        $args: {},
+        args: { reference: 'Patient/abc' },
+      }),
+    ).toBe('Patient');
+    expect(
+      stringInterpolator.parse('{$this.reference->split("/")->get(0)}', {
+        $this: {},
+        root: { reference: 'Patient/abc' },
+      }),
+    ).toBe('Patient');
+    // Defined preferred leaves still win over fallback roots.
+    expect(
+      stringInterpolator.parse('{$args.reference->split("/")->get(0)}', {
+        $args: { reference: 'Device/xyz' },
+        args: { reference: 'Patient/abc' },
+      }),
+    ).toBe('Device');
+
     // Legacy `:default` keeps `??` text when the colon appears first.
     expect(stringInterpolator.parse('{missing:what ?? now}', {})).toBe('what ?? now');
 
@@ -421,5 +618,36 @@ describe('parseInterpolationStrings', () => {
         args: { items: ['a', 'b'] },
       }),
     ).toBe('list=["a","b"]');
+  });
+
+  it('exports shared header lookup and Connect path-template helpers', () => {
+    expect(headerValuesFromPlainObject({ Authorization: 'Bearer x' }, 'authorization')).toEqual([
+      'Bearer x',
+    ]);
+    expect(
+      getRequestHeaderValues({ context: { headers: { 'x-tenant': ['a', 'b'] } } }, 'x-tenant'),
+    ).toEqual(['a', 'b']);
+    expect(
+      resolveIncomingHeaderFromContext(
+        {
+          request: { headers: new Headers({ authorization: '' }) },
+          headers: { authorization: 'from-plain' },
+        },
+        'authorization',
+      ),
+    ).toBe('from-plain');
+    // Empty plain-request header strings also fall through to context.headers.
+    expect(
+      resolveIncomingHeaderFromContext(
+        {
+          request: { headers: { authorization: '' } },
+          headers: { authorization: 'from-context' },
+        },
+        'authorization',
+      ),
+    ).toBe('from-context');
+    expect(toConnectPathTemplate('{args.id}/{root.name}/{request.headers.x}')).toBe(
+      '{$args.id}/{$this.name}/{$request.headers.x}',
+    );
   });
 });

@@ -19,6 +19,7 @@ import {
   formatEntityStubSelection,
   inferEntityRefFromParentFkNames,
 } from '@graphql-mesh/fusion-composition';
+import { toConnectPathTemplate as sharedToConnectPathTemplate } from '@graphql-mesh/string-interpolation';
 import {
   CONNECT_LINK_URL,
   ConnectDirective,
@@ -154,17 +155,50 @@ export function flushConnectSelectionPassthroughWarnings(
 
 /**
  * Mesh path templates use `{args.foo}`; Connectors use `{$args.foo}`.
+ * Re-export shared helper so existing `@omnigraph/json-schema` callers keep working.
  */
 export function toConnectPathTemplate(path: string | undefined | null): string {
-  if (path == null) {
-    return '';
+  return sharedToConnectPathTemplate(path);
+}
+
+/**
+ * Promote a whole-string dotted header template to Connect `from:`.
+ * Linear scan (no greedy regex): only a single unmodified
+ * `{$context.headers.X}` / `{$request.headers.X}` body is accepted.
+ * A `#` JSON Pointer suffix stays a `value:` template.
+ */
+export function tryPromoteIncomingHeaderFromTemplate(interpolated: string): string | undefined {
+  const prefixes = ['{$context.headers.', '{$request.headers.'] as const;
+  for (const prefix of prefixes) {
+    if (!interpolated.startsWith(prefix) || !interpolated.endsWith('}')) {
+      continue;
+    }
+    const name = interpolated.slice(prefix.length, -1);
+    if (
+      name.length === 0 ||
+      // Padded names (`authorization `) must stay `value:` so shared interpolation
+      // can trim; Connect `from:` would look up the padded name and miss.
+      name !== name.trim() ||
+      /\s/.test(name) ||
+      name.includes('[') ||
+      name.includes(']') ||
+      name.includes('{') ||
+      name.includes('}') ||
+      name.includes(':') ||
+      name.includes('|') ||
+      name.includes('->') ||
+      // Fallback operators must stay `value:` templates (Connect `from:` is a
+      // plain header name lookup and would not evaluate `??` / `?!`).
+      name.includes('??') ||
+      name.includes('?!') ||
+      // `#/0` is a JSON Pointer suffix, not part of the header name.
+      name.includes('#')
+    ) {
+      continue;
+    }
+    return name;
   }
-  return String(path)
-    .replace(/\{args\./g, '{$args.')
-    .replace(/\{root\./g, '{$this.')
-    .replace(/\{this\./g, '{$this.')
-    .replace(/\{env\./g, '{$env.')
-    .replace(/\{context\./g, '{$context.');
+  return undefined;
 }
 
 /**
@@ -511,10 +545,11 @@ export function headersToConnectMappings(
   const mapped: Array<{ name: string; value?: string; from?: string }> = [];
   for (const [name, value] of entries) {
     const interpolated = toConnectPathTemplate(String(value));
-    // `{context.headers.X}` style -> from: "X" when possible
-    const fromMatch = interpolated.match(/^\{\$context\.headers\.(.+)\}$/);
-    if (fromMatch) {
-      mapped.push({ name, from: fromMatch[1] });
+    // Single unmodified `{$context.headers.X}` / `{$request.headers.X}` -> from: "X".
+    // Compound templates, brackets, arrows, `:default`, and `|modifier` stay as value:.
+    const fromHeader = tryPromoteIncomingHeaderFromTemplate(interpolated);
+    if (fromHeader != null) {
+      mapped.push({ name, from: fromHeader });
       continue;
     }
     if (isDefaultJsonHttpHeader(name, interpolated)) {

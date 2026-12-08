@@ -7,6 +7,7 @@ import {
   type DirectiveNode,
   type DocumentNode,
 } from 'graphql';
+import { TRANSPORT_DIRECTIVE_SDL } from '@graphql-mesh/utils';
 import {
   composeAnnotatedSubgraphs,
   composeSubgraphs,
@@ -401,14 +402,7 @@ describe('Federation Connectors composition', () => {
       }
 
       directive @link(url: String!, import: [String]) repeatable on SCHEMA
-      directive @transport(
-        subgraph: String!
-        kind: String!
-        location: String
-        headers: [[String]]
-        options: TransportOptions
-      ) repeatable on SCHEMA
-      scalar TransportOptions
+      ${TRANSPORT_DIRECTIVE_SDL}
 
       directive @node(subgraph: String, labels: [String!]) on OBJECT
       directive @alias(subgraph: String, property: String!) on FIELD_DEFINITION
@@ -505,14 +499,7 @@ describe('Federation Connectors composition', () => {
       }
 
       directive @link(url: String!, import: [String]) repeatable on SCHEMA
-      directive @transport(
-        subgraph: String!
-        kind: String!
-        location: String
-        headers: [[String]]
-        options: TransportOptions
-      ) repeatable on SCHEMA
-      scalar TransportOptions
+      ${TRANSPORT_DIRECTIVE_SDL}
 
       directive @node(subgraph: String, labels: [String!]) on OBJECT
       directive @relationshipProperties(subgraph: String) on OBJECT
@@ -569,14 +556,7 @@ describe('Federation Connectors composition', () => {
         query: Query
       }
 
-      directive @transport(
-        subgraph: String!
-        kind: String!
-        location: String
-        headers: [[String]]
-        options: TransportOptions
-      ) repeatable on SCHEMA
-      scalar TransportOptions
+      ${TRANSPORT_DIRECTIVE_SDL}
 
       directive @node(idField: String) on OBJECT
 
@@ -625,14 +605,7 @@ describe('Federation Connectors composition', () => {
       }
 
       directive @link(url: String!, import: [String]) repeatable on SCHEMA
-      directive @transport(
-        subgraph: String!
-        kind: String!
-        location: String
-        headers: [[String]]
-        options: TransportOptions
-      ) repeatable on SCHEMA
-      scalar TransportOptions
+      ${TRANSPORT_DIRECTIVE_SDL}
 
       directive @node(subgraph: String, labels: [String!]) on OBJECT
       directive @plural(subgraph: String, value: String!) on OBJECT
@@ -696,14 +669,7 @@ describe('Federation Connectors composition', () => {
       }
 
       directive @link(url: String!, import: [String]) repeatable on SCHEMA
-      directive @transport(
-        subgraph: String!
-        kind: String!
-        location: String
-        headers: [[String]]
-        options: TransportOptions
-      ) repeatable on SCHEMA
-      scalar TransportOptions
+      ${TRANSPORT_DIRECTIVE_SDL}
 
       directive @node(subgraph: String, labels: [String!]) on OBJECT
       directive @relationshipProperties(subgraph: String) on OBJECT

@@ -1,3 +1,4 @@
+import { normalizeResolveToArgs } from './resolve-to-normalize.js';
 import { checkOptionalString, isNonEmptyString, isPlainObject } from './validator-helpers.js';
 import type { MeshDirectiveFailFn } from './validator-helpers.js';
 
@@ -111,6 +112,8 @@ export function validateResolveToSyntaxArgs(
     'sourceName',
     'sourceTypeName',
     'sourceFieldName',
+    'subgraph',
+    'coordinate',
     'sourceSelectionSet',
     'keyField',
     'keysArg',
@@ -118,15 +121,22 @@ export function validateResolveToSyntaxArgs(
     'pubsubTopic',
     'filterBy',
     'result',
+    'resultSelection',
     'resultType',
   ]) {
     checkOptionalString(rawArgs, 'resolveTo', field, coordinate, fail);
   }
-  for (const field of ['sourceArgs', 'additionalArgs']) {
+  for (const field of ['sourceArgs', 'additionalArgs', 'args']) {
     const val = rawArgs[field];
-    if (val != null && !isPlainObject(val)) {
-      fail(`@resolveTo.${field} must be an object on ${coordinate}`, 'resolveTo');
+    if (val != null && !isPlainObject(val) && typeof val !== 'string') {
+      fail(
+        `@resolveTo.${field} must be a JSONSelection string or object on ${coordinate}`,
+        'resolveTo',
+      );
     }
+  }
+  for (const msg of normalizeResolveToArgs(rawArgs, coordinate).errors) {
+    fail(msg, 'resolveTo');
   }
 }
 
@@ -147,6 +157,7 @@ export function validatePubSubArgs(
     );
   }
   checkOptionalString(rawArgs, directive, 'subgraph', coordinate, fail);
+  checkOptionalString(rawArgs, directive, 'selection', coordinate, fail);
   if (directive === 'pubsubOperation') {
     checkOptionalString(rawArgs, directive, 'filterBy', coordinate, fail);
     checkOptionalString(rawArgs, directive, 'result', coordinate, fail);

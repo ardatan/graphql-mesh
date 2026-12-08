@@ -3,53 +3,77 @@
  * and string-interpolation arrow helpers.
  */
 
+import { applyArrowMethod, hasArrowMethod, type ArrowMethodContext } from './arrow-methods.js';
 import { applyFallbackOperator, splitFallbackOperator } from './fallback-operators.js';
 import type { JSONSelectionExtras, JSONSelectionVars } from './types.js';
 
 export function evalConnectorsVarExpr(expr: string, vars: JSONSelectionVars): any {
   const trimmed = expr.trim();
-  if (trimmed.startsWith('$(') && trimmed.endsWith(')')) {
-    try {
-      return JSON.parse(trimmed.slice(2, -1));
-    } catch {
-      return trimmed.slice(2, -1);
+  // Only a complete `$()` literal (balanced paren is the whole expr). Chains such as
+  // `$("mesh")->jsonStringify()` must fall through to method handling.
+  if (trimmed.startsWith('$(')) {
+    const closed = findBalancedParenClose(trimmed, 1);
+    if (closed === trimmed.length - 1) {
+      try {
+        return JSON.parse(trimmed.slice(2, -1));
+      } catch {
+        return trimmed.slice(2, -1);
+      }
     }
   }
-  // Linear method split (not nested-quantifier regex) - CodeQL js/polynomial-redos.
-  // Only `->method(...)` with parentheses (same as the previous regex).
-  const methodCall = splitConnectorsMethodCall(trimmed);
-  if (methodCall) {
-    const afterMethod = trimmed.slice(methodCall.left.length + 2 + methodCall.method.length);
-    if (afterMethod.startsWith('(') && afterMethod.endsWith(')')) {
-      const left = evalConnectorsVarExpr(methodCall.left.trim(), vars);
-      const method = methodCall.method;
-      const rawArgs = methodCall.args.trim();
-      if (method === 'match') {
-        // Prefer `$args`/`$this` lookup for match-arm values (e.g. `[@, $args.agent]`).
-        // Do not use `thisValue || args` - an empty `{}` thisValue is truthy and hides args.
-        return evalMatchMethod(left, rawArgs, vars.thisValue ?? {}, {}, vars);
-      }
-      if (method === 'get') {
-        return evalGetMethod(left, rawArgs);
-      }
-      if (method === 'joinNotNull') {
-        if (!Array.isArray(left)) return left;
-        const sepMatch = rawArgs.match(/^["'](.*)["']$/);
-        const sep = sepMatch ? sepMatch[1] : ',';
-        return left.filter(v => v != null).join(sep);
-      }
-      if (method === 'jsonStringify') {
-        return JSON.stringify(left);
-      }
-      if (method === 'toString') {
-        return left == null ? '' : String(left);
-      }
-    }
+  // Method chains share `evalPath` (match / get / joinNotNull / jsonStringify / toString / …).
+  // `$` / `$.x` in match arms use the same root as the left operand (`$args…` -> args,
+  // `$this…` -> thisValue).
+  if (splitConnectorsMethodCall(trimmed)) {
+    const root = trimmed.startsWith('$args')
+      ? (vars.args ?? {})
+      : trimmed.startsWith('$this')
+        ? (vars.thisValue ?? {})
+        : (vars.thisValue ?? vars.args ?? {});
+    return evalPath(trimmed, root, { vars });
   }
   if (trimmed.startsWith('$')) {
     return lookupVar(trimmed, vars);
   }
   return trimmed;
+}
+
+/**
+ * Unbraced Connectors / queryParams expression entry:
+ * `$args.x`, `$args.ids->joinNotNull(",")`, `$("lit")`, or a quoted/bare static literal.
+ * Braced Mesh templates (`{$args.x}`) stay with string-interpolation / Connect resolveTemplate.
+ */
+export function evalConnectorsExpr(expr: string, vars: JSONSelectionVars): any {
+  const trimmed = expr.trim();
+  if (trimmed.startsWith('$')) {
+    return evalConnectorsVarExpr(trimmed, vars);
+  }
+  // Leading quoted literal with one or more methods: `"mesh"->toString()->jsonStringify()`.
+  // Do not use last-arrow split here; that would leave `"mesh"->toString()` as the left
+  // operand and fail the quote check. Wrap only the leading literal in `$()`.
+  if (trimmed.startsWith('"') || trimmed.startsWith("'")) {
+    const quote = trimmed[0];
+    let i = 1;
+    while (i < trimmed.length) {
+      if (trimmed[i] === '\\' && i + 1 < trimmed.length) {
+        i += 2;
+        continue;
+      }
+      if (trimmed[i] === quote) {
+        break;
+      }
+      i++;
+    }
+    if (i < trimmed.length) {
+      const lit = trimmed.slice(0, i + 1);
+      // Allow `"mesh" ->jsonStringify()` (space before the first arrow).
+      const rest = trimmed.slice(i + 1).trimStart();
+      if (rest.startsWith('->')) {
+        return evalConnectorsVarExpr(`$(${lit})${rest}`, vars);
+      }
+    }
+  }
+  return trimmed.replace(/^["']|["']$/g, '');
 }
 
 export function lookupVar(path: string, vars: JSONSelectionVars): any {
@@ -210,13 +234,15 @@ function hasNonEmptyBraceBlock(s: string): boolean {
 
 export function evalPath(path: string, root: any, extras: JSONSelectionExtras): any {
   if (path === '$' || path === '$root') return root;
+  if (path === '@') return extras.at;
   if (path === '$status') return extras.status;
   // Bare `$args.x` / `$this.y` (no `->method`) - look up via vars. Method chains like
   // `$args.ids->first` fall through so `first`/`map`/`filter` handlers below still run;
-  // their left operand then hits this branch.
+  // their left operand then hits this branch. Ignore `->` inside quoted keys
+  // (`$args.input["a->b"]`) so those still resolve via vars.
   if (
     extras.vars &&
-    !path.includes('->') &&
+    !splitConnectorsMethodCall(path) &&
     /^\$args\b|^\$this\b|^\$env\b|^\$context\b|^\$batch\b|^\$config\b/.test(path)
   ) {
     return evalConnectorsVarExpr(path, extras.vars);
@@ -243,134 +269,26 @@ export function evalPath(path: string, root: any, extras: JSONSelectionExtras): 
     const left = evalPath(methodCall.left.trim(), root, extras);
     const method = methodCall.method;
     const rawArgs = methodCall.args.trim();
-    if (method === 'first') {
-      return Array.isArray(left) ? left[0] : left;
+    // All Connectors arrow methods share one registry (see arrow-methods.ts).
+    if (hasArrowMethod(method)) {
+      const ctx: ArrowMethodContext = {
+        root,
+        extras,
+        evalPath,
+        evalAtBoundExpr,
+        evalMatchMethod,
+        evalGetMethod,
+        evalConnectorsLitExpr,
+        parseConnectorsLiteralArg,
+        splitConnectorsLitItems,
+      };
+      return applyArrowMethod(method, left, rawArgs, ctx);
     }
-    if (method === 'size') {
-      if (Array.isArray(left)) return left.length;
-      if (left && typeof left === 'object') return Object.keys(left).length;
-      if (typeof left === 'string') return left.length;
-      return 0;
-    }
-    if (method === 'slice') {
-      if (!Array.isArray(left) && typeof left !== 'string') return left;
-      const parts = rawArgs.split(',').map(s => s.trim());
-      const start = parts[0] ? Number(parts[0]) : 0;
-      const end = parts[1] != null && parts[1] !== '' ? Number(parts[1]) : undefined;
-      return (left as any).slice(start, end);
-    }
-    // Apollo Connectors string `->split(sep, limit?)` (Router 2.15+ / connect mapping).
-    if (method === 'split') {
-      if (typeof left !== 'string') return left;
-      // Keep quoted commas inside the separator (`","`) via lit-aware split.
-      const parts = splitConnectorsLitItems(rawArgs);
-      const sep = String(parseConnectorsLiteralArg(parts[0] ?? '""'));
-      const limit =
-        parts[1] != null && parts[1] !== ''
-          ? Number(parseConnectorsLiteralArg(parts[1]))
-          : undefined;
-      return Number.isFinite(limit) ? left.split(sep, limit) : left.split(sep);
-    }
-    if (method === 'match') {
-      return evalMatchMethod(left, rawArgs, root, extras);
-    }
-    if (method === 'get') {
-      return evalGetMethod(left, rawArgs);
-    }
-    // Object → `[{ key, value }, …]` (Apollo Connectors; replaces Mesh `@dictionary`).
-    if (method === 'entries') {
-      if (left == null || typeof left !== 'object' || Array.isArray(left)) return [];
-      return Object.keys(left).map(key => ({ key, value: left[key] }));
-    }
-    // Keep list elements for which `expr` is truthy (`@.key->ne("fixed")`).
-    if (method === 'filter') {
-      if (!Array.isArray(left)) return left;
-      const elementExpr = rawArgs.trim();
-      return left.filter(item => {
-        if (elementExpr === '@') return Boolean(item);
-        if (elementExpr.startsWith('@')) {
-          return Boolean(evalPath(rewriteAtToDollar(elementExpr), item, extras));
-        }
-        return Boolean(evalPath(elementExpr, item, extras));
-      });
-    }
-    if (method === 'ne') {
-      const right = parseConnectorsLiteralArg(rawArgs);
-      // Connectors None/null: treat null and undefined as equal for `ne(null)`.
-      if (right === null) return left != null;
-      return left !== right;
-    }
-    if (method === 'eq') {
-      const right = parseConnectorsLiteralArg(rawArgs);
-      if (right === null) return left == null;
-      return left === right;
-    }
-    // `$obj->has("0")` - Mesh helper (Apollo `has` is still future/non-public).
-    if (method === 'has') {
-      if (left == null || typeof left !== 'object') return false;
-      const key = String(parseConnectorsLiteralArg(rawArgs));
-      return Object.prototype.hasOwnProperty.call(left, key) || key in (left as object);
-    }
-    // `$->eq(2)->and($->get(4)->get("0")->ne(null))` - combine booleans; arg eval against root.
-    if (method === 'and') {
-      let arg = rawArgs.trim();
-      if (arg.startsWith('(') && arg.endsWith(')')) {
-        arg = arg.slice(1, -1).trim();
-      }
-      return Boolean(left) && Boolean(evalPath(arg, root, extras));
-    }
-    // `$arr->contains("0")` - Apollo-public membership check.
-    if (method === 'contains') {
-      if (!Array.isArray(left)) return false;
-      return left.includes(parseConnectorsLiteralArg(rawArgs));
-    }
-    // `$->map(@->match(...))` / `$->map(@.id)` / `$->map(@->{ ... })` - element transform.
-    // Nested maps: outer `rewriteAtToDollar` turns inner `@->{…}` into `$->{…}`; accept both.
-    if (method === 'map') {
-      if (!Array.isArray(left)) return left;
-      const elementExpr = rawArgs.trim();
-      return left.map(item => {
-        if (elementExpr === '@' || elementExpr === '$') return item;
-        if (
-          elementExpr.startsWith('@') ||
-          elementExpr.startsWith('$->{') ||
-          elementExpr.startsWith('$->[')
-        ) {
-          const afterSigil = elementExpr.slice(1);
-          // `@->{ ... }` / `$->{ ... }` / `@->[ ... ]` - lit with element as root.
-          if (afterSigil.startsWith('->{') || afterSigil.startsWith('->[')) {
-            const lit = afterSigil.slice(2);
-            return evalConnectorsLitExpr(rewriteAtToDollar(lit), item, extras);
-          }
-          if (afterSigil.startsWith('{') || afterSigil.startsWith('[')) {
-            return evalConnectorsLitExpr(rewriteAtToDollar(afterSigil), item, extras);
-          }
-          // `@->match(...)` / `@.id` - treat `@` as the element root.
-          return evalPath(rewriteAtToDollar(elementExpr), item, extras);
-        }
-        return evalPath(elementExpr, item, extras);
-      });
-    }
-    if (method === 'joinNotNull') {
-      if (!Array.isArray(left)) return left;
-      const sepMatch = rawArgs.match(/^["'](.*)["']$/);
-      const sep = sepMatch ? sepMatch[1] : ',';
-      return left.filter(v => v != null).join(sep);
-    }
-    // `$([a, b])->concat($args.ids)` - append array elements (TJSON list/set envelopes).
-    // Prefer over LitArray `...` spreads (Apollo LitArray grammar has no spread).
-    if (method === 'concat') {
-      const right = evalConnectorsLitExpr(rawArgs.trim(), root, extras);
-      const leftArr = Array.isArray(left) ? left : left == null ? [] : [left];
-      const rightArr = Array.isArray(right) ? right : right == null ? [] : [right];
-      return leftArr.concat(rightArr);
-    }
-    if (method === 'jsonStringify') {
-      return JSON.stringify(left);
-    }
-    if (method === 'toString') {
-      return left == null ? '' : String(left);
-    }
+  }
+  // `@.id` / `@["k"]` - property walk from the method-bound `@` value.
+  if (path.startsWith('@.') || path.startsWith('@[')) {
+    if (extras.at === undefined) return undefined;
+    return evalPath(`$${path.slice(1)}`, extras.at, extras);
   }
   // `$["TLSv1.3"]` / `$.foo["bar"]` - bracket keys (dots / reserved chars in JSON names).
   if (/^\$(\.|\[)/.test(path) || path === '$') {
@@ -398,64 +316,35 @@ export function evalPath(path: string, root: any, extras: JSONSelectionExtras): 
 }
 
 /**
- * Rewrite `@` / `@.x` element aliases to `$` / `$.x` for lit/path eval against the item.
- * Leaves `@` inside quoted strings alone (e.g. emails).
- * Preserves bare `@` match / pass-through wildcards in list arms (`[@, "other"]`, `[@, @]`).
+ * Evaluate a `->map` / `->filter` argument with `@` bound to `at` and `$` as the
+ * enclosing selection root (unchanged). Lit forms `@->{…}` / `@{…}` build from `$`.
  */
-function rewriteAtToDollar(expr: string): string {
-  let out = '';
-  let i = 0;
-  while (i < expr.length) {
-    const c = expr[i];
-    if (c === '"' || c === "'") {
-      const q = c;
-      out += c;
-      i++;
-      while (i < expr.length && expr[i] !== q) {
-        if (expr[i] === '\\') {
-          out += expr[i++];
-          if (i < expr.length) out += expr[i++];
-          continue;
-        }
-        out += expr[i++];
-      }
-      if (i < expr.length) out += expr[i++];
-      continue;
-    }
-    if (c === '@' && expr[i + 1] === '.') {
-      out += '$.';
-      i += 2;
-      continue;
-    }
-    if (c === '@' && expr[i + 1] === '-' && expr[i + 2] === '>') {
-      out += '$->';
-      i += 3;
-      continue;
-    }
-    if (c === '@') {
-      // Preserve bare `@` only in real match arms (`[@, "other"]`, `[@, @]`), not
-      // ordinary lit arrays like `[@]` / `@->[@]` where `@` is the element root.
-      let prev = out.length - 1;
-      while (prev >= 0 && /\s/.test(out[prev])) prev--;
-      let next = i + 1;
-      while (next < expr.length && /\s/.test(expr[next])) next++;
-      const prevCh = prev >= 0 ? out[prev] : '';
-      const nextCh = next < expr.length ? expr[next] : '';
-      const matchArmFirst = prevCh === '[' && nextCh === ',';
-      const matchArmRest = prevCh === ',' && (nextCh === ',' || nextCh === ']' || nextCh === '');
-      if (matchArmFirst || matchArmRest) {
-        out += '@';
-        i++;
-        continue;
-      }
-      out += '$';
-      i++;
-      continue;
-    }
-    out += c;
-    i++;
+function evalAtBoundExpr(expr: string, root: any, at: any, extras: JSONSelectionExtras): any {
+  const boundExtras: JSONSelectionExtras = { ...extras, at };
+  const trimmed = expr.trim();
+  if (trimmed === '@') return at;
+  if (trimmed === '$' || trimmed === '$root') return root;
+  if (trimmed.startsWith('@->{') || trimmed.startsWith('@->[')) {
+    return evalConnectorsLitExpr(trimmed.slice(3), root, boundExtras);
   }
-  return out;
+  if (trimmed.startsWith('@{')) {
+    return evalConnectorsLitExpr(trimmed.slice(1), root, boundExtras);
+  }
+  // `@["k"]` / `@['k']` / `@[0]` are property walks on `at`, not LitArray.
+  if (/^@\[(\d+|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\]/.test(trimmed)) {
+    return evalPath(trimmed, root, boundExtras);
+  }
+  if (trimmed.startsWith('@[')) {
+    return evalConnectorsLitExpr(trimmed.slice(1), root, boundExtras);
+  }
+  // Legacy rewritten nested-map form still accepted as an `@`-bound lit.
+  if (trimmed.startsWith('$->{') || trimmed.startsWith('$->[')) {
+    return evalConnectorsLitExpr(trimmed.slice(3), root, boundExtras);
+  }
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    return evalConnectorsLitExpr(trimmed, root, boundExtras);
+  }
+  return evalPath(trimmed, root, boundExtras);
 }
 
 /** Index of the `)` that closes `s[openIdx]` (`(`), or -1. */
@@ -508,7 +397,13 @@ function evalConnectorsDollarParen(inner: string, root: any, extras: JSONSelecti
       /* fall through */
     }
   }
-  if (trimmed.startsWith('$') || trimmed.includes('->') || /^[A-Za-z_]/.test(trimmed)) {
+  // `@.x` / `@[…]` need the map/filter `extras.at` binding (not returned as text).
+  if (
+    trimmed.startsWith('$') ||
+    trimmed.startsWith('@') ||
+    trimmed.includes('->') ||
+    /^[A-Za-z_]/.test(trimmed)
+  ) {
     return evalPath(trimmed, root, extras);
   }
   // Single-quoted literals are not JSON; still treat `'x'` / `"x"` as string values
@@ -550,7 +445,12 @@ function evalConnectorsLitExpr(expr: string, root: any, extras: JSONSelectionExt
       return evalPath(trimmed, root, extras);
     }
   }
-  if (trimmed.startsWith('$') || trimmed.includes('->')) {
+  if (
+    trimmed === '@' ||
+    trimmed.startsWith('@') ||
+    trimmed.startsWith('$') ||
+    trimmed.includes('->')
+  ) {
     return evalPath(trimmed, root, extras);
   }
   if (/^-?\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);
@@ -803,16 +703,17 @@ export function evalMatchMethod(
   let fallback: any;
   for (const group of groups) {
     const inner = group.slice(1, -1).trim();
-    // [@, value] default arm - `[@, @]` means pass through the unmatched left value.
-    if (inner.startsWith('@')) {
-      const comma = findTopLevelComma(inner);
+    const comma = findTopLevelComma(inner);
+    // [@, value] default arm only for bare `@` (`[@, @]` passes through left).
+    // `@.path` / `@[…]` are normal match keys against the map/filter element.
+    const keyRaw = comma >= 0 ? inner.slice(0, comma).trim() : inner.trim();
+    if (keyRaw === '@') {
       const valueRaw = comma >= 0 ? inner.slice(comma + 1).trim() : 'null';
       fallback = valueRaw === '@' ? left : parseMatchValue(valueRaw, root, extras, vars);
       continue;
     }
-    const comma = findTopLevelComma(inner);
     if (comma < 0) continue;
-    const key = parseMatchValue(inner.slice(0, comma).trim(), root, extras, vars);
+    const key = parseMatchValue(keyRaw, root, extras, vars);
     const value = parseMatchValue(inner.slice(comma + 1).trim(), root, extras, vars);
     if (Object.is(key, left) || key === left || String(key) === String(left)) {
       return value;
@@ -867,7 +768,8 @@ function parseMatchValue(
   if (vars && /^\$args\b|^\$this\b|^\$env\b|^\$context\b|^\$batch\b|^\$config\b/.test(raw)) {
     return evalConnectorsVarExpr(raw, vars);
   }
-  if (raw.startsWith('$') || raw.includes('->')) {
+  // `@.path` / `@[…]` resolve against map/filter `extras.at` (legacy rewrite used `$.`).
+  if (raw.startsWith('@') || raw.startsWith('$') || raw.includes('->')) {
     return evalPath(raw, root, extras);
   }
   try {
@@ -877,9 +779,32 @@ function parseMatchValue(
   }
 }
 
+/** Own `length` for array-likes, bypassing Proxy get traps that project a `length` field. */
+function arrayLikeLength(value: unknown): number | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const desc = Object.getOwnPropertyDescriptor(value, 'length');
+  if (desc && typeof desc.value === 'number') {
+    return desc.value;
+  }
+  let n = 0;
+  while (Object.prototype.hasOwnProperty.call(value, n)) {
+    n++;
+  }
+  return n;
+}
+
 function evalSubSelection(selection: string, root: any, extras: JSONSelectionExtras): any {
   if (Array.isArray(root)) {
-    return root.map(item => evalSubSelection(selection, item, extras));
+    // Index walk + own length so Proxies that project parent `map`/`length`
+    // fields (e.g. stitch `$batch`) do not break whole-array sub-selections.
+    const n = arrayLikeLength(root) ?? 0;
+    const out: any[] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      out[i] = evalSubSelection(selection, root[i], extras);
+    }
+    return out;
   }
   const tokens = tokenizeSelection(selection);
   // Apollo: a lone path root like `$.products { id }` is the field value itself,

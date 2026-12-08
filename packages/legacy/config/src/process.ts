@@ -21,6 +21,7 @@ import {
   getAdditionalResolversFromTypeDefs,
   parseWithCache,
   printWithCache,
+  RESOLVE_TO_DIRECTIVE_DEF,
   resolveAdditionalResolvers,
 } from '@graphql-mesh/utils';
 import { usePersistedOperations } from '@graphql-yoga/plugin-persisted-operations';
@@ -470,38 +471,19 @@ export async function processConfig(
     const additionalResolversConfigFromTypeDefs =
       getAdditionalResolversFromTypeDefs(additionalTypeDefs);
     if (additionalResolversConfigFromTypeDefs?.length) {
-      const resolveToDirectiveDefinition = /* GraphQL */ `
-        scalar ResolveToSourceArgs
-        directive @resolveTo(
-          requiredSelectionSet: String
-          sourceName: String
-          sourceTypeName: String
-          sourceFieldName: String
-          sourceSelectionSet: String
-          sourceArgs: ResolveToSourceArgs
-          keyField: String
-          keysArg: String
-          valueKeyField: String
-          pubsubTopic: String
-          filterBy: String
-          additionalArgs: ResolveToSourceArgs
-          result: String
-          resultType: String
-        ) on FIELD_DEFINITION
-      `;
       const resolvedAdditionalResolvers = await resolveAdditionalResolvers(
         dir,
         additionalResolversConfigFromTypeDefs,
         importFn,
         pubsub,
       );
-      additionalTypeDefs.unshift(parse(resolveToDirectiveDefinition));
+      additionalTypeDefs.unshift(RESOLVE_TO_DIRECTIVE_DEF);
       additionalResolvers.push(...resolvedAdditionalResolvers);
       if (options.generateCode && resolvedAdditionalResolvers.length) {
-        importCodes.add(`import { resolveAdditionalResolvers } from '@graphql-mesh/utils';`);
-        codes.add(
-          `additionalTypeDefs.unshift(parse(/* GraphQL */\`${resolveToDirectiveDefinition}\`))`,
+        importCodes.add(
+          `import { resolveAdditionalResolvers, RESOLVE_TO_DIRECTIVE_DEF } from '@graphql-mesh/utils';`,
         );
+        codes.add(`additionalTypeDefs.unshift(RESOLVE_TO_DIRECTIVE_DEF)`);
         codes.add(`const additionalResolversFromTypeDefs = await resolveAdditionalResolvers(
           baseDir,
           ${JSON.stringify(additionalResolversConfigFromTypeDefs)},

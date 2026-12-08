@@ -1,11 +1,11 @@
-import { Kind, parse, visit, type DocumentNode, type GraphQLSchema } from 'graphql';
+import { Kind, visit, type GraphQLSchema } from 'graphql';
 import { LegacyLogger, Logger } from '@graphql-hive/logger';
 import { type YamlConfig } from '@graphql-mesh/types';
-import { getInContextSDK } from '@graphql-mesh/utils';
-import { createDefaultExecutor, type SubschemaConfig } from '@graphql-tools/delegate';
+import { getInContextSDK, RESOLVE_TO_DIRECTIVE_DEF } from '@graphql-mesh/utils';
+import { type SubschemaConfig } from '@graphql-tools/delegate';
 import { getStitchedSchemaFromSupergraphSdl } from '@graphql-tools/federation';
 import { mergeTypeDefs } from '@graphql-tools/merge';
-import { getBackboneExecutorBySchema } from '@graphql-tools/stitch';
+import { getBackboneExecutorBySchema, getStitchingInfo } from '@graphql-tools/stitch';
 import { stitchingDirectives } from '@graphql-tools/stitching-directives';
 import {
   asArray,
@@ -59,28 +59,6 @@ export function isSubgraphDeferEnabled(
   }
   return false;
 }
-
-// the @resolveTo directive definition, needed when additionalTypeDefs with @resolveTo are
-// provided only at the gateway level and were never composed into the supergraph SDL
-// TODO: same definition is also present in mesh, deduplicate and use the one from mesh
-const RESOLVE_TO_DIRECTIVE_DEF: DocumentNode = parse(/* GraphQL */ `
-  scalar ResolveToSourceArgs
-  directive @resolveTo(
-    requiredSelectionSet: String
-    sourceName: String
-    sourceTypeName: String
-    sourceFieldName: String
-    sourceSelectionSet: String
-    sourceArgs: ResolveToSourceArgs
-    keyField: String
-    keysArg: String
-    pubsubTopic: String
-    filterBy: String
-    additionalArgs: ResolveToSourceArgs
-    result: String
-    resultType: String
-  ) on FIELD_DEFINITION
-`);
 
 /**
  * Merge gateway `additionalTypeDefs` that carry `@resolveTo` onto the stitch
@@ -223,18 +201,13 @@ export const handleFederationSupergraph = function ({
     }
     return subgraph;
   }
-  const overrideLabels = ((
-    executableUnifiedGraph.extensions?.stitchingInfo as
-      { overrideLabels?: ReadonlySet<string> | readonly string[] } | undefined
-  )?.overrideLabels ?? executableUnifiedGraph.extensions?.overrideLabels) as
-    Set<string> | readonly string[] | undefined;
-
   // @pubsubPublish is Mesh/fusion concern: wrap the backbone executor (do not
   // mapSchema Mutation fields - that replaces the schema and drops attach).
-  const backboneOrSchema =
-    getBackboneExecutorBySchema(executableUnifiedGraph) ??
-    createDefaultExecutor(executableUnifiedGraph);
-  const executor = wrapExecutorWithPubsubPublish(executableUnifiedGraph, backboneOrSchema);
+  // getBackboneExecutorBySchema is memoize1 and always returns an Executor.
+  const executor = wrapExecutorWithPubsubPublish(
+    executableUnifiedGraph,
+    getBackboneExecutorBySchema(executableUnifiedGraph),
+  );
 
   return {
     unifiedGraph: executableUnifiedGraph,
@@ -246,6 +219,8 @@ export const handleFederationSupergraph = function ({
     },
     getSubschema,
     subschemas,
-    overrideLabels,
+    get overrideLabels() {
+      return getStitchingInfo(executableUnifiedGraph)?.overrideLabels;
+    },
   };
 };

@@ -11,7 +11,6 @@ import {
   isUnionType,
 } from 'graphql';
 import { type Logger } from '@graphql-hive/logger';
-import type { PubSub } from '@graphql-hive/pubsub';
 import { ObjMapScalar } from '@graphql-mesh/transport-common';
 import type { MeshFetch } from '@graphql-mesh/types';
 import {
@@ -27,7 +26,6 @@ import {
   isMeshGeneratedResolveType,
   meshResolveTypeMemberKey,
 } from './getTypeResolverForAbstractType.js';
-import { processPubSubOperationAnnotations } from './pubsubOperation.js';
 import { addExecutionLogicToScalar, processScalarType } from './scalars.js';
 import { processTypeScriptAnnotations } from './typescriptAnnotations.js';
 import { coerceXmlLeafForGraphQLType, unwrapXmlScalarLeaf } from './xmlCodec.js';
@@ -41,16 +39,18 @@ import { coerceXmlLeafForGraphQLType, unwrapXmlScalarLeaf } from './xmlCodec.js'
  * import { processDirectives } from '@graphql-mesh/transport-connect';
  *
  * // HTTP base URL / headers / query come from `@source` / `@connect` on the schema.
- * // processDirectives forwards timeout + queryStringOptions (+ odata opts) only.
+ * // processDirectives forwards timeout + queryStringOptions + config (+ odata opts).
+ * // Non-secret `config` values can live on `@transport(options: { config })`, but
+ * // literal directive options are serialized into composed supergraph SDL — put
+ * // secrets on the runtime transport entry (`transportEntry.options.config`) instead.
  * const executable = processDirectives(schema, {
  *   globalFetch: fetch,
  *   timeout: 30_000,
+ *   config: { tenant: 'acme' },
  * });
  * ```
  */
 export interface ProcessDirectiveArgs {
-  /** PubSub for `@pubsubOperation` / subscription topics. */
-  pubsub?: PubSub;
   /** Logger instance. */
   log?: Logger;
   /** Fetch used for `@connect` HTTP calls. */
@@ -93,6 +93,19 @@ export interface ProcessDirectiveArgs {
    * @example { arrayFormat: 'repeat' }
    */
   queryStringOptions?: any;
+  /**
+   * Arbitrary map exposed as `$config` in Connect HTTP templates and JSON Selection.
+   * Use `$config.tenant` (with the `$`); bare `config.tenant` reads a `config` field
+   * from the response / selection root, not this map.
+   *
+   * Hive Gateway / Mesh users typically set non-secret values on the subgraph
+   * transport entry (`transportEntry.options.config`). Prefer that runtime path for
+   * secrets: `@transport(options: { config })` literals are serialized into composed
+   * supergraph SDL. `getSubgraphExecutor` spreads `transportEntry.options` into this call.
+   *
+   * @example { tenant: 'acme' }
+   */
+  config?: Record<string, any>;
 }
 
 export function processDirectives(
@@ -100,7 +113,6 @@ export function processDirectives(
   {
     globalFetch,
     log,
-    pubsub,
     preserveExistingFieldResolvers,
     ...extraGlobalOptions
   }: ProcessDirectiveArgs = {},
@@ -139,14 +151,20 @@ export function processDirectives(
   // Options arrive via join / Mesh `@transport(options:)` or `extraGlobalOptions`
   // from getSubgraphExecutor / loadGraphQLSchema* (bare connect has no transport).
   const transportOpts = getTransportOptions<ConnectTransportDirectiveOptions>(currDirective);
+  // Do not let an explicit `config: undefined` from process args wipe `@transport` config.
+  const { config: processConfig, ...restExtraGlobalOptions } = extraGlobalOptions;
   const globalOptions = {
     endpoint: sourceDirective?.http?.baseURL ?? currDirective?.location,
     operationHeaders: sourceHeaders ?? currDirective?.headers,
     queryParams: transportOpts.queryParams,
     queryStringOptions: transportOpts.queryStringOptions,
     timeout: transportOpts.timeout,
-    ...extraGlobalOptions,
+    config: transportOpts.config,
+    ...restExtraGlobalOptions,
   };
+  if (processConfig !== undefined) {
+    globalOptions.config = processConfig;
+  }
   // Wire @connect resolvers (Federation Connectors).
   // HTTP headers come from `@source` / `@connect` only (WSDL emit already bakes yaml
   // operationHeaders into `@source`); no separate runtime header bag.
@@ -169,6 +187,8 @@ export function processDirectives(
     log,
     timeout: globalOptions.timeout,
     queryStringOptions: globalOptions.queryStringOptions,
+    // `$config` from `@transport(options: { config })` / transportEntry.options.config
+    config: globalOptions.config,
     preserveExistingFieldResolvers,
     // Mirror `@transport(options: { odata: … })` under connect opts.
     // Batch root URL comes from `@source` http.baseURL (see processConnectDirectives).
@@ -251,26 +271,13 @@ export function processDirectives(
       const fields = type.getFields();
       for (const fieldName in fields) {
         const field = fields[fieldName];
-        const directiveAnnotations = getDefDirectives(schema, field);
-        for (const directiveAnnotation of directiveAnnotations) {
-          switch (directiveAnnotation.name) {
-            // `@resolveRoot` / `@flatten` / `@resolveRootField` / `@statusCodeTypeName`
-            // / `@enum` are baked into `@connect` selections / http.body.
-            case 'pubsubOperation':
-              // Skip when no pubsub — clear no-op (subscribe is not installed).
-              // Callers that need Mesh `@pubsubOperation` must pass `pubsub`.
-              if (pubsub) {
-                processPubSubOperationAnnotations({
-                  field: field as GraphQLField<any, any>,
-                  pubsubTopic: directiveAnnotation.args.pubsubTopic,
-                  globalPubsub: pubsub,
-                });
-              }
-              break;
-            // Legacy `@httpOperation` / `@oas_link` were replaced by `@connect` (breaking).
-            // `@dictionary` / `@responseMetadata` are baked into `@connect(selection:)`.
-          }
-        }
+        // `@resolveRoot` / `@flatten` / `@resolveRootField` / `@statusCodeTypeName`
+        // / `@enum` / `@dictionary` / `@responseMetadata` are baked into `@connect`
+        // selections / http.body. Legacy `@httpOperation` / `@oas_link` were replaced
+        // by `@connect` (breaking). `@pubsubOperation` is a stitch planned Subscription
+        // hop (`context.pubsub`); do not install classic subscribe/resolve here.
+        // Standalone subgraphs use `buildSubgraphSchema({ pubsub })` /
+        // `wirePubSubDirectives` instead.
         // Former `@flatten`: OpenAPI oneOf(string|array) → `[Scalar]` needs deep-flatten.
         // Also legacy SOAP soapDefaultResolver: wrap/unwrap nested lists by GraphQL type.
         installXmlListPluralization(field as GraphQLField<any, any>);

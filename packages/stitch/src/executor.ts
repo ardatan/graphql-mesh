@@ -7,12 +7,15 @@ import {
   SchemaMetaFieldDef,
   TypeMetaFieldDef,
   TypeNameMetaFieldDef,
+  versionInfo,
   type GraphQLField,
   type GraphQLSchema,
 } from 'graphql';
 import { delegateToSchema, getVariableValues, isSubschemaConfig } from '@graphql-tools/delegate';
 import { getFragmentsFromDocument } from '@graphql-tools/executor';
 import {
+  asGetArgumentValuesVariables,
+  coerceGetVariableValuesResult,
   collectFields,
   getDefinedRootType,
   getOperationASTFromRequest,
@@ -20,7 +23,6 @@ import {
   type ExecutionRequest,
 } from '@graphql-tools/utils';
 import { getStitchingInfo } from './getStitchingInfo.js';
-import { asGetArgumentValuesVariables } from './variableValues.js';
 
 /**
  * Creates an executor that uses the schema created by stitching together multiple subschemas.
@@ -49,17 +51,11 @@ export function createStitchingExecutor(stitchedSchema: GraphQLSchema) {
       executorRequest.variables ?? {},
       { maxErrors: 50 },
     );
-    if (coerced.errors != null) {
-      return { data: null, errors: [...coerced.errors] };
+    const normalized = coerceGetVariableValuesResult(coerced);
+    if ('errors' in normalized) {
+      return { data: null, errors: [...normalized.errors] };
     }
-    // graphql 16: `{ coerced }`; graphql 17: `{ variableValues: { coerced, sources } }`
-    const coercedAny = coerced as {
-      coerced?: Record<string, unknown>;
-      variableValues?: { coerced: Record<string, unknown> };
-    };
-    const coercedVariables = (
-      coercedAny.variableValues != null ? coercedAny.variableValues.coerced : coercedAny.coerced
-    ) as Record<string, unknown>;
+    const coercedVariables = normalized.variableValues.coerced as Record<string, unknown>;
 
     const { fields } = collectFields(
       stitchedSchema,
@@ -68,8 +64,14 @@ export function createStitchingExecutor(stitchedSchema: GraphQLSchema) {
       rootType,
       operation.selectionSet,
     );
-    // graphql 17 expects variables as `{ coerced, sources }` instead of a flat map
-    const variableValues = asGetArgumentValuesVariables(coercedVariables)!;
+    // GraphQL 16: flat map. GraphQL 17: keep `{ coerced, sources }` (custom scalars).
+    // Same shaping as Mesh `variableValuesForGetArgumentValues` (stitch avoids that dep).
+    const variableValues = asGetArgumentValuesVariables(
+      (versionInfo.major >= 17 ? normalized.variableValues : coercedVariables) as Record<
+        string,
+        unknown
+      >,
+    )!;
     const data: Record<string, any> = {};
     const errors: GraphQLError[] = [];
     for (const [responseKey, fieldNodes] of fields) {

@@ -10,24 +10,6 @@ function emptySources(): Record<string, unknown> {
 }
 
 /**
- * GraphQL 17 `getArgumentValues` expects `{ coerced, sources }`; GraphQL 16 accepts a flat map.
- * Local copy so overlaid stitch works against older `@graphql-tools/utils` (Gateway memtest).
- * Returns `any` to stay assignable to GraphQL 16/17 `VariableValues` across dual CI.
- */
-export function asGetArgumentValuesVariables(variableValues: any): any {
-  if (variableValues == null) {
-    return undefined;
-  }
-  if (versionInfo.major >= 17 && !('coerced' in variableValues)) {
-    return {
-      coerced: variableValues,
-      sources: emptySources(),
-    };
-  }
-  return variableValues;
-}
-
-/**
  * `info.variableValues` / `getArgumentValues` input for a subscription hop.
  * GraphQL 16: the flat coerced map. GraphQL 17: the `{ coerced, sources }`
  * envelope. `sources` (signatures + supplied values) come from the request's
@@ -36,6 +18,9 @@ export function asGetArgumentValuesVariables(variableValues: any): any {
  * nested in literals (`filter: { topic: $topic }`) are substituted and
  * defaults apply when a variable is omitted. Values already coerced by the
  * request win. `major` is injectable for tests.
+ *
+ * For GraphQL 16/17 `getArgumentValues` variable shaping, use
+ * `asGetArgumentValuesVariables` from `@graphql-tools/utils`.
  */
 export function variableValuesForSubscription(
   schema: GraphQLSchema,

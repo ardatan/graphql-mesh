@@ -15,12 +15,12 @@
     "@graphql-mesh/transform-naming-convention": "0.108.3",
     "@grpc/grpc-js": "1.14.7",
     "@grpc/proto-loader": "0.8.1",
-    "google-protobuf": "4.0.2",
+    "google-protobuf": "4.0.3",
     "graphql": "17.1.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "concurrently": "10.0.7",
+    "concurrently": "10.1.0",
     "jest": "30.4.2",
     "ts-jest": "29.4.12",
     "ts-node": "^10.9.2",

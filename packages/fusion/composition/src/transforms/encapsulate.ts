@@ -1,16 +1,20 @@
 import type { GraphQLFieldConfigMap, OperationTypeNode } from 'graphql';
 import {
-  DirectiveLocation,
-  GraphQLDirective,
+  GraphQLInputObjectType,
   GraphQLNonNull,
   GraphQLObjectType,
-  GraphQLScalarType,
   GraphQLSchema,
   GraphQLString,
   isInterfaceType,
   isObjectType,
   isUnionType,
 } from 'graphql';
+import {
+  jsonSelectionScalar,
+  resolveToDirective,
+  resolveToDirectiveForSchema,
+  resolveToSourceArgsScalar,
+} from '@graphql-mesh/utils';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
 import {
   isFederationConnectorsSubgraph,
@@ -19,6 +23,13 @@ import {
 } from '../compose.js';
 import { importFederationDirectives, importMeshDirectives } from '../federation-utils.js';
 import { addInaccessibleDirective } from './filter-schema.js';
+
+export {
+  jsonSelectionScalar,
+  resolveToDirective,
+  resolveToDirectiveForSchema,
+  resolveToSourceArgsScalar,
+};
 
 const OPERATION_TYPE_SUFFIX_MAP = {
   query: 'Query',
@@ -184,7 +195,7 @@ export function createEncapsulateTransform(opts: EncapsulateTransformOpts = {}):
     // Gate def/import on whether `@resolveTo` was actually emitted (mixed schemas).
     const needsResolveTo = emittedResolveTo;
     if (needsResolveTo && !newDirectives.some(directive => directive.name === 'resolveTo')) {
-      newDirectives.push(resolveToDirective);
+      newDirectives.push(resolveToDirectiveForSchema(schema));
     }
     // `types: undefined` drops types that are not reachable as field return
     // types, including interface implementors (#8382). Keep only those extra
@@ -228,28 +239,3 @@ export function createEncapsulateTransform(opts: EncapsulateTransformOpts = {}):
     return ready;
   };
 }
-
-export const resolveToSourceArgsScalar = new GraphQLScalarType({
-  name: 'ResolveToSourceArgs',
-});
-
-export const resolveToDirective = new GraphQLDirective({
-  name: 'resolveTo',
-  locations: [DirectiveLocation.FIELD_DEFINITION],
-  args: {
-    additionalArgs: { type: resolveToSourceArgsScalar },
-    filterBy: { type: GraphQLString },
-    keyField: { type: GraphQLString },
-    keysArg: { type: GraphQLString },
-    pubsubTopic: { type: GraphQLString },
-    requiredSelectionSet: { type: GraphQLString },
-    result: { type: GraphQLString },
-    resultType: { type: GraphQLString },
-    sourceArgs: { type: resolveToSourceArgsScalar },
-    sourceFieldName: { type: GraphQLString },
-    sourceName: { type: GraphQLString },
-    sourceSelectionSet: { type: GraphQLString },
-    sourceTypeName: { type: GraphQLString },
-    valueKeyField: { type: GraphQLString },
-  },
-});

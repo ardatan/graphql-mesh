@@ -1,6 +1,11 @@
 import { parse, type GraphQLError } from 'graphql';
+import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/utils';
 import { composeAnnotatedSubgraphs, validateSupergraphSdl } from '../src/index.js';
-import { collectResolveToLike, validateResolveToDirectives } from '../src/validate/resolve-to.js';
+import {
+  collectResolveToLike,
+  collectResolveToRaw,
+  validateResolveToDirectives,
+} from '../src/validate/resolve-to.js';
 
 describe('shared supergraph validation', () => {
   it('validates Federation @lookup and supergraph @merge/@resolveTo in composeAnnotatedSubgraphs', () => {
@@ -69,13 +74,7 @@ describe('shared supergraph validation', () => {
             @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
             @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
             @composeDirective(name: "@resolveTo")
-          directive @resolveTo(
-            sourceName: String
-            sourceTypeName: String
-            sourceFieldName: String
-            keyField: String
-            keysArg: String
-          ) on FIELD_DEFINITION
+          ${RESOLVE_TO_DIRECTIVE_SDL}
           type Query {
             books: [Book]
           }
@@ -104,11 +103,7 @@ describe('shared supergraph validation', () => {
       @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
       @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
       @composeDirective(name: "@resolveTo")
-    directive @resolveTo(
-      sourceName: String
-      sourceTypeName: String
-      sourceFieldName: String
-    ) on FIELD_DEFINITION
+    ${RESOLVE_TO_DIRECTIVE_SDL}
     type Query {
       books: [Book]
     }
@@ -146,7 +141,7 @@ describe('shared supergraph validation', () => {
     );
   });
 
-  it('rejects non-object sourceArgs on both direct and join__directive @resolveTo paths', () => {
+  it('allows string sourceArgs JSONSelection and rejects non-plain-object legacy sourceArgs', () => {
     const direct = composeAnnotatedSubgraphs([
       {
         name: 'books',
@@ -156,12 +151,7 @@ describe('shared supergraph validation', () => {
             @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
             @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
             @composeDirective(name: "@resolveTo")
-          directive @resolveTo(
-            sourceName: String
-            sourceTypeName: String
-            sourceFieldName: String
-            sourceArgs: String
-          ) on FIELD_DEFINITION
+          ${RESOLVE_TO_DIRECTIVE_SDL}
           type Query {
             books: [Book]
             author(id: ID!): String
@@ -173,16 +163,14 @@ describe('shared supergraph validation', () => {
                 sourceName: "books"
                 sourceTypeName: "Query"
                 sourceFieldName: "author"
-                sourceArgs: "invalid"
+                sourceArgs: "id: $this.authorId"
               )
           }
         `),
       },
     ]);
-    expect(direct.supergraphSdl).toBeUndefined();
-    expect(
-      direct.errors?.some(e => e.message.includes('sourceArgs that is not a plain object')),
-    ).toBe(true);
+    expect(direct.supergraphSdl).toBeDefined();
+    expect(direct.errors).toBeUndefined();
 
     const errors: GraphQLError[] = [];
     validateResolveToDirectives({
@@ -196,7 +184,7 @@ describe('shared supergraph validation', () => {
               sourceName: 'books',
               sourceTypeName: 'Query',
               sourceFieldName: 'author',
-              sourceArgs: 'invalid',
+              sourceArgs: ['invalid'],
             },
           },
         ],
@@ -217,6 +205,39 @@ describe('shared supergraph validation', () => {
     );
   });
 
+  it('rejects join__directive resolveTo that sets both result and resultSelection', () => {
+    const errors: GraphQLError[] = [];
+    validateResolveToDirectives({
+      errors,
+      locationLabel: 'Book.author',
+      resolveToDirectives: collectResolveToLike({
+        join__directive: [
+          {
+            name: 'resolveTo',
+            args: {
+              sourceName: 'books',
+              sourceTypeName: 'Query',
+              sourceFieldName: 'author',
+              result: 'items.0',
+              resultSelection: 'name: displayName',
+            },
+          },
+        ],
+      }),
+      subgraphs: [
+        {
+          name: 'books',
+          typeDefs: parse(/* GraphQL */ `
+            type Query {
+              author: String
+            }
+          `),
+        },
+      ],
+    });
+    expect(errors.some(e => e.message.includes('both resultSelection and result'))).toBe(true);
+  });
+
   it('rejects batch @resolveTo keysArg whose root is not a source field argument', () => {
     const result = composeAnnotatedSubgraphs([
       {
@@ -227,13 +248,7 @@ describe('shared supergraph validation', () => {
             @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
             @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
             @composeDirective(name: "@resolveTo")
-          directive @resolveTo(
-            sourceName: String
-            sourceTypeName: String
-            sourceFieldName: String
-            keyField: String
-            keysArg: String
-          ) on FIELD_DEFINITION
+          ${RESOLVE_TO_DIRECTIVE_SDL}
           type Query {
             books: [Book]
             authors(ids: [ID!]!): [String]
@@ -256,6 +271,90 @@ describe('shared supergraph validation', () => {
     expect(
       result.errors?.some(e =>
         e.message.includes('references unknown argument missing in field authors'),
+      ),
+    ).toBe(true);
+  });
+
+  it('accepts short @resolveTo names (subgraph/coordinate/args) and rejects alias conflicts', () => {
+    const shortOk = composeAnnotatedSubgraphs([
+      {
+        name: 'books',
+        url: 'http://books/graphql',
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
+            @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
+            @composeDirective(name: "@resolveTo")
+          ${RESOLVE_TO_DIRECTIVE_SDL}
+          type Query {
+            books: [Book]
+            author(id: ID!): String
+          }
+          type Book {
+            authorId: ID!
+            author: String
+              @resolveTo(subgraph: "books", coordinate: "Query.author", args: "id: $this.authorId")
+          }
+        `),
+      },
+    ]);
+    expect(shortOk.errors).toBeUndefined();
+    expect(shortOk.supergraphSdl).toBeDefined();
+
+    const conflictErrors: GraphQLError[] = [];
+    validateResolveToDirectives({
+      errors: conflictErrors,
+      locationLabel: 'field Book.author',
+      resolveToDirectives: collectResolveToRaw({
+        resolveTo: [
+          {
+            subgraph: 'books',
+            sourceName: 'books',
+            coordinate: 'Query.author',
+          },
+        ],
+      }),
+      subgraphs: [
+        {
+          name: 'books',
+          typeDefs: parse(/* GraphQL */ `
+            type Query {
+              author(id: ID!): String
+            }
+          `),
+        },
+      ],
+    });
+    expect(
+      conflictErrors.some(e => e.message.includes('sets both subgraph and sourceName; use one')),
+    ).toBe(true);
+
+    const badCoordinate: GraphQLError[] = [];
+    validateResolveToDirectives({
+      errors: badCoordinate,
+      locationLabel: 'field Book.author',
+      resolveToDirectives: collectResolveToRaw({
+        resolveTo: [
+          {
+            subgraph: 'books',
+            coordinate: 'Query.author(id:)',
+          },
+        ],
+      }),
+      subgraphs: [
+        {
+          name: 'books',
+          typeDefs: parse(/* GraphQL */ `
+            type Query {
+              author(id: ID!): String
+            }
+          `),
+        },
+      ],
+    });
+    expect(
+      badCoordinate.some(e =>
+        e.message.includes('has invalid coordinate "Query.author(id:)"; expected Type.field'),
       ),
     ).toBe(true);
   });

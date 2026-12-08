@@ -16,7 +16,7 @@ export const composeConfig = defineComposeConfig({
         endpoint: 'localhost:' + opts.getServicePort('movies'),
         metaData: {
           someKey: 'someValue',
-          'connection-type': '{context.headers.connection}',
+          'connection-type': '{$request.headers.connection->first}',
         },
         source: {
           file: './services/movies/proto/service.proto',

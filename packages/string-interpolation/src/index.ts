@@ -31,3 +31,11 @@ stringInterpolator.registerModifier('base64', (value: any) => {
 });
 
 export * from './resolver-data-factory.js';
+export { toConnectPathTemplate } from './connect-path-template.js';
+export {
+  getRequestHeaderValues,
+  headerValuesFromFetchHeaders,
+  headerValuesFromPlainObject,
+  joinHeaderValues,
+  resolveIncomingHeaderFromContext,
+} from './request-headers.js';

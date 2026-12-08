@@ -90,7 +90,6 @@ export default class RAMLHandler implements MeshHandler {
     this.log.info(`Processing annotations for the execution layer`);
     const schemaWithDirectives = processDirectives(nonExecutableSchema, {
       ...this.config,
-      pubsub: this.pubsub,
       log: this.log,
       globalFetch: fetchFn,
     });

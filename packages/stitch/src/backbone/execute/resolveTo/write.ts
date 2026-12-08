@@ -13,6 +13,10 @@ import {
   isGraphQLErrorLike,
   stampConcreteTypename,
 } from '../../executeStitchPlan.js';
+import {
+  applyResolveToJsonSelection,
+  isResolveToDottedResultSelection,
+} from '../../plan/resolveTo/jsonSelection/index.js';
 
 /**
  * Return type for `@resolveTo` hops that call `delegateToSchema` with a
@@ -221,4 +225,20 @@ export function prepareResolveToWriteValue(
   const annotated = annotateValue(value, [], subschema);
   stampConcreteTypename(annotated, returnType);
   return annotated;
+}
+
+/** Map delegation payload with JSONSelection or dotted `result` paths. */
+export function extractResolveToResultFromSelection(
+  value: unknown,
+  resultSelection: string | undefined,
+  resolverData: Record<string, any>,
+): unknown {
+  if (resultSelection == null || !resultSelection.trim()) {
+    return value;
+  }
+  const sel = resultSelection.trim();
+  if (isResolveToDottedResultSelection(sel)) {
+    return extractResolveToResult(value, sel);
+  }
+  return applyResolveToJsonSelection(sel, resolverData, value);
 }

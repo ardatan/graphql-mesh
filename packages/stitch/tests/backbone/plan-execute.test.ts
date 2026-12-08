@@ -1,4 +1,5 @@
 import { GraphQLError, Kind, OperationTypeNode, parse, print } from 'graphql';
+import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/utils';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
@@ -15,26 +16,8 @@ import {
 import { getStitchingInfo } from '../../src/getStitchingInfo';
 import { stitchSchemas } from '../../src/stitchSchemas';
 
-/** Mesh `@resolveTo` directive + scalar for typeDefs-based plan-execute cases. */
-const RESOLVE_TO_TYPEDEFS = /* GraphQL */ `
-  scalar ResolveToSourceArgs
-  directive @resolveTo(
-    requiredSelectionSet: String
-    sourceName: String
-    sourceTypeName: String
-    sourceFieldName: String
-    sourceSelectionSet: String
-    sourceArgs: ResolveToSourceArgs
-    keyField: String
-    keysArg: String
-    valueKeyField: String
-    pubsubTopic: String
-    filterBy: String
-    additionalArgs: ResolveToSourceArgs
-    result: String
-    resultType: String
-  ) on FIELD_DEFINITION
-`;
+/** Mesh `@resolveTo` directive + scalars for typeDefs-based plan-execute cases. */
+const RESOLVE_TO_TYPEDEFS = RESOLVE_TO_DIRECTIVE_SDL;
 
 async function exec(
   executor: ReturnType<typeof getBackboneExecutorBySchema>,
@@ -1667,7 +1650,8 @@ describe('stitching backbone', () => {
     expect(resolveFetch.subschema.name).toBe('Subgraph1');
     expect(resolveFetch.rootField.name.value).toBe('complexData');
     expect(resolveFetch.resolveToWrite.argsFromParent).toEqual({ id: 'id' });
-    expect(resolveFetch.resolveToWrite.sourceArgTemplates).toEqual({ id: '{root.id}' });
+    expect(resolveFetch.resolveToWrite.sourceArgTemplates).toBeUndefined();
+    expect(resolveFetch.resolveToWrite.sourceArgsJsonSelection).toMatch(/\$this\.id/);
     expect(resolveFetch.resolveToWrite.resultPath).toBe('items[0]');
     expect(resolveFetch.parentTypeName).toBe('Target');
     expect(resolveFetch.resolveToWrite.operation).toBe('query');
@@ -1898,10 +1882,9 @@ describe('stitching backbone', () => {
     };
     const node = findAuthor(plan.root);
     expect(node?.kind).toBe('BatchFetch');
-    expect(node.resolveToBatch.additionalArgTemplates).toEqual({
-      'filter.country': '{root.country}',
-      'filter.language': '{root.language}',
-    });
+    expect(node.resolveToBatch.additionalArgTemplates).toBeUndefined();
+    expect(node.resolveToBatch.additionalArgsJsonSelection).toMatch(/\$this\.country/);
+    expect(node.resolveToBatch.additionalArgsJsonSelection).toMatch(/\$this\.language/);
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -2131,7 +2114,8 @@ describe('stitching backbone', () => {
     expect(node).toBeTruthy();
     expect(node.kind).toBe('Fetch');
     expect(node.resolveToWrite.argsFromParent).toEqual({ id: 'account.id' });
-    expect(node.resolveToWrite.sourceArgTemplates).toEqual({ id: '{root.account.id}' });
+    expect(node.resolveToWrite.sourceArgTemplates).toBeUndefined();
+    expect(node.resolveToWrite.sourceArgsJsonSelection).toMatch(/\$this\.account\.id/);
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -2268,7 +2252,14 @@ describe('stitching backbone', () => {
       };
       const node = findComplex(plan.root);
       expect(node?.kind).toBe('Fetch');
-      expect(node.resolveToWrite.sourceArgTemplates).toEqual(sourceArgs);
+      // Pure placeholders compile to JSONSelection; JSON pointers stay classic.
+      if (String(Object.values(sourceArgs)[0]).includes('#')) {
+        expect(node.resolveToWrite.sourceArgTemplates).toEqual(sourceArgs);
+        expect(node.resolveToWrite.sourceArgsJsonSelection).toBeUndefined();
+      } else {
+        expect(node.resolveToWrite.sourceArgTemplates).toBeUndefined();
+        expect(node.resolveToWrite.sourceArgsJsonSelection).toMatch(/\$this/);
+      }
       expect(node.resolveToWrite.argsFromParent).toEqual({ id: expectedParentPath });
 
       const executor = getBackboneExecutorBySchema(schema);
@@ -3497,9 +3488,8 @@ describe('stitching backbone', () => {
     );
     expect(resolveFetch).toBeTruthy();
     expect(accountFetch).toBeTruthy();
-    expect(resolveFetch.resolveToWrite.sourceArgTemplates).toEqual({
-      id: '{root.account.num}',
-    });
+    expect(resolveFetch.resolveToWrite.sourceArgTemplates).toBeUndefined();
+    expect(resolveFetch.resolveToWrite.sourceArgsJsonSelection).toMatch(/\$this\.account\.num/);
     // Descendant Account enrichment must complete before this hop.
     expect(resolveFetch.dependsOn).toEqual(expect.arrayContaining([accountFetch.id]));
 
@@ -3666,9 +3656,8 @@ describe('stitching backbone', () => {
     );
     expect(numFetch).toBeTruthy();
     expect(resolveFetch).toBeTruthy();
-    expect(resolveFetch.resolveToWrite.sourceArgTemplates).toEqual({
-      id: '{root.account.num}',
-    });
+    expect(resolveFetch.resolveToWrite.sourceArgTemplates).toBeUndefined();
+    expect(resolveFetch.resolveToWrite.sourceArgsJsonSelection).toMatch(/\$this\.account\.num/);
     expect(resolveFetch.dependsOn).toEqual(expect.arrayContaining([numFetch.id]));
 
     const executor = getBackboneExecutorBySchema(schema);
@@ -3777,6 +3766,8 @@ describe('stitching backbone', () => {
     expect(node).toBeTruthy();
     expect(node.kind).toBe('Fetch');
     expect(node.resolveToWrite.argsFromParent).toEqual({ id: 'id' });
+    // Scalar literal `label: 'static'` keeps the classic interpolator path.
+    expect(node.resolveToWrite.sourceArgsJsonSelection).toBeUndefined();
     expect(node.resolveToWrite.sourceArgTemplates).toEqual({
       id: '{root.id}',
       locale: '{context.locale}',
@@ -3898,7 +3889,13 @@ describe('stitching backbone', () => {
       };
       const node = findComplex(plan.root);
       expect(node?.kind).toBe('Fetch');
-      expect(node.resolveToWrite.sourceArgTemplates).toEqual(sourceArgs);
+      if (String(Object.values(sourceArgs)[0]).includes('info')) {
+        expect(node.resolveToWrite.sourceArgTemplates).toEqual(sourceArgs);
+        expect(node.resolveToWrite.sourceArgsJsonSelection).toBeUndefined();
+      } else {
+        expect(node.resolveToWrite.sourceArgTemplates).toBeUndefined();
+        expect(node.resolveToWrite.sourceArgsJsonSelection).toMatch(/\$this/);
+      }
 
       const executor = getBackboneExecutorBySchema(schema);
       const result = await exec(executor, { document, context: {} });
@@ -4002,7 +3999,8 @@ describe('stitching backbone', () => {
     };
     const node = findComplex(plan.root);
     expect(node?.kind).toBe('Fetch');
-    expect(node.resolveToWrite.sourceArgTemplates).toEqual({ 'input.id': '{root.id}' });
+    expect(node.resolveToWrite.sourceArgTemplates).toBeUndefined();
+    expect(node.resolveToWrite.sourceArgsJsonSelection).toMatch(/input:\s*\{\s*id:\s*\$this\.id/);
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -4105,7 +4103,8 @@ describe('stitching backbone', () => {
     };
     const node = findComplex(plan.root);
     expect(node?.kind).toBe('Fetch');
-    expect(node.resolveToWrite.sourceArgTemplates).toEqual({ 'input.id': '{root.id}' });
+    expect(node.resolveToWrite.sourceArgTemplates).toBeUndefined();
+    expect(node.resolveToWrite.sourceArgsJsonSelection).toMatch(/input:\s*\{\s*id:\s*\$this\.id/);
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -7327,9 +7326,8 @@ describe('stitching backbone', () => {
       n => n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author',
     );
     expect(authorBatch).toBeTruthy();
-    expect(authorBatch.resolveToBatch.additionalArgTemplates).toEqual({
-      tag: '{root.label}',
-    });
+    expect(authorBatch.resolveToBatch.additionalArgTemplates).toBeUndefined();
+    expect(authorBatch.resolveToBatch.additionalArgsJsonSelection).toMatch(/\$this\.label/);
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -7577,9 +7575,10 @@ describe('stitching backbone', () => {
       plan.root,
       n => n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author',
     );
-    expect(authorBatch.resolveToBatch.additionalArgTemplates).toEqual({
-      tag: '{root.__mesh_rss_label}',
-    });
+    expect(authorBatch.resolveToBatch.additionalArgTemplates).toBeUndefined();
+    expect(authorBatch.resolveToBatch.additionalArgsJsonSelection).toMatch(
+      /\$this\.__mesh_rss_label/,
+    );
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -8168,10 +8167,9 @@ describe('stitching backbone', () => {
     };
     const node = findAuthor(plan.root);
     expect(node?.kind).toBe('BatchFetch');
-    expect(node.resolveToBatch.additionalArgTemplates).toEqual({
-      'filter.country': '{root.country}',
-      'filter.language': '{root.language}',
-    });
+    expect(node.resolveToBatch.additionalArgTemplates).toBeUndefined();
+    expect(node.resolveToBatch.additionalArgsJsonSelection).toMatch(/\$this\.country/);
+    expect(node.resolveToBatch.additionalArgsJsonSelection).toMatch(/\$this\.language/);
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -8301,10 +8299,11 @@ describe('stitching backbone', () => {
     };
     const node = findAuthor(plan.root);
     expect(node?.kind).toBe('BatchFetch');
-    expect(node.resolveToBatch.additionalArgTemplates).toEqual({
-      'filter.country': '{root.country}',
-      'filter.language': '{root.language}',
-    });
+    // Merged object sourceArgs + additionalArgs compile to one JSONSelection.
+    expect(node.resolveToBatch.additionalArgTemplates).toBeUndefined();
+    expect(node.resolveToBatch.sourceArgsJsonSelection).toBeUndefined();
+    expect(node.resolveToBatch.additionalArgsJsonSelection).toMatch(/\$this\.country/);
+    expect(node.resolveToBatch.additionalArgsJsonSelection).toMatch(/\$this\.language/);
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });

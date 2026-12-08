@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { buildSchema, parse, print } from 'graphql';
 import { validateSDL } from 'graphql/validation/validate.js';
 import { composeAnnotatedSubgraphs, getAnnotatedSubgraphs } from '@graphql-mesh/fusion-composition';
+import { RESOLVE_TO_DIRECTIVE_SDL, TRANSPORT_DIRECTIVE_SDL } from '@graphql-mesh/utils';
 import {
   composeSubgraphsForHive,
   createExternalCompositionHandler,
@@ -622,15 +623,8 @@ describe('@graphql-mesh/hive-external-composition', () => {
           @transport(subgraph: "geo", kind: "sql", location: "postgres://localhost/db") {
           query: Query
         }
-        scalar TransportOptions
         directive @link(url: String!, import: [String]) repeatable on SCHEMA
-        directive @transport(
-          subgraph: String!
-          kind: String!
-          location: String
-          headers: [[String]]
-          options: TransportOptions
-        ) repeatable on SCHEMA
+        ${TRANSPORT_DIRECTIVE_SDL}
         type Query {
           city(id: ID!): City
         }
@@ -885,14 +879,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
           @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
           @transport(subgraph: "geo", kind: "sql", location: "postgres://localhost/db")
 
-        scalar TransportOptions
-        directive @transport(
-          subgraph: String!
-          kind: String!
-          location: String
-          headers: [[String]]
-          options: TransportOptions
-        ) repeatable on SCHEMA
+        ${TRANSPORT_DIRECTIVE_SDL}
 
         type Query {
           city(id: ID!): City
@@ -1101,14 +1088,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
           )
           @source(name: "usersApi", http: { baseURL: "https://source.example.com" })
 
-        scalar TransportOptions
-        directive @transport(
-          subgraph: String!
-          kind: String!
-          location: String
-          headers: [[String]]
-          options: TransportOptions
-        ) repeatable on SCHEMA
+        ${TRANSPORT_DIRECTIVE_SDL}
 
         type Query {
           user(id: ID!): User
@@ -1228,14 +1208,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
           @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@transport"])
           @transport(subgraph: "geo", kind: "sql", location: "postgres://localhost/db")
 
-        scalar TransportOptions
-        directive @transport(
-          subgraph: String!
-          kind: String!
-          location: String
-          headers: [[String]]
-          options: TransportOptions
-        ) repeatable on SCHEMA
+        ${TRANSPORT_DIRECTIVE_SDL}
 
         type Query {
           city(id: ID!): City
@@ -1457,13 +1430,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
               @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@composeDirective"])
               @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@resolveTo"])
               @composeDirective(name: "@resolveTo")
-            directive @resolveTo(
-              sourceName: String
-              sourceTypeName: String
-              sourceFieldName: String
-              keyField: String
-              keysArg: String
-            ) on FIELD_DEFINITION
+            ${RESOLVE_TO_DIRECTIVE_SDL}
             type Query {
               books: [Book]
             }
@@ -1484,7 +1451,7 @@ describe('@graphql-mesh/hive-external-composition', () => {
       if (badResolveTo.type === 'failure') {
         expect(badResolveTo.result.errors[0].source).toBe('composition');
         expect(badResolveTo.result.errors[0].message).toContain(
-          'specifies keyField without keysArg',
+          'specifies a batch join key without keysArg',
         );
       }
     });

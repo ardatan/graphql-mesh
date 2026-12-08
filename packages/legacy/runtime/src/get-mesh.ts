@@ -293,7 +293,6 @@ export async function getMesh(options: GetMeshOptions): Promise<MeshInstance> {
       const { processDirectives } = await import('@graphql-mesh/transport-connect');
       schema = processDirectives(schema, {
         globalFetch: wrappedFetchFn,
-        pubsub,
         log: getMeshLogger,
         preserveExistingFieldResolvers: true,
       });

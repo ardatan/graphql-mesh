@@ -20,6 +20,11 @@ import lodashGet from 'lodash.get';
 import toPath from 'lodash.topath';
 import type { PubSub } from '@graphql-hive/pubsub';
 import { process } from '@graphql-mesh/cross-helpers';
+import {
+  applyPubSubSelection,
+  toPubSubTopicKey,
+  type PubSubOperationDirectiveArgs,
+} from '@graphql-mesh/json-selection';
 import type { MeshContext } from '@graphql-mesh/runtime';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import { type ImportFn, type YamlConfig } from '@graphql-mesh/types';
@@ -28,6 +33,7 @@ import { parseSelectionSet } from '@graphql-tools/utils';
 import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { loadFromModuleExportExpression } from './load-from-module-export-expression.js';
+import { normalizeResolveToArgs } from './resolve-to-normalize.js';
 import { withFilter } from './with-filter.js';
 
 function getTypeByPath(type: GraphQLType, path: string[]): GraphQLNamedType {
@@ -291,11 +297,35 @@ function generateValuesFromResultsByKey(
   };
 }
 
-export interface PubSubOperationOptions {
-  pubsubTopic: string;
+export interface PubSubOperationOptions extends PubSubOperationDirectiveArgs {
   pubsub?: PubSub;
-  filterBy?: string;
-  result?: string;
+}
+
+/**
+ * Map a pubsub bus payload with optional JSONSelection (`selection`) or legacy
+ * dotted `result` path (`valuesFromResults`). `selection` wins when both are set.
+ */
+export function mapPubSubPayload(
+  payload: unknown,
+  opts: {
+    selection?: string;
+    valuesFromResults?: (result: any) => any;
+    args?: Record<string, any>;
+    context?: unknown;
+    env?: Record<string, string | undefined>;
+  },
+): unknown {
+  if (opts.selection) {
+    return applyPubSubSelection(opts.selection, payload, {
+      args: opts.args,
+      context: opts.context,
+      env: opts.env ?? process.env,
+    });
+  }
+  if (opts.valuesFromResults) {
+    return opts.valuesFromResults(payload);
+  }
+  return payload;
 }
 
 export function getResolverForPubSubOperation(
@@ -303,6 +333,10 @@ export function getResolverForPubSubOperation(
   valuesFromResults?: (result: any) => any,
 ) {
   const pubsubTopic = opts.pubsubTopic;
+  // Prefer an explicit mapper; otherwise build the legacy dotted `result` path
+  // so Connect / subgraph callers that only set `opts.result` still project.
+  const resolveFromResults =
+    valuesFromResults ?? (opts.result ? generateValuesFromResults(opts.result) : undefined);
   let subscribeFn = function subscriber(
     root: any,
     args: Record<string, any>,
@@ -310,7 +344,12 @@ export function getResolverForPubSubOperation(
     info: GraphQLResolveInfo,
   ): MaybePromise<AsyncIterator<any>> {
     const resolverData = { root, args, context, info, env: process.env };
-    const topic = stringInterpolator.parse(pubsubTopic, resolverData);
+    const topic = toPubSubTopicKey(stringInterpolator.parse(pubsubTopic, resolverData));
+    if (topic === undefined) {
+      throw new Error(
+        `pubsubTopic "${pubsubTopic}" resolved to undefined; provide the missing args or use an explicit topic string`,
+      );
+    }
     const ps = context?.pubsub || opts?.pubsub;
     return ps.subscribe(topic)[Symbol.asyncIterator]();
   };
@@ -329,7 +368,14 @@ export function getResolverForPubSubOperation(
 
   return {
     subscribe: subscribeFn,
-    resolve: (payload: any) => (valuesFromResults ? valuesFromResults(payload) : payload),
+    resolve: (payload: any, args?: Record<string, any>, context?: unknown) =>
+      mapPubSubPayload(payload, {
+        selection: opts.selection,
+        valuesFromResults: resolveFromResults,
+        args,
+        context,
+        env: process.env,
+      }),
   };
 }
 
@@ -340,6 +386,43 @@ export function resolveAdditionalResolversWithoutImport(
     | YamlConfig.AdditionalStitchingBatchResolverObject,
   pubsub?: PubSub,
 ): IResolvers {
+  if (
+    !('pubsubTopic' in additionalResolver) ||
+    additionalResolver.sourceName ||
+    (additionalResolver as { subgraph?: string }).subgraph
+  ) {
+    const locationLabel = `field ${additionalResolver.targetTypeName}.${additionalResolver.targetFieldName}`;
+    const { config, errors } = normalizeResolveToArgs(
+      additionalResolver as unknown as Record<string, unknown>,
+      locationLabel,
+    );
+    if (errors.length) {
+      throw new Error(errors.join('\n'));
+    }
+    if (config) {
+      // Only overlay defined normalized fields. Assigning `keysArg: undefined`
+      // would make `'keysArg' in additionalResolver` true and take the batch path.
+      const overlay: Record<string, unknown> = {};
+      const setIfDefined = (key: string, value: unknown) => {
+        if (value !== undefined) {
+          overlay[key] = value;
+        }
+      };
+      setIfDefined('sourceName', config.sourceName);
+      setIfDefined('sourceTypeName', config.sourceTypeName);
+      setIfDefined('sourceFieldName', config.sourceFieldName);
+      setIfDefined('sourceArgs', config.sourceArgs);
+      setIfDefined('additionalArgs', config.additionalArgs);
+      setIfDefined('result', config.result);
+      setIfDefined('resultType', config.resultType);
+      setIfDefined('sourceSelectionSet', config.sourceSelectionSet);
+      setIfDefined('requiredSelectionSet', config.requiredSelectionSet);
+      setIfDefined('keyField', config.keyField);
+      setIfDefined('keysArg', config.keysArg);
+      setIfDefined('valueKeyField', config.valueKeyField);
+      additionalResolver = { ...additionalResolver, ...overlay } as typeof additionalResolver;
+    }
+  }
   const baseOptions: any = {
     valuesFromResults: additionalResolver.result
       ? generateValuesFromResults(additionalResolver.result)
@@ -352,6 +435,7 @@ export function resolveAdditionalResolversWithoutImport(
         pubsub,
         filterBy: additionalResolver.filterBy,
         result: additionalResolver.result,
+        selection: additionalResolver.selection,
       },
       baseOptions.valuesFromResults,
     );

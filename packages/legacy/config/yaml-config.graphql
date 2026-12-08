@@ -100,12 +100,24 @@ union AdditionalResolver =
   | AdditionalSubscriptionObject
 
 type AdditionalStitchingResolverObject {
-  sourceName: String!
-  sourceTypeName: String!
-  sourceFieldName: String!
+  sourceName: String
+  sourceTypeName: String
+  sourceFieldName: String
+  """
+  Alias of sourceName (preferred short form for @resolveTo).
+  """
+  subgraph: String
+  """
+  Schema coordinate Type.field; alias of sourceTypeName + sourceFieldName.
+  """
+  coordinate: String
   sourceSelectionSet: String
   requiredSelectionSet: String
   sourceArgs: JSON
+  """
+  Alias of sourceArgs (preferred short form for @resolveTo).
+  """
+  args: JSON
   targetTypeName: String!
   targetFieldName: String!
   """
@@ -120,9 +132,17 @@ type AdditionalStitchingResolverObject {
 }
 
 type AdditionalStitchingBatchResolverObject {
-  sourceName: String!
-  sourceTypeName: String!
-  sourceFieldName: String!
+  sourceName: String
+  sourceTypeName: String
+  sourceFieldName: String
+  """
+  Alias of sourceName (preferred short form for @resolveTo).
+  """
+  subgraph: String
+  """
+  Schema coordinate Type.field; alias of sourceTypeName + sourceFieldName.
+  """
+  coordinate: String
   sourceSelectionSet: String
   requiredSelectionSet: String
   keyField: String!
@@ -152,6 +172,7 @@ type AdditionalSubscriptionObject {
   targetFieldName: String!
   pubsubTopic: String!
   result: String
+  selection: String
   filterBy: String
   sourceName: String
 }
