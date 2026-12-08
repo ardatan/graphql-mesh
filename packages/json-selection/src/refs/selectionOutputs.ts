@@ -41,7 +41,7 @@ function collectOutputLeafPaths(body: string, prefix: string[]): string[][] {
     while (i < body.length && /\s/.test(body[i]!)) {
       i++;
     }
-    let outputName = name;
+    const outputName = name;
     if (body[i] === ':') {
       // `alias: source` — output name is the alias (left).
       i++;
