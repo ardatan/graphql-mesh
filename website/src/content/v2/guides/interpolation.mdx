@@ -69,7 +69,7 @@ Not supported in Mesh string interpolation: `$response`, `$status`, `$config`, `
   (`{$request.headers...}`), not bare `$request` inside JSONSelection.
 - **`@resolveTo(pubsubTopic:)` / `@pubsubOperation(pubsubTopic:)` / `operationHeaders`**: Mesh
   string interpolation only (`{$args.*}`, `{$context.*}`, `{$env.*}`, `{$request.headers.*}`).
-- **SQL / Mongo / Protobuf / Thrift binders**: reuse `$args` / `$this` (and dialect maps). They do
+- **`@sql` / `@mongo__*` / `@protobuf__rpc` / `@thrift__rpc` binders**: reuse `$args` / `$this` (and dialect maps). They do
   not run the full Connectors `->` expression language. See
   [Selection mapping](/v2/guides/selection-mapping).
 

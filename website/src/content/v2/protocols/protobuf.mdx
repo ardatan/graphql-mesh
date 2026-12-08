@@ -6,12 +6,14 @@ import { Cards } from '@theguild/components'
 
 # Protobuf / gRPC
 
-Protobuf / gRPC fits when RPCs should become GraphQL fields with typed `args` / `selection` maps
-(encode request, decode response). `args` is wire-id-first (`N(type): binder`). `selection` is
-GraphQL-field-first (`graphqlField: N(type)`), aligned with Thrift, SQL, Mongo, and Connect; the
-older wire-id-first `selection` form is still accepted. This is a **Mesh protocol** (not HTTP/REST
-Connectors). Hand-author or loader-emit `@protobuf__rpc`; Hive Gateway runs `transport-protobuf`.
-Apollo Router does **not** execute `@protobuf__rpc`. `method` and `selection` are required.
+Mesh's Protobuf / gRPC protocol (`@protobuf__rpc` + `@transport(kind: "protobuf")`) fits when gRPC
+RPCs should become GraphQL fields with typed `args` / `selection` maps (encode request, decode
+response). `args` is wire-id-first (`N(type): binder`). `selection` is GraphQL-field-first
+(`graphqlField: N(type)`), aligned with `@thrift__rpc`, `@sql`, `@mongo__*`, and Connect; the older
+wire-id-first `selection` form is still accepted. This is a **Mesh protocol** (not HTTP/REST
+Connectors). You can hand-author or loader-emit `@protobuf__rpc`; Hive Gateway runs
+`@graphql-mesh/transport-protobuf`. Apollo Router does **not** execute `@protobuf__rpc`. `method`
+and `selection` are required.
 
 | Piece         | Detail                                                                          |
 | ------------- | ------------------------------------------------------------------------------- |

@@ -45,7 +45,8 @@ OpenAPI / JSON Schema loaders can also emit distinct response shapes per status 
 
 ## Mesh protocol transports
 
-SQL / Mongo / protobuf / Thrift / Neo4j transports surface upstream failures as GraphQL errors with
+Mesh protocol transports (`@graphql-mesh/transport-sql`, `transport-mongo`, `transport-protobuf`,
+`transport-thrift`, `transport-neo4j`) surface upstream failures as GraphQL errors with
 transport-specific extensions. When the error is a mapping mistake, fixing binders (`where`,
 `args`, `selection`) is usually the right next step ([Reading generated SDL](/v2/guides/reading-generated-sdl)
 and [Selection mapping](/v2/guides/selection-mapping)).

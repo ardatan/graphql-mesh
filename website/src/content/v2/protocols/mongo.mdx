@@ -6,10 +6,11 @@ import { Cards } from '@theguild/components'
 
 # Mongo
 
-Mongo fits when collections should become GraphQL types with **find / filter / aggregate / CRUD**
-ops, ObjectId keys, and Federation entity fill, without inventing a REST facade. This is a **Mesh
-protocol** (not HTTP/REST Connectors). The loader stamps `@mongo__*` ops; Hive Gateway runs
-`transport-mongo`. Apollo Router does **not** execute them.
+Mesh's Mongo protocol (`@mongo__*` + `@transport(kind: "mongo")`) fits when collections should
+become GraphQL types with **find / filter / aggregate / CRUD** ops, ObjectId keys, and Federation
+entity fill, without inventing a REST facade. This is a **Mesh protocol** (not HTTP/REST
+Connectors). The loader stamps `@mongo__findOne`, `@mongo__find`, and related ops; Hive Gateway runs
+`@graphql-mesh/transport-mongo`. Apollo Router does **not** execute them.
 
 | Piece         | Detail                                                                   |
 | ------------- | ------------------------------------------------------------------------ |

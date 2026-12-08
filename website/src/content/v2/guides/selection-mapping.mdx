@@ -38,7 +38,7 @@ helps when renaming fields or rewriting a mapping. Full variable / `->` method /
 | Path forms | `$args.id`, `$this.TrackId`, nested objects / lists per dialect                      |
 
 Exact operators (`->split`, `->match`, `->get`, ...) are part of **Connect JSONSelection**. SQL /
-Mongo / Protobuf dialects reuse `$args` / `$this` but not the full JSONSelection expression
+Mesh `@mongo__*` and `@protobuf__rpc` binders reuse `$args` / `$this` but not the full JSONSelection expression
 language. See [Variables and methods](/v2/guides/interpolation) for every implemented `->` method,
 `$request.headers` list semantics, and JSONSelection `??` / `?!` / `->match` fallbacks.
 
@@ -138,9 +138,9 @@ Protocol page: [HTTP / REST](/v2/protocols/http-rest).
 
 ## SQL (`where` / `args` + `selection`)
 
-SQL emit uses <DirectiveRef name="sql" /> (kind discriminator: `ROW` / `ROWS` / `CONNECTION` /
-`COUNT` / `INSERT` / `UPDATE` / `DELETE`). Request binders land in `where` / structured `args`;
-column maps land in `selection`. Chinook aliases SQL columns to GraphQL names:
+Mesh `@sql` emit uses <DirectiveRef name="sql" /> (kind discriminator: `ROW` / `ROWS` /
+`CONNECTION` / `COUNT` / `INSERT` / `UPDATE` / `DELETE`). Request binders land in `where` /
+structured `args`; column maps land in `selection`. Chinook aliases SQL columns to GraphQL names:
 
 {/* prettier-ignore */}
 ```graphql

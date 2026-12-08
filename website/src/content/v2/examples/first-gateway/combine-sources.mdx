@@ -98,7 +98,7 @@ Like Books, you can pass a definition file (`.proto`) plus endpoint, or only `en
 reflection is enabled. Authors in the sample supports reflection; the companion v2 config also pins
 a `.proto` path for reproducible CI.
 
-Protobuf emit uses Mesh protocol directives (`@protobuf__rpc`, `@transport`), not Connect. Hive
+Protobuf loader emit uses Mesh protocol directives (`@protobuf__rpc`, `@transport`), not Connect. Hive
 Gateway runs `transport-protobuf`. Apollo Router does **not** execute `@protobuf__rpc` natively --
 use Hive for that supergraph slice, or [Serve Subgraph](/v2/serve-subgraph).
 

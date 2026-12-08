@@ -7,8 +7,9 @@ import { DirectiveRef } from '../../../components/v2-directive-ref'
 
 # Thrift
 
-Thrift fits when you already have a **`.thrift` IDL** and GraphQL fields should call those
-functions. Mesh has two emit paths from the same IDL:
+Mesh's Thrift protocol fits when you already have a **`.thrift` IDL** and GraphQL fields should call
+those functions via `@thrift__rpc` + `@transport(kind: "thrift")`, or via TJSON HTTP/REST Connectors.
+Mesh has two emit paths from the same IDL:
 
 | Path            | What you get                                             | On Apollo Router?                                                  |
 | --------------- | -------------------------------------------------------- | ------------------------------------------------------------------ |

@@ -135,8 +135,9 @@ Walkthrough: [FHIR](/v2/examples/fhir).
 
 ## OData TripPin
 
-OData becomes Connect with `$this` entity paths and query options. For a large enterprise Graph API
-on the same path, see [Microsoft Graph](/v2/examples/microsoft-graph). Entity fill for `Person`:
+The OData loader emits HTTP/REST Connectors (`@connect` / `@source`) with `$this` entity paths and
+query options. For a large enterprise Graph API on the same path, see
+[Microsoft Graph](/v2/examples/microsoft-graph). Entity fill for `Person`:
 
 ```ts
 import { defineConfig } from '@graphql-mesh/compose-cli'
@@ -368,10 +369,10 @@ type Mutation {
 
 ### OData `@odata.type` unions
 
-OData payloads tag polymorphic values with `@odata.type`. Emit uses `->match` on that tag so a
-single nav field can return `Location` / `AirportLocation` / `EventLocation` (and similar for
-people). Serve that Connect surface on Apollo Router only when it stays Router-compatible -- see the
-TripPin section above.
+OData JSON payloads tag polymorphic values with `@odata.type`. The Mesh OData emit uses `->match`
+on that tag so a single nav field can return `Location` / `AirportLocation` / `EventLocation` (and
+similar for people). Serve that Connect surface on Apollo Router only when it stays
+Router-compatible (see the TripPin section above).
 
 ## Dialect and Apollo Router
 

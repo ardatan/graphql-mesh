@@ -9,12 +9,12 @@ import { DirectiveRef } from '../../../components/v2-directive-ref'
 
 {/* prettier-ignore-start */}
 
-Neo4j fits when the graph already lives in **Bolt** and GraphQL types should mirror nodes and
-relationships. Mesh does **not** invent a `@neo4j__*` dialect. It stamps
-<DirectiveRef name="transport" /> + a neo4j `@link`, and reuses **native** `@neo4j/graphql`
-directives (`@node`, `@relationship`, `@relationshipProperties`). Cypher and schema mapping run
-**under the hood via Neo4j GraphQL** -- Mesh's job is the transport + federation join. Not HTTP/REST
-Connectors. Hive Gateway only.
+Mesh's Neo4j protocol fits when the graph already lives in **Bolt** and GraphQL types should mirror
+nodes and relationships. Mesh does **not** invent a `@neo4j__*` dialect. It stamps
+<DirectiveRef name="transport" /> (`kind: "neo4j"`) + a neo4j `@link`, and reuses **native**
+`@neo4j/graphql` directives (`@node`, `@relationship`, `@relationshipProperties`). Cypher and schema
+mapping run under the hood via Neo4j GraphQL; Mesh runs `@graphql-mesh/transport-neo4j` and the
+federation join. Not HTTP/REST Connectors. Hive Gateway only.
 
 {/* prettier-ignore-end */}
 

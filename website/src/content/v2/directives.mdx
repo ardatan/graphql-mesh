@@ -203,7 +203,7 @@ type Query {
 
 ### Scenario: OData entity + nav
 
-OData emit uses `@connect(entity: true)` on types and `$this` paths for navigation (e.g.
+The OData loader emit uses `@connect(entity: true)` on types and `$this` paths for navigation (e.g.
 `/People/{$this.UserName}/Friends/{$args.id}/`). See <ProtocolRef name="http-rest" />.
 
 ---
