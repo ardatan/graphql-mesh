@@ -1252,28 +1252,48 @@ function findGatedWrapOccupyingResponseKey(
   return undefined;
 }
 
-function gatedWrapAlreadyCoversField(
-  available: readonly SelectionNode[],
+/**
+ * Same gate + field identity already wrapped: merge child selections into that
+ * wrap instead of dropping the later occurrence (`{ id }` then `{ lang }`).
+ * Returns true when a matching wrap was found (and updated in place).
+ */
+function mergeFieldIntoMatchingGatedWrap(
+  available: SelectionNode[],
   field: FieldNode,
 ): boolean {
   const responseKey = field.alias?.value ?? field.name.value;
   const selGates = (field.directives ?? []).filter(isSkipOrIncludeDirective);
   const selGateId = directivesIdentity(selGates);
   const selKey = fieldNodeKey(field);
-  for (const sel of available) {
-    if (sel.kind !== Kind.INLINE_FRAGMENT) {
+  const ungatedIncoming: FieldNode = {
+    ...field,
+    directives: (() => {
+      const nonGates = (field.directives ?? []).filter(d => !isSkipOrIncludeDirective(d));
+      return nonGates.length ? nonGates : undefined;
+    })(),
+  };
+  for (let i = 0; i < available.length; i++) {
+    const wrap = available[i]!;
+    if (wrap.kind !== Kind.INLINE_FRAGMENT) {
       continue;
     }
-    const wrapGates = (sel.directives ?? []).filter(isSkipOrIncludeDirective);
+    const wrapGates = (wrap.directives ?? []).filter(isSkipOrIncludeDirective);
     if (directivesIdentity(wrapGates) !== selGateId) {
       continue;
     }
-    for (const nested of sel.selectionSet.selections) {
+    const nested = [...wrap.selectionSet.selections];
+    for (let j = 0; j < nested.length; j++) {
+      const n = nested[j]!;
       if (
-        nested.kind === Kind.FIELD &&
-        (nested.alias?.value ?? nested.name.value) === responseKey &&
-        fieldNodeKey(nested) === selKey
+        n.kind === Kind.FIELD &&
+        (n.alias?.value ?? n.name.value) === responseKey &&
+        fieldNodeKey(n) === selKey
       ) {
+        nested[j] = mergeFieldNodes(n, ungatedIncoming);
+        available[i] = {
+          ...wrap,
+          selectionSet: selectionSetOf(nested),
+        };
         return true;
       }
     }
@@ -2577,7 +2597,8 @@ function partitionSelectionsForSubschema(
           return;
         }
         if (fieldNodeKey(wrapField) === fieldNodeKey(sel)) {
-          if (gatedWrapAlreadyCoversField(available, sel)) {
+          // Same gate already wrapped: merge children (`{ id }` + `{ lang }`).
+          if (mergeFieldIntoMatchingGatedWrap(available, sel)) {
             return;
           }
           const selGates = (sel.directives ?? []).filter(isSkipOrIncludeDirective);
