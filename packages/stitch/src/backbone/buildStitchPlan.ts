@@ -1648,12 +1648,16 @@ function expandAbstractSelectionsForSubschema(
         ) {
           // Only keep if this concrete implements cond on the subgraph OR the
           // selected fields exist on the concrete locally (union+sibling iface).
+          // Gateway-only interfaces are absent from the subgraph — do not call
+          // getPossibleTypes(undefined) (throws and aborts the whole plan).
           const subConcrete = subschema.transformedSchema.getType(concreteName);
+          const subCond = subschema.transformedSchema.getType(cond);
           if (
             isObjectType(subConcrete) &&
-            (subschema.transformedSchema
-              .getPossibleTypes?.(subschema.transformedSchema.getType(cond) as GraphQLInterfaceType)
-              ?.some(t => t.name === concreteName) ||
+            ((isInterfaceType(subCond) &&
+              subschema.transformedSchema
+                .getPossibleTypes(subCond)
+                .some(t => t.name === concreteName)) ||
               sel.selectionSet.selections.some(
                 s =>
                   s.kind === Kind.FIELD &&

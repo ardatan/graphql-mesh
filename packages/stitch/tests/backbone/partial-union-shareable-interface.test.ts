@@ -217,6 +217,43 @@ describe('shareable partial-union gateway-only interface', () => {
     expect(joined).not.toMatch(/\.\.\. on OnlyA \{[^}]*\btag\b/);
   });
 
+  it('flattens gateway-only interface named spreads nested under a union arm', async () => {
+    // ... on Action { ...TaggedFields } must not throw when Tagged is absent
+    // from the subgraph (getPossibleTypes(undefined)); local tag still returns.
+    const subgraphQueries: string[] = [];
+    const schema = buildSchema((_name, request) => {
+      subgraphQueries.push(print(request.document));
+    });
+    const result = await exec(getBackboneExecutorBySchema(schema), {
+      document: parse(/* GraphQL */ `
+        {
+          parent(id: "1") {
+            id
+            actions {
+              ... on Action {
+                ...TaggedFields
+              }
+            }
+          }
+        }
+        fragment TaggedFields on Tagged {
+          tag
+        }
+      `),
+    });
+
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      parent: {
+        id: '1',
+        actions: [{ tag: 'common-tag' }, { tag: null }],
+      },
+    });
+    const joined = subgraphQueries.join('\n');
+    expect(joined).toMatch(/\.\.\. on Common \{\s*tag\s*\}/);
+    expect(joined).toMatch(/\.\.\. on OnlyA \{\s*__typename\s*\}/);
+  });
+
   it('preserves independently gated Common occurrences as OR scopes', async () => {
     const subgraphQueries: string[] = [];
     const schema = buildSchema((_name, request) => {
