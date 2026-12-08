@@ -131,6 +131,10 @@ describe('Connect entity $batch Hive vs Apollo Router', () => {
   }
 
   it('N distinct refs + queryParams id: $batch.id -> one upstream GET with all ids', async () => {
+    // Three review stubs => three Product keys in one gateway operation tick.
+    // Mesh packs those into one subgraph `_entities(representations:[...])` (or same-subgraph
+    // stub fills); Apollo Router Connectors `$batch` likewise lists all ids.
+    // Either path must yield one upstream GET with id=1&id=2&id=3 (not 3 GETs).
     const query = /* GraphQL */ `
       {
         reviewsQp {

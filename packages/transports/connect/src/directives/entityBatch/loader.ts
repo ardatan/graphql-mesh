@@ -61,17 +61,13 @@ export function createEntityBatchResolveReference(opts: {
 }): EntityBatchResolveReferenceFn {
   const { resolve, keyPaths, maxSize } = opts;
   const loaders = new WeakMap<object, DataLoader<Record<string, any>, any>>();
-  // Stable fallback - `context ?? {}` would allocate per call and defeat coalescing
-  // when tests / execute omit contextValue (same pattern as OData batch fetch).
+  // Stable fallback when execute omits contextValue. Do not key by `info`: each
+  // field resolve gets a distinct info object, which would defeat same-tick
+  // coalesce for stub hydration (same pattern as OData batch fetch).
   const noContextKey = Object.freeze({});
 
   const getLoader = (context: any, info: GraphQLResolveInfo) => {
-    const ctxKey =
-      context != null && typeof context === 'object'
-        ? context
-        : info != null && typeof info === 'object'
-          ? info
-          : noContextKey;
+    const ctxKey = context != null && typeof context === 'object' ? context : noContextKey;
     let loader = loaders.get(ctxKey);
     if (!loader) {
       loader = new DataLoader<Record<string, any>, any>(
