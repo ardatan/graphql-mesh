@@ -692,18 +692,8 @@ function shallowMergedNestedSelections(
       planCtx,
     );
   }
-  const isComputedOnParent = (fieldName: string, typeName: string): boolean => {
-    if (subschema.merge?.[typeName]?.fields?.[fieldName]?.computed === true) {
-      return true;
-    }
-    const t = schema.getType(typeName);
-    if (t && isAbstractType(t)) {
-      return schema
-        .getPossibleTypes(t)
-        .some(pt => subschema.merge?.[pt.name]?.fields?.[fieldName]?.computed === true);
-    }
-    return false;
-  };
+  const fieldComputedOnType = (fieldName: string, typeName: string): boolean =>
+    subschema.merge?.[typeName]?.fields?.[fieldName]?.computed === true;
 
   const next: SelectionNode[] = [];
   for (const sel of selectionSet.selections) {
@@ -724,13 +714,43 @@ function shallowMergedNestedSelections(
       continue;
     }
     if (sel.kind !== Kind.FIELD || !sel.selectionSet) {
-      if (
-        stripComputedLeaves &&
-        sel.kind === Kind.FIELD &&
-        !sel.selectionSet &&
-        isComputedOnParent(sel.name.value, parentTypeName)
-      ) {
-        continue;
+      if (stripComputedLeaves && sel.kind === Kind.FIELD && !sel.selectionSet) {
+        const fieldName = sel.name.value;
+        if (fieldComputedOnType(fieldName, parentTypeName)) {
+          // Object / interface itself marks the leaf computed: defer entirely.
+          continue;
+        }
+        const parentGw = schema.getType(parentTypeName);
+        if (parentGw && isAbstractType(parentGw)) {
+          const possibles = schema.getPossibleTypes(parentGw);
+          const nonComputedPts = possibles.filter(pt => {
+            if (fieldComputedOnType(fieldName, pt.name)) {
+              return false;
+            }
+            return isObjectType(pt) && pt.getFields()[fieldName] != null;
+          });
+          const anyComputed = possibles.some(pt => fieldComputedOnType(fieldName, pt.name));
+          if (anyComputed) {
+            // Some implementations compute this leaf: keep it only under
+            // type conditions for non-computed concretes. Do not keep the bare
+            // interface field (that would still resolve computed concretes
+            // before their @requires deps are available).
+            for (const pt of nonComputedPts) {
+              next.push({
+                kind: Kind.INLINE_FRAGMENT,
+                typeCondition: {
+                  kind: Kind.NAMED_TYPE,
+                  name: { kind: Kind.NAME, value: pt.name },
+                },
+                selectionSet: {
+                  kind: Kind.SELECTION_SET,
+                  selections: [sel],
+                },
+              });
+            }
+            continue;
+          }
+        }
       }
       next.push(sel);
       continue;

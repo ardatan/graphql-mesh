@@ -129,18 +129,35 @@ export class DeferComputedFieldsTransform<TContext = Record<string, any>> implem
 }
 
 /**
- * Entity type names this merge hop is fetching. Prefer `__typename` on
- * representations / keys; fall back to top-level inline fragments under the
- * merge field; finally fall back to every type that uses this merge entry.
+ * Entity type names this merge hop is fetching. Prefer `__typename` on the
+ * representations / keys argument; fall back to top-level inline fragments
+ * under the merge field; finally fall back to every type that uses this merge
+ * entry. Dedicated merge entries always preserve their registered type so
+ * unrelated array args (e.g. filters with foreign __typename) cannot strip
+ * that type's computed fields from its own hop.
  */
 function entityTypesBeingMerged(
   request: ExecutionRequest,
   delegationContext: DelegationContext<any>,
   mergeEntryFieldToTypes: Map<string, Set<string>>,
 ): Set<string> | undefined {
-  const fromReps = typenamesFromRepresentations(delegationContext.args, request.variables);
+  const registered = mergeEntryFieldToTypes.get(delegationContext.fieldName);
+
+  // Dedicated merge entry (_products -> Product): always preserve that type.
+  if (registered?.size === 1) {
+    return registered;
+  }
+
+  const fromReps = typenamesFromRepresentationArgs(delegationContext.args, request.variables);
   if (fromReps?.size) {
-    return fromReps;
+    if (registered?.size) {
+      const filtered = new Set([...fromReps].filter(t => registered.has(t)));
+      if (filtered.size) {
+        return filtered;
+      }
+    } else {
+      return fromReps;
+    }
   }
 
   const fromDoc = typenamesFromMergeFieldFragments(request.document, delegationContext.fieldName);
@@ -148,38 +165,43 @@ function entityTypesBeingMerged(
     return fromDoc;
   }
 
-  return mergeEntryFieldToTypes.get(delegationContext.fieldName);
+  return registered;
 }
 
-function typenamesFromRepresentations(
+/** Argument / variable names that carry batched entity keys or representations. */
+const REPRESENTATION_ARG_NAMES = new Set(['representations', 'keys']);
+
+/**
+ * Collect `__typename` only from representation/key arrays. Do not scan every
+ * array arg or variable (unrelated filters can carry foreign typenames).
+ */
+function typenamesFromRepresentationArgs(
   args: Record<string, any> | undefined,
   variables: Record<string, any> | undefined,
 ): Set<string> | undefined {
-  const candidates: unknown[] = [];
-  if (args) {
-    for (const value of Object.values(args)) {
-      if (Array.isArray(value)) {
-        candidates.push(...value);
-      }
-    }
-  }
-  if (variables) {
-    for (const value of Object.values(variables)) {
-      if (Array.isArray(value)) {
-        candidates.push(...value);
-      }
-    }
-  }
   const types = new Set<string>();
-  for (const item of candidates) {
-    if (
-      item != null &&
-      typeof item === 'object' &&
-      typeof (item as { __typename?: unknown }).__typename === 'string'
-    ) {
-      types.add((item as { __typename: string }).__typename);
+  const scan = (record: Record<string, any> | undefined) => {
+    if (!record) {
+      return;
     }
-  }
+    for (const name of REPRESENTATION_ARG_NAMES) {
+      const value = record[name];
+      if (!Array.isArray(value)) {
+        continue;
+      }
+      for (const item of value) {
+        if (
+          item != null &&
+          typeof item === 'object' &&
+          typeof (item as { __typename?: unknown }).__typename === 'string'
+        ) {
+          types.add((item as { __typename: string }).__typename);
+        }
+      }
+    }
+  };
+  scan(args);
+  scan(variables);
   return types.size ? types : undefined;
 }
 

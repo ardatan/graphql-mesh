@@ -307,6 +307,59 @@ describe('deferComputedFieldsTransformer', () => {
     expect(print(productHop.document)).toContain('acceptsNewReviews');
   });
 
+  it('keeps computed fields on a dedicated merge hop even when other args carry typenames', () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          price: Int
+          weight: Int
+          shippingEstimate: Int
+        }
+        type Query {
+          _products(keys: [ID!]!, filters: [_Any!]): [Product]
+        }
+        scalar _Any
+      `,
+    });
+    const [config] = deferComputedFieldsTransformer({
+      schema,
+      merge: {
+        Product: {
+          selectionSet: '{ id }',
+          fieldName: '_products',
+          fields: {
+            shippingEstimate: {
+              selectionSet: '{ price weight }',
+              computed: true,
+            },
+          },
+        },
+      },
+    });
+    const transform = config!.transforms![0] as TransformLike;
+    const mergeHop = transform.transformRequest(
+      {
+        document: parse(/* GraphQL */ `
+          {
+            _products(keys: ["1"], filters: [{ __typename: "Other" }]) {
+              shippingEstimate
+            }
+          }
+        `),
+      },
+      {
+        fieldName: '_products',
+        skipTypeMerging: true,
+        args: {
+          keys: ['1'],
+          filters: [{ __typename: 'Other' }],
+        },
+      },
+    );
+    expect(print(mergeHop.document)).toContain('shippingEstimate');
+  });
+
   it('does not treat an aliased key field as the literal merge key', () => {
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
