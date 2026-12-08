@@ -9,9 +9,9 @@ import { ConceptRef, DirectiveRef } from '../../../components/v2-directive-ref'
 
 # Schema extensions
 
-In GraphQL Mesh the default way to "extend" across subgraphs is **Federation entities** and
-hand-written join SDL -- not a gateway-only resolver dump. Compose already treats authored
-`.graphql` the same as loader emit ([Hand-write](/v2/paths/hand-write), [Composition](/v2/compose)).
+In Mesh, extend across subgraphs with **Federation entities** and hand-written join SDL.
+Composition treats hand-written `.graphql` the same as SDL emitted by a loader
+([Hand-write](/v2/paths/hand-write), [Composition](/v2/compose)).
 
 <Callout type="info">
   Prefer <DirectiveRef name="key" /> stubs +{' '}
