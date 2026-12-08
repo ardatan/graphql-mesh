@@ -702,4 +702,108 @@ describe('gateway @pubsubPublish key inject: unkeyed projection', () => {
     expect(mutRes.data).toEqual({ bump: 0 });
     expect(published).toEqual([{ topic: 'bumped', payload: 1 }]);
   });
+
+  it('does not publish invalid null items for non-null list leaves on root-proxy', async () => {
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ping: String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+        type Query {
+          ping: String
+        }
+        type Mutation {
+          ticks: [Int!]! @pubsubPublish(pubsubTopic: "ticked")
+        }
+      `,
+      resolvers: {
+        Mutation: { ticks: () => [0, null] },
+      },
+    });
+    const published: Array<{ topic: string; payload: unknown }> = [];
+    const pubsub = {
+      publish(topic: string, payload: unknown) {
+        published.push({ topic, payload });
+      },
+      subscribe: () => (async function* () {})(),
+    };
+    const executor = wrapExecutorWithPubsubPublish(schema, getBackboneExecutorBySchema(schema));
+    const mutRes = (await executor({
+      document: parse(/* GraphQL */ `
+        mutation {
+          ticks
+        }
+      `),
+      context: { pubsub },
+      info: { schema } as any,
+    })) as ExecutionResult;
+    // Client result stays internal; publish must not send [0, null].
+    expect(mutRes.data).toEqual({ ticks: [0, null] });
+    expect(published).toEqual([]);
+  });
+
+  it('nulls only failed nullable list items for root-proxy publish', async () => {
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ping: String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
+        scalar EpochMillis
+        type Query {
+          ping: String
+        }
+        type Mutation {
+          ticks: [EpochMillis]! @pubsubPublish(pubsubTopic: "ticked")
+        }
+      `,
+      resolvers: {
+        EpochMillis: epochMillisScalar(),
+        Mutation: { ticks: () => [1_700_000_000_000, 'bad'] },
+      },
+    });
+    const published: Array<{ topic: string; payload: unknown }> = [];
+    const pubsub = {
+      publish(topic: string, payload: unknown) {
+        published.push({ topic, payload });
+      },
+      subscribe: () => (async function* () {})(),
+    };
+    const executor = wrapExecutorWithPubsubPublish(schema, getBackboneExecutorBySchema(schema));
+    const mutRes = (await executor({
+      document: parse(/* GraphQL */ `
+        mutation {
+          ticks
+        }
+      `),
+      context: { pubsub },
+      info: { schema } as any,
+    })) as ExecutionResult;
+    expect(mutRes.data).toEqual({ ticks: [1_700_000_000_000, 'bad'] });
+    expect(published).toEqual([
+      {
+        topic: 'ticked',
+        payload: [new Date(1_700_000_000_000).toISOString(), null],
+      },
+    ]);
+  });
 });

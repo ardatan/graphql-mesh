@@ -314,31 +314,52 @@ export function completedDataForStitchPlanPublish(
     }
     try {
       out[responseKey] = serializeGatewayInternalLeaf(field.type, data[responseKey]);
-    } catch (err) {
+    } catch {
+      // Publish-only completion: do not mutate the client result (graphql-js
+      // still serializes internal leaves). Null the field or whole data at the
+      // nearest nullable boundary, matching GraphQL response nullability.
       out[responseKey] = null;
       if (isNonNullType(field.type)) {
-        pushProjectionError(result, err, fieldNodes, [responseKey]);
         return null;
       }
-      pushProjectionError(result, err, fieldNodes, [responseKey]);
     }
   }
   return out;
 }
 
+/**
+ * Serialize a gateway-internal leaf (or list of leaves) for publish. Honors
+ * non-null wrappers: null / serialize failures propagate to the nearest
+ * nullable boundary. Nullable list items become null without failing the list.
+ */
 function serializeGatewayInternalLeaf(outputType: GraphQLOutputType, value: unknown): unknown {
+  if (isNonNullType(outputType)) {
+    const completed = serializeGatewayInternalLeaf(outputType.ofType, value);
+    if (completed == null) {
+      throw new TypeError('Cannot return null for non-nullable publish leaf');
+    }
+    return completed;
+  }
   if (value == null) {
     return value;
   }
-  const nullable = getNullableType(outputType);
-  if (isListType(nullable)) {
+  if (isListType(outputType)) {
     if (!Array.isArray(value)) {
       return value;
     }
-    return value.map(item => serializeGatewayInternalLeaf(nullable.ofType, item));
+    return value.map(item => {
+      try {
+        return serializeGatewayInternalLeaf(outputType.ofType, item);
+      } catch (err) {
+        if (isNonNullType(outputType.ofType)) {
+          throw err;
+        }
+        return null;
+      }
+    });
   }
-  if (isLeafType(nullable)) {
-    return nullable.serialize(value);
+  if (isLeafType(outputType)) {
+    return outputType.serialize(value);
   }
   return value;
 }
