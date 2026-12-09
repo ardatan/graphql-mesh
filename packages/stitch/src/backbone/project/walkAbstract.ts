@@ -6,7 +6,8 @@ import { collectProjectionFields } from '../plan/projection/collect.js';
 import type { ProjectionCollectedField } from '../plan/projection/types.js';
 import { isPlanResolvedField } from '../planResolvedFields.js';
 import { copyExternalObjectAnnotations } from './annotations.js';
-import { pushProjectionError } from './errors.js';
+import { pushNonNullMissError, pushProjectionError } from './errors.js';
+import { childResponsePath, noteMissedNonNullField } from './paths.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
 import { projectPlannedValue } from './walkValue.js';
 
@@ -14,8 +15,8 @@ export function projectAbstractObject(
   ctx: ProjectionWalkCtx,
   field: ProjectionCollectedField,
   value: Record<string, any>,
-  responsePath: ReadonlyArray<string | number>,
-): Record<string, any> {
+  responsePath: ReadonlyArray<string | number> | null,
+): Record<string, any> | null {
   const plan = field.abstractChildren!;
   const abstractType = field.meta.abstractType;
   const projected = Object.create(null);
@@ -45,6 +46,12 @@ export function projectAbstractObject(
     abstractArmOk,
   );
 
+  const parentTypeName =
+    (typeof value.__typename === 'string' ? value.__typename : undefined) ??
+    plan.typeName ??
+    abstractType?.name ??
+    'Unknown';
+
   for (const nested of fields) {
     const hasResponseKey = Object.prototype.hasOwnProperty.call(value, nested.responseKey);
     const hasFieldName = Object.prototype.hasOwnProperty.call(value, nested.fieldName);
@@ -56,6 +63,11 @@ export function projectAbstractObject(
       continue;
     }
     if (!hasResponseKey && !hasFieldName) {
+      if (nested.meta.isNonNull && ctx.enforceNonNullMisses) {
+        const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
+        pushNonNullMissError(ctx, parentTypeName, nested.fieldName, nested.fieldNodes, nestedPath);
+        return null;
+      }
       continue;
     }
     let raw = hasResponseKey ? value[nested.responseKey] : value[nested.fieldName];
@@ -69,11 +81,17 @@ export function projectAbstractObject(
     ) {
       raw = value[nested.fieldName];
     }
+    if (raw === undefined && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
+      const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
+      pushNonNullMissError(ctx, parentTypeName, nested.fieldName, nested.fieldNodes, nestedPath);
+      return null;
+    }
     const fromSubgraph =
       OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, nested.responseKey);
-    const nestedPath = [...responsePath, nested.responseKey];
+    const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
+    let projectedValue: any;
     try {
-      projected[nested.responseKey] = projectPlannedValue(
+      projectedValue = projectPlannedValue(
         ctx,
         nested,
         raw,
@@ -84,11 +102,22 @@ export function projectAbstractObject(
       );
     } catch (err) {
       if (nested.meta.isNonNull) {
+        if (!ctx.trackPaths) {
+          noteMissedNonNullField(ctx);
+        }
         throw err;
       }
       projected[nested.responseKey] = null;
-      pushProjectionError(ctx.result, err, nested.fieldNodes, nestedPath);
+      pushProjectionError(ctx, err, nested.fieldNodes, nestedPath);
+      continue;
     }
+    if (projectedValue == null && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
+      if (!ctx.trackPaths) {
+        noteMissedNonNullField(ctx);
+      }
+      return null;
+    }
+    projected[nested.responseKey] = projectedValue;
   }
   copyExternalObjectAnnotations(value, projected);
   return projected;

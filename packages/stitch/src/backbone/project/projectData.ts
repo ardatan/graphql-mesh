@@ -5,14 +5,132 @@ import { LOCAL_ROOT_LEAF_KEYS } from '../execute/symbols.js';
 import { buildProjectionPlan } from '../plan/projection/build.js';
 import { collectProjectionFields } from '../plan/projection/collect.js';
 import type { ProjectionPlan } from '../plan/projection/types.js';
-import { pushProjectionError } from './errors.js';
+import { pushNonNullMissError, pushProjectionError } from './errors.js';
+import { childResponsePath, noteMissedNonNullField, ROOT_RESPONSE_PATH } from './paths.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
 import { projectPlannedValue } from './walkValue.js';
+
+type ProjectOnceResult = {
+  projected: Record<string, any>;
+  nonNullRootNulled: boolean;
+  projectedLocalLeafKeys: Set<string> | undefined;
+  missedNonNullField: boolean;
+};
+
+function projectOnce(
+  walkCtx: ProjectionWalkCtx,
+  data: Record<string, any>,
+  preserveLocalRootLeaves: boolean,
+  trackPaths: boolean,
+): ProjectOnceResult {
+  walkCtx.trackPaths = trackPaths;
+  walkCtx.missedNonNullField = false;
+  const fields = collectProjectionFields(
+    walkCtx.projection.root,
+    walkCtx.variableValues,
+    walkCtx.variableDefaults,
+  );
+  const projected = Object.create(null);
+  const localRootLeafKeys =
+    data != null && typeof data === 'object'
+      ? ((data as any)[LOCAL_ROOT_LEAF_KEYS] as Set<string> | undefined)
+      : undefined;
+  const projectedLocalLeafKeys = localRootLeafKeys?.size ? new Set<string>() : undefined;
+  let nonNullRootNulled = false;
+  const rootType = walkCtx.projection.root.objectType;
+  const rootPath = trackPaths ? ROOT_RESPONSE_PATH : null;
+
+  for (const field of fields) {
+    if (!Object.prototype.hasOwnProperty.call(data, field.responseKey)) {
+      if (field.meta.isNonNull && walkCtx.enforceNonNullMisses) {
+        const fieldPath = childResponsePath(walkCtx, rootPath, field.responseKey);
+        pushNonNullMissError(
+          walkCtx,
+          rootType?.name ?? 'Query',
+          field.fieldName,
+          field.fieldNodes,
+          fieldPath,
+        );
+        nonNullRootNulled = true;
+      }
+      continue;
+    }
+    const raw = data[field.responseKey];
+    if (raw === undefined && field.meta.isNonNull && walkCtx.enforceNonNullMisses) {
+      const fieldPath = childResponsePath(walkCtx, rootPath, field.responseKey);
+      pushNonNullMissError(
+        walkCtx,
+        rootType?.name ?? 'Query',
+        field.fieldName,
+        field.fieldNodes,
+        fieldPath,
+      );
+      nonNullRootNulled = true;
+      continue;
+    }
+    if (
+      localRootLeafKeys?.has(field.responseKey) &&
+      (field.meta.typeKind === 'leaf' || field.meta.typeKind === 'enum')
+    ) {
+      if (preserveLocalRootLeaves) {
+        projected[field.responseKey] = raw;
+        projectedLocalLeafKeys!.add(field.responseKey);
+        continue;
+      }
+    }
+    const fromSubgraph =
+      data != null &&
+      typeof data === 'object' &&
+      OBJECT_SUBSCHEMA_SYMBOL in data &&
+      !localRootLeafKeys?.has(field.responseKey);
+    const fieldPath = childResponsePath(walkCtx, rootPath, field.responseKey);
+    try {
+      const projectedValue = projectPlannedValue(
+        walkCtx,
+        field,
+        raw,
+        fromSubgraph,
+        data,
+        fieldPath,
+        rootType,
+      );
+      if (projectedValue == null && field.meta.isNonNull && walkCtx.enforceNonNullMisses) {
+        if (!trackPaths) {
+          noteMissedNonNullField(walkCtx);
+        }
+        nonNullRootNulled = true;
+        projected[field.responseKey] = null;
+      } else {
+        projected[field.responseKey] = projectedValue;
+      }
+    } catch (err) {
+      projected[field.responseKey] = null;
+      if (field.meta.isNonNull) {
+        nonNullRootNulled = true;
+        if (!trackPaths) {
+          noteMissedNonNullField(walkCtx);
+        }
+      }
+      pushProjectionError(walkCtx, err, field.fieldNodes, fieldPath);
+    }
+  }
+
+  return {
+    projected,
+    nonNullRootNulled,
+    projectedLocalLeafKeys,
+    missedNonNullField: walkCtx.missedNonNullField,
+  };
+}
 
 /**
  * Project execution data down to the client operation selection set.
  * Walks a prebuilt {@link ProjectionPlan} (built once during stitch plan).
  * Mutates `result.data` (and `result.errors` when projection fails).
+ *
+ * Happy path skips response-path allocation. When a non-null miss (or other
+ * path-needing projection error) occurs, re-projects once with paths so error
+ * locations are correct without double-pushing.
  */
 export function projectDataToOperation(
   schema: GraphQLSchema,
@@ -39,6 +157,7 @@ export function projectDataToOperation(
     return;
   }
   const projection = projectionPlan ?? buildProjectionPlan(schema, operation, fragments);
+  const errorsBaseline = result.errors?.length ?? 0;
   const walkCtx: ProjectionWalkCtx = {
     schema,
     fragments,
@@ -49,62 +168,32 @@ export function projectDataToOperation(
     operation,
     executionRoot,
     projection,
+    trackPaths: false,
+    missedNonNullField: false,
+    // Root-proxy (`preserveLocalRootLeaves`) still lets graphql-js complete
+    // nested nullability; only the direct executor owns final wire errors.
+    enforceNonNullMisses: !preserveLocalRootLeaves,
   };
-  const fields = collectProjectionFields(projection.root, variableValues, variableDefaults);
-  const projected = Object.create(null);
-  const localRootLeafKeys =
-    data != null && typeof data === 'object'
-      ? ((data as any)[LOCAL_ROOT_LEAF_KEYS] as Set<string> | undefined)
-      : undefined;
-  const projectedLocalLeafKeys = localRootLeafKeys?.size ? new Set<string>() : undefined;
-  let nonNullRootNulled = false;
-  const rootType = projection.root.objectType;
 
-  for (const field of fields) {
-    if (!Object.prototype.hasOwnProperty.call(data, field.responseKey)) {
-      continue;
-    }
-    const raw = data[field.responseKey];
-    if (
-      localRootLeafKeys?.has(field.responseKey) &&
-      (field.meta.typeKind === 'leaf' || field.meta.typeKind === 'enum')
-    ) {
-      if (preserveLocalRootLeaves) {
-        projected[field.responseKey] = raw;
-        projectedLocalLeafKeys!.add(field.responseKey);
-        continue;
+  let outcome = projectOnce(walkCtx, data, preserveLocalRootLeaves, false);
+  if (outcome.missedNonNullField) {
+    // Drop any errors the no-path walk may have pushed; keep upstream only.
+    if (result.errors != null) {
+      (result.errors as { length: number }).length = errorsBaseline;
+      if (errorsBaseline === 0) {
+        delete (result as { errors?: unknown }).errors;
       }
     }
-    const fromSubgraph =
-      data != null &&
-      typeof data === 'object' &&
-      OBJECT_SUBSCHEMA_SYMBOL in data &&
-      !localRootLeafKeys?.has(field.responseKey);
-    try {
-      projected[field.responseKey] = projectPlannedValue(
-        walkCtx,
-        field,
-        raw,
-        fromSubgraph,
-        data,
-        [field.responseKey],
-        rootType,
-      );
-    } catch (err) {
-      projected[field.responseKey] = null;
-      if (field.meta.isNonNull) {
-        nonNullRootNulled = true;
-      }
-      pushProjectionError(result, err, field.fieldNodes, [field.responseKey]);
-    }
+    outcome = projectOnce(walkCtx, data, preserveLocalRootLeaves, true);
   }
-  if (projectedLocalLeafKeys?.size) {
-    Object.defineProperty(projected, LOCAL_ROOT_LEAF_KEYS, {
-      value: projectedLocalLeafKeys,
+
+  if (outcome.projectedLocalLeafKeys?.size) {
+    Object.defineProperty(outcome.projected, LOCAL_ROOT_LEAF_KEYS, {
+      value: outcome.projectedLocalLeafKeys,
       enumerable: false,
       configurable: true,
       writable: true,
     });
   }
-  result.data = nonNullRootNulled ? null : projected;
+  result.data = outcome.nonNullRootNulled ? null : outcome.projected;
 }

@@ -16,7 +16,7 @@ export function resolveFunctionFieldValue(
   parent: Record<string, any> | undefined,
   contextValue: any,
   schema: GraphQLSchema,
-  responsePath: ReadonlyArray<string | number>,
+  responsePath: ReadonlyArray<string | number> | null,
 ): any {
   const fieldNode = fieldNodes[0];
   let args: Record<string, any> = {};
@@ -32,7 +32,7 @@ export function resolveFunctionFieldValue(
     }
   }
   const info = {
-    fieldName: fieldNode?.name.value ?? responsePath.at(-1),
+    fieldName: fieldNode?.name.value ?? responsePath?.at(-1),
     fieldNodes,
     returnType: fieldConfig?.type,
     schema,
@@ -47,7 +47,7 @@ export function resolveFunctionFieldValue(
     const message = err instanceof Error ? err.message : String(err);
     throw new GraphQLError(message, {
       nodes: fieldNodes,
-      path: responsePath.length ? responsePath : undefined,
+      path: responsePath?.length ? responsePath : undefined,
       originalError: err instanceof Error ? err : undefined,
     });
   }

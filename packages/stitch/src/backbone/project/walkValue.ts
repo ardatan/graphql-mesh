@@ -7,6 +7,7 @@ import { copyExternalObjectAnnotations, isPlainObject } from './annotations.js';
 import { pushProjectionError } from './errors.js';
 import { resolveFunctionFieldValue } from './functionField.js';
 import { projectLeafValue } from './leaf.js';
+import { childResponsePath, noteMissedNonNullField } from './paths.js';
 import { resolveConcreteObjectType } from './resolveRuntimeType.js';
 import { projectAbstractObject } from './walkAbstract.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
@@ -28,7 +29,7 @@ export function projectPlannedValue(
   value: any,
   fromSubgraph: boolean | undefined,
   parent: Record<string, any> | undefined,
-  responsePath: ReadonlyArray<string | number>,
+  responsePath: ReadonlyArray<string | number> | null,
   parentType?: GraphQLNamedType,
   listDepth = 0,
 ): any {
@@ -37,7 +38,7 @@ export function projectPlannedValue(
   }
   if (Array.isArray(value)) {
     return value.map((item, index) => {
-      const itemPath = [...responsePath, index];
+      const itemPath = childResponsePath(ctx, responsePath, index);
       try {
         return projectPlannedValue(
           ctx,
@@ -51,9 +52,12 @@ export function projectPlannedValue(
         );
       } catch (err) {
         if (!listItemTypeIsNullable(field.meta, listDepth)) {
+          if (!ctx.trackPaths) {
+            noteMissedNonNullField(ctx);
+          }
           throw err;
         }
-        pushProjectionError(ctx.result, err, field.fieldNodes, itemPath);
+        pushProjectionError(ctx, err, field.fieldNodes, itemPath);
         return null;
       }
     });
@@ -62,16 +66,23 @@ export function projectPlannedValue(
   let current = value;
   let subgraph = fromSubgraph;
   if (typeof current === 'function') {
-    current = resolveFunctionFieldValue(
-      current,
-      field.fieldNodes,
-      field.meta.fieldConfig,
-      ctx.variableValues,
-      parent,
-      ctx.contextValue,
-      ctx.schema,
-      responsePath,
-    );
+    try {
+      current = resolveFunctionFieldValue(
+        current,
+        field.fieldNodes,
+        field.meta.fieldConfig,
+        ctx.variableValues,
+        parent,
+        ctx.contextValue,
+        ctx.schema,
+        responsePath,
+      );
+    } catch (err) {
+      if (!ctx.trackPaths) {
+        noteMissedNonNullField(ctx);
+      }
+      throw err;
+    }
     if (current == null) {
       return current;
     }
@@ -79,7 +90,14 @@ export function projectPlannedValue(
   }
 
   if (field.meta.typeKind === 'leaf' || field.meta.typeKind === 'enum') {
-    return projectLeafValue(field.meta, current, subgraph, field.fieldNodes, responsePath);
+    try {
+      return projectLeafValue(field.meta, current, subgraph, field.fieldNodes, responsePath);
+    } catch (err) {
+      if (!ctx.trackPaths) {
+        noteMissedNonNullField(ctx);
+      }
+      throw err;
+    }
   }
 
   if (typeof current !== 'object') {
