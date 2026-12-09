@@ -13,41 +13,15 @@ import {
   type ObjectTypeDefinitionNode,
   type ScalarTypeDefinitionNode,
 } from 'graphql';
+import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/json-selection';
+
+export { RESOLVE_TO_DIRECTIVE_SDL };
 
 /**
- * Shared Mesh `@resolveTo` directive SDL (core/v0.1), including companion
- * scalars. Used when typeDefs carry `@resolveTo` but the directive definition
- * was never composed into the schema.
- *
- * Parsed once at module load; prefer {@link RESOLVE_TO_DIRECTIVE_DEF} /
- * {@link resolveToDirective} over re-parsing this string.
+ * Once-parsed {@link RESOLVE_TO_DIRECTIVE_SDL}. Prefer
+ * {@link RESOLVE_TO_DIRECTIVE_DEF} / {@link resolveToDirective} over re-parsing
+ * the string.
  */
-export const RESOLVE_TO_DIRECTIVE_SDL = /* GraphQL */ `
-  scalar ResolveToSourceArgs
-  scalar JSONSelection
-  directive @resolveTo(
-    requiredSelectionSet: String
-    sourceName: String
-    sourceTypeName: String
-    sourceFieldName: String
-    subgraph: String
-    coordinate: String
-    sourceSelectionSet: String
-    sourceArgs: ResolveToSourceArgs
-    args: ResolveToSourceArgs
-    keyField: String
-    keysArg: String
-    valueKeyField: String
-    pubsubTopic: String
-    filterBy: String
-    additionalArgs: ResolveToSourceArgs
-    result: String
-    resultSelection: JSONSelection
-    resultType: String
-  ) on FIELD_DEFINITION
-`;
-
-/** Once-parsed {@link RESOLVE_TO_DIRECTIVE_SDL}. */
 export const RESOLVE_TO_DIRECTIVE_DEF: DocumentNode = parse(RESOLVE_TO_DIRECTIVE_SDL, {
   noLocation: true,
 });

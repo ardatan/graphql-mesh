@@ -16,8 +16,8 @@ import {
   type InlineFragmentNode,
   type SelectionSetNode,
 } from 'graphql';
+import { normalizeResolveToArgs } from '@graphql-mesh/json-selection';
 import { getInterpolationKeys } from '@graphql-mesh/string-interpolation';
-import { normalizeResolveToArgs } from '@graphql-mesh/utils';
 import type { Subschema } from '@graphql-tools/delegate';
 import { getDirectiveExtensions, parseSelectionSet } from '@graphql-tools/utils';
 import type { StitchPlanNode } from '../../types.js';

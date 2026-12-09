@@ -12620,7 +12620,6 @@ __metadata:
     "@graphql-hive/pubsub": "npm:^3.0.0"
     "@graphql-mesh/json-selection": "workspace:*"
     "@graphql-mesh/string-interpolation": "workspace:*"
-    "@graphql-mesh/utils": "workspace:*"
     "@graphql-tools/batch-delegate": "workspace:*"
     "@graphql-tools/delegate": "workspace:*"
     "@graphql-tools/executor": "npm:^4.1.10"

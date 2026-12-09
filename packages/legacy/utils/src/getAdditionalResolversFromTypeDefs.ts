@@ -5,9 +5,9 @@ import type {
   FieldDefinitionNode,
 } from 'graphql';
 import { Kind, visit } from 'graphql';
+import { normalizeResolveToArgs } from '@graphql-mesh/json-selection';
 import type { YamlConfig } from '@graphql-mesh/types';
 import type { resolveAdditionalResolvers } from './resolve-additional-resolvers.js';
-import { normalizeResolveToArgs } from './resolve-to-normalize.js';
 
 function parseObject(ast: ConstObjectValueNode): any {
   const value = Object.create(null);
