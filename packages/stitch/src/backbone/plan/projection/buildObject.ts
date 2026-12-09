@@ -6,6 +6,7 @@ import {
   type FragmentDefinitionNode,
   type GraphQLObjectType,
   type GraphQLSchema,
+  type OperationTypeNode,
   type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
@@ -196,7 +197,8 @@ function buildFieldSel(
 /** Root projection plan for an operation. */
 export function buildRootProjectionPlan(
   schema: GraphQLSchema,
-  operation: { operation: 'query' | 'mutation' | 'subscription'; selectionSet: SelectionSetNode },
+  // OperationTypeNode enum (not string) — required for graphql@16 types.
+  operation: { operation: OperationTypeNode; selectionSet: SelectionSetNode },
   fragments: Record<string, FragmentDefinitionNode>,
 ): ProjectionObjectPlan {
   const rootType = getDefinedRootType(schema, operation.operation);
