@@ -1,0 +1,55 @@
+openapi: 3.0.0
+info:
+  title: books
+  version: 1.0.0
+paths:
+  /books:
+    get:
+      operationId: get_books
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Book'
+  /books/{book_id}:
+    get:
+      operationId: get_book
+      parameters:
+        - name: book_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Book'
+        '404':
+          description: missing
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+components:
+  schemas:
+    Book:
+      type: object
+      title: Book
+      required: [id, title, author_id]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        author_id:
+          type: string

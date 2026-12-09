@@ -1,0 +1,26 @@
+GEM
+  remote: https://rubygems.org/
+  specs:
+    base64 (0.3.0)
+    fiber-storage (1.0.1)
+    graphql (2.6.16)
+      base64
+      fiber-storage
+      logger
+    logger (1.7.0)
+    rack (3.2.9)
+    rackup (2.3.1)
+      rack (>= 3)
+    webrick (1.9.2)
+
+PLATFORMS
+  x86_64-linux-gnu
+
+DEPENDENCIES
+  graphql (~> 2.0)
+  rack (~> 3.0)
+  rackup (~> 2.0)
+  webrick (~> 1.9.1)
+
+BUNDLED WITH
+   2.4.20

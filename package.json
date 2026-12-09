@@ -31,7 +31,9 @@
       "examples/v1-next/hive-example/my-graphql",
       "examples/v1-next/hive-example/my-rest",
       "e2e/*",
-      "packages/executors/*"
+      "packages/executors/*",
+      "examples/stitching/*",
+      "examples/stitching/subservice-languages/*"
     ]
   },
   "packageManager": "yarn@4.18.0",
@@ -67,6 +69,7 @@
     "test:gql16": "cross-env \"JEST=1\" \"GRAPHQL_VERSION=16\" jest --forceExit --no-watchman",
     "test:gql17": "cross-env \"JEST=1\" \"GRAPHQL_VERSION=17\" jest --forceExit --no-watchman",
     "test:integration": "cross-env \"JEST=1\" \"INTEGRATION_TEST=true\" jest --forceExit --no-watchman",
+    "test:integration-stitching": "cross-env \"JEST=1\" \"INTEGRATION_STITCHING_TEST=true\" jest --runInBand --forceExit --no-watchman",
     "test:leak": "cross-env \"JEST=1\" \"LEAK_TEST=1\" jest --detectOpenHandles --detectLeaks --no-watchman",
     "test:website": "playwright test --config ./website/playwright.config.ts --retries 3",
     "typecheck": "yarn generate-config-schema && tsc -p tsconfig.json --noEmit"
@@ -77,6 +80,7 @@
     "@babel/core": "7.29.7",
     "@babel/parser": "8.0.4",
     "@babel/plugin-proposal-class-properties": "7.18.6",
+    "@babel/plugin-proposal-decorators": "^7.28.0",
     "@babel/plugin-proposal-explicit-resource-management": "7.27.4",
     "@babel/plugin-syntax-top-level-await": "7.14.5",
     "@babel/plugin-transform-class-static-block": "8.0.5",
@@ -101,6 +105,8 @@
     "@typescript-eslint/parser": "8.74.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "babel-jest": "30.4.1",
+    "babel-plugin-parameter-decorator": "^1.0.16",
+    "babel-plugin-transform-typescript-metadata": "^0.4.0",
     "bob-the-bundler": "patch:bob-the-bundler@npm%3A7.0.1#~/.yarn/patches/bob-the-bundler-npm-7.0.1-ed23c34cf8.patch",
     "cp-cli": "^2.0.0",
     "cross-env": "^10.0.0",

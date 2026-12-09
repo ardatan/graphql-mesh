@@ -1,0 +1,21 @@
+{
+  "name": "@examples/stitching-custom-merge-resolvers",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "ts-node-dev src/index.ts"
+  },
+  "dependencies": {
+    "@graphql-tools/batch-delegate": "workspace:*",
+    "@graphql-tools/delegate": "workspace:*",
+    "@graphql-tools/stitch": "workspace:*",
+    "@types/node": "^26.1.0",
+    "dataloader": "^2.1.0",
+    "graphql": "^17.0.0",
+    "graphql-yoga": "^6.0.0",
+    "ts-node": "^10.9.1",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^7.0.0"
+  }
+}

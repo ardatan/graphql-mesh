@@ -1,0 +1,14 @@
+type Query @extends {
+  topProducts(first: Int): [Product]
+}
+
+type Product @key(fields: "upc") {
+  upc: String!
+  name: String
+  price: Int
+  weight: Int
+}
+
+type Subscription {
+  newProduct: Product
+}

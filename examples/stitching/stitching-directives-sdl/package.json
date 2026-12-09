@@ -1,0 +1,28 @@
+{
+  "name": "@examples/stitching-stitching-directives-sdl",
+  "version": "1.0.0",
+  "license": "MIT",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "start": "concurrently \"yarn:start-*\"",
+    "start-accounts": "ts-node-dev src/services/accounts/index.ts",
+    "start-gateway": "ts-node-dev src/index.ts",
+    "start-inventory": "ts-node-dev src/services/inventory/index.ts",
+    "start-products": "ts-node-dev src/services/products/index.ts",
+    "start-reviews": "ts-node-dev src/services/reviews/index.ts"
+  },
+  "dependencies": {
+    "@graphql-tools/executor-http": "workspace:*",
+    "@graphql-tools/stitch": "workspace:*",
+    "@graphql-tools/stitching-directives": "workspace:*",
+    "@graphql-tools/utils": "^13.0.0",
+    "concurrently": "^10.0.0",
+    "graphql": "^17.0.0",
+    "graphql-yoga": "^6.0.0",
+    "ts-node": "^10.9.1",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^7.0.0",
+    "wait-on": "^9.0.0"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "@examples/stitching-persistent-connection",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "start": "concurrently \"yarn:start-*\"",
+    "start-gateway": "ts-node-dev src/index.ts",
+    "start-inventory": "ts-node-dev src/services/inventory/index.ts",
+    "start-products": "ts-node-dev src/services/products/index.ts"
+  },
+  "dependencies": {
+    "@graphql-tools/executor-graphql-ws": "workspace:*",
+    "@graphql-tools/stitch": "workspace:*",
+    "@graphql-tools/stitching-directives": "workspace:*",
+    "@graphql-tools/utils": "^13.0.0",
+    "@types/ws": "^8.5.4",
+    "concurrently": "^10.0.0",
+    "graphql": "^17.0.0",
+    "graphql-ws": "^6.0.0",
+    "graphql-yoga": "^6.0.0",
+    "ts-node": "^10.9.1",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^7.0.0",
+    "ws": "^8.21.1"
+  }
+}

@@ -1,0 +1,25 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`composes the schema with camelCase Connect selection aliases 1`] = `
+schema @link(url:"https://specs.apollo.dev/link/v1.0") @link(url:"https://specs.apollo.dev/join/v0.5" for:EXECUTION) @link(url:"https://specs.apollo.dev/connect/v0.4" for:EXECUTION) @join__directive(graphs:[BOOKS] name:"link" args:{url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]}) @join__directive(graphs:[AUTHORS] name:"link" args:{url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]}) @join__directive(graphs:[AUTHORS] name:"source" args:{name:"authors" http:{baseURL:"http://localhost:<authors_port>"}}) @join__directive(graphs:[BOOKS] name:"source" args:{name:"books" http:{baseURL:"http://localhost:<books_port>"}}) {query:Query}
+directive @join__enumValue(graph:join__Graph!) repeatable on ENUM_VALUE
+directive @join__graph(name:String! url:String!) on ENUM_VALUE
+directive @join__field(graph:join__Graph requires:join__FieldSet provides:join__FieldSet
+type:String external:Boolean override:String usedOverridden:Boolean) repeatable on FIELD_DEFINITION | INPUT_FIELD_DEFINITION
+directive @join__implements(graph:join__Graph!
+interface:String!) repeatable on OBJECT | INTERFACE
+directive @join__type(graph:join__Graph! key:join__FieldSet extension:Boolean! = false resolvable:Boolean! = true isInterfaceObject:Boolean! = false) repeatable on OBJECT | INTERFACE | UNION | ENUM | INPUT_OBJECT | SCALAR
+directive @join__unionMember(graph:join__Graph! member:String!) repeatable on UNION
+directive @link(url:String as:String for:link__Purpose import:[link__Import]) repeatable on SCHEMA
+directive @join__directive(graphs:[join__Graph!] name:String! args:join__DirectiveArguments) repeatable on SCHEMA | OBJECT | INTERFACE | FIELD_DEFINITION
+directive @additionalField on FIELD_DEFINITION
+scalar join__FieldSet
+scalar link__Import
+enum link__Purpose {"""\`SECURITY\` features provide metadata necessary to securely resolve fields.""" SECURITY """\`EXECUTION\` features provide metadata necessary for operation execution.""" EXECUTION}
+enum join__Graph {AUTHORS @join__graph(name:"authors" url:"http://localhost:<authors_port>") BOOKS @join__graph(name:"books" url:"http://localhost:<books_port>")}
+type Query @join__type(graph:AUTHORS) @join__type(graph:BOOKS) {getAuthors:[Author] @join__field(graph:AUTHORS) @join__directive(graphs:[AUTHORS] name:"connect" args:{source:"authors" http:{GET:"/authors"} selection:"id\\nname"}) getAuthor(authorId:String!):Author @join__field(graph:AUTHORS) @join__directive(graphs:[AUTHORS] name:"connect" args:{source:"authors" http:{GET:"/authors/{$args.authorId}"} selection:"id\\nname"}) getBooks:[Book] @join__field(graph:BOOKS) @join__directive(graphs:[BOOKS] name:"connect" args:{source:"books" http:{GET:"/books"} selection:"id\\ntitle\\nauthorId: author_id"}) getBook(bookId:String!):Book @join__field(graph:BOOKS) @join__directive(graphs:[BOOKS] name:"connect" args:{source:"books" http:{GET:"/books/{$args.bookId}"} selection:"id\\ntitle\\nauthorId: author_id"})}
+type Author @join__type(graph:AUTHORS key:"id") @join__directive(graphs:[AUTHORS] name:"connect" args:{source:"authors" selection:"id\\nname" http:{GET:"/authors/{$this.id}"}}) {id:String! name:String!}
+type Book @join__type(graph:BOOKS key:"id") @join__directive(graphs:[BOOKS] name:"connect" args:{source:"books" selection:"id\\ntitle\\nauthorId: author_id" http:{GET:"/books/{$this.id}"}}) {id:String! title:String! authorId:String! author:Author @resolveTo(sourceName:"authors" sourceTypeName:"Query" sourceFieldName:"getAuthor" requiredSelectionSet:"{ authorId }" sourceArgs:{authorId:"{root.authorId}"}) @additionalField}
+scalar join__DirectiveArguments
+
+`;

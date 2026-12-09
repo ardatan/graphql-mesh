@@ -58,8 +58,36 @@ const INTEGRATION_SCOPE = [
   '!**/packages/**',
   '**/packages/**/__integration_tests__/**',
   '**/packages/plugins/newrelic/tests/**',
+  // Stitching examples run in the dedicated serial project (fixed demo ports).
+  '!**/examples/stitching/**',
   `!${E2E_TEST_PATTERN}`,
 ];
+
+const STITCHING_EXAMPLES_TEST_MATCH = [
+  '**/examples/stitching/**/?(*.)+(spec|test).[jt]s?(x)',
+  // Bun-native suites (`*.bun.test.ts`) run with `bun test`, not Jest/Node.
+  '!**/*.bun.test.ts',
+];
+
+function hasRubyBundler() {
+  try {
+    require('child_process').execSync('ruby -v', { stdio: 'ignore' });
+    require('child_process').execSync('bundle -v', { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+if (!process.env.CI && !hasRubyBundler()) {
+  // Keep the original Ruby test file untouched; skip locally when toolchain is missing.
+  // CI installs Ruby and must run the suite (fail if gems/services cannot start).
+  STITCHING_EXAMPLES_TEST_MATCH.push('!**/examples/stitching/subservice-languages/ruby/**');
+  // eslint-disable-next-line no-console
+  console.warn(
+    '[jest] Skipping examples/stitching/subservice-languages/ruby (ruby/bundler not found). Install Ruby + Bundler to run it locally.',
+  );
+}
 
 const E2E_TEST_MATCH = [E2E_TEST_PATTERN];
 
@@ -168,6 +196,14 @@ const projects = {
     ...sharedProjectConfig,
     testMatch: [...BASE_TEST_MATCH, ...INTEGRATION_SCOPE],
   },
+  // Serial like upstream `jest --runInBand`: demos hardcode localhost 4001+.
+  // No Mesh SDL snapshot serializer — keep upstream example snaps byte-identical.
+  'integration-stitching': {
+    ...sharedProjectConfig,
+    maxWorkers: 1,
+    snapshotSerializers: [],
+    testMatch: STITCHING_EXAMPLES_TEST_MATCH,
+  },
   e2e: {
     ...sharedProjectConfig,
     testMatch: E2E_TEST_MATCH,
@@ -179,7 +215,7 @@ const projects = {
 // pick one through moduleNameMapper without `yarn match-graphql` + reinstall.
 // Variants share the snapshot files with the plain projects: the SDL snapshot serializer
 // canonicalizes the version specific output.
-const GRAPHQL_VARIANT_PROJECTS = ['unit', 'unit-leak', 'integration'];
+const GRAPHQL_VARIANT_PROJECTS = ['unit', 'unit-leak', 'integration', 'integration-stitching'];
 const GRAPHQL_VERSIONS = ['16', '17'];
 
 for (const baseName of GRAPHQL_VARIANT_PROJECTS) {
@@ -205,18 +241,7 @@ for (const [name, project] of Object.entries(projects)) {
 // The legacy env vars used by the `test*` scripts and CI pick which project runs.
 // GRAPHQL_VERSION=16|17 runs that project against the matching graphql alias instead of
 // the root `graphql`; JEST_ALL_PROJECTS=1 exposes every project for `--selectProjects`.
-function selectDefaultProject() {
-  if (process.env.E2E_TEST) {
-    return 'e2e';
-  }
-  if (process.env.INTEGRATION_TEST && process.env.LEAK_TEST) {
-    throw new Error('integration-leak is no longer supported; run integration or leak separately');
-  }
-  const name = process.env.INTEGRATION_TEST
-    ? 'integration'
-    : process.env.LEAK_TEST
-      ? 'unit-leak'
-      : 'unit';
+function withGraphqlVersion(name) {
   const graphqlVersion = process.env.GRAPHQL_VERSION;
   if (!graphqlVersion) {
     return name;
@@ -229,9 +254,30 @@ function selectDefaultProject() {
   return `${name}-gql${graphqlVersion}`;
 }
 
+function selectDefaultProjects() {
+  if (process.env.E2E_TEST) {
+    return ['e2e'];
+  }
+  if (process.env.INTEGRATION_TEST && process.env.LEAK_TEST) {
+    throw new Error('integration-leak is no longer supported; run integration or leak separately');
+  }
+  if (process.env.INTEGRATION_STITCHING_TEST) {
+    // Separate from INTEGRATION_TEST: both suites hardcode localhost 4001+ in places,
+    // and Jest runs multi-project suites in parallel (port collisions in CI).
+    return [withGraphqlVersion('integration-stitching')];
+  }
+  if (process.env.INTEGRATION_TEST) {
+    return [withGraphqlVersion('integration')];
+  }
+  if (process.env.LEAK_TEST) {
+    return [withGraphqlVersion('unit-leak')];
+  }
+  return [withGraphqlVersion('unit')];
+}
+
 const selectedProjects = process.env.JEST_ALL_PROJECTS
   ? Object.keys(projects)
-  : [selectDefaultProject()];
+  : selectDefaultProjects();
 
 /** @type {import('jest').Config} */
 module.exports = {
