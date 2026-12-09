@@ -74,10 +74,10 @@ export function shallowEntityBoundarySelections(
   selectionSet: SelectionSetNode,
   subschema: Subschema,
   typeName: string,
-  schema: GraphQLSchema,
-  stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
 ): SelectionSetNode {
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
   const mergeKeys = mergeKeyNamesForType(typeName, schema, stitchingInfo);
   const type = schema.getType(typeName);
   const kept: SelectionNode[] = [];
@@ -86,7 +86,7 @@ export function shallowEntityBoundarySelections(
   const injectFieldDeps = (ownerTypeName: string, fieldName: string): void => {
     // Gateway-local / computed field deps that *are* fetchable here
     // (Book.author → authorId) so nested Islands can run after shallowing.
-    const deps = planFieldNodesByField(stitchingInfo, planCtx)?.[ownerTypeName]?.[fieldName];
+    const deps = planFieldNodesByField(planCtx)?.[ownerTypeName]?.[fieldName];
     if (!deps?.length) {
       return;
     }
@@ -181,8 +181,6 @@ export function shallowEntityBoundarySelections(
           fieldSel.selectionSet,
           subschema,
           nestedReturnName,
-          schema,
-          stitchingInfo,
           planCtx,
           stripComputed,
         ),
@@ -199,14 +197,7 @@ export function shallowEntityBoundarySelections(
     }
     if (nested.kind === Kind.INLINE_FRAGMENT) {
       const cond = nested.typeCondition?.name.value ?? typeName;
-      const inner = shallowEntityBoundarySelections(
-        nested.selectionSet,
-        subschema,
-        cond,
-        schema,
-        stitchingInfo,
-        planCtx,
-      );
+      const inner = shallowEntityBoundarySelections(nested.selectionSet, subschema, cond, planCtx);
       if (inner.selections.length) {
         kept.push({ ...nested, selectionSet: inner });
       }
@@ -375,8 +366,6 @@ export function shallowMergedNestedSelections(
   selectionSet: SelectionSetNode,
   subschema: Subschema,
   parentTypeName: string,
-  schema: GraphQLSchema,
-  stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
   /**
    * When true, drop computed (@requires) leaves on this type. Used for nested
@@ -385,6 +374,8 @@ export function shallowMergedNestedSelections(
    */
   stripComputedLeaves = false,
 ): SelectionSetNode {
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
   const parentType = schema.getType(parentTypeName);
   if (
     !parentType ||
@@ -394,14 +385,7 @@ export function shallowMergedNestedSelections(
   }
   // Union parents: only inline fragments / typename; rewrite each fragment.
   if (isUnionType(parentType)) {
-    return shallowEntityBoundarySelections(
-      selectionSet,
-      subschema,
-      parentTypeName,
-      schema,
-      stitchingInfo,
-      planCtx,
-    );
+    return shallowEntityBoundarySelections(selectionSet, subschema, parentTypeName, planCtx);
   }
   const fieldComputedOnType = (fieldName: string, typeName: string): boolean =>
     subschema.merge?.[typeName]?.fields?.[fieldName]?.computed === true;
@@ -416,8 +400,6 @@ export function shallowMergedNestedSelections(
           sel.selectionSet,
           subschema,
           cond,
-          schema,
-          stitchingInfo,
           planCtx,
           stripComputedLeaves,
         ),
@@ -483,8 +465,6 @@ export function shallowMergedNestedSelections(
           sel.selectionSet,
           subschema,
           namedReturn.name,
-          schema,
-          stitchingInfo,
           planCtx,
           stripComputedLeaves,
         ),
@@ -497,8 +477,6 @@ export function shallowMergedNestedSelections(
         sel.selectionSet,
         subschema,
         namedReturn.name,
-        schema,
-        stitchingInfo,
         planCtx,
       ),
     });

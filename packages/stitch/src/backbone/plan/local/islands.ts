@@ -36,15 +36,15 @@ import { planLocalFieldIsland } from './island.js';
  * (possiblyNestedProxyingResolver) onto the parent object at `flattenPath`.
  */
 export function planNestedRootTypeIslands(
-  schema: GraphQLSchema,
-  stitchingInfo: StitchingInfo,
   parentTypeName: string,
   fieldNodes: readonly FieldNode[],
-  fragments: Record<string, FragmentDefinitionNode>,
-  variableValues: Record<string, any>,
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
 ): StitchPlanNode[] {
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
+  const fragments = planCtx.fragments;
+  const variableValues = planCtx.planVars;
   const parentType = schema.getType(parentTypeName);
   if (!isObjectType(parentType)) {
     return [];
@@ -72,16 +72,7 @@ export function planNestedRootTypeIslands(
       if (isObjectType(returnType) && (returnType === queryType || returnType === mutationType)) {
         // Nested root again (schema2Query { schema1Boolean }): recurse so
         // cross-schema leaves under the nested root also get Islands.
-        const nested = planNestedRootTypeIslands(
-          schema,
-          stitchingInfo,
-          returnType.name,
-          nestedFields,
-          fragments,
-          variableValues,
-          childPath,
-          planCtx,
-        );
+        const nested = planNestedRootTypeIslands(returnType.name, nestedFields, childPath, planCtx);
         if (nested.length === 1) {
           continuePlan = nested[0];
         } else if (nested.length > 1) {
@@ -96,13 +87,9 @@ export function planNestedRootTypeIslands(
         if (someSource) {
           continuePlan =
             nestedPlanners.planMergedTypeFollowUps(
-              schema,
-              stitchingInfo,
               returnType.name,
               someSource,
               nestedFields,
-              fragments,
-              planCtx.planVars,
               childPath,
               planCtx,
             ) ?? undefined;
@@ -110,12 +97,8 @@ export function planNestedRootTypeIslands(
       }
       if (!continuePlan && (isObjectType(returnType) || isInterfaceType(returnType))) {
         const localIslands = planLocalFieldIslandsFromSelections(
-          schema,
-          stitchingInfo,
           returnType.name,
           fieldNode.selectionSet.selections,
-          fragments,
-          variableValues,
           childPath,
           planCtx,
         );
@@ -153,17 +136,17 @@ export {
  * interface/union never sees the concrete locals.
  */
 export function planLocalFieldIslandsFromSelections(
-  schema: GraphQLSchema,
-  stitchingInfo: StitchingInfo,
   parentTypeName: string,
   selections: readonly SelectionNode[],
-  fragments: Record<string, FragmentDefinitionNode>,
-  variableValues: Record<string, any>,
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
   opts?: { recurseIntoMergedTypes?: boolean },
   guardScope?: LocalHopGuardScope,
 ): StitchPlanNode[] {
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
+  const fragments = planCtx.fragments;
+  const variableValues = planCtx.planVars;
   const fieldNodes: FieldNode[] = [];
   const islands: StitchPlanNode[] = [];
   const effectiveScope: LocalHopGuardScope = guardScope ?? { declaredTypeName: parentTypeName };
@@ -182,12 +165,8 @@ export function planLocalFieldIslandsFromSelections(
         continue;
       }
       let nested = planLocalFieldIslandsFromSelections(
-        schema,
-        stitchingInfo,
         cond,
         selection.selectionSet.selections,
-        fragments,
-        variableValues,
         flattenPath,
         planCtx,
         opts,
@@ -210,12 +189,8 @@ export function planLocalFieldIslandsFromSelections(
           continue;
         }
         let nested = planLocalFieldIslandsFromSelections(
-          schema,
-          stitchingInfo,
           typeCond,
           fragment.selectionSet.selections,
-          fragments,
-          variableValues,
           flattenPath,
           planCtx,
           opts,
@@ -231,12 +206,8 @@ export function planLocalFieldIslandsFromSelections(
   if (fieldNodes.length) {
     islands.push(
       ...planLocalFieldIslands(
-        schema,
-        stitchingInfo,
         parentTypeName,
         fieldNodes,
-        fragments,
-        variableValues,
         flattenPath,
         planCtx,
         opts,
@@ -436,17 +407,17 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
  * Used for nested `@resolveTo` / additionalResolvers under a Fetch path.
  */
 export function planLocalFieldIslands(
-  schema: GraphQLSchema,
-  stitchingInfo: StitchingInfo,
   parentTypeName: string,
   fieldNodes: readonly FieldNode[],
-  fragments: Record<string, FragmentDefinitionNode>,
-  variableValues: Record<string, any>,
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
   opts?: { recurseIntoMergedTypes?: boolean },
   guardScope?: LocalHopGuardScope,
 ): StitchPlanNode[] {
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
+  const fragments = planCtx.fragments;
+  const variableValues = planCtx.planVars;
   const islands: StitchPlanNode[] = [];
   const parentType = schema.getType(parentTypeName);
   // Overlapping fragments yield multiple FieldNodes for the same response key;
@@ -457,17 +428,7 @@ export function planLocalFieldIslands(
     }
     if (isLocalField(stitchingInfo.localFields, parentTypeName, fieldNode.name.value)) {
       islands.push(
-        planLocalFieldIsland(
-          schema,
-          stitchingInfo,
-          parentTypeName,
-          fieldNode,
-          fragments,
-          variableValues,
-          flattenPath,
-          planCtx,
-          guardScope,
-        ),
+        planLocalFieldIsland(parentTypeName, fieldNode, flattenPath, planCtx, guardScope),
       );
       continue;
     }
@@ -486,19 +447,7 @@ export function planLocalFieldIslands(
             concreteMatchesParentTypeGuard(schema, pt, guardScope?.enclosingTypes),
         );
       if (owner) {
-        islands.push(
-          planLocalFieldIsland(
-            schema,
-            stitchingInfo,
-            owner.name,
-            fieldNode,
-            fragments,
-            variableValues,
-            flattenPath,
-            planCtx,
-            guardScope,
-          ),
-        );
+        islands.push(planLocalFieldIsland(owner.name, fieldNode, flattenPath, planCtx, guardScope));
         continue;
       }
     }
@@ -540,12 +489,8 @@ export function planLocalFieldIslands(
       islands.push(
         ...applyFieldGate(
           planLocalFieldIslandsFromSelections(
-            schema,
-            stitchingInfo,
             namedReturn.name,
             fieldNode.selectionSet.selections,
-            fragments,
-            variableValues,
             childPath,
             planCtx,
             opts,
@@ -568,17 +513,7 @@ export function planLocalFieldIslands(
         }
         if (isLocalField(stitchingInfo.localFields, namedReturn.name, nested.name.value)) {
           nestedHops.push(
-            planLocalFieldIsland(
-              schema,
-              stitchingInfo,
-              namedReturn.name,
-              nested,
-              fragments,
-              variableValues,
-              childPath,
-              planCtx,
-              childGuardScope,
-            ),
+            planLocalFieldIsland(namedReturn.name, nested, childPath, planCtx, childGuardScope),
           );
         }
       }
@@ -591,12 +526,8 @@ export function planLocalFieldIslands(
     islands.push(
       ...applyFieldGate(
         planLocalFieldIslandsFromSelections(
-          schema,
-          stitchingInfo,
           namedReturn.name,
           fieldNode.selectionSet.selections,
-          fragments,
-          variableValues,
           childPath,
           planCtx,
           opts,

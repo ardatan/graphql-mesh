@@ -191,15 +191,7 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
         fieldNode: mergedCleaned,
       };
     }
-    return planRootField(
-      planCtx.schema,
-      planCtx.stitchingInfo,
-      planCtx.operation,
-      mergedCleaned,
-      planCtx.fragments,
-      planCtx.planVars,
-      planCtx,
-    );
+    return planRootField(mergedCleaned, planCtx);
   };
 
   const planMergedRoot = (

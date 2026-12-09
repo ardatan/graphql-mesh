@@ -45,13 +45,13 @@ export function isGatewayListField(type: GraphQLOutputType | undefined): boolean
  * `planLocalFieldIsland` remaps `{root.profile.*}` onto that alias.
  */
 export function isolateSubscriptionResolveToDeps(
-  schema: GraphQLSchema,
-  stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
   typeName: string,
   selections: readonly SelectionNode[],
-  fragments: Record<string, FragmentDefinitionNode>,
 ): void {
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
+  const fragments = planCtx.fragments;
   const type = schema.getType(typeName);
   if (!type || (!isObjectType(type) && !isAbstractType(type))) {
     return;
@@ -94,7 +94,7 @@ export function isolateSubscriptionResolveToDeps(
       }
     }
     const responseKeys = new Set(clientFields.map(f => f.alias?.value ?? f.name.value));
-    const depsByField = planFieldNodesByField(stitchingInfo, planCtx)?.[targetTypeName];
+    const depsByField = planFieldNodesByField(planCtx)?.[targetTypeName];
     if (depsByField) {
       for (const clientField of ownFields) {
         if (!isLocalField(stitchingInfo.localFields, targetTypeName, clientField.name.value)) {
@@ -112,7 +112,6 @@ export function isolateSubscriptionResolveToDeps(
           );
           if (conflict) {
             const isolated = isolateResolveToDepAgainstSelection(
-              stitchingInfo,
               planCtx,
               targetTypeName,
               dep,
@@ -151,14 +150,7 @@ export function isolateSubscriptionResolveToDeps(
       }
     }
     for (const entry of nestedByResponseKey.values()) {
-      isolateSubscriptionResolveToDeps(
-        schema,
-        stitchingInfo,
-        planCtx,
-        entry.typeName,
-        entry.selections,
-        fragments,
-      );
+      isolateSubscriptionResolveToDeps(planCtx, entry.typeName, entry.selections);
     }
   }
 }

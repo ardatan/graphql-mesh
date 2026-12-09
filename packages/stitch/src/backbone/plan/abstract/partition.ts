@@ -82,15 +82,14 @@ export function partitionSelectionsForSubschema(
   subschema: Subschema,
   typeName: string,
   selectionSet: SelectionSetNode,
-  fragments: Record<string, FragmentDefinitionNode>,
   planCtx: PlanCtx,
   providedFieldNames?: ReadonlySet<string>,
-  stitchingInfo?: StitchingInfo,
-  /** Gateway schema - needed to resolve nested return types for @provides fields absent from the subgraph SDL. */
-  gatewaySchema?: GraphQLSchema,
   providesOrigin?: ProvidesOrigin,
   pathCandidates?: readonly Subschema[],
 ): { available: SelectionNode[]; unavailable: SelectionNode[] } {
+  const fragments = planCtx.fragments;
+  const stitchingInfo = planCtx.stitchingInfo;
+  const gatewaySchema = planCtx.schema;
   const available: SelectionNode[] = [];
   const unavailable: SelectionNode[] = [];
   const candidates: readonly Subschema[] =
@@ -157,11 +156,8 @@ export function partitionSelectionsForSubschema(
       subschema,
       returnTypeName,
       merged.selectionSet,
-      fragments,
       planCtx,
       providedFieldNames,
-      stitchingInfo,
-      gatewaySchema,
       undefined,
       [subschema],
     );
@@ -206,7 +202,6 @@ export function partitionSelectionsForSubschema(
           if (stitchingInfo && fieldNodeKey(prev) !== fieldNodeKey(sel)) {
             const occupied = collectOccupiedResponseKeys(available, availableNames);
             const isolated = isolateResolveToDepAgainstSelection(
-              stitchingInfo,
               planCtx,
               typeName,
               prev,
@@ -252,7 +247,6 @@ export function partitionSelectionsForSubschema(
           ) {
             const occupied = collectOccupiedResponseKeys(available, availableNames);
             const isolated = isolateResolveToDepAgainstSelection(
-              stitchingInfo,
               planCtx,
               typeName,
               prev,
@@ -284,7 +278,6 @@ export function partitionSelectionsForSubschema(
         if (stitchingInfo && fieldNodeKey(wrapField) !== fieldNodeKey(sel)) {
           const occupied = collectOccupiedResponseKeys(available, availableNames);
           const isolated = isolateResolveToDepAgainstSelection(
-            stitchingInfo,
             planCtx,
             typeName,
             sel,
@@ -363,10 +356,7 @@ export function partitionSelectionsForSubschema(
               subschema,
               typeName,
               selectionSetOf([selection]),
-              fragments,
               planCtx,
-              stitchingInfo,
-              gatewaySchema,
               effectiveProvided,
               providesOrigin,
             );
@@ -387,9 +377,7 @@ export function partitionSelectionsForSubschema(
           // Require the dep on the *raw* subgraph schema so cross-key links
           // that only exist on the gateway view (Product.pid on PRODUCTS)
           // are not injected into outbound queries.
-          const deps = planFieldNodesByField(stitchingInfo!, planCtx)?.[typeName]?.[
-            selection.name.value
-          ];
+          const deps = planFieldNodesByField(planCtx)?.[typeName]?.[selection.name.value];
           if (deps?.length) {
             const rawParent = subschema.schema.getType(typeName);
             const rawFields =
@@ -424,7 +412,6 @@ export function partitionSelectionsForSubschema(
                   const occupied = collectOccupiedResponseKeys(available, availableNames);
                   pushAvailable(
                     isolateResolveToDepAgainstSelection(
-                      stitchingInfo,
                       planCtx,
                       typeName,
                       dep,
@@ -455,11 +442,8 @@ export function partitionSelectionsForSubschema(
                 subschema,
                 depReturn.name,
                 dep.selectionSet,
-                fragments,
                 planCtx,
                 providedFieldNames,
-                stitchingInfo,
-                gatewaySchema,
                 {
                   parentTypeName: typeName,
                   parentFieldName: dep.name.value,
@@ -492,7 +476,6 @@ export function partitionSelectionsForSubschema(
                   const returnTypeName = depReturn.name;
                   pushAvailable(
                     isolateResolveToDepAgainstSelection(
-                      stitchingInfo,
                       planCtx,
                       typeName,
                       toPush,
@@ -585,11 +568,8 @@ export function partitionSelectionsForSubschema(
           subschema,
           nestedTypeName,
           selection.selectionSet,
-          fragments,
           planCtx,
           nestedProvided.size ? nestedProvided : undefined,
-          stitchingInfo,
-          gatewaySchema,
           nestedOrigin,
           nestedCandidates,
         );
@@ -682,11 +662,8 @@ export function partitionSelectionsForSubschema(
               subschema,
               concrete.name,
               selection.selectionSet,
-              fragments,
               planCtx,
               providedFieldNames,
-              stitchingInfo,
-              gatewaySchema,
               providesOrigin,
               candidates,
             );
@@ -789,11 +766,8 @@ export function partitionSelectionsForSubschema(
                 subschema,
                 concrete.name,
                 selection.selectionSet,
-                fragments,
                 planCtx,
                 providedFieldNames,
-                stitchingInfo,
-                gatewaySchema,
                 providesOrigin,
                 candidates,
               );
@@ -850,11 +824,8 @@ export function partitionSelectionsForSubschema(
                 subschema,
                 concrete.name,
                 selection.selectionSet,
-                fragments,
                 planCtx,
                 providedFieldNames,
-                stitchingInfo,
-                gatewaySchema,
                 providesOrigin,
                 candidates,
               );
@@ -892,12 +863,8 @@ export function partitionSelectionsForSubschema(
             subschema,
             typeCondition,
             selection.selectionSet,
-            fragments,
-            planCtx,
-            // Keep parent provides origin so `... on Book { title }` applies.
+            planCtx, // Keep parent provides origin so `... on Book { title }` applies.
             providedFieldNames,
-            stitchingInfo,
-            gatewaySchema,
             providesOrigin,
             candidates,
           );
@@ -968,11 +935,8 @@ export function partitionSelectionsForSubschema(
               subschema,
               concrete.name,
               fragment.selectionSet,
-              fragments,
               planCtx,
               providedFieldNames,
-              stitchingInfo,
-              gatewaySchema,
               providesOrigin,
               candidates,
             );
@@ -1064,11 +1028,8 @@ export function partitionSelectionsForSubschema(
                 subschema,
                 concrete.name,
                 fragment.selectionSet,
-                fragments,
                 planCtx,
                 providedFieldNames,
-                stitchingInfo,
-                gatewaySchema,
                 providesOrigin,
                 candidates,
               );
@@ -1132,11 +1093,8 @@ export function partitionSelectionsForSubschema(
                 subschema,
                 concrete.name,
                 fragment.selectionSet,
-                fragments,
                 planCtx,
                 providedFieldNames,
-                stitchingInfo,
-                gatewaySchema,
                 providesOrigin,
                 candidates,
               );
@@ -1177,11 +1135,8 @@ export function partitionSelectionsForSubschema(
           subschema,
           typeCondition,
           fragment.selectionSet,
-          fragments,
           planCtx,
           providedFieldNames,
-          stitchingInfo,
-          gatewaySchema,
           providesOrigin,
           candidates,
         );

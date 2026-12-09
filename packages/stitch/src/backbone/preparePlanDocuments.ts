@@ -767,7 +767,7 @@ export function preparePlanDocuments(root: StitchPlanNode, planCtx: PlanCtx): St
   return preparePlanDocumentsWithOptions(root, {
     operation: planCtx.operation,
     fragments: planCtx.fragments,
-    fieldNodesByField: planFieldNodesByField(planCtx.stitchingInfo, planCtx),
+    fieldNodesByField: planFieldNodesByField(planCtx),
   });
 }
 

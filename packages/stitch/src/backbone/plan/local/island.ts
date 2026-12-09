@@ -46,16 +46,16 @@ import { skipIncludeGateFromDirectives } from './hopMetaMore.js';
  * `__typename` (encapsulate) stays an Island. Nested locals hang on `continue`.
  */
 export function planLocalFieldIsland(
-  schema: GraphQLSchema,
-  stitchingInfo: StitchingInfo,
   parentTypeName: string,
   fieldNode: FieldNode,
-  fragments: Record<string, FragmentDefinitionNode>,
-  variableValues: Record<string, any>,
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
   guardScope?: LocalHopGuardScope,
 ): StitchPlanNode {
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
+  const fragments = planCtx.fragments;
+  const variableValues = planCtx.planVars;
   const parentType = schema.getType(parentTypeName);
   const field =
     parentType && (isObjectType(parentType) || isInterfaceType(parentType))
@@ -112,12 +112,8 @@ export function planLocalFieldIsland(
   if (resolveTo && resolveTo.sourceFieldName === '__typename') {
     const continuePlan = field
       ? planContinueAfterLocalField(
-          schema,
-          stitchingInfo,
           field,
           fieldNode,
-          fragments,
-          variableValues,
           childPath,
           planCtx,
           undefined,
@@ -331,12 +327,8 @@ export function planLocalFieldIsland(
       // Continue against the @resolveTo source — not the first merged target.
       const continuePlan = field
         ? planContinueAfterLocalField(
-            schema,
-            stitchingInfo,
             field,
             fieldNode,
-            fragments,
-            variableValues,
             childPath,
             planCtx,
             subschema,
@@ -435,12 +427,8 @@ export function planLocalFieldIsland(
       // Continue against the @resolveTo source — not the first merged target.
       const continuePlan = field
         ? planContinueAfterLocalField(
-            schema,
-            stitchingInfo,
             field,
             fieldNode,
-            fragments,
-            variableValues,
             childPath,
             planCtx,
             subschema,
@@ -501,18 +489,7 @@ export function planLocalFieldIsland(
   }
 
   const continuePlan = field
-    ? planContinueAfterLocalField(
-        schema,
-        stitchingInfo,
-        field,
-        fieldNode,
-        fragments,
-        variableValues,
-        childPath,
-        planCtx,
-        undefined,
-        childGuardScope,
-      )
+    ? planContinueAfterLocalField(field, fieldNode, childPath, planCtx, undefined, childGuardScope)
     : undefined;
   const island: StitchPlanNode = {
     kind: 'Island',

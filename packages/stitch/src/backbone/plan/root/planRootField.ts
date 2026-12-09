@@ -69,15 +69,12 @@ import { flattenToFieldNodes } from '../selection/runIfGates.js';
 import { ensureTypename, selectionSetOf, TYPENAME_FIELD } from '../selection/setBasics.js';
 import { stampSkipIncludeOntoFields } from '../selection/skipIncludeStamp.js';
 
-export function planRootField(
-  schema: GraphQLSchema,
-  stitchingInfo: StitchingInfo,
-  operation: OperationDefinitionNode,
-  fieldNode: FieldNode,
-  fragments: Record<string, FragmentDefinitionNode>,
-  variableValues: Record<string, any>,
-  planCtx: PlanCtx,
-): StitchPlanNode {
+export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPlanNode {
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
+  const operation = planCtx.operation;
+  const fragments = planCtx.fragments;
+  const variableValues = planCtx.planVars;
   const rootType = getDefinedRootType(schema, operation.operation);
   const fieldName = fieldNode.name.value;
   const responseKey = fieldNode.alias?.value ?? fieldName;
@@ -109,38 +106,21 @@ export function planRootField(
       // mark the whole plan incomplete and bounce the subscription to the
       // classic path, which has no PubSub resolver for this field.
       const continuationReasons = new Set<string>();
-      ensureResolveToKeyFieldDeps(
-        schema,
-        stitchingInfo,
-        planCtx,
-        rootType.name,
-        [fieldNode],
-        new Set(),
-        fragments,
-      );
+      ensureResolveToKeyFieldDeps(planCtx, rootType.name, [fieldNode], new Set());
       if (field && fieldNode.selectionSet) {
         isolateSubscriptionResolveToDeps(
-          schema,
-          stitchingInfo,
           planCtx,
           getNamedType(field.type).name,
           fieldNode.selectionSet.selections,
-          fragments,
         );
       }
       // Isolated reasons bag: continuation planning failures must not mark the
       // whole subscription plan incomplete (classic path has no PubSub resolver).
       const continuePlan = field
-        ? planContinueAfterSubscription(
-            schema,
-            stitchingInfo,
-            field,
-            fieldNode,
-            fragments,
-            variableValues,
-            childPath,
-            { ...planCtx, incompleteReasons: continuationReasons },
-          )
+        ? planContinueAfterSubscription(field, fieldNode, childPath, {
+            ...planCtx,
+            incompleteReasons: continuationReasons,
+          })
         : undefined;
       return {
         kind: 'Subscription',
@@ -151,7 +131,7 @@ export function planRootField(
         filterBy: topicConfig.filterBy,
         result: topicConfig.result,
         selection: topicConfig.selection,
-        fieldNodesByField: planFieldNodesByField(stitchingInfo, planCtx),
+        fieldNodesByField: planFieldNodesByField(planCtx),
         continue: continuePlan,
       };
     }
@@ -160,16 +140,7 @@ export function planRootField(
   if (isLocalField(stitchingInfo.localFields, rootType.name, fieldName)) {
     // Same planner as nested locals: `@resolveTo` -> Fetch, `__typename` -> Island.
     // planLocalFieldIsland also plans merge / nested-local continue (encapsulate).
-    return planLocalFieldIsland(
-      schema,
-      stitchingInfo,
-      rootType.name,
-      fieldNode,
-      fragments,
-      variableValues,
-      [],
-      planCtx,
-    );
+    return planLocalFieldIsland(rootType.name, fieldNode, [], planCtx);
   }
 
   const allOwners = preferCanonicalRootOwners(
@@ -217,14 +188,7 @@ export function planRootField(
 
   const withDeps =
     returnTypeName && requested.length
-      ? expandFieldDependencies(
-          schema,
-          stitchingInfo,
-          planCtx,
-          returnTypeName,
-          requested,
-          fragments,
-        )
+      ? expandFieldDependencies(planCtx, returnTypeName, requested)
       : requested;
 
   // Preserve inline-fragment @skip/@include wrappers for subgraph evaluation.
@@ -254,7 +218,6 @@ export function planRootField(
                 // of merging into the client's argued field.
                 const occupied = new Set(indexByKey.keys());
                 toMerge = isolateResolveToDepAgainstSelection(
-                  stitchingInfo,
                   planCtx,
                   returnTypeName,
                   toMerge,
@@ -400,10 +363,7 @@ export function planRootField(
         owner,
         returnTypeName!,
         abstractWithBridges,
-        fragments,
         planCtx,
-        stitchingInfo,
-        schema,
         provided,
         mediaProvidesOrigin,
         rootCandidates,
@@ -463,10 +423,7 @@ export function planRootField(
             owner,
             nestedReturn.name,
             sel.selectionSet,
-            fragments,
             planCtx,
-            stitchingInfo,
-            schema,
             effectiveNestedProvided.size ? effectiveNestedProvided : provided,
             {
               parentTypeName: returnTypeName!,
@@ -496,11 +453,8 @@ export function planRootField(
           owner,
           nestedReturn.name,
           sel.selectionSet,
-          fragments,
           planCtx,
           effectiveNestedProvided.size ? effectiveNestedProvided : provided,
-          stitchingInfo,
-          schema,
           {
             parentTypeName: returnTypeName!,
             parentFieldName: sel.name.value,
@@ -559,11 +513,8 @@ export function planRootField(
       owner,
       returnTypeName,
       selectionSetForPartition ?? selectionSetFromFieldNodes(withDeps),
-      fragments,
       planCtx,
       provided,
-      stitchingInfo,
-      schema,
       { parentTypeName: rootType.name, parentFieldName: fieldName },
       // Seed with the root owner; shareable entity fields re-expand candidates.
       [owner],
@@ -808,13 +759,9 @@ export function planRootField(
                     fragments,
                   );
                   const child = planMergedTypeFollowUps(
-                    schema,
-                    stitchingInfo,
                     nestedNamed.name,
                     p.owner,
                     nestedFields,
-                    fragments,
-                    planCtx.planVars,
                     [rootKey, nestedResponseKey],
                     planCtx,
                   );
@@ -837,13 +784,9 @@ export function planRootField(
                       continue;
                     }
                     const child = planMergedTypeFollowUps(
-                      schema,
-                      stitchingInfo,
                       concrete.name,
                       p.owner,
                       forConcrete,
-                      fragments,
-                      planCtx.planVars,
                       [rootKey, nestedResponseKey],
                       planCtx,
                     );
@@ -937,13 +880,9 @@ export function planRootField(
             continue;
           }
           const child = planMergedTypeFollowUps(
-            schema,
-            stitchingInfo,
             concreteName,
             sourceOwner,
             remnantFields,
-            fragments,
-            planCtx.planVars,
             [fieldNode.alias?.value ?? fieldNode.name.value],
             planCtx,
           );
@@ -967,16 +906,7 @@ export function planRootField(
         ) {
           if (!stitchingInfo.mergedTypes[returnTypeName]) {
             partialUnavailableFollowUps.push(
-              planLocalFieldIsland(
-                schema,
-                stitchingInfo,
-                returnTypeName,
-                sel,
-                fragments,
-                variableValues,
-                [rootKey],
-                planCtx,
-              ),
+              planLocalFieldIsland(returnTypeName, sel, [rootKey], planCtx),
             );
           }
           continue;
@@ -1006,13 +936,9 @@ export function planRootField(
           const absMerged = stitchingInfo.mergedTypes[namedReturn.name];
           if (absMerged?.targetSubschemas != null && absMerged.targetSubschemas.size > 0) {
             const child = planMergedTypeFollowUps(
-              schema,
-              stitchingInfo,
               namedReturn.name,
               p.owner,
               [],
-              fragments,
-              planCtx.planVars,
               [rootKey, nestedResponseKey],
               planCtx,
               sel.selectionSet.selections,
@@ -1100,13 +1026,9 @@ export function planRootField(
               continue;
             }
             const child = planMergedTypeFollowUps(
-              schema,
-              stitchingInfo,
               concrete.name,
               p.owner,
               forConcrete,
-              fragments,
-              planCtx.planVars,
               [rootKey, nestedResponseKey],
               planCtx,
             );
@@ -1155,13 +1077,9 @@ export function planRootField(
             continue;
           }
           const parentHop = planMergedTypeFollowUps(
-            schema,
-            stitchingInfo,
             namedReturn.name,
             p.owner,
             nestedFields,
-            fragments,
-            planCtx.planVars,
             [rootKey, nestedResponseKey],
             planCtx,
           );
@@ -1224,13 +1142,9 @@ export function planRootField(
                   continue;
                 }
                 const child = planMergedTypeFollowUps(
-                  schema,
-                  stitchingInfo,
                   concrete.name,
                   p.owner,
                   forConcrete,
-                  fragments,
-                  planCtx.planVars,
                   [rootKey, nestedResponseKey, nestedFn.alias?.value ?? nestedFn.name.value],
                   planCtx,
                 );
@@ -1240,13 +1154,9 @@ export function planRootField(
               }
             } else {
               const child = planMergedTypeFollowUps(
-                schema,
-                stitchingInfo,
                 nestedNamed.name,
                 p.owner,
                 deepFields,
-                fragments,
-                planCtx.planVars,
                 [rootKey, nestedResponseKey, nestedFn.alias?.value ?? nestedFn.name.value],
                 planCtx,
               );
@@ -1333,13 +1243,9 @@ export function planRootField(
               continue;
             }
             const child = planMergedTypeFollowUps(
-              schema,
-              stitchingInfo,
               namedReturn.name,
               p.owner,
               externalLeaves,
-              fragments,
-              planCtx.planVars,
               childPath,
               planCtx,
             );
@@ -1366,13 +1272,9 @@ export function planRootField(
                 continue;
               }
               const child = planMergedTypeFollowUps(
-                schema,
-                stitchingInfo,
                 concrete.name,
                 p.owner,
                 forConcrete,
-                fragments,
-                planCtx.planVars,
                 childPath,
                 planCtx,
               );
@@ -1591,14 +1493,7 @@ export function planRootField(
       // Expand requires bridges for interface fields onto the root Fetch.
       const bridgeFragments: SelectionNode[] = [];
       if (interfaceFields.length) {
-        const withDeps = expandFieldDependencies(
-          schema,
-          stitchingInfo,
-          planCtx,
-          returnType.name,
-          interfaceFields,
-          fragments,
-        );
+        const withDeps = expandFieldDependencies(planCtx, returnType.name, interfaceFields);
         const bridge = withDeps.filter(
           fn =>
             !isFieldCovered(fn.name.value, returnType.name) &&
@@ -1617,13 +1512,9 @@ export function planRootField(
       }
 
       let child = planMergedTypeFollowUps(
-        schema,
-        stitchingInfo,
         returnType.name,
         primary,
         interfaceFields,
-        fragments,
-        variableValues,
         [responseKey],
         planCtx,
         concreteFragments,
@@ -1714,14 +1605,7 @@ export function planRootField(
       if (!missing.length) {
         continue;
       }
-      const withDeps = expandFieldDependencies(
-        schema,
-        stitchingInfo,
-        planCtx,
-        concrete.name,
-        missing,
-        fragments,
-      );
+      const withDeps = expandFieldDependencies(planCtx, concrete.name, missing);
       const bridge = withDeps.filter(
         fn =>
           fn.name.value !== '__typename' &&
@@ -1744,13 +1628,9 @@ export function planRootField(
         // set - Book.dimensions must not suppress Magazine.dimensions.
       }
       const child = planMergedTypeFollowUps(
-        schema,
-        stitchingInfo,
         concrete.name,
         primary,
         missing,
-        fragments,
-        variableValues,
         [responseKey],
         planCtx,
       );
@@ -1790,14 +1670,7 @@ export function planRootField(
     // Nested key fields not owned by the root subgraph (Product.pid on
     // PRODUCTS) are stripped - Hive fetches them via an earlier entity hop.
     let rooted = rootNode;
-    const withDeps = expandFieldDependencies(
-      schema,
-      stitchingInfo,
-      planCtx,
-      returnTypeName,
-      followUpFieldNodes,
-      fragments,
-    );
+    const withDeps = expandFieldDependencies(planCtx, returnTypeName, followUpFieldNodes);
     const bridges = withDeps.filter(
       fn =>
         fn.name.value !== '__typename' &&
@@ -1813,13 +1686,9 @@ export function planRootField(
     }
 
     let followUp = planMergedTypeFollowUps(
-      schema,
-      stitchingInfo,
       returnTypeName,
       primary,
       followUpFieldNodes,
-      fragments,
-      variableValues,
       [responseKey],
       planCtx,
     );
@@ -1832,12 +1701,8 @@ export function planRootField(
       (returnType === schema.getQueryType() || returnType === schema.getMutationType())
     ) {
       const nestedRootIslands = planNestedRootTypeIslands(
-        schema,
-        stitchingInfo,
         returnTypeName,
         followUpFieldNodes,
-        fragments,
-        variableValues,
         [responseKey],
         planCtx,
       );
@@ -1863,12 +1728,8 @@ export function planRootField(
     // withDeps are FieldNodes (SelectionNodes); FromSelections still handles
     // abstract parents via the concrete-owner fallback inside planLocalFieldIslands.
     const localIslands = planLocalFieldIslandsFromSelections(
-      schema,
-      stitchingInfo,
       returnTypeName,
       withDeps,
-      fragments,
-      variableValues,
       [responseKey],
       planCtx,
     );

@@ -91,12 +91,10 @@ export function allocateResolveToRssAlias(
 }
 
 /** Merged stitch-time deps + per-plan overlay (overlay wins per type.field). */
-export function planFieldNodesByField(
-  stitchingInfo: StitchingInfo,
-  planCtx: PlanCtx | undefined,
-): FieldNodesByFieldTable | undefined {
+export function planFieldNodesByField(planCtx: PlanCtx): FieldNodesByFieldTable | undefined {
+  const stitchingInfo = planCtx.stitchingInfo;
   const base = stitchingInfo.fieldNodesByField as FieldNodesByFieldTable | undefined;
-  const overlay = planCtx?.fieldNodesByFieldOverlay;
+  const overlay = planCtx.fieldNodesByFieldOverlay;
   if (!overlay || Object.keys(overlay).length === 0) {
     return base;
   }
@@ -385,14 +383,14 @@ export function mergeRequiredSelectionFields(
 }
 
 export function ensureResolveToKeyFieldDeps(
-  schema: GraphQLSchema,
-  stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
   typeName: string,
   fieldNodes: readonly FieldNode[],
   stack: Set<string> = new Set(),
-  fragments: Record<string, FragmentDefinitionNode> = EMPTY_FRAGMENTS,
 ): void {
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
+  const fragments = planCtx.fragments;
   const parentType = schema.getType(typeName);
   if (!parentType || !(isObjectType(parentType) || isInterfaceType(parentType))) {
     return;
@@ -597,15 +595,7 @@ export function ensureResolveToKeyFieldDeps(
     if (nestedFields.length) {
       // Registers this type's `@resolveTo` deps and recurses into nested
       // selections (including further object/interface/union fields).
-      ensureResolveToKeyFieldDeps(
-        schema,
-        stitchingInfo,
-        planCtx,
-        named.name,
-        nestedFields,
-        stack,
-        fragments,
-      );
+      ensureResolveToKeyFieldDeps(planCtx, named.name, nestedFields, stack);
     }
   };
   for (const fieldNode of fieldNodes) {
@@ -622,7 +612,6 @@ export function ensureResolveToKeyFieldDeps(
 }
 
 export function isolateResolveToDepAgainstSelection(
-  stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
   typeName: string,
   dep: FieldNode,
@@ -634,6 +623,7 @@ export function isolateResolveToDepAgainstSelection(
    */
   refineMerged?: (merged: FieldNode) => FieldNode,
 ): FieldNode {
+  const stitchingInfo = planCtx.stitchingInfo;
   const naturalKey = dep.alias?.value ?? dep.name.value;
   const alias = allocateResolveToRssAlias(dep.name.value, occupiedResponseKeys);
   const beforeKey = fieldNodeKey(dep);
@@ -641,7 +631,7 @@ export function isolateResolveToDepAgainstSelection(
   // fieldNodeKey ignores children, so author.profile{id} and editor.profile{editorId}
   // share a key: merge every owner's nested selections into the aliased fetch so
   // remapped hops still see editorId / id (not only the first owner's children).
-  const mergedType = planFieldNodesByField(stitchingInfo, planCtx)?.[typeName];
+  const mergedType = planFieldNodesByField(planCtx)?.[typeName];
   const sameKeyDeps: FieldNode[] = [];
   if (mergedType) {
     for (const ownerDeps of Object.values(mergedType)) {

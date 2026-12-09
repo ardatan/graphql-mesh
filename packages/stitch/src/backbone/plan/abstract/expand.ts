@@ -51,14 +51,14 @@ export function expandAbstractSelectionsForSubschema(
   subschema: Subschema,
   parentTypeName: string,
   selectionSet: SelectionSetNode,
-  fragments: Record<string, FragmentDefinitionNode>,
   planCtx: PlanCtx,
-  stitchingInfo: StitchingInfo,
-  gatewaySchema: GraphQLSchema,
   providedFieldNames?: ReadonlySet<string>,
   providesOrigin?: ProvidesOrigin,
   pathCandidates?: readonly Subschema[],
 ): { available: SelectionNode[]; unavailable: SelectionNode[] } {
+  const fragments = planCtx.fragments;
+  const stitchingInfo = planCtx.stitchingInfo;
+  const gatewaySchema = planCtx.schema;
   const available: SelectionNode[] = [];
   const unavailable: SelectionNode[] = [];
   const candidates: readonly Subschema[] =
@@ -120,11 +120,8 @@ export function expandAbstractSelectionsForSubschema(
       subschema,
       concreteName,
       selectionSetOf(fieldSelections),
-      fragments,
       planCtx,
       providedForConcrete(concreteName),
-      stitchingInfo,
-      gatewaySchema,
       providesOrigin,
       candidates,
     );
@@ -410,11 +407,8 @@ export function expandAbstractSelectionsForSubschema(
             subschema,
             parentTypeName,
             sel.selectionSet,
-            fragments,
             planCtx,
             providedFieldNames,
-            stitchingInfo,
-            gatewaySchema,
             providesOrigin,
             candidates,
           );
@@ -484,11 +478,8 @@ export function expandAbstractSelectionsForSubschema(
                   subschema,
                   cond,
                   sel.selectionSet,
-                  fragments,
                   planCtx,
                   providedFieldNames,
-                  stitchingInfo,
-                  gatewaySchema,
                   providesOrigin,
                   candidates,
                 );
@@ -556,10 +547,7 @@ export function expandAbstractSelectionsForSubschema(
         subschema,
         parentTypeName,
         selectionSetOf([syntheticInline]),
-        fragments,
         planCtx,
-        stitchingInfo,
-        gatewaySchema,
         providedFieldNames,
         providesOrigin,
         candidates,

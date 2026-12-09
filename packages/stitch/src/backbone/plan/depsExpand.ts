@@ -18,23 +18,15 @@ import type { PlanCtx } from './resolveTo/deps.js';
 import { fieldNodeKey } from './selection/fieldNodeKey.js';
 
 export function expandFieldDependencies(
-  schema: GraphQLSchema,
-  stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
   typeName: string,
   fieldNodes: FieldNode[],
-  fragments: Record<string, FragmentDefinitionNode> = EMPTY_FRAGMENTS,
 ): FieldNode[] {
-  ensureResolveToKeyFieldDeps(
-    schema,
-    stitchingInfo,
-    planCtx,
-    typeName,
-    fieldNodes,
-    new Set(),
-    fragments,
-  );
-  const fieldNodesByField = planFieldNodesByField(stitchingInfo, planCtx)?.[typeName];
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
+  const fragments = planCtx.fragments;
+  ensureResolveToKeyFieldDeps(planCtx, typeName, fieldNodes, new Set());
+  const fieldNodesByField = planFieldNodesByField(planCtx)?.[typeName];
   if (!fieldNodesByField) {
     return fieldNodes;
   }
@@ -62,13 +54,7 @@ export function expandFieldDependencies(
       // including composite required selections whose args differ from the
       // client field (profile(lang:"tr") vs profile(lang:"en")).
       if (conflict) {
-        toAdd = isolateResolveToDepAgainstSelection(
-          stitchingInfo,
-          planCtx,
-          typeName,
-          toAdd,
-          responseKeys,
-        );
+        toAdd = isolateResolveToDepAgainstSelection(planCtx, typeName, toAdd, responseKeys);
       }
       const key = fieldNodeKey(toAdd);
       if (seen.has(key)) {

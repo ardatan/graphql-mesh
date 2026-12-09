@@ -23,13 +23,9 @@ import { ensureTypename, selectionSetOf } from '../selection/setBasics.js';
 import { stripSkipIncludeDeep } from '../selection/skipIncludeDeep.js';
 
 export function planMergedTypeFollowUps(
-  schema: GraphQLSchema,
-  stitchingInfo: StitchingInfo,
   typeName: string,
   sourceSubschema: Subschema,
   fieldNodes: FieldNode[],
-  fragments: Record<string, FragmentDefinitionNode>,
-  variableValues: Record<string, any>,
   flattenPath: Array<string | number>,
   planCtx: PlanCtx,
   /** Extra selections (e.g. `... on User { age }` for @interfaceObject). */
@@ -42,6 +38,10 @@ export function planMergedTypeFollowUps(
     omitLocalFields?: boolean;
   },
 ): StitchPlanNode | null {
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
+  const fragments = planCtx.fragments;
+  const variableValues = planCtx.planVars;
   const mergedTypeInfo = stitchingInfo.mergedTypes[typeName];
   if (!mergedTypeInfo?.delegationPlanBuilder) {
     return null;
@@ -102,8 +102,6 @@ export function planMergedTypeFollowUps(
         selectionSet,
         targetSubschema,
         typeName,
-        schema,
-        stitchingInfo,
         planCtx,
       );
       // collectSubFields may evaluate @include/@skip and return fields without
@@ -195,16 +193,7 @@ export function planMergedTypeFollowUps(
       if (isLocalField(stitchingInfo.localFields, typeName, fieldNode.name.value)) {
         if (!opts?.omitLocalFields) {
           stages.push(
-            nestedPlanners.planLocalFieldIsland(
-              schema,
-              stitchingInfo,
-              typeName,
-              fieldNode,
-              fragments,
-              variableValues,
-              flattenPath,
-              planCtx,
-            ),
+            nestedPlanners.planLocalFieldIsland(typeName, fieldNode, flattenPath, planCtx),
           );
         }
         continue;
@@ -304,13 +293,9 @@ export function planMergedTypeFollowUps(
             let childPlan: StitchPlanNode | null = null;
             for (const candidate of sourcesToTry) {
               childPlan = planMergedTypeFollowUps(
-                schema,
-                stitchingInfo,
                 namedReturn.name,
                 candidate,
                 interfaceFields,
-                fragments,
-                variableValues,
                 childPath,
                 planCtx,
                 concreteFragments,
@@ -350,13 +335,9 @@ export function planMergedTypeFollowUps(
           let childPlan: StitchPlanNode | null = null;
           for (const candidate of sourcesToTry) {
             childPlan = planMergedTypeFollowUps(
-              schema,
-              stitchingInfo,
               concrete.name,
               candidate,
               toPlan,
-              fragments,
-              variableValues,
               childPath,
               planCtx,
               undefined,
@@ -386,12 +367,8 @@ export function planMergedTypeFollowUps(
       if (!stitchingInfo.mergedTypes[childTypeName]) {
         if (!opts?.omitLocalFields) {
           const localIslands = nestedPlanners.planLocalFieldIslands(
-            schema,
-            stitchingInfo,
             childTypeName,
             nestedFieldNodes,
-            fragments,
-            variableValues,
             childPath,
             planCtx,
           );
@@ -408,13 +385,9 @@ export function planMergedTypeFollowUps(
       let childPlan: StitchPlanNode | null = null;
       for (const candidate of sourcesToTry) {
         childPlan = planMergedTypeFollowUps(
-          schema,
-          stitchingInfo,
           childTypeName,
           candidate,
           nestedFieldNodes,
-          fragments,
-          variableValues,
           childPath,
           planCtx,
           undefined,
@@ -487,7 +460,7 @@ export function planMergedTypeFollowUps(
     const leftoverFieldNodes = leftoverEntries.flatMap(([, fields]) => fields);
     const leftoverNames = new Set(leftoverFieldNodes.map(f => f.name.value));
     const dependsOnLeftover = (fieldName: string): string[] => {
-      const deps = planFieldNodesByField(stitchingInfo, planCtx)?.[typeName]?.[fieldName];
+      const deps = planFieldNodesByField(planCtx)?.[typeName]?.[fieldName];
       if (!deps?.length) {
         return [];
       }

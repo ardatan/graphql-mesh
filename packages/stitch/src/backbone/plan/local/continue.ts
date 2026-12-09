@@ -17,12 +17,8 @@ import { mergeOverlappingLocalFieldHops, planLocalFieldIslandsFromSelections } f
  */
 
 export function planContinueAfterLocalField(
-  schema: GraphQLSchema,
-  stitchingInfo: StitchingInfo,
   field: { type: any },
   fieldNode: FieldNode,
-  fragments: Record<string, FragmentDefinitionNode>,
-  variableValues: Record<string, any>,
   childPath: PathSegment[],
   planCtx: PlanCtx,
   /**
@@ -33,6 +29,10 @@ export function planContinueAfterLocalField(
   preferredSource?: Subschema,
   guardScope?: LocalHopGuardScope,
 ): StitchPlanNode | undefined {
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
+  const fragments = planCtx.fragments;
+  const variableValues = planCtx.planVars;
   if (!fieldNode.selectionSet) {
     return undefined;
   }
@@ -51,13 +51,9 @@ export function planContinueAfterLocalField(
       // Entity hops from flattened fields; nested locals are planned from the
       // original selections below so `... on ProductEvent` guards survive.
       const mergedContinue = nestedPlanners.planMergedTypeFollowUps(
-        schema,
-        stitchingInfo,
         returnType.name,
         someSource,
         nestedFields,
-        fragments,
-        planCtx.planVars,
         childPath,
         planCtx,
         undefined,
@@ -65,12 +61,8 @@ export function planContinueAfterLocalField(
       );
       const localGuardScope = guardScope ?? { declaredTypeName: returnType.name };
       const guardedLocals = planLocalFieldIslandsFromSelections(
-        schema,
-        stitchingInfo,
         returnType.name,
         fieldNode.selectionSet.selections,
-        fragments,
-        variableValues,
         childPath,
         planCtx,
         { recurseIntoMergedTypes: true },
@@ -110,12 +102,8 @@ export function planContinueAfterLocalField(
   // concrete gateway-local fields under type conditions.
   if (isObjectType(returnType) || isInterfaceType(returnType)) {
     const nestedIslands = planLocalFieldIslandsFromSelections(
-      schema,
-      stitchingInfo,
       returnType.name,
       fieldNode.selectionSet.selections,
-      fragments,
-      variableValues,
       childPath,
       planCtx,
       undefined,
@@ -138,27 +126,23 @@ export function planContinueAfterLocalField(
  * gateway-local hops (`@resolveTo` / `Island`) and their own follow-ups.
  */
 export function planContinueAfterSubscription(
-  schema: GraphQLSchema,
-  stitchingInfo: StitchingInfo,
   field: { type: any },
   fieldNode: FieldNode,
-  fragments: Record<string, FragmentDefinitionNode>,
-  variableValues: Record<string, any>,
   childPath: PathSegment[],
   planCtx: PlanCtx,
 ): StitchPlanNode | undefined {
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
+  const fragments = planCtx.fragments;
+  const variableValues = planCtx.planVars;
   if (!fieldNode.selectionSet) {
     return undefined;
   }
   const returnType = getNamedType(field.type);
   if (isObjectType(returnType) || isAbstractType(returnType)) {
     const nestedIslands = planLocalFieldIslandsFromSelections(
-      schema,
-      stitchingInfo,
       returnType.name,
       fieldNode.selectionSet.selections,
-      fragments,
-      variableValues,
       childPath,
       planCtx,
       { recurseIntoMergedTypes: true },
