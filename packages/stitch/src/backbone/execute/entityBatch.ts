@@ -7,6 +7,7 @@ import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import { getBatchedMergeEntry } from '../mergeEntry.js';
+import { representationIdentity } from '../representationIdentity.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
 import { bindMergeHopVariables, isLeafOnlySelection } from './batchFetchNode.js';
@@ -137,7 +138,7 @@ export function tryExecuteEntitiesBatch(
       parentKeyIndex[i] = -1;
       continue;
     }
-    const identity = cacheKeyFn != null ? String(cacheKeyFn(key)) : JSON.stringify(key);
+    const identity = representationIdentity(key, cacheKeyFn);
     let idx = identityToIndex.get(identity);
     if (idx == null) {
       idx = keys.length;

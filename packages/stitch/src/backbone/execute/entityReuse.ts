@@ -9,6 +9,7 @@ import {
 import type { GraphQLOutputType, GraphQLSchema, SelectionSetNode } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
 import { getBatchedMergeEntry } from '../mergeEntry.js';
+import { getRepresentationIdentity, representationIdentity } from '../representationIdentity.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext } from '../types.js';
 
@@ -321,7 +322,7 @@ export function representationHash(
       return null;
     }
     const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
-    const identity = cacheKeyFn != null ? String(cacheKeyFn(key)) : JSON.stringify(key);
+    const identity = representationIdentity(key, cacheKeyFn);
     // Scope by subgraph + type + key (+ context when contextual).
     return withContext(`${sub}::${entityTypeName}::${identity}`);
   }
@@ -344,7 +345,7 @@ export function representationHash(
         }
       }
     }
-    return withContext(`${sub}::${entityTypeName}::keys:${JSON.stringify(keyFields)}`);
+    return withContext(`${sub}::${entityTypeName}::keys:${getRepresentationIdentity(keyFields)}`);
   }
   if (typeof mergeConfig.args === 'function') {
     try {
@@ -352,7 +353,7 @@ export function representationHash(
       if (args == null) {
         return null;
       }
-      return withContext(`${sub}::${entityTypeName}::args:${JSON.stringify(args)}`);
+      return withContext(`${sub}::${entityTypeName}::args:${getRepresentationIdentity(args)}`);
     } catch {
       return null;
     }
@@ -362,7 +363,7 @@ export function representationHash(
     if (key == null) {
       return null;
     }
-    return withContext(`${sub}::${entityTypeName}::key:${JSON.stringify(key)}`);
+    return withContext(`${sub}::${entityTypeName}::key:${getRepresentationIdentity(key)}`);
   }
   return null;
 }
