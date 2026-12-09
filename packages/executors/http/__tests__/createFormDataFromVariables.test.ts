@@ -39,6 +39,27 @@ describe('createFormDataFromVariables', () => {
     expect(formMap(form)).toEqual({ 0: ['variables.input.files.0.file'] });
   });
 
+  it('finds a file beyond the upload scan depth', async () => {
+    let input: Record<string, unknown> = { file: new File(['x'], 'a.txt') };
+    // deep inputs go through extraction so the fast scan doesn't miss uploads
+    for (let i = 0; i < 100; i++) {
+      input = { input };
+    }
+    const form = await createFormDataFromVariables({ query: '{ a }', variables: { input } }, opts);
+    expect(formMap(form)[0][0]).toMatch(/^variables(\.input){101}\.file$/);
+  });
+
+  it('takes a promise for an upload', async () => {
+    const form = await createFormDataFromVariables(
+      {
+        query: 'mutation($file: Upload) { upload(file: $file) }',
+        variables: { file: Promise.resolve(new File(['x'], 'a.txt')) },
+      },
+      opts,
+    );
+    expect(formMap(form)).toEqual({ 0: ['variables.file'] });
+  });
+
   it('does not look into class instances, like extract-files', () => {
     class Holder {
       file = new File(['x'], 'a.txt');

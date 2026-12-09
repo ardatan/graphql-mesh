@@ -74,3 +74,4 @@ export interface UpstreamErrorExtensions {
 }
 
 export { copyJson } from './copyJson.js';
+export * from './rawExecutionResult.js';

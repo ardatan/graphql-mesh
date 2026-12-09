@@ -29,6 +29,15 @@ const executor = buildHTTPExecutor({
 })
 ```
 
+### Raw Responses
+
+Pass an execution request to `requestRawResponse` from `@graphql-tools/executor-common` to opt in to
+raw response bytes. Await the executor and use `getRawResponseBytes` on a single execution result
+before reading its `data`. The bytes are read-only and may be shared by deduplicated requests.
+
+The executor can return bytes for successful JSON responses when `exposeHTTPDetailsInExtensions` is
+off. `getRawResponseBytes` returns `undefined` when the result has no bytes available.
+
 ## Documentation
 
 - [GraphQL Mesh docs](https://graphql-mesh.dev/v2/protocols/graphql)

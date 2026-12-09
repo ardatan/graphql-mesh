@@ -1,9 +1,12 @@
 import { GraphQLError, type DocumentNode, type GraphQLResolveInfo } from 'graphql';
 import * as hiveSignal from '@graphql-hive/signal';
 import {
+  cloneRawExecutionResult,
   copyJson,
+  createRawExecutionResult,
   defaultPrintFn,
   serializeExecutionRequest,
+  wantsRawResponse,
   type SerializedExecutionRequest,
   type UpstreamErrorExtensions,
 } from '@graphql-tools/executor-common';
@@ -228,6 +231,8 @@ export interface InflightRequestOptions {
 
 type InflightRequestId = string;
 
+const textDecoder = new TextDecoder();
+
 export function buildHTTPExecutor(
   options?: Omit<HTTPExecutorOptions, 'fetch'> & {
     fetch: SyncFetchFn;
@@ -277,6 +282,7 @@ export function buildHTTPExecutor(
       return createResultForAbort(disposeCtrl.signal.reason);
     }
     const fetchFn = request.extensions?.fetch ?? executorFetch;
+    const rawResponse = wantsRawResponse(request) && !options?.exposeHTTPDetailsInExtensions;
     let method = request.extensions?.method || options?.method;
 
     const operationAst = getOperationASTFromRequest(request);
@@ -539,73 +545,34 @@ export function buildHTTPExecutor(
                   });
                 }
 
+                if (
+                  rawResponse &&
+                  fetchResult.ok &&
+                  contentType?.includes('json') &&
+                  typeof fetchResult.arrayBuffer === 'function'
+                ) {
+                  return handleMaybePromise(
+                    () => fetchResult.arrayBuffer(),
+                    body =>
+                      createRawExecutionResult(new Uint8Array(body), bytes =>
+                        parseResponseText(textDecoder.decode(bytes), {
+                          // each consumer needs its own diagnostics without forcing the headers getter
+                          request: { ...upstreamErrorExtensions.request },
+                          response: Object.defineProperties(
+                            {},
+                            Object.getOwnPropertyDescriptors(upstreamErrorExtensions.response!),
+                          ),
+                        }),
+                      ),
+                  );
+                }
+
                 return fetchResult.text();
               },
-              result => {
-                if (typeof result === 'string') {
-                  upstreamErrorExtensions.response ||= {};
-                  upstreamErrorExtensions.response.body = result;
-                  if (result) {
-                    try {
-                      const parsedResult = JSON.parse(result);
-                      upstreamErrorExtensions.response.body = parsedResult;
-                      if (
-                        parsedResult.data == null &&
-                        (parsedResult.errors == null || parsedResult.errors.length === 0)
-                      ) {
-                        const message = `Unexpected empty "data" and "errors" fields in result: ${result}`;
-                        upstreamErrorExtensions.code = 'RESPONSE_VALIDATION_FAILED';
-                        return {
-                          errors: [
-                            new GraphQLError(message, {
-                              originalError: new Error(message),
-                              extensions: upstreamErrorExtensions,
-                            }),
-                          ],
-                        };
-                      }
-                      if (Array.isArray(parsedResult.errors)) {
-                        return {
-                          ...parsedResult,
-                          errors: parsedResult.errors.map(
-                            ({
-                              message,
-                              ...options
-                            }: {
-                              message: string;
-                              extensions: Record<string, unknown>;
-                            }) => new GraphQLError(message, options),
-                          ),
-                        };
-                      }
-                      return parsedResult;
-                    } catch (e: any) {
-                      upstreamErrorExtensions.code = 'RESPONSE_VALIDATION_FAILED';
-                      return {
-                        errors: [
-                          new GraphQLError(`Unexpected response: ${JSON.stringify(result)}`, {
-                            extensions: upstreamErrorExtensions,
-                            originalError: e,
-                          }),
-                        ],
-                      };
-                    }
-                  } else {
-                    const message = 'No response returned';
-                    upstreamErrorExtensions.code = 'RESPONSE_VALIDATION_FAILED';
-                    return {
-                      errors: [
-                        new GraphQLError(message, {
-                          extensions: upstreamErrorExtensions,
-                          originalError: new Error(message),
-                        }),
-                      ],
-                    };
-                  }
-                } else {
-                  return result;
-                }
-              },
+              result =>
+                typeof result === 'string'
+                  ? parseResponseText(result, upstreamErrorExtensions)
+                  : (result as ExecutionResult),
               handleError,
             ),
           handleError,
@@ -644,7 +611,8 @@ export function buildHTTPExecutor(
         }
         inflightRequests = contextInflightRequests;
       }
-      let inflightRequestId = `${inflightRequestOptions.url}|${inflightRequestOptions.method}`;
+      // keep raw and parsed requests apart so neither mode depends on which request starts first
+      let inflightRequestId = `${rawResponse ? 'raw' : 'parsed'}|${inflightRequestOptions.url}|${inflightRequestOptions.method}`;
       if (inflightRequestOptions.body) {
         inflightRequestId += `|${inflightRequestOptions.body}`;
       }
@@ -697,6 +665,13 @@ export function buildHTTPExecutor(
           // can take the original.
           if (result == null || consumers === 1) {
             return result;
+          }
+          if (rawResponse) {
+            // share the body without letting one consumer's parsed mutations leak to another
+            const rawResult = cloneRawExecutionResult(result);
+            if (rawResult) {
+              return rawResult;
+            }
           }
           if (!result.data) {
             return result;
@@ -886,6 +861,66 @@ export function buildHTTPExecutor(
   });
 
   return executor as DisposableExecutor<any, HTTPExecutorOptions>;
+}
+
+// keep validation and GraphQL error coercion the same for eager and lazy reads
+function parseResponseText(
+  result: string,
+  upstreamErrorExtensions: UpstreamErrorExtensions,
+): ExecutionResult {
+  upstreamErrorExtensions.response ||= {};
+  upstreamErrorExtensions.response.body = result;
+  if (!result) {
+    const message = 'No response returned';
+    upstreamErrorExtensions.code = 'RESPONSE_VALIDATION_FAILED';
+    return {
+      errors: [
+        new GraphQLError(message, {
+          extensions: upstreamErrorExtensions,
+          originalError: new Error(message),
+        }),
+      ],
+    };
+  }
+  try {
+    const parsedResult = JSON.parse(result);
+    upstreamErrorExtensions.response.body = parsedResult;
+    if (
+      parsedResult.data == null &&
+      (parsedResult.errors == null || parsedResult.errors.length === 0)
+    ) {
+      const message = `Unexpected empty "data" and "errors" fields in result: ${result}`;
+      upstreamErrorExtensions.code = 'RESPONSE_VALIDATION_FAILED';
+      return {
+        errors: [
+          new GraphQLError(message, {
+            originalError: new Error(message),
+            extensions: upstreamErrorExtensions,
+          }),
+        ],
+      };
+    }
+    if (Array.isArray(parsedResult.errors)) {
+      return {
+        ...parsedResult,
+        errors: parsedResult.errors.map(
+          ({ message, ...options }: { message: string; extensions: Record<string, unknown> }) =>
+            new GraphQLError(message, options),
+        ),
+      };
+    }
+    return parsedResult;
+  } catch (e) {
+    upstreamErrorExtensions.code = 'RESPONSE_VALIDATION_FAILED';
+    return {
+      errors: [
+        new GraphQLError(`Unexpected response: ${JSON.stringify(result)}`, {
+          extensions: upstreamErrorExtensions,
+          originalError: e as Error,
+        }),
+      ],
+    };
+  }
 }
 
 function coerceFetchError(
