@@ -11868,7 +11868,7 @@ __metadata:
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     dset: "npm:^3.1.2"
     graphql: "npm:17.1.0"
-    js-yaml: "npm:^5.2.3"
+    js-yaml: "npm:^5.5.1"
     lodash.get: "npm:^4.4.2"
     lodash.topath: "npm:^4.5.2"
     tiny-lru: "npm:^13.1.1"
@@ -35419,6 +35419,17 @@ __metadata:
   bin:
     js-yaml: bin/js-yaml.mjs
   checksum: 10c0/311619f44dd788657e9b81d4b5c60ff367441f364045e3796bc604a41f25819852748fb173ae82f2553d53cb609d7fdb79e0a74148892cb2c085eebe91839b53
+  languageName: node
+  linkType: hard
+
+"js-yaml@npm:^5.5.1":
+  version: 5.5.1
+  resolution: "js-yaml@npm:5.5.1"
+  dependencies:
+    argparse: "npm:^3.0.3"
+  bin:
+    js-yaml: bin/js-yaml.mjs
+  checksum: 10c0/bfbb271056717cbdea2a49a2be9ea3bb427cc92c75848bf7982d64c59982f9355c8dae4b40b32ef475c6ae6f35d7e5383719ac8075d39e48d99e97c2ebc72a84
   languageName: node
   linkType: hard
 
