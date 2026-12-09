@@ -11725,7 +11725,7 @@ __metadata:
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     dataloader: "npm:^2.2.2"
     grafast: "npm:^1.2.0"
-    graphile-config: "npm:^1.1.2"
+    graphile-config: "npm:^1.1.3"
     graphql: "npm:17.1.0"
     mysql2: "npm:^3.26.1"
     pg: "npm:^8.23.1"
