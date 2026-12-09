@@ -312,8 +312,10 @@ export function representationHash(
   contextIdentity?: string | null,
 ): string | null {
   const sub = hopSubschema.name ?? `anon:${entityTypeName}`;
+  // NUL-delimited context suffix so a key value that literally contains
+  // "::ctx:" cannot collide with a shorter key plus a context identity.
   const withContext = (base: string) =>
-    contextIdentity != null && contextIdentity !== '' ? `${base}::ctx:${contextIdentity}` : base;
+    contextIdentity != null && contextIdentity !== '' ? `${base}\0ctx\0${contextIdentity}` : base;
   const keyedParent = parentWithStitchKeysAsFields(parent);
   const entry = getBatchedMergeEntry(hopSubschema, entityTypeName);
   if (entry) {

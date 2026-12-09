@@ -8,6 +8,10 @@
  *
  * Preserve an existing `cacheKeyFn` when present (federation single-field keys
  * already return the raw scalar).
+ *
+ * Stable fallback preserves `Date` / `toJSON` values. Non-plain objects without
+ * a faithful encoding throw so callers that catch (classic merge `args`) can
+ * skip hashing instead of colliding distinct values.
  */
 
 export function representationIdentity(
@@ -79,6 +83,18 @@ function stableStringifyKey(value: unknown): string {
     return `[${value.map(item => stableStringifyKey(item)).join(',')}]`;
   }
   if (type === 'object') {
+    if (value instanceof Date) {
+      return JSON.stringify(value.toJSON());
+    }
+    const toJSON = (value as { toJSON?: () => unknown }).toJSON;
+    if (typeof toJSON === 'function') {
+      return stableStringifyKey(toJSON.call(value));
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new TypeError('getRepresentationIdentity: cannot faithfully encode a non-plain object');
+    }
+    // Plain object (or null-proto): encode own enumerable fields.
     const entries = Object.entries(value as Record<string, unknown>)
       .filter(([, entryValue]) => entryValue !== undefined)
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
