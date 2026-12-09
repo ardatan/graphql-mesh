@@ -1,0 +1,53 @@
+openapi: 3.0.0
+info:
+  title: authors
+  version: 1.0.0
+paths:
+  /authors:
+    get:
+      operationId: get_authors
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Author'
+  /authors/{author_id}:
+    get:
+      operationId: get_author
+      parameters:
+        - name: author_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Author'
+        '404':
+          description: missing
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+components:
+  schemas:
+    Author:
+      type: object
+      title: Author
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string

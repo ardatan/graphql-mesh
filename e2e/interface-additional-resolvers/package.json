@@ -1,0 +1,10 @@
+{
+  "name": "@e2e/interface-additional-resolvers",
+  "private": true,
+  "dependencies": {
+    "@graphql-hive/gateway": "^3.0.1",
+    "@graphql-mesh/compose-cli": "workspace:*",
+    "graphql": "^17.1.0",
+    "graphql-yoga": "^6.1.1"
+  }
+}

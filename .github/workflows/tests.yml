@@ -281,6 +281,14 @@ jobs:
         run: yarn build
       - name: Build Test Artifacts
         run: yarn build-test-artifacts
+      # Ruby subservice example (examples/stitching/subservice-languages/ruby) needs
+      # bundler for its integration-stitching tests. Scoped to this job only.
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '3.2'
+          bundler-cache: true
+          working-directory: examples/stitching/subservice-languages/ruby
       - name: Run Integration Tests (GraphQL v16)
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         env:
@@ -290,6 +298,16 @@ jobs:
           timeout_minutes: 10
           max_attempts: 2
           command: yarn test:integration
+      # Stitching examples share fixed localhost ports (4001+) with some other
+      # integration demos; run them alone, in-band, after the main suite.
+      - name: Run Stitching Examples (GraphQL v16)
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        env:
+          GRAPHQL_VERSION: 16
+        with:
+          timeout_minutes: 15
+          max_attempts: 2
+          command: yarn test:integration-stitching
       - name: Run Integration Tests (GraphQL v17)
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         env:
@@ -299,6 +317,14 @@ jobs:
           timeout_minutes: 10
           max_attempts: 2
           command: yarn test:integration
+      - name: Run Stitching Examples (GraphQL v17)
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        env:
+          GRAPHQL_VERSION: 17
+        with:
+          timeout_minutes: 15
+          max_attempts: 2
+          command: yarn test:integration-stitching
 
   e2e:
     name: e2e / node v${{matrix.node-version}} / graphql v${{matrix.graphql-version}}

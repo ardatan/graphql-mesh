@@ -1,0 +1,32 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`Public and private APIs private API should allow to query internal fields: private-internal 1`] = `
+{
+  "data": {
+    "_users": [
+      {
+        "__typename": "User",
+      },
+    ],
+  },
+}
+`;
+
+exports[`Public and private APIs public API should not allow to query internal fields: public-internal 1`] = `
+{
+  "errors": [
+    {
+      "extensions": {
+        "code": "GRAPHQL_VALIDATION_FAILED",
+      },
+      "locations": [
+        {
+          "column": 13,
+          "line": 3,
+        },
+      ],
+      "message": "Cannot query field "_sdl" on type "Query".",
+    },
+  ],
+}
+`;

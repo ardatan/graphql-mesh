@@ -32,6 +32,11 @@ module.exports = {
     '@babel/preset-typescript',
   ],
   plugins: [
+    // Before class-properties: needed for type-graphql in
+    // examples/stitching/subservice-languages/javascript (schema-stitching parity).
+    'babel-plugin-transform-typescript-metadata',
+    ['@babel/plugin-proposal-decorators', { version: 'legacy' }],
+    'babel-plugin-parameter-decorator',
     '@babel/plugin-proposal-class-properties',
     '@babel/plugin-proposal-explicit-resource-management',
     '@babel/plugin-syntax-top-level-await',

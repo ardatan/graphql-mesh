@@ -1,0 +1,117 @@
+diff --git a/dist/builder.js b/dist/builder.js
+index 656750b96009fffb6d20b8a7e03f1e0cd8d49888..35a9be4b2998af8a83dde88959104932041852f1 100644
+--- a/dist/builder.js
++++ b/dist/builder.js
+@@ -626,7 +626,7 @@ class SchemaBuilder {
+                 // See: https://www.typescriptlang.org/docs/handbook/enums.html
+                 .filter((key) => isNaN(+key))
+                 .forEach((key) => {
+-                (0, graphql_1.assertValidName)(key);
++                (0, (graphql_1.assertValidName || graphql_1.assertName))(key);
+                 values[key] = {
+                     value: members[key],
+                 };
+diff --git a/dist/definitions/enumType.js b/dist/definitions/enumType.js
+index 13acbbe780314ae5f433ea17bfd61e8294c35666..0d9ffc07618f9156530817ffaae46e0128188dc8 100644
+--- a/dist/definitions/enumType.js
++++ b/dist/definitions/enumType.js
+@@ -8,7 +8,7 @@ class NexusEnumTypeDef {
+     constructor(name, config) {
+         this.name = name;
+         this.config = config;
+-        (0, graphql_1.assertValidName)(name);
++        (0, (graphql_1.assertValidName || graphql_1.assertName))(name);
+     }
+     get value() {
+         return this.config;
+diff --git a/dist/definitions/extendInputType.js b/dist/definitions/extendInputType.js
+index f40e9937f7a49087237011447196970385c334ff..589d2ef7aaa733a203a2a05aab490a32f4767443 100644
+--- a/dist/definitions/extendInputType.js
++++ b/dist/definitions/extendInputType.js
+@@ -7,7 +7,7 @@ class NexusExtendInputTypeDef {
+     constructor(name, config) {
+         this.name = name;
+         this.config = config;
+-        (0, graphql_1.assertValidName)(name);
++        (0, (graphql_1.assertValidName || graphql_1.assertName))(name);
+     }
+     get value() {
+         return this.config;
+diff --git a/dist/definitions/extendType.js b/dist/definitions/extendType.js
+index 5e80e1a8a8ce8607783931ad8b22cd3c8e59b06f..b2c4efaba27ecfa2696de12c2ab0cf1343d49695 100644
+--- a/dist/definitions/extendType.js
++++ b/dist/definitions/extendType.js
+@@ -7,7 +7,7 @@ class NexusExtendTypeDef {
+     constructor(name, config) {
+         this.name = name;
+         this.config = config;
+-        (0, graphql_1.assertValidName)(name);
++        (0, (graphql_1.assertValidName || graphql_1.assertName))(name);
+     }
+     get value() {
+         return this.config;
+diff --git a/dist/definitions/inputObjectType.js b/dist/definitions/inputObjectType.js
+index dbe23ed676d371b5beb2cf34b3c0938a50b217d9..6161c72ef4390e7d37459154dcbc80922dc51060 100644
+--- a/dist/definitions/inputObjectType.js
++++ b/dist/definitions/inputObjectType.js
+@@ -8,7 +8,7 @@ class NexusInputObjectTypeDef {
+     constructor(name, config) {
+         this.name = name;
+         this.config = config;
+-        (0, graphql_1.assertValidName)(name);
++        (0, (graphql_1.assertValidName || graphql_1.assertName))(name);
+     }
+     get value() {
+         return this.config;
+diff --git a/dist/definitions/interfaceType.js b/dist/definitions/interfaceType.js
+index 0e946a1e55e946a14c55e943015ffe20f0af25fa..3c87f1543139d1f4c896430768e2f65ac84197df 100644
+--- a/dist/definitions/interfaceType.js
++++ b/dist/definitions/interfaceType.js
+@@ -23,7 +23,7 @@ class NexusInterfaceTypeDef {
+     constructor(name, config) {
+         this.name = name;
+         this.config = config;
+-        (0, graphql_1.assertValidName)(name);
++        (0, (graphql_1.assertValidName || graphql_1.assertName))(name);
+     }
+     get value() {
+         return this.config;
+diff --git a/dist/definitions/objectType.js b/dist/definitions/objectType.js
+index f2272dfd3de6dd7e6c984d715801bd204b997b99..5c68f9cd254f4e4b42f40ea8a49d242e58812d73 100644
+--- a/dist/definitions/objectType.js
++++ b/dist/definitions/objectType.js
+@@ -23,7 +23,7 @@ class NexusObjectTypeDef {
+     constructor(name, config) {
+         this.name = name;
+         this.config = config;
+-        (0, graphql_1.assertValidName)(name);
++        (0, (graphql_1.assertValidName || graphql_1.assertName))(name);
+     }
+     get value() {
+         return this.config;
+diff --git a/dist/definitions/scalarType.js b/dist/definitions/scalarType.js
+index 77a5834aed03af6c37f5834eac79183466eaf1b0..7ac961c91fe4c867895d330efef70cb544771dab 100644
+--- a/dist/definitions/scalarType.js
++++ b/dist/definitions/scalarType.js
+@@ -8,7 +8,7 @@ class NexusScalarTypeDef {
+     constructor(name, config) {
+         this.name = name;
+         this.config = config;
+-        (0, graphql_1.assertValidName)(name);
++        (0, (graphql_1.assertValidName || graphql_1.assertName))(name);
+     }
+     get value() {
+         return this.config;
+diff --git a/dist/definitions/unionType.js b/dist/definitions/unionType.js
+index 648d8c0c5eda838bf6d7ec3e6c4ed3222756e9de..cd4c258dd5306ea71ca23318eb2fe2fb65784474 100644
+--- a/dist/definitions/unionType.js
++++ b/dist/definitions/unionType.js
+@@ -20,7 +20,7 @@ class NexusUnionTypeDef {
+     constructor(name, config) {
+         this.name = name;
+         this.config = config;
+-        (0, graphql_1.assertValidName)(name);
++        (0, (graphql_1.assertValidName || graphql_1.assertName))(name);
+     }
+     get value() {
+         return this.config;

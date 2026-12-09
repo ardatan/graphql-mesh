@@ -1,0 +1,13 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`GraphQL Upload should forward file uploads correctly: uploadFile 1`] = `
+{
+  "data": {
+    "uploadFile": {
+      "name": "file.txt",
+      "text": "test file but not image",
+      "type": "text/plain",
+    },
+  },
+}
+`;

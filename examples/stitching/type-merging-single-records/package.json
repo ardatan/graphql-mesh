@@ -1,0 +1,25 @@
+{
+  "name": "@examples/stitching-type-merging-single-records",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "concurrently \"yarn:start-*\"",
+    "start-gateway": "ts-node-dev src/index.ts",
+    "start-manufacturers": "ts-node-dev services/manufacturers/index.ts",
+    "start-products": "ts-node-dev services/products/index.ts",
+    "start-storefronts": "ts-node-dev services/storefronts/index.ts"
+  },
+  "dependencies": {
+    "@graphql-tools/executor-http": "workspace:*",
+    "@graphql-tools/stitch": "workspace:*",
+    "@graphql-tools/wrap": "workspace:*",
+    "concurrently": "^10.0.0",
+    "graphql": "^17.0.0",
+    "graphql-yoga": "^6.0.0",
+    "ts-node": "^10.9.1",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^7.0.0",
+    "wait-on": "^9.0.0"
+  }
+}

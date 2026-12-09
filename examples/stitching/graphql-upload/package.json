@@ -1,0 +1,32 @@
+{
+  "name": "@examples/stitching-graphql-upload",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "start": "concurrently \"yarn:start-*\"",
+    "start-gateway": "ts-node-dev src/index.ts",
+    "start-resize-images": "ts-node-dev src/services/resize-images/index.ts",
+    "start-upload-files": "ts-node-dev src/services/upload-files/index.ts"
+  },
+  "dependencies": {
+    "@graphql-tools/delegate": "workspace:*",
+    "@graphql-tools/executor-http": "workspace:*",
+    "@graphql-tools/stitch": "workspace:*",
+    "@graphql-tools/wrap": "workspace:*",
+    "@types/mime-types": "^3.0.0",
+    "@types/node": "^26.1.0",
+    "@types/sharp": "^0.32.0",
+    "@types/wait-on": "^5.3.1",
+    "concurrently": "^10.0.0",
+    "graphql": "^17.0.0",
+    "graphql-yoga": "^6.0.0",
+    "mime-types": "^3.0.2",
+    "sharp": "^0.35.3",
+    "ts-node": "^10.9.1",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^7.0.0",
+    "wait-on": "^9.0.0"
+  }
+}

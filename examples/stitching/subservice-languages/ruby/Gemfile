@@ -1,0 +1,8 @@
+# frozen_string_literal: true
+
+source 'https://rubygems.org'
+
+gem 'graphql', '~> 2.0'
+gem 'rack', '~> 3.0'
+gem 'rackup', '~> 2.0'
+gem 'webrick', '~> 1.9.1'

@@ -1,0 +1,33 @@
+{
+  "name": "@examples/stitching-subservice-languages-ruby",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "start": "concurrently \"yarn:start-gateway\" \"yarn:start-services\"",
+    "start-gateway": "ts-node-dev index.ts",
+    "start-service-accounts": "nodemon -e rb --exec \"bundle exec ruby\" ./services/accounts.rb",
+    "start-service-products": "nodemon -e rb --exec \"bundle exec ruby\" ./services/products.rb",
+    "start-service-reviews": "nodemon -e rb --exec \"bundle exec ruby\" ./services/reviews.rb",
+    "start-services": "concurrently \"yarn:start-service-*\""
+  },
+  "dependencies": {
+    "@graphql-tools/executor-http": "workspace:*",
+    "@graphql-tools/stitch": "workspace:*",
+    "@graphql-tools/stitching-directives": "workspace:*",
+    "@graphql-tools/utils": "^13.0.0",
+    "@types/node": "^26.1.0",
+    "@types/wait-on": "^5.3.1",
+    "concurrently": "^10.0.0",
+    "graphql": "^17.0.0",
+    "graphql-yoga": "^6.0.0",
+    "ts-node": "^10.9.1",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^7.0.0",
+    "wait-on": "^9.0.0"
+  },
+  "devDependencies": {
+    "kill-port-process": "5.0.0"
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "name": "@examples/stitching-subservice-languages-javascript",
+  "version": "0.0.0",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "start": "concurrently \"yarn:start-gateway\" \"yarn:start-services\"",
+    "start-service-accounts": "nodemon -e js,graphql services/accounts/index.js",
+    "start-service-gateway": "nodemon -e js,graphql index.js",
+    "start-service-inventory": "nodemon -e js,graphql services/inventory/index.js",
+    "start-service-products": "nodemon --watch services/products/**/*.ts --exec ts-node-esm services/products/index.ts",
+    "start-service-reviews": "nodemon -e js,graphql services/reviews/index.js",
+    "start-services": "concurrently \"yarn:start-service-*\""
+  },
+  "dependencies": {
+    "@graphql-tools/executor-http": "workspace:*",
+    "@graphql-tools/stitch": "workspace:*",
+    "@graphql-tools/stitching-directives": "workspace:*",
+    "@graphql-tools/utils": "^13.0.0",
+    "@types/node": "^26.1.0",
+    "class-validator": "^0.15.0",
+    "concurrently": "^10.0.0",
+    "graphql": "^17.0.0",
+    "graphql-scalars": "^2.0.0",
+    "graphql-yoga": "^6.0.0",
+    "nexus": "patch:nexus@npm%3A1.3.0#~/.yarn/patches/nexus-npm-1.3.0-4c5d5754f1.patch",
+    "nodemon": "^3.0.0",
+    "reflect-metadata": "^0.2.0",
+    "ts-node": "^10.9.1",
+    "type-graphql": "patch:type-graphql@npm%3A2.0.0-rc.4#~/.yarn/patches/type-graphql-npm-2.0.0-rc.4-5e7772daab.patch",
+    "typescript": "^7.0.0",
+    "wait-on": "^9.0.0"
+  }
+}

@@ -1,0 +1,26 @@
+diff --git a/build/cjs/utils/graphql-version.js b/build/cjs/utils/graphql-version.js
+index a296cf34887dcc555740947056bc6bde1f566384..f8eb77584431f143bb736f7eac71fe7ded257ccf 100644
+--- a/build/cjs/utils/graphql-version.js
++++ b/build/cjs/utils/graphql-version.js
+@@ -6,7 +6,7 @@ const tslib_1 = require("tslib");
+ const graphql = tslib_1.__importStar(require("graphql"));
+ const semver_1 = tslib_1.__importDefault(require("semver"));
+ const errors_1 = require("../errors");
+-exports.graphQLPeerDependencyVersion = "^16.12.0";
++exports.graphQLPeerDependencyVersion = "^16.12.0 || ^17.0.0";
+ function ensureInstalledCorrectGraphQLPackage() {
+     if (!semver_1.default.satisfies(graphql.version, exports.graphQLPeerDependencyVersion)) {
+         throw new errors_1.UnmetGraphQLPeerDependencyError(graphql.version, exports.graphQLPeerDependencyVersion);
+diff --git a/build/esm/utils/graphql-version.js b/build/esm/utils/graphql-version.js
+index 498b9103a9956af5dc9b552d2fea3fdef3ee7dd4..28dbeff338462d406dcfcdfd2f761860d94e455f 100644
+--- a/build/esm/utils/graphql-version.js
++++ b/build/esm/utils/graphql-version.js
+@@ -1,7 +1,7 @@
+ import * as graphql from "graphql";
+ import semVer from "semver";
+ import { UnmetGraphQLPeerDependencyError } from "../errors/index.js";
+-export const graphQLPeerDependencyVersion = "^16.12.0";
++export const graphQLPeerDependencyVersion = "^16.12.0 || ^17.0.0";
+ export function ensureInstalledCorrectGraphQLPackage() {
+     if (!semVer.satisfies(graphql.version, graphQLPeerDependencyVersion)) {
+         throw new UnmetGraphQLPeerDependencyError(graphql.version, graphQLPeerDependencyVersion);

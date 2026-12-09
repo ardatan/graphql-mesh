@@ -1,0 +1,28 @@
+{
+  "name": "@examples/stitching-combining-local-and-remote-schemas",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "start": "concurrently \"yarn:start-*\"",
+    "start-gateway": "ts-node-dev src/index.ts",
+    "start-products": "ts-node-dev src/services/products/index.ts",
+    "start-storefronts": "ts-node-dev src/services/storefronts/index.ts"
+  },
+  "dependencies": {
+    "@graphql-tools/executor-http": "workspace:*",
+    "@graphql-tools/stitch": "workspace:*",
+    "@graphql-tools/utils": "^13.0.0",
+    "@graphql-tools/wrap": "workspace:*",
+    "@types/node": "^26.1.0",
+    "@types/wait-on": "^5.3.1",
+    "concurrently": "^10.0.0",
+    "graphql": "^17.0.0",
+    "graphql-yoga": "^6.0.0",
+    "ts-node": "^10.9.1",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^7.0.0",
+    "wait-on": "^9.0.0"
+  }
+}
