@@ -36,7 +36,6 @@ export function buildStitchPlan(
   fragments: Record<string, FragmentDefinitionNode>,
   activeLabels?: Iterable<string> | null,
 ): StitchPlan {
-  const incompleteReasons = new Set<string>();
   const stitchingInfo = getStitchingInfo(schema);
 
   if (!stitchingInfo) {
@@ -71,6 +70,7 @@ export function buildStitchPlan(
   const planCtx: PlanCtx = {
     schema,
     stitchingInfo,
+    incompleteReasons: new Set<string>(),
     context: {
       [OVERRIDE_LABELS_CONTEXT_KEY]: activeLabels != null ? activeLabels : new Set<string>(),
     },
@@ -89,7 +89,7 @@ export function buildStitchPlan(
       : {}),
   };
   try {
-    const plan = buildCompletePlan(incompleteReasons, planCtx);
+    const plan = buildCompletePlan(planCtx);
     // Hop Fetches already carry injected selections. Keep the client operation
     // and fragments on the plan so projection never re-synthesizes inject aliases.
     plan.operation = operation;
@@ -109,7 +109,9 @@ export function buildStitchPlan(
       root: EMPTY_PARALLEL,
       variableDefaults: collectVariableDefaults(operation, schema),
       incomplete: true,
-      incompleteReasons: incompleteReasons.size ? incompleteReasons : new Set([reason]),
+      incompleteReasons: planCtx.incompleteReasons.size
+        ? planCtx.incompleteReasons
+        : new Set([reason]),
       ...(preparedPublish.publish ? { publish: preparedPublish.publish } : {}),
     };
   }

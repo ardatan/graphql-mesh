@@ -47,6 +47,8 @@ export type FieldNodesByFieldTable = Record<string, Record<string, FieldNode[]>>
 export type PlanCtx = {
   schema: GraphQLSchema;
   stitchingInfo: StitchingInfo;
+  /** Accumulated incomplete-plan reasons for this build. */
+  incompleteReasons: Set<string>;
   /** Labels-only bag for progressive-override / DPB handlers */
   context: any;
   /** Forced @skip/@include bag for DPB / getFieldsNotInSubschema */

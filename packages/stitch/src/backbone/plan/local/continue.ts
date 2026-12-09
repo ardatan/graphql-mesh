@@ -25,7 +25,6 @@ export function planContinueAfterLocalField(
   variableValues: Record<string, any>,
   childPath: PathSegment[],
   planCtx: PlanCtx,
-  incompleteReasons: Set<string>,
   /**
    * Preferred assumed source for merge follow-ups. `@resolveTo` Fetch hops
    * must continue against the targeted subschema (skipTypeMerging: true);
@@ -61,7 +60,6 @@ export function planContinueAfterLocalField(
         planCtx.planVars,
         childPath,
         planCtx,
-        incompleteReasons,
         undefined,
         { omitLocalFields: true },
       );
@@ -75,7 +73,6 @@ export function planContinueAfterLocalField(
         variableValues,
         childPath,
         planCtx,
-        incompleteReasons,
         { recurseIntoMergedTypes: true },
         localGuardScope,
       );
@@ -121,7 +118,6 @@ export function planContinueAfterLocalField(
       variableValues,
       childPath,
       planCtx,
-      incompleteReasons,
       undefined,
       guardScope,
     );
@@ -150,7 +146,6 @@ export function planContinueAfterSubscription(
   variableValues: Record<string, any>,
   childPath: PathSegment[],
   planCtx: PlanCtx,
-  incompleteReasons: Set<string>,
 ): StitchPlanNode | undefined {
   if (!fieldNode.selectionSet) {
     return undefined;
@@ -166,7 +161,6 @@ export function planContinueAfterSubscription(
       variableValues,
       childPath,
       planCtx,
-      incompleteReasons,
       { recurseIntoMergedTypes: true },
     );
     if (nestedIslands.length === 1) {

@@ -144,7 +144,7 @@ export function mutationSlotRunIf(
  * Finish a stitch plan from a fully populated {@link PlanCtx} (filled once in
  * {@link buildStitchPlan}). Does not mutate planCtx.
  */
-export function buildCompletePlan(incompleteReasons: Set<string>, planCtx: PlanCtx): StitchPlan {
+export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
   const rootNodes: StitchPlanNode[] = [];
 
   // Group by response key so `... @include(if: $a) { increment }` +
@@ -199,7 +199,6 @@ export function buildCompletePlan(incompleteReasons: Set<string>, planCtx: PlanC
       planCtx.fragments,
       planCtx.planVars,
       planCtx,
-      incompleteReasons,
     );
   };
 
@@ -259,8 +258,8 @@ export function buildCompletePlan(incompleteReasons: Set<string>, planCtx: PlanC
     }
   }
 
-  if (!rootNodes.length && incompleteReasons.size === 0) {
-    incompleteReasons.add('Empty operation plan');
+  if (!rootNodes.length && planCtx.incompleteReasons.size === 0) {
+    planCtx.incompleteReasons.add('Empty operation plan');
   }
 
   // Mutations often share subgraph state (requestId counters); root fields must
@@ -333,7 +332,7 @@ export function buildCompletePlan(incompleteReasons: Set<string>, planCtx: PlanC
     root,
     schedule,
     variableDefaults: collectVariableDefaults(planCtx.operation, planCtx.schema),
-    incomplete: incompleteReasons.size > 0,
-    incompleteReasons,
+    incomplete: planCtx.incompleteReasons.size > 0,
+    incompleteReasons: planCtx.incompleteReasons,
   };
 }

@@ -44,7 +44,6 @@ export function planNestedRootTypeIslands(
   variableValues: Record<string, any>,
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
-  incompleteReasons: Set<string>,
 ): StitchPlanNode[] {
   const parentType = schema.getType(parentTypeName);
   if (!isObjectType(parentType)) {
@@ -82,7 +81,6 @@ export function planNestedRootTypeIslands(
           variableValues,
           childPath,
           planCtx,
-          incompleteReasons,
         );
         if (nested.length === 1) {
           continuePlan = nested[0];
@@ -107,7 +105,6 @@ export function planNestedRootTypeIslands(
               planCtx.planVars,
               childPath,
               planCtx,
-              incompleteReasons,
             ) ?? undefined;
         }
       }
@@ -121,7 +118,6 @@ export function planNestedRootTypeIslands(
           variableValues,
           childPath,
           planCtx,
-          incompleteReasons,
         );
         if (localIslands.length === 1) {
           continuePlan = localIslands[0];
@@ -165,7 +161,6 @@ export function planLocalFieldIslandsFromSelections(
   variableValues: Record<string, any>,
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
-  incompleteReasons: Set<string>,
   opts?: { recurseIntoMergedTypes?: boolean },
   guardScope?: LocalHopGuardScope,
 ): StitchPlanNode[] {
@@ -195,7 +190,6 @@ export function planLocalFieldIslandsFromSelections(
         variableValues,
         flattenPath,
         planCtx,
-        incompleteReasons,
         opts,
         nextScope,
       );
@@ -224,7 +218,6 @@ export function planLocalFieldIslandsFromSelections(
           variableValues,
           flattenPath,
           planCtx,
-          incompleteReasons,
           opts,
           nextScope,
         );
@@ -246,7 +239,6 @@ export function planLocalFieldIslandsFromSelections(
         variableValues,
         flattenPath,
         planCtx,
-        incompleteReasons,
         opts,
         effectiveScope,
       ),
@@ -452,7 +444,6 @@ export function planLocalFieldIslands(
   variableValues: Record<string, any>,
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
-  incompleteReasons: Set<string>,
   opts?: { recurseIntoMergedTypes?: boolean },
   guardScope?: LocalHopGuardScope,
 ): StitchPlanNode[] {
@@ -475,7 +466,6 @@ export function planLocalFieldIslands(
           variableValues,
           flattenPath,
           planCtx,
-          incompleteReasons,
           guardScope,
         ),
       );
@@ -506,7 +496,6 @@ export function planLocalFieldIslands(
             variableValues,
             flattenPath,
             planCtx,
-            incompleteReasons,
             guardScope,
           ),
         );
@@ -559,7 +548,6 @@ export function planLocalFieldIslands(
             variableValues,
             childPath,
             planCtx,
-            incompleteReasons,
             opts,
             childGuardScope,
           ),
@@ -589,7 +577,6 @@ export function planLocalFieldIslands(
               variableValues,
               childPath,
               planCtx,
-              incompleteReasons,
               childGuardScope,
             ),
           );
@@ -612,7 +599,6 @@ export function planLocalFieldIslands(
           variableValues,
           childPath,
           planCtx,
-          incompleteReasons,
           opts,
           childGuardScope,
         ),

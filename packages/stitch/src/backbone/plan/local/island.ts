@@ -54,7 +54,6 @@ export function planLocalFieldIsland(
   variableValues: Record<string, any>,
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
-  incompleteReasons: Set<string>,
   guardScope?: LocalHopGuardScope,
 ): StitchPlanNode {
   const parentType = schema.getType(parentTypeName);
@@ -100,7 +99,7 @@ export function planLocalFieldIsland(
   );
   if (resolveToAliasMsgs.length) {
     for (const reason of resolveToAliasMsgs) {
-      incompleteReasons.add(reason);
+      planCtx.incompleteReasons.add(reason);
     }
   }
   // Concrete implementing types often declare the field without repeating
@@ -121,7 +120,6 @@ export function planLocalFieldIsland(
           variableValues,
           childPath,
           planCtx,
-          incompleteReasons,
           undefined,
           childGuardScope,
         )
@@ -198,7 +196,7 @@ export function planLocalFieldIsland(
     }
     const remoteHasField = remoteFieldName != null;
     if (!subschema || !remoteHasField) {
-      incompleteReasons.add(
+      planCtx.incompleteReasons.add(
         !subschema
           ? `@resolveTo source "${resolveTo.sourceName}" not found for ${parentTypeName}.${fieldNode.name.value}`
           : `@resolveTo source field "${resolveTo.sourceFieldName}" not found on ${resolveTo.sourceName}.${resolveTo.sourceTypeName} for ${parentTypeName}.${fieldNode.name.value}`,
@@ -341,7 +339,6 @@ export function planLocalFieldIsland(
             variableValues,
             childPath,
             planCtx,
-            incompleteReasons,
             subschema,
             childGuardScope,
           )
@@ -446,7 +443,6 @@ export function planLocalFieldIsland(
             variableValues,
             childPath,
             planCtx,
-            incompleteReasons,
             subschema,
             childGuardScope,
           )
@@ -494,10 +490,10 @@ export function planLocalFieldIsland(
     if (subschema && remoteHasField) {
       if (configErrors.length) {
         for (const reason of configErrors) {
-          incompleteReasons.add(reason);
+          planCtx.incompleteReasons.add(reason);
         }
       } else {
-        incompleteReasons.add(
+        planCtx.incompleteReasons.add(
           `@resolveTo for ${parentTypeName}.${fieldNode.name.value} could not be planned as a Fetch/BatchFetch hop`,
         );
       }
@@ -514,7 +510,6 @@ export function planLocalFieldIsland(
         variableValues,
         childPath,
         planCtx,
-        incompleteReasons,
         undefined,
         childGuardScope,
       )

@@ -77,7 +77,6 @@ export function planRootField(
   fragments: Record<string, FragmentDefinitionNode>,
   variableValues: Record<string, any>,
   planCtx: PlanCtx,
-  incompleteReasons: Set<string>,
 ): StitchPlanNode {
   const rootType = getDefinedRootType(schema, operation.operation);
   const fieldName = fieldNode.name.value;
@@ -129,6 +128,8 @@ export function planRootField(
           fragments,
         );
       }
+      // Isolated reasons bag: continuation planning failures must not mark the
+      // whole subscription plan incomplete (classic path has no PubSub resolver).
       const continuePlan = field
         ? planContinueAfterSubscription(
             schema,
@@ -138,8 +139,7 @@ export function planRootField(
             fragments,
             variableValues,
             childPath,
-            planCtx,
-            continuationReasons,
+            { ...planCtx, incompleteReasons: continuationReasons },
           )
         : undefined;
       return {
@@ -169,7 +169,6 @@ export function planRootField(
       variableValues,
       [],
       planCtx,
-      incompleteReasons,
     );
   }
 
@@ -200,7 +199,7 @@ export function planRootField(
           return handleOverrideByDelegation(info, planCtx.context, overrideHandler);
         });
   if (!owners.length) {
-    incompleteReasons.add(`No subschema owns root field ${fieldName}`);
+    planCtx.incompleteReasons.add(`No subschema owns root field ${fieldName}`);
     return {
       kind: 'Island',
       parentTypeName: rootType.name,
@@ -627,7 +626,7 @@ export function planRootField(
   });
 
   if (!rootFetches.length) {
-    incompleteReasons.add(`No subschema could satisfy root field ${fieldName}`);
+    planCtx.incompleteReasons.add(`No subschema could satisfy root field ${fieldName}`);
     return {
       kind: 'Island',
       parentTypeName: rootType.name,
@@ -681,7 +680,7 @@ export function planRootField(
         });
       });
       if (!resolvableOnSomeOwner) {
-        incompleteReasons.add(
+        planCtx.incompleteReasons.add(
           `No paths found for selection item: ${fieldName} (unresolvable interface field ${bareName})`,
         );
         return {
@@ -818,7 +817,6 @@ export function planRootField(
                     planCtx.planVars,
                     [rootKey, nestedResponseKey],
                     planCtx,
-                    incompleteReasons,
                   );
                   if (child) {
                     partialUnavailableFollowUps.push(child);
@@ -848,7 +846,6 @@ export function planRootField(
                       planCtx.planVars,
                       [rootKey, nestedResponseKey],
                       planCtx,
-                      incompleteReasons,
                     );
                     if (child) {
                       partialUnavailableFollowUps.push(child);
@@ -949,7 +946,6 @@ export function planRootField(
             planCtx.planVars,
             [fieldNode.alias?.value ?? fieldNode.name.value],
             planCtx,
-            incompleteReasons,
           );
           if (child) {
             partialUnavailableFollowUps.push(child);
@@ -980,7 +976,6 @@ export function planRootField(
                 variableValues,
                 [rootKey],
                 planCtx,
-                incompleteReasons,
               ),
             );
           }
@@ -1020,7 +1015,6 @@ export function planRootField(
               planCtx.planVars,
               [rootKey, nestedResponseKey],
               planCtx,
-              incompleteReasons,
               sel.selectionSet.selections,
             );
             if (child) {
@@ -1115,7 +1109,6 @@ export function planRootField(
               planCtx.planVars,
               [rootKey, nestedResponseKey],
               planCtx,
-              incompleteReasons,
             );
             if (child) {
               partialUnavailableFollowUps.push(child);
@@ -1171,7 +1164,6 @@ export function planRootField(
             planCtx.planVars,
             [rootKey, nestedResponseKey],
             planCtx,
-            incompleteReasons,
           );
           if (parentHop) {
             partialUnavailableFollowUps.push(parentHop);
@@ -1241,7 +1233,6 @@ export function planRootField(
                   planCtx.planVars,
                   [rootKey, nestedResponseKey, nestedFn.alias?.value ?? nestedFn.name.value],
                   planCtx,
-                  incompleteReasons,
                 );
                 if (child) {
                   partialUnavailableFollowUps.push(child);
@@ -1258,7 +1249,6 @@ export function planRootField(
                 planCtx.planVars,
                 [rootKey, nestedResponseKey, nestedFn.alias?.value ?? nestedFn.name.value],
                 planCtx,
-                incompleteReasons,
               );
               if (child) {
                 partialUnavailableFollowUps.push(child);
@@ -1352,7 +1342,6 @@ export function planRootField(
               planCtx.planVars,
               childPath,
               planCtx,
-              incompleteReasons,
             );
             if (child) {
               partialUnavailableFollowUps.push(child);
@@ -1386,7 +1375,6 @@ export function planRootField(
                 planCtx.planVars,
                 childPath,
                 planCtx,
-                incompleteReasons,
               );
               if (child) {
                 partialUnavailableFollowUps.push(child);
@@ -1638,7 +1626,6 @@ export function planRootField(
         variableValues,
         [responseKey],
         planCtx,
-        incompleteReasons,
         concreteFragments,
       );
 
@@ -1766,7 +1753,6 @@ export function planRootField(
         variableValues,
         [responseKey],
         planCtx,
-        incompleteReasons,
       );
       if (child) {
         concreteFollowUps.push(child);
@@ -1836,7 +1822,6 @@ export function planRootField(
       variableValues,
       [responseKey],
       planCtx,
-      incompleteReasons,
     );
     // Keyless nested Query/Mutation: no entity resolvers, so plan Islands that
     // re-delegate cross-schema root fields onto the parent (nestedRootTypes).
@@ -1855,7 +1840,6 @@ export function planRootField(
         variableValues,
         [responseKey],
         planCtx,
-        incompleteReasons,
       );
       if (nestedRootIslands.length === 1) {
         followUp = nestedRootIslands[0]!;
@@ -1887,7 +1871,6 @@ export function planRootField(
       variableValues,
       [responseKey],
       planCtx,
-      incompleteReasons,
     );
     if (localIslands.length) {
       const followUp: StitchPlanNode =

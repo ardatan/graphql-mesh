@@ -37,6 +37,7 @@ export function optimizeStitchPlanForTest(
   return optimizeStitchPlanNode(node, {
     schema,
     stitchingInfo,
+    incompleteReasons: new Set<string>(),
     context: {
       [OVERRIDE_LABELS_CONTEXT_KEY]: new Set<string>(),
     },

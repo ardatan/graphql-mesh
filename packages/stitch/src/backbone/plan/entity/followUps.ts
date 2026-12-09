@@ -32,7 +32,6 @@ export function planMergedTypeFollowUps(
   variableValues: Record<string, any>,
   flattenPath: Array<string | number>,
   planCtx: PlanCtx,
-  incompleteReasons: Set<string>,
   /** Extra selections (e.g. `... on User { age }` for @interfaceObject). */
   extraSelections: readonly SelectionNode[] = [],
   opts?: {
@@ -205,7 +204,6 @@ export function planMergedTypeFollowUps(
               variableValues,
               flattenPath,
               planCtx,
-              incompleteReasons,
             ),
           );
         }
@@ -315,7 +313,6 @@ export function planMergedTypeFollowUps(
                 variableValues,
                 childPath,
                 planCtx,
-                incompleteReasons,
                 concreteFragments,
                 opts,
               );
@@ -362,7 +359,6 @@ export function planMergedTypeFollowUps(
               variableValues,
               childPath,
               planCtx,
-              incompleteReasons,
               undefined,
               opts,
             );
@@ -398,7 +394,6 @@ export function planMergedTypeFollowUps(
             variableValues,
             childPath,
             planCtx,
-            incompleteReasons,
           );
           for (const island of localIslands) {
             stages.push(island);
@@ -422,7 +417,6 @@ export function planMergedTypeFollowUps(
           variableValues,
           childPath,
           planCtx,
-          incompleteReasons,
           undefined,
           opts,
         );
