@@ -573,13 +573,10 @@ exports[`should consistently explain the query plan 1`] = `
                     upc
                   }
                 }
-                id
               }
             }
-            id
           }
         }
-        id
       }
     }
     ... on Product {
@@ -611,10 +608,8 @@ exports[`should consistently explain the query plan 1`] = `
                 upc
               }
             }
-            id
           }
         }
-        id
       }
     }
   }

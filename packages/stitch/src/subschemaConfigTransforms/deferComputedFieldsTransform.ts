@@ -1,5 +1,6 @@
 import {
   getNamedType,
+  isAbstractType,
   isInterfaceType,
   isObjectType,
   Kind,
@@ -19,6 +20,7 @@ import {
   type Transform,
 } from '@graphql-tools/delegate';
 import { collectFields, parseSelectionSet, type ExecutionRequest } from '@graphql-tools/utils';
+import { markPlannerStitchKeyInject } from '../backbone/stitchKeyAlias.js';
 
 function hasConditionalDirectives(field: FieldNode): boolean {
   return (
@@ -52,6 +54,12 @@ function isUnconditionalSelection(selection: SelectionNode): boolean {
  * set `skipTypeMerging` and use a merge entry `fieldName`; a client query that
  * happens to call the same root field still goes through deferral.
  *
+ * Shared merge entries such as federation `_entities` are used for every
+ * entity type. On those hops, still strip computed fields nested under a
+ * different entity than the one being merged (e.g. Product.acceptsNewReviews
+ * under a User `_entities` selection). Only the entity type(s) in this hop's
+ * representations / top-level fragments may keep their computed fields.
+ *
  * When a computed field is stripped, inject the type's merge-key fields
  * (`@key` / `selectionSet`) so the parent still carries identity for later
  * leftover hops. Nested key selections are preserved as parsed field nodes
@@ -64,6 +72,7 @@ export class DeferComputedFieldsTransform<TContext = Record<string, any>> implem
   private readonly computedByType: Map<string, Set<string>>;
   private readonly keyFieldsByType: Map<string, FieldNode[]>;
   private readonly mergeEntryFieldNames: Set<string>;
+  private readonly mergeEntryFieldToTypes: Map<string, Set<string>>;
   private readonly schema: GraphQLSchema;
 
   constructor(
@@ -71,26 +80,45 @@ export class DeferComputedFieldsTransform<TContext = Record<string, any>> implem
     computedByType: Map<string, Set<string>>,
     keyFieldsByType: Map<string, FieldNode[]>,
     mergeEntryFieldNames: Set<string>,
+    mergeEntryFieldToTypes: Map<string, Set<string>>,
   ) {
     this.schema = schema;
     this.computedByType = computedByType;
     this.keyFieldsByType = keyFieldsByType;
     this.mergeEntryFieldNames = mergeEntryFieldNames;
+    this.mergeEntryFieldToTypes = mergeEntryFieldToTypes;
   }
 
   transformRequest(
     originalRequest: ExecutionRequest,
     delegationContext: DelegationContext<TContext>,
   ): ExecutionRequest {
-    // Only skip deferral for internal type-merge hops. A client can call the
-    // same root field name used as a merge entry; that must still strip
-    // computed fields that lack their `@requires` deps.
-    if (
-      delegationContext.skipTypeMerging &&
-      this.mergeEntryFieldNames.has(delegationContext.fieldName)
-    ) {
-      return originalRequest;
+    const isMergeHop =
+      delegationContext.skipTypeMerging === true &&
+      this.mergeEntryFieldNames.has(delegationContext.fieldName);
+
+    if (isMergeHop) {
+      const preserveComputedOnTypes = entityTypesBeingMerged(
+        originalRequest,
+        delegationContext,
+        this.mergeEntryFieldToTypes,
+        this.schema,
+      );
+      // Dedicated merge entries (e.g. `_products` for Product only) preserve
+      // computed fields on that type. Shared `_entities` hops only preserve
+      // the type(s) actually represented in this request.
+      return {
+        ...originalRequest,
+        document: stripComputedFields(
+          originalRequest.document,
+          this.schema,
+          this.computedByType,
+          this.keyFieldsByType,
+          preserveComputedOnTypes,
+        ),
+      };
     }
+
     return {
       ...originalRequest,
       document: stripComputedFields(
@@ -103,11 +131,151 @@ export class DeferComputedFieldsTransform<TContext = Record<string, any>> implem
   }
 }
 
+/**
+ * Expand abstract registered merge types to their possible concretes. A
+ * dedicated `_products` entry may register only `Product` while selections use
+ * `... on Book { price }` and Book inherits Product's computed config.
+ */
+function expandWithPossibleTypes(types: Set<string>, schema: GraphQLSchema): Set<string> {
+  const out = new Set(types);
+  for (const name of types) {
+    const t = schema.getType(name);
+    if (t && isAbstractType(t)) {
+      for (const pt of schema.getPossibleTypes(t)) {
+        out.add(pt.name);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Expand concrete represented types with interfaces they implement. A Book
+ * representation must also preserve `... on Product { price }` when Book
+ * implements Product — stripComputedFields keys off the parent type name.
+ */
+function expandWithImplementedInterfaces(types: Set<string>, schema: GraphQLSchema): Set<string> {
+  const out = new Set(types);
+  for (const name of types) {
+    const t = schema.getType(name);
+    if (t && isObjectType(t)) {
+      for (const iface of t.getInterfaces()) {
+        out.add(iface.name);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Entity type names this merge hop is fetching. Prefer `__typename` on the
+ * representations / keys argument; fall back to top-level inline fragments
+ * under the merge field; finally fall back to every type that uses this merge
+ * entry. Dedicated merge entries always preserve their registered type so
+ * unrelated array args (e.g. filters with foreign __typename) cannot strip
+ * that type's computed fields from its own hop.
+ */
+function entityTypesBeingMerged(
+  request: ExecutionRequest,
+  delegationContext: DelegationContext<any>,
+  mergeEntryFieldToTypes: Map<string, Set<string>>,
+  schema: GraphQLSchema,
+): Set<string> | undefined {
+  const registered = mergeEntryFieldToTypes.get(delegationContext.fieldName);
+
+  // Dedicated merge entry (_products -> Product): always preserve that type
+  // and concretes that inherit the interface merge entry.
+  if (registered?.size === 1) {
+    return expandWithPossibleTypes(registered, schema);
+  }
+
+  const fromReps = typenamesFromRepresentationArgs(delegationContext.args, request.variables);
+  if (fromReps?.size) {
+    if (registered?.size) {
+      const expandedRegistered = expandWithPossibleTypes(registered, schema);
+      const filtered = new Set([...fromReps].filter(t => expandedRegistered.has(t)));
+      if (filtered.size) {
+        return expandWithImplementedInterfaces(filtered, schema);
+      }
+    } else {
+      return expandWithImplementedInterfaces(fromReps, schema);
+    }
+  }
+
+  const fromDoc = typenamesFromMergeFieldFragments(request.document, delegationContext.fieldName);
+  if (fromDoc?.size) {
+    return expandWithImplementedInterfaces(fromDoc, schema);
+  }
+
+  return registered ? expandWithPossibleTypes(registered, schema) : registered;
+}
+
+/** Argument / variable names that carry batched entity keys or representations. */
+const REPRESENTATION_ARG_NAMES = new Set(['representations', 'keys']);
+
+/**
+ * Collect `__typename` only from representation/key arrays. Do not scan every
+ * array arg or variable (unrelated filters can carry foreign typenames).
+ */
+function typenamesFromRepresentationArgs(
+  args: Record<string, any> | undefined,
+  variables: Record<string, any> | undefined,
+): Set<string> | undefined {
+  const types = new Set<string>();
+  const scan = (record: Record<string, any> | undefined) => {
+    if (!record) {
+      return;
+    }
+    for (const name of REPRESENTATION_ARG_NAMES) {
+      const value = record[name];
+      if (!Array.isArray(value)) {
+        continue;
+      }
+      for (const item of value) {
+        if (
+          item != null &&
+          typeof item === 'object' &&
+          typeof (item as { __typename?: unknown }).__typename === 'string'
+        ) {
+          types.add((item as { __typename: string }).__typename);
+        }
+      }
+    }
+  };
+  scan(args);
+  scan(variables);
+  return types.size ? types : undefined;
+}
+
+function typenamesFromMergeFieldFragments(
+  document: DocumentNode,
+  mergeFieldName: string,
+): Set<string> | undefined {
+  const types = new Set<string>();
+  for (const def of document.definitions) {
+    if (def.kind !== Kind.OPERATION_DEFINITION) {
+      continue;
+    }
+    for (const sel of def.selectionSet.selections) {
+      if (sel.kind !== Kind.FIELD || sel.name.value !== mergeFieldName || !sel.selectionSet) {
+        continue;
+      }
+      for (const inner of sel.selectionSet.selections) {
+        if (inner.kind === Kind.INLINE_FRAGMENT && inner.typeCondition) {
+          types.add(inner.typeCondition.name.value);
+        }
+      }
+    }
+  }
+  return types.size ? types : undefined;
+}
+
 function stripComputedFields(
   document: DocumentNode,
   schema: GraphQLSchema,
   computedByType: Map<string, Set<string>>,
   keyFieldsByType: Map<string, FieldNode[]>,
+  preserveComputedOnTypes?: Set<string>,
 ): DocumentNode {
   if (!computedByType.size) {
     return document;
@@ -124,6 +292,9 @@ function stripComputedFields(
             return node;
           }
           const typeName = getNamedType(parentType).name;
+          if (preserveComputedOnTypes?.has(typeName)) {
+            return node;
+          }
           const computed = computedByType.get(typeName);
           if (!computed?.size) {
             return node;
@@ -265,10 +436,10 @@ function filterComputedSelections(
         const injected: FieldNode =
           responseName === keyField.name.value
             ? keyField
-            : {
+            : markPlannerStitchKeyInject({
                 ...keyField,
                 alias: { kind: Kind.NAME, value: responseName },
-              };
+              });
         presentUnconditionalUnaliased.set(keyField.name.value, next.length);
         next.push(injected);
         continue;
@@ -356,17 +527,27 @@ export function deferComputedFieldsTransformer(
   const computedByType = new Map<string, Set<string>>();
   const keyFieldsByType = new Map<string, FieldNode[]>();
   const mergeEntryFieldNames = new Set<string>();
+  const mergeEntryFieldToTypes = new Map<string, Set<string>>();
   const schema = subschemaConfig.schema;
+
+  const addMergeEntry = (fieldName: string | undefined, typeName: string) => {
+    if (!fieldName) {
+      return;
+    }
+    mergeEntryFieldNames.add(fieldName);
+    let types = mergeEntryFieldToTypes.get(fieldName);
+    if (!types) {
+      types = new Set();
+      mergeEntryFieldToTypes.set(fieldName, types);
+    }
+    types.add(typeName);
+  };
 
   for (const typeName in subschemaConfig.merge) {
     const mergedTypeConfig = subschemaConfig.merge[typeName]!;
-    if (mergedTypeConfig.fieldName) {
-      mergeEntryFieldNames.add(mergedTypeConfig.fieldName);
-    }
+    addMergeEntry(mergedTypeConfig.fieldName, typeName);
     for (const entry of mergedTypeConfig.entryPoints ?? []) {
-      if (entry.fieldName) {
-        mergeEntryFieldNames.add(entry.fieldName);
-      }
+      addMergeEntry(entry.fieldName, typeName);
     }
 
     const keys = new Map<string, FieldNode>();
@@ -445,6 +626,7 @@ export function deferComputedFieldsTransformer(
     computedByType,
     keyFieldsByType,
     mergeEntryFieldNames,
+    mergeEntryFieldToTypes,
   );
   return [
     {

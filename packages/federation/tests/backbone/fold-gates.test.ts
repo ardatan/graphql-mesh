@@ -154,6 +154,18 @@ const EXACT_DEPS_HTTP = {
   order_history: 79,
 } as const;
 
+/**
+ * Sticky bench baselines (Mesh HTTP hops on master). Nested-path upgrades that
+ * re-plan full selections must not inflate these (order_history regressed to 76
+ * when omitted fields re-planned the entire concrete selection).
+ */
+const MASTER_STICKY_HTTP = {
+  product_page: 66,
+  search: 47,
+  checkout: 63,
+  order_history: 73,
+} as const;
+
 function countBackboneHttp(root: Parameters<typeof collectExecutableHops>[0]) {
   const hops: Parameters<typeof collectExecutableHops>[1] = [];
   collectExecutableHops(root, hops, {});
@@ -240,6 +252,11 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
     // past exact-deps when already near the Hive Router Rust query planner band
     for (const name of ['product_page', 'checkout', 'order_history'] as const) {
       expect(results[name]!.backbone).toBeLessThanOrEqual(EXACT_DEPS_HTTP[name]);
+    }
+
+    // Sticky hop gate: must not exceed master Mesh hop counts.
+    for (const name of names) {
+      expect(results[name]!.backbone).toBeLessThanOrEqual(MASTER_STICKY_HTTP[name]);
     }
   }, 120_000);
 });

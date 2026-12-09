@@ -19,6 +19,7 @@ import {
 } from 'graphql';
 import type { MergedTypeEntryPoint, Subschema } from '@graphql-tools/delegate';
 import { parseSelectionSet } from '@graphql-tools/utils';
+import { readStitchedMergeKeyField } from './stitchKeyAlias.js';
 
 export type BatchedMergeEntry = {
   fieldName: string;
@@ -48,7 +49,7 @@ export function entryPointAppliesToParent(
     if (sel.kind !== Kind.FIELD || sel.name.value === '__typename') {
       continue;
     }
-    if (parent[sel.name.value] === undefined) {
+    if (readStitchedMergeKeyField(parent, sel.name.value) === undefined) {
       return false;
     }
   }

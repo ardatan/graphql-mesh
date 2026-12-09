@@ -109,6 +109,7 @@ import {
   runIfKey,
   stampRunIf,
 } from './runIf.js';
+import { markPlannerStitchKeyInject } from './stitchKeyAlias.js';
 import {
   EMPTY_FRAGMENTS,
   EMPTY_PARALLEL,
@@ -345,14 +346,32 @@ function mergeKeyNamesForType(
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
 ): Set<string> {
-  const keys = new Set<string>();
+  return new Set(mergeKeyFieldNodesForType(typeName, schema, stitchingInfo).map(f => f.name.value));
+}
+
+/**
+ * Merge-key field nodes for a type (and its possible types), including composite
+ * keys such as `warehouse { code }` with their nested selection sets.
+ */
+function mergeKeyFieldNodesForType(
+  typeName: string,
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+): FieldNode[] {
+  const byName = new Map<string, FieldNode>();
   const addFrom = (name: string) => {
     const info = stitchingInfo.mergedTypes[name];
     if (!info) return;
     for (const ss of info.selectionSets.values()) {
       for (const k of ss.selections) {
-        if (k.kind === Kind.FIELD && k.name.value !== '__typename') {
-          keys.add(k.name.value);
+        if (k.kind !== Kind.FIELD || k.name.value === '__typename') {
+          continue;
+        }
+        const existing = byName.get(k.name.value);
+        if (!existing) {
+          byName.set(k.name.value, k);
+        } else if (k.selectionSet || existing.selectionSet) {
+          byName.set(k.name.value, mergeFieldNodes(existing, k));
         }
       }
     }
@@ -364,7 +383,7 @@ function mergeKeyNamesForType(
       addFrom(pt.name);
     }
   }
-  return keys;
+  return [...byName.values()];
 }
 
 /** True when `typeName` (or a possible type) participates in type merging. */
@@ -488,6 +507,11 @@ function shallowEntityBoundarySelections(
       }
     }
     if (nestedReturnName) {
+      // Nested entity boundaries (Review.product -> Product): strip computed
+      // leaves so @requires become follow-up hops, but keep other leaves
+      // including @provides/@external (Review.author.username). Full entity
+      // shallow would drop those provided fields and force extra subgraph calls.
+      const stripComputed = isEntityBoundaryType(nestedReturnName, schema, stitchingInfo);
       kept.push({
         ...fieldSel,
         selectionSet: shallowMergedNestedSelections(
@@ -497,6 +521,7 @@ function shallowEntityBoundarySelections(
           schema,
           stitchingInfo,
           planCtx,
+          stripComputed,
         ),
       });
     } else {
@@ -547,10 +572,13 @@ function shallowEntityBoundarySelections(
   // Bare interface keys (or synthesizing new `... on HomeAddress { id }`
   // fragments) defeat type-conditioned @requires such as
   // `address { ... on WorkAddress { id } }` by also fetching id for HomeAddress.
+  // Skip keys already present unaliased under inline fragments (client
+  // `fragment Product on Product { upc }`). Aliased identity does not count;
+  // inject full FieldNodes so composite keys keep nested selections.
   if (type && isInterfaceType(type)) {
     for (const pt of schema.getPossibleTypes(type)) {
-      const ptKeys = mergeKeyNamesForType(pt.name, schema, stitchingInfo);
-      if (!ptKeys.size) {
+      const ptKeyNodes = mergeKeyFieldNodesForType(pt.name, schema, stitchingInfo);
+      if (!ptKeyNodes.length) {
         continue;
       }
       const fragIdx = kept.findIndex(
@@ -561,16 +589,28 @@ function shallowEntityBoundarySelections(
       }
       const frag = kept[fragIdx] as Extract<SelectionNode, { kind: Kind.INLINE_FRAGMENT }>;
       const inner = [...frag.selectionSet.selections];
-      const names = new Set(
-        inner.filter((s): s is FieldNode => s.kind === Kind.FIELD).map(s => s.name.value),
-      );
-      for (const k of ptKeys) {
-        if (!names.has(k)) {
-          inner.push({ kind: Kind.FIELD, name: { kind: Kind.NAME, value: k } });
-          names.add(k);
+      for (const keyNode of ptKeyNodes) {
+        if (
+          !selectionSetHasUnaliasedField(
+            selectionSetOf(inner),
+            keyNode.name.value,
+            pt.name,
+            schema,
+            planCtx.fragments,
+          )
+        ) {
+          inner.push(mergeKeyFieldForInjection(keyNode, selectionSetOf(inner), planCtx.fragments));
         }
       }
-      if (!names.has('__typename')) {
+      if (
+        !selectionSetHasUnaliasedField(
+          selectionSetOf(inner),
+          '__typename',
+          pt.name,
+          schema,
+          planCtx.fragments,
+        )
+      ) {
         inner.unshift(TYPENAME_FIELD);
       }
       kept[fragIdx] = { ...frag, selectionSet: selectionSetOf(inner) };
@@ -579,16 +619,21 @@ function shallowEntityBoundarySelections(
       kept.unshift(TYPENAME_FIELD);
     }
   } else if (type && isObjectType(type)) {
-    const keptNames = new Set(
-      kept.filter((s): s is FieldNode => s.kind === Kind.FIELD).map(s => s.name.value),
-    );
-    for (const key of mergeKeys) {
-      if (!keptNames.has(key)) {
-        kept.push({
-          kind: Kind.FIELD,
-          name: { kind: Kind.NAME, value: key },
-        });
+    const ss = () => selectionSetOf(kept);
+    for (const keyNode of mergeKeyFieldNodesForType(typeName, schema, stitchingInfo)) {
+      const key = keyNode.name.value;
+      if (selectionSetHasUnaliasedField(ss(), key, typeName, schema, planCtx.fragments)) {
+        const idx = kept.findIndex(
+          s => s.kind === Kind.FIELD && s.alias == null && s.name.value === key,
+        );
+        if (idx >= 0 && keyNode.selectionSet && (kept[idx] as FieldNode).selectionSet == null) {
+          kept[idx] = keyNode;
+        } else if (idx >= 0 && keyNode.selectionSet && (kept[idx] as FieldNode).selectionSet) {
+          kept[idx] = mergeFieldNodes(kept[idx] as FieldNode, keyNode);
+        }
+        continue;
       }
+      kept.push(mergeKeyFieldForInjection(keyNode, ss(), planCtx.fragments));
     }
     if (!hasTypename) {
       kept.unshift(TYPENAME_FIELD);
@@ -603,19 +648,13 @@ function shallowEntityBoundarySelections(
     }
     for (const pt of schema.getPossibleTypes(type)) {
       if (!stitchingInfo.mergedTypes[pt.name]) continue;
-      const ptKeys = mergeKeyNamesForType(pt.name, schema, stitchingInfo);
-      if (!ptKeys.size) continue;
+      const ptKeyNodes = mergeKeyFieldNodesForType(pt.name, schema, stitchingInfo);
+      if (!ptKeyNodes.length) continue;
       if (!presentConds.has(pt.name)) {
         kept.push({
           kind: Kind.INLINE_FRAGMENT,
           typeCondition: { kind: Kind.NAMED_TYPE, name: { kind: Kind.NAME, value: pt.name } },
-          selectionSet: selectionSetOf([
-            TYPENAME_FIELD,
-            ...[...ptKeys].map((k): FieldNode => ({
-              kind: Kind.FIELD,
-              name: { kind: Kind.NAME, value: k },
-            })),
-          ]),
+          selectionSet: selectionSetOf([TYPENAME_FIELD, ...ptKeyNodes]),
         });
       } else {
         // Ensure keys exist inside existing fragment.
@@ -625,15 +664,30 @@ function shallowEntityBoundarySelections(
         if (fragIdx >= 0) {
           const frag = kept[fragIdx] as Extract<SelectionNode, { kind: Kind.INLINE_FRAGMENT }>;
           const inner = [...frag.selectionSet.selections];
-          const names = new Set(
-            inner.filter((s): s is FieldNode => s.kind === Kind.FIELD).map(s => s.name.value),
-          );
-          for (const k of ptKeys) {
-            if (!names.has(k)) {
-              inner.push({ kind: Kind.FIELD, name: { kind: Kind.NAME, value: k } });
+          for (const keyNode of ptKeyNodes) {
+            if (
+              !selectionSetHasUnaliasedField(
+                selectionSetOf(inner),
+                keyNode.name.value,
+                pt.name,
+                schema,
+                planCtx.fragments,
+              )
+            ) {
+              inner.push(
+                mergeKeyFieldForInjection(keyNode, selectionSetOf(inner), planCtx.fragments),
+              );
             }
           }
-          if (![...names].includes('__typename')) {
+          if (
+            !selectionSetHasUnaliasedField(
+              selectionSetOf(inner),
+              '__typename',
+              pt.name,
+              schema,
+              planCtx.fragments,
+            )
+          ) {
             inner.unshift(TYPENAME_FIELD);
           }
           kept[fragIdx] = { ...frag, selectionSet: selectionSetOf(inner) };
@@ -649,6 +703,222 @@ function shallowEntityBoundarySelections(
 }
 
 /**
+ * Whether a fragment/type condition `cond` covers selections for `typeName`.
+ * `... on Toy` does not cover interface `Product`; `... on Product` covers
+ * concrete `Book` when Book implements Product.
+ */
+function fragmentConditionCoversType(
+  cond: string,
+  typeName: string,
+  schema: GraphQLSchema,
+): boolean {
+  if (cond === typeName) {
+    return true;
+  }
+  const condType = schema.getType(cond);
+  const target = schema.getType(typeName);
+  if (!condType || !target) {
+    return false;
+  }
+  // Fragment on an abstract type covers `typeName` when every runtime value of
+  // `typeName` matches that abstract (subtype / same abstract).
+  if (isAbstractType(condType) && (isObjectType(target) || isInterfaceType(target))) {
+    return schema.isSubType(condType, target);
+  }
+  // Concrete fragment only covers that exact concrete parent.
+  return false;
+}
+
+/**
+ * True when an *unaliased* `fieldName` appears for `typeName` (bare field, or
+ * under inline fragments / spreads whose type condition covers `typeName`).
+ * A key only under `... on Toy` must not suppress parent-level injection for
+ * interface `Product` (Book would otherwise lack identity for its follow-up).
+ * Aliased identity (`keyAlias: upc`) does not satisfy merge-key needs.
+ */
+function selectionSetHasUnaliasedField(
+  selectionSet: SelectionSetNode,
+  fieldName: string,
+  typeName: string,
+  schema: GraphQLSchema,
+  fragments?: Record<string, FragmentDefinitionNode>,
+  seenSpreads?: Set<string>,
+): boolean {
+  const seen = seenSpreads ?? new Set<string>();
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD && sel.alias == null && sel.name.value === fieldName) {
+      return true;
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      const cond = sel.typeCondition?.name.value;
+      if (cond && !fragmentConditionCoversType(cond, typeName, schema)) {
+        continue;
+      }
+      if (
+        selectionSetHasUnaliasedField(
+          sel.selectionSet,
+          fieldName,
+          typeName,
+          schema,
+          fragments,
+          seen,
+        )
+      ) {
+        return true;
+      }
+      continue;
+    }
+    if (sel.kind === Kind.FRAGMENT_SPREAD && fragments) {
+      const name = sel.name.value;
+      if (seen.has(name)) {
+        continue;
+      }
+      const frag = fragments[name];
+      if (!frag) {
+        continue;
+      }
+      const cond = frag.typeCondition.name.value;
+      if (!fragmentConditionCoversType(cond, typeName, schema)) {
+        continue;
+      }
+      seen.add(name);
+      if (
+        selectionSetHasUnaliasedField(
+          frag.selectionSet,
+          fieldName,
+          typeName,
+          schema,
+          fragments,
+          seen,
+        )
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Response keys that land on the same object (fields + nested type conditions). */
+function collectObjectResponseKeys(
+  selectionSet: SelectionSetNode,
+  fragments?: Record<string, FragmentDefinitionNode>,
+  seenSpreads?: Set<string>,
+): Set<string> {
+  const names = new Set<string>();
+  const seen = seenSpreads ?? new Set<string>();
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      names.add(sel.alias?.value ?? sel.name.value);
+      continue;
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      for (const n of collectObjectResponseKeys(sel.selectionSet, fragments, seen)) {
+        names.add(n);
+      }
+      continue;
+    }
+    if (sel.kind === Kind.FRAGMENT_SPREAD && fragments) {
+      const name = sel.name.value;
+      if (seen.has(name)) {
+        continue;
+      }
+      const frag = fragments[name];
+      if (!frag) {
+        continue;
+      }
+      seen.add(name);
+      for (const n of collectObjectResponseKeys(frag.selectionSet, fragments, seen)) {
+        names.add(n);
+      }
+    }
+  }
+  return names;
+}
+
+/**
+ * True when response key `keyName` is already used by a *different* field
+ * (e.g. client `upc: name`). Same-field selections (`upc` / `... on Toy { upc }`)
+ * are not collisions.
+ */
+function responseKeyTakenByDifferentField(
+  selectionSet: SelectionSetNode,
+  keyName: string,
+  fragments?: Record<string, FragmentDefinitionNode>,
+  seenSpreads?: Set<string>,
+): boolean {
+  const seen = seenSpreads ?? new Set<string>();
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      const responseKey = sel.alias?.value ?? sel.name.value;
+      if (responseKey === keyName && sel.name.value !== keyName) {
+        return true;
+      }
+      continue;
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      if (responseKeyTakenByDifferentField(sel.selectionSet, keyName, fragments, seen)) {
+        return true;
+      }
+      continue;
+    }
+    if (sel.kind === Kind.FRAGMENT_SPREAD && fragments) {
+      const name = sel.name.value;
+      if (seen.has(name)) {
+        continue;
+      }
+      const frag = fragments[name];
+      if (!frag) {
+        continue;
+      }
+      seen.add(name);
+      if (responseKeyTakenByDifferentField(frag.selectionSet, keyName, fragments, seen)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function allocateStitchKeyResponseName(fieldName: string, usedResponseNames: Set<string>): string {
+  if (!usedResponseNames.has(fieldName)) {
+    usedResponseNames.add(fieldName);
+    return fieldName;
+  }
+  let i = 0;
+  let candidate: string;
+  do {
+    candidate = `__stitch_key_${fieldName}_${i++}`;
+  } while (usedResponseNames.has(candidate));
+  usedResponseNames.add(candidate);
+  return candidate;
+}
+
+/**
+ * Inject a merge-key FieldNode without stealing a client alias response key
+ * (`upc: name` + injected `upc` would both use response key `upc`). Follow-up
+ * hops read `__stitch_key_*` aliases via parentWithStitchKeysAsFields in execute.
+ */
+function mergeKeyFieldForInjection(
+  keyNode: FieldNode,
+  selectionSet: SelectionSetNode,
+  fragments?: Record<string, FragmentDefinitionNode>,
+): FieldNode {
+  if (!responseKeyTakenByDifferentField(selectionSet, keyNode.name.value, fragments)) {
+    return keyNode;
+  }
+  const used = collectObjectResponseKeys(selectionSet, fragments);
+  const responseName = allocateStitchKeyResponseName(keyNode.name.value, used);
+  if (responseName === keyNode.name.value) {
+    return keyNode;
+  }
+  return markPlannerStitchKeyInject({
+    ...keyNode,
+    alias: { kind: Kind.NAME, value: responseName },
+  });
+}
+
+/**
  * For entity Fetches: under nested merged / abstract entity-boundary return
  * types, keep only `__typename`, merge keys, and non-computed fields local to
  * `subschema`. External fields and nested computed fields are planned as
@@ -661,6 +931,12 @@ function shallowMergedNestedSelections(
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
+  /**
+   * When true, drop computed (@requires) leaves on this type. Used for nested
+   * entity selections under another hop so they do not resolve without deps.
+   * Top-level entity hops leave this false so their own computed fields stay.
+   */
+  stripComputedLeaves = false,
 ): SelectionSetNode {
   const parentType = schema.getType(parentTypeName);
   if (
@@ -680,6 +956,9 @@ function shallowMergedNestedSelections(
       planCtx,
     );
   }
+  const fieldComputedOnType = (fieldName: string, typeName: string): boolean =>
+    subschema.merge?.[typeName]?.fields?.[fieldName]?.computed === true;
+
   const next: SelectionNode[] = [];
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.INLINE_FRAGMENT) {
@@ -693,11 +972,50 @@ function shallowMergedNestedSelections(
           schema,
           stitchingInfo,
           planCtx,
+          stripComputedLeaves,
         ),
       });
       continue;
     }
     if (sel.kind !== Kind.FIELD || !sel.selectionSet) {
+      if (stripComputedLeaves && sel.kind === Kind.FIELD && !sel.selectionSet) {
+        const fieldName = sel.name.value;
+        if (fieldComputedOnType(fieldName, parentTypeName)) {
+          // Object / interface itself marks the leaf computed: defer entirely.
+          continue;
+        }
+        const parentGw = schema.getType(parentTypeName);
+        if (parentGw && isAbstractType(parentGw)) {
+          const possibles = schema.getPossibleTypes(parentGw);
+          const nonComputedPts = possibles.filter(pt => {
+            if (fieldComputedOnType(fieldName, pt.name)) {
+              return false;
+            }
+            return isObjectType(pt) && pt.getFields()[fieldName] != null;
+          });
+          const anyComputed = possibles.some(pt => fieldComputedOnType(fieldName, pt.name));
+          if (anyComputed) {
+            // Some implementations compute this leaf: keep it only under
+            // type conditions for non-computed concretes. Do not keep the bare
+            // interface field (that would still resolve computed concretes
+            // before their @requires deps are available).
+            for (const pt of nonComputedPts) {
+              next.push({
+                kind: Kind.INLINE_FRAGMENT,
+                typeCondition: {
+                  kind: Kind.NAMED_TYPE,
+                  name: { kind: Kind.NAME, value: pt.name },
+                },
+                selectionSet: {
+                  kind: Kind.SELECTION_SET,
+                  selections: [sel],
+                },
+              });
+            }
+            continue;
+          }
+        }
+      }
       next.push(sel);
       continue;
     }
@@ -721,6 +1039,7 @@ function shallowMergedNestedSelections(
           schema,
           stitchingInfo,
           planCtx,
+          stripComputedLeaves,
         ),
       });
       continue;
@@ -737,6 +1056,80 @@ function shallowMergedNestedSelections(
       ),
     });
   }
+
+  // When stripComputedLeaves drops a nested entity's only computed leaves
+  // (e.g. product { acceptsNewReviews }), keep merge keys so follow-up hops
+  // can still identify the object. Mirrors shallowEntityBoundarySelections.
+  // Skip keys already present unaliased for this parent type (bare field,
+  // `... on Product { upc }`, or a Product fragment spread) so
+  // federation-batching-plan queries stay lean. A key only under a concrete
+  // sibling (`... on Toy { upc }`) does not cover the interface parent — inject
+  // parent-level identity so Book (etc.) still has a follow-up key.
+  // Inject full FieldNodes (composite keys keep `warehouse { code }`).
+  if (stripComputedLeaves) {
+    const mergeKeyNodes = mergeKeyFieldNodesForType(parentTypeName, schema, stitchingInfo);
+    const ss = () => selectionSetOf(next);
+    for (const keyNode of mergeKeyNodes) {
+      const key = keyNode.name.value;
+      if (selectionSetHasUnaliasedField(ss(), key, parentTypeName, schema, planCtx.fragments)) {
+        // Upgrade a bare parent-level key to the composite selection when needed.
+        const idx = next.findIndex(
+          s => s.kind === Kind.FIELD && s.alias == null && s.name.value === key,
+        );
+        if (idx >= 0 && keyNode.selectionSet && (next[idx] as FieldNode).selectionSet == null) {
+          next[idx] = keyNode;
+        } else if (idx >= 0 && keyNode.selectionSet && (next[idx] as FieldNode).selectionSet) {
+          next[idx] = mergeFieldNodes(next[idx] as FieldNode, keyNode);
+        }
+        continue;
+      }
+      if (
+        fieldAvailableOnSubschema(subschema, parentTypeName, key) ||
+        (isObjectType(parentType) && parentType.getFields()[key] != null) ||
+        (isInterfaceType(parentType) && parentType.getFields()[key] != null)
+      ) {
+        next.push(mergeKeyFieldForInjection(keyNode, ss(), planCtx.fragments));
+      }
+    }
+    if (isInterfaceType(parentType) || isUnionType(parentType)) {
+      for (const pt of schema.getPossibleTypes(parentType)) {
+        const ptKeyNodes = mergeKeyFieldNodesForType(pt.name, schema, stitchingInfo);
+        if (!ptKeyNodes.length) {
+          continue;
+        }
+        const fragIdx = next.findIndex(
+          s => s.kind === Kind.INLINE_FRAGMENT && s.typeCondition?.name.value === pt.name,
+        );
+        if (fragIdx < 0) {
+          continue;
+        }
+        const frag = next[fragIdx] as Extract<SelectionNode, { kind: Kind.INLINE_FRAGMENT }>;
+        const inner = [...frag.selectionSet.selections];
+        for (const keyNode of ptKeyNodes) {
+          if (
+            !selectionSetHasUnaliasedField(
+              selectionSetOf(inner),
+              keyNode.name.value,
+              pt.name,
+              schema,
+              planCtx.fragments,
+            )
+          ) {
+            inner.push(
+              mergeKeyFieldForInjection(keyNode, selectionSetOf(inner), planCtx.fragments),
+            );
+          }
+        }
+        next[fragIdx] = { ...frag, selectionSet: selectionSetOf(inner) };
+      }
+    }
+    if (
+      !selectionSetHasUnaliasedField(ss(), '__typename', parentTypeName, schema, planCtx.fragments)
+    ) {
+      next.unshift(TYPENAME_FIELD);
+    }
+  }
+
   return selectionSetOf(next);
 }
 
@@ -5201,9 +5594,38 @@ function planMergedTypeFollowUps(
 
   // Avoid planning the same nested entity path twice - once from a delegation
   // map selection (deep reviews tree) and again from the original fieldNodes.
+  //
+  // Object / abstract-entry paths: plan once (Set). Re-planning the full client
+  // selection after a shallow pass inflated planning-large order_history (+3).
+  //
+  // Abstract concrete fan-out (Product -> Book|Toy): track field names. A
+  // shallowed first pass may keep only `... on Toy { price }`; the later
+  // client-field pass must still plan omitted computed leaves (Book.price)
+  // without re-planning fields already covered.
   const plannedNestedKeys = new Set<string>();
+  const plannedAbstractConcreteFields = new Map<string, Set<string>>();
   const nestedKey = (hopType: string, path: Array<string | number>): string =>
     `${hopType}::${path.join('\0')}`;
+  const unplannedAbstractFields = (key: string, fields: readonly FieldNode[]): FieldNode[] => {
+    const prev = plannedAbstractConcreteFields.get(key);
+    const meaningful = fields.filter(f => f.name.value !== '__typename');
+    if (!prev) {
+      return meaningful;
+    }
+    return meaningful.filter(f => !prev.has(f.name.value));
+  };
+  const markAbstractFields = (key: string, fields: readonly FieldNode[]): void => {
+    let set = plannedAbstractConcreteFields.get(key);
+    if (!set) {
+      set = new Set();
+      plannedAbstractConcreteFields.set(key, set);
+    }
+    for (const f of fields) {
+      if (f.name.value !== '__typename') {
+        set.add(f.name.value);
+      }
+    }
+  };
 
   const appendNestedForFields = (
     fields: readonly FieldNode[],
@@ -5283,57 +5705,57 @@ function planMergedTypeFollowUps(
 
         if (absHasTargets) {
           const absKey = nestedKey(namedReturn.name, childPath);
-          if (!plannedNestedKeys.has(absKey)) {
-            const interfaceFields: FieldNode[] = [];
-            const concreteFragments: SelectionNode[] = [];
-            for (const sel of fieldNode.selectionSet.selections) {
-              if (sel.kind === Kind.FIELD) {
-                if (sel.name.value !== '__typename') {
-                  interfaceFields.push(sel);
-                }
-              } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-                const cond = sel.typeCondition?.name.value;
-                if (!cond) {
-                  continue;
-                }
-                const nested = flattenToFieldNodes(sel.selectionSet.selections, fragments).filter(
-                  fn => fn.name.value !== '__typename',
-                );
-                if (!nested.length) {
-                  continue;
-                }
-                if (cond === namedReturn.name) {
-                  interfaceFields.push(...nested);
-                } else {
-                  concreteFragments.push({
-                    ...sel,
-                    selectionSet: selectionSetOf(nested),
-                  });
-                }
-              } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
-                const fragment = fragments[sel.name.value];
-                if (!fragment) {
-                  continue;
-                }
-                const cond = fragment.typeCondition.name.value;
-                const nested = flattenToFieldNodes(
-                  fragment.selectionSet.selections,
-                  fragments,
-                ).filter(fn => fn.name.value !== '__typename');
-                if (!nested.length) {
-                  continue;
-                }
-                if (cond === namedReturn.name) {
-                  interfaceFields.push(...nested);
-                } else {
-                  concreteFragments.push({
-                    kind: Kind.INLINE_FRAGMENT,
-                    typeCondition: fragment.typeCondition,
-                    selectionSet: selectionSetOf(nested),
-                  });
-                }
+          const interfaceFields: FieldNode[] = [];
+          const concreteFragments: SelectionNode[] = [];
+          for (const sel of fieldNode.selectionSet.selections) {
+            if (sel.kind === Kind.FIELD) {
+              if (sel.name.value !== '__typename') {
+                interfaceFields.push(sel);
+              }
+            } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+              const cond = sel.typeCondition?.name.value;
+              if (!cond) {
+                continue;
+              }
+              const nested = flattenToFieldNodes(sel.selectionSet.selections, fragments).filter(
+                fn => fn.name.value !== '__typename',
+              );
+              if (!nested.length) {
+                continue;
+              }
+              if (cond === namedReturn.name) {
+                interfaceFields.push(...nested);
+              } else {
+                concreteFragments.push({
+                  ...sel,
+                  selectionSet: selectionSetOf(nested),
+                });
+              }
+            } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+              const fragment = fragments[sel.name.value];
+              if (!fragment) {
+                continue;
+              }
+              const cond = fragment.typeCondition.name.value;
+              const nested = flattenToFieldNodes(
+                fragment.selectionSet.selections,
+                fragments,
+              ).filter(fn => fn.name.value !== '__typename');
+              if (!nested.length) {
+                continue;
+              }
+              if (cond === namedReturn.name) {
+                interfaceFields.push(...nested);
+              } else {
+                concreteFragments.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: fragment.typeCondition,
+                  selectionSet: selectionSetOf(nested),
+                });
               }
             }
+          }
+          if (!plannedNestedKeys.has(absKey)) {
             let childPlan: StitchPlanNode | null = null;
             for (const candidate of sourcesToTry) {
               childPlan = planMergedTypeFollowUps(
@@ -5370,9 +5792,6 @@ function planMergedTypeFollowUps(
             continue;
           }
           const key = nestedKey(concrete.name, childPath);
-          if (plannedNestedKeys.has(key)) {
-            continue;
-          }
           const forConcrete = collectFieldsForConcreteType(
             namedReturn,
             concrete,
@@ -5380,7 +5799,8 @@ function planMergedTypeFollowUps(
             fragments,
             schema,
           );
-          if (!forConcrete.length) {
+          const toPlan = unplannedAbstractFields(key, forConcrete);
+          if (!toPlan.length) {
             continue;
           }
           let childPlan: StitchPlanNode | null = null;
@@ -5390,7 +5810,7 @@ function planMergedTypeFollowUps(
               stitchingInfo,
               concrete.name,
               candidate,
-              forConcrete,
+              toPlan,
               fragments,
               variableValues,
               childPath,
@@ -5404,7 +5824,7 @@ function planMergedTypeFollowUps(
             }
           }
           if (childPlan) {
-            plannedNestedKeys.add(key);
+            markAbstractFields(key, toPlan);
             nestedFollowUps.push(childPlan);
           }
         }
