@@ -13,7 +13,7 @@ import {
   orRunIf,
   stampRunIf,
 } from '../../runIf.js';
-import type { StitchPlan, StitchPlanNode, StitchRunIf } from '../../types.js';
+import type { StitchPlan, StitchPlanNode, StitchPlanSchedule, StitchRunIf } from '../../types.js';
 import { flattenAndCoalescePlanHops } from '../local/coalesce.js';
 import { skipIncludeGateFromDirectives } from '../local/hopMetaMore.js';
 import { annotateEntityReuse, annotateFetchDeps } from '../optimize/annotateCore.js';
@@ -310,7 +310,7 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
   );
 
   const root = stages.reduce<StitchPlanNode>((node, stage) => stage(node, planCtx), rootRaw);
-  let schedule: StitchPlan['schedule'];
+  let schedule: StitchPlanSchedule | undefined;
   if (!planHasCondition(root)) {
     const hops = [];
     collectExecutableHops(root, hops, {});
