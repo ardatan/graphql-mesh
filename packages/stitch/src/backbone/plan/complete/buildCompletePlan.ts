@@ -282,85 +282,88 @@ export function buildCompletePlan(
 
   // Mutations often share subgraph state (requestId counters); root fields must
   // run in document order. Queries/subscriptions can fan out in Parallel.
+  const isMutation = operation.operation === 'mutation';
   const rootRaw: StitchPlanNode =
     rootNodes.length === 1
       ? rootNodes[0]!
       : {
-          kind: operation.operation === 'mutation' ? 'Sequence' : 'Parallel',
+          kind: isMutation ? 'Sequence' : 'Parallel',
           nodes: rootNodes,
         };
 
-  // Flatten any leftover Condition trees so both branches participate in
-  // coalesce / BatchFetch with per-hop runIf (schedule stays cacheable).
-  const withoutConditions = flattenConditionsToRunIf(rootRaw);
-  const optimized = optimizeStitchPlanNode(withoutConditions, stitchingInfo, planCtx);
-  const coalesced = coalesceSamePathEntityFields(optimized, stitchingInfo, planCtx);
-  const packed = packIndependentWaves(
-    optimizeStitchPlanNode(coalesced, stitchingInfo, planCtx),
-    stitchingInfo,
-    planCtx,
-  );
-  const isMutation = operation.operation === 'mutation';
-  // Mutations: encode document order into dependsOn edges.
-  // Queries: peel/batch then continuous dataflow on those edges.
-  const annotated = annotateFetchDeps(
-    isMutation
-      ? packed
-      : groupParallelBatchFetches(
-          compressProductsIntoDeepWave(
-            peelLeadingEntityFetches(
-              peelRootParallelHeads(packed, stitchingInfo),
-              stitchingInfo,
-              planCtx,
-            ),
-            stitchingInfo,
-            planCtx,
-          ),
-          stitchingInfo,
-          planCtx,
-        ),
-    stitchingInfo,
-    { serializeSequences: isMutation, fragments, planCtx },
-  );
-
-  // Entity reuse is always planned for queries; mutations skip at execute.
-  const withReuse = isMutation ? annotated : annotateEntityReuse(annotated);
-  // Wave fold: same dependsOn wave + same subgraph → one BatchFetch
-  // (or covering Fetch). Runs after reuse so reuse edges affect wave layers.
-  const folded = isMutation
-    ? withReuse
-    : foldSameWaveSubgraphFetches(withReuse, stitchingInfo, planCtx);
-
-  // Deep recursive entity graphs (many-plans) can leave mutual dependsOn after
-  // fold; drop back-edges so the schedule stays a DAG.
-  const acyclic = stripDependsOnCycles(folded);
-
-  // Stamp Federation `@fromContext` rewrites onto entity hops before docs.
+  // Post-root optimize/finalize passes share one signature so query-only steps
+  // are just conditional pushes (readable left-to-right, not nested inside-out).
+  type PlanTransform = (node: StitchPlanNode) => StitchPlanNode;
   const rootType = getDefinedRootType(schema, operation.operation);
   const reservedVariableNames = new Set(
     (operation.variableDefinitions ?? []).map(d => d.variable.name.value),
   );
-  const withContext = attachContextArgumentsToPlan(acyclic, schema, stitchingInfo, {
-    operation,
-    rootType,
-    fragments,
-    reservedVariableNames,
-  });
+  const stages: PlanTransform[] = [
+    // Flatten leftover Condition trees so both branches participate in
+    // coalesce / BatchFetch with per-hop runIf (schedule stays cacheable).
+    flattenConditionsToRunIf,
+    node => optimizeStitchPlanNode(node, stitchingInfo, planCtx),
+    node => coalesceSamePathEntityFields(node, stitchingInfo, planCtx),
+    // Second optimize pass feeds pack (same as the previous nested call).
+    node => optimizeStitchPlanNode(node, stitchingInfo, planCtx),
+    node => packIndependentWaves(node, stitchingInfo, planCtx),
+  ];
+  if (!isMutation) {
+    // Queries: peel/batch then continuous dataflow on dependsOn edges.
+    // Mutations skip these and encode document order into dependsOn instead.
+    stages.push(
+      node => peelRootParallelHeads(node, stitchingInfo),
+      node => peelLeadingEntityFetches(node, stitchingInfo, planCtx),
+      node => compressProductsIntoDeepWave(node, stitchingInfo, planCtx),
+      node => groupParallelBatchFetches(node, stitchingInfo, planCtx),
+    );
+  }
+  stages.push(node =>
+    annotateFetchDeps(node, stitchingInfo, {
+      serializeSequences: isMutation,
+      fragments,
+      planCtx,
+    }),
+  );
+  if (!isMutation) {
+    // Entity reuse is always planned for queries; mutations skip at execute.
+    stages.push(annotateEntityReuse);
+    // Wave fold: same dependsOn wave + same subgraph → one BatchFetch
+    // (or covering Fetch). Runs after reuse so reuse edges affect wave layers.
+    stages.push(node => foldSameWaveSubgraphFetches(node, stitchingInfo, planCtx));
+  }
+  stages.push(
+    // Deep recursive entity graphs (many-plans) can leave mutual dependsOn
+    // after fold; drop back-edges so the schedule stays a DAG.
+    stripDependsOnCycles,
+    // Stamp Federation `@fromContext` rewrites onto entity hops before docs.
+    node =>
+      attachContextArgumentsToPlan(node, schema, stitchingInfo, {
+        operation,
+        rootType,
+        fragments,
+        reservedVariableNames,
+      }),
+    // Prebuild hop documents at plan time (queries + mutations). Root
+    // @skip/@include use runIf; nested directives stay on the AST for subgraphs.
+    node =>
+      preparePlanDocuments(node, {
+        operation,
+        fragments,
+        fieldNodesByField: planFieldNodesByField(stitchingInfo, planCtx),
+      }),
+    // Final plan: no Sequence barriers — flat bag + dependsOn schedule.
+    // Flatten can lift identical resolveTo BatchFetches from nested continues
+    // into Parallel siblings; coalesce overlapping local hops again before
+    // scheduling. Mutations keep post-deps slots separate (document-order
+    // gates vs middle).
+    node =>
+      coalesceOverlappingParallelHops(schema, flattenPlanControlFlow(node), {
+        preserveMutationSlots: isMutation,
+      }),
+  );
 
-  // Prebuild hop documents at plan time (queries + mutations). Root
-  // @skip/@include use runIf; nested directives stay on the AST for subgraphs.
-  const withDocs = preparePlanDocuments(withContext, {
-    operation,
-    fragments,
-    fieldNodesByField: planFieldNodesByField(stitchingInfo, planCtx),
-  });
-  // Final plan: no Sequence barriers — flat bag + dependsOn schedule.
-  // Flatten can lift identical resolveTo BatchFetches from nested continues into
-  // Parallel siblings; coalesce overlapping local hops again before scheduling.
-  // Mutations keep post-deps slots separate (document-order gates vs middle).
-  const root = coalesceOverlappingParallelHops(schema, flattenPlanControlFlow(withDocs), {
-    preserveMutationSlots: operation.operation === 'mutation',
-  });
+  const root = stages.reduce<StitchPlanNode>((node, stage) => stage(node), rootRaw);
   let schedule: StitchPlan['schedule'];
   if (!planHasCondition(root)) {
     const hops = [];
