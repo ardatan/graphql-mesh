@@ -318,11 +318,14 @@ export function isIntegerPathSegment(seg: string): boolean {
 
 export function deepSetPath(obj: Record<string, any>, path: string, value: any): void {
   const parts = parseResolveToArgPath(path) ?? path.split('.');
-  // Inline dangerous-key checks at every write so CodeQL js/prototype-pollution-utility
-  // sees the guard (helper-only early returns are often missed by the query).
+  // Literal key checks (not only isDangerousObjectKey) so CodeQL
+  // js/prototype-pollution-utility sees the sanitizer at each write.
   let cur: any = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     const seg = parts[i]!;
+    if (seg === '__proto__' || seg === 'constructor' || seg === 'prototype') {
+      return;
+    }
     if (isDangerousObjectKey(seg)) {
       return;
     }
@@ -355,6 +358,9 @@ export function deepSetPath(obj: Record<string, any>, path: string, value: any):
     cur = cur[seg];
   }
   const last = parts[parts.length - 1]!;
+  if (last === '__proto__' || last === 'constructor' || last === 'prototype') {
+    return;
+  }
   if (isDangerousObjectKey(last)) {
     return;
   }
