@@ -22,7 +22,7 @@
     "@babel/preset-env": "8.1.5",
     "@babel/preset-typescript": "8.1.5",
     "@graphql-tools/mock": "^10.0.0",
-    "@graphql-tools/utils": "^13.0.0",
+    "@graphql-tools/utils": "^13.2.3",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.1.0",
     "jest": "^30.0.0",
