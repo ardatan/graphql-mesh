@@ -45,7 +45,7 @@
     "@graphql-codegen/typed-document-node": "^8.0.0",
     "@graphql-codegen/typescript": "^7.0.1",
     "@graphql-codegen/typescript-generic-sdk": "^6.0.1",
-    "@graphql-codegen/typescript-operations": "^7.0.3",
+    "@graphql-codegen/typescript-operations": "^7.0.4",
     "@graphql-codegen/typescript-resolvers": "^7.0.1",
     "@graphql-hive/logger": "^2.0.0",
     "@graphql-hive/pubsub": "^3.0.0",
