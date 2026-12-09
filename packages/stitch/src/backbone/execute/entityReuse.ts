@@ -1,0 +1,530 @@
+import {
+  getNamedType,
+  isInterfaceType,
+  isObjectType,
+  isTypeSubTypeOf,
+  isUnionType,
+  Kind,
+} from 'graphql';
+import type { GraphQLOutputType, GraphQLSchema, SelectionSetNode } from 'graphql';
+import type { Subschema } from '@graphql-tools/delegate';
+import { getBatchedMergeEntry } from '../mergeEntry.js';
+import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
+import type { BackboneExecutionContext } from '../types.js';
+
+const reuseSelectionInfoCache = new WeakMap<SelectionSetNode, ReuseSelectionInfo>();
+
+export type ReuseSelectionInfo = {
+  leafOnly: boolean;
+  /** Top-level response keys (excl. __typename); deep nests still listed. */
+  topKeys: string[];
+  /** True when any selectable field carries arguments (not reuse-safe). */
+  hasArguments: boolean;
+};
+
+export function selectionHasArguments(selectionSet: SelectionSetNode): boolean {
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      if (sel.arguments?.length) {
+        return true;
+      }
+      if (sel.selectionSet && selectionHasArguments(sel.selectionSet)) {
+        return true;
+      }
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      if (selectionHasArguments(sel.selectionSet)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function getReuseSelectionInfo(selectionSet: SelectionSetNode): ReuseSelectionInfo {
+  const cached = reuseSelectionInfoCache.get(selectionSet);
+  if (cached) {
+    return cached;
+  }
+  let leafOnly = true;
+  const topKeys: string[] = [];
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      if (sel.name.value === '__typename') {
+        continue;
+      }
+      topKeys.push(sel.alias?.value ?? sel.name.value);
+      if (sel.selectionSet) {
+        leafOnly = false;
+      }
+    } else {
+      // Inline fragments / spreads: not a pure leaf key list.
+      leafOnly = false;
+    }
+  }
+  const info: ReuseSelectionInfo = {
+    leafOnly,
+    topKeys,
+    hasArguments: selectionHasArguments(selectionSet),
+  };
+  reuseSelectionInfoCache.set(selectionSet, info);
+  return info;
+}
+
+export function leafKeysSatisfied(value: Record<string, any>, keys: readonly string[]): boolean {
+  if (!keys.length) {
+    return false;
+  }
+  for (const k of keys) {
+    if (value[k] === undefined) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Deep walk: nested trees + matching inline fragments. Fragment spreads → false.
+ * Callers should prefer {@link selectionSatisfiedBy} which fast-paths leaves.
+ */
+export function selectionSatisfiedByDeep(
+  value: Record<string, any>,
+  selectionSet: SelectionSetNode,
+  schema?: GraphQLSchema,
+): boolean {
+  let sawApplicableSelection = false;
+  let sawTypeConditionedFragment = false;
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      if (sel.name.value === '__typename') {
+        continue;
+      }
+      // Argument-bearing fields are invocation-specific — never treat as reused.
+      if (sel.arguments?.length) {
+        return false;
+      }
+      sawApplicableSelection = true;
+      const key = sel.alias?.value ?? sel.name.value;
+      if (value[key] === undefined) {
+        return false;
+      }
+      if (!sel.selectionSet) {
+        continue;
+      }
+      const child = value[key];
+      if (child == null) {
+        continue; // null is a complete answer for the nested selection
+      }
+      if (Array.isArray(child)) {
+        for (const item of child) {
+          if (
+            item != null &&
+            typeof item === 'object' &&
+            !selectionSatisfiedBy(item, sel.selectionSet, schema)
+          ) {
+            return false;
+          }
+        }
+      } else if (typeof child === 'object') {
+        if (!selectionSatisfiedBy(child, sel.selectionSet, schema)) {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      if (sel.typeCondition) {
+        sawTypeConditionedFragment = true;
+        const tn = value.__typename;
+        if (tn != null && tn !== sel.typeCondition.name.value) {
+          // Concrete runtime that implements an abstract condition still applies
+          // (e.g. Book under ... on Node). Unrelated concretes skip; interface
+          // __typename (@interfaceObject) is not yet a concrete match.
+          const runtime = schema?.getType(tn);
+          const condition = schema?.getType(sel.typeCondition.name.value);
+          if (
+            schema != null &&
+            runtime != null &&
+            condition != null &&
+            isObjectType(runtime) &&
+            isTypeSubTypeOf(schema, runtime, condition)
+          ) {
+            // apply fragment below
+          } else if (runtime != null && (isInterfaceType(runtime) || !isObjectType(runtime))) {
+            return false;
+          } else {
+            continue;
+          }
+        }
+      }
+      sawApplicableSelection = true;
+      if (!selectionSatisfiedBy(value, sel.selectionSet, schema)) {
+        return false;
+      }
+    } else {
+      return false;
+    }
+  }
+  // Stub concretes (StubMajor) under a union selection of only
+  // `... on MajorSuccess` / `... on MajorError` match no fragment — not
+  // satisfied; the merge hop must still run.
+  if (sawTypeConditionedFragment && !sawApplicableSelection) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * True when `value` already holds every field in `selectionSet`.
+ * Leaf-only: O(keys) like pre-nested-reuse. Nested: top-level miss rejects
+ * before any deep/list walk (federation TestQuery hot path).
+ */
+export function selectionSatisfiedBy(
+  value: Record<string, any> | null | undefined,
+  selectionSet: SelectionSetNode,
+  schema?: GraphQLSchema,
+): boolean {
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const info = getReuseSelectionInfo(selectionSet);
+  // Arg-bearing selections are invocation-specific — never reuse from cache.
+  if (info.hasArguments) {
+    return false;
+  }
+  if (info.leafOnly) {
+    return leafKeysSatisfied(value, info.topKeys);
+  }
+  // Nested / fragments: cheap reject when any top-level field is missing.
+  if (info.topKeys.length && !leafKeysSatisfied(value, info.topKeys)) {
+    return false;
+  }
+  return selectionSatisfiedByDeep(value, selectionSet, schema);
+}
+
+/** Copy missing selection fields (incl. nested) from cached entity onto parent. */
+export function copySelectionFromCached(
+  parent: Record<string, any>,
+  cached: Record<string, any>,
+  selectionSet: SelectionSetNode,
+  schema?: GraphQLSchema,
+): void {
+  const info = getReuseSelectionInfo(selectionSet);
+  if (info.leafOnly) {
+    for (const k of info.topKeys) {
+      if (parent[k] === undefined && cached[k] !== undefined) {
+        parent[k] = cached[k];
+      }
+    }
+    if (cached.__typename != null && parent.__typename == null) {
+      parent.__typename = cached.__typename;
+    }
+    return;
+  }
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      if (sel.name.value === '__typename') {
+        if (parent.__typename == null && cached.__typename != null) {
+          parent.__typename = cached.__typename;
+        }
+        continue;
+      }
+      // Never copy arg-bearing fields from a prior invocation's cache.
+      if (sel.arguments?.length) {
+        continue;
+      }
+      const key = sel.alias?.value ?? sel.name.value;
+      if (cached[key] === undefined) {
+        continue;
+      }
+      if (sel.selectionSet) {
+        if (parent[key] === undefined) {
+          parent[key] = cached[key];
+          continue;
+        }
+        const pv = parent[key];
+        const cv = cached[key];
+        if (
+          pv != null &&
+          typeof pv === 'object' &&
+          !Array.isArray(pv) &&
+          cv != null &&
+          typeof cv === 'object' &&
+          !Array.isArray(cv)
+        ) {
+          copySelectionFromCached(pv, cv, sel.selectionSet, schema);
+        } else if (Array.isArray(pv) && Array.isArray(cv) && pv.length === cv.length) {
+          for (let i = 0; i < pv.length; i++) {
+            if (
+              pv[i] != null &&
+              typeof pv[i] === 'object' &&
+              cv[i] != null &&
+              typeof cv[i] === 'object'
+            ) {
+              copySelectionFromCached(pv[i], cv[i], sel.selectionSet, schema);
+            } else if (pv[i] === undefined && cv[i] !== undefined) {
+              pv[i] = cv[i];
+            }
+          }
+        }
+      } else if (parent[key] === undefined) {
+        parent[key] = cached[key];
+      }
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      if (sel.typeCondition) {
+        const tn = parent.__typename ?? cached.__typename;
+        if (tn != null && tn !== sel.typeCondition.name.value) {
+          const runtime = schema?.getType(tn);
+          const condition = schema?.getType(sel.typeCondition.name.value);
+          if (!(
+            schema != null &&
+            runtime != null &&
+            condition != null &&
+            isObjectType(runtime) &&
+            isTypeSubTypeOf(schema, runtime, condition)
+          )) {
+            continue;
+          }
+        }
+      }
+      copySelectionFromCached(parent, cached, sel.selectionSet, schema);
+    }
+  }
+}
+
+/** Entity reuse is always on for queries; mutations and streams hard-skip. */
+export function entityReuseAllowed(ctx: BackboneExecutionContext): boolean {
+  if (ctx.operation.operation === 'mutation') {
+    return false;
+  }
+  // Never copy once the request already has an error (nulls must not be reused).
+  if (ctx.errors.length) {
+    return false;
+  }
+  return true;
+}
+
+export function representationHash(
+  parent: Record<string, any>,
+  hopSubschema: Subschema,
+  entityTypeName: string,
+  /** Context value tuple identity; required for contextual hops. */
+  contextIdentity?: string | null,
+): string | null {
+  const sub = hopSubschema.name ?? `anon:${entityTypeName}`;
+  const withContext = (base: string) =>
+    contextIdentity != null && contextIdentity !== '' ? `${base}::ctx:${contextIdentity}` : base;
+  const keyedParent = parentWithStitchKeysAsFields(parent);
+  const entry = getBatchedMergeEntry(hopSubschema, entityTypeName);
+  if (entry) {
+    const key = entry.key(keyedParent);
+    if (key == null) {
+      return null;
+    }
+    const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
+    const identity = cacheKeyFn != null ? String(cacheKeyFn(key)) : JSON.stringify(key);
+    // Scope by subgraph + type + key (+ context when contextual).
+    return withContext(`${sub}::${entityTypeName}::${identity}`);
+  }
+  // Classic stitching merge (`args` / selectionSet) — hash key fields from
+  // selectionSet so we do not invoke user `args()` (call-count sensitive;
+  // also may be expensive). Fall back to args() only when no selectionSet.
+  const mergeConfig = hopSubschema.merge?.[entityTypeName];
+  if (!mergeConfig) {
+    return null;
+  }
+  if (mergeConfig.selectionSet != null) {
+    const keyFields: Record<string, any> = {};
+    const ss = typeof mergeConfig.selectionSet === 'string' ? mergeConfig.selectionSet : undefined;
+    if (typeof ss === 'string') {
+      // Split on whitespace and commas so `{ id,region }` and `{ id region }`
+      // both yield distinct key fields (not a single `id,region` property).
+      for (const part of ss.replace(/[{}]/g, ' ').split(/[\s,]+/)) {
+        if (part && part !== '__typename') {
+          keyFields[part] = keyedParent[part];
+        }
+      }
+    }
+    return withContext(`${sub}::${entityTypeName}::keys:${JSON.stringify(keyFields)}`);
+  }
+  if (typeof mergeConfig.args === 'function') {
+    try {
+      const args = mergeConfig.args(keyedParent);
+      if (args == null) {
+        return null;
+      }
+      return withContext(`${sub}::${entityTypeName}::args:${JSON.stringify(args)}`);
+    } catch {
+      return null;
+    }
+  }
+  if (typeof mergeConfig.key === 'function') {
+    const key = mergeConfig.key(keyedParent);
+    if (key == null) {
+      return null;
+    }
+    return withContext(`${sub}::${entityTypeName}::key:${JSON.stringify(key)}`);
+  }
+  return null;
+}
+
+/**
+ * Merge-key field names for an entity on a hop subschema (selectionSet keys).
+ * Always retained in the reuse snapshot even when the field def has args.
+ */
+export function entityMergeKeyFieldNames(
+  hopSubschema: Subschema,
+  entityTypeName: string,
+): Set<string> {
+  const names = new Set<string>();
+  const mergeConfig = hopSubschema.merge?.[entityTypeName];
+  if (mergeConfig?.selectionSet == null) {
+    return names;
+  }
+  const ss = typeof mergeConfig.selectionSet === 'string' ? mergeConfig.selectionSet : undefined;
+  if (typeof ss === 'string') {
+    for (const part of ss.replace(/[{}]/g, ' ').split(/\s+/)) {
+      if (part && part !== '__typename') {
+        names.add(part);
+      }
+    }
+  }
+  return names;
+}
+
+/**
+ * Shallow snapshot for entity reuse. Omits fields whose GraphQL field def on
+ * the entity type has arguments — those values are invocation-specific
+ * (`quote(currency: USD)` must not seed a later `quote` with a different
+ * currency). Keeps `__typename` and merge key fields.
+ */
+export function snapshotEntityForReuse(
+  parent: Record<string, any>,
+  hopSubschema: Subschema,
+  entityTypeName: string,
+): Record<string, any> {
+  const schema = hopSubschema.transformedSchema ?? hopSubschema.schema;
+  const type = schema?.getType(entityTypeName);
+  const fields =
+    type != null && (isObjectType(type) || isInterfaceType(type)) ? type.getFields() : undefined;
+  if (fields == null) {
+    return { ...parent };
+  }
+  const keyFields = entityMergeKeyFieldNames(hopSubschema, entityTypeName);
+  const snap: Record<string, any> = { ...parent };
+  for (const key of Object.keys(snap)) {
+    if (key === '__typename' || keyFields.has(key)) {
+      continue;
+    }
+    const fieldDef = fields[key];
+    if (fieldDef != null && fieldDef.args.length > 0) {
+      delete snap[key];
+    }
+  }
+  return snap;
+}
+
+export function rememberEntityForReuse(
+  ctx: BackboneExecutionContext,
+  hopSubschema: Subschema,
+  entityTypeName: string,
+  parent: Record<string, any>,
+  contextIdentity?: string | null,
+): void {
+  if (!entityReuseAllowed(ctx)) {
+    return;
+  }
+  const hash = representationHash(parent, hopSubschema, entityTypeName, contextIdentity);
+  if (!hash) {
+    return;
+  }
+  if (!ctx.entityByRepHash) {
+    ctx.entityByRepHash = new Map();
+  }
+  // Store a shallow snapshot of current parent fields for later copy.
+  // Prefer the richer snapshot when the same rep was already seeded (root +
+  // later entity hop) so a partial overwrite cannot drop covered leaves.
+  // Argument-bearing values are omitted so a later hop with different/default
+  // args cannot reuse an invocation-specific leaf.
+  const prior = ctx.entityByRepHash.get(hash);
+  const merged = prior ? { ...prior, ...parent } : { ...parent };
+  ctx.entityByRepHash.set(hash, snapshotEntityForReuse(merged, hopSubschema, entityTypeName));
+}
+
+/**
+ * Seed entity-reuse cache from root Query/Mutation field results so later
+ * `_entities` hops for the same rep (overlapping IDs across roots vs nested
+ * paths) can skip HTTP. Only top-level return objects are seeded — nested
+ * foreign stubs in the same payload are incomplete keys from other subgraphs.
+ */
+export function seedEntityReuseFromRootValue(
+  ctx: BackboneExecutionContext,
+  hopSubschema: Subschema,
+  value: unknown,
+  returnType: GraphQLOutputType | undefined,
+): void {
+  if (!entityReuseAllowed(ctx) || value == null || returnType == null) {
+    return;
+  }
+  const named = getNamedType(returnType);
+  if (!isObjectType(named) && !isInterfaceType(named) && !isUnionType(named)) {
+    return;
+  }
+  const items = Array.isArray(value) ? value : [value];
+  for (const item of items) {
+    if (item == null || typeof item !== 'object' || Array.isArray(item)) {
+      continue;
+    }
+    const record = item as Record<string, any>;
+    const typeName =
+      typeof record.__typename === 'string'
+        ? record.__typename
+        : isObjectType(named)
+          ? named.name
+          : undefined;
+    if (!typeName) {
+      continue;
+    }
+    // representationHash no-ops when this subschema does not merge `typeName`.
+    rememberEntityForReuse(ctx, hopSubschema, typeName, record);
+  }
+}
+
+/**
+ * Copy reused fields onto parent when a prior hop already produced the same
+ * representation with the needed leaves. Returns true when parent is complete.
+ */
+export function tryReuseEntityIntoParent(
+  ctx: BackboneExecutionContext,
+  hopSubschema: Subschema,
+  entityTypeName: string,
+  parent: Record<string, any>,
+  selectionSet: SelectionSetNode,
+  contextIdentity?: string | null,
+): boolean {
+  const hasContextIdentity = contextIdentity != null && contextIdentity !== '';
+  if (!entityReuseAllowed(ctx) || !ctx.entityByRepHash?.size) {
+    // Fall back: parent already has the needed selection from an earlier merge.
+    // Contextual hops must not reuse on presence alone — a prior hop may have
+    // written the same leaves under a different context identity.
+    if (hasContextIdentity) {
+      return false;
+    }
+    return selectionSatisfiedBy(parent, selectionSet, ctx.schema);
+  }
+  // Presence shortcut is only safe without a context identity. Contextual
+  // reuse must match the stored representation under the same group key.
+  if (!hasContextIdentity && selectionSatisfiedBy(parent, selectionSet, ctx.schema)) {
+    return true;
+  }
+  const hash = representationHash(parent, hopSubschema, entityTypeName, contextIdentity);
+  if (!hash) {
+    return false;
+  }
+  const cached = ctx.entityByRepHash.get(hash);
+  if (!cached || !selectionSatisfiedBy(cached, selectionSet, ctx.schema)) {
+    return false;
+  }
+  // Cached already satisfied the selection — copy is sufficient (no re-walk).
+  copySelectionFromCached(parent, cached, selectionSet, ctx.schema);
+  return true;
+}
