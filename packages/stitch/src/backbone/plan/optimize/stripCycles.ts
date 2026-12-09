@@ -1,5 +1,6 @@
 import { collectExecutableHops } from '../../planSchedule.js';
 import type { PathSegment, StitchPlanNode } from '../../types.js';
+import type { PlanCtx } from '../resolveTo/deps.js';
 import { hopCompletesIdList, hopFlattenPaths } from './foldHelpers.js';
 import type { ExecutableHop, FoldableEntityHop } from './hopTypes.js';
 import { pathIsPrefix, pathsEqual } from './paths.js';
@@ -11,7 +12,7 @@ import { pathIsPrefix, pathsEqual } from './paths.js';
  * Prefer keeping key path-parent waits (exact parent flatten path, not also
  * at the consumer path) so strip does not strand nested leaves (many-plans f4).
  */
-export function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
+export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): StitchPlanNode {
   const hops: ExecutableHop[] = [];
   collectExecutableHops(root, hops, {});
   if (hops.length < 2) {

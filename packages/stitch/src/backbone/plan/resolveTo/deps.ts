@@ -46,14 +46,15 @@ export type FieldNodesByFieldTable = Record<string, Record<string, FieldNode[]>>
 
 export type PlanCtx = {
   schema: GraphQLSchema;
+  stitchingInfo: StitchingInfo;
   /** Labels-only bag for progressive-override / DPB handlers */
   context: any;
   /** Forced @skip/@include bag for DPB / getFieldsNotInSubschema */
   planVars: Record<string, any>;
   /** In-flight planning operation (alias-aware `@context` provider path walks). */
-  operation?: OperationDefinitionNode;
+  operation: OperationDefinitionNode;
   /** Planning fragments for the in-flight operation. */
-  fragments?: Record<string, FragmentDefinitionNode>;
+  fragments: Record<string, FragmentDefinitionNode>;
   /**
    * Per-plan overlay for inferred `@resolveTo` key / requiredSelectionSet deps
    * and conflict aliases. Must not mutate shared `stitchingInfo.fieldNodesByField`

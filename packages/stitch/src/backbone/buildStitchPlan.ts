@@ -70,6 +70,7 @@ export function buildStitchPlan(
   // (gates become hop runIf); request variableValues stay empty at plan time.
   const planCtx: PlanCtx = {
     schema,
+    stitchingInfo,
     context: {
       [OVERRIDE_LABELS_CONTEXT_KEY]: activeLabels != null ? activeLabels : new Set<string>(),
     },
@@ -88,7 +89,7 @@ export function buildStitchPlan(
       : {}),
   };
   try {
-    const plan = buildCompletePlan(stitchingInfo, incompleteReasons, planCtx);
+    const plan = buildCompletePlan(incompleteReasons, planCtx);
     // Hop Fetches already carry injected selections. Keep the client operation
     // and fragments on the plan so projection never re-synthesizes inject aliases.
     plan.operation = operation;

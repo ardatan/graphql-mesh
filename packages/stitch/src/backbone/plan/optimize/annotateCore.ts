@@ -1,6 +1,5 @@
 import { Kind } from 'graphql';
 import type { SelectionSetNode } from 'graphql';
-import type { StitchingInfo } from '@graphql-tools/delegate';
 import { collectExecutableHops } from '../../planSchedule.js';
 import type { StitchPlanNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
@@ -99,7 +98,7 @@ export function selectionCovers(source: SelectionSetNode, needed: SelectionSetNo
  * Always on for queries. Adds a same-subgraph wait when a covering predecessor
  * would otherwise race the copy.
  */
-export function annotateEntityReuse(root: StitchPlanNode): StitchPlanNode {
+export function annotateEntityReuse(root: StitchPlanNode, _planCtx: PlanCtx): StitchPlanNode {
   const hops: Array<
     | Extract<StitchPlanNode, { kind: 'Fetch' }>
     | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
@@ -226,13 +225,9 @@ export function annotateEntityReuse(root: StitchPlanNode): StitchPlanNode {
  * completed by earlier siblings (document order / shared subgraph state).
  * Islands always gate their `continue` subgraph.
  */
-export function annotateFetchDeps(
-  root: StitchPlanNode,
-  stitchingInfo: StitchingInfo,
-  planCtx: PlanCtx,
-): StitchPlanNode {
+export function annotateFetchDeps(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
   // Mutations: Sequence siblings wait via dependsOn (document order).
-  const serializeSequences = planCtx.operation?.operation === 'mutation';
+  const serializeSequences = planCtx.operation.operation === 'mutation';
   const fetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
   collectExecutableFetches(root, fetches);
   if (!fetches.length) {
@@ -247,7 +242,7 @@ export function annotateFetchDeps(
       if (i === j) {
         continue;
       }
-      if (fetchDependsOn(stitchingInfo, fetches[i]!, fetches[j]!, fragments, planCtx)) {
+      if (fetchDependsOn(planCtx.stitchingInfo, fetches[i]!, fetches[j]!, fragments, planCtx)) {
         depIds[i]!.push(ids[j]!);
       }
     }

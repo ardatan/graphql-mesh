@@ -763,19 +763,11 @@ export interface PreparePlanDocumentsOptions {
  * Original selectionSets stay intact for Transformer fallback on nested/abstract.
  * PlanTransform-shaped: reads operation/fragments from {@link PlanCtx}.
  */
-export function preparePlanDocuments(
-  root: StitchPlanNode,
-  stitchingInfo: StitchingInfo,
-  planCtx: PlanCtx,
-): StitchPlanNode {
-  const operation = planCtx.operation;
-  if (!operation) {
-    throw new Error('preparePlanDocuments requires planCtx.operation');
-  }
+export function preparePlanDocuments(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
   return preparePlanDocumentsWithOptions(root, {
-    operation,
-    fragments: planCtx.fragments ?? {},
-    fieldNodesByField: planFieldNodesByField(stitchingInfo, planCtx),
+    operation: planCtx.operation,
+    fragments: planCtx.fragments,
+    fieldNodesByField: planFieldNodesByField(planCtx.stitchingInfo, planCtx),
   });
 }
 

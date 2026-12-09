@@ -28,11 +28,8 @@ import { unionSelectionSets } from './requiresMore.js';
  * not depend on any sibling. Pulls reviews@users into the same wave as
  * inventory∥reviews@TP (Hive wave 2).
  */
-export function peelLeadingEntityFetches(
-  node: StitchPlanNode,
-  stitchingInfo: StitchingInfo,
-  planCtx?: PlanCtx,
-): StitchPlanNode {
+export function peelLeadingEntityFetches(node: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+  const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
     node.kind === 'Subscription' ||
@@ -41,31 +38,27 @@ export function peelLeadingEntityFetches(
     return node.continue
       ? {
           ...node,
-          continue: peelLeadingEntityFetches(node.continue, stitchingInfo, planCtx),
+          continue: peelLeadingEntityFetches(node.continue, planCtx),
         }
       : node;
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
-      ifClause: node.ifClause
-        ? peelLeadingEntityFetches(node.ifClause, stitchingInfo, planCtx)
-        : undefined,
-      elseClause: node.elseClause
-        ? peelLeadingEntityFetches(node.elseClause, stitchingInfo, planCtx)
-        : undefined,
+      ifClause: node.ifClause ? peelLeadingEntityFetches(node.ifClause, planCtx) : undefined,
+      elseClause: node.elseClause ? peelLeadingEntityFetches(node.elseClause, planCtx) : undefined,
     };
   }
   if (node.kind === 'Sequence') {
     return {
       kind: 'Sequence',
-      nodes: node.nodes.map(c => peelLeadingEntityFetches(c, stitchingInfo, planCtx)),
+      nodes: node.nodes.map(c => peelLeadingEntityFetches(c, planCtx)),
     };
   }
   if (node.kind !== 'Parallel' || node.nodes.length < 2) {
     return node;
   }
-  const children = node.nodes.map(c => peelLeadingEntityFetches(c, stitchingInfo, planCtx));
+  const children = node.nodes.map(c => peelLeadingEntityFetches(c, planCtx));
 
   const lifted: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
   const rests: StitchPlanNode[] = [];
@@ -148,9 +141,9 @@ export function collectFetchesDeep(
  */
 export function compressProductsIntoDeepWave(
   node: StitchPlanNode,
-  stitchingInfo: StitchingInfo,
-  planCtx?: PlanCtx,
+  planCtx: PlanCtx,
 ): StitchPlanNode {
+  const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
     node.kind === 'Subscription' ||
@@ -159,31 +152,29 @@ export function compressProductsIntoDeepWave(
     return node.continue
       ? {
           ...node,
-          continue: compressProductsIntoDeepWave(node.continue, stitchingInfo, planCtx),
+          continue: compressProductsIntoDeepWave(node.continue, planCtx),
         }
       : node;
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
-      ifClause: node.ifClause
-        ? compressProductsIntoDeepWave(node.ifClause, stitchingInfo, planCtx)
-        : undefined,
+      ifClause: node.ifClause ? compressProductsIntoDeepWave(node.ifClause, planCtx) : undefined,
       elseClause: node.elseClause
-        ? compressProductsIntoDeepWave(node.elseClause, stitchingInfo, planCtx)
+        ? compressProductsIntoDeepWave(node.elseClause, planCtx)
         : undefined,
     };
   }
   if (node.kind === 'Parallel') {
     return {
       kind: 'Parallel',
-      nodes: node.nodes.map(c => compressProductsIntoDeepWave(c, stitchingInfo, planCtx)),
+      nodes: node.nodes.map(c => compressProductsIntoDeepWave(c, planCtx)),
     };
   }
   if (node.kind !== 'Sequence') {
     return node;
   }
-  const nodes = node.nodes.map(c => compressProductsIntoDeepWave(c, stitchingInfo, planCtx));
+  const nodes = node.nodes.map(c => compressProductsIntoDeepWave(c, planCtx));
   const flat: StitchPlanNode[] = [];
   for (const n of nodes) {
     if (n.kind === 'Sequence') {
@@ -247,7 +238,7 @@ export function compressProductsIntoDeepWave(
       kind: 'Parallel',
       nodes: mergedParallel,
     });
-    return compressProductsIntoDeepWave(toSeqOrSingle(flat), stitchingInfo, planCtx);
+    return compressProductsIntoDeepWave(toSeqOrSingle(flat), planCtx);
   }
   return toSeqOrSingle(flat);
 }

@@ -1,5 +1,4 @@
 import type { FieldNode } from 'graphql';
-import type { StitchingInfo } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import '../wireNestedPlanners.js';
 import { buildPlanSchedule, collectExecutableHops, planHasCondition } from '../../planSchedule.js';
@@ -145,17 +144,7 @@ export function mutationSlotRunIf(
  * Finish a stitch plan from a fully populated {@link PlanCtx} (filled once in
  * {@link buildStitchPlan}). Does not mutate planCtx.
  */
-export function buildCompletePlan(
-  stitchingInfo: StitchingInfo,
-  incompleteReasons: Set<string>,
-  planCtx: PlanCtx,
-): StitchPlan {
-  const { schema, planVars } = planCtx;
-  const operation = planCtx.operation;
-  const fragments = planCtx.fragments;
-  if (!operation || !fragments) {
-    throw new Error('buildCompletePlan requires planCtx.operation and planCtx.fragments');
-  }
+export function buildCompletePlan(incompleteReasons: Set<string>, planCtx: PlanCtx): StitchPlan {
   const rootNodes: StitchPlanNode[] = [];
 
   // Group by response key so `... @include(if: $a) { increment }` +
@@ -163,8 +152,8 @@ export function buildCompletePlan(
   // or CollectFields-ordered mutation slots (first *active* occurrence).
   const rootFields: FieldNode[] = [];
   for (const fieldNode of collectRootFieldNodesPreservingSkipInclude(
-    operation.selectionSet,
-    fragments,
+    planCtx.operation.selectionSet,
+    planCtx.fragments,
   )) {
     if (isUnconditionallyOmittedBySkipInclude(fieldNode)) {
       continue;
@@ -195,7 +184,7 @@ export function buildCompletePlan(
       mergedCleaned = mergeFieldNodes(mergedCleaned, rootOccurrenceForMerge(occurrences[i]!));
     }
     if (first.name.value === '__schema' || first.name.value === '__type') {
-      const rootType = getDefinedRootType(schema, operation.operation);
+      const rootType = getDefinedRootType(planCtx.schema, planCtx.operation.operation);
       return {
         kind: 'Island',
         parentTypeName: rootType.name,
@@ -203,12 +192,12 @@ export function buildCompletePlan(
       };
     }
     return planRootField(
-      schema,
-      stitchingInfo,
-      operation,
+      planCtx.schema,
+      planCtx.stitchingInfo,
+      planCtx.operation,
       mergedCleaned,
-      fragments,
-      planVars,
+      planCtx.fragments,
+      planCtx.planVars,
       planCtx,
       incompleteReasons,
     );
@@ -231,7 +220,7 @@ export function buildCompletePlan(
     }
   };
 
-  if (operation.operation === 'mutation') {
+  if (planCtx.operation.operation === 'mutation') {
     // Contiguous same-key runs become Sequence slots. Non-contiguous repeats
     // get exclusion runIf so order follows the first *active* occurrence while
     // both-active still executes the field once (CollectFields merge).
@@ -276,7 +265,7 @@ export function buildCompletePlan(
 
   // Mutations often share subgraph state (requestId counters); root fields must
   // run in document order. Queries/subscriptions can fan out in Parallel.
-  const isMutation = operation.operation === 'mutation';
+  const isMutation = planCtx.operation.operation === 'mutation';
   const rootRaw: StitchPlanNode =
     rootNodes.length === 1
       ? rootNodes[0]!
@@ -285,13 +274,9 @@ export function buildCompletePlan(
           nodes: rootNodes,
         };
 
-  // Post-root optimize/finalize passes share (node, stitchingInfo, planCtx);
-  // query-only steps are conditional pushes. Matching helpers are passed by ref.
-  type PlanTransform = (
-    node: StitchPlanNode,
-    stitchingInfo: StitchingInfo,
-    planCtx: PlanCtx,
-  ) => StitchPlanNode;
+  // Post-root passes share (node, planCtx); query-only steps are conditional.
+  // Matching helpers are passed by ref.
+  type PlanTransform = (node: StitchPlanNode, planCtx: PlanCtx) => StitchPlanNode;
   const stages: PlanTransform[] = [
     // Flatten leftover Condition trees so both branches participate in
     // coalesce / BatchFetch with per-hop runIf (schedule stays cacheable).
@@ -333,10 +318,7 @@ export function buildCompletePlan(
     flattenAndCoalescePlanHops,
   );
 
-  const root = stages.reduce<StitchPlanNode>(
-    (node, stage) => stage(node, stitchingInfo, planCtx),
-    rootRaw,
-  );
+  const root = stages.reduce<StitchPlanNode>((node, stage) => stage(node, planCtx), rootRaw);
   let schedule: StitchPlan['schedule'];
   if (!planHasCondition(root)) {
     const hops = [];
@@ -346,11 +328,11 @@ export function buildCompletePlan(
     }
   }
   return {
-    operation,
-    fragments,
+    operation: planCtx.operation,
+    fragments: planCtx.fragments,
     root,
     schedule,
-    variableDefaults: collectVariableDefaults(operation, schema),
+    variableDefaults: collectVariableDefaults(planCtx.operation, planCtx.schema),
     incomplete: incompleteReasons.size > 0,
     incompleteReasons,
   };

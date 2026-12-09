@@ -31,9 +31,9 @@ import { mergeMultiPathFetches } from './peelMore.js';
  */
 export function coalesceSamePathEntityFields(
   root: StitchPlanNode,
-  stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
 ): StitchPlanNode {
+  const stitchingInfo = planCtx.stitchingInfo;
   let current = root;
   for (let iter = 0; iter < 64; iter++) {
     const locs: Array<{
@@ -157,11 +157,8 @@ export function packIndependentSequenceFetches(
   return out;
 }
 
-export function packIndependentWaves(
-  node: StitchPlanNode,
-  stitchingInfo: StitchingInfo,
-  planCtx?: PlanCtx,
-): StitchPlanNode {
+export function packIndependentWaves(node: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+  const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
     node.kind === 'Subscription' ||
@@ -170,25 +167,21 @@ export function packIndependentWaves(
     return node.continue
       ? {
           ...node,
-          continue: packIndependentWaves(node.continue, stitchingInfo, planCtx),
+          continue: packIndependentWaves(node.continue, planCtx),
         }
       : node;
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
-      ifClause: node.ifClause
-        ? packIndependentWaves(node.ifClause, stitchingInfo, planCtx)
-        : undefined,
-      elseClause: node.elseClause
-        ? packIndependentWaves(node.elseClause, stitchingInfo, planCtx)
-        : undefined,
+      ifClause: node.ifClause ? packIndependentWaves(node.ifClause, planCtx) : undefined,
+      elseClause: node.elseClause ? packIndependentWaves(node.elseClause, planCtx) : undefined,
     };
   }
   if (node.kind !== 'Sequence' && node.kind !== 'Parallel') {
     return node;
   }
-  const children = node.nodes.map(c => packIndependentWaves(c, stitchingInfo, planCtx));
+  const children = node.nodes.map(c => packIndependentWaves(c, planCtx));
   if (node.kind === 'Parallel') {
     return children.length === 1 ? children[0]! : { kind: 'Parallel', nodes: children };
   }

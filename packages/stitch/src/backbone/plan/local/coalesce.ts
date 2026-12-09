@@ -1,5 +1,4 @@
 import type { FieldNode, GraphQLSchema } from 'graphql';
-import type { StitchingInfo } from '@graphql-tools/delegate';
 import { flattenPlanControlFlow } from '../../planShape.js';
 import { orRunIf } from '../../runIf.js';
 import type { StitchPlanNode } from '../../types.js';
@@ -253,13 +252,9 @@ export function coalesceOverlappingParallelHops(
  * Final PlanTransform: flatten control-flow then coalesce overlapping local
  * hops. Mutations keep post-deps slots separate (document-order gates vs middle).
  */
-export function flattenAndCoalescePlanHops(
-  node: StitchPlanNode,
-  _stitchingInfo: StitchingInfo,
-  planCtx: PlanCtx,
-): StitchPlanNode {
+export function flattenAndCoalescePlanHops(node: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
   return coalesceOverlappingParallelHops(planCtx.schema, flattenPlanControlFlow(node), {
-    preserveMutationSlots: planCtx.operation?.operation === 'mutation',
+    preserveMutationSlots: planCtx.operation.operation === 'mutation',
   });
 }
 

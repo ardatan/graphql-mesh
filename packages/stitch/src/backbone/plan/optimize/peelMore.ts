@@ -2,6 +2,7 @@ import type { StitchingInfo } from '@graphql-tools/delegate';
 import { orRunIf } from '../../runIf.js';
 import type { StitchPlanNode } from '../../types.js';
 import { allKnownSubschemas } from '../ownership.js';
+import type { PlanCtx } from '../resolveTo/deps.js';
 import { forEachExecutableFetchOccurrence } from './fetchWalk.js';
 import { mergeHopScheduleMeta } from './foldHelpers.js';
 import { fetchFlattenPaths, toSeqOrSingle } from './paths.js';
@@ -47,10 +48,8 @@ export function collectExecutableFetches(
  * Sequence(Parallel(roots), Parallel(rests)) when heads are independent
  * root Fetches. Does not peel entity hops (that starved overlapping work).
  */
-export function peelRootParallelHeads(
-  node: StitchPlanNode,
-  stitchingInfo: StitchingInfo,
-): StitchPlanNode {
+export function peelRootParallelHeads(node: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+  const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
     node.kind === 'Subscription' ||
@@ -59,32 +58,30 @@ export function peelRootParallelHeads(
     return node.continue
       ? {
           ...node,
-          continue: peelRootParallelHeads(node.continue, stitchingInfo),
+          continue: peelRootParallelHeads(node.continue, planCtx),
         }
       : node;
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
-      ifClause: node.ifClause ? peelRootParallelHeads(node.ifClause, stitchingInfo) : undefined,
-      elseClause: node.elseClause
-        ? peelRootParallelHeads(node.elseClause, stitchingInfo)
-        : undefined,
+      ifClause: node.ifClause ? peelRootParallelHeads(node.ifClause, planCtx) : undefined,
+      elseClause: node.elseClause ? peelRootParallelHeads(node.elseClause, planCtx) : undefined,
     };
   }
   if (node.kind === 'Sequence') {
     return {
       kind: 'Sequence',
-      nodes: node.nodes.map(c => peelRootParallelHeads(c, stitchingInfo)),
+      nodes: node.nodes.map(c => peelRootParallelHeads(c, planCtx)),
     };
   }
   if (node.kind !== 'Parallel' || node.nodes.length < 2) {
     return node.kind === 'Parallel' && node.nodes.length === 1
-      ? peelRootParallelHeads(node.nodes[0]!, stitchingInfo)
+      ? peelRootParallelHeads(node.nodes[0]!, planCtx)
       : node;
   }
 
-  const children = node.nodes.map(c => peelRootParallelHeads(c, stitchingInfo));
+  const children = node.nodes.map(c => peelRootParallelHeads(c, planCtx));
   type Peel = { head: StitchPlanNode; rest: StitchPlanNode | null };
   const peels: Array<Peel | null> = children.map(child => {
     if (child.kind === 'Sequence' && child.nodes.length > 0) {

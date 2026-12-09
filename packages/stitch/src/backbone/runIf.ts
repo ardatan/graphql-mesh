@@ -6,6 +6,7 @@ import {
   type GraphQLSchema,
   type OperationDefinitionNode,
 } from 'graphql';
+import type { PlanCtx } from './plan/resolveTo/deps.js';
 import {
   EMPTY_PARALLEL,
   type StitchPlanNode,
@@ -376,19 +377,19 @@ export function stampRunIf(node: StitchPlanNode, extra: StitchRunIfClause[]): St
  * Replace Condition trees with `runIf` on hops so both branches stay in the
  * hop set (schedule is variable-independent; off hops no-op at execute).
  */
-export function flattenConditionsToRunIf(node: StitchPlanNode): StitchPlanNode {
+export function flattenConditionsToRunIf(node: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
   if (node.kind === 'Condition') {
     const parts: StitchPlanNode[] = [];
     if (node.ifClause) {
       parts.push(
-        stampRunIf(flattenConditionsToRunIf(node.ifClause), [
+        stampRunIf(flattenConditionsToRunIf(node.ifClause, planCtx), [
           { variable: node.condition, equals: true },
         ]),
       );
     }
     if (node.elseClause) {
       parts.push(
-        stampRunIf(flattenConditionsToRunIf(node.elseClause), [
+        stampRunIf(flattenConditionsToRunIf(node.elseClause, planCtx), [
           { variable: node.condition, equals: false },
         ]),
       );
@@ -408,13 +409,13 @@ export function flattenConditionsToRunIf(node: StitchPlanNode): StitchPlanNode {
   ) {
     return {
       ...node,
-      continue: node.continue ? flattenConditionsToRunIf(node.continue) : undefined,
+      continue: node.continue ? flattenConditionsToRunIf(node.continue, planCtx) : undefined,
     };
   }
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
     return {
       kind: node.kind,
-      nodes: node.nodes.map(flattenConditionsToRunIf),
+      nodes: node.nodes.map(n => flattenConditionsToRunIf(n, planCtx)),
     };
   }
   return node;

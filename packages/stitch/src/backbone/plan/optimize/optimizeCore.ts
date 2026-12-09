@@ -1,4 +1,4 @@
-import type { GraphQLSchema } from 'graphql';
+import { Kind, type GraphQLSchema } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { orRunIf } from '../../runIf.js';
 import type { StitchPlanNode } from '../../types.js';
@@ -34,12 +34,19 @@ export function optimizeStitchPlanForTest(
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
 ): StitchPlanNode {
-  return optimizeStitchPlanNode(node, stitchingInfo, {
+  return optimizeStitchPlanNode(node, {
     schema,
+    stitchingInfo,
     context: {
       [OVERRIDE_LABELS_CONTEXT_KEY]: new Set<string>(),
     },
     planVars: Object.create(null),
+    operation: {
+      kind: Kind.OPERATION_DEFINITION,
+      operation: 'query',
+      selectionSet: { kind: Kind.SELECTION_SET, selections: [] },
+    },
+    fragments: Object.create(null),
     fieldNodesByFieldOverlay: Object.create(null),
     resolveToRssRemaps: new Map(),
   });
@@ -72,11 +79,8 @@ export function collapseSameSubschemaEntityFetchesForTest(
  *   fan-outs that must keep sameKey isolation)
  * - Drop exact-duplicate Fetches left by double nested planning
  */
-export function optimizeStitchPlanNode(
-  node: StitchPlanNode,
-  stitchingInfo: StitchingInfo,
-  planCtx: PlanCtx,
-): StitchPlanNode {
+export function optimizeStitchPlanNode(node: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+  const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
     node.kind === 'Subscription' ||
@@ -85,19 +89,15 @@ export function optimizeStitchPlanNode(
     return node.continue
       ? {
           ...node,
-          continue: optimizeStitchPlanNode(node.continue, stitchingInfo, planCtx),
+          continue: optimizeStitchPlanNode(node.continue, planCtx),
         }
       : node;
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
-      ifClause: node.ifClause
-        ? optimizeStitchPlanNode(node.ifClause, stitchingInfo, planCtx)
-        : undefined,
-      elseClause: node.elseClause
-        ? optimizeStitchPlanNode(node.elseClause, stitchingInfo, planCtx)
-        : undefined,
+      ifClause: node.ifClause ? optimizeStitchPlanNode(node.ifClause, planCtx) : undefined,
+      elseClause: node.elseClause ? optimizeStitchPlanNode(node.elseClause, planCtx) : undefined,
     };
   }
   if (node.kind !== 'Sequence' && node.kind !== 'Parallel') {
@@ -124,7 +124,7 @@ export function optimizeStitchPlanNode(
     return false;
   };
   const flat: StitchPlanNode[] = [];
-  for (const child of node.nodes.map(c => optimizeStitchPlanNode(c, stitchingInfo, planCtx))) {
+  for (const child of node.nodes.map(c => optimizeStitchPlanNode(c, planCtx))) {
     // Do not flatten Parallel groups that contain root Fetches - shared-root
     // sameKey isolation (account vs chat) requires each alias's fan-out to stay
     // in its own Parallel unit.
@@ -257,9 +257,7 @@ export function optimizeStitchPlanNode(
             ),
             // Dual @include fragments on the same field: keep either gate (OR).
             runIf: orRunIf(existing.runIf, child.runIf),
-            continue: mergedContinue
-              ? optimizeStitchPlanNode(mergedContinue, stitchingInfo, planCtx)
-              : undefined,
+            continue: mergedContinue ? optimizeStitchPlanNode(mergedContinue, planCtx) : undefined,
           };
           continue;
         }
@@ -287,17 +285,12 @@ export function optimizeStitchPlanNode(
     }
     const pathCoalesced = coalesceSamePathEntityFields(
       { kind: 'Sequence', nodes: coalesced },
-      stitchingInfo,
       planCtx,
     );
     const seqNodes = pathCoalesced.kind === 'Sequence' ? pathCoalesced.nodes : [pathCoalesced];
     const withinBatched = tryBatchWithinSequence(seqNodes, stitchingInfo);
     if (withinBatched) {
-      return optimizeStitchPlanNode(
-        { kind: 'Sequence', nodes: withinBatched },
-        stitchingInfo,
-        planCtx,
-      );
+      return optimizeStitchPlanNode({ kind: 'Sequence', nodes: withinBatched }, planCtx);
     }
     if (seqNodes.length === 1) {
       return seqNodes[0]!;
@@ -312,7 +305,7 @@ export function optimizeStitchPlanNode(
   if (kind === 'Parallel') {
     const crossBatched = tryCrossBatchSequences(coalesced, stitchingInfo);
     if (crossBatched) {
-      return optimizeStitchPlanNode(crossBatched, stitchingInfo, planCtx);
+      return optimizeStitchPlanNode(crossBatched, planCtx);
     }
   }
 

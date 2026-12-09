@@ -59,15 +59,12 @@ export function expandFoldableToEntityFetches(hop: FoldableEntityHop): EntityFet
  */
 export function attachContextArgumentsToPlan(
   node: StitchPlanNode,
-  stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
   variableCounter: { n: number } = { n: 0 },
 ): StitchPlanNode {
   const schema = planCtx.schema;
   const operation = planCtx.operation;
-  if (!operation) {
-    throw new Error('attachContextArgumentsToPlan requires planCtx.operation');
-  }
+  const stitchingInfo = planCtx.stitchingInfo;
   const rootType = getDefinedRootType(schema, operation.operation);
   const reservedVariableNames = new Set(
     (operation.variableDefinitions ?? []).map(d => d.variable.name.value),
@@ -81,19 +78,17 @@ export function attachContextArgumentsToPlan(
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
     return {
       kind: node.kind,
-      nodes: node.nodes.map(n =>
-        attachContextArgumentsToPlan(n, stitchingInfo, planCtx, variableCounter),
-      ),
+      nodes: node.nodes.map(n => attachContextArgumentsToPlan(n, planCtx, variableCounter)),
     };
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause
-        ? attachContextArgumentsToPlan(node.ifClause, stitchingInfo, planCtx, variableCounter)
+        ? attachContextArgumentsToPlan(node.ifClause, planCtx, variableCounter)
         : undefined,
       elseClause: node.elseClause
-        ? attachContextArgumentsToPlan(node.elseClause, stitchingInfo, planCtx, variableCounter)
+        ? attachContextArgumentsToPlan(node.elseClause, planCtx, variableCounter)
         : undefined,
     };
   }
@@ -105,12 +100,7 @@ export function attachContextArgumentsToPlan(
     return node.continue
       ? {
           ...node,
-          continue: attachContextArgumentsToPlan(
-            node.continue,
-            stitchingInfo,
-            planCtx,
-            variableCounter,
-          ),
+          continue: attachContextArgumentsToPlan(node.continue, planCtx, variableCounter),
         }
       : node;
   }
@@ -119,12 +109,7 @@ export function attachContextArgumentsToPlan(
       return node.continue
         ? {
             ...node,
-            continue: attachContextArgumentsToPlan(
-              node.continue,
-              stitchingInfo,
-              planCtx,
-              variableCounter,
-            ),
+            continue: attachContextArgumentsToPlan(node.continue, planCtx, variableCounter),
           }
         : node;
     }
@@ -293,11 +278,8 @@ export function withFoldScheduleMeta(
  *   possibles nest; else BatchFetch (including same root)
  * - disjoint concretes (Book||Magazine) -> BatchFetch
  */
-export function groupParallelBatchFetches(
-  node: StitchPlanNode,
-  stitchingInfo: StitchingInfo,
-  planCtx?: PlanCtx,
-): StitchPlanNode {
+export function groupParallelBatchFetches(node: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+  const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
     node.kind === 'Subscription' ||
@@ -306,23 +288,19 @@ export function groupParallelBatchFetches(
     return node.continue
       ? {
           ...node,
-          continue: groupParallelBatchFetches(node.continue, stitchingInfo, planCtx),
+          continue: groupParallelBatchFetches(node.continue, planCtx),
         }
       : node;
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
-      ifClause: node.ifClause
-        ? groupParallelBatchFetches(node.ifClause, stitchingInfo, planCtx)
-        : undefined,
-      elseClause: node.elseClause
-        ? groupParallelBatchFetches(node.elseClause, stitchingInfo, planCtx)
-        : undefined,
+      ifClause: node.ifClause ? groupParallelBatchFetches(node.ifClause, planCtx) : undefined,
+      elseClause: node.elseClause ? groupParallelBatchFetches(node.elseClause, planCtx) : undefined,
     };
   }
   if (node.kind === 'Sequence') {
-    const mapped = node.nodes.map(c => groupParallelBatchFetches(c, stitchingInfo, planCtx));
+    const mapped = node.nodes.map(c => groupParallelBatchFetches(c, planCtx));
     // Consecutive independent entity Fetches can BatchFetch. Stop the run when
     // a hop depends on an earlier hop in the run (requires-with-argument:
     // D.comments → C.authorId → D.author must stay sequenced).
@@ -354,9 +332,7 @@ export function groupParallelBatchFetches(
       if (run.length < 2) {
         out.push(...run);
       } else {
-        out.push(
-          groupParallelBatchFetches({ kind: 'Parallel', nodes: run }, stitchingInfo, planCtx),
-        );
+        out.push(groupParallelBatchFetches({ kind: 'Parallel', nodes: run }, planCtx));
       }
     }
     return out.length === 1 ? out[0]! : { kind: 'Sequence', nodes: out };
@@ -364,7 +340,7 @@ export function groupParallelBatchFetches(
   if (node.kind !== 'Parallel') {
     return node;
   }
-  const children = node.nodes.map(c => groupParallelBatchFetches(c, stitchingInfo, planCtx));
+  const children = node.nodes.map(c => groupParallelBatchFetches(c, planCtx));
   const entityFetches = children.filter(isEntityFetchHop);
   if (entityFetches.length < 2) {
     return { kind: 'Parallel', nodes: children };
@@ -576,9 +552,9 @@ export function foldEntityHopsByKey(
  */
 export function foldSameWaveSubgraphFetches(
   root: StitchPlanNode,
-  stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
 ): StitchPlanNode {
+  const stitchingInfo = planCtx.stitchingInfo;
   const subKey = makeSubschemaKeyFn();
   const depsKey = (hop: FoldableEntityHop): string => [...(hop.dependsOn ?? [])].sort().join('\0');
 
