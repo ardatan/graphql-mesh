@@ -1,5 +1,24 @@
 # @graphql-tools/federation
 
+## 6.0.4
+
+### Patch Changes
+
+- [#10096](https://github.com/ardatan/graphql-mesh/pull/10096)
+  [`af59055`](https://github.com/ardatan/graphql-mesh/commit/af590556107b8fb31cab553f12b92a02f3efe7c7)
+  Thanks [@ardatan](https://github.com/ardatan)! - Remove the subgraph `transformRequest` safety net
+  that threw `CRITICAL_ERROR` for unresolvable interface fields
+  (`Was not able to find any options for ...`). The stitch planner already rejects those selections
+  as an incomplete Island (`unresolvable interface field`), including the
+  `corrupted-supergraph-node-id` audit case, so the per-subgraph visit was redundant work on every
+  delegated request.
+- Updated dependencies
+  [[`07d359d`](https://github.com/ardatan/graphql-mesh/commit/07d359d8ac8aa90dd864ed50cb5d186b457d5f6c),
+  [`3cc2090`](https://github.com/ardatan/graphql-mesh/commit/3cc2090a894db6d1c62932e9e74b495e33489e5e),
+  [`fd67743`](https://github.com/ardatan/graphql-mesh/commit/fd6774368f0b82ddcde5f97ea792038149dff558),
+  [`4ae110e`](https://github.com/ardatan/graphql-mesh/commit/4ae110ec70ef50002ae329b325b22252006dc803)]:
+  - @graphql-tools/stitch@12.0.3
+
 ## 6.0.3
 
 ### Patch Changes
