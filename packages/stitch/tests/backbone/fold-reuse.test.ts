@@ -2,6 +2,7 @@ import { parse } from 'graphql';
 import { createDefaultExecutor, Subschema } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { parseSelectionSet, type ExecutionResult } from '@graphql-tools/utils';
+import { representationHash } from '../../src/backbone/execute/entityReuse';
 import {
   buildStitchPlan,
   entityBatchKey,
@@ -60,10 +61,51 @@ describe('representationIdentity', () => {
     expect(getRepresentationIdentity({ id: '1' })).toBe(JSON.stringify({ id: '1' }));
   });
 
-  it('falls back to stable stringify for bigint values JSON cannot encode', () => {
-    expect(getRepresentationIdentity({ __typename: 'Big', n: 1n })).toBe(
-      '{"__typename":"Big","n":1}',
-    );
+  it('preserves Date identity when JSON.stringify fails and stable fallback runs', () => {
+    // Jest setup patches JSON.stringify for bigint; force the catch path explicitly.
+    const orig = JSON.stringify.bind(JSON);
+    const spy = jest.spyOn(JSON, 'stringify').mockImplementation((value: any, ...args: any[]) => {
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        !(value instanceof Date) &&
+        Object.prototype.hasOwnProperty.call(value, 'at')
+      ) {
+        throw new TypeError('forced stringify failure');
+      }
+      return orig(value, ...args);
+    });
+    try {
+      const a = getRepresentationIdentity({ tenant: 1, at: new Date(0) });
+      const b = getRepresentationIdentity({ tenant: 1, at: new Date(1000) });
+      expect(a).not.toBe(b);
+      expect(a).toContain('1970-01-01T00:00:00.000Z');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('throws for non-plain objects the stable fallback cannot encode', () => {
+    const orig = JSON.stringify.bind(JSON);
+    const spy = jest.spyOn(JSON, 'stringify').mockImplementation((value: any, ...args: any[]) => {
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        Object.prototype.hasOwnProperty.call(value, 'bag')
+      ) {
+        throw new TypeError('forced stringify failure');
+      }
+      return orig(value, ...args);
+    });
+    try {
+      const bag = Object.create({ tag: 'weird' });
+      bag.x = 1;
+      expect(() => getRepresentationIdentity({ bag })).toThrow(/cannot faithfully encode/);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('preserves an existing cacheKeyFn when present', () => {
@@ -118,6 +160,43 @@ describe('representationIdentity', () => {
     const rep = { __typename: 'Product', id: '1' };
     expect(cacheKeyFn!(rep)).toBe(getRepresentationIdentity(rep));
     expect(cacheKeyFn!(rep)).not.toBe('id:1');
+  });
+
+  it('does not collide a key value containing ::ctx: with a shorter key plus context', () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+        }
+        type Query {
+          product(id: ID!): Product
+        }
+      `,
+    });
+    const subschema = new Subschema({
+      schema,
+      name: 'products',
+      merge: {
+        Product: {
+          fieldName: 'product',
+          selectionSet: '{ id }',
+          key: (obj: { id?: string }) =>
+            obj.id != null ? { __typename: 'Product', id: obj.id } : null,
+          argsFromKeys: (keys: readonly any[]) => ({ ids: keys }),
+        },
+      },
+    });
+    const contextG = '[{"arg":"currency","field":"price","value":"USD"}]';
+    const ordinaryWithEmbedded = representationHash(
+      { id: `a::ctx:${contextG}` },
+      subschema,
+      'Product',
+      null,
+    );
+    const shorterWithContext = representationHash({ id: 'a' }, subschema, 'Product', contextG);
+    expect(ordinaryWithEmbedded).not.toBeNull();
+    expect(shorterWithContext).not.toBeNull();
+    expect(ordinaryWithEmbedded).not.toBe(shorterWithContext);
   });
 });
 
