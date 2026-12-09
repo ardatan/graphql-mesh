@@ -9,6 +9,7 @@ import type {
   SelectionSetNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
+import type { ProjectionPlan } from './plan/projection/types.js';
 import type { ResolveToArgValue } from './plan/resolveTo/arg/index.js';
 
 export type PathSegment = string | number;
@@ -435,6 +436,12 @@ export interface StitchPlan {
    * fires an injected publisher callback then strips injected aliases.
    */
   publish?: StitchPlanPublish;
+  /**
+   * Response projection program built once with the client operation. Execute
+   * walks it with coerced `variableValues` (no per-request collectFields /
+   * isXType / getVariableValues).
+   */
+  projection?: ProjectionPlan;
   /** When true, executor must fall back to schema execute. */
   incomplete: boolean;
   /** Reasons the plan is incomplete (hooks, unsupported nodes, etc.). */

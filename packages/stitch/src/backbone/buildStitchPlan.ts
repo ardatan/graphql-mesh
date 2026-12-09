@@ -7,6 +7,7 @@ import { getStitchingInfo } from '../getStitchingInfo.js';
 import { buildCompletePlan } from './plan/complete/buildCompletePlan.js';
 import { variablesForcingSkipIncludePresent } from './plan/complete/runIfRoot.js';
 import { OVERRIDE_LABELS_CONTEXT_KEY } from './plan/constants.js';
+import { buildProjectionPlan } from './plan/projection/build.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { wireNestedPlanners } from './plan/wireNestedPlanners.js';
 import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
@@ -44,6 +45,7 @@ export function buildStitchPlan(
       fragments,
       root: EMPTY_PARALLEL,
       variableDefaults: collectVariableDefaults(operation, schema),
+      projection: buildProjectionPlan(schema, operation, fragments),
       incomplete: true,
       incompleteReasons: new Set(['Schema is not a stitched schema']),
     };
@@ -98,6 +100,8 @@ export function buildStitchPlan(
     // and fragments on the plan so projection never re-synthesizes inject aliases.
     plan.operation = operation;
     plan.fragments = fragments;
+    // Client operation projection (not the pubsub-injected planning document).
+    plan.projection = buildProjectionPlan(schema, operation, fragments);
     if (preparedPublish.publish) {
       plan.publish = preparedPublish.publish;
     }
@@ -112,6 +116,7 @@ export function buildStitchPlan(
       fragments,
       root: EMPTY_PARALLEL,
       variableDefaults: collectVariableDefaults(operation, schema),
+      projection: buildProjectionPlan(schema, operation, fragments),
       incomplete: true,
       incompleteReasons: incompleteReasons.size ? incompleteReasons : new Set([reason]),
       ...(preparedPublish.publish ? { publish: preparedPublish.publish } : {}),

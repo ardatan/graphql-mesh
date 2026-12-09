@@ -231,6 +231,8 @@ export function executor(
             request.context,
             request.info != null,
             executionRoot,
+            plan.projection,
+            plan.variableDefaults,
           );
           return event;
         });
@@ -262,6 +264,8 @@ export function executor(
         request.context,
         request.info != null,
         request.rootValue,
+        plan.projection,
+        plan.variableDefaults,
       );
       // Publish after projection so rejected non-null scalars never reach the
       // broker. Root-proxy keeps raw local leaves on `result` for graphql-js;
@@ -272,6 +276,7 @@ export function executor(
         plan.fragments,
         projectionVars,
         result,
+        plan.projection,
       );
       const publishResult = publishData === result.data ? result : { ...result, data: publishData };
       return handleMaybePromise(
