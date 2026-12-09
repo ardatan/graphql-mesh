@@ -19,12 +19,14 @@ import {
   type SelectionSetNode,
   type VariableDefinitionNode,
 } from 'graphql';
-import type { Subschema } from '@graphql-tools/delegate';
+import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
   inferMergeArgName,
 } from './mergeEntry.js';
+import { planFieldNodesByField } from './plan/resolveTo/deps.js';
+import type { PlanCtx } from './plan/resolveTo/deps.js';
 import type { StitchBatchAlias, StitchPlanNode } from './types.js';
 
 const TYPENAME_FIELD: FieldNode = {
@@ -759,8 +761,17 @@ export interface PreparePlanDocumentsOptions {
 /**
  * Attach prebuilt subgraph documents (Hive QP model).
  * Original selectionSets stay intact for Transformer fallback on nested/abstract.
+ * PlanTransform-shaped: reads operation/fragments from {@link PlanCtx}.
  */
-export function preparePlanDocuments(
+export function preparePlanDocuments(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+  return preparePlanDocumentsWithOptions(root, {
+    operation: planCtx.operation,
+    fragments: planCtx.fragments,
+    fieldNodesByField: planFieldNodesByField(planCtx),
+  });
+}
+
+function preparePlanDocumentsWithOptions(
   root: StitchPlanNode,
   options: PreparePlanDocumentsOptions,
 ): StitchPlanNode {
@@ -768,22 +779,24 @@ export function preparePlanDocuments(
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
       kind: root.kind,
-      nodes: root.nodes.map(n => preparePlanDocuments(n, options)),
+      nodes: root.nodes.map(n => preparePlanDocumentsWithOptions(n, options)),
     };
   }
   if (root.kind === 'Condition') {
     // @skip/@include: prebuild both branches; execute only selects one.
     return {
       ...root,
-      ifClause: root.ifClause ? preparePlanDocuments(root.ifClause, options) : undefined,
-      elseClause: root.elseClause ? preparePlanDocuments(root.elseClause, options) : undefined,
+      ifClause: root.ifClause ? preparePlanDocumentsWithOptions(root.ifClause, options) : undefined,
+      elseClause: root.elseClause
+        ? preparePlanDocumentsWithOptions(root.elseClause, options)
+        : undefined,
     };
   }
   if (root.kind === 'Island' || root.kind === 'Subscription') {
     return root.continue
       ? {
           ...root,
-          continue: preparePlanDocuments(root.continue, options),
+          continue: preparePlanDocumentsWithOptions(root.continue, options),
         }
       : root;
   }
@@ -792,7 +805,7 @@ export function preparePlanDocuments(
     // when this Fetch builds its own document — otherwise entity descendants
     // lose planned batching and fall back to runtime merge delegation.
     const preparedContinue = root.continue
-      ? preparePlanDocuments(root.continue, options)
+      ? preparePlanDocumentsWithOptions(root.continue, options)
       : undefined;
     if (root.rootField) {
       const prepared = buildRootFetchDocument(
@@ -850,7 +863,7 @@ export function preparePlanDocuments(
       return root.continue
         ? {
             ...root,
-            continue: preparePlanDocuments(root.continue, options),
+            continue: preparePlanDocumentsWithOptions(root.continue, options),
           }
         : root;
     }

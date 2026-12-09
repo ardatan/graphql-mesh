@@ -1,0 +1,457 @@
+import {
+  getNamedType,
+  isInterfaceType,
+  isNullableType,
+  isObjectType,
+  Kind,
+  type GraphQLError,
+  type GraphQLOutputType,
+  type GraphQLSchema,
+  type SelectionSetNode,
+} from 'graphql';
+import {
+  FIELD_SUBSCHEMA_MAP_SYMBOL,
+  OBJECT_SUBSCHEMA_SYMBOL,
+  UNPATHED_ERRORS_SYMBOL,
+} from '@graphql-tools/delegate';
+import type { Subschema } from '@graphql-tools/delegate';
+import { CRITICAL_ERROR } from '@graphql-tools/executor';
+import { getDefinedRootType, isDangerousObjectKey, mergeDeep } from '@graphql-tools/utils';
+import type { ExecutionResult } from '@graphql-tools/utils';
+import { stampStitchKeyAliases } from '../stitchKeyAlias.js';
+import type { BackboneExecutionContext } from '../types.js';
+import { COERCED_VARIABLE_VALUES, LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
+
+/** Stamp subschema symbols without Object.defineProperties. */
+export function stampSubschema(
+  object: Record<string, any>,
+  subschema: Subschema,
+  errors?: readonly any[],
+): void {
+  (object as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
+  if ((object as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] == null) {
+    // Per-object map: mergeFields writes responseKey -> subschema entries.
+    (object as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] = Object.create(null);
+  }
+  if ((object as any)[UNPATHED_ERRORS_SYMBOL] == null) {
+    (object as any)[UNPATHED_ERRORS_SYMBOL] = errors?.length ? [...errors] : [];
+  } else if (errors?.length) {
+    (object as any)[UNPATHED_ERRORS_SYMBOL] = [...errors];
+  }
+}
+
+/**
+ * Concrete root/list payloads omit planner-injected `__typename` in the outbound
+ * query; stamp the known object type so later entity hops can match parents.
+ */
+export function stampConcreteTypename(value: any, returnType: GraphQLOutputType): void {
+  const named = getNamedType(returnType);
+  if (!isObjectType(named)) {
+    return;
+  }
+  if (value == null) {
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      stampConcreteTypename(item, named);
+    }
+    return;
+  }
+  if (typeof value === 'object' && value.__typename == null) {
+    value.__typename = named.name;
+  }
+}
+
+/** After plan execute: fill missing nullable roots with null; bubble non-null. */
+export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
+  const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+  const data: Record<string, any> = { ...ctx.data };
+  let nullWhole = false;
+
+  for (const sel of ctx.operation.selectionSet.selections) {
+    if (sel.kind !== Kind.FIELD) {
+      continue;
+    }
+    const fieldName = sel.name.value;
+    if (fieldName.startsWith('__')) {
+      continue;
+    }
+    const field = rootType.getFields()[fieldName];
+    if (!field) {
+      continue;
+    }
+    const responseKey = sel.alias?.value ?? fieldName;
+    const hasFieldError = ctx.errors.some(e => {
+      const path = (e as GraphQLError).path;
+      return !path?.length || path[0] === responseKey;
+    });
+    const missing = !(responseKey in data) || data[responseKey] === undefined;
+    if (missing && hasFieldError) {
+      if (!isNullableType(field.type)) {
+        nullWhole = true;
+      } else {
+        data[responseKey] = null;
+      }
+    } else if (data[responseKey] === null && !isNullableType(field.type)) {
+      nullWhole = true;
+    }
+  }
+
+  // Preserve symbols `{ ...ctx.data }` drops (local-leaf keys + Fetch subschema).
+  const localLeafKeys = (ctx.data as any)[LOCAL_ROOT_LEAF_KEYS] as Set<string> | undefined;
+  if (localLeafKeys?.size) {
+    Object.defineProperty(data, LOCAL_ROOT_LEAF_KEYS, {
+      value: localLeafKeys,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (OBJECT_SUBSCHEMA_SYMBOL in (ctx.data as object)) {
+    (data as any)[OBJECT_SUBSCHEMA_SYMBOL] = (ctx.data as any)[OBJECT_SUBSCHEMA_SYMBOL];
+  }
+  if (FIELD_SUBSCHEMA_MAP_SYMBOL in (ctx.data as object)) {
+    (data as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] = (ctx.data as any)[FIELD_SUBSCHEMA_MAP_SYMBOL];
+  }
+  if (UNPATHED_ERRORS_SYMBOL in (ctx.data as object)) {
+    (data as any)[UNPATHED_ERRORS_SYMBOL] = (ctx.data as any)[UNPATHED_ERRORS_SYMBOL];
+  }
+
+  const result: ExecutionResult = {};
+  if (nullWhole) {
+    result.data = null;
+  } else if (Object.keys(data).length || localLeafKeys?.size) {
+    result.data = data;
+  } else if (!ctx.errors.length) {
+    // All root fields skipped via @skip/@include Condition - graphql-js
+    // still returns an empty data object.
+    result.data = {};
+  }
+  if (ctx.errors.length) {
+    // CRITICAL_ERROR is an internal invariant (e.g. planner Island /
+    // corrupted key). When the path still has an object (even empty), do not
+    // leak it - classic never surfaced these next to successful data.
+    const clientErrors = ctx.errors.filter(error => {
+      if (!(error as GraphQLError).extensions?.[CRITICAL_ERROR]) {
+        return true;
+      }
+      const key = (error as GraphQLError).path?.[0];
+      return key == null || data[key as string] == null;
+    });
+    if (clientErrors.length) {
+      result.errors = clientErrors as any;
+    }
+  }
+  // Handoff execute's coerced bag for projection (avoid a second parseValue).
+  Object.defineProperty(result, COERCED_VARIABLE_VALUES, {
+    value: ctx.variableValues,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  return result;
+}
+
+/**
+ * Deep-annotate a Fetch payload once so nested objects carry
+ * OBJECT_SUBSCHEMA_SYMBOL for later entity hops. `seen` breaks cycles
+ * (shared/cow nodes after harvest or merge) — many-plans Node trees
+ * otherwise blow the stack in annotateValue.
+ */
+export function annotateValue(
+  value: any,
+  errors: readonly any[],
+  subschema: Subschema,
+  seen: WeakSet<object> = new WeakSet(),
+): any {
+  if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  if (seen.has(value)) {
+    return value;
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      annotateValue(value[i], errors, subschema, seen);
+    }
+    return value;
+  }
+  stampSubschema(value, subschema, errors);
+  for (const key of Object.keys(value)) {
+    const child = value[key];
+    if (child != null && typeof child === 'object') {
+      annotateValue(child, [], subschema, seen);
+    }
+  }
+  return value;
+}
+
+/**
+ * Prefer concrete object __typename over @interfaceObject interface names.
+ */
+export function resolveMergedTypename(
+  priorTypename: string | undefined,
+  resultTypename: string | undefined,
+  schema: GraphQLSchema,
+): string | undefined {
+  if (!resultTypename) {
+    return priorTypename;
+  }
+  if (!priorTypename || priorTypename === resultTypename) {
+    return resultTypename;
+  }
+  const priorType = schema.getType(priorTypename);
+  const resultType = schema.getType(resultTypename);
+  if (isObjectType(priorType) && isInterfaceType(resultType)) {
+    return priorTypename;
+  }
+  if (isInterfaceType(priorType) && isObjectType(resultType)) {
+    return resultTypename;
+  }
+  return resultTypename;
+}
+
+/**
+ * Shareable-list entity follow-ups (partial-union-complex): index-merging
+ * `[Common, OnlyA]` with `[Common, OnlyB]` flips typenames. Prefer the
+ * already-resolved list — keep parent length, and on conflicting __typename
+ * keep the first-writer object.
+ */
+export function mergeShareableArrays(existing: any[], incoming: any[]): any[] {
+  const out: any[] = new Array(existing.length);
+  for (let i = 0; i < existing.length; i++) {
+    const left = existing[i];
+    const right = incoming[i];
+    if (right == null) {
+      out[i] = left;
+      continue;
+    }
+    if (left == null) {
+      out[i] = right;
+      continue;
+    }
+    // Exclusive union members (OnlyA ↔ OnlyB): keep first-writer. Do not apply
+    // this to entity hops — interfaceObject returns the interface name while the
+    // parent may already carry a concrete __typename (Store vs Location).
+    if (
+      left != null &&
+      right != null &&
+      typeof left === 'object' &&
+      typeof right === 'object' &&
+      !Array.isArray(left) &&
+      !Array.isArray(right)
+    ) {
+      const lt = (left as any).__typename;
+      const rt = (right as any).__typename;
+      if (lt != null && rt != null && lt !== rt) {
+        out[i] = left;
+        continue;
+      }
+    }
+    out[i] = mergeEntityValues(left, right);
+  }
+  return out;
+}
+
+/** Deep-merge entity payloads while protecting first-writer shareable lists. */
+export function mergeEntityValues(existing: any, incoming: any): any {
+  if (existing == null) {
+    return incoming;
+  }
+  if (incoming == null) {
+    return existing;
+  }
+  if (Array.isArray(existing) && Array.isArray(incoming)) {
+    return existing.length ? mergeShareableArrays(existing, incoming) : incoming;
+  }
+  if (
+    typeof existing === 'object' &&
+    typeof incoming === 'object' &&
+    !Array.isArray(existing) &&
+    !Array.isArray(incoming)
+  ) {
+    // Cast through Record — after `typeof === 'object'`, indexing the narrowed
+    // `object` type with Object.keys strings hits TS2538 (symbol index).
+    const left = existing as Record<string, any>;
+    const right = incoming as Record<string, any>;
+    const lt = left.__typename as string | undefined;
+    const rt = right.__typename as string | undefined;
+    const out: Record<string, any> = { ...left };
+    for (const key of Object.keys(right)) {
+      if (isDangerousObjectKey(key)) {
+        continue;
+      }
+      if (key === '__typename') {
+        // Prefer an already-resolved concrete typename over interfaceObject.
+        out[key] = lt ?? rt;
+        continue;
+      }
+      out[key] = mergeEntityValues(left[key], right[key]);
+    }
+    if (lt != null) {
+      out.__typename = lt;
+    } else if (rt != null) {
+      out.__typename = rt;
+    }
+    return out;
+  }
+  return incoming;
+}
+
+/**
+ * Light entity merge - Hive `mergeFlattenEntities`:
+ * `Object.assign(target, mergeDeep([target, entity]))` for nested payloads;
+ * leaf-only hops skip mergeDeep and assign fields directly.
+ *
+ * When `ctx.entityForks` lists forks of `parent` (contextual hops), the same
+ * resolver payload is merged into every reachable fork — including chains
+ * (`bag0 → bag1 → bag2`) so a delayed ordinary Fetch that captured `bag0`
+ * still updates the live clone.
+ */
+export function mergeEntityIntoParent(
+  parent: Record<string, any>,
+  resolverResult: Record<string, any>,
+  schema: GraphQLSchema,
+  subschema: Subschema,
+  ctx?: BackboneExecutionContext,
+  hopSelectionSet?: SelectionSetNode,
+): void {
+  mergeEntityIntoParentOne(parent, resolverResult, schema, subschema);
+  if (hopSelectionSet) {
+    stampStitchKeyAliases(parent, hopSelectionSet, ctx?.fragments, schema);
+  }
+  const forksMap = ctx?.entityForks;
+  if (!forksMap) {
+    return;
+  }
+  const seen = new Set<Record<string, any>>([parent]);
+  const queue = [...(forksMap.get(parent) ?? [])];
+  while (queue.length) {
+    const fork = queue.shift()!;
+    if (seen.has(fork)) {
+      continue;
+    }
+    seen.add(fork);
+    mergeEntityIntoParentOne(fork, resolverResult, schema, subschema);
+    if (hopSelectionSet) {
+      stampStitchKeyAliases(fork, hopSelectionSet, ctx?.fragments, schema);
+    }
+    const next = forksMap.get(fork);
+    if (next?.length) {
+      queue.push(...next);
+    }
+  }
+}
+
+export function mergeEntityIntoParentOne(
+  parent: Record<string, any>,
+  resolverResult: Record<string, any>,
+  schema: GraphQLSchema,
+  subschema: Subschema,
+): void {
+  let hasNested = false;
+  for (const key in resolverResult) {
+    if (key === '__typename') {
+      continue;
+    }
+    const v = resolverResult[key];
+    if (v != null && typeof v === 'object') {
+      hasNested = true;
+      break;
+    }
+  }
+  const priorTypename = parent.__typename as string | undefined;
+  const resultTypename = resolverResult.__typename as string | undefined;
+  if (!hasNested) {
+    for (const key in resolverResult) {
+      if (isDangerousObjectKey(key) || key === '__typename') {
+        continue;
+      }
+      parent[key] = resolverResult[key];
+    }
+    parent.__typename = resolveMergedTypename(priorTypename, resultTypename, schema);
+    stampSubschema(parent, subschema);
+    return;
+  }
+  // Nested: first-writer shareable lists + deep merge (avoid mergeDeep array
+  // replace/concat that flips OnlyA ↔ OnlyB under shareable paths).
+  const merged = mergeEntityValues(parent, resolverResult) as Record<string, any>;
+  Object.assign(parent, merged);
+  parent.__typename = resolveMergedTypename(
+    priorTypename,
+    merged.__typename as string | undefined,
+    schema,
+  );
+  stampSubschema(parent, subschema);
+  // Annotate fresh nested objects from the hop so later entity hops can find
+  // OBJECT_SUBSCHEMA_SYMBOL on children.
+  for (const key in resolverResult) {
+    if (key === '__typename') {
+      continue;
+    }
+    const v = parent[key];
+    if (v != null && typeof v === 'object') {
+      annotateValue(v, [], subschema);
+    }
+  }
+}
+
+/**
+ * Merge Parallel shared-root Fetch results into one object/list. Preserves
+ * external-object symbols from the left-hand side when both sides are objects.
+ */
+export function mergeRootValues(existing: any, incoming: any): any {
+  if (existing == null) {
+    return incoming;
+  }
+  if (incoming == null) {
+    return existing;
+  }
+  if (Array.isArray(existing) && Array.isArray(incoming)) {
+    const len = Math.max(existing.length, incoming.length);
+    const out: any[] = new Array(len);
+    for (let i = 0; i < len; i++) {
+      out[i] = mergeRootValues(existing[i], incoming[i]);
+    }
+    return out;
+  }
+  if (
+    typeof existing === 'object' &&
+    typeof incoming === 'object' &&
+    !Array.isArray(existing) &&
+    !Array.isArray(incoming)
+  ) {
+    // mergeDeep drops non-enumerable symbols unless asked; shared-root Parallel
+    // must keep ExternalObject annotations so alias-aware gateway resolvers run.
+    // Do not merge symbols via mergeDeep — Subschema graphs are cyclic.
+    const merged = mergeDeep([existing, incoming], false, true, true);
+    if (merged && typeof merged === 'object') {
+      const sourceSub =
+        (existing as any)[OBJECT_SUBSCHEMA_SYMBOL] ?? (incoming as any)[OBJECT_SUBSCHEMA_SYMBOL];
+      if (sourceSub) {
+        const leftErrors = (existing as any)[UNPATHED_ERRORS_SYMBOL] as any[] | undefined;
+        const rightErrors = (incoming as any)[UNPATHED_ERRORS_SYMBOL] as any[] | undefined;
+        const errors =
+          leftErrors?.length || rightErrors?.length
+            ? [...(leftErrors ?? []), ...(rightErrors ?? [])]
+            : [];
+        stampSubschema(merged, sourceSub, errors);
+      } else if ((merged as any)[UNPATHED_ERRORS_SYMBOL] == null) {
+        // Still mark as external so defaultMergedResolver reads alias keys.
+        (merged as any)[UNPATHED_ERRORS_SYMBOL] = [];
+      }
+      const leftMap = (existing as any)[FIELD_SUBSCHEMA_MAP_SYMBOL];
+      const rightMap = (incoming as any)[FIELD_SUBSCHEMA_MAP_SYMBOL];
+      if (leftMap || rightMap) {
+        (merged as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] = {
+          ...rightMap,
+          ...leftMap,
+        };
+      }
+    }
+    return merged;
+  }
+  return incoming;
+}

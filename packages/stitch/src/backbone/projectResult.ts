@@ -45,14 +45,12 @@ import {
   readStoredRuntimeTypename,
   RUNTIME_TYPENAME,
 } from './execute/runtimeTypename.js';
+import { LOCAL_ROOT_LEAF_KEYS } from './execute/symbols.js';
 import {
   copyPlanResolvedFields,
   isPlanResolvedField,
   PLAN_RESOLVED_KEYS,
 } from './planResolvedFields.js';
-
-/** Same key executeStitchPlan / rootProxy use for local Island root leaves. */
-const LOCAL_ROOT_LEAF_KEYS = Symbol.for('graphql-tools.stitch.localRootLeafKeys');
 
 function isPlainObject(value: object): boolean {
   const proto = Object.getPrototypeOf(value);

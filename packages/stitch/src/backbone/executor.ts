@@ -184,7 +184,7 @@ export function executor(
     // Dedupe: the same @resolveTo / ownership miss can be recorded from multiple
     // planLocalFieldIsland entry points (e.g. nested + continue), which used to
     // render as "reason; reason" in one GraphQLError.
-    const reasons = [...new Set(plan.incompleteReasons)];
+    const reasons = [...plan.incompleteReasons];
     return {
       data: null,
       errors: [

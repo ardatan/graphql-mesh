@@ -28,8 +28,8 @@ describe('short @resolveTo names (subgraph/coordinate/args)', () => {
     const document = parse('{ targets { id complexDataItem { key } } }');
     const classicPlan = buildStitchPlan(classic, document.definitions[0] as any, {}, undefined);
     const shortPlan = buildStitchPlan(short, document.definitions[0] as any, {}, undefined);
-    expect(shortPlan.incompleteReasons).toEqual([]);
-    expect(classicPlan.incompleteReasons).toEqual([]);
+    expect(shortPlan.incompleteReasons).toEqual(new Set());
+    expect(classicPlan.incompleteReasons).toEqual(new Set());
     const classicHop = findResolveToHop(classicPlan.root, 'complexDataItem', 'Target');
     const shortHop = findResolveToHop(shortPlan.root, 'complexDataItem', 'Target');
     expect(shortHop?.kind).toBe('Fetch');
@@ -51,9 +51,11 @@ describe('short @resolveTo names (subgraph/coordinate/args)', () => {
     });
     const document = parse('{ targets { id complexDataItem { key } } }');
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([
-      '@resolveTo on field Target.complexDataItem sets both subgraph and sourceName; use one',
-    ]);
+    expect(plan.incompleteReasons).toEqual(
+      new Set([
+        '@resolveTo on field Target.complexDataItem sets both subgraph and sourceName; use one',
+      ]),
+    );
   });
 
   it('reports conflict when coordinate is mixed with sourceTypeName/sourceFieldName', () => {
@@ -65,9 +67,11 @@ describe('short @resolveTo names (subgraph/coordinate/args)', () => {
     });
     const document = parse('{ targets { id complexDataItem { key } } }');
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([
-      '@resolveTo on field Target.complexDataItem sets both coordinate and sourceTypeName/sourceFieldName; use one',
-    ]);
+    expect(plan.incompleteReasons).toEqual(
+      new Set([
+        '@resolveTo on field Target.complexDataItem sets both coordinate and sourceTypeName/sourceFieldName; use one',
+      ]),
+    );
   });
 
   it('reports conflict when both args and sourceArgs are set', () => {
@@ -80,9 +84,11 @@ describe('short @resolveTo names (subgraph/coordinate/args)', () => {
     });
     const document = parse('{ targets { id complexDataItem { key } } }');
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([
-      '@resolveTo on field Target.complexDataItem sets both args and sourceArgs; use one',
-    ]);
+    expect(plan.incompleteReasons).toEqual(
+      new Set([
+        '@resolveTo on field Target.complexDataItem sets both args and sourceArgs; use one',
+      ]),
+    );
   });
 
   it('rejects bare Type, Type.field(arg:), and @directive coordinates', () => {
@@ -93,9 +99,11 @@ describe('short @resolveTo names (subgraph/coordinate/args)', () => {
       });
       const document = parse('{ targets { id complexDataItem { key } } }');
       const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-      expect(plan.incompleteReasons).toEqual([
-        `@resolveTo on field Target.complexDataItem has invalid coordinate "${coordinate}"; expected Type.field`,
-      ]);
+      expect(plan.incompleteReasons).toEqual(
+        new Set([
+          `@resolveTo on field Target.complexDataItem has invalid coordinate "${coordinate}"; expected Type.field`,
+        ]),
+      );
     }
   });
 });

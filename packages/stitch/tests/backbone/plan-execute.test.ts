@@ -127,7 +127,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     // Final plans flatten Sequence barriers; schedule is cached when there is
     // no Condition.
     expect(plan.root.kind === 'Fetch' || plan.root.kind === 'Parallel').toBe(true);
@@ -176,7 +176,7 @@ describe('stitching backbone', () => {
     `);
     const planSkip = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     const planInclude = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(planSkip.incompleteReasons).toEqual([]);
+    expect(planSkip.incompleteReasons).toEqual(new Set());
     // runIf keeps the hop set fixed (no Condition) so schedule caches.
     expect(planSkip.root.kind).not.toBe('Condition');
     expect(planSkip.schedule).toBeDefined();
@@ -265,7 +265,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
 
     const collectIslands = (n: StitchPlanNode, out: StitchPlanNode[] = []): StitchPlanNode[] => {
       if (n.kind === 'Island') {
@@ -402,7 +402,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const collectIslands = (n: StitchPlanNode, out: StitchPlanNode[] = []): StitchPlanNode[] => {
       if (n.kind === 'Island') {
         out.push(n);
@@ -559,7 +559,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const entityEmailFetches: any[] = [];
     const walk = (n: any) => {
       if (!n || typeof n !== 'object') return;
@@ -778,7 +778,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const executor = getBackboneExecutorBySchema(schema);
 
     sawA = 0;
@@ -936,7 +936,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
 
     const collectIslands = (n: StitchPlanNode, out: StitchPlanNode[] = []): StitchPlanNode[] => {
       if (n.kind === 'Island') {
@@ -1062,7 +1062,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     expect(plan.root.kind).toBe('Island');
     expect((plan.root as any).fieldNode.name.value).toBe('__typename');
 
@@ -1139,7 +1139,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     expect(plan.root.kind).toBe('Island');
     expect((plan.root as any).resolveToTypename).toBe('Query');
     expect((plan.root as any).fieldNode.name.value).toBe('Group');
@@ -1193,7 +1193,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     expect(plan.root.kind).toBe('Island');
     expect((plan.root as any).fieldNode.name.value).toBe('Group');
     expect((plan.root as any).continue).toBeDefined();
@@ -1315,7 +1315,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     expect(plan.root.kind).toBe('Island');
     expect((plan.root as any).resolveToTypename).toBe('Query');
     const libraryIsland = (plan.root as any).continue;
@@ -1415,7 +1415,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const fetches: any[] = [];
     const walk = (n: any) => {
       if (!n) return;
@@ -1628,7 +1628,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const findResolveToFetch = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') return n;
@@ -1740,7 +1740,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const findResolveToFetch = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') return n;
@@ -2094,7 +2094,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const findResolveToFetch = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') return n;
@@ -3462,7 +3462,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -3630,7 +3630,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -3746,7 +3746,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const findResolveToFetch = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') return n;
@@ -6403,7 +6403,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const findAuthorBatch = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') return n;
@@ -8840,7 +8840,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const hasLabelIsland = (n: any): boolean => {
       if (!n) return false;
       if (n.kind === 'Island' && n.fieldNode?.name?.value === 'label') return true;
@@ -8953,7 +8953,7 @@ describe('stitching backbone', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
 
     const hasNestedAuthorIsland = (n: any): boolean => {
       if (!n) return false;
@@ -9364,7 +9364,7 @@ describe('backbone plan quality', () => {
       }
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const fetches = listFetches(plan.root);
     expect(fetches.some(f => f.includes('email'))).toBe(true);
     function walkEntity(n: StitchPlanNode, out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>) {

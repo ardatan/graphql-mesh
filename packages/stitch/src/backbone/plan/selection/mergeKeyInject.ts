@@ -1,0 +1,242 @@
+import {
+  Kind,
+  type DirectiveNode,
+  type FieldNode,
+  type FragmentDefinitionNode,
+  type GraphQLSchema,
+  type SelectionNode,
+  type SelectionSetNode,
+} from 'graphql';
+import { markPlannerStitchKeyInject } from '../../stitchKeyAlias.js';
+import { directivesIdentity } from '../optimize/fetchKeys.js';
+import { fieldNamesFromProvidesSelectionSet } from '../provides.js';
+import { getNestedProvidesSelectionSet } from '../providesAndAvailability.js';
+import { isSkipOrIncludeDirective } from './mergeFieldsOccupancy.js';
+import { selectionsUnderFieldName } from './remnant.js';
+import {
+  allocateStitchKeyResponseName,
+  collectObjectResponseKeys,
+  responseKeyTakenByDifferentField,
+} from './responseKeys.js';
+import { selectionSetOf } from './setBasics.js';
+import { skipIncludeGateKey } from './skipIncludeStamp.js';
+
+/**
+ * Inject a merge-key FieldNode without stealing a client alias response key
+ * (`upc: name` + injected `upc` would both use response key `upc`). Follow-up
+ * hops read `__stitch_key_*` aliases via parentWithStitchKeysAsFields in execute.
+ */
+export function mergeKeyFieldForInjection(
+  keyNode: FieldNode,
+  selectionSet: SelectionSetNode,
+  fragments?: Record<string, FragmentDefinitionNode>,
+): FieldNode {
+  if (!responseKeyTakenByDifferentField(selectionSet, keyNode.name.value, fragments)) {
+    return keyNode;
+  }
+  const used = collectObjectResponseKeys(selectionSet, fragments);
+  const responseName = allocateStitchKeyResponseName(keyNode.name.value, used);
+  if (responseName === keyNode.name.value) {
+    return keyNode;
+  }
+  return markPlannerStitchKeyInject({
+    ...keyNode,
+    alias: { kind: Kind.NAME, value: responseName },
+  });
+}
+
+/**
+ * Move `@skip`/`@include` from a field onto an inline fragment wrap so two
+ * independently gated occurrences of the same response key can coexist as
+ * separate scopes (GraphQL OR). Optional type condition keeps concrete arms
+ * valid under abstract parents.
+ */
+export function wrapFieldWithSkipIncludeGates(
+  field: FieldNode,
+  typeConditionName?: string,
+): SelectionNode {
+  const gates = (field.directives ?? []).filter(isSkipOrIncludeDirective);
+  if (!gates.length) {
+    return field;
+  }
+  const nonGates = (field.directives ?? []).filter(d => !isSkipOrIncludeDirective(d));
+  return {
+    kind: Kind.INLINE_FRAGMENT,
+    typeCondition: typeConditionName
+      ? {
+          kind: Kind.NAMED_TYPE,
+          name: { kind: Kind.NAME, value: typeConditionName },
+        }
+      : undefined,
+    directives: gates,
+    selectionSet: selectionSetOf([
+      {
+        ...field,
+        directives: nonGates.length ? nonGates : undefined,
+      },
+    ]),
+  };
+}
+
+/**
+ * Strip remnant fields already covered by available / @provides, recursively.
+ * A composite name present in available (`edges { node { source { upc } } }`)
+ * must not drop a remnant with deeper uncovered leaves
+ * (`edges { node { source { author { name } } } }`).
+ */
+export function stripCoveredRemnantField(
+  field: FieldNode,
+  availableAtLevel: readonly SelectionNode[],
+  providedLeaves: ReadonlySet<string>,
+  providedSelectionSet: SelectionSetNode | undefined,
+  forTypeName: string | undefined,
+  schema: GraphQLSchema | undefined,
+): FieldNode | null {
+  if (field.name.value === '__typename') {
+    return field;
+  }
+  if (!field.selectionSet) {
+    if (providedLeaves.has(field.name.value)) {
+      return null;
+    }
+    // Leaf covered when available has the same field name at this level
+    // (with or without a selection set).
+    for (const a of availableAtLevel) {
+      if (a.kind === Kind.FIELD && a.name.value === field.name.value) {
+        return null;
+      }
+      if (a.kind === Kind.INLINE_FRAGMENT) {
+        for (const f of a.selectionSet.selections) {
+          if (f.kind === Kind.FIELD && f.name.value === field.name.value) {
+            return null;
+          }
+        }
+      }
+    }
+    return field;
+  }
+  const availableUnder = selectionsUnderFieldName(availableAtLevel, field.name.value);
+  const childProvidesSs = getNestedProvidesSelectionSet(
+    providedSelectionSet
+      ? {
+          parentTypeName: forTypeName ?? '',
+          parentFieldName: field.name.value,
+          providedSelectionSet,
+        }
+      : undefined,
+    field.name.value,
+    forTypeName,
+    schema,
+  );
+  const childProvided = childProvidesSs
+    ? fieldNamesFromProvidesSelectionSet(childProvidesSs, forTypeName, schema)
+    : new Set<string>();
+  const remaining: SelectionNode[] = [];
+  for (const nested of field.selectionSet.selections) {
+    if (nested.kind === Kind.INLINE_FRAGMENT || nested.kind === Kind.FRAGMENT_SPREAD) {
+      remaining.push(nested);
+      continue;
+    }
+    if (nested.kind !== Kind.FIELD) {
+      continue;
+    }
+    const stripped = stripCoveredRemnantField(
+      nested,
+      availableUnder,
+      childProvided,
+      childProvidesSs,
+      forTypeName,
+      schema,
+    );
+    if (stripped) {
+      remaining.push(stripped);
+    }
+  }
+  if (!remaining.some(n => n.kind !== Kind.FIELD || n.name.value !== '__typename')) {
+    return null;
+  }
+  return { ...field, selectionSet: selectionSetOf(remaining) };
+}
+
+/**
+ * Wrap selections in nested inline fragments (one gate per location) so an
+ * occurrence's `@include`/`@skip` stays on its subfields after Island/root merge.
+ */
+export function wrapSelectionsWithGateDirectives(
+  selections: readonly SelectionNode[],
+  dirs: readonly DirectiveNode[],
+): SelectionSetNode {
+  let set = selectionSetOf(selections);
+  for (let i = dirs.length - 1; i >= 0; i--) {
+    set = {
+      kind: Kind.SELECTION_SET,
+      selections: [
+        {
+          kind: Kind.INLINE_FRAGMENT,
+          directives: [dirs[i]!],
+          selectionSet: set,
+        },
+      ],
+    };
+  }
+  return set;
+}
+
+/** Re-apply original field `@skip`/`@include` onto a DPB/collectSubFields result. */
+export function restampSkipIncludeFromOriginals(
+  selectionSet: SelectionSetNode,
+  originals: FieldNode[],
+): SelectionSetNode {
+  // Multiple originals per response key (badge @include($a) + badge @include($b)):
+  // GraphQL AND of directives on one field cannot express OR across occurrences.
+  // Leave the field ungated here — hop/Island runIf carries the OR.
+  const byKey = new Map<string, FieldNode[]>();
+  for (const f of originals) {
+    const k = f.alias?.value ?? f.name.value;
+    const list = byKey.get(k);
+    if (list) {
+      list.push(f);
+    } else {
+      byKey.set(k, [f]);
+    }
+  }
+  let changed = false;
+  const selections = selectionSet.selections.map(sel => {
+    if (sel.kind !== Kind.FIELD) {
+      return sel;
+    }
+    const origs = byKey.get(sel.alias?.value ?? sel.name.value);
+    if (!origs?.length) {
+      return sel;
+    }
+    const gateIds = new Set(
+      origs.map(o =>
+        directivesIdentity(
+          (o.directives ?? []).filter(d => d.name.value === 'skip' || d.name.value === 'include'),
+        ),
+      ),
+    );
+    if (gateIds.size > 1) {
+      return sel;
+    }
+    const orig = origs[0]!;
+    const gates = (orig.directives ?? []).filter(
+      d => d.name.value === 'skip' || d.name.value === 'include',
+    );
+    if (!gates.length) {
+      return sel;
+    }
+    const existingKeys = new Set(
+      (sel.directives ?? [])
+        .filter(d => d.name.value === 'skip' || d.name.value === 'include')
+        .map(skipIncludeGateKey),
+    );
+    const extra = gates.filter(g => !existingKeys.has(skipIncludeGateKey(g)));
+    if (!extra.length) {
+      return sel;
+    }
+    changed = true;
+    return { ...sel, directives: [...(sel.directives ?? []), ...extra] };
+  });
+  return changed ? { ...selectionSet, selections } : selectionSet;
+}

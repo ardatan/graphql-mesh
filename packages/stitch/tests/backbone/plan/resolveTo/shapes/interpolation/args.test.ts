@@ -167,7 +167,7 @@ describe('resolveTo interpolation-args', () => {
       }
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons ?? []).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const hop = findResolveToHop(plan.root, 'author');
     expect(hop?.kind).toBe('Fetch');
     const executor = getBackboneExecutorBySchema(stitched);

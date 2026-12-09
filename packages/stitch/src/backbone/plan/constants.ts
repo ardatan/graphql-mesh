@@ -1,0 +1,10 @@
+/** Same key Hive Gateway sets on request context with per-request active labels. */
+export const OVERRIDE_LABELS_CONTEXT_KEY = Symbol.for('hive.gateway.overrideLabels');
+
+/**
+ * Aggressive (earliest-wave) fold only kicks in when the plan still has many
+ * foldable entity hops after the safe exact-dependsOn pass. Federation-example
+ * TestQuery stays under this threshold so continuous dispatch is preserved;
+ * planning-large (100+ hops) gets earliest-wave coalesce.
+ */
+export const AGGRESSIVE_WAVE_FOLD_MIN_ENTITY_HOPS = 16;

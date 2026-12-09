@@ -376,7 +376,11 @@ export function stampRunIf(node: StitchPlanNode, extra: StitchRunIfClause[]): St
  * Replace Condition trees with `runIf` on hops so both branches stay in the
  * hop set (schedule is variable-independent; off hops no-op at execute).
  */
-export function flattenConditionsToRunIf(node: StitchPlanNode): StitchPlanNode {
+export function flattenConditionsToRunIf(
+  node: StitchPlanNode,
+  // Optional so one-arg callers and PlanTransform (node, planCtx) both typecheck.
+  _planCtx?: unknown,
+): StitchPlanNode {
   if (node.kind === 'Condition') {
     const parts: StitchPlanNode[] = [];
     if (node.ifClause) {

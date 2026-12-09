@@ -110,8 +110,8 @@ describe('resolveTo interpolation-object', () => {
     `);
     const objectPlan = buildStitchPlan(objectSchema, document.definitions[0] as any, {}, undefined);
     const stringPlan = buildStitchPlan(stringSchema, document.definitions[0] as any, {}, undefined);
-    expect(objectPlan.incompleteReasons).toEqual([]);
-    expect(stringPlan.incompleteReasons).toEqual([]);
+    expect(objectPlan.incompleteReasons).toEqual(new Set());
+    expect(stringPlan.incompleteReasons).toEqual(new Set());
     const objectHop = findResolveToHop(objectPlan.root, 'author');
     const stringHop = findResolveToHop(stringPlan.root, 'author');
     expect(objectHop?.kind).toBe('Fetch');
@@ -247,7 +247,7 @@ describe('resolveTo interpolation-object', () => {
       }
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const hop = findResolveToHop(plan.root, 'author');
     expect(hop?.kind).toBe('Fetch');
     if (hop?.kind === 'Fetch') {

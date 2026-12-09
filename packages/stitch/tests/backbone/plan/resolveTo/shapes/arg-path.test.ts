@@ -64,7 +64,7 @@ describe('bracketed source arg names', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const hop = findResolveToHop(plan.root, 'complexDataItem');
     expect(hop?.kind).toBe('Fetch');
 
@@ -100,7 +100,7 @@ describe('bracketed source arg names', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const hop = findResolveToHop(plan.root, 'complexDataItem');
     expect(hop?.kind).toBe('BatchFetch');
 
@@ -124,9 +124,9 @@ describe('bracketed source arg names', () => {
     });
     const document = parse('{ targets { complexDataItem { key } } }');
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([
-      expect.stringContaining('invalid argument path "ids[0" in sourceArgs'),
-    ]);
+    expect(plan.incompleteReasons).toEqual(
+      new Set([expect.stringContaining('invalid argument path "ids[0" in sourceArgs')]),
+    );
   });
 });
 
@@ -156,7 +156,7 @@ describe("quoted-bracket args['x'] keys", () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const hop = findResolveToHop(plan.root, 'complexDataItem');
     expect(hop?.kind).toBe('Fetch');
     if (hop?.kind === 'Fetch') {
@@ -200,7 +200,7 @@ describe("quoted-bracket args['x'] keys", () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const hop = findResolveToHop(plan.root, 'complexDataItem');
     expect(hop?.kind).toBe('BatchFetch');
 
@@ -241,7 +241,7 @@ describe('array, number, boolean, and null leaf values', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const hop = findResolveToHop(plan.root, 'complexDataItem');
     expect(hop?.kind).toBe('Fetch');
 
@@ -282,7 +282,7 @@ describe('array, number, boolean, and null leaf values', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const hop = findResolveToHop(plan.root, 'complexDataItem');
     expect(hop?.kind).toBe('BatchFetch');
 
