@@ -1,9 +1,4 @@
-import type {
-  FieldNode,
-  FragmentDefinitionNode,
-  GraphQLSchema,
-  OperationDefinitionNode,
-} from 'graphql';
+import type { FieldNode } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import '../wireNestedPlanners.js';
@@ -44,7 +39,6 @@ import {
   assignRunIfDeep,
   collectRootFieldNodesPreservingSkipInclude,
   stripOwnSkipIncludeDirectives,
-  variablesForcingSkipIncludePresent,
 } from './runIfRoot.js';
 
 /**
@@ -147,21 +141,23 @@ export function mutationSlotRunIf(
   return andRunIf(cont, negateRunIf(early));
 }
 
+/**
+ * Finish a stitch plan from a fully populated {@link PlanCtx} (filled once in
+ * {@link buildStitchPlan}). Does not mutate planCtx.
+ */
 export function buildCompletePlan(
-  schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
-  operation: OperationDefinitionNode,
-  fragments: Record<string, FragmentDefinitionNode>,
-  variableValues: Record<string, any>,
   incompleteReasons: Set<string>,
   planCtx: PlanCtx,
 ): StitchPlan {
+  const { schema, planVars } = planCtx;
+  const operation = planCtx.operation;
+  const fragments = planCtx.fragments;
+  if (!operation || !fragments) {
+    throw new Error('buildCompletePlan requires planCtx.operation and planCtx.fragments');
+  }
   const rootNodes: StitchPlanNode[] = [];
 
-  // One plan per document: `runIf` for `@skip`/`@include`. Include all
-  // conditional selections while planning; subgraphs still see the directives.
-  const planVars = variablesForcingSkipIncludePresent(operation, fragments, variableValues);
-  planCtx.planVars = planVars;
   // Group by response key so `... @include(if: $a) { increment }` +
   // `... @include(if: $b) { increment }` is one hop with OR gates (queries),
   // or CollectFields-ordered mutation slots (first *active* occurrence).
@@ -212,7 +208,7 @@ export function buildCompletePlan(
       operation,
       mergedCleaned,
       fragments,
-      planCtx.planVars,
+      planVars,
       planCtx,
       incompleteReasons,
     );
@@ -288,11 +284,6 @@ export function buildCompletePlan(
           kind: isMutation ? 'Sequence' : 'Parallel',
           nodes: rootNodes,
         };
-
-  // Ensure PlanTransform stages can read operation/fragments from planCtx
-  // (already set by buildStitchPlan; keep local args authoritative here).
-  planCtx.operation = operation;
-  planCtx.fragments = fragments;
 
   // Post-root optimize/finalize passes share (node, stitchingInfo, planCtx);
   // query-only steps are conditional pushes. Matching helpers are passed by ref.

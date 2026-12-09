@@ -39,8 +39,8 @@ import {
 } from './jsonSelection/index.js';
 
 /**
- * Explicit planning bag for one `buildStitchPlan` call. Threaded into planners
- * (no module globals / AsyncLocalStorage).
+ * Explicit planning bag for one `buildStitchPlan` call. Filled once there,
+ * then threaded read-only into planners (no module globals / AsyncLocalStorage).
  */
 export type FieldNodesByFieldTable = Record<string, Record<string, FieldNode[]>>;
 
@@ -50,8 +50,9 @@ export type PlanCtx = {
   context: any;
   /** Forced @skip/@include bag for DPB / getFieldsNotInSubschema */
   planVars: Record<string, any>;
-  /** In-flight operation (alias-aware `@context` provider path walks). */
+  /** In-flight planning operation (alias-aware `@context` provider path walks). */
   operation?: OperationDefinitionNode;
+  /** Planning fragments for the in-flight operation. */
   fragments?: Record<string, FragmentDefinitionNode>;
   /**
    * Per-plan overlay for inferred `@resolveTo` key / requiredSelectionSet deps

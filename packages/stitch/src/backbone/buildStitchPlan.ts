@@ -6,6 +6,7 @@ import {
 import { getStitchingInfo } from '../getStitchingInfo.js';
 import './plan/wireNestedPlanners.js';
 import { buildCompletePlan } from './plan/complete/buildCompletePlan.js';
+import { variablesForcingSkipIncludePresent } from './plan/complete/runIfRoot.js';
 import { OVERRIDE_LABELS_CONTEXT_KEY } from './plan/constants.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
@@ -62,14 +63,17 @@ export function buildStitchPlan(
   // root + entity hops on concrete members). Do not mark incomplete solely for
   // abstracts - Cast/Flatten gaps must fail at execute so we fix plan quality.
 
+  // Single PlanCtx fill for this plan build — buildCompletePlan only reads it.
   // Labels-only bag (not full request context) for override handlers.
   // Always set so progressive-override field handlers run; empty Set = all labels off.
+  // planVars forces @skip/@include present so every selection stays in the plan
+  // (gates become hop runIf); request variableValues stay empty at plan time.
   const planCtx: PlanCtx = {
     schema,
     context: {
       [OVERRIDE_LABELS_CONTEXT_KEY]: activeLabels != null ? activeLabels : new Set<string>(),
     },
-    planVars: Object.create(null),
+    planVars: variablesForcingSkipIncludePresent(planningOperation, planningFragments, {}),
     operation: planningOperation,
     fragments: planningFragments,
     fieldNodesByFieldOverlay: Object.create(null),
@@ -84,15 +88,7 @@ export function buildStitchPlan(
       : {}),
   };
   try {
-    const plan = buildCompletePlan(
-      schema,
-      stitchingInfo,
-      planningOperation,
-      planningFragments,
-      {},
-      incompleteReasons,
-      planCtx,
-    );
+    const plan = buildCompletePlan(stitchingInfo, incompleteReasons, planCtx);
     // Hop Fetches already carry injected selections. Keep the client operation
     // and fragments on the plan so projection never re-synthesizes inject aliases.
     plan.operation = operation;
