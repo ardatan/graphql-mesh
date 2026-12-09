@@ -10,7 +10,7 @@
     "@omnigraph/json-schema": "workspace:*",
     "graphql": "17.1.0",
     "graphql-scalars": "^2.0.1",
-    "unzip-stream": "0.3.4"
+    "unzip-stream": "0.3.5"
   },
   "devDependencies": {
     "@types/unzip-stream": "0.3.4",

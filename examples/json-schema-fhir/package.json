@@ -12,7 +12,7 @@
     "@graphql-mesh/cli": "0.104.0",
     "@graphql-mesh/json-schema": "0.113.0",
     "graphql": "17.1.0",
-    "unzip-stream": "0.3.4"
+    "unzip-stream": "0.3.5"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
