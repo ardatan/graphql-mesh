@@ -10121,7 +10121,7 @@ __metadata:
     "@types/ioredis-mock": "npm:8.2.8"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     graphql: "npm:17.1.0"
-    ioredis: "npm:^6.0.0"
+    ioredis: "npm:^6.1.1"
     ioredis-mock: "npm:^9.0.0"
     tslib: "npm:^2.4.0"
   peerDependencies:
@@ -13877,14 +13877,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@ioredis/commands@npm:2.0.0":
-  version: 2.0.0
-  resolution: "@ioredis/commands@npm:2.0.0"
-  checksum: 10c0/2fb5edb9782790c24a375cc78bd69d45ac6c268d7d7ed8e534f2d4ecc28707bde9882a04eecd68be369ae784801bf93fa267b9a76f86418b252a08f341934e35
-  languageName: node
-  linkType: hard
-
-"@ioredis/commands@npm:^2.0.0":
+"@ioredis/commands@npm:2.4.0, @ioredis/commands@npm:^2.0.0":
   version: 2.4.0
   resolution: "@ioredis/commands@npm:2.4.0"
   checksum: 10c0/cba1099ae3ace591edf673491ce6e23b57c4cda35f791461d37f33bb1f1a393f504c7604d8fc327aed259885667a1edb445ac9147c488d8abac1bfdd6bd8aa50
@@ -33023,17 +33016,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ioredis@npm:^6.0.0":
-  version: 6.0.0
-  resolution: "ioredis@npm:6.0.0"
+"ioredis@npm:^6.1.1":
+  version: 6.1.1
+  resolution: "ioredis@npm:6.1.1"
   dependencies:
-    "@ioredis/commands": "npm:2.0.0"
-    cluster-key-slot: "npm:1.1.1"
+    "@ioredis/commands": "npm:2.4.0"
     debug: "npm:4.4.3"
     denque: "npm:2.1.0"
     redis-errors: "npm:1.2.0"
     standard-as-callback: "npm:2.1.0"
-  checksum: 10c0/6f74e1d298440c0d814e6bf9b3acdb0991d4c1862d3fa64c3828668bcc306823f7845710abdc5eab7986a35d86ec8c86c4bb9c9c7d727636d385ecb2cd40abd7
+  checksum: 10c0/994de9b9d88db5b790696b3955892fe8811bbede282835476b1dbeca96a73490597bdf8ee2f978ec7706410ebc425dd280a81ccffb754e5c588daf54a98e8674
   languageName: node
   linkType: hard
 

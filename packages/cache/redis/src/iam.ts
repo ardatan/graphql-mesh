@@ -83,11 +83,15 @@ class IamTokenConnector extends AbstractConnectorClass {
         if (options.tls) {
           // eslint-disable-next-line import/no-nodejs-modules
           const { connect } = await import('node:tls');
+          // ioredis 6.1 widened tls to TLSProfileName | ConnectionOptions; Redis.resolveTLSProfile
+          // runs before Connector construction so the value is an object at runtime. Narrow for
+          // spreads (TS2698) when the union still includes the profile string.
+          const tlsOptions = typeof options.tls === 'string' ? {} : options.tls;
           if (options.path) {
-            this.stream = connect({ ...options.tls, path: options.path });
+            this.stream = connect({ ...tlsOptions, path: options.path });
           } else {
             this.stream = connect({
-              ...options.tls,
+              ...tlsOptions,
               port: options.port ?? 6380,
               host: options.host,
             });
