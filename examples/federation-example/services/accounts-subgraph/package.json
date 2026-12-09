@@ -6,7 +6,7 @@
     "start": "ts-node index.ts"
   },
   "dependencies": {
-    "@apollo/server": "5.5.3",
+    "@apollo/server": "5.5.4",
     "@apollo/subgraph": "2.17.0",
     "@types/node": "^26.6.11",
     "graphql": "17.1.0",
