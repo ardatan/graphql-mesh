@@ -124,9 +124,9 @@ describe('bracketed source arg names', () => {
     });
     const document = parse('{ targets { complexDataItem { key } } }');
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual(new Set([
-      expect.stringContaining('invalid argument path "ids[0" in sourceArgs'),
-    ]));
+    expect(plan.incompleteReasons).toEqual(
+      new Set([expect.stringContaining('invalid argument path "ids[0" in sourceArgs')]),
+    );
   });
 });
 
