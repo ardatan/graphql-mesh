@@ -3,7 +3,6 @@ import newRelic from 'newrelic';
 import attributeFilter from 'newrelic/lib/config/attribute-filter.js';
 import NAMES from 'newrelic/lib/metrics/names.js';
 import recordExternal from 'newrelic/lib/metrics/recorders/http_external.js';
-import cat from 'newrelic/lib/util/cat.js';
 import { useNewRelic } from '@envelop/newrelic';
 import { process } from '@graphql-mesh/cross-helpers';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
@@ -202,12 +201,12 @@ export default function useMeshNewrelic(
         if (agent.config.encoding_key && transaction.syntheticsHeader) {
           outboundHeaders['x-newrelic-synthetics'] = transaction.syntheticsHeader;
         }
+        // New Relic Node agent 14 removed Cross Application Tracing (CAT).
+        // Distributed tracing is the supported replacement.
         if (agent.config.distributed_tracing.enabled) {
           transaction.insertDistributedTraceHeaders(outboundHeaders);
-        } else if (agent.config.cross_application_tracer.enabled) {
-          cat.addCatHeaders(agent.config, transaction, outboundHeaders);
         } else {
-          logger.trace('Both DT and CAT are disabled, not adding headers!');
+          logger.trace('Distributed tracing is disabled, not adding headers!');
         }
         for (const key in outboundHeaders) {
           (options.headers as any)[key] = outboundHeaders[key];
@@ -222,20 +221,6 @@ export default function useMeshNewrelic(
         const responseHeadersObj = getHeadersObj(response.headers);
         for (const key in responseHeadersObj) {
           httpDetailSegment.addAttribute(`response.headers.${key}`, responseHeadersObj[key]);
-        }
-        if (
-          agent.config.cross_application_tracer.enabled &&
-          !agent.config.distributed_tracing.enabled
-        ) {
-          try {
-            const { appData } = cat.extractCatHeaders(responseHeadersObj);
-            const decodedAppData = cat.parseAppData(agent.config, appData);
-            const attrs = httpDetailSegment.getAttributes();
-            const url = new URL(attrs.url);
-            cat.assignCatToSegment(decodedAppData, httpDetailSegment, url.host);
-          } catch (err) {
-            logger.warn(err, 'Cannot add CAT data to segment');
-          }
         }
         httpDetailSegment.end();
       };

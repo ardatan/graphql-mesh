@@ -10879,7 +10879,7 @@ __metadata:
     tslib: "npm:^2.4.0"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
-    newrelic: ^7 || ^8.0.0 || ^10.0.0 || ^13.0.0
+    newrelic: ^7 || ^8.0.0 || ^10.0.0 || ^13.0.0 || ^14.0.0
   languageName: unknown
   linkType: soft
 
