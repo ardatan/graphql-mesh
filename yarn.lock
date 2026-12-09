@@ -6457,7 +6457,7 @@ __metadata:
     graphql: "npm:17.1.0"
     graphql-scalars: "npm:^2.0.1"
     tsx: "npm:^4.20.3"
-    unzip-stream: "npm:0.3.4"
+    unzip-stream: "npm:0.3.5"
   languageName: unknown
   linkType: soft
 
@@ -8191,7 +8191,7 @@ __metadata:
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
     typescript: "npm:^7.0.2"
-    unzip-stream: "npm:0.3.4"
+    unzip-stream: "npm:0.3.5"
   languageName: unknown
   linkType: soft
 
@@ -46857,13 +46857,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"unzip-stream@npm:0.3.4":
-  version: 0.3.4
-  resolution: "unzip-stream@npm:0.3.4"
+"unzip-stream@npm:0.3.5":
+  version: 0.3.5
+  resolution: "unzip-stream@npm:0.3.5"
   dependencies:
     binary: "npm:^0.3.0"
     mkdirp: "npm:^0.5.1"
-  checksum: 10c0/fcd2eeb5374c51f4b506af9ad6c0dcf227f47770844c16f096f45eb496a5225c69e7df702264ea7049b5b917221b5730b18c02311c927a4586d933220a430ee4
+  checksum: 10c0/7752b517aa01b302f8b7e4a5caea6fa47bc73275c7909add7be52a0480f5eedfe83efbc458b20934f948ffb610ef09033104f4be9dabedebf1e05abc309993cd
   languageName: node
   linkType: hard
 
