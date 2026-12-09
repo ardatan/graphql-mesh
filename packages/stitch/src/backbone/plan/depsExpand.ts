@@ -35,6 +35,10 @@ export function expandFieldDependencies(
   const seen = new Set(fieldNodes.map(fieldNodeKey));
   const queue = [...fieldNodes];
   const responseKeys = new Set(fieldNodes.map(f => f.alias?.value ?? f.name.value));
+  // Reuse the first isolated alias for the same original dependency within this
+  // expansion so two owners requiring the same conflicting dep do not stamp a
+  // second alias onto the root selection.
+  const isolatedByDepKey = new Map<string, FieldNode>();
 
   while (queue.length) {
     const field = queue.shift()!;
@@ -54,7 +58,14 @@ export function expandFieldDependencies(
       // including composite required selections whose args differ from the
       // client field (profile(lang:"tr") vs profile(lang:"en")).
       if (conflict) {
-        toAdd = isolateResolveToDepAgainstSelection(planCtx, typeName, toAdd, responseKeys);
+        const depKey = fieldNodeKey(dep);
+        const cached = isolatedByDepKey.get(depKey);
+        if (cached) {
+          toAdd = cached;
+        } else {
+          toAdd = isolateResolveToDepAgainstSelection(planCtx, typeName, toAdd, responseKeys);
+          isolatedByDepKey.set(depKey, toAdd);
+        }
       }
       const key = fieldNodeKey(toAdd);
       if (seen.has(key)) {

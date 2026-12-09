@@ -1,23 +1,26 @@
+import type { planMergedTypeFollowUps } from './entity/followUps.js';
+import type { planLocalFieldIsland } from './local/island.js';
+import type { planLocalFieldIslands } from './local/islands.js';
+
 /**
  * Recursive planner entry points wired once by {@link wireNestedPlanners}.
  * Call sites go through this bag so entity and local modules do not import
- * each other (avoids the followUps ↔ islands ↔ continue cycle).
+ * each other (avoids the followUps <-> islands <-> continue cycle).
  *
- * Signatures match the planner exports; `any` keeps this module free of
- * importing those planners (which would recreate the cycle).
+ * Type-only imports keep signatures checked without a runtime import cycle.
  */
 export const nestedPlanners: {
-  planMergedTypeFollowUps: (...args: any[]) => any;
-  planLocalFieldIsland: (...args: any[]) => any;
-  planLocalFieldIslands: (...args: any[]) => any;
+  planMergedTypeFollowUps: typeof planMergedTypeFollowUps;
+  planLocalFieldIsland: typeof planLocalFieldIsland;
+  planLocalFieldIslands: typeof planLocalFieldIslands;
 } = {
-  planMergedTypeFollowUps: () => {
+  planMergedTypeFollowUps: (() => {
     throw new Error('nestedPlanners.planMergedTypeFollowUps used before wireNestedPlanners()');
-  },
-  planLocalFieldIsland: () => {
+  }) as typeof planMergedTypeFollowUps,
+  planLocalFieldIsland: (() => {
     throw new Error('nestedPlanners.planLocalFieldIsland used before wireNestedPlanners()');
-  },
-  planLocalFieldIslands: () => {
+  }) as typeof planLocalFieldIsland,
+  planLocalFieldIslands: (() => {
     throw new Error('nestedPlanners.planLocalFieldIslands used before wireNestedPlanners()');
-  },
+  }) as typeof planLocalFieldIslands,
 };

@@ -1,6 +1,5 @@
 import type { FieldNode } from 'graphql';
 import { getDefinedRootType } from '@graphql-tools/utils';
-import '../wireNestedPlanners.js';
 import { buildPlanSchedule, collectExecutableHops, planHasCondition } from '../../planSchedule.js';
 import { preparePlanDocuments } from '../../preparePlanDocuments.js';
 import {

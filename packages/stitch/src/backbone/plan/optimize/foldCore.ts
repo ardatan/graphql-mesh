@@ -60,35 +60,49 @@ export function expandFoldableToEntityFetches(hop: FoldableEntityHop): EntityFet
 export function attachContextArgumentsToPlan(
   node: StitchPlanNode,
   planCtx: PlanCtx,
-  variableCounter: { n: number } = { n: 0 },
 ): StitchPlanNode {
-  const schema = planCtx.schema;
   const operation = planCtx.operation;
-  const stitchingInfo = planCtx.stitchingInfo;
-  const rootType = getDefinedRootType(schema, operation.operation);
   const reservedVariableNames = new Set(
     (operation.variableDefinitions ?? []).map(d => d.variable.name.value),
   );
   const attachCtx = {
     operation,
-    rootType,
+    rootType: getDefinedRootType(planCtx.schema, operation.operation),
     fragments: planCtx.fragments,
     reservedVariableNames,
   };
+  return attachContextArgumentsToPlanRec(node, planCtx, { n: 0 }, attachCtx);
+}
+
+function attachContextArgumentsToPlanRec(
+  node: StitchPlanNode,
+  planCtx: PlanCtx,
+  variableCounter: { n: number },
+  attachCtx: {
+    operation: typeof planCtx.operation;
+    rootType: ReturnType<typeof getDefinedRootType>;
+    fragments: typeof planCtx.fragments;
+    reservedVariableNames: Set<string>;
+  },
+): StitchPlanNode {
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
     return {
       kind: node.kind,
-      nodes: node.nodes.map(n => attachContextArgumentsToPlan(n, planCtx, variableCounter)),
+      nodes: node.nodes.map(n =>
+        attachContextArgumentsToPlanRec(n, planCtx, variableCounter, attachCtx),
+      ),
     };
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause
-        ? attachContextArgumentsToPlan(node.ifClause, planCtx, variableCounter)
+        ? attachContextArgumentsToPlanRec(node.ifClause, planCtx, variableCounter, attachCtx)
         : undefined,
       elseClause: node.elseClause
-        ? attachContextArgumentsToPlan(node.elseClause, planCtx, variableCounter)
+        ? attachContextArgumentsToPlanRec(node.elseClause, planCtx, variableCounter, attachCtx)
         : undefined,
     };
   }
@@ -100,7 +114,12 @@ export function attachContextArgumentsToPlan(
     return node.continue
       ? {
           ...node,
-          continue: attachContextArgumentsToPlan(node.continue, planCtx, variableCounter),
+          continue: attachContextArgumentsToPlanRec(
+            node.continue,
+            planCtx,
+            variableCounter,
+            attachCtx,
+          ),
         }
       : node;
   }
@@ -109,7 +128,12 @@ export function attachContextArgumentsToPlan(
       return node.continue
         ? {
             ...node,
-            continue: attachContextArgumentsToPlan(node.continue, planCtx, variableCounter),
+            continue: attachContextArgumentsToPlanRec(
+              node.continue,
+              planCtx,
+              variableCounter,
+              attachCtx,
+            ),
           }
         : node;
     }

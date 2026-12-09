@@ -1,4 +1,4 @@
-import { Kind, type GraphQLSchema } from 'graphql';
+import { Kind, OperationTypeNode, type GraphQLSchema } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { orRunIf } from '../../runIf.js';
 import type { StitchPlanNode } from '../../types.js';
@@ -44,7 +44,7 @@ export function optimizeStitchPlanForTest(
     planVars: Object.create(null),
     operation: {
       kind: Kind.OPERATION_DEFINITION,
-      operation: 'query',
+      operation: OperationTypeNode.QUERY,
       selectionSet: { kind: Kind.SELECTION_SET, selections: [] },
     },
     fragments: Object.create(null),
