@@ -14,7 +14,6 @@ import type { GatewayRuntime } from '@graphql-hive/gateway-runtime';
 import { filterSchema, getDirective, MapperKind, mapSchema } from '@graphql-tools/utils';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
-import { MESH_COMPAT_OVERRIDES } from './federation-compat-mesh-overrides.js';
 
 describe('Federation Compatibility', () => {
   const auditRouter = createRouter();
@@ -161,12 +160,9 @@ describe('Federation Compatibility', () => {
             data: result.data ?? null,
             errors: !!result.errors?.length,
           };
-
-          const override = MESH_COMPAT_OVERRIDES[supergraphName]?.[i];
           const expected = {
-            data: override?.data !== undefined ? override.data : (test.expected.data ?? null),
-            errors:
-              override?.errors !== undefined ? override.errors : (test.expected.errors ?? false),
+            data: test.expected.data ?? null,
+            errors: test.expected.errors ?? false,
           };
 
           try {

@@ -1133,9 +1133,292 @@ function shallowMergedNestedSelections(
   return selectionSetOf(next);
 }
 
+function isSkipOrIncludeDirective(d: DirectiveNode): boolean {
+  return d.name.value === 'skip' || d.name.value === 'include';
+}
+
+/**
+ * Move `@skip`/`@include` from a field onto an inline fragment wrap so two
+ * independently gated occurrences of the same response key can coexist as
+ * separate scopes (GraphQL OR). Optional type condition keeps concrete arms
+ * valid under abstract parents.
+ */
+function wrapFieldWithSkipIncludeGates(
+  field: FieldNode,
+  typeConditionName?: string,
+): SelectionNode {
+  const gates = (field.directives ?? []).filter(isSkipOrIncludeDirective);
+  if (!gates.length) {
+    return field;
+  }
+  const nonGates = (field.directives ?? []).filter(d => !isSkipOrIncludeDirective(d));
+  return {
+    kind: Kind.INLINE_FRAGMENT,
+    typeCondition: typeConditionName
+      ? {
+          kind: Kind.NAMED_TYPE,
+          name: { kind: Kind.NAME, value: typeConditionName },
+        }
+      : undefined,
+    directives: gates,
+    selectionSet: selectionSetOf([
+      {
+        ...field,
+        directives: nonGates.length ? nonGates : undefined,
+      },
+    ]),
+  };
+}
+
+/**
+ * Response keys still occupied after gated leaves are rewritten into inline
+ * fragments (`availableNames` drops the plain key so a later sibling can wrap).
+ * Walks shallow wrap contents so `__mesh_rss_*` isolation sees them.
+ */
+function collectOccupiedResponseKeys(
+  available: readonly SelectionNode[],
+  availableNames: ReadonlyMap<string, number>,
+): Set<string> {
+  const occupied = new Set(availableNames.keys());
+  for (const sel of available) {
+    if (sel.kind === Kind.FIELD) {
+      occupied.add(sel.alias?.value ?? sel.name.value);
+      continue;
+    }
+    if (sel.kind !== Kind.INLINE_FRAGMENT) {
+      continue;
+    }
+    for (const nested of sel.selectionSet.selections) {
+      if (nested.kind === Kind.FIELD) {
+        occupied.add(nested.alias?.value ?? nested.name.value);
+      }
+    }
+  }
+  return occupied;
+}
+
+/** First field (plain or inside a gated wrap) that claims `responseKey`. */
+function findFieldOccupyingResponseKey(
+  available: readonly SelectionNode[],
+  responseKey: string,
+): FieldNode | undefined {
+  for (const sel of available) {
+    if (sel.kind === Kind.FIELD) {
+      if ((sel.alias?.value ?? sel.name.value) === responseKey) {
+        return sel;
+      }
+      continue;
+    }
+    if (sel.kind !== Kind.INLINE_FRAGMENT) {
+      continue;
+    }
+    for (const nested of sel.selectionSet.selections) {
+      if (
+        nested.kind === Kind.FIELD &&
+        (nested.alias?.value ?? nested.name.value) === responseKey
+      ) {
+        return nested;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Gated wrap (`... on T @include/@skip { field }`) that already claims
+ * `responseKey`. Gates live on the fragment after leaf rewriting.
+ */
+function findGatedWrapOccupyingResponseKey(
+  available: readonly SelectionNode[],
+  responseKey: string,
+): { wrap: InlineFragmentNode; field: FieldNode } | undefined {
+  for (const sel of available) {
+    if (sel.kind !== Kind.INLINE_FRAGMENT) {
+      continue;
+    }
+    const gates = (sel.directives ?? []).filter(isSkipOrIncludeDirective);
+    if (!gates.length) {
+      continue;
+    }
+    for (const nested of sel.selectionSet.selections) {
+      if (
+        nested.kind === Kind.FIELD &&
+        (nested.alias?.value ?? nested.name.value) === responseKey
+      ) {
+        return { wrap: sel, field: nested };
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Collect `@skip`/`@include` only. Spread→inline rewrites must not copy
+ * FRAGMENT_SPREAD-only directives onto INLINE_FRAGMENT (subgraph validation).
+ */
+function skipIncludeDirectives(
+  ...groups: Array<readonly DirectiveNode[] | undefined>
+): DirectiveNode[] | undefined {
+  const out: DirectiveNode[] = [];
+  for (const group of groups) {
+    for (const d of group ?? []) {
+      if (isSkipOrIncludeDirective(d)) {
+        out.push(d);
+      }
+    }
+  }
+  return out.length ? out : undefined;
+}
+
+/**
+ * Same gate + field identity already wrapped: merge child selections into that
+ * wrap instead of dropping the later occurrence (`{ id }` then `{ lang }`).
+ * Returns true when a matching wrap was found (and updated in place).
+ * Do not merge into a narrower type condition than `typeName` (e.g. Book wrap
+ * must not absorb an interface-level Node.profile).
+ */
+function mergeFieldIntoMatchingGatedWrap(
+  available: SelectionNode[],
+  field: FieldNode,
+  typeName: string,
+): boolean {
+  const responseKey = field.alias?.value ?? field.name.value;
+  const selGates = (field.directives ?? []).filter(isSkipOrIncludeDirective);
+  const selGateId = directivesIdentity(selGates);
+  const selKey = fieldNodeKey(field);
+  const ungatedIncoming: FieldNode = {
+    ...field,
+    directives: (() => {
+      const nonGates = (field.directives ?? []).filter(d => !isSkipOrIncludeDirective(d));
+      return nonGates.length ? nonGates : undefined;
+    })(),
+  };
+  for (let i = 0; i < available.length; i++) {
+    const wrap = available[i]!;
+    if (wrap.kind !== Kind.INLINE_FRAGMENT) {
+      continue;
+    }
+    const wrapCond = wrap.typeCondition?.name.value;
+    if (wrapCond != null && wrapCond !== typeName) {
+      continue;
+    }
+    const wrapGates = (wrap.directives ?? []).filter(isSkipOrIncludeDirective);
+    if (directivesIdentity(wrapGates) !== selGateId) {
+      continue;
+    }
+    const nested = [...wrap.selectionSet.selections];
+    for (let j = 0; j < nested.length; j++) {
+      const n = nested[j]!;
+      if (
+        n.kind !== Kind.FIELD ||
+        (n.alias?.value ?? n.name.value) !== responseKey ||
+        fieldNodeKey(n) !== selKey
+      ) {
+        continue;
+      }
+      // Nested field may still carry its own @include/@skip (e.g. Book@$a {
+      // profile@$b { id } }). Merging incoming@$a { lang } into that profile
+      // would AND $b onto lang — skip when $a && !$b. Only merge when the
+      // nested field has no extra gate, or the same gate as the incoming field.
+      const nestedGates = (n.directives ?? []).filter(isSkipOrIncludeDirective);
+      if (nestedGates.length && directivesIdentity(nestedGates) !== selGateId) {
+        continue;
+      }
+      nested[j] = mergeFieldNodes(n, ungatedIncoming);
+      available[i] = {
+        ...wrap,
+        selectionSet: selectionSetOf(nested),
+      };
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Merge two field nodes that share a response key (union nested selections). */
+/**
+ * Find a typed inline fragment in `set`, including under enclosing abstract
+ * arms (`... on Action { ... on OnlyA { … } }` vs a top-level OnlyA stub).
+ */
+function findTypedInlineFragment(
+  set: SelectionSetNode,
+  typeName: string,
+): InlineFragmentNode | undefined {
+  for (const m of set.selections) {
+    if (m.kind === Kind.INLINE_FRAGMENT && m.typeCondition?.name.value === typeName) {
+      return m;
+    }
+  }
+  for (const m of set.selections) {
+    if (m.kind === Kind.INLINE_FRAGMENT && m.selectionSet) {
+      const nested = findTypedInlineFragment(m.selectionSet, typeName);
+      if (nested) {
+        return nested;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * True when `extra` selects non-__typename fields under a typed inline fragment
+ * that `base` only carries as a typename stub (exclusive shareable prune).
+ * Merging those would undo intersection-null and leak exclusive values.
+ * Compares across enclosing fragment scopes so
+ * `{ ... on Action { ... on OnlyA { tag } } }` still matches a client
+ * `... on OnlyA { __typename }` stub.
+ */
+function expandsTypenameOnlyArms(base: FieldNode, extra: FieldNode): boolean {
+  if (!base.selectionSet || !extra.selectionSet) {
+    return false;
+  }
+  const expandsSet = (baseSet: SelectionSetNode, extraSet: SelectionSetNode): boolean => {
+    for (const sel of extraSet.selections) {
+      if (sel.kind === Kind.INLINE_FRAGMENT && sel.typeCondition) {
+        const cond = sel.typeCondition.name.value;
+        const baseFrag = findTypedInlineFragment(baseSet, cond);
+        if (baseFrag?.selectionSet) {
+          const baseOnlyTypename = baseFrag.selectionSet.selections.every(
+            s => s.kind === Kind.FIELD && s.name.value === '__typename' && !s.alias,
+          );
+          const extraHasMore = sel.selectionSet.selections.some(
+            s => !(s.kind === Kind.FIELD && s.name.value === '__typename' && !s.alias),
+          );
+          if (baseOnlyTypename && extraHasMore) {
+            return true;
+          }
+          if (expandsSet(baseFrag.selectionSet, sel.selectionSet)) {
+            return true;
+          }
+        } else if (expandsSet(baseSet, sel.selectionSet)) {
+          // Enclosing abstract arm in `extra` with no peer in `base` — compare
+          // its nested concrete selections against this baseSet.
+          return true;
+        }
+        continue;
+      }
+      if (sel.kind === Kind.FIELD && sel.selectionSet) {
+        const responseKey = sel.alias?.value ?? sel.name.value;
+        const baseField = baseSet.selections.find(
+          (m): m is FieldNode =>
+            m.kind === Kind.FIELD && (m.alias?.value ?? m.name.value) === responseKey,
+        );
+        if (baseField?.selectionSet && expandsSet(baseField.selectionSet, sel.selectionSet)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  return expandsSet(base.selectionSet, extra.selectionSet);
+}
+
 function mergeFieldNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
   if (!incoming.selectionSet) {
+    // Prefer the existing leaf when both are leaves. Independently gated
+    // occurrences must not reach here as a single merge — callers wrap them
+    // into separate gated inline fragments (true OR) instead of stripping
+    // gates (unconditional fetch when both are false).
     return existing.selectionSet ? existing : incoming;
   }
   if (!existing.selectionSet) {
@@ -1144,9 +1427,33 @@ function mergeFieldNodes(existing: FieldNode, incoming: FieldNode): FieldNode {
   const merged: SelectionNode[] = [];
   const push = (sel: SelectionNode) => {
     if (sel.kind === Kind.FIELD) {
-      // Keep independently gated siblings (`@include` / `@skip`) separate —
-      // response-key-only merge would drop the weaker field's directives.
-      const key = `${sel.alias?.value ?? sel.name.value}:${directivesIdentity(sel.directives)}`;
+      const responseKey = sel.alias?.value ?? sel.name.value;
+      const selGates = (sel.directives ?? []).filter(isSkipOrIncludeDirective);
+      const selGateId = directivesIdentity(selGates);
+      // Same response key + different skip/include → wrap both so they stay
+      // as sibling gated fragments (OR). Duplicate response-key fields are
+      // invalid GraphQL; stripping gates would over-fetch when both are false.
+      const conflictIdx = merged.findIndex(m => {
+        if (m.kind !== Kind.FIELD) {
+          return false;
+        }
+        if ((m.alias?.value ?? m.name.value) !== responseKey) {
+          return false;
+        }
+        const prevGates = (m.directives ?? []).filter(isSkipOrIncludeDirective);
+        return (
+          directivesIdentity(prevGates) !== selGateId &&
+          (prevGates.length > 0 || selGates.length > 0)
+        );
+      });
+      if (conflictIdx >= 0) {
+        const prev = merged[conflictIdx] as FieldNode;
+        merged[conflictIdx] = wrapFieldWithSkipIncludeGates(prev);
+        merged.push(wrapFieldWithSkipIncludeGates(sel));
+        return;
+      }
+      // Keep independently gated siblings with identical gate sets merged.
+      const key = `${responseKey}:${directivesIdentity(sel.directives)}`;
       const idx = merged.findIndex(
         m =>
           m.kind === Kind.FIELD &&
@@ -1316,9 +1623,13 @@ function expandAbstractSelectionsForSubschema(
   gatewaySchema: GraphQLSchema,
   providedFieldNames?: ReadonlySet<string>,
   providesOrigin?: ProvidesOrigin,
+  pathCandidates?: readonly Subschema[],
 ): { available: SelectionNode[]; unavailable: SelectionNode[] } {
   const available: SelectionNode[] = [];
   const unavailable: SelectionNode[] = [];
+  const candidates: readonly Subschema[] =
+    pathCandidates && pathCandidates.length ? pathCandidates : [subschema];
+  const multiCandidate = candidates.length > 1;
 
   const providedForConcrete = (concreteName: string): Set<string> | undefined => {
     const originSS = providesOrigin?.providedSelectionSet;
@@ -1332,12 +1643,45 @@ function expandAbstractSelectionsForSubschema(
     return new Set([...(providedFieldNames ?? []), ...typed]);
   };
 
+  const parentTypeForExclusive =
+    subschema.transformedSchema.getType(parentTypeName) ??
+    subschema.schema.getType(parentTypeName) ??
+    gatewaySchema.getType(parentTypeName);
+  const parentIsUnionForExclusive = isUnionType(parentTypeForExclusive);
+
   const pushConcreteFields = (
     concreteName: string,
     fieldSelections: readonly SelectionNode[],
     /** Preserve occurrence `@skip`/`@include` when expanding abstract parents. */
     gateDirectives?: readonly DirectiveNode[],
   ) => {
+    // Multi-candidate shareable path: exclusive union members stay typename-only.
+    // Interface parents are out of scope for this exclusion (partial-union only).
+    if (
+      multiCandidate &&
+      parentIsUnionForExclusive &&
+      !memberPresentOnAllCandidates(parentTypeName, concreteName, candidates) &&
+      typePresentOnSubschema(subschema, concreteName)
+    ) {
+      const dirs = gateDirectives?.length ? [...gateDirectives] : undefined;
+      available.push({
+        kind: Kind.INLINE_FRAGMENT,
+        typeCondition: {
+          kind: Kind.NAMED_TYPE,
+          name: { kind: Kind.NAME, value: concreteName },
+        },
+        directives: dirs,
+        selectionSet: selectionSetOf([TYPENAME_FIELD]),
+      });
+      return;
+    }
+    if (
+      multiCandidate &&
+      parentIsUnionForExclusive &&
+      !memberPresentOnAllCandidates(parentTypeName, concreteName, candidates)
+    ) {
+      return;
+    }
     const nested = partitionSelectionsForSubschema(
       subschema,
       concreteName,
@@ -1348,6 +1692,7 @@ function expandAbstractSelectionsForSubschema(
       stitchingInfo,
       gatewaySchema,
       providesOrigin,
+      candidates,
     );
     const dirs = gateDirectives?.length ? [...gateDirectives] : undefined;
     if (nested.available.length) {
@@ -1374,7 +1719,36 @@ function expandAbstractSelectionsForSubschema(
     }
   };
 
-  /** Flatten nested interface fragments onto a concrete (Toaster ← WithWarranty). */
+  /**
+   * Re-apply fragment directives after flattening onto a concrete.
+   * Keep ALL directives (include/skip and fragment-only) on a gated inline
+   * fragment wrap — do not stamp include/skip onto fields. Independently
+   * gated occurrences (`@include($a)` vs `@include($b)`) must stay separate
+   * through concrete partitioning so GraphQL can OR them; stamping then
+   * merging by response key either drops a gate or strips both.
+   */
+  const withFragmentGates = (
+    nested: readonly SelectionNode[],
+    gateDirectives: readonly DirectiveNode[] | undefined,
+    concreteName: string,
+  ): SelectionNode[] => {
+    if (!gateDirectives?.length) {
+      return [...nested];
+    }
+    return [
+      {
+        kind: Kind.INLINE_FRAGMENT,
+        typeCondition: {
+          kind: Kind.NAMED_TYPE,
+          name: { kind: Kind.NAME, value: concreteName },
+        },
+        directives: [...gateDirectives],
+        selectionSet: selectionSetOf(nested),
+      },
+    ];
+  };
+
+  /** Flatten nested interface/union fragments onto a concrete (Toaster ← WithWarranty). */
   const flattenOntoConcrete = (
     concreteName: string,
     selections: readonly SelectionNode[],
@@ -1385,8 +1759,15 @@ function expandAbstractSelectionsForSubschema(
         out.push(sel);
       } else if (sel.kind === Kind.INLINE_FRAGMENT) {
         const cond = sel.typeCondition?.name.value;
+        const gates = sel.directives;
         if (!cond || cond === concreteName) {
-          out.push(...flattenOntoConcrete(concreteName, sel.selectionSet.selections));
+          out.push(
+            ...withFragmentGates(
+              flattenOntoConcrete(concreteName, sel.selectionSet.selections),
+              gates,
+              concreteName,
+            ),
+          );
           continue;
         }
         const gwCond = gatewaySchema.getType(cond);
@@ -1398,12 +1779,16 @@ function expandAbstractSelectionsForSubschema(
         ) {
           // Only keep if this concrete implements cond on the subgraph OR the
           // selected fields exist on the concrete locally (union+sibling iface).
+          // Gateway-only interfaces are absent from the subgraph — do not call
+          // getPossibleTypes(undefined) (throws and aborts the whole plan).
           const subConcrete = subschema.transformedSchema.getType(concreteName);
+          const subCond = subschema.transformedSchema.getType(cond);
           if (
             isObjectType(subConcrete) &&
-            (subschema.transformedSchema
-              .getPossibleTypes?.(subschema.transformedSchema.getType(cond) as GraphQLInterfaceType)
-              ?.some(t => t.name === concreteName) ||
+            ((isInterfaceType(subCond) &&
+              subschema.transformedSchema
+                .getPossibleTypes(subCond)
+                .some(t => t.name === concreteName)) ||
               sel.selectionSet.selections.some(
                 s =>
                   s.kind === Kind.FIELD &&
@@ -1411,17 +1796,57 @@ function expandAbstractSelectionsForSubschema(
                     fieldAvailableOnSubschema(subschema, concreteName, s.name.value)),
               ))
           ) {
-            out.push(...flattenOntoConcrete(concreteName, sel.selectionSet.selections));
+            out.push(
+              ...withFragmentGates(
+                flattenOntoConcrete(concreteName, sel.selectionSet.selections),
+                gates,
+                concreteName,
+              ),
+            );
           }
+        } else if (
+          isUnionType(gwCond) &&
+          isObjectType(concrete) &&
+          gwCond.getTypes().some(t => t.name === concreteName)
+        ) {
+          // Nested union condition (e.g. Other under Tagged): keep when the
+          // concrete is a gateway member of that union.
+          out.push(
+            ...withFragmentGates(
+              flattenOntoConcrete(concreteName, sel.selectionSet.selections),
+              gates,
+              concreteName,
+            ),
+          );
         } else if (cond === parentTypeName) {
-          out.push(...flattenOntoConcrete(concreteName, sel.selectionSet.selections));
+          out.push(
+            ...withFragmentGates(
+              flattenOntoConcrete(concreteName, sel.selectionSet.selections),
+              gates,
+              concreteName,
+            ),
+          );
         }
       } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
         const fragment = fragments[sel.name.value];
         if (!fragment) {
           continue;
         }
-        out.push(...flattenOntoConcrete(concreteName, fragment.selectionSet.selections));
+        // Reuse inline-fragment condition handling so a spread on OnlyA does
+        // not leak onto Common when flattening under a shared interface.
+        // Only @skip/@include move onto the synthetic inline (spread-only
+        // directives are illegal on INLINE_FRAGMENT).
+        const gates = skipIncludeDirectives(fragment.directives, sel.directives);
+        out.push(
+          ...flattenOntoConcrete(concreteName, [
+            {
+              kind: Kind.INLINE_FRAGMENT,
+              typeCondition: fragment.typeCondition,
+              directives: gates,
+              selectionSet: fragment.selectionSet,
+            },
+          ]),
+        );
       }
     }
     return out;
@@ -1557,6 +1982,7 @@ function expandAbstractSelectionsForSubschema(
             stitchingInfo,
             gatewaySchema,
             providesOrigin,
+            candidates,
           );
           for (const a of nested.available) {
             available.push(a);
@@ -1607,25 +2033,40 @@ function expandAbstractSelectionsForSubschema(
               }
             }
             if (isInterfaceType(subCond)) {
-              const nested = partitionSelectionsForSubschema(
-                subschema,
-                cond,
-                sel.selectionSet,
-                fragments,
-                planCtx,
-                providedFieldNames,
-                stitchingInfo,
-                gatewaySchema,
-                providesOrigin,
-              );
-              if (nested.available.length) {
-                available.push({
-                  ...sel,
-                  selectionSet: selectionSetOf(nested.available),
-                });
-              }
-              for (const u of nested.unavailable) {
-                unavailable.push(u);
+              // Multi-candidate under a union: expand local implementers onto
+              // concrete union members so exclusive arms stay typename-only.
+              if (multiCandidate) {
+                for (const concrete of subschema.transformedSchema.getPossibleTypes(subCond)) {
+                  if (!parentSub.getTypes().some(t => t.name === concrete.name)) {
+                    continue;
+                  }
+                  const flattened = flattenOntoConcrete(concrete.name, sel.selectionSet.selections);
+                  if (flattened.length) {
+                    pushConcreteFields(concrete.name, flattened, sel.directives);
+                  }
+                }
+              } else {
+                const nested = partitionSelectionsForSubschema(
+                  subschema,
+                  cond,
+                  sel.selectionSet,
+                  fragments,
+                  planCtx,
+                  providedFieldNames,
+                  stitchingInfo,
+                  gatewaySchema,
+                  providesOrigin,
+                  candidates,
+                );
+                if (nested.available.length) {
+                  available.push({
+                    ...sel,
+                    selectionSet: selectionSetOf(nested.available),
+                  });
+                }
+                for (const u of nested.unavailable) {
+                  unavailable.push(u);
+                }
               }
             } else if (!targets.length) {
               unavailable.push(sel);
@@ -1667,18 +2108,28 @@ function expandAbstractSelectionsForSubschema(
         unavailable.push(sel);
         continue;
       }
+      // Keep the parent abstract in scope (union/interface) so named spreads
+      // expand like equivalent inline fragments under that parent.
+      // Only @skip/@include — FRAGMENT_SPREAD-only directives must not land on
+      // INLINE_FRAGMENT (subgraph location validation).
+      const syntheticInline: InlineFragmentNode = {
+        kind: Kind.INLINE_FRAGMENT,
+        typeCondition: fragment.typeCondition,
+        directives: skipIncludeDirectives(fragment.directives, sel.directives),
+        selectionSet: fragment.selectionSet,
+      };
       const expanded = expandAbstractSelectionsForSubschema(
         subschema,
-        fragment.typeCondition.name.value,
-        fragment.selectionSet,
+        parentTypeName,
+        selectionSetOf([syntheticInline]),
         fragments,
         planCtx,
         stitchingInfo,
         gatewaySchema,
         providedFieldNames,
         providesOrigin,
+        candidates,
       );
-      // Re-home under parent: concrete fragments stay; fields wrap in condition.
       for (const a of expanded.available) {
         available.push(a);
       }
@@ -1878,8 +2329,270 @@ function getNestedProvidesSelectionSet(
 }
 
 /**
+ * Entity-keyed merge info (has @key / entryPoints). Value types that are only
+ * `@shareable` across subgraphs must not re-expand path candidates — that would
+ * wrongly strip exclusives on simple `partial-union`.
+ */
+function isEntityMergedType(merged: StitchingInfo['mergedTypes'][string] | undefined): boolean {
+  if (merged == null) {
+    return false;
+  }
+  return (merged.selectionSets?.size ?? 0) > 0 || (merged.entryPointSelectionSets?.size ?? 0) > 0;
+}
+
+/**
+ * Whether `source` can supply the entity key required to hop to `target`
+ * (same test the delegation planner uses for proxiable targets).
+ */
+function sourceCanSupplyTargetEntityKey(
+  merged: NonNullable<StitchingInfo['mergedTypes'][string]>,
+  source: Subschema,
+  target: Subschema,
+): boolean {
+  const entrySels = merged.entryPointSelectionSets?.get(target);
+  if (entrySels != null && entrySels.length > 0) {
+    return entrySels.some(ss =>
+      sourceCanSupplyTargetSelectionSet(merged.typeName, source, target, ss),
+    );
+  }
+  const selectionSet = merged.selectionSets.get(target);
+  if (selectionSet == null) {
+    return true;
+  }
+  return sourceCanSupplyTargetSelectionSet(merged.typeName, source, target, selectionSet);
+}
+
+/**
+ * Whether `source` can supply the fields in `selectionSet` for a hop whose
+ * typed arms are evaluated against the *target* entity type (lookup key), then
+ * checked as plain fields on the source.
+ */
+function sourceCanSupplyTargetSelectionSet(
+  typeName: string,
+  source: Subschema,
+  target: Subschema,
+  selectionSet: SelectionSetNode,
+): boolean {
+  const sourceType = source.transformedSchema.getType(typeName) ?? source.schema.getType(typeName);
+  const targetType = target.transformedSchema.getType(typeName) ?? target.schema.getType(typeName);
+  if (
+    sourceType == null ||
+    targetType == null ||
+    (!isObjectType(sourceType) && !isInterfaceType(sourceType) && !isUnionType(sourceType)) ||
+    (!isObjectType(targetType) && !isInterfaceType(targetType) && !isUnionType(targetType))
+  ) {
+    return false;
+  }
+  return hopSelectionSetAvailable(sourceType, targetType, selectionSet);
+}
+
+function typeConditionAppliesToComposite(
+  type: GraphQLObjectType | GraphQLInterfaceType | GraphQLUnionType,
+  typeConditionName: string,
+): boolean {
+  if (type.name === typeConditionName) {
+    return true;
+  }
+  if (isObjectType(type)) {
+    return type.getInterfaces().some(i => i.name === typeConditionName);
+  }
+  if (isInterfaceType(type)) {
+    return false;
+  }
+  if (isUnionType(type)) {
+    return type.getTypes().some(t => t.name === typeConditionName);
+  }
+  return false;
+}
+
+function fieldMapForComposite(
+  type: GraphQLObjectType | GraphQLInterfaceType | GraphQLUnionType,
+): Record<string, { type: GraphQLOutputType }> {
+  if (isUnionType(type)) {
+    return Object.assign(Object.create(null), ...type.getTypes().map(member => member.getFields()));
+  }
+  return type.getFields();
+}
+
+/**
+ * Target decides which typed key arms apply; source must supply those fields.
+ */
+function hopSelectionSetAvailable(
+  sourceType: GraphQLObjectType | GraphQLInterfaceType | GraphQLUnionType,
+  targetType: GraphQLObjectType | GraphQLInterfaceType | GraphQLUnionType,
+  selectionSet: SelectionSetNode,
+): boolean {
+  const sourceFields = fieldMapForComposite(sourceType);
+  for (const selection of selectionSet.selections) {
+    if (selection.kind === Kind.FIELD) {
+      const field = sourceFields[selection.name.value];
+      if (field == null) {
+        return false;
+      }
+      if (selection.selectionSet != null) {
+        const sourceNested = getNamedType(field.type);
+        if (
+          !isObjectType(sourceNested) &&
+          !isInterfaceType(sourceNested) &&
+          !isUnionType(sourceNested)
+        ) {
+          return false;
+        }
+        // Target decides which nested type-condition arms apply; source must
+        // supply the required fields on its own return type.
+        const targetField = fieldMapForComposite(targetType)[selection.name.value];
+        if (targetField == null) {
+          return false;
+        }
+        const targetNested = getNamedType(targetField.type);
+        if (
+          !isObjectType(targetNested) &&
+          !isInterfaceType(targetNested) &&
+          !isUnionType(targetNested)
+        ) {
+          return false;
+        }
+        if (!hopSelectionSetAvailable(sourceNested, targetNested, selection.selectionSet)) {
+          return false;
+        }
+      }
+    } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+      const condName = selection.typeCondition?.name.value;
+      if (condName == null || typeConditionAppliesToComposite(targetType, condName)) {
+        // Arm required by the target: source must supply its fields as if
+        // unconditioned on the source entity type.
+        if (!hopSelectionSetAvailable(sourceType, targetType, selection.selectionSet)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+function subschemaDefinesTypeField(
+  subschema: Subschema,
+  typeName: string,
+  fieldName: string,
+): boolean {
+  const t = subschema.transformedSchema.getType(typeName) ?? subschema.schema.getType(typeName);
+  if (isObjectType(t) || isInterfaceType(t)) {
+    return t.getFields()[fieldName] != null;
+  }
+  return false;
+}
+
+/**
+ * Refine shareable-path candidates while descending `parentType.fieldName`.
+ *
+ * - Non-entity parents: keep `prev` narrowed to schemas that define the field
+ *   (protects simple partial-union; do not re-expand).
+ * - `uniqueFields`: keep locally resolvable incoming candidates; collapse to
+ *   the registered owner only when no local candidate supplies the field.
+ * - `nonUniqueFields` under an entity: re-expand to every shareable owner
+ *   reachable from `prev` via continue-here or `_entities` targets that the
+ *   source can key (q0/q1 `Container.wrapper` / `Wrapper.actions` → {A,B}).
+ */
+function refinePathCandidates(
+  stitchingInfo: StitchingInfo,
+  parentTypeName: string,
+  fieldName: string,
+  prev: readonly Subschema[],
+): Subschema[] {
+  const merged = stitchingInfo.mergedTypes[parentTypeName];
+  if (!isEntityMergedType(merged)) {
+    if (!prev.length) {
+      return [];
+    }
+    const withField = prev.filter(s => subschemaDefinesTypeField(s, parentTypeName, fieldName));
+    return withField.length ? withField : [...prev];
+  }
+  const unique = merged.uniqueFields[fieldName];
+  if (unique) {
+    const local = prev.filter(s => subschemaDefinesTypeField(s, parentTypeName, fieldName));
+    if (local.length) {
+      return local;
+    }
+    return [unique];
+  }
+  const nonUnique = merged.nonUniqueFields[fieldName];
+  if (!nonUnique?.length) {
+    return prev.length ? [...prev] : [];
+  }
+  const next = new Set<Subschema>();
+  for (const source of prev) {
+    // Keep local resolvers even when they are absent from nonUniqueFields
+    // (no merge config on that subgraph).
+    if (
+      nonUnique.includes(source) ||
+      subschemaDefinesTypeField(source, parentTypeName, fieldName)
+    ) {
+      next.add(source);
+    }
+    for (const target of merged.targetSubschemas.get(source) ?? []) {
+      if (nonUnique.includes(target) && sourceCanSupplyTargetEntityKey(merged, source, target)) {
+        next.add(target);
+      }
+    }
+  }
+  if (next.size) {
+    return [...next];
+  }
+  // No prior candidates (e.g. empty seed): fall back to all shareable owners.
+  return [...nonUnique];
+}
+
+function typePresentOnSubschema(subschema: Subschema, typeName: string): boolean {
+  return (
+    subschema.transformedSchema.getType(typeName) != null ||
+    subschema.schema.getType(typeName) != null
+  );
+}
+
+/**
+ * True when `memberName` is a possible type of abstract parent `parentTypeName`
+ * on this subgraph (union member or interface implementer). Falls back to
+ * type presence when the parent is not abstract here.
+ */
+function memberPresentUnderParentOnSubschema(
+  subschema: Subschema,
+  parentTypeName: string,
+  memberName: string,
+): boolean {
+  const parent =
+    subschema.transformedSchema.getType(parentTypeName) ?? subschema.schema.getType(parentTypeName);
+  if (isUnionType(parent)) {
+    return parent.getTypes().some(t => t.name === memberName);
+  }
+  if (isInterfaceType(parent)) {
+    return subschema.transformedSchema.getPossibleTypes(parent).some(t => t.name === memberName);
+  }
+  return typePresentOnSubschema(subschema, memberName);
+}
+
+/**
+ * True when every path candidate lists `memberName` under the named parent
+ * abstract type (not merely that the type exists somewhere on the SDL).
+ */
+function memberPresentOnAllCandidates(
+  parentTypeName: string,
+  memberName: string,
+  candidates: readonly Subschema[],
+): boolean {
+  return (
+    candidates.length > 0 &&
+    candidates.every(s => memberPresentUnderParentOnSubschema(s, parentTypeName, memberName))
+  );
+}
+
+/**
  * Split a selection set into fields available on `subschema` vs the rest.
  * Used when building a root/entity Fetch for one subgraph.
+ *
+ * `pathCandidates` tracks subgraphs that can still resolve the current
+ * entity-representable shareable path. When more than one candidate remains at
+ * a union, exclusive member field selections are omitted (typename-only) so
+ * clients see null for unsafe exclusive fields.
  */
 function partitionSelectionsForSubschema(
   subschema: Subschema,
@@ -1892,9 +2605,13 @@ function partitionSelectionsForSubschema(
   /** Gateway schema - needed to resolve nested return types for @provides fields absent from the subgraph SDL. */
   gatewaySchema?: GraphQLSchema,
   providesOrigin?: ProvidesOrigin,
+  pathCandidates?: readonly Subschema[],
 ): { available: SelectionNode[]; unavailable: SelectionNode[] } {
   const available: SelectionNode[] = [];
   const unavailable: SelectionNode[] = [];
+  const candidates: readonly Subschema[] =
+    pathCandidates && pathCandidates.length ? pathCandidates : [subschema];
+  const multiCandidate = candidates.length > 1;
   // Resolve the provides selection set for this origin (root lookup or nested subtree).
   const originSelectionSet =
     providesOrigin?.providedSelectionSet ??
@@ -1941,7 +2658,56 @@ function partitionSelectionsForSubschema(
   };
 
   const availableNames = new Map<string, number>();
-  const pushAvailable = (sel: SelectionNode) => {
+  /** Fields injected as requiredSelectionSet / key deps (not client selections). */
+  const depOriginFields = new WeakSet<FieldNode>();
+  /**
+   * After isolate merges every same-key owner's nested children, drop fields
+   * this subschema cannot fetch (e.g. Profile.foreignChild) so the aliased
+   * selection stays valid for the outbound root document.
+   */
+  const refineMergedDepForReturnType = (merged: FieldNode, returnTypeName: string): FieldNode => {
+    if (!merged.selectionSet) {
+      return merged;
+    }
+    const nested = partitionSelectionsForSubschema(
+      subschema,
+      returnTypeName,
+      merged.selectionSet,
+      fragments,
+      planCtx,
+      providedFieldNames,
+      stitchingInfo,
+      gatewaySchema,
+      undefined,
+      [subschema],
+    );
+    if (!nested.available.length) {
+      return { ...merged, selectionSet: undefined };
+    }
+    return {
+      ...merged,
+      selectionSet: ensureTypename(selectionSetOf(nested.available)),
+    };
+  };
+  const refineMergedDepField = (merged: FieldNode): FieldNode => {
+    if (!merged.selectionSet) {
+      return merged;
+    }
+    const rawParent = subschema.schema.getType(typeName);
+    const rawField =
+      rawParent && 'getFields' in rawParent
+        ? (rawParent as GraphQLObjectType).getFields()[merged.name.value]
+        : undefined;
+    if (!rawField) {
+      return merged;
+    }
+    const ret = getNamedType(rawField.type);
+    if (!ret || (!isObjectType(ret) && !isAbstractType(ret))) {
+      return merged;
+    }
+    return refineMergedDepForReturnType(merged, ret.name);
+  };
+  const pushAvailable = (sel: SelectionNode, asDep = false) => {
     if (sel.kind === Kind.FIELD) {
       const key = sel.alias?.value ?? sel.name.value;
       const idx = availableNames.get(key);
@@ -1954,27 +2720,128 @@ function partitionSelectionsForSubschema(
           // selection as the client-facing key. Merging by response key alone
           // would retain the dependency's args.
           if (stitchingInfo && fieldNodeKey(prev) !== fieldNodeKey(sel)) {
-            const occupied = new Set(availableNames.keys());
+            const occupied = collectOccupiedResponseKeys(available, availableNames);
             const isolated = isolateResolveToDepAgainstSelection(
               stitchingInfo,
               planCtx,
               typeName,
               prev,
               occupied,
+              refineMergedDepField,
+            );
+            available[idx] = sel;
+            if (asDep) {
+              depOriginFields.add(sel);
+            }
+            const aliasKey = isolated.alias?.value ?? isolated.name.value;
+            availableNames.set(aliasKey, available.length);
+            available.push(isolated);
+            depOriginFields.add(isolated);
+            return;
+          }
+          // Independently gated leaves (`@include($a)` vs `@include($b)`):
+          // wrap each so they coexist as gated scopes (OR). Merging into one
+          // field would strip gates and execute when both are false.
+          // Drop the plain key from availableNames so a later wrap can land,
+          // but collectOccupiedResponseKeys still sees the nested fields so a
+          // requiredSelectionSet dep with different args isolates under
+          // __mesh_rss_* instead of reclaiming `profile`.
+          const prevGates = (prev.directives ?? []).filter(isSkipOrIncludeDirective);
+          const selGates = (sel.directives ?? []).filter(isSkipOrIncludeDirective);
+          if (
+            directivesIdentity(prevGates) !== directivesIdentity(selGates) &&
+            (prevGates.length > 0 || selGates.length > 0)
+          ) {
+            availableNames.delete(key);
+            available[idx] = wrapFieldWithSkipIncludeGates(prev, typeName);
+            available.push(wrapFieldWithSkipIncludeGates(sel, typeName));
+            return;
+          }
+          // Dep inserted first (author before action): a later client selection
+          // that only has exclusive typename stubs must not merge into the dep
+          // and retain OnlyA.tag on the client-facing key — isolate the dep.
+          if (
+            stitchingInfo &&
+            !asDep &&
+            depOriginFields.has(prev) &&
+            expandsTypenameOnlyArms(sel, prev)
+          ) {
+            const occupied = collectOccupiedResponseKeys(available, availableNames);
+            const isolated = isolateResolveToDepAgainstSelection(
+              stitchingInfo,
+              planCtx,
+              typeName,
+              prev,
+              occupied,
+              refineMergedDepField,
             );
             available[idx] = sel;
             const aliasKey = isolated.alias?.value ?? isolated.name.value;
             availableNames.set(aliasKey, available.length);
             available.push(isolated);
+            depOriginFields.add(isolated);
             return;
           }
-          available[idx] = mergeFieldNodes(prev, sel);
+          const merged = mergeFieldNodes(prev, sel);
+          available[idx] = merged;
+          if (asDep || depOriginFields.has(prev)) {
+            depOriginFields.add(merged);
+          }
         }
         return;
+      }
+      // Plain key absent from availableNames, but gated wraps may still claim
+      // it (after independently gated leaves were rewritten). Isolate deps with
+      // different args; keep a later occurrence with the same field identity
+      // but a different gate (`$a`/`$b` wraps must not drop `$c`).
+      const wrapOcc = findGatedWrapOccupyingResponseKey(available, key);
+      const wrapField = wrapOcc?.field ?? findFieldOccupyingResponseKey(available, key);
+      if (wrapField) {
+        if (stitchingInfo && fieldNodeKey(wrapField) !== fieldNodeKey(sel)) {
+          const occupied = collectOccupiedResponseKeys(available, availableNames);
+          const isolated = isolateResolveToDepAgainstSelection(
+            stitchingInfo,
+            planCtx,
+            typeName,
+            sel,
+            occupied,
+            refineMergedDepField,
+          );
+          const aliasKey = isolated.alias?.value ?? isolated.name.value;
+          availableNames.set(aliasKey, available.length);
+          available.push(isolated);
+          if (asDep) {
+            depOriginFields.add(isolated);
+          }
+          return;
+        }
+        if (fieldNodeKey(wrapField) === fieldNodeKey(sel)) {
+          // Same gate already wrapped: merge children (`{ id }` + `{ lang }`),
+          // but not into a narrower type condition than this partition.
+          if (mergeFieldIntoMatchingGatedWrap(available, sel, typeName)) {
+            return;
+          }
+          const selGates = (sel.directives ?? []).filter(isSkipOrIncludeDirective);
+          if (selGates.length) {
+            available.push(wrapFieldWithSkipIncludeGates(sel, typeName));
+            return;
+          }
+          // Ungated occurrence after gated wraps: keep it (and its child
+          // selections) so both-false still fetches — OR with an always-on arm.
+          availableNames.set(key, available.length);
+          available.push(sel);
+          if (asDep) {
+            depOriginFields.add(sel);
+          }
+          return;
+        }
       }
       availableNames.set(key, available.length);
     }
     available.push(sel);
+    if (asDep && sel.kind === Kind.FIELD) {
+      depOriginFields.add(sel);
+    }
   };
 
   const visit = (selections: readonly SelectionNode[]) => {
@@ -2060,13 +2927,17 @@ function partitionSelectionsForSubschema(
                 const responseKey = dep.alias?.value ?? dep.name.value;
                 const idx = availableNames.get(responseKey);
                 const prev = idx != null ? available[idx] : undefined;
+                const occupying =
+                  prev?.kind === Kind.FIELD && !prev.selectionSet
+                    ? prev
+                    : findFieldOccupyingResponseKey(available, responseKey);
                 if (
                   stitchingInfo &&
-                  prev?.kind === Kind.FIELD &&
-                  !prev.selectionSet &&
-                  fieldNodeKey(prev) !== fieldNodeKey(dep)
+                  occupying != null &&
+                  !occupying.selectionSet &&
+                  fieldNodeKey(occupying) !== fieldNodeKey(dep)
                 ) {
-                  const occupied = new Set(availableNames.keys());
+                  const occupied = collectOccupiedResponseKeys(available, availableNames);
                   pushAvailable(
                     isolateResolveToDepAgainstSelection(
                       stitchingInfo,
@@ -2074,10 +2945,12 @@ function partitionSelectionsForSubschema(
                       typeName,
                       dep,
                       occupied,
+                      refineMergedDepField,
                     ),
+                    true,
                   );
                 } else {
-                  pushAvailable(dep);
+                  pushAvailable(dep, true);
                 }
                 continue;
               }
@@ -2087,9 +2960,13 @@ function partitionSelectionsForSubschema(
               }
               const depReturn = getNamedType(depField.type);
               if (!depReturn || (!isObjectType(depReturn) && !isAbstractType(depReturn))) {
-                pushAvailable({ ...dep, selectionSet: undefined });
+                pushAvailable({ ...dep, selectionSet: undefined }, true);
                 continue;
               }
+              // Required dependency selections stay on this subschema alone —
+              // do not refinePathCandidates / multi-candidate prune (would
+              // strip exclusive OnlyA.tag to __typename while author still
+              // needs the real field).
               const nestedDep = partitionSelectionsForSubschema(
                 subschema,
                 depReturn.name,
@@ -2103,24 +2980,32 @@ function partitionSelectionsForSubschema(
                   parentTypeName: typeName,
                   parentFieldName: dep.name.value,
                 },
+                [subschema],
               );
               if (nestedDep.available.length) {
                 const toPush: FieldNode = {
                   ...dep,
                   selectionSet: ensureTypename(selectionSetOf(nestedDep.available)),
                 };
-                // Same response-key / different args (client profile(lang:"en")
-                // vs required profile(lang:"tr")) must isolate under __mesh_rss_*
-                // — pushAvailable merges by response key only.
+                // Isolate under __mesh_rss_* when args differ, or when merging
+                // would expand a client exclusive typename stub (OnlyA { __typename }
+                // + dep OnlyA { tag }). Same-identity nests that only add ordinary
+                // children (account { num }) still merge so {root.account.num} stays.
                 const responseKey = toPush.alias?.value ?? toPush.name.value;
                 const idx = availableNames.get(responseKey);
                 const prev = idx != null ? available[idx] : undefined;
+                const occupying =
+                  prev?.kind === Kind.FIELD
+                    ? prev
+                    : findFieldOccupyingResponseKey(available, responseKey);
                 if (
                   stitchingInfo &&
-                  prev?.kind === Kind.FIELD &&
-                  fieldNodeKey(prev) !== fieldNodeKey(toPush)
+                  occupying != null &&
+                  (fieldNodeKey(occupying) !== fieldNodeKey(toPush) ||
+                    expandsTypenameOnlyArms(occupying, toPush))
                 ) {
-                  const occupied = new Set(availableNames.keys());
+                  const occupied = collectOccupiedResponseKeys(available, availableNames);
+                  const returnTypeName = depReturn.name;
                   pushAvailable(
                     isolateResolveToDepAgainstSelection(
                       stitchingInfo,
@@ -2128,10 +3013,12 @@ function partitionSelectionsForSubschema(
                       typeName,
                       toPush,
                       occupied,
+                      merged => refineMergedDepForReturnType(merged, returnTypeName),
                     ),
+                    true,
                   );
                 } else {
-                  pushAvailable(toPush);
+                  pushAvailable(toPush, true);
                 }
               }
             }
@@ -2206,6 +3093,10 @@ function partitionSelectionsForSubschema(
                 parentFieldName: selection.name.value,
               }
             : undefined;
+        const nestedCandidates =
+          stitchingInfo != null
+            ? refinePathCandidates(stitchingInfo, typeName, selection.name.value, candidates)
+            : candidates;
         const nested = partitionSelectionsForSubschema(
           subschema,
           nestedTypeName,
@@ -2216,6 +3107,7 @@ function partitionSelectionsForSubschema(
           stitchingInfo,
           gatewaySchema,
           nestedOrigin,
+          nestedCandidates,
         );
         if (nested.available.length) {
           // Nested entities need __typename so later Flatten/entity Fetches
@@ -2232,6 +3124,18 @@ function partitionSelectionsForSubschema(
           // Field exists here but no nested selection applies (e.g. aMedia
           // with only `... on Movie` on graph A) - keep a stub so the key
           // still appears as {} in the response.
+          pushAvailable({
+            ...selection,
+            selectionSet: selectionSetOf([TYPENAME_FIELD]),
+          });
+        } else if (
+          nestedCandidates.length > 1 &&
+          nestedReturn &&
+          (isObjectType(nestedReturn) || isAbstractType(nestedReturn))
+        ) {
+          // Exclusive-only fragments under a multi-candidate shareable path
+          // left nothing to fetch or hop; keep a typename stub so the field
+          // is not projected away as null.
           pushAvailable({
             ...selection,
             selectionSet: selectionSetOf([TYPENAME_FIELD]),
@@ -2271,6 +3175,25 @@ function partitionSelectionsForSubschema(
             if (!isObjectType(concrete) || !impl.has(concrete.name)) {
               continue;
             }
+            // Multi-candidate shareable path: exclusive members stay typename-only
+            // even when reached via a gateway-only interface condition.
+            if (
+              multiCandidate &&
+              !memberPresentOnAllCandidates(typeName, concrete.name, candidates)
+            ) {
+              if (typePresentOnSubschema(subschema, concrete.name)) {
+                available.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: selection.directives,
+                  selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                });
+              }
+              continue;
+            }
             const nested = partitionSelectionsForSubschema(
               subschema,
               concrete.name,
@@ -2281,6 +3204,7 @@ function partitionSelectionsForSubschema(
               stitchingInfo,
               gatewaySchema,
               providesOrigin,
+              candidates,
             );
             if (nested.available.length) {
               available.push({
@@ -2325,7 +3249,191 @@ function partitionSelectionsForSubschema(
             typeOnSubschema = false;
           }
         }
+        const gwParent = gatewaySchema?.getType(typeName);
+        const parentIsUnion = isUnionType(parentType) || isUnionType(gwParent);
+        const ifaceCond = isInterfaceType(condType)
+          ? condType
+          : isInterfaceType(gwCond)
+            ? gwCond
+            : null;
+        // Multi-candidate shareable path: expand interface conditions onto
+        // concrete union members so exclusion is per-member, not per-interface
+        // (e.g. Named under Action must still select Common.label).
+        if (multiCandidate && parentIsUnion && ifaceCond != null && typeCondition !== typeName) {
+          const unionParent = isUnionType(parentType)
+            ? parentType
+            : isUnionType(gwParent)
+              ? gwParent
+              : null;
+          if (unionParent != null) {
+            const implNames = new Set<string>();
+            const gwIface =
+              gatewaySchema != null ? gatewaySchema.getType(ifaceCond.name) : undefined;
+            if (gatewaySchema != null && isInterfaceType(gwIface)) {
+              for (const t of gatewaySchema.getPossibleTypes(gwIface)) {
+                implNames.add(t.name);
+              }
+            } else if (isInterfaceType(condType)) {
+              for (const t of subschema.transformedSchema.getPossibleTypes(condType)) {
+                implNames.add(t.name);
+              }
+            }
+            for (const concrete of unionParent.getTypes()) {
+              if (!isObjectType(concrete) || !implNames.has(concrete.name)) {
+                continue;
+              }
+              const exclusive = !memberPresentOnAllCandidates(typeName, concrete.name, candidates);
+              const onThis =
+                typePresentOnSubschema(subschema, concrete.name) ||
+                (isUnionType(parentType) &&
+                  parentType.getTypes().some(t => t.name === concrete.name));
+              if (exclusive) {
+                if (onThis) {
+                  available.push({
+                    kind: Kind.INLINE_FRAGMENT,
+                    typeCondition: {
+                      kind: Kind.NAMED_TYPE,
+                      name: { kind: Kind.NAME, value: concrete.name },
+                    },
+                    directives: selection.directives,
+                    selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                  });
+                }
+                continue;
+              }
+              const nested = partitionSelectionsForSubschema(
+                subschema,
+                concrete.name,
+                selection.selectionSet,
+                fragments,
+                planCtx,
+                providedFieldNames,
+                stitchingInfo,
+                gatewaySchema,
+                providesOrigin,
+                candidates,
+              );
+              if (nested.available.length) {
+                available.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: selection.directives,
+                  selectionSet: selectionSetOf(nested.available),
+                });
+              }
+              if (nested.unavailable.length) {
+                unavailable.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: selection.directives,
+                  selectionSet: selectionSetOf(nested.unavailable),
+                });
+              }
+            }
+            continue;
+          }
+        }
+        // Prefer the gateway union: subgraphs may define partial member lists
+        // (A: Other=OnlyA, B: Other=Common) while the gateway merges both.
+        const unionCond = isUnionType(gwCond) ? gwCond : isUnionType(condType) ? condType : null;
+        // Multi-candidate shareable path: expand nested union conditions onto
+        // object members shared with the parent union so nested intersection
+        // selections (e.g. Other → Common.tag) are not dropped wholesale.
+        if (multiCandidate && parentIsUnion && unionCond != null && typeCondition !== typeName) {
+          const unionParent = isUnionType(parentType)
+            ? parentType
+            : isUnionType(gwParent)
+              ? gwParent
+              : null;
+          if (unionParent != null) {
+            const condMembers = new Set(unionCond.getTypes().map(t => t.name));
+            for (const concrete of unionParent.getTypes()) {
+              if (!isObjectType(concrete) || !condMembers.has(concrete.name)) {
+                continue;
+              }
+              const exclusive = !memberPresentOnAllCandidates(typeName, concrete.name, candidates);
+              const onThis = memberPresentUnderParentOnSubschema(
+                subschema,
+                typeName,
+                concrete.name,
+              );
+              if (exclusive) {
+                if (onThis) {
+                  available.push({
+                    kind: Kind.INLINE_FRAGMENT,
+                    typeCondition: {
+                      kind: Kind.NAMED_TYPE,
+                      name: { kind: Kind.NAME, value: concrete.name },
+                    },
+                    directives: selection.directives,
+                    selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                  });
+                }
+                continue;
+              }
+              const nested = partitionSelectionsForSubschema(
+                subschema,
+                concrete.name,
+                selection.selectionSet,
+                fragments,
+                planCtx,
+                providedFieldNames,
+                stitchingInfo,
+                gatewaySchema,
+                providesOrigin,
+                candidates,
+              );
+              if (nested.available.length) {
+                available.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: selection.directives,
+                  selectionSet: selectionSetOf(nested.available),
+                });
+              }
+              if (nested.unavailable.length) {
+                unavailable.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: selection.directives,
+                  selectionSet: selectionSetOf(nested.unavailable),
+                });
+              }
+            }
+            continue;
+          }
+        }
+        // Multi-candidate shareable path: exclusive union members are not
+        // guaranteed safe - keep __typename only.
+        const exclusiveUnionMember =
+          multiCandidate &&
+          parentIsUnion &&
+          typeCondition !== typeName &&
+          ifaceCond == null &&
+          unionCond == null &&
+          !memberPresentOnAllCandidates(typeName, typeCondition, candidates);
         if (typeOnSubschema) {
+          if (exclusiveUnionMember) {
+            if (memberPresentUnderParentOnSubschema(subschema, typeName, typeCondition)) {
+              available.push({
+                ...selection,
+                selectionSet: selectionSetOf([TYPENAME_FIELD]),
+              });
+            }
+            continue;
+          }
           const nested = partitionSelectionsForSubschema(
             subschema,
             typeCondition,
@@ -2337,6 +3445,7 @@ function partitionSelectionsForSubschema(
             stitchingInfo,
             gatewaySchema,
             providesOrigin,
+            candidates,
           );
           if (nested.available.length) {
             available.push({
@@ -2350,6 +3459,9 @@ function partitionSelectionsForSubschema(
               selectionSet: selectionSetOf(nested.unavailable),
             });
           }
+        } else if (exclusiveUnionMember) {
+          // Other candidates may own this member; do not schedule remnant hops.
+          continue;
         } else {
           unavailable.push(selection);
         }
@@ -2374,8 +3486,28 @@ function partitionSelectionsForSubschema(
           gatewaySchema != null
         ) {
           const impl = new Set(gatewaySchema.getPossibleTypes(gwCond).map(t => t.name));
+          const spreadDirsGw = skipIncludeDirectives(fragment.directives, selection.directives);
           for (const concrete of parentType.getTypes()) {
             if (!isObjectType(concrete) || !impl.has(concrete.name)) {
+              continue;
+            }
+            // Multi-candidate shareable path: exclusive members stay typename-only
+            // even when reached via a gateway-only interface spread.
+            if (
+              multiCandidate &&
+              !memberPresentOnAllCandidates(typeName, concrete.name, candidates)
+            ) {
+              if (typePresentOnSubschema(subschema, concrete.name)) {
+                available.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: spreadDirsGw,
+                  selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                });
+              }
               continue;
             }
             const nested = partitionSelectionsForSubschema(
@@ -2388,6 +3520,7 @@ function partitionSelectionsForSubschema(
               stitchingInfo,
               gatewaySchema,
               providesOrigin,
+              candidates,
             );
             if (nested.available.length) {
               available.push({
@@ -2396,7 +3529,7 @@ function partitionSelectionsForSubschema(
                   kind: Kind.NAMED_TYPE,
                   name: { kind: Kind.NAME, value: concrete.name },
                 },
-                directives: [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+                directives: spreadDirsGw,
                 selectionSet: selectionSetOf(nested.available),
               });
             }
@@ -2407,11 +3540,213 @@ function partitionSelectionsForSubschema(
                   kind: Kind.NAMED_TYPE,
                   name: { kind: Kind.NAME, value: concrete.name },
                 },
-                directives: [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+                directives: spreadDirsGw,
                 selectionSet: selectionSetOf(nested.unavailable),
               });
             }
           }
+          continue;
+        }
+        const gwParentSpread = gatewaySchema?.getType(typeName);
+        const parentIsUnionSpread = isUnionType(parentType) || isUnionType(gwParentSpread);
+        const ifaceCondSpread = isInterfaceType(condType)
+          ? condType
+          : isInterfaceType(gwCond)
+            ? gwCond
+            : null;
+        // Only @skip/@include on rewritten inline fragments (spread-only
+        // directives are not valid INLINE_FRAGMENT locations).
+        const spreadDirs = skipIncludeDirectives(fragment.directives, selection.directives);
+        // Multi-candidate shareable path: expand interface spreads onto
+        // concrete union members so exclusion is per-member.
+        if (
+          multiCandidate &&
+          parentIsUnionSpread &&
+          ifaceCondSpread != null &&
+          typeCondition !== typeName
+        ) {
+          const unionParent = isUnionType(parentType)
+            ? parentType
+            : isUnionType(gwParentSpread)
+              ? gwParentSpread
+              : null;
+          if (unionParent != null) {
+            const implNames = new Set<string>();
+            const gwIface =
+              gatewaySchema != null ? gatewaySchema.getType(ifaceCondSpread.name) : undefined;
+            if (gatewaySchema != null && isInterfaceType(gwIface)) {
+              for (const t of gatewaySchema.getPossibleTypes(gwIface)) {
+                implNames.add(t.name);
+              }
+            } else if (isInterfaceType(condType)) {
+              for (const t of subschema.transformedSchema.getPossibleTypes(condType)) {
+                implNames.add(t.name);
+              }
+            }
+            for (const concrete of unionParent.getTypes()) {
+              if (!isObjectType(concrete) || !implNames.has(concrete.name)) {
+                continue;
+              }
+              const exclusive = !memberPresentOnAllCandidates(typeName, concrete.name, candidates);
+              const onThis =
+                typePresentOnSubschema(subschema, concrete.name) ||
+                (isUnionType(parentType) &&
+                  parentType.getTypes().some(t => t.name === concrete.name));
+              if (exclusive) {
+                if (onThis) {
+                  available.push({
+                    kind: Kind.INLINE_FRAGMENT,
+                    typeCondition: {
+                      kind: Kind.NAMED_TYPE,
+                      name: { kind: Kind.NAME, value: concrete.name },
+                    },
+                    directives: spreadDirs,
+                    selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                  });
+                }
+                continue;
+              }
+              const nested = partitionSelectionsForSubschema(
+                subschema,
+                concrete.name,
+                fragment.selectionSet,
+                fragments,
+                planCtx,
+                providedFieldNames,
+                stitchingInfo,
+                gatewaySchema,
+                providesOrigin,
+                candidates,
+              );
+              if (nested.available.length) {
+                available.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: spreadDirs,
+                  selectionSet: selectionSetOf(nested.available),
+                });
+              }
+              if (nested.unavailable.length) {
+                unavailable.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: spreadDirs,
+                  selectionSet: selectionSetOf(nested.unavailable),
+                });
+              }
+            }
+            continue;
+          }
+        }
+        // Prefer the gateway union for condition membership (partial subgraph unions).
+        const unionCondSpread = isUnionType(gwCond)
+          ? gwCond
+          : isUnionType(condType)
+            ? condType
+            : null;
+        // Multi-candidate shareable path: expand nested union spreads onto
+        // object members shared with the parent union.
+        if (
+          multiCandidate &&
+          parentIsUnionSpread &&
+          unionCondSpread != null &&
+          typeCondition !== typeName
+        ) {
+          const unionParent = isUnionType(parentType)
+            ? parentType
+            : isUnionType(gwParentSpread)
+              ? gwParentSpread
+              : null;
+          if (unionParent != null) {
+            const condMembers = new Set(unionCondSpread.getTypes().map(t => t.name));
+            for (const concrete of unionParent.getTypes()) {
+              if (!isObjectType(concrete) || !condMembers.has(concrete.name)) {
+                continue;
+              }
+              const exclusive = !memberPresentOnAllCandidates(typeName, concrete.name, candidates);
+              const onThis = memberPresentUnderParentOnSubschema(
+                subschema,
+                typeName,
+                concrete.name,
+              );
+              if (exclusive) {
+                if (onThis) {
+                  available.push({
+                    kind: Kind.INLINE_FRAGMENT,
+                    typeCondition: {
+                      kind: Kind.NAMED_TYPE,
+                      name: { kind: Kind.NAME, value: concrete.name },
+                    },
+                    directives: spreadDirs,
+                    selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                  });
+                }
+                continue;
+              }
+              const nested = partitionSelectionsForSubschema(
+                subschema,
+                concrete.name,
+                fragment.selectionSet,
+                fragments,
+                planCtx,
+                providedFieldNames,
+                stitchingInfo,
+                gatewaySchema,
+                providesOrigin,
+                candidates,
+              );
+              if (nested.available.length) {
+                available.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: spreadDirs,
+                  selectionSet: selectionSetOf(nested.available),
+                });
+              }
+              if (nested.unavailable.length) {
+                unavailable.push({
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: concrete.name },
+                  },
+                  directives: spreadDirs,
+                  selectionSet: selectionSetOf(nested.unavailable),
+                });
+              }
+            }
+            continue;
+          }
+        }
+        const exclusiveUnionMemberSpread =
+          multiCandidate &&
+          parentIsUnionSpread &&
+          typeCondition !== typeName &&
+          ifaceCondSpread == null &&
+          unionCondSpread == null &&
+          !memberPresentOnAllCandidates(typeName, typeCondition, candidates);
+        if (
+          exclusiveUnionMemberSpread &&
+          memberPresentUnderParentOnSubschema(subschema, typeName, typeCondition)
+        ) {
+          available.push({
+            kind: Kind.INLINE_FRAGMENT,
+            typeCondition: fragment.typeCondition,
+            directives: spreadDirs,
+            selectionSet: selectionSetOf([TYPENAME_FIELD]),
+          });
+          continue;
+        }
+        if (exclusiveUnionMemberSpread) {
           continue;
         }
         const nested = partitionSelectionsForSubschema(
@@ -2424,12 +3759,13 @@ function partitionSelectionsForSubschema(
           stitchingInfo,
           gatewaySchema,
           providesOrigin,
+          candidates,
         );
         if (nested.available.length) {
           available.push({
             kind: Kind.INLINE_FRAGMENT,
             typeCondition: fragment.typeCondition,
-            directives: [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+            directives: spreadDirs,
             selectionSet: selectionSetOf(nested.available),
           });
         }
@@ -2437,7 +3773,7 @@ function partitionSelectionsForSubschema(
           unavailable.push({
             kind: Kind.INLINE_FRAGMENT,
             typeCondition: fragment.typeCondition,
-            directives: [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+            directives: spreadDirs,
             selectionSet: selectionSetOf(nested.unavailable),
           });
         }
@@ -6383,6 +7719,7 @@ function planRootField(
           fragments,
         ),
       );
+      const rootCandidates: readonly Subschema[] = [owner];
       const expanded = expandAbstractSelectionsForSubschema(
         owner,
         returnTypeName!,
@@ -6393,6 +7730,7 @@ function planRootField(
         schema,
         provided,
         mediaProvidesOrigin,
+        rootCandidates,
       );
       const available: SelectionNode[] = [...expanded.available];
       const unavailable: SelectionNode[] = [...expanded.unavailable];
@@ -6438,6 +7776,12 @@ function planRootField(
           ...nestedProvided,
           ...(fromNestedOrigin ?? []),
         ]);
+        const nestedRootCandidates = refinePathCandidates(
+          stitchingInfo,
+          returnTypeName!,
+          sel.name.value,
+          rootCandidates,
+        );
         if (isAbstractType(nestedReturn)) {
           const nested = expandAbstractSelectionsForSubschema(
             owner,
@@ -6453,6 +7797,7 @@ function planRootField(
               parentFieldName: sel.name.value,
               providedSelectionSet: nestedProvidesSs,
             },
+            nestedRootCandidates,
           );
           const idx = available.indexOf(sel);
           if (nested.available.length) {
@@ -6485,6 +7830,7 @@ function planRootField(
             parentFieldName: sel.name.value,
             providedSelectionSet: nestedProvidesSs,
           },
+          nestedRootCandidates,
         );
         const idx = available.indexOf(sel);
         if (nested.available.length) {
@@ -6543,6 +7889,8 @@ function planRootField(
       stitchingInfo,
       schema,
       { parentTypeName: rootType.name, parentFieldName: fieldName },
+      // Seed with the root owner; shareable entity fields re-expand candidates.
+      [owner],
     );
     return {
       owner,
