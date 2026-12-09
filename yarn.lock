@@ -6632,7 +6632,7 @@ __metadata:
     "@graphql-codegen/cli": "npm:^8.0.0"
     "@graphql-hive/gateway": "npm:^3.0.1"
     "@graphql-mesh/compose-cli": "npm:^2.0.0"
-    "@graphql-mesh/incontext-sdk-codegen": "npm:^0.4.3"
+    "@graphql-mesh/incontext-sdk-codegen": "npm:^0.4.4"
     "@omnigraph/openapi": "npm:^0.113.0"
     graphql: "npm:17.1.0"
     graphql-scalars: "npm:^2.0.1"
@@ -10446,7 +10446,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@graphql-mesh/incontext-sdk-codegen@npm:^0.4.0, @graphql-mesh/incontext-sdk-codegen@npm:^0.4.3, @graphql-mesh/incontext-sdk-codegen@workspace:packages/incontext-sdk-codegen":
+"@graphql-mesh/incontext-sdk-codegen@npm:^0.4.0, @graphql-mesh/incontext-sdk-codegen@npm:^0.4.4, @graphql-mesh/incontext-sdk-codegen@workspace:packages/incontext-sdk-codegen":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/incontext-sdk-codegen@workspace:packages/incontext-sdk-codegen"
   dependencies:
