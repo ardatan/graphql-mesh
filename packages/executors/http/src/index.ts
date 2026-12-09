@@ -485,9 +485,11 @@ export function buildHTTPExecutor(
         return runInflightRequest();
       }
       function runInflightRequest() {
+        // a sync fetch's arrayBuffer is still async, so raw bytes are only read from async fetches
+        let asyncFetch = false;
         const result$ = handleMaybePromise(
-          () =>
-            fetchFn(
+          () => {
+            const response = fetchFn(
               inflightRequestOptions.url,
               {
                 method: inflightRequestOptions.method,
@@ -498,7 +500,10 @@ export function buildHTTPExecutor(
               },
               context,
               info,
-            ) as Promise<Response> | Response,
+            ) as Promise<Response> | Response;
+            asyncFetch = isPromise(response);
+            return response;
+          },
           (fetchResult: Response) =>
             handleMaybePromise<MaybeAsyncIterable<ExecutionResult> | string, ExecutionResult>(
               () => {
@@ -547,6 +552,7 @@ export function buildHTTPExecutor(
 
                 if (
                   rawResponse &&
+                  asyncFetch &&
                   fetchResult.ok &&
                   contentType?.includes('json') &&
                   typeof fetchResult.arrayBuffer === 'function'

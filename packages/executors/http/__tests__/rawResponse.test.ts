@@ -54,6 +54,25 @@ describe('raw responses', () => {
     }
   });
 
+  it('keeps a sync fetch sync, with a parsed result', () => {
+    const executor = buildHTTPExecutor({
+      fetch: () =>
+        ({
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          headers: new Headers({ 'content-type': 'application/json' }),
+          arrayBuffer: () => Promise.resolve(new TextEncoder().encode(body).buffer),
+          json: () => JSON.parse(body),
+          text: () => body,
+        }) as any,
+    });
+    const result = executor(requestRawResponse({ document }));
+    assertSingleResult(result);
+    expect(getRawResponseBytes(result)).toBeUndefined();
+    expect(result.data).toEqual({ node: { value: 'v' } });
+  });
+
   it('validates the response when materializing it', async () => {
     await using executor = buildHTTPExecutor({
       fetch: async () =>
