@@ -65,7 +65,7 @@
     "tslib": "^2.9.1"
   },
   "devDependencies": {
-    "@apollo/client": "^4.3.8",
+    "@apollo/client": "^4.3.9",
     "@graphql-hive/pubsub": "^3.0.0",
     "@graphql-tools/mock": "^10.1.5",
     "array-shuffle": "4.1.0",
