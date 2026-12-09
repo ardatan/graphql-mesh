@@ -1,12 +1,19 @@
 import { GraphQLError, type FieldNode } from 'graphql';
 import type { ExecutionResult } from '@graphql-tools/utils';
+import { noteMissedNonNullField } from './paths.js';
+import type { ProjectionWalkCtx } from './walkContext.js';
 
 export function pushProjectionError(
-  result: ExecutionResult,
+  ctx: ProjectionWalkCtx,
   err: unknown,
   fieldNodes: FieldNode[],
-  responsePath: ReadonlyArray<string | number>,
+  responsePath: ReadonlyArray<string | number> | null,
 ): void {
+  if (!ctx.trackPaths || responsePath == null) {
+    noteMissedNonNullField(ctx);
+    return;
+  }
+  const result = ctx.result;
   if (result.errors == null) {
     (result as { errors?: GraphQLError[] }).errors = [];
   }
@@ -31,4 +38,42 @@ export function pushProjectionError(
       }),
     );
   }
+}
+
+/**
+ * Push a GraphQL non-null violation when a selected non-null field is missing
+ * or completed as null, unless an upstream error already covers this path.
+ */
+export function pushNonNullMissError(
+  ctx: ProjectionWalkCtx,
+  typeName: string,
+  fieldName: string,
+  fieldNodes: FieldNode[],
+  responsePath: ReadonlyArray<string | number> | null,
+): void {
+  if (!ctx.trackPaths || responsePath == null) {
+    noteMissedNonNullField(ctx);
+    return;
+  }
+  const result = ctx.result;
+  const explained = (result.errors ?? []).some(error => {
+    const path = error.path;
+    return (
+      path != null &&
+      path.length <= responsePath.length &&
+      path.every((segment, i) => segment === responsePath[i])
+    );
+  });
+  if (explained) {
+    return;
+  }
+  if (result.errors == null) {
+    (result as { errors?: GraphQLError[] }).errors = [];
+  }
+  (result.errors as GraphQLError[]).push(
+    new GraphQLError(`Cannot return null for non-nullable field ${typeName}.${fieldName}.`, {
+      nodes: fieldNodes,
+      path: responsePath.length ? [...responsePath] : undefined,
+    }),
+  );
 }

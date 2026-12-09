@@ -56,7 +56,7 @@ export function projectLeafValue(
   value: any,
   fromSubgraph: boolean | undefined,
   fieldNodes: readonly FieldNode[],
-  responsePath: ReadonlyArray<string | number>,
+  responsePath: ReadonlyArray<string | number> | null,
 ): any {
   const leafType = meta.leafType;
   if (leafType == null) {
@@ -89,7 +89,7 @@ export function projectLeafValue(
     if (!fromSubgraph) {
       throw new GraphQLError(err instanceof Error ? err.message : String(err), {
         nodes: fieldNodes,
-        path: responsePath.length ? [...responsePath] : undefined,
+        path: responsePath?.length ? [...responsePath] : undefined,
         originalError: err instanceof Error ? err : undefined,
       });
     }

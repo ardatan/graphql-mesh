@@ -20,4 +20,18 @@ export type ProjectionWalkCtx = {
   operation?: OperationDefinitionNode;
   executionRoot?: unknown;
   projection: ProjectionPlan;
+  /**
+   * When false, skip response-path allocation (happy path). A non-null miss or
+   * path-needing projection error sets {@link missedNonNullField} so the caller
+   * can re-project with paths for error locations.
+   */
+  trackPaths: boolean;
+  /** Set during a no-path walk when a second pass with paths is required. */
+  missedNonNullField: boolean;
+  /**
+   * When true (direct backbone executor), missing/null non-null fields null the
+   * parent and emit path errors. When false (root-proxy), leave structure for
+   * graphql-js completion to report the leaf path.
+   */
+  enforceNonNullMisses: boolean;
 };

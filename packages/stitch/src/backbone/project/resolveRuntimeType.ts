@@ -20,7 +20,7 @@ export function resolveConcreteObjectType(
   meta: ProjectionFieldTypeMeta,
   value: Record<string, any>,
   fieldNodes: FieldNode[],
-  responsePath: ReadonlyArray<string | number>,
+  responsePath: ReadonlyArray<string | number> | null,
   parentType?: GraphQLNamedType,
   declaredReturnType?: GraphQLOutputType,
 ): GraphQLObjectType | undefined | null {
@@ -71,8 +71,10 @@ export function resolveConcreteObjectType(
   }
 
   let path: { prev: any; key: string | number; typename: string | undefined } | undefined;
-  for (const key of responsePath) {
-    path = { prev: path, key, typename: undefined };
+  if (responsePath != null) {
+    for (const key of responsePath) {
+      path = { prev: path, key, typename: undefined };
+    }
   }
   return resolveAbstractObjectTypeSync(
     ctx.schema,

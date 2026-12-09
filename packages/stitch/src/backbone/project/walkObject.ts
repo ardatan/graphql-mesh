@@ -5,7 +5,8 @@ import { collectProjectionFields } from '../plan/projection/collect.js';
 import type { ProjectionFieldTypeMeta, ProjectionObjectPlan } from '../plan/projection/types.js';
 import { isPlanResolvedField } from '../planResolvedFields.js';
 import { copyExternalObjectAnnotations } from './annotations.js';
-import { pushProjectionError } from './errors.js';
+import { pushNonNullMissError, pushProjectionError } from './errors.js';
+import { childResponsePath, noteMissedNonNullField } from './paths.js';
 import { runtimeTypenameOf } from './resolveRuntimeType.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
 import { projectPlannedValue } from './walkValue.js';
@@ -14,10 +15,10 @@ export function projectObjectWithPlan(
   ctx: ProjectionWalkCtx,
   plan: ProjectionObjectPlan,
   value: Record<string, any>,
-  responsePath: ReadonlyArray<string | number>,
+  responsePath: ReadonlyArray<string | number> | null,
   objectType: GraphQLObjectType,
   abstractMeta?: ProjectionFieldTypeMeta,
-): Record<string, any> {
+): Record<string, any> | null {
   const fields = collectProjectionFields(plan, ctx.variableValues, ctx.variableDefaults);
   const projected = Object.create(null);
   for (const nested of fields) {
@@ -27,23 +28,32 @@ export function projectObjectWithPlan(
         runtimeTypenameOf(value, objectType);
       continue;
     }
-    if (
-      !Object.prototype.hasOwnProperty.call(value, nested.responseKey) &&
-      !Object.prototype.hasOwnProperty.call(value, nested.fieldName)
-    ) {
+    const hasResponseKey = Object.prototype.hasOwnProperty.call(value, nested.responseKey);
+    const hasFieldName = Object.prototype.hasOwnProperty.call(value, nested.fieldName);
+    if (!hasResponseKey && !hasFieldName) {
+      if (nested.meta.isNonNull && ctx.enforceNonNullMisses) {
+        const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
+        pushNonNullMissError(ctx, objectType.name, nested.fieldName, nested.fieldNodes, nestedPath);
+        return null;
+      }
       if (nested.meta.fieldConfig && !nested.meta.isNonNull) {
         projected[nested.responseKey] = null;
       }
       continue;
     }
-    const raw = Object.prototype.hasOwnProperty.call(value, nested.responseKey)
-      ? value[nested.responseKey]
-      : value[nested.fieldName];
+    const raw = hasResponseKey ? value[nested.responseKey] : value[nested.fieldName];
+    // Present key with undefined still counts as a missing non-null value.
+    if (raw === undefined && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
+      const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
+      pushNonNullMissError(ctx, objectType.name, nested.fieldName, nested.fieldNodes, nestedPath);
+      return null;
+    }
     const fromSubgraph =
       OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, nested.responseKey);
-    const nestedPath = [...responsePath, nested.responseKey];
+    const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
+    let projectedValue: any;
     try {
-      projected[nested.responseKey] = projectPlannedValue(
+      projectedValue = projectPlannedValue(
         ctx,
         nested,
         raw,
@@ -54,11 +64,24 @@ export function projectObjectWithPlan(
       );
     } catch (err) {
       if (nested.meta.isNonNull) {
+        if (!ctx.trackPaths) {
+          noteMissedNonNullField(ctx);
+        }
         throw err;
       }
       projected[nested.responseKey] = null;
-      pushProjectionError(ctx.result, err, nested.fieldNodes, nestedPath);
+      pushProjectionError(ctx, err, nested.fieldNodes, nestedPath);
+      continue;
     }
+    // Direct wire projection: null from a nested non-null bubble nulls this object.
+    // Root-proxy leaves the null leaf for graphql-js completion.
+    if (projectedValue == null && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
+      if (!ctx.trackPaths) {
+        noteMissedNonNullField(ctx);
+      }
+      return null;
+    }
+    projected[nested.responseKey] = projectedValue;
   }
 
   if (
