@@ -4,6 +4,8 @@ import { ApolloGateway, LocalGraphQLDataSource } from '@apollo/gateway';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { getStitchedSchemaFromSupergraphSdl } from '@graphql-tools/federation';
+import { getBackboneExecutorBySchema } from '@graphql-tools/stitch';
+import type { Executor } from '@graphql-tools/utils';
 import { fakePromise, handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { benchConfig } from '../benchConfig';
 import { composeLocalSchemas } from './fixtures/composeLocalSchemas';
@@ -47,6 +49,7 @@ describe('Federation', () => {
   let operationAST: NonNullable<ReturnType<typeof getOperationAST>>;
   let schemaHash: string & { __fauxpaque: 'SchemaHash' };
   let stitchedSchema: GraphQLSchema;
+  let backboneExecutor: Executor;
 
   beforeAll(async () => {
     const supergraphSdl = await composeLocalSchemas(services);
@@ -101,6 +104,7 @@ describe('Federation', () => {
         subschemaConfig.executor = createDefaultExecutor(service);
       },
     });
+    backboneExecutor = getBackboneExecutorBySchema(stitchedSchema);
   });
 
   // Only if you want to see the latency that the gateway adds
@@ -152,6 +156,20 @@ describe('Federation', () => {
               document: parsedQuery,
               operationName,
               contextValue: {},
+            }),
+          response => {
+            expect(response).toEqual(result);
+          },
+        ),
+      ),
+      // Direct backbone path (no outer normalizedExecutor completeValue walk).
+      bench('Stitching (backbone)', () =>
+        handleMaybePromise(
+          () =>
+            backboneExecutor({
+              document: parsedQuery,
+              operationName,
+              context: {},
             }),
           response => {
             expect(response).toEqual(result);
