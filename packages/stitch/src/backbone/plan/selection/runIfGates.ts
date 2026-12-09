@@ -1,0 +1,93 @@
+import {
+  Kind,
+  type DirectiveNode,
+  type FieldNode,
+  type FragmentDefinitionNode,
+  type SelectionNode,
+} from 'graphql';
+import type { StitchRunIfClause } from '../../types.js';
+import { stampSkipIncludeOntoFields } from './skipIncludeStamp.js';
+
+/** Build `@include`/`@skip` AST from a single runIf AND-group. */
+export function directivesFromRunIfClauses(clauses: readonly StitchRunIfClause[]): DirectiveNode[] {
+  return clauses.map(c => ({
+    kind: Kind.DIRECTIVE,
+    name: { kind: Kind.NAME, value: c.equals ? 'include' : 'skip' },
+    arguments: [
+      {
+        kind: Kind.ARGUMENT,
+        name: { kind: Kind.NAME, value: 'if' },
+        value: { kind: Kind.VARIABLE, name: { kind: Kind.NAME, value: c.variable } },
+      },
+    ],
+  }));
+}
+
+/**
+ * GraphQL forbids repeating `@skip`/`@include` on one location. When planning
+ * stamped multiple same-name gates onto a field, rewrite into nested inline
+ * fragments (outer AND) before placing the field in a subgraph selection set.
+ */
+export function fieldToSelectionNestingSkipInclude(field: FieldNode): SelectionNode {
+  const dirs = field.directives ?? [];
+  const otherDirs = dirs.filter(d => d.name.value !== 'skip' && d.name.value !== 'include');
+  const includes = dirs.filter(d => d.name.value === 'include');
+  const skips = dirs.filter(d => d.name.value === 'skip');
+  if (includes.length <= 1 && skips.length <= 1) {
+    return field;
+  }
+  // Innermost field keeps its own first include/skip; parents (appended by
+  // stampSkipIncludeOntoFields) wrap as outer inline-fragment scopes.
+  const onField: DirectiveNode[] = [...otherDirs];
+  if (includes.length) {
+    onField.push(includes[0]!);
+  }
+  if (skips.length) {
+    onField.push(skips[0]!);
+  }
+  let sel: SelectionNode = {
+    ...field,
+    directives: onField.length ? onField : undefined,
+  };
+  for (const g of [...includes.slice(1), ...skips.slice(1)]) {
+    sel = {
+      kind: Kind.INLINE_FRAGMENT,
+      directives: [g],
+      selectionSet: {
+        kind: Kind.SELECTION_SET,
+        selections: [sel],
+      },
+    };
+  }
+  return sel;
+}
+
+export function flattenToFieldNodes(
+  selections: readonly SelectionNode[],
+  fragments: Record<string, FragmentDefinitionNode>,
+): FieldNode[] {
+  const fieldNodes: FieldNode[] = [];
+  for (const selection of selections) {
+    if (selection.kind === Kind.FIELD) {
+      fieldNodes.push(selection);
+    } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+      fieldNodes.push(
+        ...stampSkipIncludeOntoFields(
+          flattenToFieldNodes(selection.selectionSet.selections, fragments),
+          selection.directives,
+        ),
+      );
+    } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
+      const fragment = fragments[selection.name.value];
+      if (fragment) {
+        fieldNodes.push(
+          ...stampSkipIncludeOntoFields(
+            flattenToFieldNodes(fragment.selectionSet.selections, fragments),
+            [...(fragment.directives ?? []), ...(selection.directives ?? [])],
+          ),
+        );
+      }
+    }
+  }
+  return fieldNodes;
+}

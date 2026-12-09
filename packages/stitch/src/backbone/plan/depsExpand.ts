@@ -1,0 +1,142 @@
+import {
+  Kind,
+  type FieldNode,
+  type FragmentDefinitionNode,
+  type GraphQLSchema,
+  type SelectionNode,
+  type SelectionSetNode,
+} from 'graphql';
+import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
+import { EMPTY_FRAGMENTS } from '../types.js';
+import { fieldAvailableOnSubschema } from './ownership.js';
+import {
+  ensureResolveToKeyFieldDeps,
+  isolateResolveToDepAgainstSelection,
+  planFieldNodesByField,
+} from './resolveTo/deps.js';
+import type { PlanCtx } from './resolveTo/deps.js';
+import { fieldNodeKey } from './selection/fieldNodeKey.js';
+
+export function expandFieldDependencies(
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+  planCtx: PlanCtx,
+  typeName: string,
+  fieldNodes: FieldNode[],
+  fragments: Record<string, FragmentDefinitionNode> = EMPTY_FRAGMENTS,
+): FieldNode[] {
+  ensureResolveToKeyFieldDeps(
+    schema,
+    stitchingInfo,
+    planCtx,
+    typeName,
+    fieldNodes,
+    new Set(),
+    fragments,
+  );
+  const fieldNodesByField = planFieldNodesByField(stitchingInfo, planCtx)?.[typeName];
+  if (!fieldNodesByField) {
+    return fieldNodes;
+  }
+
+  const result: FieldNode[] = [...fieldNodes];
+  const seen = new Set(fieldNodes.map(fieldNodeKey));
+  const queue = [...fieldNodes];
+  const responseKeys = new Set(fieldNodes.map(f => f.alias?.value ?? f.name.value));
+
+  while (queue.length) {
+    const field = queue.shift()!;
+    const deps = fieldNodesByField[field.name.value];
+    if (!deps?.length) {
+      continue;
+    }
+    for (const dep of deps) {
+      let toAdd = dep;
+      const responseKey = toAdd.alias?.value ?? toAdd.name.value;
+      const conflict = result.find(
+        f =>
+          (f.alias?.value ?? f.name.value) === responseKey &&
+          fieldNodeKey(f) !== fieldNodeKey(toAdd),
+      );
+      // Isolate whenever response keys collide with different field identity —
+      // including composite required selections whose args differ from the
+      // client field (profile(lang:"tr") vs profile(lang:"en")).
+      if (conflict) {
+        toAdd = isolateResolveToDepAgainstSelection(
+          stitchingInfo,
+          planCtx,
+          typeName,
+          toAdd,
+          responseKeys,
+        );
+      }
+      const key = fieldNodeKey(toAdd);
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      responseKeys.add(toAdd.alias?.value ?? toAdd.name.value);
+      result.push(toAdd);
+      queue.push(toAdd);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Merge-key selections (usually `{ id }`) required on the parent before an
+ * entity Fetch can build representations.
+ */
+export function mergeKeySelectionsForType(
+  mergedTypeInfo: NonNullable<StitchingInfo['mergedTypes'][string]>,
+  owner: Subschema,
+  typeName: string,
+  alreadyCovered: ReadonlySet<string>,
+): SelectionNode[] {
+  const keys: SelectionNode[] = [];
+  const seen = new Set<string>();
+  const addFrom = (selectionSet: SelectionSetNode | undefined) => {
+    if (!selectionSet) {
+      return;
+    }
+    for (const sel of selectionSet.selections) {
+      if (sel.kind !== Kind.FIELD) {
+        continue;
+      }
+      const name = sel.name.value;
+      if (
+        name === '__typename' ||
+        alreadyCovered.has(name) ||
+        seen.has(name) ||
+        !fieldAvailableOnSubschema(owner, typeName, name)
+      ) {
+        continue;
+      }
+      seen.add(name);
+      keys.push(sel);
+    }
+  };
+  for (const selectionSet of mergedTypeInfo.selectionSets.values()) {
+    addFrom(selectionSet);
+  }
+  if (mergedTypeInfo.entryPointSelectionSets) {
+    for (const sels of mergedTypeInfo.entryPointSelectionSets.values()) {
+      for (const selectionSet of sels) {
+        addFrom(selectionSet);
+      }
+    }
+  }
+  // Federation entities always key on `id` when present on the interface object.
+  if (
+    !alreadyCovered.has('id') &&
+    !seen.has('id') &&
+    fieldAvailableOnSubschema(owner, typeName, 'id')
+  ) {
+    keys.push({
+      kind: Kind.FIELD,
+      name: { kind: Kind.NAME, value: 'id' },
+    });
+  }
+  return keys;
+}
