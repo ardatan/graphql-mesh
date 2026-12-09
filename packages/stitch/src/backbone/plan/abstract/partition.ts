@@ -47,6 +47,37 @@ import { typePresentOnSubschema } from './availability.js';
 import { expandAbstractSelectionsForSubschema } from './expand.js';
 import { canSpreadOnSubschema, concretesOnSubschema } from './expandHelpers.js';
 
+function emitConcretePartitionFragments(
+  available: SelectionNode[],
+  unavailable: SelectionNode[],
+  concreteName: string,
+  directives: readonly DirectiveNode[] | undefined,
+  nested: { available: SelectionNode[]; unavailable: SelectionNode[] },
+): void {
+  if (nested.available.length) {
+    available.push({
+      kind: Kind.INLINE_FRAGMENT,
+      typeCondition: {
+        kind: Kind.NAMED_TYPE,
+        name: { kind: Kind.NAME, value: concreteName },
+      },
+      directives,
+      selectionSet: selectionSetOf(nested.available),
+    });
+  }
+  if (nested.unavailable.length) {
+    unavailable.push({
+      kind: Kind.INLINE_FRAGMENT,
+      typeCondition: {
+        kind: Kind.NAMED_TYPE,
+        name: { kind: Kind.NAME, value: concreteName },
+      },
+      directives,
+      selectionSet: selectionSetOf(nested.unavailable),
+    });
+  }
+}
+
 export function partitionSelectionsForSubschema(
   subschema: Subschema,
   typeName: string,
@@ -766,28 +797,13 @@ export function partitionSelectionsForSubschema(
                 providesOrigin,
                 candidates,
               );
-              if (nested.available.length) {
-                available.push({
-                  kind: Kind.INLINE_FRAGMENT,
-                  typeCondition: {
-                    kind: Kind.NAMED_TYPE,
-                    name: { kind: Kind.NAME, value: concrete.name },
-                  },
-                  directives: selection.directives,
-                  selectionSet: selectionSetOf(nested.available),
-                });
-              }
-              if (nested.unavailable.length) {
-                unavailable.push({
-                  kind: Kind.INLINE_FRAGMENT,
-                  typeCondition: {
-                    kind: Kind.NAMED_TYPE,
-                    name: { kind: Kind.NAME, value: concrete.name },
-                  },
-                  directives: selection.directives,
-                  selectionSet: selectionSetOf(nested.unavailable),
-                });
-              }
+              emitConcretePartitionFragments(
+                available,
+                unavailable,
+                concrete.name,
+                selection.directives,
+                nested,
+              );
             }
             continue;
           }
@@ -842,28 +858,13 @@ export function partitionSelectionsForSubschema(
                 providesOrigin,
                 candidates,
               );
-              if (nested.available.length) {
-                available.push({
-                  kind: Kind.INLINE_FRAGMENT,
-                  typeCondition: {
-                    kind: Kind.NAMED_TYPE,
-                    name: { kind: Kind.NAME, value: concrete.name },
-                  },
-                  directives: selection.directives,
-                  selectionSet: selectionSetOf(nested.available),
-                });
-              }
-              if (nested.unavailable.length) {
-                unavailable.push({
-                  kind: Kind.INLINE_FRAGMENT,
-                  typeCondition: {
-                    kind: Kind.NAMED_TYPE,
-                    name: { kind: Kind.NAME, value: concrete.name },
-                  },
-                  directives: selection.directives,
-                  selectionSet: selectionSetOf(nested.unavailable),
-                });
-              }
+              emitConcretePartitionFragments(
+                available,
+                unavailable,
+                concrete.name,
+                selection.directives,
+                nested,
+              );
             }
             continue;
           }
@@ -1071,28 +1072,13 @@ export function partitionSelectionsForSubschema(
                 providesOrigin,
                 candidates,
               );
-              if (nested.available.length) {
-                available.push({
-                  kind: Kind.INLINE_FRAGMENT,
-                  typeCondition: {
-                    kind: Kind.NAMED_TYPE,
-                    name: { kind: Kind.NAME, value: concrete.name },
-                  },
-                  directives: spreadDirs,
-                  selectionSet: selectionSetOf(nested.available),
-                });
-              }
-              if (nested.unavailable.length) {
-                unavailable.push({
-                  kind: Kind.INLINE_FRAGMENT,
-                  typeCondition: {
-                    kind: Kind.NAMED_TYPE,
-                    name: { kind: Kind.NAME, value: concrete.name },
-                  },
-                  directives: spreadDirs,
-                  selectionSet: selectionSetOf(nested.unavailable),
-                });
-              }
+              emitConcretePartitionFragments(
+                available,
+                unavailable,
+                concrete.name,
+                spreadDirs,
+                nested,
+              );
             }
             continue;
           }
@@ -1154,28 +1140,13 @@ export function partitionSelectionsForSubschema(
                 providesOrigin,
                 candidates,
               );
-              if (nested.available.length) {
-                available.push({
-                  kind: Kind.INLINE_FRAGMENT,
-                  typeCondition: {
-                    kind: Kind.NAMED_TYPE,
-                    name: { kind: Kind.NAME, value: concrete.name },
-                  },
-                  directives: spreadDirs,
-                  selectionSet: selectionSetOf(nested.available),
-                });
-              }
-              if (nested.unavailable.length) {
-                unavailable.push({
-                  kind: Kind.INLINE_FRAGMENT,
-                  typeCondition: {
-                    kind: Kind.NAMED_TYPE,
-                    name: { kind: Kind.NAME, value: concrete.name },
-                  },
-                  directives: spreadDirs,
-                  selectionSet: selectionSetOf(nested.unavailable),
-                });
-              }
+              emitConcretePartitionFragments(
+                available,
+                unavailable,
+                concrete.name,
+                spreadDirs,
+                nested,
+              );
             }
             continue;
           }

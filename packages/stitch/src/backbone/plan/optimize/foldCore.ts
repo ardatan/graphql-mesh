@@ -59,11 +59,8 @@ export function expandFoldableToEntityFetches(hop: FoldableEntityHop): EntityFet
 }
 
 /**
- * Remove dependsOn edges that make the hop graph cyclic.
- * Among a cycle, drop edges where an earlier hop waits on a later hop
- * (annotate order); keep later→earlier so providers still gate consumers.
- * Prefer keeping key path-parent waits (exact parent flatten path, not also
- * at the consumer path) so strip does not strand nested leaves (many-plans f4).
+ * Split contextual BatchFetch aliases into standalone Fetch hops and attach
+ * `@context` argument templates onto hops that need them.
  */
 export function attachContextArgumentsToPlan(
   node: StitchPlanNode,

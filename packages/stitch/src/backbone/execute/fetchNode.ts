@@ -32,7 +32,6 @@ import {
   matchEntityParent,
 } from './batchFetchNode.js';
 import { tryExecuteEntitiesBatchWithContext } from './contextBatch.js';
-import { awaitMaybePromises, getSubschemaExecutor } from './dataflow.js';
 import {
   collectEntitiesAtPathWithPaths,
   collectEntitiesWithAncestorsAtPath,
@@ -61,6 +60,7 @@ import {
   pushMergeFailureErrors,
   responsePathFromSegments,
 } from './errors.js';
+import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { hopVariableValue } from './hopVariableValue.js';
 import { defineDataProperty } from './hydrateEventPayload.js';
 import { parentMatchesIslandType } from './islandNode.js';

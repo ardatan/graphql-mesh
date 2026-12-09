@@ -2,6 +2,7 @@ import type { StitchingInfo } from '@graphql-tools/delegate';
 import { orRunIf } from '../../runIf.js';
 import type { StitchPlanNode } from '../../types.js';
 import { allKnownSubschemas } from '../ownership.js';
+import { forEachExecutableFetchOccurrence } from './fetchWalk.js';
 import { mergeHopScheduleMeta } from './foldHelpers.js';
 import { fetchFlattenPaths, toSeqOrSingle } from './paths.js';
 
@@ -31,50 +32,14 @@ export function collectExecutableFetches(
   node: StitchPlanNode,
   out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
 ): void {
-  if (node.kind === 'Fetch') {
-    out.push(node);
-    if (node.continue) {
-      collectExecutableFetches(node.continue, out);
+  forEachExecutableFetchOccurrence(node, occ => {
+    if (occ.kind === 'Fetch') {
+      out.push(occ.node);
+    } else {
+      // Expand BatchFetch aliases for reschedule input - shouldn't appear before reschedule.
+      out.push(occ.synthetic);
     }
-    return;
-  }
-  if (node.kind === 'BatchFetch') {
-    // Expand for reschedule input - shouldn't appear before reschedule.
-    for (const alias of node.aliases) {
-      out.push({
-        kind: 'Fetch',
-        subschema: node.subschema,
-        entityTypeName: alias.entityTypeName,
-        selectionSet: alias.selectionSet,
-        flattenPaths: alias.flattenPaths,
-      });
-    }
-    // Match assignDepsOnly: visit continue so counters stay aligned.
-    if (node.continue) {
-      collectExecutableFetches(node.continue, out);
-    }
-    return;
-  }
-  if (node.kind === 'Island' || node.kind === 'Subscription') {
-    if (node.continue) {
-      collectExecutableFetches(node.continue, out);
-    }
-    return;
-  }
-  if (node.kind === 'Condition') {
-    if (node.ifClause) {
-      collectExecutableFetches(node.ifClause, out);
-    }
-    if (node.elseClause) {
-      collectExecutableFetches(node.elseClause, out);
-    }
-    return;
-  }
-  if (node.kind === 'Sequence' || node.kind === 'Parallel') {
-    for (const child of node.nodes) {
-      collectExecutableFetches(child, out);
-    }
-  }
+  });
 }
 
 /**

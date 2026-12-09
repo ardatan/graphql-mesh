@@ -17,9 +17,9 @@ import { fetchFlattenPaths } from './paths.js';
  * `''` — products+inventory Product hops would share `|Product|` and
  * `tryUnionEntityFetches` would drop the products hop.
  */
-export const anonSubschemaIds = new WeakMap<object, string>();
+const anonSubschemaIds = new WeakMap<object, string>();
 
-export let anonSubschemaSeq = 0;
+let anonSubschemaSeq = 0;
 
 export function subschemaIdentityKey(subschema: { name?: string | null }): string {
   if (subschema.name) {
@@ -41,9 +41,9 @@ export function subschemaIdentityKey(subschema: { name?: string | null }): strin
  * `subschemaIdentityKey` collapses same-name clones; seenExact / lift must
  * keep those clones (and distinct runIf gates) separate.
  */
-export const mergeSubschemaObjectIds = new WeakMap<object, string>();
+const mergeSubschemaObjectIds = new WeakMap<object, string>();
 
-export let mergeSubschemaObjectSeq = 0;
+let mergeSubschemaObjectSeq = 0;
 
 export function subschemaObjectId(subschema: object): string {
   let id = mergeSubschemaObjectIds.get(subschema);

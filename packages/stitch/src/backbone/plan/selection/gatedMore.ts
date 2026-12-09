@@ -1,49 +1,23 @@
 import type { FieldNode } from 'graphql';
 import type { StitchPlanNode } from '../../types.js';
-import { wrapSelectionsWithGateDirectives } from './mergeKeyInject.js';
-import { directivesFromRunIfClauses } from './runIfGates.js';
+import { fieldNodeWithRunIfOccurrenceGates } from './gatedWrapMerge.js';
 
 /**
- * Like `planLocalFieldIslands`, but walks original selections so inline /
- * named fragment type conditions are preserved. Needed when a local Island
- * returns an abstract type (e.g. Query.node → Node) and gateway-local link
- * fields live on concrete implementors (`Properties_Property.bookings`).
- * `flattenToFieldNodes` drops those conditions and planning against the
- * interface/union never sees the concrete locals.
+ * Re-attach a single-AND-group Fetch `runIf` onto nested client selections as
+ * gated inline fragments before coalesce merge (keeps OR on the Fetch for the
+ * shared subgraph call).
  */
-
 export function clientFieldWithOccurrenceRunIfGates(
   fetch: Extract<StitchPlanNode, { kind: 'Fetch' }>,
 ): FieldNode {
-  const fn = fetch.resolveToWrite!.clientFieldNode;
-  const runIf = fetch.runIf;
-  if (!fn.selectionSet || !runIf?.length || runIf.length !== 1) {
-    return fn;
-  }
-  const dirs = directivesFromRunIfClauses(runIf[0]!);
-  if (!dirs.length) {
-    return fn;
-  }
-  return {
-    ...fn,
-    selectionSet: wrapSelectionsWithGateDirectives(fn.selectionSet.selections, dirs),
-  };
+  return fieldNodeWithRunIfOccurrenceGates(fetch.resolveToWrite!.clientFieldNode, fetch.runIf);
 }
 
+/**
+ * Same occurrence-gate rewrite for BatchFetch `resolveToBatch` client fields.
+ */
 export function batchClientWithOccurrenceRunIfGates(
   batch: Extract<StitchPlanNode, { kind: 'BatchFetch' }>,
 ): FieldNode {
-  const fn = batch.resolveToBatch!.clientFieldNode;
-  const runIf = batch.runIf;
-  if (!fn.selectionSet || !runIf?.length || runIf.length !== 1) {
-    return fn;
-  }
-  const dirs = directivesFromRunIfClauses(runIf[0]!);
-  if (!dirs.length) {
-    return fn;
-  }
-  return {
-    ...fn,
-    selectionSet: wrapSelectionsWithGateDirectives(fn.selectionSet.selections, dirs),
-  };
+  return fieldNodeWithRunIfOccurrenceGates(batch.resolveToBatch!.clientFieldNode, batch.runIf);
 }

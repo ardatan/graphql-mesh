@@ -6,6 +6,7 @@ import type {
 } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
+import '../wireNestedPlanners.js';
 import { buildPlanSchedule, collectExecutableHops, planHasCondition } from '../../planSchedule.js';
 import { flattenPlanControlFlow } from '../../planShape.js';
 import { preparePlanDocuments } from '../../preparePlanDocuments.js';
@@ -20,8 +21,8 @@ import {
   stampRunIf,
 } from '../../runIf.js';
 import type { StitchPlan, StitchPlanNode, StitchRunIf } from '../../types.js';
+import { coalesceOverlappingParallelHops } from '../local/coalesce.js';
 import { skipIncludeGateFromDirectives } from '../local/hopMetaMore.js';
-import { coalesceOverlappingParallelHops } from '../local/islands.js';
 import { annotateEntityReuse, annotateFetchDeps } from '../optimize/annotateCore.js';
 import { directivesIdentity } from '../optimize/fetchKeys.js';
 import {
@@ -193,6 +194,32 @@ export function buildCompletePlan(
     }
   }
 
+  const buildMergedRootNode = (occurrences: FieldNode[]): StitchPlanNode => {
+    const first = occurrences[0]!;
+    let mergedCleaned = rootOccurrenceForMerge(first);
+    for (let i = 1; i < occurrences.length; i++) {
+      mergedCleaned = mergeFieldNodes(mergedCleaned, rootOccurrenceForMerge(occurrences[i]!));
+    }
+    if (first.name.value === '__schema' || first.name.value === '__type') {
+      const rootType = getDefinedRootType(schema, operation.operation);
+      return {
+        kind: 'Island',
+        parentTypeName: rootType.name,
+        fieldNode: mergedCleaned,
+      };
+    }
+    return planRootField(
+      schema,
+      stitchingInfo,
+      operation,
+      mergedCleaned,
+      fragments,
+      planCtx.planVars,
+      planCtx,
+      incompleteReasons,
+    );
+  };
+
   const planMergedRoot = (
     key: string,
     occurrences: FieldNode[],
@@ -201,31 +228,7 @@ export function buildCompletePlan(
     if (slotRunIf === 'omit' || (slotRunIf != null && isNeverRunIf(slotRunIf))) {
       return;
     }
-    const first = occurrences[0]!;
-    let mergedCleaned = rootOccurrenceForMerge(first);
-    for (let i = 1; i < occurrences.length; i++) {
-      mergedCleaned = mergeFieldNodes(mergedCleaned, rootOccurrenceForMerge(occurrences[i]!));
-    }
-    let planned: StitchPlanNode;
-    if (first.name.value === '__schema' || first.name.value === '__type') {
-      const rootType = getDefinedRootType(schema, operation.operation);
-      planned = {
-        kind: 'Island',
-        parentTypeName: rootType.name,
-        fieldNode: mergedCleaned,
-      };
-    } else {
-      planned = planRootField(
-        schema,
-        stitchingInfo,
-        operation,
-        mergedCleaned,
-        fragments,
-        planCtx.planVars,
-        planCtx,
-        incompleteReasons,
-      );
-    }
+    const planned = buildMergedRootNode(occurrences);
     if (slotRunIf === undefined || (Array.isArray(slotRunIf) && slotRunIf.length === 0)) {
       // Undefined / empty DNF = always for this slot.
       rootNodes.push(planned);
@@ -269,39 +272,7 @@ export function buildCompletePlan(
     }
     for (const key of rootOrder) {
       const occurrences = rootOccs.get(key)!;
-      rootNodes.push(
-        wrapRootOccurrencesWithOrRunIf(
-          occurrences,
-          (() => {
-            const first = occurrences[0]!;
-            let mergedCleaned = rootOccurrenceForMerge(first);
-            for (let i = 1; i < occurrences.length; i++) {
-              mergedCleaned = mergeFieldNodes(
-                mergedCleaned,
-                rootOccurrenceForMerge(occurrences[i]!),
-              );
-            }
-            if (first.name.value === '__schema' || first.name.value === '__type') {
-              const rootType = getDefinedRootType(schema, operation.operation);
-              return {
-                kind: 'Island' as const,
-                parentTypeName: rootType.name,
-                fieldNode: mergedCleaned,
-              };
-            }
-            return planRootField(
-              schema,
-              stitchingInfo,
-              operation,
-              mergedCleaned,
-              fragments,
-              planCtx.planVars,
-              planCtx,
-              incompleteReasons,
-            );
-          })(),
-        ),
-      );
+      rootNodes.push(wrapRootOccurrencesWithOrRunIf(occurrences, buildMergedRootNode(occurrences)));
     }
   }
 

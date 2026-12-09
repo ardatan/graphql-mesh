@@ -20,7 +20,11 @@ import {
   typePresentOnSubschema,
 } from './abstract/availability.js';
 import { fieldAvailableOnSubschema } from './ownership.js';
-import { fieldNamesFromProvidesSelectionSet, isEntityMergedType } from './provides.js';
+import {
+  fieldNamesFromProvidesSelectionSet,
+  isEntityMergedType,
+  providesTypeConditionMatches,
+} from './provides.js';
 import { selectionSetOf } from './selection/setBasics.js';
 
 /**
@@ -126,28 +130,11 @@ export function getNestedProvidesSelectionSet(
   if (!provided) {
     return undefined;
   }
-  const parentType =
-    forTypeName != null && schema != null ? schema.getType(forTypeName) : undefined;
-  const typeMatches = (activeType: string | null): boolean => {
-    if (forTypeName == null) {
-      return activeType == null;
-    }
-    if (activeType == null || activeType === forTypeName) {
-      return true;
-    }
-    if (parentType == null || !isAbstractType(parentType) || schema == null) {
-      return false;
-    }
-    const concrete = schema.getType(activeType);
-    return isObjectType(concrete)
-      ? schema.getPossibleTypes(parentType).some(pt => pt === concrete)
-      : false;
-  };
   const foundSelections: SelectionNode[] = [];
   const visit = (selections: readonly SelectionNode[], activeType: string | null) => {
     for (const sel of selections) {
       if (sel.kind === Kind.FIELD && sel.name.value === fieldName && sel.selectionSet) {
-        if (typeMatches(activeType)) {
+        if (providesTypeConditionMatches(activeType, forTypeName, schema)) {
           foundSelections.push(...sel.selectionSet.selections);
         }
       } else if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {

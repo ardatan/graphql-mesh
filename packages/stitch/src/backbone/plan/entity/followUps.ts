@@ -12,8 +12,7 @@ import { isLocalField } from '../../localFields.js';
 import type { StitchPlanNode } from '../../types.js';
 import { shallowMergedNestedSelections } from '../entityBoundary.js';
 import { collectFieldsForConcreteType } from '../filterInject.js';
-import { planLocalFieldIsland } from '../local/island.js';
-import { planLocalFieldIslands } from '../local/islands.js';
+import { nestedPlanners } from '../nestedPlanners.js';
 import { planFieldNodesByField } from '../resolveTo/deps.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { runIfForRestampedForeignFetch } from '../selection/gatedWrapMerge.js';
@@ -197,7 +196,7 @@ export function planMergedTypeFollowUps(
       if (isLocalField(stitchingInfo.localFields, typeName, fieldNode.name.value)) {
         if (!opts?.omitLocalFields) {
           stages.push(
-            planLocalFieldIsland(
+            nestedPlanners.planLocalFieldIsland(
               schema,
               stitchingInfo,
               typeName,
@@ -390,7 +389,7 @@ export function planMergedTypeFollowUps(
       // for gateway-local fields like Book.author @resolveTo.
       if (!stitchingInfo.mergedTypes[childTypeName]) {
         if (!opts?.omitLocalFields) {
-          const localIslands = planLocalFieldIslands(
+          const localIslands = nestedPlanners.planLocalFieldIslands(
             schema,
             stitchingInfo,
             childTypeName,

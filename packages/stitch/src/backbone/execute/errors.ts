@@ -5,7 +5,7 @@ import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { getDefinedRootType, relocatedError } from '@graphql-tools/utils';
 import { stitchKeyFieldNameFromAlias } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment } from '../types.js';
-import { mergeKeyFieldNames, parentHasMergeKeys } from './entityBatch.js';
+import { mergeKeyFieldNames, parentHasMergeKeys } from './mergeKeys.js';
 
 /**
  * Locate subgraph / plugin errors onto the gateway root field path (classic

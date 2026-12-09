@@ -2,6 +2,7 @@ import type { PathSegment, StitchPlanNode } from '../../types.js';
 import { resolveToBatchInputPathSuffixes } from '../resolveTo/planBatch/deps.js';
 import { wireResolveToBatchArgDeps } from '../resolveTo/planBatch/wire.js';
 import { collectAnnotatedIds } from './annotateHelpers.js';
+import { forEachExecutableFetchOccurrence } from './fetchWalk.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
 
 export function assignDepsOnly(
@@ -11,11 +12,17 @@ export function assignDepsOnly(
 ): StitchPlanNode {
   // First pass: materialize Fetch nodes with ids so Islands can depend on
   // path-producing hops (nested Island under books[] waits for books Fetch).
+  // Ordinals follow {@link forEachExecutableFetchOccurrence} (same order as
+  // collectExecutableFetches) so fetchDepMap slots stay aligned.
   type AnnotatedFetch = Extract<StitchPlanNode, { kind: 'Fetch' }> & {
     id: string;
   };
   const annotatedFetches: AnnotatedFetch[] = [];
   const annotatedIslands: Array<{ id: string; paths: PathSegment[][] }> = [];
+  let expectedOrdinals = 0;
+  forEachExecutableFetchOccurrence(root, () => {
+    expectedOrdinals++;
+  });
   let counter = 0;
   let islandSeq = 0;
 
@@ -189,5 +196,11 @@ export function assignDepsOnly(
   // Post-pass: index resolveTo BatchFetch/Fetch writes by gateway path and add
   // BatchFetch arg/keyField waits. pathProducersFor above only sees Fetches
   // visited so far (Parallel sibling order), so batch→batch deps need a full scan.
-  return wireResolveToBatchArgDeps(assign(root, []));
+  const assigned = wireResolveToBatchArgDeps(assign(root, []));
+  if (counter !== expectedOrdinals) {
+    throw new Error(
+      `assignDepsOnly ordinal drift: consumed ${counter}, fetchWalk expected ${expectedOrdinals}`,
+    );
+  }
+  return assigned;
 }

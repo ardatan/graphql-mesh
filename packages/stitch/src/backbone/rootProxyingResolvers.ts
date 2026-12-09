@@ -28,6 +28,7 @@ import {
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import { memoize2, type ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import { LOCAL_ROOT_LEAF_KEYS } from './execute/symbols.js';
 import { WIRE_VARIABLE_VALUES } from './executeStitchPlan.js';
 import { executor } from './executor.js';
 import { EMPTY_FRAGMENTS } from './types.js';
@@ -343,9 +344,6 @@ function applyBackboneResult(
   }
   return value;
 }
-
-/** Local Island root leaves — see {@link LOCAL_ROOT_LEAF_KEYS}. */
-const LOCAL_ROOT_LEAF_KEYS = Symbol.for('graphql-tools.stitch.localRootLeafKeys');
 
 function isLocalRootLeafResult(
   result: { data?: Record<string, any> | null } | null | undefined,

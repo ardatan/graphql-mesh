@@ -77,15 +77,14 @@ export function mergeFieldIntoMatchingGatedWrap(
 }
 
 /**
- * Re-attach a single-AND-group Island `runIf` onto nested selections as gated
- * inline fragments before coalesce merge (keeps OR on the Island for the
- * shared resolver call).
+ * Apply a single-AND-group occurrence `runIf` onto nested selections as gated
+ * inline fragments (leaf / empty / multi-group gates stay unchanged). Shared by
+ * Island, Fetch, and BatchFetch coalesce merges.
  */
-export function fieldNodeWithOccurrenceRunIfGates(
-  island: Extract<StitchPlanNode, { kind: 'Island' }>,
+export function fieldNodeWithRunIfOccurrenceGates(
+  fn: FieldNode,
+  runIf: StitchRunIf | undefined,
 ): FieldNode {
-  const fn = island.fieldNode;
-  const runIf = island.runIf;
   if (!fn.selectionSet || !runIf?.length || runIf.length !== 1) {
     return fn;
   }
@@ -97,6 +96,17 @@ export function fieldNodeWithOccurrenceRunIfGates(
     ...fn,
     selectionSet: wrapSelectionsWithGateDirectives(fn.selectionSet.selections, dirs),
   };
+}
+
+/**
+ * Re-attach a single-AND-group Island `runIf` onto nested selections as gated
+ * inline fragments before coalesce merge (keeps OR on the Island for the
+ * shared resolver call).
+ */
+export function fieldNodeWithOccurrenceRunIfGates(
+  island: Extract<StitchPlanNode, { kind: 'Island' }>,
+): FieldNode {
+  return fieldNodeWithRunIfOccurrenceGates(island.fieldNode, island.runIf);
 }
 
 /**

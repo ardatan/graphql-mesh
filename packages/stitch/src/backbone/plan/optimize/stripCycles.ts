@@ -4,6 +4,13 @@ import { hopCompletesIdList, hopFlattenPaths } from './foldHelpers.js';
 import type { ExecutableHop, FoldableEntityHop } from './hopTypes.js';
 import { pathIsPrefix, pathsEqual } from './paths.js';
 
+/**
+ * Remove dependsOn edges that make the hop graph cyclic.
+ * Among a cycle, drop edges where an earlier hop waits on a later hop
+ * (annotate order); keep later→earlier so providers still gate consumers.
+ * Prefer keeping key path-parent waits (exact parent flatten path, not also
+ * at the consumer path) so strip does not strand nested leaves (many-plans f4).
+ */
 export function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
   const hops: ExecutableHop[] = [];
   collectExecutableHops(root, hops, {});
@@ -360,6 +367,27 @@ export function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
         }
         return n;
       };
+      /** Safe to drop i→j when every path that used j as key-parent still has another. */
+      const canDropKeyParentEdge = (i: number, j: number): boolean => {
+        const consumerPaths = hopFlattenPaths(hops[i]!);
+        const predPaths = hopFlattenPaths(hops[j]!);
+        let safeToDrop = true;
+        let touched = false;
+        for (const cp of consumerPaths) {
+          if (cp.length < 1) continue;
+          const parent = cp.slice(0, -1);
+          const jSuppliesParent = predPaths.some(pp => pathsEqual(pp, parent));
+          if (!jSuppliesParent || predPaths.some(pp => pathsEqual(pp, cp))) {
+            continue;
+          }
+          touched = true;
+          if (keyParentCount(i, cp) <= 1) {
+            safeToDrop = false;
+            break;
+          }
+        }
+        return touched && safeToDrop;
+      };
       outer5a: for (const i of stuckCycle) {
         for (const j of preds[i]!) {
           if (sameScc(i, j) && !isKeyParentEdge(i, j)) {
@@ -409,24 +437,7 @@ export function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
             }
             // markDrop removes the wait for every flatten path of i — only drop
             // when every path that depended on j still has another producer.
-            const consumerPaths = hopFlattenPaths(hops[i]!);
-            const predPaths = hopFlattenPaths(hops[j]!);
-            let safeToDrop = true;
-            let touched = false;
-            for (const cp of consumerPaths) {
-              if (cp.length < 1) continue;
-              const parent = cp.slice(0, -1);
-              const jSuppliesParent = predPaths.some(pp => pathsEqual(pp, parent));
-              if (!jSuppliesParent || predPaths.some(pp => pathsEqual(pp, cp))) {
-                continue;
-              }
-              touched = true;
-              if (keyParentCount(i, cp) <= 1) {
-                safeToDrop = false;
-                break;
-              }
-            }
-            if (touched && safeToDrop) {
+            if (canDropKeyParentEdge(i, j)) {
               markDrop(i, j);
               removed = true;
               break outer5b;
@@ -456,24 +467,7 @@ export function stripDependsOnCycles(root: StitchPlanNode): StitchPlanNode {
                 continue;
               }
               // Same safety as outer5b: every path that used j must keep another producer.
-              const consumerPaths = hopFlattenPaths(hops[i]!);
-              const predPaths = hopFlattenPaths(hops[j]!);
-              let safeToDrop = true;
-              let touched = false;
-              for (const cp of consumerPaths) {
-                if (cp.length < 1) continue;
-                const parent = cp.slice(0, -1);
-                const jSuppliesParent = predPaths.some(pp => pathsEqual(pp, parent));
-                if (!jSuppliesParent || predPaths.some(pp => pathsEqual(pp, cp))) {
-                  continue;
-                }
-                touched = true;
-                if (keyParentCount(i, cp) <= 1) {
-                  safeToDrop = false;
-                  break;
-                }
-              }
-              if (!touched || !safeToDrop) {
+              if (!canDropKeyParentEdge(i, j)) {
                 continue;
               }
               const depth = maxPathLen(i);

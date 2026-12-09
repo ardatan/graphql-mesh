@@ -4,6 +4,7 @@ import {
   type OperationDefinitionNode,
 } from 'graphql';
 import { getStitchingInfo } from '../getStitchingInfo.js';
+import './plan/wireNestedPlanners.js';
 import { buildCompletePlan } from './plan/complete/buildCompletePlan.js';
 import { OVERRIDE_LABELS_CONTEXT_KEY } from './plan/constants.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';

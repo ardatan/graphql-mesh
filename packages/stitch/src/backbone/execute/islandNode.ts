@@ -16,7 +16,6 @@ import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
 import { getOriginalRootResolve } from '../rootProxyingResolvers.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
-import { awaitMaybePromises } from './dataflow.js';
 import { collectEntitiesWithAncestorsAtPath } from './entitiesAtPath.js';
 import {
   errorFromIslandThrow,
@@ -24,6 +23,7 @@ import {
   maybeAbortMutationAfterNullifiedRoot,
   responsePathFromSegments,
 } from './errors.js';
+import { awaitMaybePromises } from './executors.js';
 import { defineDataProperty } from './hydrateEventPayload.js';
 import { mergeRootValues } from './mergeResults.js';
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';

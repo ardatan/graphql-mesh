@@ -2,7 +2,7 @@ import { getNamedType, isAbstractType, isInterfaceType, isObjectType } from 'gra
 import type { FieldNode, FragmentDefinitionNode, GraphQLSchema } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import type { PathSegment, StitchPlanNode } from '../../types.js';
-import { planMergedTypeFollowUps } from '../entity/followUps.js';
+import { nestedPlanners } from '../nestedPlanners.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { flattenToFieldNodes } from '../selection/runIfGates.js';
 import { stampAncestorTypeGuardsOnLocalHops } from '../typeGuards.js';
@@ -51,7 +51,7 @@ export function planContinueAfterLocalField(
     if (someSource) {
       // Entity hops from flattened fields; nested locals are planned from the
       // original selections below so `... on ProductEvent` guards survive.
-      const mergedContinue = planMergedTypeFollowUps(
+      const mergedContinue = nestedPlanners.planMergedTypeFollowUps(
         schema,
         stitchingInfo,
         returnType.name,

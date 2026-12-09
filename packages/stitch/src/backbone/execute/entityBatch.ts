@@ -7,68 +7,18 @@ import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import { getBatchedMergeEntry } from '../mergeEntry.js';
-import {
-  parentHasStitchedMergeKeyField,
-  parentWithStitchKeysAsFields,
-  readStitchedMergeKeyField,
-} from '../stitchKeyAlias.js';
+import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
 import { bindMergeHopVariables, isLeafOnlySelection } from './batchFetchNode.js';
-import { getSubschemaExecutor } from './dataflow.js';
 import type { ParentWithGatewayPath } from './entitiesAtPath.js';
 import { rememberEntityForReuse } from './entityReuse.js';
 import { emitSatisfiabilityIfUnresolvable, pushMergeFailureErrors } from './errors.js';
+import { getSubschemaExecutor } from './executors.js';
+import { mergeKeyFieldNames, parentHasNullMergeKey } from './mergeKeys.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import { mergeVariableName } from './variables.js';
 
-/** Key field names from a merge selectionSet (`{ email }` → `['email']`). */
-export function mergeKeyFieldNames(selectionSet: SelectionSetNode | undefined): string[] {
-  if (!selectionSet) {
-    return [];
-  }
-  const names: string[] = [];
-  for (const sel of selectionSet.selections) {
-    if (sel.kind === Kind.FIELD && sel.name.value !== '__typename') {
-      names.push(sel.name.value);
-    }
-  }
-  return names;
-}
-
-/**
- * True when every merge-key leaf was selected onto `parent` (runtime
- * satisfiability). Explicit `null` counts as present (federation null-keys:
- * intermediate entity returned null) so downstream hops skip silently.
- * Missing keys (`!(key in parent)`) → leftover hop would send
- * `email: undefined` and produce a variable error instead of SATISFIABILITY_ERROR.
- */
-export function parentHasMergeKeys(
-  parent: Record<string, any>,
-  keyFields: readonly string[],
-): boolean {
-  for (const key of keyFields) {
-    if (!parentHasStitchedMergeKeyField(parent, key)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** True when any merge-key leaf is explicitly null (null-key entity). */
-export function parentHasNullMergeKey(
-  parent: Record<string, any>,
-  keyFields: readonly string[],
-): boolean {
-  for (const key of keyFields) {
-    if (
-      parentHasStitchedMergeKeyField(parent, key) &&
-      readStitchedMergeKeyField(parent, key) == null
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
+export { mergeKeyFieldNames, parentHasMergeKeys, parentHasNullMergeKey } from './mergeKeys.js';
 
 /**
  * When an entity hop resolves to null, stamp merge-key / leaf fields from that

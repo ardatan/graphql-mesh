@@ -11,7 +11,6 @@ import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
 import { ensureVariableValue, evaluateRunIf } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment, StitchPlanNode } from '../types.js';
-import { awaitMaybePromises, getSubschemaExecutor } from './dataflow.js';
 import { collectEntitiesAtPath } from './entitiesAtPath.js';
 import { markNullEntityKeys } from './entityBatch.js';
 import {
@@ -20,6 +19,7 @@ import {
   tryReuseEntityIntoParent,
 } from './entityReuse.js';
 import { errorFromFetchThrow } from './errors.js';
+import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
 import { hopVariableValue } from './hopVariableValue.js';
 import { mergeEntityIntoParent } from './mergeResults.js';

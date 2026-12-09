@@ -43,11 +43,11 @@ import type {
   StitchPlanNode,
 } from '../types.js';
 import { matchEntityParent } from './batchFetchNode.js';
-import { awaitMaybePromises, getSubschemaExecutor } from './dataflow.js';
 import { collectEntitiesWithAncestorsAtPath, forkEntityAtGatewayPath } from './entitiesAtPath.js';
 import { normalizeExecutorRejection } from './entityBatch.js';
 import { rememberEntityForReuse, tryReuseEntityIntoParent } from './entityReuse.js';
 import { isGraphQLErrorLike, leafResponseKeysFromSelection } from './errors.js';
+import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import {
   addClientVariableDefinitions,
