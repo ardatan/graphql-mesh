@@ -6125,6 +6125,19 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@e2e/cache-tag@workspace:e2e/cache-tag":
+  version: 0.0.0-use.local
+  resolution: "@e2e/cache-tag@workspace:e2e/cache-tag"
+  dependencies:
+    "@apollo/subgraph": "npm:^2.17.0"
+    "@graphql-hive/gateway": "npm:^3.0.1"
+    "@graphql-mesh/compose-cli": "npm:^2.0.0"
+    "@graphql-mesh/plugin-response-cache": "npm:^0.108.0"
+    graphql: "npm:^17.1.0"
+    graphql-yoga: "npm:^6.1.1"
+  languageName: unknown
+  linkType: soft
+
 "@e2e/cjs-project@workspace:e2e/cjs-project":
   version: 0.0.0-use.local
   resolution: "@e2e/cjs-project@workspace:e2e/cjs-project"
@@ -6305,6 +6318,7 @@ __metadata:
   dependencies:
     "@apollo/subgraph": "npm:^2.17.0"
     "@graphql-hive/gateway": "npm:^3.0.1"
+    "@graphql-mesh/compose-cli": "npm:^2.0.0"
     graphql: "npm:^17.1.0"
     graphql-yoga: "npm:^6.1.1"
   languageName: unknown
