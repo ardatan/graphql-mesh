@@ -16,9 +16,10 @@ import {
 import { batchFieldPathsFromJsonSelection } from '@graphql-mesh/json-selection';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { parseSelectionSet } from '@graphql-tools/utils';
-import { fieldNodeKey, stampSkipIncludeOntoFields } from '../../buildStitchPlan.js';
 import { isLocalField } from '../../localFields.js';
 import { EMPTY_FRAGMENTS } from '../../types.js';
+import { fieldNodeKey } from '../selection/fieldNodeKey.js';
+import { stampSkipIncludeOntoFields } from '../selection/skipIncludeStamp.js';
 import {
   decodeJsonPointerToken,
   ensureSelectionContainsPath,

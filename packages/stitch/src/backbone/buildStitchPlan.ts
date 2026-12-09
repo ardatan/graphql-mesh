@@ -82,6 +82,11 @@ import {
 import { resolveToBatchInputPathSuffixes } from './plan/resolveTo/planBatch/deps.js';
 import { wireResolveToBatchArgDeps } from './plan/resolveTo/planBatch/wire.js';
 import { readPubSubTopicConfig } from './plan/resolveTo/pubsubTopic.js';
+import { fieldNodeKey } from './plan/selection/fieldNodeKey.js';
+import {
+  skipIncludeGateKey,
+  stampSkipIncludeOntoFields,
+} from './plan/selection/skipIncludeStamp.js';
 import {
   ancestorTypeGuardsCanOverlap,
   ancestorTypeGuardsImpliedBy,
@@ -120,6 +125,9 @@ import {
   type StitchRunIf,
   type StitchRunIfClause,
 } from './types.js';
+
+export { fieldNodeKey } from './plan/selection/fieldNodeKey.js';
+export { stampSkipIncludeOntoFields } from './plan/selection/skipIncludeStamp.js';
 
 /**
  * Aggressive (earliest-wave) fold only kicks in when the plan still has many
@@ -3922,54 +3930,6 @@ function stripCoveredRemnantField(
   return { ...field, selectionSet: selectionSetOf(remaining) };
 }
 
-/** Identity for `@skip`/`@include` — directive name + `if` arg (var or literal). */
-function skipIncludeGateKey(d: DirectiveNode): string {
-  const arg = d.arguments?.find(a => a.name.value === 'if');
-  if (arg?.value.kind === Kind.VARIABLE) {
-    return `${d.name.value}:$${arg.value.name.value}`;
-  }
-  if (arg?.value.kind === Kind.BOOLEAN) {
-    return `${d.name.value}:${arg.value.value}`;
-  }
-  return d.name.value;
-}
-
-/**
- * Copy parent `@skip`/`@include` onto expanded fields so fragment-spread
- * conditions survive flatten (`...Name @include(if: $a)` → `name @include(if: $a)`).
- * Needed for absorb/selectionIdentity — bare `name` would wrongly collapse `$a`/`$b`.
- *
- * Fragment + field gates both apply (AND). Same directive name with different
- * variables (e.g. `... @include(if:$outer) { badge @include(if:$inner) }`) must
- * both survive — GraphQL forbids repeating `@include` on one node, so callers
- * that emit subgraph documents must nest extras via
- * {@link fieldToSelectionNestingSkipInclude}.
- */
-export function stampSkipIncludeOntoFields(
-  fields: FieldNode[],
-  directives: readonly DirectiveNode[] | undefined,
-): FieldNode[] {
-  const gates = (directives ?? []).filter(
-    d => d.name.value === 'skip' || d.name.value === 'include',
-  );
-  if (!gates.length) {
-    return fields;
-  }
-  return fields.map(f => {
-    const existing = f.directives ?? [];
-    const existingKeys = new Set(
-      existing
-        .filter(d => d.name.value === 'skip' || d.name.value === 'include')
-        .map(skipIncludeGateKey),
-    );
-    const extra = gates.filter(g => !existingKeys.has(skipIncludeGateKey(g)));
-    if (!extra.length) {
-      return f;
-    }
-    return { ...f, directives: [...existing, ...extra] };
-  });
-}
-
 /** Build `@include`/`@skip` AST from a single runIf AND-group. */
 function directivesFromRunIfClauses(clauses: readonly StitchRunIfClause[]): DirectiveNode[] {
   return clauses.map(c => ({
@@ -4234,55 +4194,6 @@ function flattenToFieldNodes(
     }
   }
   return fieldNodes;
-}
-
-/**
- * Expand merge-key / @requires bridge fields the same way
- * `prepareGatewayDocument` does via `fieldNodesByField` - e.g. requesting
- * `nickname` also pulls `email` so the next entity hop has its key.
- */
-/** Argument/value identity without AST `loc` (parser locations must not split keys). */
-function valueNodeIdentity(value: ValueNode): unknown {
-  switch (value.kind) {
-    case Kind.VARIABLE:
-      return { var: value.name.value };
-    case Kind.INT:
-    case Kind.FLOAT:
-    case Kind.STRING:
-    case Kind.BOOLEAN:
-    case Kind.ENUM:
-      return value.value;
-    case Kind.NULL:
-      return null;
-    case Kind.LIST:
-      // List element order is significant — do not sort.
-      return value.values.map(valueNodeIdentity);
-    case Kind.OBJECT:
-      // Input object field order is insignificant — sort by name.
-      return Object.fromEntries(
-        [...value.fields]
-          .sort((a, b) => (a.name.value < b.name.value ? -1 : a.name.value > b.name.value ? 1 : 0))
-          .map(f => [f.name.value, valueNodeIdentity(f.value)]),
-      );
-  }
-}
-
-function compareArgName(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/** Stable identity for a field node including alias + arguments (requires keys). */
-export function fieldNodeKey(field: FieldNode): string {
-  const alias = field.alias?.value;
-  const name = field.name.value;
-  const args = field.arguments?.length
-    ? JSON.stringify(
-        [...field.arguments]
-          .sort((a, b) => compareArgName(a.name.value, b.name.value))
-          .map(a => [a.name.value, valueNodeIdentity(a.value)]),
-      )
-    : '';
-  return `${alias ?? ''}:${name}:${args}`;
 }
 
 function expandFieldDependencies(
