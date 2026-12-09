@@ -32,7 +32,7 @@ export function planMergedTypeFollowUps(
   variableValues: Record<string, any>,
   flattenPath: Array<string | number>,
   planCtx: PlanCtx,
-  incompleteReasons: string[],
+  incompleteReasons: Set<string>,
   /** Extra selections (e.g. `... on User { age }` for @interfaceObject). */
   extraSelections: readonly SelectionNode[] = [],
   opts?: {

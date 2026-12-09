@@ -438,7 +438,7 @@ export interface StitchPlan {
   /** When true, executor must fall back to schema execute. */
   incomplete: boolean;
   /** Reasons the plan is incomplete (hooks, unsupported nodes, etc.). */
-  incompleteReasons: string[];
+  incompleteReasons: Set<string>;
 }
 
 export interface BackboneExecutionContext {

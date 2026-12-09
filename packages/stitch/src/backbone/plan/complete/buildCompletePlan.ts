@@ -153,7 +153,7 @@ export function buildCompletePlan(
   operation: OperationDefinitionNode,
   fragments: Record<string, FragmentDefinitionNode>,
   variableValues: Record<string, any>,
-  incompleteReasons: string[],
+  incompleteReasons: Set<string>,
   planCtx: PlanCtx,
 ): StitchPlan {
   const rootNodes: StitchPlanNode[] = [];
@@ -274,8 +274,8 @@ export function buildCompletePlan(
     }
   }
 
-  if (!rootNodes.length && incompleteReasons.length === 0) {
-    incompleteReasons.push('Empty operation plan');
+  if (!rootNodes.length && incompleteReasons.size === 0) {
+    incompleteReasons.add('Empty operation plan');
   }
 
   // Mutations often share subgraph state (requestId counters); root fields must
@@ -354,16 +354,13 @@ export function buildCompletePlan(
       schedule = buildPlanSchedule(hops);
     }
   }
-  // Same miss can be pushed from multiple planLocalFieldIsland entries; keep
-  // plan.incompleteReasons unique so clients / executor messages stay readable.
-  const uniqueIncompleteReasons = [...new Set(incompleteReasons)];
   return {
     operation,
     fragments,
     root,
     schedule,
     variableDefaults: collectVariableDefaults(operation, schema),
-    incomplete: uniqueIncompleteReasons.length > 0,
-    incompleteReasons: uniqueIncompleteReasons,
+    incomplete: incompleteReasons.size > 0,
+    incompleteReasons,
   };
 }

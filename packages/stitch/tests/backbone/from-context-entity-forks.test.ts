@@ -130,7 +130,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         }
       }`);
       const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-      expect(plan.incompleteReasons).toEqual([]);
+      expect(plan.incompleteReasons).toEqual(new Set());
 
       // Two response positions share one Item object in ctx.data (real fork).
       const sharedItem: Record<string, any> = { __typename: 'Item', id: 'i1' };
@@ -301,7 +301,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       }
     }`);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
 
     const sharedItem: Record<string, any> = { __typename: 'Item', id: 'i1' };
     const entityHops = collectEntityHops(plan.root);
@@ -587,7 +587,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       }
     }`);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
 
     const sharedItem: Record<string, any> = { __typename: 'Item', id: 'i1' };
     const entityHops = collectEntityHops(plan.root);
@@ -826,7 +826,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       }
     }`);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
 
     const sharedItem: Record<string, any> = { __typename: 'Item', id: 'i1' };
     const entityHops = collectEntityHops(plan.root);
@@ -1089,7 +1089,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       }
     }`);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
 
     const entityHops = collectEntityHops(plan.root);
     const labelHop = entityHops.find(
@@ -1233,7 +1233,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       }
     }`);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
 
     const entityHops = collectEntityHops(plan.root);
     const labelHop = entityHops.find(

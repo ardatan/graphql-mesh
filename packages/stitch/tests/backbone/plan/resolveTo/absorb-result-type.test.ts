@@ -213,7 +213,7 @@ describe('resolveTo interface field inheritance', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const writes = walkResolveToWrites(plan.root, 'self');
     expect(writes.length).toBeGreaterThanOrEqual(1);
     expect(
@@ -353,7 +353,7 @@ describe('resolveTo interface field inheritance', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const writes = walkResolveToWrites(plan.root, 'self');
     // Query.user returns concrete User; planning User.self must inherit Node.self.
     expect(writes.some((w: any) => w.parentTypeName === 'User')).toBe(true);

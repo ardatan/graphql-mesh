@@ -22,9 +22,9 @@ describe('rejected invalid shapes report clear diagnostics', () => {
     });
     const document = parse('{ targets { complexDataItem { key } } }');
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([
+    expect(plan.incompleteReasons).toEqual(new Set([
       '@resolveTo on field Target.complexDataItem specifies a batch join key without keysArg; batch @resolveTo requires keysArg',
-    ]);
+    ]));
   });
 
   it('reports keysArg without keyField', () => {
@@ -36,9 +36,9 @@ describe('rejected invalid shapes report clear diagnostics', () => {
     });
     const document = parse('{ targets { id complexDataItem { key } } }');
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([
+    expect(plan.incompleteReasons).toEqual(new Set([
       '@resolveTo on field Target.complexDataItem specifies keysArg without keyField; batch @resolveTo requires a join key',
-    ]);
+    ]));
   });
 
   it('reports $batch brace sourceArgs without an unambiguous join key', () => {
@@ -50,9 +50,9 @@ describe('rejected invalid shapes report clear diagnostics', () => {
     });
     const document = parse('{ targets { id complexDataItem { key } } }');
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([
+    expect(plan.incompleteReasons).toEqual(new Set([
       '@resolveTo on field Target.complexDataItem uses $batch in sourceArgs without an unambiguous join key; set keyField, use $batch.<path>, or a single-field $batch { key }',
-    ]);
+    ]));
   });
 
   it('reports valueKeyField without keyField and keysArg', () => {
@@ -64,9 +64,9 @@ describe('rejected invalid shapes report clear diagnostics', () => {
     });
     const document = parse('{ targets { id complexDataItem { key } } }');
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([
+    expect(plan.incompleteReasons).toEqual(new Set([
       '@resolveTo on field Target.complexDataItem specifies valueKeyField without a batch @resolveTo configuration',
-    ]);
+    ]));
   });
 
   it('reports interpolation roots outside root, args, context, env, info, request', () => {
@@ -81,10 +81,10 @@ describe('rejected invalid shapes report clear diagnostics', () => {
     });
     const document = parse('{ targets { id complexDataItem { key } } }');
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([
+    expect(plan.incompleteReasons).toEqual(new Set([
       '@resolveTo on field Target.complexDataItem uses unsupported interpolation root "parent" in sourceArgs.id (allowed roots: root, args, context, env, info, request)',
       '@resolveTo on field Target.complexDataItem uses unsupported interpolation root "headers" in sourceArgs.tags[0] (allowed roots: root, args, context, env, info, request)',
-    ]);
+    ]));
   });
 
   it('rejects unclosed brackets after dotted segments while keeping mixed forms valid', async () => {
@@ -112,9 +112,9 @@ describe('rejected invalid shapes report clear diagnostics', () => {
     );
     const badDoc = parse('{ targets { id complexDataItem(filter: { ids: ["k1"] }) { key } } }');
     const badPlan = buildStitchPlan(badSchema, badDoc.definitions[0] as any, {}, undefined);
-    expect(badPlan.incompleteReasons).toEqual([
+    expect(badPlan.incompleteReasons).toEqual(new Set([
       '@resolveTo on field Target.complexDataItem has malformed args bracket expression "{args[\'filter\'].ids[}" in sourceArgs.id',
-    ]);
+    ]));
 
     const goodSchema = makeTargetSchema(
       {
@@ -129,7 +129,7 @@ describe('rejected invalid shapes report clear diagnostics', () => {
     );
     const goodDoc = parse('{ targets { id complexDataItem(filter: { ids: ["k1"] }) { key } } }');
     const goodPlan = buildStitchPlan(goodSchema, goodDoc.definitions[0] as any, {}, undefined);
-    expect(goodPlan.incompleteReasons).toEqual([]);
+    expect(goodPlan.incompleteReasons).toEqual(new Set());
     const result = await exec(getBackboneExecutorBySchema(goodSchema), {
       document: goodDoc,
       context: {},

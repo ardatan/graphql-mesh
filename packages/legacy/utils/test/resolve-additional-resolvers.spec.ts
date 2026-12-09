@@ -925,7 +925,7 @@ describe('@resolveTo result path when the source field is missing from the gatew
       }
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const hasComplexIsland = (n: any): boolean => {
       if (!n) return false;
       if (n.kind === 'Island' && n.fieldNode?.name?.value === 'complexDataItem') return true;
@@ -1102,7 +1102,7 @@ describe('@resolveTo result path when the source field is missing from the gatew
       }
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const hasComplexIsland = (n: any): boolean => {
       if (!n) return false;
       if (n.kind === 'Island' && n.fieldNode?.name?.value === 'complexDataItem') return true;

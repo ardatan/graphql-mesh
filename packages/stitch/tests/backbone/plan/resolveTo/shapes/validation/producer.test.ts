@@ -142,7 +142,7 @@ describe('producer waits and isolation remaps', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const hops: StitchPlanNode[] = [];
     const walk = (n: StitchPlanNode | undefined) => {
       if (!n) return;

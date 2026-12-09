@@ -35,7 +35,7 @@ export function buildStitchPlan(
   fragments: Record<string, FragmentDefinitionNode>,
   activeLabels?: Iterable<string> | null,
 ): StitchPlan {
-  const incompleteReasons: string[] = [];
+  const incompleteReasons = new Set<string>();
   const stitchingInfo = getStitchingInfo(schema);
 
   if (!stitchingInfo) {
@@ -45,7 +45,7 @@ export function buildStitchPlan(
       root: EMPTY_PARALLEL,
       variableDefaults: collectVariableDefaults(operation, schema),
       incomplete: true,
-      incompleteReasons: ['Schema is not a stitched schema'],
+      incompleteReasons: new Set(['Schema is not a stitched schema']),
     };
   }
 
@@ -112,7 +112,7 @@ export function buildStitchPlan(
       root: EMPTY_PARALLEL,
       variableDefaults: collectVariableDefaults(operation, schema),
       incomplete: true,
-      incompleteReasons: incompleteReasons.length ? incompleteReasons : [reason],
+      incompleteReasons: incompleteReasons.size ? incompleteReasons : new Set([reason]),
       ...(preparedPublish.publish ? { publish: preparedPublish.publish } : {}),
     };
   }

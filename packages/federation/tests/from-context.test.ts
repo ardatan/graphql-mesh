@@ -4686,7 +4686,7 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
       }
     }`);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
 
     const hops: any[] = [];
     const walk = (n: any) => {

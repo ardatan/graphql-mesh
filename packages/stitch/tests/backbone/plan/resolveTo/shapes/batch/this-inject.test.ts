@@ -101,7 +101,7 @@ describe('resolveTo batch-this-inject', () => {
       }
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const hop = findResolveToHop(plan.root, 'author');
     expect(hop?.kind).toBe('Fetch');
     if (hop?.kind === 'Fetch') {
@@ -311,7 +311,7 @@ describe('resolveTo batch-this-inject', () => {
       }
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const hop = findResolveToHop(plan.root, 'author');
     expect(hop?.kind).toBe('BatchFetch');
     if (hop?.kind === 'BatchFetch') {

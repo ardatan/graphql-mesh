@@ -77,7 +77,7 @@ export function planRootField(
   fragments: Record<string, FragmentDefinitionNode>,
   variableValues: Record<string, any>,
   planCtx: PlanCtx,
-  incompleteReasons: string[],
+  incompleteReasons: Set<string>,
 ): StitchPlanNode {
   const rootType = getDefinedRootType(schema, operation.operation);
   const fieldName = fieldNode.name.value;
@@ -109,7 +109,7 @@ export function planRootField(
       // failures (e.g. unsupported nested local-field interpolation) must not
       // mark the whole plan incomplete and bounce the subscription to the
       // classic path, which has no PubSub resolver for this field.
-      const continuationReasons: string[] = [];
+      const continuationReasons = new Set<string>();
       ensureResolveToKeyFieldDeps(
         schema,
         stitchingInfo,
@@ -200,7 +200,7 @@ export function planRootField(
           return handleOverrideByDelegation(info, planCtx.context, overrideHandler);
         });
   if (!owners.length) {
-    incompleteReasons.push(`No subschema owns root field ${fieldName}`);
+    incompleteReasons.add(`No subschema owns root field ${fieldName}`);
     return {
       kind: 'Island',
       parentTypeName: rootType.name,
@@ -627,7 +627,7 @@ export function planRootField(
   });
 
   if (!rootFetches.length) {
-    incompleteReasons.push(`No subschema could satisfy root field ${fieldName}`);
+    incompleteReasons.add(`No subschema could satisfy root field ${fieldName}`);
     return {
       kind: 'Island',
       parentTypeName: rootType.name,
@@ -681,7 +681,7 @@ export function planRootField(
         });
       });
       if (!resolvableOnSomeOwner) {
-        incompleteReasons.push(
+        incompleteReasons.add(
           `No paths found for selection item: ${fieldName} (unresolvable interface field ${bareName})`,
         );
         return {

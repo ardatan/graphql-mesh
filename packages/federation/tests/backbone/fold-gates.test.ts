@@ -217,7 +217,7 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
       const plan = buildStitchPlan(schema, op, {});
       expect(plan.incomplete).toBe(false);
       if (plan.incomplete) {
-        throw new Error(`${name} incomplete: ${plan.incompleteReasons}`);
+        throw new Error(`${name} incomplete: ${[...plan.incompleteReasons].join('; ')}`);
       }
       const backbone = countBackboneHttp(plan.root);
       const opName = op.name?.value ?? null;

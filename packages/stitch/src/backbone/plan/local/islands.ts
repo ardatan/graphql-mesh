@@ -44,7 +44,7 @@ export function planNestedRootTypeIslands(
   variableValues: Record<string, any>,
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
-  incompleteReasons: string[],
+  incompleteReasons: Set<string>,
 ): StitchPlanNode[] {
   const parentType = schema.getType(parentTypeName);
   if (!isObjectType(parentType)) {
@@ -165,7 +165,7 @@ export function planLocalFieldIslandsFromSelections(
   variableValues: Record<string, any>,
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
-  incompleteReasons: string[],
+  incompleteReasons: Set<string>,
   opts?: { recurseIntoMergedTypes?: boolean },
   guardScope?: LocalHopGuardScope,
 ): StitchPlanNode[] {
@@ -452,7 +452,7 @@ export function planLocalFieldIslands(
   variableValues: Record<string, any>,
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
-  incompleteReasons: string[],
+  incompleteReasons: Set<string>,
   opts?: { recurseIntoMergedTypes?: boolean },
   guardScope?: LocalHopGuardScope,
 ): StitchPlanNode[] {

@@ -54,7 +54,7 @@ export function planLocalFieldIsland(
   variableValues: Record<string, any>,
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
-  incompleteReasons: string[],
+  incompleteReasons: Set<string>,
   guardScope?: LocalHopGuardScope,
 ): StitchPlanNode {
   const parentType = schema.getType(parentTypeName);
@@ -99,7 +99,9 @@ export function planLocalFieldIsland(
     resolveToLocationLabel,
   );
   if (resolveToAliasMsgs.length) {
-    incompleteReasons.push(...resolveToAliasMsgs);
+    for (const reason of resolveToAliasMsgs) {
+      incompleteReasons.add(reason);
+    }
   }
   // Concrete implementing types often declare the field without repeating
   // `@resolveTo`; fall back to the same field on implemented interfaces.
@@ -196,7 +198,7 @@ export function planLocalFieldIsland(
     }
     const remoteHasField = remoteFieldName != null;
     if (!subschema || !remoteHasField) {
-      incompleteReasons.push(
+      incompleteReasons.add(
         !subschema
           ? `@resolveTo source "${resolveTo.sourceName}" not found for ${parentTypeName}.${fieldNode.name.value}`
           : `@resolveTo source field "${resolveTo.sourceFieldName}" not found on ${resolveTo.sourceName}.${resolveTo.sourceTypeName} for ${parentTypeName}.${fieldNode.name.value}`,
@@ -491,9 +493,11 @@ export function planLocalFieldIsland(
     // resolverless Island.
     if (subschema && remoteHasField) {
       if (configErrors.length) {
-        incompleteReasons.push(...configErrors);
+        for (const reason of configErrors) {
+          incompleteReasons.add(reason);
+        }
       } else {
-        incompleteReasons.push(
+        incompleteReasons.add(
           `@resolveTo for ${parentTypeName}.${fieldNode.name.value} could not be planned as a Fetch/BatchFetch hop`,
         );
       }

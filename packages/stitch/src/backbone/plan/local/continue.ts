@@ -25,7 +25,7 @@ export function planContinueAfterLocalField(
   variableValues: Record<string, any>,
   childPath: PathSegment[],
   planCtx: PlanCtx,
-  incompleteReasons: string[],
+  incompleteReasons: Set<string>,
   /**
    * Preferred assumed source for merge follow-ups. `@resolveTo` Fetch hops
    * must continue against the targeted subschema (skipTypeMerging: true);
@@ -150,7 +150,7 @@ export function planContinueAfterSubscription(
   variableValues: Record<string, any>,
   childPath: PathSegment[],
   planCtx: PlanCtx,
-  incompleteReasons: string[],
+  incompleteReasons: Set<string>,
 ): StitchPlanNode | undefined {
   if (!fieldNode.selectionSet) {
     return undefined;

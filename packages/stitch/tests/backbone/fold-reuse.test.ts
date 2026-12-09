@@ -139,7 +139,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
     walkBatches(plan.root, batches);
     expect(batches.length).toBeGreaterThanOrEqual(1);
@@ -261,7 +261,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       {},
       undefined,
     );
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
     walkBatches(plan.root, batches);
     const entityFetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
@@ -448,7 +448,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       {},
       undefined,
     );
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
     walkBatches(plan.root, batches);
     const entityFetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
@@ -540,7 +540,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
     walkBatches(plan.root, batches);
     const multi = batches.find(
@@ -1063,7 +1063,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
     walkBatches(plan.root, batches);
     const invBatch = batches.find(
@@ -1230,7 +1230,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     function walkFetches(
       n: StitchPlanNode,
       out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
@@ -1755,7 +1755,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     // Entity units: Fetch hops or BatchFetch aliases (Pass 1 may BatchFetch
     // same-subgraph Product hops while keeping per-alias selections).
     const units: Array<{ selectionSet: unknown; flattenPaths?: unknown[] }> = [];
@@ -1893,7 +1893,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       }
     }
     const plan = buildStitchPlan(schema, document.definitions[0] as any, fragments, undefined);
-    expect(plan.incompleteReasons).toEqual([]);
+    expect(plan.incompleteReasons).toEqual(new Set());
     const units: Array<{ selectionSet: unknown; flattenPaths?: unknown[] }> = [];
     const walk = (n: StitchPlanNode) => {
       if (n.kind === 'Fetch' && n.entityTypeName === 'Product') {
