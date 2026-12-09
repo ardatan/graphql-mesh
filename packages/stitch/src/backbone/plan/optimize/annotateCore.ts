@@ -1,5 +1,5 @@
 import { Kind } from 'graphql';
-import type { FragmentDefinitionNode, SelectionSetNode } from 'graphql';
+import type { SelectionSetNode } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { collectExecutableHops } from '../../planSchedule.js';
 import type { StitchPlanNode } from '../../types.js';
@@ -229,29 +229,25 @@ export function annotateEntityReuse(root: StitchPlanNode): StitchPlanNode {
 export function annotateFetchDeps(
   root: StitchPlanNode,
   stitchingInfo: StitchingInfo,
-  opts: {
-    serializeSequences?: boolean;
-    fragments?: Record<string, FragmentDefinitionNode>;
-    planCtx?: PlanCtx;
-  } = {},
+  planCtx: PlanCtx,
 ): StitchPlanNode {
+  // Mutations: Sequence siblings wait via dependsOn (document order).
+  const serializeSequences = planCtx.operation?.operation === 'mutation';
   const fetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
   collectExecutableFetches(root, fetches);
   if (!fetches.length) {
     // Still annotate Islands when the plan is Island-only.
-    return assignDepsOnly(root, new Map(), {
-      serializeSequences: opts.serializeSequences === true,
-    });
+    return assignDepsOnly(root, new Map(), { serializeSequences });
   }
   const ids = fetches.map((_, i) => `f${i}`);
   const depIds: string[][] = fetches.map(() => []);
-  const fragments = opts.fragments ?? opts.planCtx?.fragments;
+  const fragments = planCtx.fragments;
   for (let i = 0; i < fetches.length; i++) {
     for (let j = 0; j < fetches.length; j++) {
       if (i === j) {
         continue;
       }
-      if (fetchDependsOn(stitchingInfo, fetches[i]!, fetches[j]!, fragments, opts.planCtx)) {
+      if (fetchDependsOn(stitchingInfo, fetches[i]!, fetches[j]!, fragments, planCtx)) {
         depIds[i]!.push(ids[j]!);
       }
     }
@@ -261,7 +257,5 @@ export function annotateFetchDeps(
   for (let i = 0; i < fetches.length; i++) {
     fetchDepMap.set(i, { id: ids[i]!, dependsOn: [...new Set(depIds[i]!)] });
   }
-  return assignDepsOnly(root, fetchDepMap, {
-    serializeSequences: opts.serializeSequences === true,
-  });
+  return assignDepsOnly(root, fetchDepMap, { serializeSequences });
 }

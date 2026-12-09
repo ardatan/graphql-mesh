@@ -8,7 +8,6 @@ import type { StitchingInfo } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import '../wireNestedPlanners.js';
 import { buildPlanSchedule, collectExecutableHops, planHasCondition } from '../../planSchedule.js';
-import { flattenPlanControlFlow } from '../../planShape.js';
 import { preparePlanDocuments } from '../../preparePlanDocuments.js';
 import {
   andRunIf,
@@ -21,7 +20,7 @@ import {
   stampRunIf,
 } from '../../runIf.js';
 import type { StitchPlan, StitchPlanNode, StitchRunIf } from '../../types.js';
-import { coalesceOverlappingParallelHops } from '../local/coalesce.js';
+import { flattenAndCoalescePlanHops } from '../local/coalesce.js';
 import { skipIncludeGateFromDirectives } from '../local/hopMetaMore.js';
 import { annotateEntityReuse, annotateFetchDeps } from '../optimize/annotateCore.js';
 import { directivesIdentity } from '../optimize/fetchKeys.js';
@@ -35,7 +34,6 @@ import { coalesceSamePathEntityFields, packIndependentWaves } from '../optimize/
 import { compressProductsIntoDeepWave, peelLeadingEntityFetches } from '../optimize/peelCore.js';
 import { peelRootParallelHeads } from '../optimize/peelMore.js';
 import { stripDependsOnCycles } from '../optimize/stripCycles.js';
-import { planFieldNodesByField } from '../resolveTo/deps.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { planRootField } from '../root/planRootField.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
@@ -291,18 +289,18 @@ export function buildCompletePlan(
           nodes: rootNodes,
         };
 
-  // Post-root optimize/finalize passes share (node, stitchingInfo, planCtx) so
-  // query-only steps are conditional pushes and the two common deps ride reduce.
-  // Rarer locals (schema / operation / isMutation / …) stay closed over.
+  // Ensure PlanTransform stages can read operation/fragments from planCtx
+  // (already set by buildStitchPlan; keep local args authoritative here).
+  planCtx.operation = operation;
+  planCtx.fragments = fragments;
+
+  // Post-root optimize/finalize passes share (node, stitchingInfo, planCtx);
+  // query-only steps are conditional pushes. Matching helpers are passed by ref.
   type PlanTransform = (
     node: StitchPlanNode,
     stitchingInfo: StitchingInfo,
     planCtx: PlanCtx,
   ) => StitchPlanNode;
-  const rootType = getDefinedRootType(schema, operation.operation);
-  const reservedVariableNames = new Set(
-    (operation.variableDefinitions ?? []).map(d => d.variable.name.value),
-  );
   const stages: PlanTransform[] = [
     // Flatten leftover Condition trees so both branches participate in
     // coalesce / BatchFetch with per-hop runIf (schedule stays cacheable).
@@ -323,14 +321,8 @@ export function buildCompletePlan(
       groupParallelBatchFetches,
     );
   }
-  // annotateFetchDeps takes an opts bag as the third arg (not planCtx alone).
-  stages.push((node, stitchingInfo, planCtx) =>
-    annotateFetchDeps(node, stitchingInfo, {
-      serializeSequences: isMutation,
-      fragments,
-      planCtx,
-    }),
-  );
+  // Mutations serialize Sequence siblings via dependsOn (from planCtx.operation).
+  stages.push(annotateFetchDeps);
   if (!isMutation) {
     // Entity reuse is always planned for queries; mutations skip at execute.
     stages.push(annotateEntityReuse);
@@ -343,30 +335,11 @@ export function buildCompletePlan(
     // after fold; drop back-edges so the schedule stays a DAG.
     stripDependsOnCycles,
     // Stamp Federation `@fromContext` rewrites onto entity hops before docs.
-    (node, stitchingInfo) =>
-      attachContextArgumentsToPlan(node, schema, stitchingInfo, {
-        operation,
-        rootType,
-        fragments,
-        reservedVariableNames,
-      }),
-    // Prebuild hop documents at plan time (queries + mutations). Root
-    // @skip/@include use runIf; nested directives stay on the AST for subgraphs.
-    (node, stitchingInfo, planCtx) =>
-      preparePlanDocuments(node, {
-        operation,
-        fragments,
-        fieldNodesByField: planFieldNodesByField(stitchingInfo, planCtx),
-      }),
-    // Final plan: no Sequence barriers — flat bag + dependsOn schedule.
-    // Flatten can lift identical resolveTo BatchFetches from nested continues
-    // into Parallel siblings; coalesce overlapping local hops again before
-    // scheduling. Mutations keep post-deps slots separate (document-order
-    // gates vs middle).
-    node =>
-      coalesceOverlappingParallelHops(schema, flattenPlanControlFlow(node), {
-        preserveMutationSlots: isMutation,
-      }),
+    attachContextArgumentsToPlan,
+    // Prebuild hop documents at plan time (queries + mutations).
+    preparePlanDocuments,
+    // Final plan: flatten control-flow then coalesce overlapping local hops.
+    flattenAndCoalescePlanHops,
   );
 
   const root = stages.reduce<StitchPlanNode>(

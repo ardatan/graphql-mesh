@@ -1,10 +1,5 @@
-import type {
-  FragmentDefinitionNode,
-  GraphQLObjectType,
-  GraphQLSchema,
-  OperationDefinitionNode,
-} from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
+import { getDefinedRootType } from '@graphql-tools/utils';
 import {
   buildContextArgumentsForFetch,
   selectionHasContextArguments,
@@ -64,21 +59,30 @@ export function expandFoldableToEntityFetches(hop: FoldableEntityHop): EntityFet
  */
 export function attachContextArgumentsToPlan(
   node: StitchPlanNode,
-  schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
-  planCtx: {
-    operation: OperationDefinitionNode;
-    rootType: GraphQLObjectType | null | undefined;
-    fragments?: Record<string, FragmentDefinitionNode>;
-    reservedVariableNames?: ReadonlySet<string>;
-  },
+  planCtx: PlanCtx,
   variableCounter: { n: number } = { n: 0 },
 ): StitchPlanNode {
+  const schema = planCtx.schema;
+  const operation = planCtx.operation;
+  if (!operation) {
+    throw new Error('attachContextArgumentsToPlan requires planCtx.operation');
+  }
+  const rootType = getDefinedRootType(schema, operation.operation);
+  const reservedVariableNames = new Set(
+    (operation.variableDefinitions ?? []).map(d => d.variable.name.value),
+  );
+  const attachCtx = {
+    operation,
+    rootType,
+    fragments: planCtx.fragments,
+    reservedVariableNames,
+  };
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
     return {
       kind: node.kind,
       nodes: node.nodes.map(n =>
-        attachContextArgumentsToPlan(n, schema, stitchingInfo, planCtx, variableCounter),
+        attachContextArgumentsToPlan(n, stitchingInfo, planCtx, variableCounter),
       ),
     };
   }
@@ -86,22 +90,10 @@ export function attachContextArgumentsToPlan(
     return {
       ...node,
       ifClause: node.ifClause
-        ? attachContextArgumentsToPlan(
-            node.ifClause,
-            schema,
-            stitchingInfo,
-            planCtx,
-            variableCounter,
-          )
+        ? attachContextArgumentsToPlan(node.ifClause, stitchingInfo, planCtx, variableCounter)
         : undefined,
       elseClause: node.elseClause
-        ? attachContextArgumentsToPlan(
-            node.elseClause,
-            schema,
-            stitchingInfo,
-            planCtx,
-            variableCounter,
-          )
+        ? attachContextArgumentsToPlan(node.elseClause, stitchingInfo, planCtx, variableCounter)
         : undefined,
     };
   }
@@ -115,7 +107,6 @@ export function attachContextArgumentsToPlan(
           ...node,
           continue: attachContextArgumentsToPlan(
             node.continue,
-            schema,
             stitchingInfo,
             planCtx,
             variableCounter,
@@ -130,7 +121,6 @@ export function attachContextArgumentsToPlan(
             ...node,
             continue: attachContextArgumentsToPlan(
               node.continue,
-              schema,
               stitchingInfo,
               planCtx,
               variableCounter,
@@ -168,12 +158,7 @@ export function attachContextArgumentsToPlan(
         alias.selectionSet,
         path,
         variableCounter,
-        {
-          operation: planCtx.operation,
-          rootType: planCtx.rootType,
-          fragments: planCtx.fragments,
-          reservedVariableNames: planCtx.reservedVariableNames,
-        },
+        attachCtx,
       );
       contextual.push({
         kind: 'Fetch',
@@ -228,12 +213,7 @@ export function attachContextArgumentsToPlan(
       node.selectionSet,
       path,
       variableCounter,
-      {
-        operation: planCtx.operation,
-        rootType: planCtx.rootType,
-        fragments: planCtx.fragments,
-        reservedVariableNames: planCtx.reservedVariableNames,
-      },
+      attachCtx,
     );
     return contextArguments ? { ...node, contextArguments } : node;
   }
