@@ -63,7 +63,7 @@
     "tslib": "^2.9.1"
   },
   "devDependencies": {
-    "@apollo/server": "^5.5.3",
+    "@apollo/server": "^5.5.4",
     "@types/extract-files": "13.0.2",
     "@whatwg-node/disposablestack": "^0.1.0",
     "graphql": "17.1.0",
