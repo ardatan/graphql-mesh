@@ -1,11 +1,14 @@
 import {
   getNamedType,
-  type GraphQLError,
   isInterfaceType,
   isNullableType,
   isObjectType,
   Kind,
- type GraphQLOutputType, type GraphQLSchema, type SelectionSetNode } from 'graphql';
+  type GraphQLError,
+  type GraphQLOutputType,
+  type GraphQLSchema,
+  type SelectionSetNode,
+} from 'graphql';
 import {
   FIELD_SUBSCHEMA_MAP_SYMBOL,
   OBJECT_SUBSCHEMA_SYMBOL,

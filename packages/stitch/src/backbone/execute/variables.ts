@@ -1,7 +1,6 @@
 import {
   getVariableValues as coerceVariableValues,
   getNamedType,
-  type GraphQLError,
   isInterfaceType,
   isLeafType,
   isListType,
@@ -9,13 +8,14 @@ import {
   isObjectType,
   Kind,
   visit,
-
   type DocumentNode,
+  type GraphQLError,
   type GraphQLOutputType,
   type GraphQLSchema,
   type SelectionNode,
   type SelectionSetNode,
-  type VariableDefinitionNode} from 'graphql';
+  type VariableDefinitionNode,
+} from 'graphql';
 import { coerceGetVariableValuesResult } from '@graphql-tools/utils';
 import type { ExecutionRequest } from '@graphql-tools/utils';
 import { ensureVariableValue } from '../runIf.js';
