@@ -8,6 +8,7 @@ import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import { getBatchedMergeEntry } from '../mergeEntry.js';
 import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
+import { representationIdentity } from '../representationIdentity.js';
 import { ensureVariableValue, evaluateRunIf } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment, StitchPlanNode } from '../types.js';
@@ -204,7 +205,7 @@ export function projectRepresentations(
       parentKeyIndex[i] = -1;
       continue;
     }
-    const identity = cacheKeyFn != null ? String(cacheKeyFn(key)) : JSON.stringify(key);
+    const identity = representationIdentity(key, cacheKeyFn);
     let idx = identityToIndex.get(identity);
     if (idx == null) {
       idx = keys.length;

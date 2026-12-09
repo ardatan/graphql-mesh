@@ -1,5 +1,5 @@
 import { parse } from 'graphql';
-import { createDefaultExecutor } from '@graphql-tools/delegate';
+import { createDefaultExecutor, Subschema } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { parseSelectionSet, type ExecutionResult } from '@graphql-tools/utils';
 import {
@@ -12,6 +12,11 @@ import {
   type StitchPlanNode,
   type StitchRunIf,
 } from '../../src/backbone/index';
+import { getBatchedMergeEntry } from '../../src/backbone/mergeEntry';
+import {
+  getRepresentationIdentity,
+  representationIdentity,
+} from '../../src/backbone/representationIdentity';
 import { getStitchingInfo } from '../../src/getStitchingInfo';
 import { stitchSchemas } from '../../src/stitchSchemas';
 
@@ -21,6 +26,100 @@ async function exec(
 ): Promise<ExecutionResult> {
   return (await executor(request)) as ExecutionResult;
 }
+
+describe('representationIdentity', () => {
+  it('uses a cheap NUL-joined key for a single string scalar after __typename', () => {
+    expect(getRepresentationIdentity({ __typename: 'Product', upc: 'abc' })).toBe(
+      'Product\0upc\0sabc',
+    );
+  });
+
+  it('uses a cheap NUL-joined key for a single number scalar after __typename', () => {
+    expect(getRepresentationIdentity({ __typename: 'User', id: 42 })).toBe('User\0id\0n42');
+  });
+
+  it('does not collide string and number scalars with the same digits', () => {
+    expect(getRepresentationIdentity({ __typename: 'User', id: '1' })).not.toBe(
+      getRepresentationIdentity({ __typename: 'User', id: 1 }),
+    );
+  });
+
+  it('falls back to JSON.stringify for boolean, null, and multi-field keys', () => {
+    expect(getRepresentationIdentity({ __typename: 'Flag', on: true })).toBe(
+      JSON.stringify({ __typename: 'Flag', on: true }),
+    );
+    expect(getRepresentationIdentity({ __typename: 'Flag', on: null })).toBe(
+      JSON.stringify({ __typename: 'Flag', on: null }),
+    );
+    expect(getRepresentationIdentity({ __typename: 'User', id: '1', region: 'us' })).toBe(
+      JSON.stringify({ __typename: 'User', id: '1', region: 'us' }),
+    );
+  });
+
+  it('falls back to JSON.stringify when __typename is missing', () => {
+    expect(getRepresentationIdentity({ id: '1' })).toBe(JSON.stringify({ id: '1' }));
+  });
+
+  it('falls back to stable stringify for bigint values JSON cannot encode', () => {
+    expect(getRepresentationIdentity({ __typename: 'Big', n: 1n })).toBe(
+      '{"__typename":"Big","n":1}',
+    );
+  });
+
+  it('preserves an existing cacheKeyFn when present', () => {
+    const cacheKeyFn = (key: { upc: string }) => `fed:${key.upc}`;
+    expect(representationIdentity({ __typename: 'Product', upc: 'abc' }, cacheKeyFn)).toBe(
+      'fed:abc',
+    );
+  });
+
+  it('mergeEntry falls back to representation identity when entry cacheKeyFns differ', () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          upc: String
+        }
+        type Query {
+          byId(ids: [ID!]!): [Product]!
+          byUpc(upcs: [String!]!): [Product]!
+        }
+      `,
+    });
+    const subschema = new Subschema({
+      schema,
+      merge: {
+        Product: {
+          entryPoints: [
+            {
+              selectionSet: '{ id }',
+              fieldName: 'byId',
+              key: (obj: { id?: string }) =>
+                obj.id != null ? { __typename: 'Product', id: obj.id } : null,
+              argsFromKeys: (keys: readonly any[]) => ({ ids: keys }),
+              dataLoaderOptions: { cacheKeyFn: (k: { id: string }) => `id:${k.id}` },
+            },
+            {
+              selectionSet: '{ upc }',
+              fieldName: 'byUpc',
+              key: (obj: { upc?: string }) =>
+                obj.upc != null ? { __typename: 'Product', upc: obj.upc } : null,
+              argsFromKeys: (keys: readonly any[]) => ({ upcs: keys }),
+              dataLoaderOptions: { cacheKeyFn: (k: { upc: string }) => `upc:${k.upc}` },
+            },
+          ],
+        },
+      },
+    });
+    const entry = getBatchedMergeEntry(subschema, 'Product');
+    expect(entry).not.toBeNull();
+    const cacheKeyFn = entry!.dataLoaderOptions?.cacheKeyFn;
+    expect(cacheKeyFn).toBeDefined();
+    const rep = { __typename: 'Product', id: '1' };
+    expect(cacheKeyFn!(rep)).toBe(getRepresentationIdentity(rep));
+    expect(cacheKeyFn!(rep)).not.toBe('id:1');
+  });
+});
 
 describe('backbone aggressive BatchFetch + entityReuse', () => {
   function walkBatches(

@@ -1,0 +1,89 @@
+/**
+ * Cheap identity for entity representations used by batch dedupe and reuse hashes.
+ *
+ * When a representation is `{ __typename, <oneScalar> }` and that scalar is a
+ * string or number, encode as a NUL-joined string that cannot be mistaken for
+ * JSON (JSON objects start with `{`). Otherwise fall back to JSON.stringify,
+ * then a stable stringify for values JSON cannot handle (e.g. bigint).
+ *
+ * Preserve an existing `cacheKeyFn` when present (federation single-field keys
+ * already return the raw scalar).
+ */
+
+export function representationIdentity(
+  key: unknown,
+  cacheKeyFn?: ((key: any) => any) | null,
+): string {
+  if (cacheKeyFn != null) {
+    return String(cacheKeyFn(key));
+  }
+  return getRepresentationIdentity(key);
+}
+
+export function getRepresentationIdentity(key: unknown): string {
+  if (key !== null && typeof key === 'object' && !Array.isArray(key)) {
+    let field: string | undefined;
+    const record = key as Record<string, unknown>;
+    for (const prop of Object.keys(record)) {
+      if (prop === '__typename') {
+        continue;
+      }
+      if (field !== undefined) {
+        return serializeRepresentation(key);
+      }
+      field = prop;
+    }
+    if (field !== undefined) {
+      const typename = record.__typename;
+      if (typeof typename === 'string') {
+        const value = record[field];
+        if (typeof value === 'string') {
+          return `${typename}\0${field}\0s${value}`;
+        }
+        if (typeof value === 'number') {
+          return `${typename}\0${field}\0n${value}`;
+        }
+      }
+    }
+  }
+  return serializeRepresentation(key);
+}
+
+function serializeRepresentation(key: unknown): string {
+  try {
+    return JSON.stringify(key);
+  } catch {
+    return stableStringifyKey(key);
+  }
+}
+
+/** Stable stringify for non-JSON values (bigint) and as a last-resort fallback. */
+function stableStringifyKey(value: unknown): string {
+  if (value == null) {
+    return 'null';
+  }
+  if (value === true) {
+    return 'true';
+  }
+  if (value === false) {
+    return 'false';
+  }
+  const type = typeof value;
+  if (type === 'number' || type === 'bigint') {
+    return (value as number | bigint).toString();
+  }
+  if (type === 'string') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(item => stableStringifyKey(item)).join(',')}]`;
+  }
+  if (type === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entryValue]) => entryValue !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, entryValue]) => `${stableStringifyKey(k)}:${stableStringifyKey(entryValue)}`);
+    return `{${entries.join(',')}}`;
+  }
+  return 'null';
+}

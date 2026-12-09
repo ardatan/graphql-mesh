@@ -19,6 +19,7 @@ import {
 } from 'graphql';
 import type { MergedTypeEntryPoint, Subschema } from '@graphql-tools/delegate';
 import { parseSelectionSet } from '@graphql-tools/utils';
+import { getRepresentationIdentity } from './representationIdentity.js';
 import { readStitchedMergeKeyField } from './stitchKeyAlias.js';
 
 export type BatchedMergeEntry = {
@@ -107,11 +108,11 @@ export function getBatchedMergeEntry(
   const first = eps[0]!;
   const sameField = eps.every(e => e.fieldName === first.fieldName);
   // Per-entry cacheKeyFns (federation keys on id vs upc) must not share one
-  // identity - fall back to JSON of the representation when they differ.
+  // identity - fall back to representation identity when they differ.
   const cacheKeyFns = eps.map(e => e.dataLoaderOptions?.cacheKeyFn);
   const sharedCacheKeyFn = cacheKeyFns.every(fn => fn === cacheKeyFns[0])
     ? cacheKeyFns[0]
-    : (key: any) => JSON.stringify(key);
+    : (key: any) => getRepresentationIdentity(key);
   const compositeKey = (parent: any) => {
     for (const ep of eps) {
       if (!entryPointAppliesToParent(ep, parent)) {

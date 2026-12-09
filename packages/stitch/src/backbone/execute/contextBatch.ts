@@ -36,6 +36,7 @@ import {
   getBatchedMergeEntry,
   inferMergeArgName,
 } from '../mergeEntry.js';
+import { representationIdentity } from '../representationIdentity.js';
 import type {
   BackboneExecutionContext,
   PathSegment,
@@ -276,7 +277,7 @@ export function tryExecuteEntitiesBatchWithContext(
         parentKeyIndex[i] = -1;
         continue;
       }
-      const identity = cacheKeyFn != null ? String(cacheKeyFn(key)) : JSON.stringify(key);
+      const identity = representationIdentity(key, cacheKeyFn);
       let idx = identityToIndex.get(identity);
       if (idx == null) {
         idx = keys.length;
