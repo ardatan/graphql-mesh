@@ -2,7 +2,13 @@ import { defineConfig } from 'vitest/config';
 
 // Vite otherwise bypasses node_modules to native Node; Mesh packages that match
 // tsconfig paths / duplicate graphql copies need to be inlined (same as Hive Gateway).
-const inline = [/@graphql-mesh\/.*/, /@graphql-tools\/.*/, /@omnigraph\/.*/, /@apollo\/.*/];
+const inline = [
+  /@graphql-mesh\/.*/,
+  /@graphql-tools\/.*/,
+  /@omnigraph\/.*/,
+  /@apollo\/.*/,
+  /@graphql-hive\/.*/,
+];
 
 export default defineConfig({
   resolve: {
