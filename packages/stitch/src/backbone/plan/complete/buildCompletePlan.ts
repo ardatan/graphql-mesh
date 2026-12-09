@@ -306,23 +306,24 @@ export function buildCompletePlan(
   const stages: PlanTransform[] = [
     // Flatten leftover Condition trees so both branches participate in
     // coalesce / BatchFetch with per-hop runIf (schedule stays cacheable).
-    node => flattenConditionsToRunIf(node),
-    (node, stitchingInfo, planCtx) => optimizeStitchPlanNode(node, stitchingInfo, planCtx),
-    (node, stitchingInfo, planCtx) => coalesceSamePathEntityFields(node, stitchingInfo, planCtx),
+    flattenConditionsToRunIf,
+    optimizeStitchPlanNode,
+    coalesceSamePathEntityFields,
     // Second optimize pass feeds pack (same as the previous nested call).
-    (node, stitchingInfo, planCtx) => optimizeStitchPlanNode(node, stitchingInfo, planCtx),
-    (node, stitchingInfo, planCtx) => packIndependentWaves(node, stitchingInfo, planCtx),
+    optimizeStitchPlanNode,
+    packIndependentWaves,
   ];
   if (!isMutation) {
     // Queries: peel/batch then continuous dataflow on dependsOn edges.
     // Mutations skip these and encode document order into dependsOn instead.
     stages.push(
-      (node, stitchingInfo) => peelRootParallelHeads(node, stitchingInfo),
-      (node, stitchingInfo, planCtx) => peelLeadingEntityFetches(node, stitchingInfo, planCtx),
-      (node, stitchingInfo, planCtx) => compressProductsIntoDeepWave(node, stitchingInfo, planCtx),
-      (node, stitchingInfo, planCtx) => groupParallelBatchFetches(node, stitchingInfo, planCtx),
+      peelRootParallelHeads,
+      peelLeadingEntityFetches,
+      compressProductsIntoDeepWave,
+      groupParallelBatchFetches,
     );
   }
+  // annotateFetchDeps takes an opts bag as the third arg (not planCtx alone).
   stages.push((node, stitchingInfo, planCtx) =>
     annotateFetchDeps(node, stitchingInfo, {
       serializeSequences: isMutation,
@@ -332,17 +333,15 @@ export function buildCompletePlan(
   );
   if (!isMutation) {
     // Entity reuse is always planned for queries; mutations skip at execute.
-    stages.push(node => annotateEntityReuse(node));
+    stages.push(annotateEntityReuse);
     // Wave fold: same dependsOn wave + same subgraph → one BatchFetch
     // (or covering Fetch). Runs after reuse so reuse edges affect wave layers.
-    stages.push((node, stitchingInfo, planCtx) =>
-      foldSameWaveSubgraphFetches(node, stitchingInfo, planCtx),
-    );
+    stages.push(foldSameWaveSubgraphFetches);
   }
   stages.push(
     // Deep recursive entity graphs (many-plans) can leave mutual dependsOn
     // after fold; drop back-edges so the schedule stays a DAG.
-    node => stripDependsOnCycles(node),
+    stripDependsOnCycles,
     // Stamp Federation `@fromContext` rewrites onto entity hops before docs.
     (node, stitchingInfo) =>
       attachContextArgumentsToPlan(node, schema, stitchingInfo, {
