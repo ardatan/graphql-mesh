@@ -8,7 +8,7 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import { MemPubSub } from '@graphql-hive/pubsub';
-import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/utils';
+import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/json-selection';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { isAsyncIterable } from '@graphql-tools/utils';
 import { BackboneStatus, getBackboneStatus } from '../../../../src/backbone/backboneStatus';

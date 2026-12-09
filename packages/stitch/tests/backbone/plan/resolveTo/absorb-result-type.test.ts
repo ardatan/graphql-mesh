@@ -1,5 +1,5 @@
 import { parse, print } from 'graphql';
-import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/utils';
+import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/json-selection';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';

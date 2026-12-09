@@ -1,4 +1,4 @@
-import { normalizeResolveToArgs } from './resolve-to-normalize.js';
+import { normalizeResolveToArgs } from '@graphql-mesh/json-selection';
 import { checkOptionalString, isNonEmptyString, isPlainObject } from './validator-helpers.js';
 import type { MeshDirectiveFailFn } from './validator-helpers.js';
 

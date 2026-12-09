@@ -62,6 +62,13 @@ export {
   type FallbackOperator,
   type FallbackSplit,
 } from './fallback-operators.js';
+export { RESOLVE_TO_DIRECTIVE_SDL } from './resolve-to/directive-sdl.js';
+export {
+  normalizeResolveToArgs,
+  parseResolveToCoordinate,
+  type NormalizeResolveToResult,
+  type ResolveToNormalizedConfig,
+} from './resolve-to/normalize.js';
 
 /** @deprecated Use {@link JSONSelectionExtras}. Kept for Connect transport re-exports. */
 export type { JSONSelectionExtras as ConnectSelectionExtras } from './types.js';

@@ -22,6 +22,7 @@ import type { PubSub } from '@graphql-hive/pubsub';
 import { process } from '@graphql-mesh/cross-helpers';
 import {
   applyPubSubSelection,
+  normalizeResolveToArgs,
   toPubSubTopicKey,
   type PubSubOperationDirectiveArgs,
 } from '@graphql-mesh/json-selection';
@@ -33,7 +34,6 @@ import { parseSelectionSet } from '@graphql-tools/utils';
 import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { loadFromModuleExportExpression } from './load-from-module-export-expression.js';
-import { normalizeResolveToArgs } from './resolve-to-normalize.js';
 import { withFilter } from './with-filter.js';
 
 function getTypeByPath(type: GraphQLType, path: string[]): GraphQLNamedType {

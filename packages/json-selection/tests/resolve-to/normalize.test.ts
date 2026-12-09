@@ -1,4 +1,4 @@
-import { normalizeResolveToArgs, parseResolveToCoordinate } from '../src/resolve-to-normalize.js';
+import { normalizeResolveToArgs, parseResolveToCoordinate } from '../../src/index.js';
 
 describe('parseResolveToCoordinate', () => {
   it('accepts plain Type.field', () => {

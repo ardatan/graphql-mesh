@@ -1,6 +1,8 @@
 import { GraphQLError, Kind, parse, type ASTNode, type FieldDefinitionNode } from 'graphql';
-import { topLevelJsonSelectionArgNames } from '@graphql-mesh/json-selection';
-import { normalizeResolveToArgs } from '@graphql-mesh/utils';
+import {
+  normalizeResolveToArgs,
+  topLevelJsonSelectionArgNames,
+} from '@graphql-mesh/json-selection';
 import type { ServiceDefinition } from '@theguild/federation-composition';
 import { suggestionList } from '../suggestionList/index.js';
 import { validateResolveToShape } from './resolve-to-args.js';
