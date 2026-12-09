@@ -5,14 +5,15 @@ import { buildSubgraphSchema } from '@apollo/subgraph';
 import { Opts } from '@e2e/opts';
 
 /**
- * Apollo use-contexts scenario #4 — subgraph that owns User + Currency.
- * https://www.apollographql.com/docs/graphos/schema-design/federated-schemas/entities/use-contexts
+ * Owns User + Currency. Cross-subgraph @context consumers live in transactions.
  */
 const port = Opts(process.argv).getServicePort('accounts');
 
 const users = [
   { id: 'u1', isoCode: 'USD' },
   { id: 'u2', isoCode: 'EUR' },
+  // Missing currency: @fromContext should pass null into the consumer subgraph.
+  { id: 'u3', isoCode: null as string | null },
 ];
 
 createServer(
@@ -25,6 +26,7 @@ createServer(
 
           type Query {
             users: [User]
+            user(id: ID!): User
           }
 
           type Currency @shareable {
@@ -42,6 +44,10 @@ createServer(
             users() {
               return users.map(u => ({ __typename: 'User', id: u.id }));
             },
+            user(_: unknown, { id }: { id: string }) {
+              const match = users.find(u => u.id === id);
+              return match ? { __typename: 'User', id: match.id } : null;
+            },
           },
           User: {
             __resolveReference(ref: { id: string }) {
@@ -50,9 +56,12 @@ createServer(
             },
             userCurrency(user: { id: string }) {
               const match = users.find(u => u.id === user.id);
+              if (!match || match.isoCode == null) {
+                return null;
+              }
               return {
                 id: `c-${user.id}`,
-                isoCode: match?.isoCode ?? null,
+                isoCode: match.isoCode,
               };
             },
           },
