@@ -19,7 +19,9 @@ describe('New Relic', () => {
   const pubsub = new MemPubSub();
   const baseDir = __dirname;
   beforeAll(async () => {
-    helper = TestAgent.makeInstrumented();
+    // newrelic@14 removed shimmer.registerCoreInstrumentation; TestAgent.makeInstrumented()
+    // still calls it. makeFullyInstrumented uses bootstrapInstrumentation instead.
+    helper = TestAgent.makeFullyInstrumented();
     mesh = await getTestMesh({
       log,
       cache,
