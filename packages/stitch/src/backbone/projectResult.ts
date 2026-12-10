@@ -30,6 +30,7 @@ export function projectDataToOperation(
   executionRoot?: unknown,
   projectionPlan?: ProjectionPlan,
   variableDefaults?: Record<string, any>,
+  inPlaceWireProjection = false,
 ): void {
   projectData(
     schema,
@@ -42,6 +43,7 @@ export function projectDataToOperation(
     executionRoot,
     projectionPlan,
     variableDefaults,
+    inPlaceWireProjection,
   );
 }
 

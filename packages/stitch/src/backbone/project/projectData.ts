@@ -151,6 +151,11 @@ export function projectDataToOperation(
   /** Prebuilt projection plan; built on demand when omitted. */
   projectionPlan?: ProjectionPlan,
   variableDefaults?: Record<string, any>,
+  /**
+   * When true with wire mode: mutate execute objects in place. Caller must
+   * ensure the stitch plan has no `@resolveTo` / `@fromContext` hops.
+   */
+  inPlaceWireProjection = false,
 ): void {
   const data = result.data as Record<string, any> | null | undefined;
   if (data == null) {
@@ -177,6 +182,7 @@ export function projectDataToOperation(
     // nested nullability; only the direct executor owns final wire errors.
     enforceNonNullMisses: !preserveLocalRootLeaves,
     wireMode,
+    inPlaceWire: wireMode && inPlaceWireProjection,
   };
 
   let outcome = projectOnce(walkCtx, data, preserveLocalRootLeaves, false);

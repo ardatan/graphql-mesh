@@ -37,6 +37,9 @@ export function projectPlannedValue(
     return value;
   }
   if (Array.isArray(value)) {
+    // Always allocate list shells so a two-pass error re-project still sees
+    // the original source items (in-place item writes would hide serialize
+    // failures after the first pass nulled them).
     return value.map((item, index) => {
       const itemPath = childResponsePath(ctx, responsePath, index);
       try {

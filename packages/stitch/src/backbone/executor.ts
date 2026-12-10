@@ -20,6 +20,7 @@ import { buildStitchPlan } from './buildStitchPlan.js';
 import { planHasSubscription } from './execute/resolveTo/subscription.js';
 import { EXECUTION_ROOT } from './execute/runtimeTypename.js';
 import { COERCED_VARIABLE_VALUES, executeStitchPlan } from './executeStitchPlan.js';
+import { planAllowsInPlaceWireProjection } from './project/inPlaceWire.js';
 import { completedDataForStitchPlanPublish, projectDataToOperation } from './projectResult.js';
 import { flushStitchPlanPublish } from './pubsub/publish/run.js';
 import { ensureVariableValue } from './runIf.js';
@@ -248,6 +249,7 @@ export function executor(
             executionRoot,
             plan.projection,
             plan.variableDefaults,
+            request.info == null && planAllowsInPlaceWireProjection(plan.root),
           );
           return event;
         });
@@ -281,6 +283,7 @@ export function executor(
         request.rootValue,
         plan.projection,
         plan.variableDefaults,
+        request.info == null && planAllowsInPlaceWireProjection(plan.root),
       );
       // Publish after projection so rejected non-null scalars never reach the
       // broker. Root-proxy keeps raw local leaves on `result` for graphql-js;

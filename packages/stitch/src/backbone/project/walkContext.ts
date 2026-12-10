@@ -39,4 +39,9 @@ export type ProjectionWalkCtx = {
    * non-enumerable extras. Leaf serialize and non-null error paths still run.
    */
   wireMode: boolean;
+  /**
+   * Wire path and plan has no `@resolveTo` / `@fromContext`: mutate execute
+   * objects in place instead of allocating a fresh projection tree.
+   */
+  inPlaceWire: boolean;
 };

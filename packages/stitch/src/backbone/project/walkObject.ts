@@ -1,15 +1,180 @@
 import type { GraphQLObjectType } from 'graphql';
-import { OBJECT_SUBSCHEMA_SYMBOL } from '@graphql-tools/delegate';
+import {
+  FIELD_SUBSCHEMA_MAP_SYMBOL,
+  OBJECT_SUBSCHEMA_SYMBOL,
+  UNPATHED_ERRORS_SYMBOL,
+} from '@graphql-tools/delegate';
 import { isDangerousObjectKey } from '@graphql-tools/utils';
 import { collectProjectionFields } from '../plan/projection/collect.js';
-import type { ProjectionFieldTypeMeta, ProjectionObjectPlan } from '../plan/projection/types.js';
-import { isPlanResolvedField } from '../planResolvedFields.js';
-import { copyExternalObjectAnnotations } from './annotations.js';
+import type {
+  ProjectionCollectedField,
+  ProjectionFieldTypeMeta,
+  ProjectionObjectPlan,
+} from '../plan/projection/types.js';
+import { isPlanResolvedField, PLAN_RESOLVED_KEYS } from '../planResolvedFields.js';
+import { copyExternalObjectAnnotations, isPlainObject } from './annotations.js';
 import { pushNonNullMissError, pushProjectionError } from './errors.js';
 import { childResponsePath, noteMissedNonNullField } from './paths.js';
 import { runtimeTypenameOf } from './resolveRuntimeType.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
 import { projectPlannedValue } from './walkValue.js';
+
+/** Built-in leaves whose serialize is identity for the given JS typeof. */
+function isWireLeafIdentity(meta: ProjectionFieldTypeMeta, raw: unknown): boolean {
+  if (meta.typeKind !== 'leaf') {
+    return false;
+  }
+  const name = meta.leafType?.name;
+  if (name === 'Boolean') {
+    return typeof raw === 'boolean';
+  }
+  if (name === 'String' || name === 'ID') {
+    return typeof raw === 'string' || typeof raw === 'number';
+  }
+  if (name === 'Int' || name === 'Float') {
+    return typeof raw === 'number';
+  }
+  return false;
+}
+
+function stripWireAnnotations(value: Record<string, any>): void {
+  delete value[OBJECT_SUBSCHEMA_SYMBOL as any];
+  delete value[FIELD_SUBSCHEMA_MAP_SYMBOL as any];
+  delete value[UNPATHED_ERRORS_SYMBOL as any];
+  delete value[PLAN_RESOLVED_KEYS as any];
+}
+
+/**
+ * Recurse into known concrete composites without the allocating walkValue
+ * dispatch. Returns `undefined` when the value needs the full projector.
+ */
+function projectKnownComposite(
+  ctx: ProjectionWalkCtx,
+  field: ProjectionCollectedField,
+  raw: unknown,
+): unknown {
+  if (Array.isArray(raw)) {
+    // Keep the source list intact for two-pass error re-projection.
+    const out = new Array(raw.length);
+    for (let index = 0; index < raw.length; index++) {
+      const item = raw[index];
+      if (item == null) {
+        out[index] = item;
+        continue;
+      }
+      const projected = projectKnownComposite(ctx, field, item);
+      if (projected === undefined) {
+        return undefined;
+      }
+      out[index] = projected;
+    }
+    return out;
+  }
+  if (
+    raw == null ||
+    typeof raw !== 'object' ||
+    Array.isArray(raw) ||
+    !isPlainObject(raw) ||
+    field.childrenByType == null
+  ) {
+    return undefined;
+  }
+  const typeName = (raw as { __typename?: unknown }).__typename;
+  if (typeof typeName !== 'string') {
+    return undefined;
+  }
+  const child = field.childrenByType[typeName];
+  if (child?.objectType == null) {
+    return undefined;
+  }
+  return projectObjectWithPlan(ctx, child, raw, null, child.objectType);
+}
+
+/**
+ * Direct wire path without resolveTo/fromContext: strip unselected keys and
+ * project children on the execute object. Falls back when aliases, abstract
+ * arms, or a non-null miss need the allocating walk (second pass must see the
+ * untouched source).
+ */
+function projectObjectInPlace(
+  ctx: ProjectionWalkCtx,
+  fields: readonly ProjectionCollectedField[],
+  value: Record<string, any>,
+  responsePath: ReadonlyArray<string | number> | null,
+  objectType: GraphQLObjectType,
+): Record<string, any> | null | undefined {
+  const keep = new Set<string>();
+  for (const nested of fields) {
+    if (nested.responseKey !== nested.fieldName || nested.abstractChildren) {
+      return undefined;
+    }
+    if (nested.meta.isNonNull && value[nested.responseKey] == null) {
+      return undefined;
+    }
+    keep.add(nested.responseKey);
+  }
+  for (const nested of fields) {
+    if (!Object.prototype.hasOwnProperty.call(value, nested.responseKey)) {
+      if (nested.meta.fieldConfig && !nested.meta.isNonNull) {
+        value[nested.responseKey] = null;
+      }
+      continue;
+    }
+    const raw = value[nested.responseKey];
+    if (raw == null || isWireLeafIdentity(nested.meta, raw)) {
+      continue;
+    }
+    const direct = projectKnownComposite(ctx, nested, raw);
+    if (direct !== undefined) {
+      if (direct == null && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
+        if (!ctx.trackPaths) {
+          noteMissedNonNullField(ctx);
+        }
+        return null;
+      }
+      if (direct !== raw) {
+        value[nested.responseKey] = direct;
+      }
+      continue;
+    }
+    const fromSubgraph =
+      OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, nested.responseKey);
+    const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
+    let projectedValue: any;
+    try {
+      projectedValue = projectPlannedValue(
+        ctx,
+        nested,
+        raw,
+        fromSubgraph,
+        value,
+        nestedPath,
+        objectType,
+      );
+    } catch {
+      // Error paths need the allocating walk + optional second pass with
+      // response paths. Do not mutate; fall back with the source intact.
+      return undefined;
+    }
+    if (projectedValue == null && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
+      return undefined;
+    }
+    if (projectedValue !== raw) {
+      value[nested.responseKey] = projectedValue;
+    }
+  }
+  for (const key of Object.keys(value)) {
+    if (!keep.has(key) && !isDangerousObjectKey(key)) {
+      delete value[key];
+    }
+  }
+  stripWireAnnotations(value);
+  // Match allocating walk: wire objects are null-prototype bags.
+  if (Object.getPrototypeOf(value) !== null) {
+    Object.setPrototypeOf(value, null);
+  }
+  return value;
+}
 
 export function projectObjectWithPlan(
   ctx: ProjectionWalkCtx,
@@ -20,6 +185,12 @@ export function projectObjectWithPlan(
   abstractMeta?: ProjectionFieldTypeMeta,
 ): Record<string, any> | null {
   const fields = collectProjectionFields(plan, ctx.variableValues, ctx.variableDefaults);
+  if (ctx.inPlaceWire && !ctx.trackPaths && isPlainObject(value)) {
+    const inPlace = projectObjectInPlace(ctx, fields, value, responsePath, objectType);
+    if (inPlace !== undefined) {
+      return inPlace;
+    }
+  }
   const projected = Object.create(null);
   for (const nested of fields) {
     if (nested.fieldName === '__typename') {
