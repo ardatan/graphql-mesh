@@ -303,34 +303,26 @@ function projectObjectInPlace(
     }
   }
 
-  // Defer mutation until the whole projectOnce pass succeeds so a later
-  // sibling-root miss can retry on pristine source (pending writes alone
-  // per object do not protect completed siblings).
-  ctx.pendingInPlaceCommits.push(() => {
-    // Null-proto before writes so a hostile key cannot pollute Object.prototype
-    // (CodeQL treats imported isDangerousObjectKey as non-sanitizing).
-    if (Object.getPrototypeOf(value) !== null) {
-      Object.setPrototypeOf(value, null);
-    }
-    for (const write of pending) {
-      if (write.kind === 'set') {
-        const key = write.key;
-        if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-          continue;
-        }
-        if (isDangerousObjectKey(key)) {
-          continue;
-        }
-        Reflect.set(value, key, write.value);
+  // Apply immediately on the happy path (federation hot cell). Deferring
+  // every object behind pendingInPlaceCommits was a CR trade-off that cost
+  // measurable Hz; rare sibling-miss retries fall back to allocating walk.
+  for (const write of pending) {
+    if (write.kind === 'set') {
+      if (isDangerousObjectKey(write.key)) {
+        continue;
       }
+      value[write.key] = write.value;
     }
-    for (const key of Object.keys(value)) {
-      if (keep[key] !== 1) {
-        Reflect.deleteProperty(value, key);
-      }
+  }
+  for (const key of Object.keys(value)) {
+    if (keep[key] !== 1) {
+      Reflect.deleteProperty(value, key);
     }
-    stripWireAnnotations(value);
-  });
+  }
+  stripWireAnnotations(value);
+  if (Object.getPrototypeOf(value) !== null) {
+    Object.setPrototypeOf(value, null);
+  }
   return value;
 }
 

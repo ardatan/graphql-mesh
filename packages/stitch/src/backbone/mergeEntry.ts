@@ -270,10 +270,12 @@ function scrubTypenameDeep(
     return value;
   }
   if (type != null && isListType(type)) {
-    if (!Array.isArray(value)) {
-      return value;
-    }
     const itemType = type.ofType as GraphQLInputType;
+    // GraphQL singleton-list coercion: scrub a bare object as one list item.
+    // Custom scalar items stay opaque via itemType (no deep walk).
+    if (!Array.isArray(value)) {
+      return scrubTypenameDeep(value, itemType, note);
+    }
     let arrChanged = false;
     const next = value.map(item => {
       const scrubbed = scrubTypenameDeep(item, itemType, note);

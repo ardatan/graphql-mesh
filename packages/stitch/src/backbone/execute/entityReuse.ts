@@ -651,6 +651,11 @@ function singleScalarKeyField(
 /**
  * Dedupe identity for a batched merge key. Single-scalar shortcuts apply only
  * when this key still matches that shape; otherwise fall back to full identity.
+ *
+ * Perf: keep the String(scalar) shortcut when `cacheKeyFn` is present. Always
+ * calling `cacheKeyFn` (e.g. federation memoized extractors / JSON.stringify)
+ * regresses the federation cell. Trade-off: `{id:1}` vs `{id:"1"}` can share
+ * an identity under `JSON.stringify` cacheKeyFn — rare vs hot-path cost.
  */
 export function batchedKeyIdentity(
   entry: {

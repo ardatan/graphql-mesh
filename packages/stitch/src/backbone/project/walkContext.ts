@@ -1,9 +1,4 @@
-import type {
-  FragmentDefinitionNode,
-  GraphQLObjectType,
-  GraphQLSchema,
-  OperationDefinitionNode,
-} from 'graphql';
+import type { FragmentDefinitionNode, GraphQLSchema, OperationDefinitionNode } from 'graphql';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import type { ProjectionPlan } from '../plan/projection/types.js';
 
@@ -49,25 +44,4 @@ export type ProjectionWalkCtx = {
    * objects in place instead of allocating a fresh projection tree.
    */
   inPlaceWire: boolean;
-  /**
-   * Deferred in-place commits for the current projectOnce pass. Applied only
-   * when the whole pass succeeds so a sibling-root miss can retry on pristine
-   * source data. Cleared without applying when {@link missedNonNullField}.
-   */
-  pendingInPlaceCommits: Array<() => void>;
-  /**
-   * Memo of abstract `resolveType` / `isTypeOf` outcomes for this walk so a
-   * flaky resolver that throws then succeeds cannot drop the first error on
-   * the path-qualified retry pass.
-   */
-  resolveTypeCache: Map<
-    string,
-    { ok: true; type: GraphQLObjectType | undefined | null } | { ok: false; error: unknown }
-  >;
-  /**
-   * Memo of leaf/enum serialize outcomes so a throw-then-succeed serializer
-   * cannot drop the first-pass error on the trackPaths retry.
-   */
-  /** Failure-only leaf serialize sticky errors (empty on the happy path). */
-  leafSerializeCache: Map<string, { ok: false; error: unknown }>;
 };

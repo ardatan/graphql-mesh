@@ -9,7 +9,6 @@ import { getGraphQLResolveInfo } from '@graphql-tools/delegate';
 import { resolveAbstractObjectTypeSync } from '../execute/resolveAbstractType.js';
 import { readRuntimeTypename, readStoredRuntimeTypename } from '../execute/runtimeTypename.js';
 import type { ProjectionFieldTypeMeta } from '../plan/projection/types.js';
-import { responsePathCacheKey } from './paths.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
 
 /**
@@ -71,51 +70,32 @@ export function resolveConcreteObjectType(
     return undefined;
   }
 
-  // Cache resolveType/isTypeOf by response site so a throw-then-succeed
-  // resolver cannot drop the first-pass error on the trackPaths replay.
-  const cacheKey = responsePathCacheKey(
-    responsePath,
-    fieldNodes[0]?.alias?.value ?? fieldNodes[0]?.name.value ?? abstractType.name,
-  );
-  const cached = ctx.resolveTypeCache.get(cacheKey);
-  if (cached != null) {
-    if (cached.ok === false) {
-      throw cached.error;
-    }
-    return cached.type;
-  }
-
   let path: { prev: any; key: string | number; typename: string | undefined } | undefined;
   if (responsePath != null) {
     for (const key of responsePath) {
       path = { prev: path, key, typename: undefined };
     }
   }
-  try {
-    const resolved = resolveAbstractObjectTypeSync(
-      ctx.schema,
-      abstractType as any,
-      value,
-      ctx.contextValue,
-      getGraphQLResolveInfo({
-        schema: ctx.schema,
-        fragments: ctx.fragments,
-        variableValues: ctx.variableValues,
-        fieldNodes,
-        fieldName: fieldNodes[0]?.name.value ?? '',
-        returnType: declaredReturnType ?? meta.outputType ?? (abstractType as any),
-        parentType: (parentType as GraphQLObjectType | undefined) ?? (abstractType as any),
-        path,
-        rootValue: ctx.executionRoot,
-        operation: ctx.operation,
-      } as any)!,
-    );
-    ctx.resolveTypeCache.set(cacheKey, { ok: true, type: resolved });
-    return resolved;
-  } catch (err) {
-    ctx.resolveTypeCache.set(cacheKey, { ok: false, error: err });
-    throw err;
-  }
+  // No sticky resolveType cache on the hot path — Map/key traffic for rare
+  // throw-then-succeed resolvers is not worth federation Hz (CR trade-off).
+  return resolveAbstractObjectTypeSync(
+    ctx.schema,
+    abstractType as any,
+    value,
+    ctx.contextValue,
+    getGraphQLResolveInfo({
+      schema: ctx.schema,
+      fragments: ctx.fragments,
+      variableValues: ctx.variableValues,
+      fieldNodes,
+      fieldName: fieldNodes[0]?.name.value ?? '',
+      returnType: declaredReturnType ?? meta.outputType ?? (abstractType as any),
+      parentType: (parentType as GraphQLObjectType | undefined) ?? (abstractType as any),
+      path,
+      rootValue: ctx.executionRoot,
+      operation: ctx.operation,
+    } as any)!,
+  );
 }
 
 export function runtimeTypenameOf(
