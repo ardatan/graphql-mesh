@@ -34,4 +34,9 @@ export type ProjectionWalkCtx = {
    * graphql-js completion to report the leaf path.
    */
   enforceNonNullMisses: boolean;
+  /**
+   * Direct backbone wire result: skip ExternalObject annotation copy and
+   * non-enumerable extras. Leaf serialize and non-null error paths still run.
+   */
+  wireMode: boolean;
 };

@@ -550,7 +550,14 @@ export function executeFetchNode(
         );
       }
       if (value !== undefined) {
-        const annotated = annotateValue(unwrapNullabilityAliases(value), errors, node.subschema);
+        const skipDeep = ctx.wireFinalResult === true;
+        const annotated = annotateValue(
+          unwrapNullabilityAliases(value),
+          errors,
+          node.subschema,
+          new WeakSet(),
+          skipDeep,
+        );
         if (annotated != null) {
           const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
           const fieldDef = rootType.getFields()[rootFieldNode.name.value];
@@ -561,7 +568,8 @@ export function executeFetchNode(
         // Root data bag must carry OBJECT_SUBSCHEMA so projection treats Fetch
         // root leaves (including scalars) as wire — annotateValue cannot stamp
         // primitives. Local Island keys still force fromSubgraph=false in projection.
-        stampSubschema(ctx.data, node.subschema);
+        // Wire path skips when there are no unpathed errors (wire projection).
+        stampSubschema(ctx.data, node.subschema, undefined, skipDeep);
         if (responseKey in ctx.data) {
           ctx.data[responseKey] = mergeRootValues(ctx.data[responseKey], annotated);
         } else {
@@ -801,7 +809,7 @@ export function executeFetchNode(
       () => awaitMaybePromises(jobs),
       () => {
         for (const parent of parents) {
-          stampSubschema(parent, node.subschema);
+          stampSubschema(parent, node.subschema, undefined, ctx.wireFinalResult === true);
           rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parent);
         }
       },

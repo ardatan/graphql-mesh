@@ -69,6 +69,8 @@ export function executeStitchPlan(
     request.context != null && typeof request.context === 'object'
       ? request.context
       : Object.create(null);
+  // Direct executor (no root-proxy `info`): wire projection is the final result.
+  const wireFinalResult = request.info == null;
   const ctx: BackboneExecutionContext = {
     schema,
     document: request.document,
@@ -84,7 +86,9 @@ export function executeStitchPlan(
     signal: request.signal,
     data: {},
     errors: [],
-    entityByRepHash: new Map(),
+    // Hash reuse map only on root-proxy; wire path uses presence short-circuit.
+    entityByRepHash: wireFinalResult ? undefined : new Map(),
+    wireFinalResult,
     planRoot: plan.root,
   };
 

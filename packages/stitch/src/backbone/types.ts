@@ -479,10 +479,18 @@ export interface BackboneExecutionContext {
   data: Record<string, any>;
   errors: Error[];
   /**
-   * Representation-hash → entity object for reuse across hops (always on for
-   * queries; skipped for mutations / after errors).
+   * Representation-hash → entity object for reuse across hops.
+   * Hash remember/copy runs on the root-proxy path; the direct wire path keeps
+   * presence short-circuit only (hash reuse was a net loss on federation-style
+   * overlapping roots). Skipped for mutations / after errors.
    */
   entityByRepHash?: Map<string, Record<string, any>>;
+  /**
+   * Direct backbone executor (`request.info` absent): final result is the wire
+   * projection. Skip deep ExternalObject annotate/stamp and hash entity-reuse
+   * remember; presence-based hop skip still applies.
+   */
+  wireFinalResult?: boolean;
   /**
    * Contextual hops may shallow-fork a shared parent so distinct context groups
    * do not leak writes. Ordinary merges into the source must also reach every

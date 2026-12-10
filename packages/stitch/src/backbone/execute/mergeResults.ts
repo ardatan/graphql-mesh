@@ -27,7 +27,15 @@ export function stampSubschema(
   object: Record<string, any>,
   subschema: Subschema,
   errors?: readonly any[],
+  /**
+   * Direct wire path: skip symbol maps when there are no unpathed errors to
+   * attach (wire projection does not read ExternalObject annotations).
+   */
+  skipWhenWire = false,
 ): void {
+  if (skipWhenWire && !errors?.length) {
+    return;
+  }
   (object as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
   if ((object as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] == null) {
     // Per-object map: mergeFields writes responseKey -> subschema entries.
@@ -66,7 +74,11 @@ export function stampConcreteTypename(value: any, returnType: GraphQLOutputType)
 /** After plan execute: fill missing nullable roots with null; bubble non-null. */
 export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
   const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
-  const data: Record<string, any> = { ...ctx.data };
+  // Wire path: mutate the execute bag in place (no symbol preserve / spread).
+  // Root-proxy still shallow-copies so ExternalObject symbols survive.
+  const data: Record<string, any> = ctx.wireFinalResult
+    ? (ctx.data as Record<string, any>)
+    : { ...ctx.data };
   let nullWhole = false;
 
   for (const sel of ctx.operation.selectionSet.selections) {
@@ -164,7 +176,15 @@ export function annotateValue(
   errors: readonly any[],
   subschema: Subschema,
   seen: WeakSet<object> = new WeakSet(),
+  /**
+   * When true (direct wire result), skip deep ExternalObject annotation.
+   * Errors still ride `ctx.errors`; wire projection does not read symbols.
+   */
+  skipDeep = false,
 ): any {
+  if (skipDeep && !errors?.length) {
+    return value;
+  }
   if (value == null || typeof value !== 'object') {
     return value;
   }
@@ -174,15 +194,18 @@ export function annotateValue(
   seen.add(value);
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) {
-      annotateValue(value[i], errors, subschema, seen);
+      annotateValue(value[i], errors, subschema, seen, skipDeep);
     }
     return value;
   }
-  stampSubschema(value, subschema, errors);
+  stampSubschema(value, subschema, errors, skipDeep);
+  if (skipDeep) {
+    return value;
+  }
   for (const key of Object.keys(value)) {
     const child = value[key];
     if (child != null && typeof child === 'object') {
-      annotateValue(child, [], subschema, seen);
+      annotateValue(child, [], subschema, seen, skipDeep);
     }
   }
   return value;
@@ -318,7 +341,8 @@ export function mergeEntityIntoParent(
   ctx?: BackboneExecutionContext,
   hopSelectionSet?: SelectionSetNode,
 ): void {
-  mergeEntityIntoParentOne(parent, resolverResult, schema, subschema);
+  const skipDeep = ctx?.wireFinalResult === true;
+  mergeEntityIntoParentOne(parent, resolverResult, schema, subschema, skipDeep);
   if (hopSelectionSet) {
     stampStitchKeyAliases(parent, hopSelectionSet, ctx?.fragments, schema);
   }
@@ -334,7 +358,7 @@ export function mergeEntityIntoParent(
       continue;
     }
     seen.add(fork);
-    mergeEntityIntoParentOne(fork, resolverResult, schema, subschema);
+    mergeEntityIntoParentOne(fork, resolverResult, schema, subschema, skipDeep);
     if (hopSelectionSet) {
       stampStitchKeyAliases(fork, hopSelectionSet, ctx?.fragments, schema);
     }
@@ -350,6 +374,7 @@ export function mergeEntityIntoParentOne(
   resolverResult: Record<string, any>,
   schema: GraphQLSchema,
   subschema: Subschema,
+  skipDeep = false,
 ): void {
   let hasNested = false;
   for (const key in resolverResult) {
@@ -372,7 +397,7 @@ export function mergeEntityIntoParentOne(
       parent[key] = resolverResult[key];
     }
     parent.__typename = resolveMergedTypename(priorTypename, resultTypename, schema);
-    stampSubschema(parent, subschema);
+    stampSubschema(parent, subschema, undefined, skipDeep);
     return;
   }
   // Nested: first-writer shareable lists + deep merge (avoid mergeDeep array
@@ -384,9 +409,12 @@ export function mergeEntityIntoParentOne(
     merged.__typename as string | undefined,
     schema,
   );
-  stampSubschema(parent, subschema);
+  stampSubschema(parent, subschema, undefined, skipDeep);
   // Annotate fresh nested objects from the hop so later entity hops can find
-  // OBJECT_SUBSCHEMA_SYMBOL on children.
+  // OBJECT_SUBSCHEMA_SYMBOL on children (root-proxy / full project only).
+  if (skipDeep) {
+    return;
+  }
   for (const key in resolverResult) {
     if (key === '__typename') {
       continue;

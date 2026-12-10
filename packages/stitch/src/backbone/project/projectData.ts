@@ -158,6 +158,9 @@ export function projectDataToOperation(
   }
   const projection = projectionPlan ?? buildProjectionPlan(schema, operation, fragments);
   const errorsBaseline = result.errors?.length ?? 0;
+  // Direct backbone (`preserveLocalRootLeaves=false`): wireMode skips annotation
+  // copy / extras. Root-proxy keeps full ExternalObject-preserving walk.
+  const wireMode = !preserveLocalRootLeaves;
   const walkCtx: ProjectionWalkCtx = {
     schema,
     fragments,
@@ -173,6 +176,7 @@ export function projectDataToOperation(
     // Root-proxy (`preserveLocalRootLeaves`) still lets graphql-js complete
     // nested nullability; only the direct executor owns final wire errors.
     enforceNonNullMisses: !preserveLocalRootLeaves,
+    wireMode,
   };
 
   let outcome = projectOnce(walkCtx, data, preserveLocalRootLeaves, false);

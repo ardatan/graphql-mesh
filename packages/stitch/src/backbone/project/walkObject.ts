@@ -97,7 +97,7 @@ export function projectObjectWithPlan(
     });
   }
 
-  if (!(OBJECT_SUBSCHEMA_SYMBOL in value)) {
+  if (!ctx.wireMode && !(OBJECT_SUBSCHEMA_SYMBOL in value)) {
     const fieldMap = objectType.getFields();
     for (const key of Object.keys(value as object)) {
       if (fieldMap[key] != null) {
@@ -113,6 +113,8 @@ export function projectObjectWithPlan(
       }
     }
   }
-  copyExternalObjectAnnotations(value, projected);
+  if (!ctx.wireMode) {
+    copyExternalObjectAnnotations(value, projected);
+  }
   return projected;
 }

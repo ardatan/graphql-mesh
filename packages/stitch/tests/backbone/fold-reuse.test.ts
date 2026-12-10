@@ -196,15 +196,23 @@ describe('representationIdentity', () => {
 
   it('skips the compact path when the key has a callable toJSON', () => {
     const proto = {
-      toJSON() {
+      toJSON(this: { region?: string }) {
         return { __typename: 'Product', id: '1', region: this.region };
       },
     };
-    const a = Object.create(proto);
+    const a = Object.create(proto) as {
+      __typename: string;
+      id: string;
+      region: string;
+    };
     a.__typename = 'Product';
     a.id = '1';
     a.region = 'us';
-    const b = Object.create(proto);
+    const b = Object.create(proto) as {
+      __typename: string;
+      id: string;
+      region: string;
+    };
     b.__typename = 'Product';
     b.id = '1';
     b.region = 'eu';

@@ -292,8 +292,17 @@ export function copySelectionFromCached(
   }
 }
 
-/** Entity reuse is always on for queries; mutations and streams hard-skip. */
+/**
+ * Hash remember/copy for entity reuse. Off on the direct wire path (presence
+ * short-circuit in {@link tryReuseEntityIntoParent} still applies). Off for
+ * mutations and after errors.
+ */
 export function entityReuseAllowed(ctx: BackboneExecutionContext): boolean {
+  // Direct wire result: hash remember/copy does not pay for itself; keep only
+  // selectionSatisfiedBy presence skips when the map is empty.
+  if (ctx.wireFinalResult) {
+    return false;
+  }
   if (ctx.operation.operation === 'mutation') {
     return false;
   }

@@ -284,4 +284,43 @@ describe('projection two-pass path tracking', () => {
     expect(Object.getPrototypeOf(result.data)).toBe(null);
     expect(Object.getPrototypeOf((result.data as any).user)).toBe(null);
   });
+
+  it('wire path drops unselected __typename and ExternalObject symbols', async () => {
+    const remote = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          email: String
+        }
+        type Query {
+          user: User
+        }
+      `,
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: remote,
+          executor: fixedDataExecutor({
+            user: { __typename: 'User', id: '1', email: 'a@b.c', secret: 'x' },
+          }),
+        },
+      ],
+    });
+    const result = await exec(getBackboneExecutorBySchema(schema), {
+      document: parse(/* GraphQL */ `
+        {
+          user {
+            id
+            email
+          }
+        }
+      `),
+      context: {},
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ user: { id: '1', email: 'a@b.c' } });
+    expect((result.data as any).user.__typename).toBeUndefined();
+    expect(Object.getOwnPropertySymbols((result.data as any).user)).toEqual([]);
+  });
 });

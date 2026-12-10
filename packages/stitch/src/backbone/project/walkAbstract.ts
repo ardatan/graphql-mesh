@@ -119,6 +119,8 @@ export function projectAbstractObject(
     }
     projected[nested.responseKey] = projectedValue;
   }
-  copyExternalObjectAnnotations(value, projected);
+  if (!ctx.wireMode) {
+    copyExternalObjectAnnotations(value, projected);
+  }
   return projected;
 }

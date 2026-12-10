@@ -121,7 +121,9 @@ export function projectPlannedValue(
   if (!field.childrenByType && !field.abstractChildren) {
     const { __typename: _t, ...rest } = current as Record<string, any>;
     if (Object.keys(rest).length) {
-      copyExternalObjectAnnotations(current, rest);
+      if (!ctx.wireMode) {
+        copyExternalObjectAnnotations(current, rest);
+      }
       return rest;
     }
     return current;
@@ -150,14 +152,18 @@ export function projectPlannedValue(
 
   if (!objectType) {
     const { __typename: _t, ...rest } = current as Record<string, any>;
-    copyExternalObjectAnnotations(current, rest);
+    if (!ctx.wireMode) {
+      copyExternalObjectAnnotations(current, rest);
+    }
     return rest;
   }
 
   const childPlan = field.childrenByType?.[objectType.name];
   if (!childPlan) {
     const { __typename: _t, ...rest } = current as Record<string, any>;
-    copyExternalObjectAnnotations(current, rest);
+    if (!ctx.wireMode) {
+      copyExternalObjectAnnotations(current, rest);
+    }
     return rest;
   }
 
