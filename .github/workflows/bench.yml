@@ -316,18 +316,12 @@ jobs:
                   value: stitch.hz / apollo.hz,
                 });
               }
-              // Same denominator / same 10% drop gate as Stitching; own key so
-              // historical Stitching baselines and thresholds stay untouched.
-              if (stitchBackbone && apollo && apollo.hz > 0) {
+              // Direct in-process compare: Router QP vs Stitching (backbone).
+              // Own key; missing baseline skips the gate for this key only.
+              if (routerQp && stitchBackbone && stitchBackbone.hz > 0) {
                 out.push({
-                  key: 'Stitching (backbone) / Apollo (node)',
-                  value: stitchBackbone.hz / apollo.hz,
-                });
-              }
-              if (routerQp && apollo && apollo.hz > 0) {
-                out.push({
-                  key: 'Router QP / Apollo (node)',
-                  value: routerQp.hz / apollo.hz,
+                  key: 'Router QP / Stitching (backbone) (node)',
+                  value: routerQp.hz / stitchBackbone.hz,
                 });
               }
               if (hiveStitch && hiveRouter && hiveRouter.hz > 0) {
