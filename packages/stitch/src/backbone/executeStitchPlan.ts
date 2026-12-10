@@ -3,13 +3,24 @@ import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/util
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import { executeDataflowPlan } from './execute/dataflow.js';
-import { buildEntityReusePlanIndex } from './execute/entityReuse.js';
+import { buildEntityReusePlanIndex, type EntityReusePlanIndex } from './execute/entityReuse.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
 import { executeSubscription, findRootSubscription } from './execute/resolveTo/subscription.js';
 import { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
 import { buildDualVariableBags } from './execute/variables.js';
 import { runStitchPlanPublish } from './pubsub/publish/run.js';
-import type { BackboneExecutionContext, StitchPlan } from './types.js';
+import type { BackboneExecutionContext, StitchPlan, StitchPlanNode } from './types.js';
+
+const entityReuseIndexByRoot = new WeakMap<StitchPlanNode, EntityReusePlanIndex>();
+
+function entityReuseIndexFor(root: StitchPlanNode): EntityReusePlanIndex {
+  let index = entityReuseIndexByRoot.get(root);
+  if (index == null) {
+    index = buildEntityReusePlanIndex(root);
+    entityReuseIndexByRoot.set(root, index);
+  }
+  return index;
+}
 
 export { WIRE_VARIABLE_VALUES } from './execute/symbols.js';
 export { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
@@ -91,7 +102,7 @@ export function executeStitchPlan(
     // both wire and root-proxy paths (presence short-circuit alone is not
     // enough when a later hop needs leaves from an earlier rep fetch).
     entityByRepHash: new Map(),
-    entityReusePlanIndex: buildEntityReusePlanIndex(plan.root),
+    entityReusePlanIndex: entityReuseIndexFor(plan.root),
     wireFinalResult,
     planRoot: plan.root,
   };

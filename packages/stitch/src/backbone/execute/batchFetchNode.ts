@@ -15,9 +15,11 @@ import type { BackboneExecutionContext, PathSegment, StitchPlanNode } from '../t
 import { collectEntitiesAtPath } from './entitiesAtPath.js';
 import { markNullEntityKeys } from './entityBatch.js';
 import {
+  beginEntityReuseHop,
   entityReuseAllowed,
   rememberEntityForReuse,
   tryReuseEntityIntoParent,
+  undoEntityReuseHop,
 } from './entityReuse.js';
 import { errorFromFetchThrow } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
@@ -35,6 +37,7 @@ export type BatchAliasPrep = {
   /** Offset of this alias's keys inside the concatenated representations array. */
   keyOffset: number;
   keyCount: number;
+  rememberEntities?: boolean;
 };
 
 export function matchEntityParent(
@@ -405,16 +408,24 @@ export function executeBatchFetchNode(
   ) {
     const prepared: BatchAliasPrep[] = [];
     const allKeys: any[] = [];
+    const begunTypes: string[] = [];
     let canRawBatch = true;
     let mergeEntry: ReturnType<typeof getBatchedMergeEntry> = null;
 
     for (let i = 0; i < activeAliases.length; i++) {
       const a = activeAliases[i]!;
       let parents = collectAliasParents(ctx, a.entityTypeName, a.flattenPaths);
+      let rememberEntities = true;
       if (entityReuseAllowed(ctx) && parents.length) {
-        parents = parents.filter(
-          p => !tryReuseEntityIntoParent(ctx, node.subschema, a.entityTypeName, p, a.selectionSet),
-        );
+        const phase = beginEntityReuseHop(ctx, node.subschema, a.entityTypeName);
+        begunTypes.push(a.entityTypeName);
+        rememberEntities = phase.remember;
+        if (phase.tryReuse) {
+          parents = parents.filter(
+            p =>
+              !tryReuseEntityIntoParent(ctx, node.subschema, a.entityTypeName, p, a.selectionSet),
+          );
+        }
       }
       if (!parents.length) {
         prepared.push({
@@ -424,6 +435,7 @@ export function executeBatchFetchNode(
           parentKeyIndex: [],
           keyOffset: allKeys.length,
           keyCount: 0,
+          rememberEntities,
         });
         continue;
       }
@@ -455,6 +467,7 @@ export function executeBatchFetchNode(
         parentKeyIndex: projected.parentKeyIndex,
         keyOffset,
         keyCount: projected.keys.length,
+        rememberEntities,
       });
     }
 
@@ -527,7 +540,9 @@ export function executeBatchFetchNode(
                 ctx,
                 aliasSelection,
               );
-              rememberEntityForReuse(ctx, node.subschema, prep.entityTypeName, prep.parents[i]!);
+              if (prep.rememberEntities !== false) {
+                rememberEntityForReuse(ctx, node.subschema, prep.entityTypeName, prep.parents[i]!);
+              }
             }
           }
         },
@@ -537,6 +552,9 @@ export function executeBatchFetchNode(
           );
         },
       );
+    }
+    for (const typeName of begunTypes) {
+      undoEntityReuseHop(ctx, node.subschema, typeName);
     }
   }
 

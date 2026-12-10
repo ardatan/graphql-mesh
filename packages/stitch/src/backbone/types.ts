@@ -498,6 +498,11 @@ export interface BackboneExecutionContext {
     }
   >;
   /**
+   * How many entity hops for each subschema+type have started this request.
+   * First hop skips try-reuse (cache empty); last hop skips remember.
+   */
+  entityReuseHopSeen?: Map<string, number>;
+  /**
    * Direct backbone executor (`request.info` absent): final result is the wire
    * projection. Skip deep ExternalObject annotate/stamp on that path; entity
    * hash reuse stays on so request counts do not regress.

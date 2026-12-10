@@ -66,7 +66,25 @@ export function entryPointAppliesToParent(
  * is present and key is non-null on the parent. Different fieldNames fall back
  * to the first usable entry (per-parent classic resolve still walks all entries).
  */
+const batchedMergeEntryCache = new WeakMap<Subschema, Map<string, BatchedMergeEntry | null>>();
+
 export function getBatchedMergeEntry(
+  subschema: Subschema,
+  typeName: string,
+): BatchedMergeEntry | null {
+  let byType = batchedMergeEntryCache.get(subschema);
+  if (byType == null) {
+    byType = new Map();
+    batchedMergeEntryCache.set(subschema, byType);
+  } else if (byType.has(typeName)) {
+    return byType.get(typeName) ?? null;
+  }
+  const entry = resolveBatchedMergeEntry(subschema, typeName);
+  byType.set(typeName, entry);
+  return entry;
+}
+
+function resolveBatchedMergeEntry(
   subschema: Subschema,
   typeName: string,
 ): BatchedMergeEntry | null {

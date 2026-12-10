@@ -61,11 +61,26 @@ function isSchemaIntrospectionOperation(
  * `@defer` / `@stream`. Unrelated operations / unreachable fragments must not
  * force the default-executor incremental path.
  */
+const deferOrStreamByOperation = new WeakMap<OperationDefinitionNode, boolean>();
+
 function documentHasDeferOrStream(request: ExecutionRequest): boolean {
   const operation = getOperationASTFromRequest(request);
   if (operation == null) {
     return false;
   }
+  const cached = deferOrStreamByOperation.get(operation);
+  if (cached != null) {
+    return cached;
+  }
+  const has = documentHasDeferOrStreamUncached(request, operation);
+  deferOrStreamByOperation.set(operation, has);
+  return has;
+}
+
+function documentHasDeferOrStreamUncached(
+  request: ExecutionRequest,
+  operation: OperationDefinitionNode,
+): boolean {
   const fragments = getFragmentsFromDocument(request.document);
   const visitedFrags = new Set<string>();
   const stack = [...operation.selectionSet.selections];

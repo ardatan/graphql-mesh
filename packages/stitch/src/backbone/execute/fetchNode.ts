@@ -44,6 +44,7 @@ import {
   tryExecuteEntitiesBatch,
 } from './entityBatch.js';
 import {
+  beginEntityReuseHop,
   entityReuseAllowed,
   rememberEntityForReuse,
   representationHash,
@@ -744,8 +745,12 @@ export function executeFetchNode(
     return;
   }
 
-  // Always-on entity reuse (queries): copy by rep-hash / parent leaves, skip HTTP.
-  if (entityReuseAllowed(ctx)) {
+  // Copy by rep-hash when an earlier hop already remembered this subschema+type.
+  // The first hop skips the hash (cache is empty); the last hop skips remember.
+  const reusePhase = entityReuseAllowed(ctx)
+    ? beginEntityReuseHop(ctx, node.subschema, node.entityTypeName)
+    : { tryReuse: false, remember: false };
+  if (reusePhase.tryReuse) {
     parentsWithPaths = parentsWithPaths.filter(
       ({ parent: p }) =>
         !tryReuseEntityIntoParent(ctx, node.subschema, node.entityTypeName!, p, node.selectionSet),
@@ -810,7 +815,9 @@ export function executeFetchNode(
       () => {
         for (const parent of parents) {
           stampSubschema(parent, node.subschema, undefined, ctx.wireFinalResult === true);
-          rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parent);
+          if (reusePhase.remember) {
+            rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parent);
+          }
         }
       },
     );
@@ -842,7 +849,13 @@ export function executeFetchNode(
 
   // Hive-style: one batched _entities hop for all parents (single
   // batchDelegateToSchema / DataLoader batch instead of N resolver entries).
-  const batched = tryExecuteEntitiesBatch(node, parentsWithPaths, hopSubschema, ctx);
+  const batched = tryExecuteEntitiesBatch(
+    node,
+    parentsWithPaths,
+    hopSubschema,
+    ctx,
+    reusePhase.remember,
+  );
   if (batched !== undefined) {
     return batched;
   }
@@ -930,7 +943,9 @@ export function executeFetchNode(
         const entity = resolverResult as Record<string, any>;
         for (const { parent: p } of siblings) {
           mergeEntityIntoParent(p, entity, ctx.schema, node.subschema, ctx, node.selectionSet);
-          rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, p);
+          if (reusePhase.remember) {
+            rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, p);
+          }
         }
       },
       err => {

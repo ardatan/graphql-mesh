@@ -83,6 +83,8 @@ export function tryExecuteEntitiesBatch(
   parentsWithPaths: ParentWithGatewayPath[],
   hopSubschema: Subschema,
   ctx: BackboneExecutionContext,
+  /** When false, skip remember — a later hop will not read this snapshot. */
+  rememberEntities = true,
 ): MaybePromise<void> | undefined {
   const typeName = node.entityTypeName!;
   const entry = getBatchedMergeEntry(hopSubschema, typeName);
@@ -218,7 +220,9 @@ export function tryExecuteEntitiesBatch(
         ctx,
         node.selectionSet,
       );
-      rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parents[i]!);
+      if (rememberEntities) {
+        rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parents[i]!);
+      }
     }
   };
 

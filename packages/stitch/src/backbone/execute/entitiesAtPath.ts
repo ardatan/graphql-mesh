@@ -12,7 +12,7 @@ export type ParentWithGatewayPath = {
 };
 
 export function collectEntitiesAtPath(data: any, path: PathSegment[]): Array<Record<string, any>> {
-  return collectEntitiesWithAncestorsAtPath(data, path).map(e => e.entity);
+  return collectEntitiesWithAncestorsAtPath(data, path, false).map(e => e.entity);
 }
 
 /**
@@ -23,15 +23,18 @@ export function collectEntitiesAtPathWithPaths(
   data: any,
   path: PathSegment[],
 ): Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }> {
-  return collectEntitiesWithAncestorsAtPath(data, path).map(e => ({
+  return collectEntitiesWithAncestorsAtPath(data, path, false).map(e => ({
     entity: e.entity,
     gatewayPath: e.gatewayPath,
   }));
 }
 
+const NO_ANCESTORS: object[] = [];
+
 export function collectEntitiesWithAncestorsAtPath(
   data: any,
   path: PathSegment[],
+  needAncestors = true,
 ): Array<{ entity: Record<string, any>; ancestors: object[]; gatewayPath: PathSegment[] }> {
   type Frame = { value: any; ancestors: object[]; gatewayPath: PathSegment[] };
   let current: Frame[] = [{ value: data, ancestors: [], gatewayPath: [] }];
@@ -48,7 +51,11 @@ export function collectEntitiesWithAncestorsAtPath(
           if (el != null) {
             next.push({
               value: el,
-              ancestors: typeof item === 'object' ? [...frame.ancestors, item] : frame.ancestors,
+              ancestors: !needAncestors
+                ? NO_ANCESTORS
+                : typeof item === 'object'
+                  ? [...frame.ancestors, item]
+                  : frame.ancestors,
               gatewayPath: [...frame.gatewayPath, segment],
             });
           }
@@ -57,7 +64,11 @@ export function collectEntitiesWithAncestorsAtPath(
       }
       const value = item[segment];
       if (Array.isArray(value)) {
-        const ancestors = typeof item === 'object' ? [...frame.ancestors, item] : frame.ancestors;
+        const ancestors = !needAncestors
+          ? NO_ANCESTORS
+          : typeof item === 'object'
+            ? [...frame.ancestors, item]
+            : frame.ancestors;
         const pushList = (arr: readonly unknown[], basePath: PathSegment[]) => {
           for (let index = 0; index < arr.length; index++) {
             const el = arr[index];
@@ -76,7 +87,11 @@ export function collectEntitiesWithAncestorsAtPath(
       } else if (value != null && typeof value === 'object') {
         next.push({
           value,
-          ancestors: typeof item === 'object' ? [...frame.ancestors, item] : frame.ancestors,
+          ancestors: !needAncestors
+            ? NO_ANCESTORS
+            : typeof item === 'object'
+              ? [...frame.ancestors, item]
+              : frame.ancestors,
           gatewayPath: [...frame.gatewayPath, segment],
         });
       } else if (value != null && typeof item === 'object') {

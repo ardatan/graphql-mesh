@@ -132,6 +132,67 @@ function shouldRememberForPlan(
   return hint.entityHopCount >= 2;
 }
 
+export type EntityReuseHopPhase = {
+  /** False on the first executed hop for this subschema+type (nothing remembered yet). */
+  tryReuse: boolean;
+  /** False on the last executed hop (no later consumer). */
+  remember: boolean;
+};
+
+/**
+ * Once per executed entity hop. Pair with {@link undoEntityReuseHop} when a
+ * BatchFetch probes reuse then falls through to per-alias Fetch.
+ */
+export function beginEntityReuseHop(
+  ctx: BackboneExecutionContext,
+  hopSubschema: Subschema,
+  entityTypeName: string,
+): EntityReuseHopPhase {
+  const index = ctx.entityReusePlanIndex;
+  if (index == null) {
+    return { tryReuse: true, remember: true };
+  }
+  const key = entityReuseIndexKey(hopSubschema, entityTypeName);
+  const hint = index.get(key);
+  if (hint == null || hint.entityHopCount < 1) {
+    return { tryReuse: false, remember: false };
+  }
+  let seen = ctx.entityReuseHopSeen;
+  if (seen == null) {
+    seen = new Map();
+    ctx.entityReuseHopSeen = seen;
+  }
+  const n = (seen.get(key) ?? 0) + 1;
+  seen.set(key, n);
+  // tryReuse stays on for the first hop: root/island seed may already have
+  // remembered this representation. Remember only when a later hop can read it.
+  return {
+    tryReuse: true,
+    remember: n < hint.entityHopCount,
+  };
+}
+
+export function undoEntityReuseHop(
+  ctx: BackboneExecutionContext,
+  hopSubschema: Subschema,
+  entityTypeName: string,
+): void {
+  const seen = ctx.entityReuseHopSeen;
+  if (seen == null) {
+    return;
+  }
+  const key = entityReuseIndexKey(hopSubschema, entityTypeName);
+  const n = seen.get(key);
+  if (n == null) {
+    return;
+  }
+  if (n <= 1) {
+    seen.delete(key);
+  } else {
+    seen.set(key, n - 1);
+  }
+}
+
 const reuseSelectionInfoCache = new WeakMap<SelectionSetNode, ReuseSelectionInfo>();
 
 export type ReuseSelectionInfo = {
@@ -462,9 +523,28 @@ export function representationHash(
   const keyedParent = parentWithStitchKeysAsFields(parent);
   const entry = getBatchedMergeEntry(hopSubschema, entityTypeName);
   if (entry) {
+    const learned = scalarKeyFieldByEntry.get(entry);
+    if (typeof learned === 'string') {
+      const value = keyedParent[learned];
+      if (typeof value !== 'string' && typeof value !== 'number') {
+        return null;
+      }
+      return hashTuple('rep', String(value));
+    }
     const key = entry.key(keyedParent);
     if (key == null) {
       return null;
+    }
+    if (learned === undefined) {
+      const field =
+        entry.dataLoaderOptions?.cacheKeyFn != null ? scalarKeyFieldOf(entry, key) : null;
+      if (entry.dataLoaderOptions?.cacheKeyFn == null) {
+        scalarKeyFieldByEntry.set(entry, null);
+      }
+      if (field != null) {
+        const value = (key as Record<string, unknown>)[field];
+        return hashTuple('rep', String(value));
+      }
     }
     const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
     const identity = representationIdentity(key, cacheKeyFn);
@@ -514,6 +594,42 @@ export function representationHash(
 }
 
 const mergeKeyFieldNamesBySubschema = new WeakMap<object, Map<string, Set<string>>>();
+
+/**
+ * Federation single-scalar keys (`{ __typename, id }`) always read the same
+ * parent field. Learn it once per merge entry and hash `parent[field]`
+ * without the memoized key/cacheKeyFn calls.
+ */
+const scalarKeyFieldByEntry = new WeakMap<object, string | null>();
+
+function scalarKeyFieldOf(entry: object, key: unknown): string | null {
+  const learned = scalarKeyFieldByEntry.get(entry);
+  if (learned !== undefined) {
+    return learned;
+  }
+  let field: string | null = null;
+  if (key != null && typeof key === 'object' && !Array.isArray(key)) {
+    const record = key as Record<string, unknown>;
+    for (const prop of Object.keys(record)) {
+      if (prop === '__typename') {
+        continue;
+      }
+      if (field != null) {
+        field = null;
+        break;
+      }
+      const value = record[prop];
+      if (typeof value === 'string' || typeof value === 'number') {
+        field = prop;
+      } else {
+        field = null;
+        break;
+      }
+    }
+  }
+  scalarKeyFieldByEntry.set(entry, field);
+  return field;
+}
 
 /**
  * Merge-key field names for an entity on a hop subschema (selectionSet keys).
