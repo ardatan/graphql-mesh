@@ -120,6 +120,7 @@ function projectKnownComposite(
   field: ProjectionCollectedField,
   raw: unknown,
   responsePath: ReadonlyArray<string | number> | null,
+  objectFromSubgraph: boolean,
   listDepth = 0,
 ): unknown {
   if (Array.isArray(raw)) {
@@ -140,7 +141,14 @@ function projectKnownComposite(
         continue;
       }
       const itemPath = childResponsePath(ctx, responsePath, index);
-      const projected = projectKnownComposite(ctx, field, item, itemPath, listDepth + 1);
+      const projected = projectKnownComposite(
+        ctx,
+        field,
+        item,
+        itemPath,
+        objectFromSubgraph,
+        listDepth + 1,
+      );
       if (projected === undefined) {
         return undefined;
       }
@@ -171,7 +179,15 @@ function projectKnownComposite(
   if (child?.objectType == null) {
     return undefined;
   }
-  return projectObjectWithPlan(ctx, child, raw, responsePath, child.objectType);
+  return projectObjectWithPlan(
+    ctx,
+    child,
+    raw,
+    responsePath,
+    child.objectType,
+    undefined,
+    objectFromSubgraph,
+  );
 }
 
 type PendingInPlaceWrite = { kind: 'set'; key: string; value: any } | { kind: 'skip' };
@@ -192,6 +208,7 @@ function projectObjectInPlace(
   value: Record<string, any>,
   responsePath: ReadonlyArray<string | number> | null,
   objectType: GraphQLObjectType,
+  objectFromSubgraph: boolean,
 ): Record<string, any> | null | undefined {
   // Stable projection field lists are plan-cached identities — prep keep bag
   // once per list instead of per projected object (hop/projection fusion).
@@ -200,6 +217,7 @@ function projectObjectInPlace(
     return undefined;
   }
   const keep = prep.keep;
+  const objectIsSubgraph = objectFromSubgraph || OBJECT_SUBSCHEMA_SYMBOL in value;
   for (const nested of fields) {
     const responseKey = nested.responseKey;
     if (nested.meta.isNonNull && value[responseKey] == null) {
@@ -231,7 +249,8 @@ function projectObjectInPlace(
         continue;
       }
       const nestedPath = childResponsePath(ctx, responsePath, responseKey);
-      const direct = projectKnownComposite(ctx, nested, raw, nestedPath);
+      const fromSubgraph = objectIsSubgraph && !isPlanResolvedField(value, responseKey);
+      const direct = projectKnownComposite(ctx, nested, raw, nestedPath, fromSubgraph);
       if (direct !== undefined) {
         if (direct == null && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
           if (!ctx.trackPaths) {
@@ -246,8 +265,6 @@ function projectObjectInPlace(
         }
         continue;
       }
-      const fromSubgraph =
-        OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, responseKey);
       let projectedValue: any;
       try {
         projectedValue = projectPlannedValue(
@@ -318,10 +335,23 @@ export function projectObjectWithPlan(
   responsePath: ReadonlyArray<string | number> | null,
   objectType: GraphQLObjectType,
   abstractMeta?: ProjectionFieldTypeMeta,
+  /**
+   * When true, this object came from a subgraph-annotated parent field even if
+   * the object itself was not deep-stamped (`skipDeep` wire annotate).
+   */
+  objectFromSubgraph = false,
 ): Record<string, any> | null {
   const fields = collectProjectionFields(plan, ctx.variableValues, ctx.variableDefaults);
+  const objectIsSubgraph = objectFromSubgraph || OBJECT_SUBSCHEMA_SYMBOL in value;
   if (ctx.inPlaceWire && !ctx.trackPaths && isPlainObject(value)) {
-    const inPlace = projectObjectInPlace(ctx, fields, value, responsePath, objectType);
+    const inPlace = projectObjectInPlace(
+      ctx,
+      fields,
+      value,
+      responsePath,
+      objectType,
+      objectIsSubgraph,
+    );
     if (inPlace !== undefined) {
       return inPlace;
     }
@@ -354,8 +384,7 @@ export function projectObjectWithPlan(
       pushNonNullMissError(ctx, objectType.name, nested.fieldName, nested.fieldNodes, nestedPath);
       return null;
     }
-    const fromSubgraph =
-      OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, nested.responseKey);
+    const fromSubgraph = objectIsSubgraph && !isPlanResolvedField(value, nested.responseKey);
     const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
     let projectedValue: any;
     try {

@@ -213,5 +213,8 @@ export function projectPlannedValue(
     responsePath,
     objectType,
     field.meta.typeKind === 'interface' || field.meta.typeKind === 'union' ? field.meta : undefined,
+    // Nested composites inherit wire/subgraph provenance from the parent field
+    // so skipDeep annotateValue need not stamp every nested object.
+    Boolean(subgraph),
   );
 }
