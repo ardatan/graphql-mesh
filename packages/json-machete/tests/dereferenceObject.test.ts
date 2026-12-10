@@ -1,5 +1,6 @@
 // eslint-disable-next-line import/no-nodejs-modules
 import { readFileSync } from 'fs';
+import { copyJson } from '@graphql-tools/executor-common';
 import type { JSONSchemaObject } from '@json-schema-tools/meta-schema';
 import { dereferenceObject, getAbsolutePath, normalizeFsPath } from '../src/dereferenceObject.js';
 
@@ -133,7 +134,7 @@ describe('dereferenceObject', () => {
           if (!file) {
             throw new Error('unexpected path ' + path);
           }
-          return structuredClone(file);
+          return copyJson(file);
         },
       },
     );

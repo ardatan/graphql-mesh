@@ -1,3 +1,4 @@
+import { textEncoder } from '@graphql-mesh/hash-sha256';
 import { handleEventStreamResponse } from '../src/handleEventStreamResponse.js';
 
 function sseResponse(chunks: Array<string | Uint8Array>): Response {
@@ -9,7 +10,7 @@ function sseResponse(chunks: Array<string | Uint8Array>): Response {
         return;
       }
       const chunk = chunks[index++];
-      controller.enqueue(typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk);
+      controller.enqueue(typeof chunk === 'string' ? textEncoder.encode(chunk) : chunk);
     },
   });
   return new Response(stream, {
@@ -48,7 +49,7 @@ describe('handleEventStreamResponse', () => {
 
   it('preserves multibyte UTF-8 characters split across chunks', async () => {
     const payload = JSON.stringify({ data: { char: 'é' } });
-    const encoded = new TextEncoder().encode(`data: ${payload}\n\n`);
+    const encoded = textEncoder.encode(`data: ${payload}\n\n`);
     // Split inside the multibyte character for é (C3 A9)
     const splitAt = encoded.indexOf(0xc3) + 1;
     expect(encoded[splitAt - 1]).toBe(0xc3);
@@ -63,7 +64,7 @@ describe('handleEventStreamResponse', () => {
       pull(controller) {
         pulled++;
         if (pulled === 1) {
-          controller.enqueue(new TextEncoder().encode('data: {"data":{"n":1}}\n\n'));
+          controller.enqueue(textEncoder.encode('data: {"data":{"n":1}}\n\n'));
           return;
         }
         controller.error(new Error('boom'));

@@ -5,6 +5,7 @@ import { pascalCase } from 'pascal-case';
 import { useMaskedErrors } from '@envelop/core';
 import { type Logger } from '@graphql-hive/logger';
 import { path as pathModule, process } from '@graphql-mesh/cross-helpers';
+import { hashSHA256 } from '@graphql-mesh/hash-sha256';
 import type { GetMeshOptions, MeshResolvedSource } from '@graphql-mesh/runtime';
 import { FsStoreStorageAdapter, InMemoryStoreStorageAdapter, MeshStore } from '@graphql-mesh/store';
 import type {
@@ -29,7 +30,6 @@ import { AsyncDisposableStack } from '@whatwg-node/disposablestack';
 import type { Source } from './utils.js';
 import {
   getPackage,
-  hashSHA256,
   resolveAdditionalTypeDefs,
   resolveCache,
   resolveCustomFetch,

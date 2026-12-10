@@ -9,9 +9,7 @@ import { GraphQLFileLoader } from '@graphql-tools/graphql-file-loader';
 import { loadDocuments, loadTypedefs } from '@graphql-tools/load';
 import type { Source as GraphQLToolsSource } from '@graphql-tools/utils';
 import { printSchemaWithDirectives } from '@graphql-tools/utils';
-import { fetch as defaultFetch, TextEncoder } from '@whatwg-node/fetch';
-
-const crypto = globalThis.crypto;
+import { fetch as defaultFetch } from '@whatwg-node/fetch';
 
 type ResolvedPackage<T> = {
   moduleName: string;
@@ -279,17 +277,6 @@ export async function resolveLogger(
     importCode: `import { Logger } from '@graphql-hive/logger';`,
     code: `const log = new Logger({ prefix: ${JSON.stringify(initialLoggerPrefix)} });`,
   };
-}
-
-export async function hashSHA256(str: string) {
-  const textEncoder = new TextEncoder();
-  const utf8 = textEncoder.encode(str);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', utf8);
-  let hashHex = '';
-  for (const bytes of new Uint8Array(hashBuffer)) {
-    hashHex += bytes.toString(16).padStart(2, '0');
-  }
-  return hashHex;
 }
 
 export interface Source extends GraphQLToolsSource {

@@ -58,6 +58,7 @@
   },
   "dependencies": {
     "@graphql-mesh/fusion-composition": "^0.12.3",
+    "@graphql-mesh/hash-sha256": "^0.0.0",
     "@graphql-mesh/utils": "^0.108.0",
     "@graphql-tools/utils": "^13.2.3",
     "@theguild/federation-composition": "^0.28.0",

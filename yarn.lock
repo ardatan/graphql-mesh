@@ -8450,6 +8450,7 @@ __metadata:
     "@graphql-hive/pubsub": "npm:^3.0.0"
     "@graphql-mesh/cache-localforage": "npm:^0.109.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
+    "@graphql-mesh/hash-sha256": "npm:^0.0.0"
     "@graphql-mesh/merger-bare": "npm:^0.109.0"
     "@graphql-mesh/merger-stitching": "npm:^0.109.0"
     "@graphql-mesh/runtime": "npm:^0.110.0"
@@ -8596,11 +8597,24 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@graphql-mesh/hash-sha256@npm:^0.0.0, @graphql-mesh/hash-sha256@workspace:packages/hash-sha256":
+  version: 0.0.0-use.local
+  resolution: "@graphql-mesh/hash-sha256@workspace:packages/hash-sha256"
+  dependencies:
+    "@whatwg-node/fetch": "npm:^0.12.1"
+    graphql: "npm:17.1.0"
+    tslib: "npm:^2.4.0"
+  peerDependencies:
+    graphql: ^16.0.0 || ^17.0.0
+  languageName: unknown
+  linkType: soft
+
 "@graphql-mesh/hive-external-composition@workspace:packages/hive-external-composition":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/hive-external-composition@workspace:packages/hive-external-composition"
   dependencies:
     "@graphql-mesh/fusion-composition": "npm:^0.12.3"
+    "@graphql-mesh/hash-sha256": "npm:^0.0.0"
     "@graphql-mesh/utils": "npm:^0.108.0"
     "@graphql-tools/utils": "npm:^13.2.3"
     "@theguild/federation-composition": "npm:^0.28.0"
@@ -9124,6 +9138,7 @@ __metadata:
     "@envelop/core": "npm:^6.0.1"
     "@envelop/rate-limiter": "npm:^11.0.1"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
+    "@graphql-mesh/hash-sha256": "npm:^0.0.0"
     "@graphql-mesh/string-interpolation": "npm:^0.6.0"
     "@graphql-mesh/types": "npm:^0.108.0"
     "@graphql-mesh/utils": "npm:^0.108.0"
@@ -9884,10 +9899,12 @@ __metadata:
     "@apollo/subgraph": "npm:^2.17.0"
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
+    "@graphql-mesh/hash-sha256": "npm:^0.0.0"
     "@graphql-mesh/string-interpolation": "npm:^0.6.0"
     "@graphql-mesh/transport-common": "npm:^2.0.1"
     "@graphql-mesh/types": "npm:^0.108.0"
     "@graphql-mesh/utils": "npm:^0.108.0"
+    "@graphql-tools/executor-common": "npm:^2.0.1"
     "@graphql-tools/utils": "npm:^13.2.3"
     "@grpc/grpc-js": "npm:^1.14.7"
     "@grpc/proto-loader": "npm:^0.8.1"
@@ -10170,6 +10187,7 @@ __metadata:
   dependencies:
     "@envelop/core": "npm:^6.0.1"
     "@graphql-tools/utils": "npm:^13.2.3"
+    "@whatwg-node/fetch": "npm:^0.12.1"
     graphql: "npm:17.1.0"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -10197,6 +10215,7 @@ __metadata:
   dependencies:
     "@apollo/server": "npm:^5.5.4"
     "@graphql-hive/signal": "npm:^3.0.0"
+    "@graphql-mesh/hash-sha256": "npm:^0.0.0"
     "@graphql-tools/executor-common": "workspace:*"
     "@graphql-tools/utils": "npm:^13.2.3"
     "@repeaterjs/repeater": "npm:^3.1.0"

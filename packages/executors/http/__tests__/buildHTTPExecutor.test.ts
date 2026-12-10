@@ -249,19 +249,21 @@ describe('buildHTTPExecutor', () => {
     });
     const document = parse('{ node { value list } }');
     const pending = [executor({ document }), executor({ document }), executor({ document })];
-    finish(
-      new Response(JSON.stringify({ data: { node: { value: 'original', list: [1] } } }), {
-        headers: { 'content-type': 'application/json' },
-      }),
-    );
+    const original = { data: { node: { value: 'original', list: [1] } } };
+    const body = JSON.stringify(original);
+    const parseJSON = JSON.parse;
+    jest
+      .spyOn(JSON, 'parse')
+      .mockImplementation((text, reviver) => (text === body ? original : parseJSON(text, reviver)));
+    finish(new Response(body, { headers: { 'content-type': 'application/json' } }));
     const results = await Promise.all(pending);
     for (const result of results) {
-      expect(result).toEqual({
-        data: { node: { value: 'original', list: [1] } },
-      });
+      expect(result).toEqual(original);
     }
     const datas = results.map((result: any) => result.data);
     expect(new Set(datas).size).toBe(3);
+    // the last consumer can take the parsed result because the others have their own copies
+    expect(results[2]).toBe(original);
     datas[2].node.value = 'changed';
     datas[2].node.list.push(2);
     for (const data of datas.slice(0, 2)) {

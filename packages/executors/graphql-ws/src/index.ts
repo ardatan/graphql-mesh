@@ -90,6 +90,7 @@ const MAX_CLIENTS_BY_CONNECTION_PARAMS = 16;
 
 function snapshotConnectionParams(params: Record<string, unknown>): Record<string, unknown> {
   try {
+    // structuredClone keeps Date and other non-JSON values that copyJson would drop.
     return structuredClone(params);
   } catch {
     return JSON.parse(JSON.stringify(params)) as Record<string, unknown>;

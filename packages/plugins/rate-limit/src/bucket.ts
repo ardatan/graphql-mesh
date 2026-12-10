@@ -3,6 +3,7 @@ import {
   getFieldIdentity,
   getGraphQLRateLimiter,
 } from '@envelop/rate-limiter/get-graphql-rate-limiter';
+import { hashSHA256 } from '@graphql-mesh/hash-sha256';
 import type { KeyValueCache } from '@graphql-mesh/types';
 
 class RateLimitMeshStore extends Store {
@@ -11,13 +12,9 @@ class RateLimitMeshStore extends Store {
   }
 
   private async getCacheKey(identity: Identity): Promise<string> {
-    const bytes = new TextEncoder().encode(
+    const hash = await hashSHA256(
       JSON.stringify([identity.contextIdentity, identity.fieldIdentity]),
     );
-    const digest = await crypto.subtle.digest('SHA-256', bytes);
-    const hash = Array.from(new Uint8Array(digest), byte =>
-      byte.toString(16).padStart(2, '0'),
-    ).join('');
     return `rate-limit:sha256:${hash}`;
   }
 

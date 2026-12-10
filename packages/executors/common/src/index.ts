@@ -1,6 +1,7 @@
 import { print, stripIgnoredCharacters, type DocumentNode } from 'graphql';
 import { getDocumentString } from '@envelop/core';
 import type { ExecutionRequest } from '@graphql-tools/utils';
+import { TextDecoder } from '@whatwg-node/fetch';
 
 function stripAndPrint(document: DocumentNode): string {
   return stripIgnoredCharacters(print(document));
@@ -74,3 +75,6 @@ export interface UpstreamErrorExtensions {
 }
 
 export { copyJson } from './copyJson.js';
+export * from './rawExecutionResult.js';
+
+export const textDecoder = new TextDecoder();
