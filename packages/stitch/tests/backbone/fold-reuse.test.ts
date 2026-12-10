@@ -2,7 +2,7 @@ import { parse } from 'graphql';
 import { createDefaultExecutor, Subschema } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { parseSelectionSet, type ExecutionResult } from '@graphql-tools/utils';
-import { representationHash } from '../../src/backbone/execute/entityReuse';
+import { encodeEntityReuseHash, representationHash } from '../../src/backbone/execute/entityReuse';
 import {
   buildStitchPlan,
   entityBatchKey,
@@ -359,8 +359,8 @@ describe('representationIdentity', () => {
       },
     });
     const contextG = 'ctx-payload';
-    // Cheap path embeds NULs in the identity; JSON tuple still keeps base/context
-    // unambiguous even when the id itself contains \0ctx\0.
+    // Cheap path embeds NULs in the identity; length-prefixed hash keeps
+    // base/context unambiguous even when the id itself contains \0ctx\0.
     const ordinaryWithEmbedded = representationHash(
       { id: `a\0ctx\0${contextG}` },
       subschema,
@@ -371,20 +371,18 @@ describe('representationIdentity', () => {
     expect(ordinaryWithEmbedded).not.toBeNull();
     expect(shorterWithContext).not.toBeNull();
     expect(ordinaryWithEmbedded).not.toBe(shorterWithContext);
-    expect(JSON.parse(ordinaryWithEmbedded!)).toEqual([
-      'products',
-      'Product',
-      'rep',
-      'Product\0id\0sa\0ctx\0ctx-payload',
-      null,
-    ]);
-    expect(JSON.parse(shorterWithContext!)).toEqual([
-      'products',
-      'Product',
-      'rep',
-      'Product\0id\0sa',
-      'ctx-payload',
-    ]);
+    expect(ordinaryWithEmbedded).toBe(
+      encodeEntityReuseHash(
+        'products',
+        'Product',
+        'rep',
+        'Product\0id\0sa\0ctx\0ctx-payload',
+        null,
+      ),
+    );
+    expect(shorterWithContext).toBe(
+      encodeEntityReuseHash('products', 'Product', 'rep', 'Product\0id\0sa', contextG),
+    );
   });
 });
 

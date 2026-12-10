@@ -309,6 +309,27 @@ export function entityReuseAllowed(ctx: BackboneExecutionContext): boolean {
   return true;
 }
 
+/**
+ * Length-prefixed segments: unambiguous with embedded NULs / `::ctx:` inside
+ * identity or context, without `JSON.stringify` on the hot remember/reuse path.
+ */
+export function encodeEntityReuseHash(
+  sub: string,
+  entityTypeName: string,
+  kind: string,
+  identity: string,
+  contextIdentity?: string | null,
+): string {
+  const ctx = contextIdentity != null && contextIdentity !== '' ? contextIdentity : '';
+  return (
+    `${sub.length}:${sub}` +
+    `${entityTypeName.length}:${entityTypeName}` +
+    `${kind.length}:${kind}` +
+    `${identity.length}:${identity}` +
+    `${ctx.length}:${ctx}`
+  );
+}
+
 export function representationHash(
   parent: Record<string, any>,
   hopSubschema: Subschema,
@@ -317,16 +338,8 @@ export function representationHash(
   contextIdentity?: string | null,
 ): string | null {
   const sub = hopSubschema.name ?? `anon:${entityTypeName}`;
-  // JSON tuple so representation values (including embedded NULs / "::ctx:")
-  // cannot collide with a shorter key plus a context identity.
   const hashTuple = (kind: string, identity: string) =>
-    JSON.stringify([
-      sub,
-      entityTypeName,
-      kind,
-      identity,
-      contextIdentity != null && contextIdentity !== '' ? contextIdentity : null,
-    ]);
+    encodeEntityReuseHash(sub, entityTypeName, kind, identity, contextIdentity);
   const keyedParent = parentWithStitchKeysAsFields(parent);
   const entry = getBatchedMergeEntry(hopSubschema, entityTypeName);
   if (entry) {
@@ -381,6 +394,8 @@ export function representationHash(
   return null;
 }
 
+const mergeKeyFieldNamesBySubschema = new WeakMap<object, Map<string, Set<string>>>();
+
 /**
  * Merge-key field names for an entity on a hop subschema (selectionSet keys).
  * Always retained in the reuse snapshot even when the field def has args.
@@ -389,19 +404,28 @@ export function entityMergeKeyFieldNames(
   hopSubschema: Subschema,
   entityTypeName: string,
 ): Set<string> {
+  let byType = mergeKeyFieldNamesBySubschema.get(hopSubschema);
+  if (!byType) {
+    byType = new Map();
+    mergeKeyFieldNamesBySubschema.set(hopSubschema, byType);
+  }
+  const cached = byType.get(entityTypeName);
+  if (cached) {
+    return cached;
+  }
   const names = new Set<string>();
   const mergeConfig = hopSubschema.merge?.[entityTypeName];
-  if (mergeConfig?.selectionSet == null) {
-    return names;
-  }
-  const ss = typeof mergeConfig.selectionSet === 'string' ? mergeConfig.selectionSet : undefined;
-  if (typeof ss === 'string') {
-    for (const part of ss.replace(/[{}]/g, ' ').split(/\s+/)) {
-      if (part && part !== '__typename') {
-        names.add(part);
+  if (mergeConfig?.selectionSet != null) {
+    const ss = typeof mergeConfig.selectionSet === 'string' ? mergeConfig.selectionSet : undefined;
+    if (typeof ss === 'string') {
+      for (const part of ss.replace(/[{}]/g, ' ').split(/\s+/)) {
+        if (part && part !== '__typename') {
+          names.add(part);
+        }
       }
     }
   }
+  byType.set(entityTypeName, names);
   return names;
 }
 
@@ -424,15 +448,18 @@ export function snapshotEntityForReuse(
     return { ...parent };
   }
   const keyFields = entityMergeKeyFieldNames(hopSubschema, entityTypeName);
-  const snap: Record<string, any> = { ...parent };
-  for (const key of Object.keys(snap)) {
+  // Single pass: copy keepers only (no spread-then-delete).
+  const snap: Record<string, any> = Object.create(null);
+  for (const key of Object.keys(parent)) {
     if (key === '__typename' || keyFields.has(key)) {
+      snap[key] = parent[key];
       continue;
     }
     const fieldDef = fields[key];
     if (fieldDef != null && fieldDef.args.length > 0) {
-      delete snap[key];
+      continue;
     }
+    snap[key] = parent[key];
   }
   return snap;
 }
@@ -454,14 +481,13 @@ export function rememberEntityForReuse(
   if (!ctx.entityByRepHash) {
     ctx.entityByRepHash = new Map();
   }
-  // Store a shallow snapshot of current parent fields for later copy.
-  // Prefer the richer snapshot when the same rep was already seeded (root +
-  // later entity hop) so a partial overwrite cannot drop covered leaves.
-  // Argument-bearing values are omitted so a later hop with different/default
-  // args cannot reuse an invocation-specific leaf.
+  // Snapshot parent once (arg fields already stripped). Prefer the richer
+  // snapshot when the same rep was already seeded (root + later entity hop).
+  const snap = snapshotEntityForReuse(parent, hopSubschema, entityTypeName);
   const prior = ctx.entityByRepHash.get(hash);
-  const merged = prior ? { ...prior, ...parent } : { ...parent };
-  ctx.entityByRepHash.set(hash, snapshotEntityForReuse(merged, hopSubschema, entityTypeName));
+  // `prior` is always a previous snapshot (no arg fields), so merging snap on
+  // top matches snapshot({ ...prior, ...parent }) without a second filter pass.
+  ctx.entityByRepHash.set(hash, prior ? { ...prior, ...snap } : snap);
 }
 
 /**
