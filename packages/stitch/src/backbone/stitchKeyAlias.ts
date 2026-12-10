@@ -95,6 +95,54 @@ function fragmentAppliesToObject(
   );
 }
 
+const selectionHasPlannerStitchKey = new WeakMap<SelectionSetNode, boolean>();
+
+/**
+ * True when this selection (or a reachable fragment) contains a planner-marked
+ * `__stitch_key_*` inject. Cached on the selection set — federation hops with
+ * no injects skip the stamp walk entirely.
+ */
+export function selectionSetHasPlannerStitchKeyInject(
+  selectionSet: SelectionSetNode,
+  fragments?: Record<string, FragmentDefinitionNode>,
+): boolean {
+  const cached = selectionHasPlannerStitchKey.get(selectionSet);
+  if (cached != null) {
+    return cached;
+  }
+  const seen = new Set<string>();
+  const walk = (ss: SelectionSetNode): boolean => {
+    for (const sel of ss.selections) {
+      if (sel.kind === Kind.FIELD) {
+        if (isMarkedPlannerStitchKeyInject(sel)) {
+          return true;
+        }
+        if (sel.selectionSet != null && walk(sel.selectionSet)) {
+          return true;
+        }
+      } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+        if (walk(sel.selectionSet)) {
+          return true;
+        }
+      } else if (sel.kind === Kind.FRAGMENT_SPREAD && fragments) {
+        const name = sel.name.value;
+        if (seen.has(name)) {
+          continue;
+        }
+        seen.add(name);
+        const frag = fragments[name];
+        if (frag != null && walk(frag.selectionSet)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  const has = walk(selectionSet);
+  selectionHasPlannerStitchKey.set(selectionSet, has);
+  return has;
+}
+
 /**
  * Walk result data parallel to the hop selectionSet and record planner-injected
  * `__stitch_key_*` values under {@link STITCH_KEY_VALUES}.
@@ -107,6 +155,9 @@ export function stampStitchKeyAliases(
   seenSpreads?: Set<string>,
 ): void {
   if (value == null || selectionSet == null) {
+    return;
+  }
+  if (seenSpreads == null && !selectionSetHasPlannerStitchKeyInject(selectionSet, fragments)) {
     return;
   }
   if (Array.isArray(value)) {

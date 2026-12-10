@@ -731,13 +731,20 @@ export function executeFetchNode(
   // concrete implementers of an @interfaceObject interface (User -> NodeWithName)
   // and union merge stubs (StubMajor under Major) — shared with BatchFetch.
   // Retain concrete gateway paths (with list indices) for batch error remap.
+  // Reuse one located buffer across flatten paths so each hop does not allocate
+  // a fresh collector array for every path entry.
   let parentsWithPaths: ParentWithGatewayPath[] = [];
+  const parents: Array<Record<string, any>> = [];
   const seen = new Set<Record<string, any>>();
+  const located: Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }> = [];
   for (const path of flattenPaths) {
-    for (const { entity: p, gatewayPath } of collectEntitiesAtPathWithPaths(ctx.data, path)) {
+    located.length = 0;
+    collectEntitiesAtPathWithPaths(ctx.data, path, located);
+    for (const { entity: p, gatewayPath } of located) {
       if (matchEntityParent(p, node.entityTypeName, ctx.schema) && !seen.has(p)) {
         seen.add(p);
         parentsWithPaths.push({ parent: p, gatewayPath });
+        parents.push(p);
       }
     }
   }
@@ -758,8 +765,11 @@ export function executeFetchNode(
     if (!parentsWithPaths.length) {
       return;
     }
+    parents.length = 0;
+    for (const pp of parentsWithPaths) {
+      parents.push(pp.parent);
+    }
   }
-  const parents: Array<Record<string, any>> = parentsWithPaths.map(pp => pp.parent);
 
   const stitchingInfo = getStitchingInfo(ctx.schema);
   const mergedTypeInfo = stitchingInfo?.mergedTypes[node.entityTypeName];

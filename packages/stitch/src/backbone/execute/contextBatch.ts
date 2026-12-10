@@ -36,7 +36,6 @@ import {
   getBatchedMergeEntry,
   inferMergeArgName,
 } from '../mergeEntry.js';
-import { representationIdentity } from '../representationIdentity.js';
 import type {
   BackboneExecutionContext,
   PathSegment,
@@ -46,7 +45,11 @@ import type {
 import { matchEntityParent } from './batchFetchNode.js';
 import { collectEntitiesWithAncestorsAtPath, forkEntityAtGatewayPath } from './entitiesAtPath.js';
 import { normalizeExecutorRejection } from './entityBatch.js';
-import { rememberEntityForReuse, tryReuseEntityIntoParent } from './entityReuse.js';
+import {
+  batchedKeyIdentity,
+  rememberEntityForReuse,
+  tryReuseEntityIntoParent,
+} from './entityReuse.js';
 import { isGraphQLErrorLike, leafResponseKeysFromSelection } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
@@ -270,14 +273,13 @@ export function tryExecuteEntitiesBatchWithContext(
     const keys: any[] = [];
     const parentKeyIndex: number[] = new Array(group.length);
     const identityToIndex = new Map<string, number>();
-    const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
     for (let i = 0; i < group.length; i++) {
       const key = entry.key(group[i]!.entity);
       if (key == null) {
         parentKeyIndex[i] = -1;
         continue;
       }
-      const identity = representationIdentity(key, cacheKeyFn);
+      const identity = batchedKeyIdentity(entry, key);
       let idx = identityToIndex.get(identity);
       if (idx == null) {
         idx = keys.length;

@@ -632,6 +632,36 @@ function scalarKeyFieldOf(entry: object, key: unknown): string | null {
 }
 
 /**
+ * Dedupe identity for a batched merge key. After the first sample, single-scalar
+ * federation keys skip {@link representationIdentity} / cacheKeyFn entirely.
+ */
+export function batchedKeyIdentity(
+  entry: {
+    dataLoaderOptions?: { cacheKeyFn?: ((key: any) => any) | null };
+  },
+  key: unknown,
+): string {
+  const learned = scalarKeyFieldByEntry.get(entry);
+  if (typeof learned === 'string') {
+    const value = (key as Record<string, unknown>)[learned];
+    if (typeof value === 'string' || typeof value === 'number') {
+      return String(value);
+    }
+  }
+  const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
+  if (learned === undefined) {
+    const field = cacheKeyFn != null ? scalarKeyFieldOf(entry, key) : null;
+    if (cacheKeyFn == null) {
+      scalarKeyFieldByEntry.set(entry, null);
+    }
+    if (field != null) {
+      return String((key as Record<string, unknown>)[field]);
+    }
+  }
+  return representationIdentity(key, cacheKeyFn);
+}
+
+/**
  * Merge-key field names for an entity on a hop subschema (selectionSet keys).
  * Always retained in the reuse snapshot even when the field def has args.
  */

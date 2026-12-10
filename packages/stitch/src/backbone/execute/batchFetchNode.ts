@@ -8,13 +8,13 @@ import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import { getBatchedMergeEntry } from '../mergeEntry.js';
 import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
-import { representationIdentity } from '../representationIdentity.js';
 import { ensureVariableValue, evaluateRunIf } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment, StitchPlanNode } from '../types.js';
 import { collectEntitiesAtPath } from './entitiesAtPath.js';
 import { markNullEntityKeys } from './entityBatch.js';
 import {
+  batchedKeyIdentity,
   beginEntityReuseHop,
   entityReuseAllowed,
   rememberEntityForReuse,
@@ -171,7 +171,8 @@ export function collectAliasParents(
   const parents: Array<Record<string, any>> = [];
   const seen = new Set<Record<string, any>>();
   for (const path of flattenPaths) {
-    for (const p of collectEntitiesAtPath(ctx.data, path)) {
+    const located = collectEntitiesAtPath(ctx.data, path);
+    for (const p of located) {
       if (matchEntityParent(p, entityTypeName, ctx.schema) && !seen.has(p)) {
         seen.add(p);
         parents.push(p);
@@ -198,7 +199,6 @@ export function projectRepresentations(
   if (!entry) {
     return null;
   }
-  const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
   const keys: any[] = [];
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex: number[] = new Array(parents.length);
@@ -208,7 +208,7 @@ export function projectRepresentations(
       parentKeyIndex[i] = -1;
       continue;
     }
-    const identity = representationIdentity(key, cacheKeyFn);
+    const identity = batchedKeyIdentity(entry, key);
     let idx = identityToIndex.get(identity);
     if (idx == null) {
       idx = keys.length;

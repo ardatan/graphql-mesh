@@ -38,10 +38,10 @@ function isWireLeafIdentity(meta: ProjectionFieldTypeMeta, raw: unknown): boolea
 }
 
 function stripWireAnnotations(value: Record<string, any>): void {
-  delete value[OBJECT_SUBSCHEMA_SYMBOL as any];
-  delete value[FIELD_SUBSCHEMA_MAP_SYMBOL as any];
-  delete value[UNPATHED_ERRORS_SYMBOL as any];
-  delete value[PLAN_RESOLVED_KEYS as any];
+  Reflect.deleteProperty(value, OBJECT_SUBSCHEMA_SYMBOL);
+  Reflect.deleteProperty(value, FIELD_SUBSCHEMA_MAP_SYMBOL);
+  Reflect.deleteProperty(value, UNPATHED_ERRORS_SYMBOL);
+  Reflect.deleteProperty(value, PLAN_RESOLVED_KEYS);
 }
 
 /**
@@ -103,7 +103,9 @@ function projectObjectInPlace(
   responsePath: ReadonlyArray<string | number> | null,
   objectType: GraphQLObjectType,
 ): Record<string, any> | null | undefined {
-  const keep = new Set<string>();
+  // Null-proto bag instead of Set — same keep test, less allocation on the
+  // hot in-place wire path (every projected object paid for a Set before).
+  const keep: Record<string, 1> = Object.create(null);
   for (const nested of fields) {
     if (nested.responseKey !== nested.fieldName || nested.abstractChildren) {
       return undefined;
@@ -111,16 +113,20 @@ function projectObjectInPlace(
     if (nested.meta.isNonNull && value[nested.responseKey] == null) {
       return undefined;
     }
-    keep.add(nested.responseKey);
+    keep[nested.responseKey] = 1;
   }
   for (const nested of fields) {
-    if (!Object.prototype.hasOwnProperty.call(value, nested.responseKey)) {
+    const responseKey = nested.responseKey;
+    if (isDangerousObjectKey(responseKey)) {
+      return undefined;
+    }
+    if (!Object.prototype.hasOwnProperty.call(value, responseKey)) {
       if (nested.meta.fieldConfig && !nested.meta.isNonNull) {
-        value[nested.responseKey] = null;
+        value[responseKey] = null;
       }
       continue;
     }
-    const raw = value[nested.responseKey];
+    const raw = value[responseKey];
     if (raw == null || isWireLeafIdentity(nested.meta, raw)) {
       continue;
     }
@@ -133,13 +139,13 @@ function projectObjectInPlace(
         return null;
       }
       if (direct !== raw) {
-        value[nested.responseKey] = direct;
+        value[responseKey] = direct;
       }
       continue;
     }
     const fromSubgraph =
-      OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, nested.responseKey);
-    const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
+      OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, responseKey);
+    const nestedPath = childResponsePath(ctx, responsePath, responseKey);
     let projectedValue: any;
     try {
       projectedValue = projectPlannedValue(
@@ -160,11 +166,14 @@ function projectObjectInPlace(
       return undefined;
     }
     if (projectedValue !== raw) {
-      value[nested.responseKey] = projectedValue;
+      value[responseKey] = projectedValue;
     }
   }
   for (const key of Object.keys(value)) {
-    if (!keep.has(key) && !isDangerousObjectKey(key)) {
+    if (isDangerousObjectKey(key)) {
+      continue;
+    }
+    if (keep[key] !== 1) {
       delete value[key];
     }
   }

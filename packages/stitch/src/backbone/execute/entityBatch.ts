@@ -7,12 +7,11 @@ import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import { getBatchedMergeEntry } from '../mergeEntry.js';
-import { representationIdentity } from '../representationIdentity.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
 import { bindMergeHopVariables, isLeafOnlySelection } from './batchFetchNode.js';
 import type { ParentWithGatewayPath } from './entitiesAtPath.js';
-import { rememberEntityForReuse } from './entityReuse.js';
+import { batchedKeyIdentity, rememberEntityForReuse } from './entityReuse.js';
 import { emitSatisfiabilityIfUnresolvable, pushMergeFailureErrors } from './errors.js';
 import { getSubschemaExecutor } from './executors.js';
 import { mergeKeyFieldNames, parentHasNullMergeKey } from './mergeKeys.js';
@@ -104,7 +103,6 @@ export function tryExecuteEntitiesBatch(
   const stitchingInfo = getStitchingInfo(ctx.schema);
   const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
   const keyFn = entry.key;
-  const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
   const keys: any[] = [];
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex: number[] = new Array(parents.length);
@@ -140,7 +138,7 @@ export function tryExecuteEntitiesBatch(
       parentKeyIndex[i] = -1;
       continue;
     }
-    const identity = representationIdentity(key, cacheKeyFn);
+    const identity = batchedKeyIdentity(entry, key);
     let idx = identityToIndex.get(identity);
     if (idx == null) {
       idx = keys.length;
