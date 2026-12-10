@@ -44,7 +44,7 @@
     "change-case": "^4.1.2",
     "graphql-scalars": "^2.0.1",
     "lower-case": "^2.0.2",
-    "tslib": "^2.5.0",
+    "tslib": "^2.9.1",
     "upper-case": "^2.0.2"
   },
   "devDependencies": {

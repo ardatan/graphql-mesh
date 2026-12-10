@@ -70,7 +70,7 @@
     "json-machete": "^0.98.0",
     "pascal-case": "^3.1.2",
     "qs": "^6.17.1",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "@types/http-string-parser": "0.0.33",

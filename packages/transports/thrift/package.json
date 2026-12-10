@@ -42,7 +42,7 @@
     "@graphql-mesh/utils": "^0.108.0",
     "@graphql-tools/utils": "^13.2.3",
     "pascal-case": "^3.1.2",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "graphql": "17.1.0"

@@ -49,7 +49,7 @@
     "@graphql-tools/utils": "^13.2.3",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "lodash.get": "^4.4.2",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "graphql": "17.1.0"

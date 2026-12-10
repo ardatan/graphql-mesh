@@ -36,7 +36,7 @@
     "cross-inspect": "^1.0.1",
     "json-pointer": "^0.6.2",
     "to-json-schema": "^0.2.5",
-    "tslib": "^2.4.0",
+    "tslib": "^2.9.1",
     "url-join": "^6.0.0"
   },
   "devDependencies": {

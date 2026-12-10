@@ -46,7 +46,7 @@
     "@graphql-mesh/utils": "^0.108.2",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "graphql-yoga": "^6.1.1",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "@newrelic/test-utilities": "9.2.0",

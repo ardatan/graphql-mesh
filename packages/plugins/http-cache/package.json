@@ -41,7 +41,7 @@
     "@whatwg-node/fetch": "^0.12.1",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "http-cache-semantics": "^4.3.0",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "@graphql-hive/gateway": "^3.0.1",

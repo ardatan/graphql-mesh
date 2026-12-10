@@ -46,7 +46,7 @@
     "graphql-compose-connection": "^8.2.1",
     "graphql-compose-mongoose": "^10.1.0",
     "graphql-compose-pagination": "^8.3.0",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "graphql": "17.1.0",

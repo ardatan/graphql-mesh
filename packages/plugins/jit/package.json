@@ -39,7 +39,7 @@
     "@graphql-mesh/utils": "^0.108.0",
     "@graphql-tools/utils": "^13.2.3",
     "graphql-jit": "^0.8.10",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "@graphql-hive/gateway-runtime": "^3.0.1",
