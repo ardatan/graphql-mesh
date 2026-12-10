@@ -316,12 +316,13 @@ jobs:
                   value: stitch.hz / apollo.hz,
                 });
               }
-              // Direct in-process compare: Router QP vs Stitching (backbone).
-              // Own key; missing baseline skips the gate for this key only.
-              if (routerQp && stitchBackbone && stitchBackbone.hz > 0) {
+              // Direct in-process compare: Stitching (backbone) vs Router QP.
+              // Backbone in the numerator so beating Router QP pushes the ratio
+              // above 1x. Own key; missing baseline skips the gate for this key only.
+              if (stitchBackbone && routerQp && routerQp.hz > 0) {
                 out.push({
-                  key: 'Router QP / Stitching (backbone) (node)',
-                  value: routerQp.hz / stitchBackbone.hz,
+                  key: 'Stitching (backbone) / Router QP (node)',
+                  value: stitchBackbone.hz / routerQp.hz,
                 });
               }
               if (hiveStitch && hiveRouter && hiveRouter.hz > 0) {
