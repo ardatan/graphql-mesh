@@ -269,15 +269,7 @@ function collectWithAncestors(
       pushedAncestor = true;
     }
     gatewayPath.push(segment);
-    collectWithAncestors(
-      promoted,
-      path,
-      depth + 1,
-      gatewayPath,
-      ancestors,
-      needAncestors,
-      out,
-    );
+    collectWithAncestors(promoted, path, depth + 1, gatewayPath, ancestors, needAncestors, out);
     gatewayPath.pop();
     if (pushedAncestor) {
       ancestors.pop();

@@ -48,7 +48,13 @@ function loaderVariantKey(
   }
   const opts = dataLoaderOptions ?? {};
   const cacheFlag =
-    opts.cache === false ? '0' : opts.cache === true ? '1' : opts.cache != null ? idOf(opts.cache) : '';
+    opts.cache === false
+      ? '0'
+      : opts.cache === true
+        ? '1'
+        : opts.cache != null
+          ? idOf(opts.cache)
+          : '';
   return [
     deferKey,
     opts.maxBatchSize ?? '',

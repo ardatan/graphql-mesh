@@ -14,7 +14,10 @@ const GLOBAL_CONTEXT: Record<string, any> = {};
  * share a DataLoader batch.
  */
 const rootValueBatchContexts = new WeakMap<object, WeakMap<object, Record<string, any>>>();
-const primitiveRootBatchContexts = new WeakMap<object, Map<string | number | boolean, Record<string, any>>>();
+const primitiveRootBatchContexts = new WeakMap<
+  object,
+  Map<string | number | boolean, Record<string, any>>
+>();
 
 function batchContextForRoot(
   context: Record<string, any>,

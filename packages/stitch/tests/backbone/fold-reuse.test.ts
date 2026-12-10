@@ -36,15 +36,13 @@ describe('representationIdentity', () => {
   });
 
   it('uses a cheap NUL-joined key for a single number scalar after __typename', () => {
-    expect(getRepresentationIdentity({ __typename: 'User', id: 42 })).toBe(
-      'User\0' + '2:id\0n42',
-    );
+    expect(getRepresentationIdentity({ __typename: 'User', id: 42 })).toBe('User\0' + '2:id\0n42');
   });
 
   it('does not collide field names that embed NUL with adjacent scalars', () => {
-    expect(
-      getRepresentationIdentity({ __typename: 'Product', 'a\0sb': 'X' }),
-    ).not.toBe(getRepresentationIdentity({ __typename: 'Product', a: 'b\0sX' }));
+    expect(getRepresentationIdentity({ __typename: 'Product', 'a\0sb': 'X' })).not.toBe(
+      getRepresentationIdentity({ __typename: 'Product', a: 'b\0sX' }),
+    );
   });
 
   it('gives distinct identities when toJSON returns undefined', () => {
@@ -416,13 +414,7 @@ describe('representationIdentity', () => {
       ),
     );
     expect(shorterWithContext).toBe(
-      encodeEntityReuseHash(
-        'products',
-        'Product',
-        'rep',
-        'Product\0' + '2:id\0sa',
-        contextG,
-      ),
+      encodeEntityReuseHash('products', 'Product', 'rep', 'Product\0' + '2:id\0sa', contextG),
     );
   });
 });

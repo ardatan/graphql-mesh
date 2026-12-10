@@ -68,10 +68,7 @@ describe('getBatchingExecutor', () => {
     const ctx2: Record<string, any> = {};
     const cappedLoader = getBatchingExecutor(ctx2, counting, { maxBatchSize: 1 });
     const doc = parse('{ field }');
-    await Promise.all([
-      cappedLoader({ document: doc }),
-      cappedLoader({ document: doc }),
-    ]);
+    await Promise.all([cappedLoader({ document: doc }), cappedLoader({ document: doc })]);
     expect(batches).toBe(2);
     expect(lastBatchSize).toBe(1);
   });

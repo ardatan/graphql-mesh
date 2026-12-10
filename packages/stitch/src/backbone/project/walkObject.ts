@@ -170,9 +170,7 @@ function projectKnownComposite(
   return projectObjectWithPlan(ctx, child, raw, null, child.objectType);
 }
 
-type PendingInPlaceWrite =
-  | { kind: 'set'; key: string; value: any }
-  | { kind: 'skip' };
+type PendingInPlaceWrite = { kind: 'set'; key: string; value: any } | { kind: 'skip' };
 
 /**
  * Direct wire path without resolveTo/fromContext: strip unselected keys and
