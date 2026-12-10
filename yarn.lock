@@ -28847,6 +28847,7 @@ __metadata:
     typescript: "npm:@typescript/typescript6@^6.0.2"
     vite: "npm:8.4.2"
     vitest: "npm:5.1.2"
+    wrangler: "npm:4.158.0"
   languageName: unknown
   linkType: soft
 
