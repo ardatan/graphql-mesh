@@ -35491,6 +35491,27 @@ __metadata:
   languageName: node
   linkType: hard
 
+"nextra-theme-docs@patch:nextra-theme-docs@npm%3A4.0.5#~/.yarn/patches/nextra-theme-docs-npm-4.0.5-d939b8d520.patch":
+  version: 4.0.5
+  resolution: "nextra-theme-docs@patch:nextra-theme-docs@npm%3A4.0.5#~/.yarn/patches/nextra-theme-docs-npm-4.0.5-d939b8d520.patch::version=4.0.5&hash=a5cd8c"
+  dependencies:
+    "@headlessui/react": "npm:^2.1.2"
+    clsx: "npm:^2.1.0"
+    next-themes: "npm:^0.4.0"
+    react-compiler-runtime: "npm:0.0.0-experimental-22c6e49-20241219"
+    scroll-into-view-if-needed: "npm:^3.1.0"
+    zod: "npm:^3.22.3"
+    zod-validation-error: "npm:^3.0.0"
+    zustand: "npm:^5.0.1"
+  peerDependencies:
+    next: ">=14"
+    nextra: 4.0.5
+    react: ">=18"
+    react-dom: ">=18"
+  checksum: 10c0/a0f5ec0f5a3730920524b639cb68aa21be9a55c64d44b076283950a9b6b5117e046847ae6d5428e487a1b969314e5a28ea45b74721a22d6e23f09a86e17c11b5
+  languageName: node
+  linkType: hard
+
 "nextra@npm:4.0.5":
   version: 4.0.5
   resolution: "nextra@npm:4.0.5"
@@ -35537,6 +35558,55 @@ __metadata:
     react: ">=18"
     react-dom: ">=18"
   checksum: 10c0/fe865f7a33b3c99bd72d5fed67bcc24843a52b6bda0e19659b130fce7179cca5226925486b3923f9364eae78d80d8d37f4f580bed5dab23dcca23d66f38bb777
+  languageName: node
+  linkType: hard
+
+"nextra@patch:nextra@npm%3A4.0.5#~/.yarn/patches/nextra-npm-4.0.5-aee325cc66.patch":
+  version: 4.0.5
+  resolution: "nextra@patch:nextra@npm%3A4.0.5#~/.yarn/patches/nextra-npm-4.0.5-aee325cc66.patch::version=4.0.5&hash=8ffbac"
+  dependencies:
+    "@formatjs/intl-localematcher": "npm:^0.5.4"
+    "@headlessui/react": "npm:^2.1.2"
+    "@mdx-js/mdx": "npm:^3.0.0"
+    "@napi-rs/simple-git": "npm:^0.1.9"
+    "@shikijs/twoslash": "npm:^1.0.0"
+    "@theguild/remark-mermaid": "npm:^0.2.0"
+    "@theguild/remark-npm2yarn": "npm:^0.3.2"
+    better-react-mathjax: "npm:^2.0.3"
+    clsx: "npm:^2.1.0"
+    estree-util-to-js: "npm:^2.0.0"
+    estree-util-value-to-estree: "npm:^3.0.1"
+    fast-glob: "npm:^3.3.2"
+    github-slugger: "npm:^2.0.0"
+    hast-util-to-estree: "npm:^3.1.0"
+    katex: "npm:^0.16.21"
+    mdast-util-from-markdown: "npm:^2.0.1"
+    mdast-util-gfm: "npm:^3.0.0"
+    mdast-util-to-hast: "npm:^13.2.0"
+    negotiator: "npm:^1.0.0"
+    react-compiler-runtime: "npm:0.0.0-experimental-22c6e49-20241219"
+    react-medium-image-zoom: "npm:^5.2.12"
+    rehype-katex: "npm:^7.0.0"
+    rehype-pretty-code: "npm:0.14.0"
+    rehype-raw: "npm:^7.0.0"
+    remark-frontmatter: "npm:^5.0.0"
+    remark-gfm: "npm:^4.0.0"
+    remark-math: "npm:^6.0.0"
+    remark-reading-time: "npm:^2.0.1"
+    remark-smartypants: "npm:^3.0.0"
+    shiki: "npm:^1.0.0"
+    slash: "npm:^5.1.0"
+    title: "npm:^4.0.1"
+    unist-util-remove: "npm:^4.0.0"
+    unist-util-visit: "npm:^5.0.0"
+    yaml: "npm:^2.3.2"
+    zod: "npm:^3.22.3"
+    zod-validation-error: "npm:^3.0.0"
+  peerDependencies:
+    next: ">=14"
+    react: ">=18"
+    react-dom: ">=18"
+  checksum: 10c0/95f8535546f9fa4a87841258d373d55947f0665e1f26b738c9eadd5df5637ca7ef47949d6d287b2ac50787e32a18c5c1576b8847d07d022e4f471c4a740a478c
   languageName: node
   linkType: hard
 

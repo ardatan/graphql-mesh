@@ -1,0 +1,43 @@
+diff --git a/dist/layout.js b/dist/layout.js
+index 731582444c9aab951bec7d5ee252f5bca374000f..51ecbf7be0bf21fd0df5073f8ccab3ace9508e05 100644
+--- a/dist/layout.js
++++ b/dist/layout.js
+@@ -17,7 +17,7 @@ const theme = z.strictObject({
+   feedback: z.strictObject({
+     content: stringOrElement.or(z.null()).default("Question? Give us feedback"),
+     labels: z.string().default("feedback")
+-  }).default({}),
++  }).prefault({}),
+   footer: element,
+   i18n: z.array(z.strictObject({
+     locale: z.string(),
+@@ -37,25 +37,25 @@ const theme = z.strictObject({
+     defaultTheme: z.string().optional(),
+     disableTransitionOnChange: z.boolean().default(true),
+     storageKey: z.string().optional()
+-  }).default({}),
++  }).prefault({}),
+   pageMap: z.array(z.any({})),
+   search: z.union([element, z.null()]).default(/* @__PURE__ */ jsx(Search, {})),
+   sidebar: z.strictObject({
+     autoCollapse: z.boolean().optional(),
+     defaultMenuCollapseLevel: z.number().min(1).int().default(2),
+     toggleButton: z.boolean().default(true)
+-  }).default({}),
++  }).prefault({}),
+   themeSwitch: z.strictObject({
+     dark: z.string().default("Dark"),
+     light: z.string().default("Light"),
+     system: z.string().default("System")
+-  }).default({}),
++  }).prefault({}),
+   toc: z.strictObject({
+     backToTop: stringOrElement.or(z.null()).default("Scroll to top"),
+     extraContent: stringOrElement.optional(),
+     float: z.boolean().default(true),
+     title: stringOrElement.default("On This Page")
+-  }).default({})
++  }).prefault({})
+ });
+ const Layout = (t0) => {
+   const $ = _c(26);
