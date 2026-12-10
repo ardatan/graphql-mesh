@@ -1,5 +1,21 @@
 # @graphql-mesh/transport-sql
 
+## 0.2.2
+
+### Patch Changes
+
+- [#10105](https://github.com/ardatan/graphql-mesh/pull/10105)
+  [`1d76058`](https://github.com/ardatan/graphql-mesh/commit/1d76058f1a33c12d6eda859ca902ef10c6ae4f01)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency
+    [`graphile-config@^1.1.3` ↗︎](https://www.npmjs.com/package/graphile-config/v/1.1.3) (from
+    `^1.1.2`, in `dependencies`)
+- Updated dependencies
+  [[`7ad5f24`](https://github.com/ardatan/graphql-mesh/commit/7ad5f24875f4affde1b8303e39706b53a074feff)]:
+  - @graphql-mesh/utils@0.108.2
+  - @graphql-mesh/transport-common@2.0.3
+  - @graphql-mesh/string-interpolation@0.6.2
+
 ## 0.2.1
 
 ### Patch Changes

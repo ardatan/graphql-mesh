@@ -1,6 +1,6 @@
 {
   "name": "@graphql-tools/batch-execute",
-  "version": "11.0.1",
+  "version": "11.0.2",
   "type": "module",
   "description": "Batched GraphQL execution utilities",
   "repository": {

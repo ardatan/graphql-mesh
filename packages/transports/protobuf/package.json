@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transport-protobuf",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "type": "module",
   "repository": {
     "type": "git",
@@ -39,11 +39,11 @@
     "@graphql-hive/logger": "^2.0.0",
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/hash-sha256": "^0.0.0",
-    "@graphql-mesh/string-interpolation": "^0.6.0",
-    "@graphql-mesh/transport-common": "^2.0.1",
+    "@graphql-mesh/string-interpolation": "^0.6.2",
+    "@graphql-mesh/transport-common": "^2.0.3",
     "@graphql-mesh/types": "^0.108.0",
-    "@graphql-mesh/utils": "^0.108.0",
-    "@graphql-tools/executor-common": "^2.0.1",
+    "@graphql-mesh/utils": "^0.108.2",
+    "@graphql-tools/executor-common": "^2.1.0",
     "@graphql-tools/utils": "^13.2.3",
     "@grpc/grpc-js": "^1.14.7",
     "@grpc/proto-loader": "^0.8.1",

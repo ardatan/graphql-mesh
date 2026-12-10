@@ -1,5 +1,22 @@
 # @graphql-tools/federation
 
+## 6.0.5
+
+### Patch Changes
+
+- Updated dependencies
+  [[`3411adf`](https://github.com/ardatan/graphql-mesh/commit/3411adfa0f661a80ebec601f2863c8804ed6c31e),
+  [`3411adf`](https://github.com/ardatan/graphql-mesh/commit/3411adfa0f661a80ebec601f2863c8804ed6c31e),
+  [`5d1b95f`](https://github.com/ardatan/graphql-mesh/commit/5d1b95f82298e6581eadb063320b31f716a5e3b1),
+  [`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2),
+  [`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2),
+  [`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2),
+  [`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2)]:
+  - @graphql-tools/executor-http@4.1.0
+  - @graphql-tools/stitch@12.0.4
+  - @graphql-tools/delegate@14.0.2
+  - @graphql-tools/wrap@12.0.3
+
 ## 6.0.4
 
 ### Patch Changes

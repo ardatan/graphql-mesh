@@ -1,5 +1,28 @@
 # @graphql-mesh/fusion-runtime
 
+## 3.0.5
+
+### Patch Changes
+
+- Updated dependencies
+  [[`7ad5f24`](https://github.com/ardatan/graphql-mesh/commit/7ad5f24875f4affde1b8303e39706b53a074feff),
+  [`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2),
+  [`5d1b95f`](https://github.com/ardatan/graphql-mesh/commit/5d1b95f82298e6581eadb063320b31f716a5e3b1),
+  [`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2),
+  [`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2),
+  [`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2),
+  [`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2)]:
+  - @graphql-mesh/utils@0.108.2
+  - @graphql-tools/batch-execute@11.0.2
+  - @graphql-tools/stitch@12.0.4
+  - @graphql-mesh/json-selection@0.1.1
+  - @graphql-tools/federation@6.0.5
+  - @graphql-mesh/transport-common@2.0.3
+  - @graphql-tools/delegate@14.0.2
+  - @graphql-mesh/string-interpolation@0.6.2
+  - @graphql-tools/stitching-directives@5.0.3
+  - @graphql-tools/wrap@12.0.3
+
 ## 3.0.4
 
 ### Patch Changes

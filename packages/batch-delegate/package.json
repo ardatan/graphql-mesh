@@ -1,6 +1,6 @@
 {
   "name": "@graphql-tools/batch-delegate",
-  "version": "11.0.2",
+  "version": "11.0.3",
   "type": "module",
   "description": "Batched schema delegation for GraphQL tools",
   "repository": {

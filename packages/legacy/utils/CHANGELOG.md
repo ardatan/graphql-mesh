@@ -1,5 +1,22 @@
 # @graphql-mesh/utils
 
+## 0.108.2
+
+### Patch Changes
+
+- [#10109](https://github.com/ardatan/graphql-mesh/pull/10109)
+  [`7ad5f24`](https://github.com/ardatan/graphql-mesh/commit/7ad5f24875f4affde1b8303e39706b53a074feff)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`js-yaml@^5.5.1` ↗︎](https://www.npmjs.com/package/js-yaml/v/5.5.1) (from
+    `^5.2.3`, in `dependencies`)
+- Updated dependencies
+  [[`5d1b95f`](https://github.com/ardatan/graphql-mesh/commit/5d1b95f82298e6581eadb063320b31f716a5e3b1)]:
+  - @graphql-mesh/json-selection@0.1.1
+  - @graphql-tools/delegate@14.0.2
+  - @graphql-mesh/string-interpolation@0.6.2
+  - @graphql-tools/batch-delegate@11.0.3
+  - @graphql-tools/wrap@12.0.3
+
 ## 0.108.1
 
 ### Patch Changes

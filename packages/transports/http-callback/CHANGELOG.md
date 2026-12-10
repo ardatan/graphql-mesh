@@ -1,5 +1,16 @@
 # @graphql-mesh/transport-http-callback
 
+## 2.0.3
+
+### Patch Changes
+
+- Updated dependencies
+  [[`3411adf`](https://github.com/ardatan/graphql-mesh/commit/3411adfa0f661a80ebec601f2863c8804ed6c31e),
+  [`3411adf`](https://github.com/ardatan/graphql-mesh/commit/3411adfa0f661a80ebec601f2863c8804ed6c31e)]:
+  - @graphql-tools/executor-common@2.1.0
+  - @graphql-mesh/transport-common@2.0.3
+  - @graphql-mesh/string-interpolation@0.6.2
+
 ## 2.0.2
 
 ### Patch Changes

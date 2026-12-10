@@ -1,5 +1,22 @@
 # @graphql-mesh/cli
 
+## 0.104.1
+
+### Patch Changes
+
+- [#10102](https://github.com/ardatan/graphql-mesh/pull/10102)
+  [`9660f71`](https://github.com/ardatan/graphql-mesh/commit/9660f713ea86150cc6122be16b5e19b10ffae543)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency
+    [`@graphql-codegen/typescript-operations@^7.0.4` ↗︎](https://www.npmjs.com/package/@graphql-codegen/typescript-operations/v/7.0.4)
+    (from `^7.0.3`, in `dependencies`)
+- Updated dependencies
+  [[`3411adf`](https://github.com/ardatan/graphql-mesh/commit/3411adfa0f661a80ebec601f2863c8804ed6c31e),
+  [`7ad5f24`](https://github.com/ardatan/graphql-mesh/commit/7ad5f24875f4affde1b8303e39706b53a074feff)]:
+  - @graphql-mesh/config@0.112.1
+  - @graphql-mesh/utils@0.108.2
+  - @graphql-mesh/incontext-sdk-codegen@0.4.5
+
 ## 0.104.0
 
 ### Minor Changes

@@ -1,5 +1,14 @@
 # @graphql-mesh/mysql
 
+## 0.109.2
+
+### Patch Changes
+
+- Updated dependencies
+  [[`7ad5f24`](https://github.com/ardatan/graphql-mesh/commit/7ad5f24875f4affde1b8303e39706b53a074feff)]:
+  - @graphql-mesh/utils@0.108.2
+  - @omnigraph/sql@0.2.2
+
 ## 0.109.1
 
 ### Patch Changes

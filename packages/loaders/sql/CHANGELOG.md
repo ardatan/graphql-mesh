@@ -1,5 +1,16 @@
 # @omnigraph/sql
 
+## 0.2.2
+
+### Patch Changes
+
+- Updated dependencies
+  [[`1d76058`](https://github.com/ardatan/graphql-mesh/commit/1d76058f1a33c12d6eda859ca902ef10c6ae4f01),
+  [`7ad5f24`](https://github.com/ardatan/graphql-mesh/commit/7ad5f24875f4affde1b8303e39706b53a074feff)]:
+  - @graphql-mesh/transport-sql@0.2.2
+  - @graphql-mesh/utils@0.108.2
+  - @graphql-mesh/string-interpolation@0.6.2
+
 ## 0.2.1
 
 ### Patch Changes

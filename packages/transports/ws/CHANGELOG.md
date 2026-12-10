@@ -1,5 +1,16 @@
 # @graphql-mesh/transport-ws
 
+## 3.0.3
+
+### Patch Changes
+
+- Updated dependencies
+  [[`7ad5f24`](https://github.com/ardatan/graphql-mesh/commit/7ad5f24875f4affde1b8303e39706b53a074feff)]:
+  - @graphql-mesh/utils@0.108.2
+  - @graphql-tools/executor-graphql-ws@4.0.3
+  - @graphql-mesh/transport-common@2.0.3
+  - @graphql-mesh/string-interpolation@0.6.2
+
 ## 3.0.2
 
 ### Patch Changes

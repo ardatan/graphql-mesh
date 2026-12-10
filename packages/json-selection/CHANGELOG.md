@@ -1,5 +1,17 @@
 # @graphql-mesh/json-selection
 
+## 0.1.1
+
+### Patch Changes
+
+- [#10112](https://github.com/ardatan/graphql-mesh/pull/10112)
+  [`5d1b95f`](https://github.com/ardatan/graphql-mesh/commit/5d1b95f82298e6581eadb063320b31f716a5e3b1)
+  Thanks [@ardatan](https://github.com/ardatan)! - `@graphql-tools/stitch` no longer depends on
+  `@graphql-mesh/utils`. Shared `@resolveTo` helpers (`normalizeResolveToArgs`,
+  `parseResolveToCoordinate`, `RESOLVE_TO_DIRECTIVE_SDL`) now live in
+  `@graphql-mesh/json-selection`. `@graphql-mesh/utils` still re-exports them, so existing imports
+  keep working.
+
 ## 0.1.0
 
 ### Minor Changes

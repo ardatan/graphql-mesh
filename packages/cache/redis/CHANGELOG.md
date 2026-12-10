@@ -1,5 +1,21 @@
 # @graphql-mesh/cache-redis
 
+## 0.109.2
+
+### Patch Changes
+
+- [#10103](https://github.com/ardatan/graphql-mesh/pull/10103)
+  [`a460e57`](https://github.com/ardatan/graphql-mesh/commit/a460e5767ae189838237b22fe9421b1d92170d0c)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`ioredis@^6.1.1` ↗︎](https://www.npmjs.com/package/ioredis/v/6.1.1) (from
+    `^6.0.0`, in `dependencies`)
+
+  Narrow IAM connector TLS option handling for ioredis 6.1, where `tls` may be a profile name string
+  or a `ConnectionOptions` object, so spreads type-check under the widened union.
+
+- Updated dependencies []:
+  - @graphql-mesh/string-interpolation@0.6.2
+
 ## 0.109.1
 
 ### Patch Changes

@@ -1,5 +1,27 @@
 # @graphql-mesh/transport-grpc
 
+## 0.8.1
+
+### Patch Changes
+
+- [#10115](https://github.com/ardatan/graphql-mesh/pull/10115)
+  [`3411adf`](https://github.com/ardatan/graphql-mesh/commit/3411adfa0f661a80ebec601f2863c8804ed6c31e)
+  Thanks [@enisdenjo](https://github.com/enisdenjo)! - dependencies updates:
+  - Added dependency
+    [`@graphql-mesh/hash-sha256@^0.0.0` ↗︎](https://www.npmjs.com/package/@graphql-mesh/hash-sha256/v/0.0.0)
+    (to `dependencies`)
+  - Added dependency
+    [`@graphql-tools/executor-common@^2.0.1` ↗︎](https://www.npmjs.com/package/@graphql-tools/executor-common/v/2.0.1)
+    (to `dependencies`)
+- Updated dependencies
+  [[`7ad5f24`](https://github.com/ardatan/graphql-mesh/commit/7ad5f24875f4affde1b8303e39706b53a074feff),
+  [`3411adf`](https://github.com/ardatan/graphql-mesh/commit/3411adfa0f661a80ebec601f2863c8804ed6c31e),
+  [`3411adf`](https://github.com/ardatan/graphql-mesh/commit/3411adfa0f661a80ebec601f2863c8804ed6c31e)]:
+  - @graphql-mesh/utils@0.108.2
+  - @graphql-tools/executor-common@2.1.0
+  - @graphql-mesh/transport-common@2.0.3
+  - @graphql-mesh/string-interpolation@0.6.2
+
 ## 0.8.0
 
 ### Minor Changes

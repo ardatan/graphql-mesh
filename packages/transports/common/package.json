@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transport-common",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "type": "module",
   "description": "Common transport utilities for GraphQL Mesh",
   "repository": {
@@ -64,7 +64,7 @@
   },
   "devDependencies": {
     "@graphql-mesh/cross-helpers": "^0.4.19",
-    "@graphql-mesh/utils": "^0.108.1",
+    "@graphql-mesh/utils": "^0.108.2",
     "graphql": "17.1.0"
   },
   "publishConfig": {

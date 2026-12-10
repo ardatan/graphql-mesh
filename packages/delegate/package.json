@@ -1,6 +1,6 @@
 {
   "name": "@graphql-tools/delegate",
-  "version": "14.0.1",
+  "version": "14.0.2",
   "type": "module",
   "description": "Schema delegation utilities for GraphQL tools",
   "repository": {

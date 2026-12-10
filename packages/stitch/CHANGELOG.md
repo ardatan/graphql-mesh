@@ -1,5 +1,56 @@
 # @graphql-tools/stitch
 
+## 12.0.4
+
+### Patch Changes
+
+- [#10112](https://github.com/ardatan/graphql-mesh/pull/10112)
+  [`5d1b95f`](https://github.com/ardatan/graphql-mesh/commit/5d1b95f82298e6581eadb063320b31f716a5e3b1)
+  Thanks [@ardatan](https://github.com/ardatan)! - `@graphql-tools/stitch` no longer depends on
+  `@graphql-mesh/utils`. Shared `@resolveTo` helpers (`normalizeResolveToArgs`,
+  `parseResolveToCoordinate`, `RESOLVE_TO_DIRECTIVE_SDL`) now live in
+  `@graphql-mesh/json-selection`. `@graphql-mesh/utils` still re-exports them, so existing imports
+  keep working.
+
+- [#10119](https://github.com/ardatan/graphql-mesh/pull/10119)
+  [`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2)
+  Thanks [@ardatan](https://github.com/ardatan)! - Build a response projection plan once during
+  stitch plan build and walk it at execute time. Projection reuses the execute variable bag and
+  stamped type metadata instead of repeating collectFields, isXType, and getVariableValues on every
+  project. Behavior for skip/include, abstract types, non-null propagation, ExternalObject symbols,
+  local root leaves, and pubsub dual-bag is unchanged.
+
+- [#10119](https://github.com/ardatan/graphql-mesh/pull/10119)
+  [`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2)
+  Thanks [@ardatan](https://github.com/ardatan)! - On the happy path, response projection skips
+  building response paths. When a non-null field is missing (or another projection error needs a
+  location), projection runs a second pass with paths so error `path` values are correct, without
+  pushing the same error twice. Projected objects remain `Object.create(null)`.
+
+- [#10119](https://github.com/ardatan/graphql-mesh/pull/10119)
+  [`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2)
+  Thanks [@ardatan](https://github.com/ardatan)! - Use a shared cheap representation identity for
+  entity batch dedupe and reuse hashes. Representations with `__typename` plus a single string or
+  number key skip `JSON.stringify`; existing `cacheKeyFn` values stay in place.
+
+- [#10119](https://github.com/ardatan/graphql-mesh/pull/10119)
+  [`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2)
+  Thanks [@ardatan](https://github.com/ardatan)! - Direct backbone executor uses a wire final-result
+  path: plan-attached projection skips ExternalObject annotation copy, and execute skips deep
+  annotate/stamp when the wire projector will run. Entity-reuse hash remember/copy stays on so
+  overlapping `_entities` hops stay deduped. Root-proxy behavior is unchanged. No public API
+  migration.
+
+- Updated dependencies
+  [[`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2),
+  [`5d1b95f`](https://github.com/ardatan/graphql-mesh/commit/5d1b95f82298e6581eadb063320b31f716a5e3b1)]:
+  - @graphql-tools/batch-execute@11.0.2
+  - @graphql-mesh/json-selection@0.1.1
+  - @graphql-tools/delegate@14.0.2
+  - @graphql-mesh/string-interpolation@0.6.2
+  - @graphql-tools/batch-delegate@11.0.3
+  - @graphql-tools/wrap@12.0.3
+
 ## 12.0.3
 
 ### Patch Changes
