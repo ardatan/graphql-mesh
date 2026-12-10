@@ -44,6 +44,7 @@
     "@graphql-mesh/transport-common": "^2.0.1",
     "@graphql-mesh/utils": "^0.108.0",
     "@graphql-tools/utils": "^13.2.3",
+    "@types/node": "^26.6.12",
     "@whatwg-node/disposablestack": "^0.1.0",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "dataloader": "^2.2.2",

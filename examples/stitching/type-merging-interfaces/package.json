@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@graphql-tools/stitch": "workspace:*",
+    "@types/node": "^26.6.12",
     "graphql": "^17.0.0",
     "graphql-yoga": "^6.0.0",
     "ts-node": "^10.9.1",

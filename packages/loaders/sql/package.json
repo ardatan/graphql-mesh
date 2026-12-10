@@ -41,6 +41,7 @@
     "@graphql-mesh/types": "^0.108.0",
     "@graphql-mesh/utils": "^0.108.0",
     "@graphql-tools/utils": "^13.2.3",
+    "@types/node": "^26.6.12",
     "change-case": "^4.1.2",
     "graphql-compose": "^9.3.1",
     "graphql-scalars": "^2.0.1",

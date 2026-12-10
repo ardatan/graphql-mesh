@@ -10,6 +10,7 @@
     "@graphql-tools/stitch": "workspace:*",
     "@graphql-tools/stitching-directives": "workspace:*",
     "@graphql-tools/utils": "^13.2.3",
+    "@types/node": "^26.6.12",
     "graphql": "^17.0.0",
     "graphql-yoga": "^6.0.0",
     "ts-node": "^10.9.1",

@@ -14,6 +14,7 @@
     "@graphql-tools/executor-http": "workspace:*",
     "@graphql-tools/stitch": "workspace:*",
     "@graphql-tools/wrap": "workspace:*",
+    "@types/node": "^26.6.12",
     "concurrently": "^10.0.0",
     "graphql": "^17.0.0",
     "graphql-yoga": "^6.0.0",
