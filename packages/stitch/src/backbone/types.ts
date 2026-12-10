@@ -485,6 +485,19 @@ export interface BackboneExecutionContext {
    */
   entityByRepHash?: Map<string, Record<string, any>>;
   /**
+   * Plan-time entity-reuse consumers (subschema+type hop counts and lean
+   * snapshot keys). When set, remember/seed only runs when a later entity hop
+   * can benefit; snapshots keep only those top-level keys.
+   */
+  entityReusePlanIndex?: Map<
+    string,
+    {
+      entityHopCount: number;
+      /** Top-level response keys; `*` means fragment-spread / unknown → full snap. */
+      topKeys: Set<string>;
+    }
+  >;
+  /**
    * Direct backbone executor (`request.info` absent): final result is the wire
    * projection. Skip deep ExternalObject annotate/stamp on that path; entity
    * hash reuse stays on so request counts do not regress.
