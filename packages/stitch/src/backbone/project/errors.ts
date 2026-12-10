@@ -58,11 +58,24 @@ export function pushNonNullMissError(
   const result = ctx.result;
   const explained = (result.errors ?? []).some(error => {
     const path = error.path;
-    return (
-      path != null &&
+    if (path == null) {
+      return false;
+    }
+    // Same path or an ancestor already reported — keep that error.
+    if (
       path.length <= responsePath.length &&
       path.every((segment, i) => segment === responsePath[i])
-    );
+    ) {
+      return true;
+    }
+    // A descendant error already explains why this parent is nulling.
+    if (
+      path.length > responsePath.length &&
+      responsePath.every((segment, i) => segment === path[i])
+    ) {
+      return true;
+    }
+    return false;
   });
   if (explained) {
     return;

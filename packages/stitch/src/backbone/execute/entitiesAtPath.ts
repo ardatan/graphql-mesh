@@ -259,13 +259,29 @@ function collectWithAncestors(
     typeof segment === 'string' &&
     !isDangerousObjectKey(segment)
   ) {
+    // Promote a primitive leaf to an empty object so deeper path segments can
+    // attach. Preserve `needAncestors` — do not force ancestor collection.
     const promoted: Record<string, any> = {};
     value[segment] = promoted;
-    ancestors.push(value);
+    let pushedAncestor = false;
+    if (needAncestors) {
+      ancestors.push(value);
+      pushedAncestor = true;
+    }
     gatewayPath.push(segment);
-    collectWithAncestors(promoted, path, depth + 1, gatewayPath, ancestors, true, out);
+    collectWithAncestors(
+      promoted,
+      path,
+      depth + 1,
+      gatewayPath,
+      ancestors,
+      needAncestors,
+      out,
+    );
     gatewayPath.pop();
-    ancestors.pop();
+    if (pushedAncestor) {
+      ancestors.pop();
+    }
   }
 }
 

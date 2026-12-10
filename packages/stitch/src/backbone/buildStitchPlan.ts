@@ -111,12 +111,20 @@ export function buildStitchPlan(
       err instanceof Error
         ? `Plan build failed: ${err.message}`
         : `Plan build failed: ${String(err)}`;
+    // Projection build can fail for the same reason as the plan (e.g. subscription
+    // on a query-only schema). Keep the incomplete plan return; do not rethrow.
+    let projection: ReturnType<typeof buildProjectionPlan> | undefined;
+    try {
+      projection = buildProjectionPlan(schema, operation, fragments);
+    } catch {
+      projection = undefined;
+    }
     return {
       operation,
       fragments,
       root: EMPTY_PARALLEL,
       variableDefaults: collectVariableDefaults(operation, schema),
-      projection: buildProjectionPlan(schema, operation, fragments),
+      ...(projection ? { projection } : {}),
       incomplete: true,
       incompleteReasons: incompleteReasons.size ? incompleteReasons : new Set([reason]),
       ...(preparedPublish.publish ? { publish: preparedPublish.publish } : {}),

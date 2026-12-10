@@ -1,6 +1,7 @@
 import { Kind } from 'graphql';
 import type { SelectionSetNode } from 'graphql';
 import { compileStitchPlanProgram } from '../../src/backbone/compileProgram';
+import { tryCompileBatchFetch } from '../../src/backbone/execute/compiledBatch';
 import type { StitchPlanNode } from '../../src/backbone/types';
 
 const emptySelection: SelectionSetNode = {
@@ -57,6 +58,26 @@ describe('compileStitchPlanProgram', () => {
     expect(program?.mode).toBe('dataflow');
   });
 
+  it('falls back to dataflow when concurrent roots share an alias', () => {
+    const users = fetch('f0', [], 'users');
+    users.rootField = {
+      kind: Kind.FIELD,
+      alias: { kind: Kind.NAME, value: 'me' },
+      name: { kind: Kind.NAME, value: 'users' },
+    };
+    const viewer = fetch('f1', [], 'viewer');
+    viewer.rootField = {
+      kind: Kind.FIELD,
+      alias: { kind: Kind.NAME, value: 'me' },
+      name: { kind: Kind.NAME, value: 'viewer' },
+    };
+    const program = compileStitchPlanProgram({
+      kind: 'Parallel',
+      nodes: [users, viewer],
+    });
+    expect(program?.mode).toBe('dataflow');
+  });
+
   it('skips Island plans', () => {
     const root: StitchPlanNode = {
       kind: 'Island',
@@ -69,5 +90,55 @@ describe('compileStitchPlanProgram', () => {
       },
     };
     expect(compileStitchPlanProgram(root)).toBeUndefined();
+  });
+
+  it('compiles mixed-type BatchFetch via tryCompileBatchFetch', () => {
+    const leafSelection: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [{ kind: Kind.FIELD, name: { kind: Kind.NAME, value: 'id' } }],
+    };
+    const subschema = {
+      name: 'S',
+      merge: {
+        User: {
+          fieldName: '_entities',
+          key: (o: { id: string }) => ({ __typename: 'User', id: o.id }),
+          argsFromKeys: (keys: unknown[]) => ({ representations: keys }),
+        },
+        Product: {
+          fieldName: '_entities',
+          key: (o: { id: string }) => ({ __typename: 'Product', id: o.id }),
+          argsFromKeys: (keys: unknown[]) => ({ representations: keys }),
+        },
+      },
+    };
+    const node = {
+      kind: 'BatchFetch' as const,
+      id: 'b0',
+      dependsOn: [] as string[],
+      subschema,
+      document: { kind: Kind.DOCUMENT, definitions: [] },
+      aliases: [
+        {
+          entityTypeName: 'User',
+          selectionSet: leafSelection,
+          flattenPaths: [['users']],
+        },
+        {
+          entityTypeName: 'Product',
+          selectionSet: leafSelection,
+          flattenPaths: [['products']],
+        },
+      ],
+    };
+    const compiled = tryCompileBatchFetch(node as any);
+    expect(compiled).not.toBeNull();
+    expect(compiled!.entries).toHaveLength(2);
+    expect(compiled!.fieldName).toBe('_entities');
+    expect(compiled!.entries[0]!.key({ id: 'u1' })).toEqual({ __typename: 'User', id: 'u1' });
+    expect(compiled!.entries[1]!.key({ id: 'p1' })).toEqual({
+      __typename: 'Product',
+      id: 'p1',
+    });
   });
 });

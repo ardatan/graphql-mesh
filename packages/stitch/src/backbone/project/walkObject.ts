@@ -19,7 +19,15 @@ import { runtimeTypenameOf } from './resolveRuntimeType.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
 import { projectPlannedValue } from './walkValue.js';
 
-/** Built-in leaves whose serialize is identity for the given JS typeof. */
+/** GraphQL Int bounds (graphql-js GRAPHQL_MAX_INT / GRAPHQL_MIN_INT). */
+const GRAPHQL_MAX_INT = 2147483647;
+const GRAPHQL_MIN_INT = -2147483648;
+
+/**
+ * Built-in leaves whose serialize is a no-op for this JS value. Must match
+ * graphql-js: String/ID only accept strings here (numbers coerce), Int needs
+ * an in-range integer, Float needs a finite number.
+ */
 function isWireLeafIdentity(meta: ProjectionFieldTypeMeta, raw: unknown): boolean {
   if (meta.typeKind !== 'leaf') {
     return false;
@@ -29,10 +37,18 @@ function isWireLeafIdentity(meta: ProjectionFieldTypeMeta, raw: unknown): boolea
     return typeof raw === 'boolean';
   }
   if (name === 'String' || name === 'ID') {
-    return typeof raw === 'string' || typeof raw === 'number';
+    return typeof raw === 'string';
   }
-  if (name === 'Int' || name === 'Float') {
-    return typeof raw === 'number';
+  if (name === 'Int') {
+    return (
+      typeof raw === 'number' &&
+      Number.isInteger(raw) &&
+      raw <= GRAPHQL_MAX_INT &&
+      raw >= GRAPHQL_MIN_INT
+    );
+  }
+  if (name === 'Float') {
+    return typeof raw === 'number' && Number.isFinite(raw);
   }
   return false;
 }
@@ -259,6 +275,15 @@ function projectObjectInPlace(
     ctx.inPlaceWire = wasInPlace;
   }
 
+  // Own enumerable dangerous keys (e.g. `constructor`) cannot be stripped
+  // safely via Reflect.deleteProperty semantics consumers expect — fall back
+  // so allocating projection omits them from the wire object.
+  for (const key of Object.keys(value)) {
+    if (keep[key] !== 1 && isDangerousObjectKey(key)) {
+      return undefined;
+    }
+  }
+
   for (const write of pending) {
     if (write.kind === 'set') {
       if (isDangerousObjectKey(write.key)) {
@@ -268,9 +293,6 @@ function projectObjectInPlace(
     }
   }
   for (const key of Object.keys(value)) {
-    if (isDangerousObjectKey(key)) {
-      continue;
-    }
     if (keep[key] !== 1) {
       Reflect.deleteProperty(value, key);
     }
@@ -352,11 +374,10 @@ export function projectObjectWithPlan(
       continue;
     }
     // Direct wire projection: null from a nested non-null bubble nulls this object.
-    // Root-proxy leaves the null leaf for graphql-js completion.
+    // Root-proxy leaves the null leaf for graphql-js completion. Emit a path
+    // error when nothing upstream already explains this null.
     if (projectedValue == null && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
-      if (!ctx.trackPaths) {
-        noteMissedNonNullField(ctx);
-      }
+      pushNonNullMissError(ctx, objectType.name, nested.fieldName, nested.fieldNodes, nestedPath);
       return null;
     }
     projected[nested.responseKey] = projectedValue;

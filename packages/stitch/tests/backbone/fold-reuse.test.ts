@@ -31,12 +31,35 @@ async function exec(
 describe('representationIdentity', () => {
   it('uses a cheap NUL-joined key for a single string scalar after __typename', () => {
     expect(getRepresentationIdentity({ __typename: 'Product', upc: 'abc' })).toBe(
-      'Product\0upc\0sabc',
+      'Product\0' + '3:upc\0sabc',
     );
   });
 
   it('uses a cheap NUL-joined key for a single number scalar after __typename', () => {
-    expect(getRepresentationIdentity({ __typename: 'User', id: 42 })).toBe('User\0id\0n42');
+    expect(getRepresentationIdentity({ __typename: 'User', id: 42 })).toBe(
+      'User\0' + '2:id\0n42',
+    );
+  });
+
+  it('does not collide field names that embed NUL with adjacent scalars', () => {
+    expect(
+      getRepresentationIdentity({ __typename: 'Product', 'a\0sb': 'X' }),
+    ).not.toBe(getRepresentationIdentity({ __typename: 'Product', a: 'b\0sX' }));
+  });
+
+  it('gives distinct identities when toJSON returns undefined', () => {
+    const a = {
+      toJSON() {
+        return undefined;
+      },
+    };
+    const b = {
+      toJSON() {
+        return undefined;
+      },
+    };
+    expect(getRepresentationIdentity(a)).not.toBe(getRepresentationIdentity(b));
+    expect(getRepresentationIdentity(a)).toBe(getRepresentationIdentity(a));
   });
 
   it('does not collide string and number scalars with the same digits', () => {
@@ -203,19 +226,31 @@ describe('representationIdentity', () => {
     const a = Object.create(proto) as {
       __typename: string;
       id: string;
-      region: string;
+      region?: string;
     };
     a.__typename = 'Product';
     a.id = '1';
-    a.region = 'us';
+    // Non-enumerable so only `id` would be eligible for compact encoding —
+    // asserts the callable-toJSON guard is what distinguishes these keys.
+    Object.defineProperty(a, 'region', {
+      value: 'us',
+      enumerable: false,
+      writable: true,
+      configurable: true,
+    });
     const b = Object.create(proto) as {
       __typename: string;
       id: string;
-      region: string;
+      region?: string;
     };
     b.__typename = 'Product';
     b.id = '1';
-    b.region = 'eu';
+    Object.defineProperty(b, 'region', {
+      value: 'eu',
+      enumerable: false,
+      writable: true,
+      configurable: true,
+    });
     expect(getRepresentationIdentity(a)).not.toBe(getRepresentationIdentity(b));
     expect(getRepresentationIdentity(a)).toContain('region');
   });
@@ -376,12 +411,18 @@ describe('representationIdentity', () => {
         'products',
         'Product',
         'rep',
-        'Product\0id\0sa\0ctx\0ctx-payload',
+        'Product\0' + '2:id\0sa\0ctx\0ctx-payload',
         null,
       ),
     );
     expect(shorterWithContext).toBe(
-      encodeEntityReuseHash('products', 'Product', 'rep', 'Product\0id\0sa', contextG),
+      encodeEntityReuseHash(
+        'products',
+        'Product',
+        'rep',
+        'Product\0' + '2:id\0sa',
+        contextG,
+      ),
     );
   });
 });

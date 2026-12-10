@@ -112,9 +112,7 @@ export function projectAbstractObject(
       continue;
     }
     if (projectedValue == null && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
-      if (!ctx.trackPaths) {
-        noteMissedNonNullField(ctx);
-      }
+      pushNonNullMissError(ctx, parentTypeName, nested.fieldName, nested.fieldNodes, nestedPath);
       return null;
     }
     projected[nested.responseKey] = projectedValue;

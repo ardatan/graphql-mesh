@@ -97,9 +97,13 @@ function projectOnce(
         rootType,
       );
       if (projectedValue == null && field.meta.isNonNull && walkCtx.enforceNonNullMisses) {
-        if (!trackPaths) {
-          noteMissedNonNullField(walkCtx);
-        }
+        pushNonNullMissError(
+          walkCtx,
+          rootType?.name ?? 'Query',
+          field.fieldName,
+          field.fieldNodes,
+          fieldPath,
+        );
         nonNullRootNulled = true;
         projected[field.responseKey] = null;
       } else {

@@ -50,11 +50,17 @@ export function getRepresentationIdentity(key: unknown): string {
       const typename = record.__typename;
       if (typeof typename === 'string') {
         const value = record[field];
+        // Compact encoding uses NUL separators — fall back when typename or
+        // field name embeds NUL so `{ 'a\0sb': 'X' }` ≠ `{ a: 'b\0sX' }`.
+        if (typename.includes('\0') || field.includes('\0')) {
+          return serializeRepresentation(key);
+        }
         if (typeof value === 'string') {
-          return `${typename}\0${field}\0s${value}`;
+          // Length-prefix the field name so adjacent scalars cannot forge it.
+          return `${typename}\0${field.length}:${field}\0s${value}`;
         }
         if (typeof value === 'number') {
-          return `${typename}\0${field}\0n${value}`;
+          return `${typename}\0${field.length}:${field}\0n${value}`;
         }
       }
     }
@@ -62,12 +68,36 @@ export function getRepresentationIdentity(key: unknown): string {
   return serializeRepresentation(key);
 }
 
+/** Distinct identity per object when JSON/stable encoding cannot represent it. */
+const unencodableIds = new WeakMap<object, string>();
+let unencodableSeq = 0;
+
+function uniqueUnencodableIdentity(key: object): string {
+  let id = unencodableIds.get(key);
+  if (id == null) {
+    id = `\0unencodable:${++unencodableSeq}`;
+    unencodableIds.set(key, id);
+  }
+  return id;
+}
+
 function serializeRepresentation(key: unknown): string {
   try {
-    return JSON.stringify(key);
+    const json = JSON.stringify(key);
+    if (typeof json === 'string') {
+      return json;
+    }
   } catch {
+    // JSON threw (bigint, circular, …) — stable may still encode, or throw for
+    // non-plain objects so classic merge `args` callers can skip hashing.
     return stableStringifyKey(key, '');
   }
+  // `toJSON` returning `undefined` makes stringify return undefined (no throw).
+  // Batch dedupe needs a per-object identity; reuse of the same object is stable.
+  if (key !== null && typeof key === 'object') {
+    return uniqueUnencodableIdentity(key);
+  }
+  throw new TypeError('getRepresentationIdentity: cannot encode key');
 }
 
 /**
@@ -109,7 +139,11 @@ function stableStringifyKey(value: unknown, propertyKey: string): string {
     }
     const toJSON = (value as { toJSON?: (key: string) => unknown }).toJSON;
     if (typeof toJSON === 'function') {
-      return stableStringifyKey(toJSON.call(value, propertyKey), '');
+      const encoded = toJSON.call(value, propertyKey);
+      if (encoded === undefined) {
+        throw new TypeError('getRepresentationIdentity: toJSON returned undefined');
+      }
+      return stableStringifyKey(encoded, '');
     }
     const proto = Object.getPrototypeOf(value);
     if (proto !== Object.prototype && proto !== null) {
