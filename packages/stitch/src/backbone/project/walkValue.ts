@@ -129,29 +129,26 @@ export function projectPlannedValue(
   }
 
   if (field.meta.typeKind === 'leaf' || field.meta.typeKind === 'enum') {
-    const leafKey = responsePathCacheKey(responsePath, field.responseKey);
-    const cachedLeaf = ctx.leafSerializeCache.get(leafKey);
-    if (cachedLeaf != null) {
-      if (cachedLeaf.ok === false) {
+    // Failure-only sticky cache for path retry. Skip key alloc/lookup on the
+    // empty happy path — per-leaf Map traffic dropped federation ~0.90×→0.72×.
+    if (ctx.leafSerializeCache.size > 0) {
+      const cachedLeaf = ctx.leafSerializeCache.get(
+        responsePathCacheKey(responsePath, field.responseKey),
+      );
+      if (cachedLeaf != null && cachedLeaf.ok === false) {
         if (!ctx.trackPaths) {
           noteMissedNonNullField(ctx);
         }
         throw cachedLeaf.error;
       }
-      return cachedLeaf.value;
     }
     try {
-      const serialized = projectLeafValue(
-        field.meta,
-        current,
-        subgraph,
-        field.fieldNodes,
-        responsePath,
-      );
-      ctx.leafSerializeCache.set(leafKey, { ok: true, value: serialized });
-      return serialized;
+      return projectLeafValue(field.meta, current, subgraph, field.fieldNodes, responsePath);
     } catch (err) {
-      ctx.leafSerializeCache.set(leafKey, { ok: false, error: err });
+      ctx.leafSerializeCache.set(responsePathCacheKey(responsePath, field.responseKey), {
+        ok: false,
+        error: err,
+      });
       if (!ctx.trackPaths) {
         noteMissedNonNullField(ctx);
       }

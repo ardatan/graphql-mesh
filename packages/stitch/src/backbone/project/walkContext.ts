@@ -68,5 +68,6 @@ export type ProjectionWalkCtx = {
    * Memo of leaf/enum serialize outcomes so a throw-then-succeed serializer
    * cannot drop the first-pass error on the trackPaths retry.
    */
-  leafSerializeCache: Map<string, { ok: true; value: any } | { ok: false; error: unknown }>;
+  /** Failure-only leaf serialize sticky errors (empty on the happy path). */
+  leafSerializeCache: Map<string, { ok: false; error: unknown }>;
 };
