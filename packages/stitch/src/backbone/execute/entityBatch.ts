@@ -233,7 +233,7 @@ export function tryExecuteEntitiesBatch(
     ctx,
     node.mergeVariableName,
   );
-  const executor = getSubschemaExecutor(hopSubschema);
+  const executor = getSubschemaExecutor(hopSubschema, ctx.contextValue);
   return handleMaybePromise(
     () =>
       executor({

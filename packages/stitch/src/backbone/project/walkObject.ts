@@ -160,6 +160,11 @@ function projectObjectInPlace(
   }
   for (const nested of fields) {
     const responseKey = nested.responseKey;
+    // Local guard: CodeQL does not treat prepInPlaceFields' isDangerousObjectKey
+    // check as proving responseKey safe at these write sites.
+    if (isDangerousObjectKey(responseKey)) {
+      continue;
+    }
     if (!Object.prototype.hasOwnProperty.call(value, responseKey)) {
       if (nested.meta.fieldConfig && !nested.meta.isNonNull) {
         value[responseKey] = null;

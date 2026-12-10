@@ -266,7 +266,7 @@ export function tryExecuteEntitiesBatchWithContext(
   const resolvedMergeVar = built.mergeVariableName || mergeVar;
   let document = addContextVariableDefinitions(built.document, contextArguments);
   document = addClientVariableDefinitions(document, selectionWithArgs, ctx);
-  const executor = getSubschemaExecutor(hopSubschema);
+  const executor = getSubschemaExecutor(hopSubschema, ctx.contextValue);
 
   const prepared: ContextGroupPrep[] = [];
   for (const group of groups.values()) {

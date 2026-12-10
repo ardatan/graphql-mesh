@@ -95,7 +95,7 @@ export function executeFetchNode(
   node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
-  const executor = getSubschemaExecutor(node.subschema);
+  const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
 
   // First-class `@resolveTo`: fetch a subgraph root field for each parent at
   // flattenPaths and write into parent[responseKey] (optional resultPath).

@@ -33,7 +33,6 @@ export type CompiledBatchFetch = {
   entries: BatchedMergeEntry[];
   selections: SelectionSetNode[];
   fieldName: string;
-  executor: ReturnType<typeof getSubschemaExecutor>;
 };
 
 /**
@@ -74,7 +73,6 @@ export function tryCompileBatchFetch(node: BatchHop): CompiledBatchFetch | null 
     entries,
     selections,
     fieldName: entries[0]!.fieldName,
-    executor: getSubschemaExecutor(node.subschema),
   };
 }
 
@@ -86,7 +84,8 @@ export function executeCompiledBatchFetch(
   compiled: CompiledBatchFetch,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
-  const { node, entries, selections, fieldName, executor } = compiled;
+  const { node, entries, selections, fieldName } = compiled;
+  const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
   const prepared: Array<{
     aliasIndex: number;
     entityTypeName: string;

@@ -3,6 +3,7 @@ import {
   OBJECT_SUBSCHEMA_SYMBOL,
   UNPATHED_ERRORS_SYMBOL,
 } from '@graphql-tools/delegate';
+import { isDangerousObjectKey } from '@graphql-tools/utils';
 import { copyPlanResolvedFields } from '../planResolvedFields.js';
 import type { BackboneExecutionContext, PathSegment } from '../types.js';
 
@@ -80,7 +81,12 @@ function collectEntityOnly(
     pushListEntities(next, path, depth + 1, out);
   } else if (next != null && typeof next === 'object') {
     collectEntityOnly(next, path, depth + 1, out);
-  } else if (next != null && typeof value === 'object') {
+  } else if (
+    next != null &&
+    typeof value === 'object' &&
+    typeof segment === 'string' &&
+    !isDangerousObjectKey(segment)
+  ) {
     const promoted: Record<string, any> = {};
     value[segment] = promoted;
     collectEntityOnly(promoted, path, depth + 1, out);
@@ -147,7 +153,12 @@ function collectWithMutablePath(
     gatewayPath.push(segment);
     collectWithMutablePath(next, path, depth + 1, gatewayPath, out);
     gatewayPath.pop();
-  } else if (next != null && typeof value === 'object') {
+  } else if (
+    next != null &&
+    typeof value === 'object' &&
+    typeof segment === 'string' &&
+    !isDangerousObjectKey(segment)
+  ) {
     const promoted: Record<string, any> = {};
     value[segment] = promoted;
     gatewayPath.push(segment);
@@ -242,7 +253,12 @@ function collectWithAncestors(
     if (pushedAncestor) {
       ancestors.pop();
     }
-  } else if (next != null && typeof value === 'object') {
+  } else if (
+    next != null &&
+    typeof value === 'object' &&
+    typeof segment === 'string' &&
+    !isDangerousObjectKey(segment)
+  ) {
     const promoted: Record<string, any> = {};
     value[segment] = promoted;
     ancestors.push(value);

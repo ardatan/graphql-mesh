@@ -483,7 +483,7 @@ export function executeBatchFetchNode(
         ctx,
         node.mergeVariableName,
       );
-      const executor = getSubschemaExecutor(node.subschema);
+      const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
       return handleMaybePromise(
         () =>
           executor({
