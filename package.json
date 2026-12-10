@@ -122,7 +122,7 @@
     "graphql-v17": "npm:graphql@17.1.0",
     "husky": "9.1.7",
     "jest": "30.4.2",
-    "lint-staged": "17.6.3",
+    "lint-staged": "17.7.0",
     "lru-cache": "11.2.6",
     "minimatch": "11.0.10",
     "node-gyp": "^13.1.0",
