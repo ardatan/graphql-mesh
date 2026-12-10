@@ -80,11 +80,8 @@ function projectOnce(
         continue;
       }
     }
-    // Leaves: root-bag stamp (primitives cannot carry OBJECT_SUBSCHEMA).
-    // Composites/lists: trust the value's own Fetch annotate stamp so Island
-    // local composites under a stamped bag still serialize locally.
-    // Root-bag stamp: primitives cannot carry OBJECT_SUBSCHEMA. Per-value stamp
-    // walks (CR) cost more than they buy on the federation hot cell.
+    // Root-bag stamp (primitives cannot carry OBJECT_SUBSCHEMA). Per-value
+    // composite provenance was tried for Island+Fetch and reverted for Hz.
     const fromSubgraph =
       data != null &&
       typeof data === 'object' &&
