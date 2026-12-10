@@ -6,6 +6,7 @@ import { executeDataflowPlan } from './execute/dataflow.js';
 import { buildEntityReusePlanIndex, type EntityReusePlanIndex } from './execute/entityReuse.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
 import { executeSubscription, findRootSubscription } from './execute/resolveTo/subscription.js';
+import { executeStitchPlanProgram } from './execute/runProgram.js';
 import { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
 import { buildDualVariableBags } from './execute/variables.js';
 import { runStitchPlanPublish } from './pubsub/publish/run.js';
@@ -123,8 +124,15 @@ export function executeStitchPlan(
   // Let root proxying / defaultMergedResolver know Island resolvers must use
   // originals while the plan runs (WeakMap — no Symbol on caller context).
   setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
+  const runPlan = () => {
+    // Flat sync-topo program skips the per-request dataflow pump when safe.
+    if (plan.program?.mode === 'syncTopo') {
+      return executeStitchPlanProgram(plan.program, ctx);
+    }
+    return executeDataflowPlan(plan.root, ctx, plan.schedule);
+  };
   return handleMaybePromise(
-    () => executeDataflowPlan(plan.root, ctx, plan.schedule),
+    runPlan,
     () =>
       handleMaybePromise(
         () => runStitchPlanPublish(plan, ctx, request),

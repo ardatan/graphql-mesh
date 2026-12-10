@@ -393,6 +393,23 @@ export interface StitchPlanSchedule {
 }
 
 /**
+ * Flat execute program compiled once with the stitch plan. Sync topo mode
+ * runs hops in {@link topoOrder} without the per-request dataflow pump.
+ * `dataflow` mode keeps the generic pump (e.g. concurrent same-key roots).
+ */
+export interface StitchPlanProgram {
+  hops: Array<
+    | Extract<StitchPlanNode, { kind: 'Fetch' }>
+    | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
+    | Extract<StitchPlanNode, { kind: 'Island' }>
+  >;
+  schedule: StitchPlanSchedule;
+  /** Kahn order over {@link hops} indices. */
+  topoOrder: number[];
+  mode: 'syncTopo' | 'dataflow';
+}
+
+/**
  * One `@pubsubPublish` site collected at plan time for a mutation.
  * Execute walks `responsePath` in `ctx.data` (or fusion uses type+field metadata).
  */
@@ -426,6 +443,11 @@ export interface StitchPlan {
    * the hop set is fixed and schedule is always present.
    */
   schedule?: StitchPlanSchedule;
+  /**
+   * Flat hop program compiled with {@link schedule} when the plan qualifies.
+   * Execute prefers sync topo over the generic dataflow pump.
+   */
+  program?: StitchPlanProgram;
   /**
    * Operation variable defaults from the document AST. Execute fills a missing
    * variable into `variableValues` on first read (Condition / runIf / hop args).

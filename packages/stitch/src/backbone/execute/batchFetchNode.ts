@@ -186,6 +186,7 @@ export function projectRepresentations(
   parents: Array<Record<string, any>>,
   hopSubschema: Subschema,
   entityTypeName: string,
+  preboundEntry?: ReturnType<typeof getBatchedMergeEntry>,
 ): {
   keys: any[];
   parentKeyIndex: number[];
@@ -195,7 +196,7 @@ export function projectRepresentations(
     argsFromKeys: (keys: ReadonlyArray<any>) => Record<string, any>;
   };
 } | null {
-  const entry = getBatchedMergeEntry(hopSubschema, entityTypeName);
+  const entry = preboundEntry ?? getBatchedMergeEntry(hopSubschema, entityTypeName);
   if (!entry) {
     return null;
   }

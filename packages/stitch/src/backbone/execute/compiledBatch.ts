@@ -1,0 +1,228 @@
+import { OperationTypeNode } from 'graphql';
+import type { SelectionSetNode } from 'graphql';
+import type { Subschema } from '@graphql-tools/delegate';
+import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
+import { handleMaybePromise } from '@whatwg-node/promise-helpers';
+import type { MaybePromise } from '@whatwg-node/promise-helpers';
+import { getStitchingInfo } from '../../getStitchingInfo.js';
+import { getBatchedMergeEntry, type BatchedMergeEntry } from '../mergeEntry.js';
+import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
+import {
+  bindMergeHopVariables,
+  collectAliasParents,
+  executeBatchFetchNode,
+  isLeafOnlySelection,
+  projectRepresentations,
+} from './batchFetchNode.js';
+import { markNullEntityKeys } from './entityBatch.js';
+import {
+  beginEntityReuseHop,
+  entityReuseAllowed,
+  rememberEntityForReuse,
+  tryReuseEntityIntoParent,
+  undoEntityReuseHop,
+} from './entityReuse.js';
+import { errorFromFetchThrow } from './errors.js';
+import { getSubschemaExecutor } from './executors.js';
+import { mergeEntityIntoParent } from './mergeResults.js';
+
+type BatchHop = Extract<StitchPlanNode, { kind: 'BatchFetch' }>;
+
+export type CompiledBatchFetch = {
+  node: BatchHop;
+  entries: BatchedMergeEntry[];
+  selections: SelectionSetNode[];
+  fieldName: string;
+  executor: ReturnType<typeof getSubschemaExecutor>;
+};
+
+/**
+ * Prebind merge entries + executor for a BatchFetch that always takes the raw
+ * concatenated document path (no runIf / resolveToBatch / same-type nested).
+ */
+export function tryCompileBatchFetch(node: BatchHop): CompiledBatchFetch | null {
+  if (node.resolveToBatch || node.runIf != null || node.document == null || !node.aliases.length) {
+    return null;
+  }
+  for (const alias of node.aliases) {
+    if (alias.runIf != null || alias.contextArguments?.length) {
+      return null;
+    }
+  }
+  const allLeafOnly = node.aliases.every(a => isLeafOnlySelection(a.selectionSet));
+  const mixedEntityTypes = node.aliases.some(
+    a => a.entityTypeName !== node.aliases[0]!.entityTypeName,
+  );
+  if (!allLeafOnly && !mixedEntityTypes) {
+    return null;
+  }
+  const entries: BatchedMergeEntry[] = [];
+  const selections: SelectionSetNode[] = [];
+  for (const alias of node.aliases) {
+    const entry = getBatchedMergeEntry(node.subschema, alias.entityTypeName);
+    if (entry == null) {
+      return null;
+    }
+    if (entries.length && entries[0]!.valuesFromResults !== entry.valuesFromResults) {
+      return null;
+    }
+    entries.push(entry);
+    selections.push(alias.selectionSet);
+  }
+  return {
+    node,
+    entries,
+    selections,
+    fieldName: entries[0]!.fieldName,
+    executor: getSubschemaExecutor(node.subschema),
+  };
+}
+
+/**
+ * Flat-program BatchFetch: skip runIf/leaf/mixed checks and merge-entry lookup.
+ * Same merge semantics as {@link executeBatchFetchNode}'s raw document path.
+ */
+export function executeCompiledBatchFetch(
+  compiled: CompiledBatchFetch,
+  ctx: BackboneExecutionContext,
+): MaybePromise<void> {
+  const { node, entries, selections, fieldName, executor } = compiled;
+  const prepared: Array<{
+    aliasIndex: number;
+    entityTypeName: string;
+    parents: Array<Record<string, any>>;
+    parentKeyIndex: number[];
+    keyOffset: number;
+    keyCount: number;
+    rememberEntities: boolean;
+  }> = [];
+  const allKeys: any[] = [];
+  const begunTypes: string[] = [];
+  const hopSubschema = node.subschema;
+
+  for (let i = 0; i < node.aliases.length; i++) {
+    const a = node.aliases[i]!;
+    const entry = entries[i]!;
+    let parents = collectAliasParents(ctx, a.entityTypeName, a.flattenPaths);
+    let rememberEntities = true;
+    if (entityReuseAllowed(ctx) && parents.length) {
+      const phase = beginEntityReuseHop(ctx, hopSubschema, a.entityTypeName);
+      begunTypes.push(a.entityTypeName);
+      rememberEntities = phase.remember;
+      if (phase.tryReuse) {
+        parents = parents.filter(
+          p => !tryReuseEntityIntoParent(ctx, hopSubschema, a.entityTypeName, p, a.selectionSet),
+        );
+      }
+    }
+    if (!parents.length) {
+      prepared.push({
+        aliasIndex: i,
+        entityTypeName: a.entityTypeName,
+        parents: [],
+        parentKeyIndex: [],
+        keyOffset: allKeys.length,
+        keyCount: 0,
+        rememberEntities,
+      });
+      continue;
+    }
+    const projected = projectRepresentations(parents, hopSubschema, a.entityTypeName, entry);
+    if (!projected) {
+      for (const typeName of begunTypes) {
+        undoEntityReuseHop(ctx, hopSubschema, typeName);
+      }
+      // Unexpected: compile assumed a merge entry exists. Fall back to interpreter.
+      return executeBatchFetchNode(node, ctx);
+    }
+    const keyOffset = allKeys.length;
+    for (const key of projected.keys) {
+      allKeys.push(key);
+    }
+    prepared.push({
+      aliasIndex: i,
+      entityTypeName: a.entityTypeName,
+      parents,
+      parentKeyIndex: projected.parentKeyIndex,
+      keyOffset,
+      keyCount: projected.keys.length,
+      rememberEntities,
+    });
+  }
+
+  if (!allKeys.length) {
+    return;
+  }
+
+  const mergeEntry = entries[0]!;
+  const variables = bindMergeHopVariables(
+    mergeEntry.argsFromKeys(allKeys),
+    node.variableNames,
+    ctx,
+    node.mergeVariableName,
+  );
+
+  return handleMaybePromise(
+    () =>
+      executor({
+        document: node.document!,
+        variables,
+        context: ctx.contextValue,
+        rootValue: hopSubschema.rootValue ?? ctx.rootValue,
+        operationType: OperationTypeNode.QUERY,
+        signal: ctx.signal,
+        subgraphName: hopSubschema.name,
+      } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
+    (result: ExecutionResult) => {
+      if (result.errors?.length) {
+        ctx.errors.push(...result.errors);
+      }
+      let entities = result.data?.[fieldName];
+      if (mergeEntry.valuesFromResults != null && entities != null) {
+        entities = mergeEntry.valuesFromResults(entities, allKeys);
+      }
+      if (!Array.isArray(entities)) {
+        return;
+      }
+      const stitchingInfo = getStitchingInfo(ctx.schema);
+      for (const prep of prepared) {
+        if (!prep.keyCount) {
+          continue;
+        }
+        const aliasSelection = selections[prep.aliasIndex]!;
+        for (let i = 0; i < prep.parents.length; i++) {
+          const ki = prep.parentKeyIndex[i]!;
+          if (ki < 0) {
+            continue;
+          }
+          const entity = entities[prep.keyOffset + ki];
+          if (entity instanceof Error) {
+            ctx.errors.push(entity);
+            continue;
+          }
+          if (entity == null || typeof entity !== 'object') {
+            markNullEntityKeys(prep.parents[i]!, hopSubschema, prep.entityTypeName, stitchingInfo);
+            continue;
+          }
+          mergeEntityIntoParent(
+            prep.parents[i]!,
+            entity as Record<string, any>,
+            ctx.schema,
+            hopSubschema,
+            ctx,
+            aliasSelection,
+          );
+          if (prep.rememberEntities) {
+            rememberEntityForReuse(ctx, hopSubschema, prep.entityTypeName, prep.parents[i]!);
+          }
+        }
+      }
+    },
+    err => {
+      ctx.errors.push(errorFromFetchThrow(err, hopSubschema, node.aliases[0]?.alias ?? fieldName));
+    },
+  );
+}
+
+/** Exported for tests — subschema typing helper. */
+export type CompiledBatchSubschema = Subschema;

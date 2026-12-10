@@ -1,5 +1,6 @@
 import type { FieldNode } from 'graphql';
 import { getDefinedRootType } from '@graphql-tools/utils';
+import { compileStitchPlanProgram } from '../../compileProgram.js';
 import { buildPlanSchedule, collectExecutableHops, planHasCondition } from '../../planSchedule.js';
 import { preparePlanDocuments } from '../../preparePlanDocuments.js';
 import {
@@ -310,11 +311,13 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
 
   const root = stages.reduce<StitchPlanNode>((node, stage) => stage(node, planCtx), rootRaw);
   let schedule: StitchPlanSchedule | undefined;
+  let program: StitchPlan['program'];
   if (!planHasCondition(root)) {
     const hops = [];
     collectExecutableHops(root, hops, {});
     if (hops.length) {
       schedule = buildPlanSchedule(hops);
+      program = compileStitchPlanProgram(root, schedule);
     }
   }
   return {
@@ -322,6 +325,7 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
     fragments: planCtx.fragments,
     root,
     schedule,
+    program,
     variableDefaults: collectVariableDefaults(planCtx.operation, planCtx.schema),
     incomplete: planCtx.incompleteReasons.size > 0,
     incompleteReasons: planCtx.incompleteReasons,
