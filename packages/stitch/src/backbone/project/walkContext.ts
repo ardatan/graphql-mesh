@@ -21,13 +21,19 @@ export type ProjectionWalkCtx = {
   executionRoot?: unknown;
   projection: ProjectionPlan;
   /**
-   * When false, skip response-path allocation (happy path). A non-null miss or
-   * path-needing projection error sets {@link missedNonNullField} so the caller
-   * can re-project with paths for error locations.
+   * When false, defer pushing path-qualified projection errors. A non-null miss
+   * or path-needing projection error sets {@link missedNonNullField} so the
+   * caller can re-project once and emit errors with locations. Response paths
+   * are still built on the first pass for `resolveType` / function-field memo.
    */
   trackPaths: boolean;
   /** Set during a no-path walk when a second pass with paths is required. */
   missedNonNullField: boolean;
+  /**
+   * Memo of function-valued field invocations for this project walk (shared
+   * across the optional second pass so methods are not called twice).
+   */
+  functionFieldCache: Map<string, { ok: true; value: any } | { ok: false; error: unknown }>;
   /**
    * When true (direct backbone executor), missing/null non-null fields null the
    * parent and emit path errors. When false (root-proxy), leave structure for

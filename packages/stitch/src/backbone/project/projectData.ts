@@ -38,7 +38,9 @@ function projectOnce(
   const projectedLocalLeafKeys = localRootLeafKeys?.size ? new Set<string>() : undefined;
   let nonNullRootNulled = false;
   const rootType = walkCtx.projection.root.objectType;
-  const rootPath = trackPaths ? ROOT_RESPONSE_PATH : null;
+  // Always build response paths so resolveType/isTypeOf and function-field
+  // memo see the real path on the first pass. trackPaths only gates errors.
+  const rootPath = ROOT_RESPONSE_PATH;
 
   for (const field of fields) {
     if (!Object.prototype.hasOwnProperty.call(data, field.responseKey)) {
@@ -128,9 +130,11 @@ function projectOnce(
  * Walks a prebuilt {@link ProjectionPlan} (built once during stitch plan).
  * Mutates `result.data` (and `result.errors` when projection fails).
  *
- * Happy path skips response-path allocation. When a non-null miss (or other
- * path-needing projection error) occurs, re-projects once with paths so error
- * locations are correct without double-pushing.
+ * Happy path defers pushing path-qualified errors. When a non-null miss (or
+ * other path-needing projection error) occurs, re-projects once with
+ * trackPaths so error locations are emitted without double-pushing. Response
+ * paths are still built on the first pass for resolveType and function-field
+ * memoization.
  */
 export function projectDataToOperation(
   schema: GraphQLSchema,
@@ -178,6 +182,7 @@ export function projectDataToOperation(
     projection,
     trackPaths: false,
     missedNonNullField: false,
+    functionFieldCache: new Map(),
     // Root-proxy (`preserveLocalRootLeaves`) still lets graphql-js complete
     // nested nullability; only the direct executor owns final wire errors.
     enforceNonNullMisses: !preserveLocalRootLeaves,

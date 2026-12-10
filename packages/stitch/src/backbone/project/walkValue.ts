@@ -7,7 +7,7 @@ import { copyExternalObjectAnnotations, isPlainObject } from './annotations.js';
 import { pushProjectionError } from './errors.js';
 import { resolveFunctionFieldValue } from './functionField.js';
 import { projectLeafValue } from './leaf.js';
-import { childResponsePath, noteMissedNonNullField } from './paths.js';
+import { childResponsePath, noteMissedNonNullField, responsePathCacheKey } from './paths.js';
 import { resolveConcreteObjectType } from './resolveRuntimeType.js';
 import { projectAbstractObject } from './walkAbstract.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
@@ -40,10 +40,24 @@ export function projectPlannedValue(
     // Always allocate list shells so a two-pass error re-project still sees
     // the original source items (in-place item writes would hide serialize
     // failures after the first pass nulled them).
-    return value.map((item, index) => {
+    const out = new Array(value.length);
+    for (let index = 0; index < value.length; index++) {
+      const item = value[index];
       const itemPath = childResponsePath(ctx, responsePath, index);
+      const itemNullable = listItemTypeIsNullable(field.meta, listDepth);
+      if (item == null) {
+        if (!itemNullable) {
+          // [Item!]: null item nulls the whole list (keep nulls for [Item]).
+          if (!ctx.trackPaths) {
+            noteMissedNonNullField(ctx);
+          }
+          return null;
+        }
+        out[index] = item;
+        continue;
+      }
       try {
-        return projectPlannedValue(
+        const projected = projectPlannedValue(
           ctx,
           field,
           item,
@@ -53,38 +67,60 @@ export function projectPlannedValue(
           parentType,
           listDepth + 1,
         );
+        if (projected == null && !itemNullable) {
+          if (!ctx.trackPaths) {
+            noteMissedNonNullField(ctx);
+          }
+          return null;
+        }
+        out[index] = projected;
       } catch (err) {
-        if (!listItemTypeIsNullable(field.meta, listDepth)) {
+        if (!itemNullable) {
           if (!ctx.trackPaths) {
             noteMissedNonNullField(ctx);
           }
           throw err;
         }
         pushProjectionError(ctx, err, field.fieldNodes, itemPath);
-        return null;
+        out[index] = null;
       }
-    });
+    }
+    return out;
   }
 
   let current = value;
   let subgraph = fromSubgraph;
   if (typeof current === 'function') {
-    try {
-      current = resolveFunctionFieldValue(
-        current,
-        field.fieldNodes,
-        field.meta.fieldConfig,
-        ctx.variableValues,
-        parent,
-        ctx.contextValue,
-        ctx.schema,
-        responsePath,
-      );
-    } catch (err) {
-      if (!ctx.trackPaths) {
-        noteMissedNonNullField(ctx);
+    const cacheKey = responsePathCacheKey(responsePath, field.responseKey);
+    const cached = ctx.functionFieldCache.get(cacheKey);
+    if (cached != null) {
+      if (cached.ok === false) {
+        if (!ctx.trackPaths) {
+          noteMissedNonNullField(ctx);
+        }
+        throw cached.error;
       }
-      throw err;
+      current = cached.value;
+    } else {
+      try {
+        current = resolveFunctionFieldValue(
+          current,
+          field.fieldNodes,
+          field.meta.fieldConfig,
+          ctx.variableValues,
+          parent,
+          ctx.contextValue,
+          ctx.schema,
+          responsePath,
+        );
+        ctx.functionFieldCache.set(cacheKey, { ok: true, value: current });
+      } catch (err) {
+        ctx.functionFieldCache.set(cacheKey, { ok: false, error: err });
+        if (!ctx.trackPaths) {
+          noteMissedNonNullField(ctx);
+        }
+        throw err;
+      }
     }
     if (current == null) {
       return current;

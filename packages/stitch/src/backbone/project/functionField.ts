@@ -31,13 +31,19 @@ export function resolveFunctionFieldValue(
       args = {};
     }
   }
+  let path: { prev: any; key: string | number; typename: string | undefined } | undefined;
+  if (responsePath != null) {
+    for (const key of responsePath) {
+      path = { prev: path, key, typename: undefined };
+    }
+  }
   const info = {
     fieldName: fieldNode?.name.value ?? responsePath?.at(-1),
     fieldNodes,
     returnType: fieldConfig?.type,
     schema,
     variableValues,
-    path: undefined,
+    path,
   };
   try {
     return parent != null

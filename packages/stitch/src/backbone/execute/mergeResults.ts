@@ -38,10 +38,13 @@ export function stampSubschema(
    */
   skipWhenWire = false,
 ): void {
+  // Always keep OBJECT_SUBSCHEMA provenance so wire projection can tell
+  // subgraph leaves from local values (scalars/enums included). Skipping the
+  // map allocations below must not drop that signal.
+  (object as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
   if (skipWhenWire && !errors?.length) {
     return;
   }
-  (object as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
   if ((object as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] == null) {
     // Per-object map: mergeFields writes responseKey -> subschema entries.
     (object as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] = Object.create(null);

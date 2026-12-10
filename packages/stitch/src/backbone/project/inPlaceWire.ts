@@ -3,9 +3,10 @@ import type { StitchPlanNode } from '../types.js';
 const allowsByRoot = new WeakMap<StitchPlanNode, boolean>();
 
 /**
- * True when the stitch plan has no `@resolveTo` / `@fromContext` hops.
- * Those paths share or fork execute objects across response sites; mutating
- * them during wire projection would leak writes. Plain federation / merge
+ * True when the stitch plan has no `@resolveTo` / `@fromContext` hops and no
+ * Island / Subscription nodes. Those paths share or fork execute objects
+ * (resolver-owned caches, hop forks) across response sites; mutating them
+ * during wire projection would leak writes. Plain federation / merge fetch
  * plans can strip and project in place.
  */
 export function planAllowsInPlaceWireProjection(root: StitchPlanNode): boolean {
@@ -36,8 +37,10 @@ function visit(node: StitchPlanNode): boolean {
     }
     return node.continue == null || visit(node.continue);
   }
+  // Island / Subscription results are resolver-owned (may be cached objects).
+  // In-place strip would delete fields from those shared values.
   if (node.kind === 'Island' || node.kind === 'Subscription') {
-    return node.continue == null || visit(node.continue);
+    return false;
   }
   if (node.kind === 'Condition') {
     if (node.ifClause != null && !visit(node.ifClause)) {

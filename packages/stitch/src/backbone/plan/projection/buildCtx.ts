@@ -1,5 +1,5 @@
 import type { FragmentDefinitionNode, GraphQLSchema } from 'graphql';
-import type { ProjectionObjectPlan } from './types.js';
+import type { ProjectionObjectPlan, ProjectionSel } from './types.js';
 
 export type ProjectionBuildCtx = {
   schema: GraphQLSchema;
@@ -8,4 +8,9 @@ export type ProjectionBuildCtx = {
   objectPlanCache: Map<string, ProjectionObjectPlan>;
   /** Building stack to break cycles. */
   building: Set<string>;
+  /**
+   * Memoized fragment bodies: `${parentTypeName}::frag:${fragName}` → sels.
+   * Spread gates stay on each wrapper; only the expanded body is shared.
+   */
+  fragmentBodyCache: Map<string, ProjectionSel[]>;
 };

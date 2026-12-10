@@ -52,6 +52,13 @@ function stripWireAnnotations(value: Record<string, any>): void {
   }
 }
 
+function listItemTypeIsNullable(meta: ProjectionFieldTypeMeta, depth: number): boolean {
+  if (depth >= meta.listItemNullable.length) {
+    return true;
+  }
+  return meta.listItemNullable[depth]!;
+}
+
 type InPlaceFieldsPrep = {
   /** False when aliases / abstract arms / dangerous keys force allocating walk. */
   ok: boolean;
@@ -94,19 +101,34 @@ function projectKnownComposite(
   ctx: ProjectionWalkCtx,
   field: ProjectionCollectedField,
   raw: unknown,
+  listDepth = 0,
 ): unknown {
   if (Array.isArray(raw)) {
     // Keep the source list intact for two-pass error re-projection.
     const out = new Array(raw.length);
+    const itemNullable = listItemTypeIsNullable(field.meta, listDepth);
     for (let index = 0; index < raw.length; index++) {
       const item = raw[index];
       if (item == null) {
+        if (!itemNullable) {
+          // [Item!]: null item nulls the whole list.
+          if (!ctx.trackPaths) {
+            noteMissedNonNullField(ctx);
+          }
+          return null;
+        }
         out[index] = item;
         continue;
       }
-      const projected = projectKnownComposite(ctx, field, item);
+      const projected = projectKnownComposite(ctx, field, item, listDepth + 1);
       if (projected === undefined) {
         return undefined;
+      }
+      if (projected == null && !itemNullable) {
+        if (!ctx.trackPaths) {
+          noteMissedNonNullField(ctx);
+        }
+        return null;
       }
       out[index] = projected;
     }
@@ -132,11 +154,19 @@ function projectKnownComposite(
   return projectObjectWithPlan(ctx, child, raw, null, child.objectType);
 }
 
+type PendingInPlaceWrite =
+  | { kind: 'set'; key: string; value: any }
+  | { kind: 'skip' };
+
 /**
  * Direct wire path without resolveTo/fromContext: strip unselected keys and
  * project children on the execute object. Falls back when aliases, abstract
  * arms, or a non-null miss need the allocating walk (second pass must see the
  * untouched source).
+ *
+ * Writes are deferred until every field succeeds so a mid-object fallback
+ * leaves the source pristine. Nested projection runs with in-place disabled
+ * so children are not mutated before this object commits.
  */
 function projectObjectInPlace(
   ctx: ProjectionWalkCtx,
@@ -158,60 +188,83 @@ function projectObjectInPlace(
       return undefined;
     }
   }
-  for (const nested of fields) {
-    const responseKey = nested.responseKey;
-    // Local guard: CodeQL does not treat prepInPlaceFields' isDangerousObjectKey
-    // check as proving responseKey safe at these write sites.
-    if (isDangerousObjectKey(responseKey)) {
-      continue;
-    }
-    if (!Object.prototype.hasOwnProperty.call(value, responseKey)) {
-      if (nested.meta.fieldConfig && !nested.meta.isNonNull) {
-        value[responseKey] = null;
+
+  const pending: PendingInPlaceWrite[] = [];
+  const wasInPlace = ctx.inPlaceWire;
+  // Nested in-place would mutate shared children before this object commits.
+  ctx.inPlaceWire = false;
+  try {
+    for (const nested of fields) {
+      const responseKey = nested.responseKey;
+      // Local guard: CodeQL does not treat prepInPlaceFields' isDangerousObjectKey
+      // check as proving responseKey safe at these write sites.
+      if (isDangerousObjectKey(responseKey)) {
+        continue;
       }
-      continue;
-    }
-    const raw = value[responseKey];
-    if (raw == null || isWireLeafIdentity(nested.meta, raw)) {
-      continue;
-    }
-    const direct = projectKnownComposite(ctx, nested, raw);
-    if (direct !== undefined) {
-      if (direct == null && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
-        if (!ctx.trackPaths) {
-          noteMissedNonNullField(ctx);
+      if (!Object.prototype.hasOwnProperty.call(value, responseKey)) {
+        if (nested.meta.fieldConfig && !nested.meta.isNonNull) {
+          pending.push({ kind: 'set', key: responseKey, value: null });
         }
-        return null;
+        continue;
       }
-      if (direct !== raw) {
-        value[responseKey] = direct;
+      const raw = value[responseKey];
+      if (raw == null || isWireLeafIdentity(nested.meta, raw)) {
+        pending.push({ kind: 'skip' });
+        continue;
       }
-      continue;
+      const direct = projectKnownComposite(ctx, nested, raw);
+      if (direct !== undefined) {
+        if (direct == null && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
+          if (!ctx.trackPaths) {
+            noteMissedNonNullField(ctx);
+          }
+          return null;
+        }
+        if (direct !== raw) {
+          pending.push({ kind: 'set', key: responseKey, value: direct });
+        } else {
+          pending.push({ kind: 'skip' });
+        }
+        continue;
+      }
+      const fromSubgraph =
+        OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, responseKey);
+      const nestedPath = childResponsePath(ctx, responsePath, responseKey);
+      let projectedValue: any;
+      try {
+        projectedValue = projectPlannedValue(
+          ctx,
+          nested,
+          raw,
+          fromSubgraph,
+          value,
+          nestedPath,
+          objectType,
+        );
+      } catch {
+        // Error paths need the allocating walk + optional second pass with
+        // response paths. Do not mutate; fall back with the source intact.
+        return undefined;
+      }
+      if (projectedValue == null && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
+        return undefined;
+      }
+      if (projectedValue !== raw) {
+        pending.push({ kind: 'set', key: responseKey, value: projectedValue });
+      } else {
+        pending.push({ kind: 'skip' });
+      }
     }
-    const fromSubgraph =
-      OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, responseKey);
-    const nestedPath = childResponsePath(ctx, responsePath, responseKey);
-    let projectedValue: any;
-    try {
-      projectedValue = projectPlannedValue(
-        ctx,
-        nested,
-        raw,
-        fromSubgraph,
-        value,
-        nestedPath,
-        objectType,
-      );
-    } catch {
-      // Error paths need the allocating walk + optional second pass with
-      // response paths. Do not mutate; fall back with the source intact.
-      return undefined;
-    }
-    if (projectedValue == null && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
-      return undefined;
-    }
-    if (projectedValue !== raw) {
-      value[responseKey] = projectedValue;
+  } finally {
+    ctx.inPlaceWire = wasInPlace;
+  }
+
+  for (const write of pending) {
+    if (write.kind === 'set') {
+      if (isDangerousObjectKey(write.key)) {
+        continue;
+      }
+      value[write.key] = write.value;
     }
   }
   for (const key of Object.keys(value)) {

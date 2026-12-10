@@ -4,7 +4,6 @@ import type { BackboneExecutionContext, StitchPlanProgram } from '../types.js';
 import { executeBatchFetchNode } from './batchFetchNode.js';
 import { executeCompiledBatchFetch, tryCompileBatchFetch } from './compiledBatch.js';
 import { runOneHop } from './dataflow.js';
-import { awaitMaybePromises } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
 
 const runnersByProgram = new WeakMap<
@@ -39,10 +38,10 @@ function runnersFor(program: StitchPlanProgram) {
 /**
  * Run a compiled sync-topo program as Kahn ready-waves.
  *
- * Sync-only plans stay sync (no Promise allocation). Independent siblings are
- * always started in the same turn so `batch: true` DataLoaders can coalesce
- * across subschema configs that share an executor — matching classic
- * `delegateToSchema` field-resolver parallelism.
+ * Ready hops are always started in the same turn (DataLoader coalesce). Each
+ * hop releases its dependents when *it* settles — same as the dataflow pump —
+ * so a fast sibling can unblock dependents without waiting on the whole wave.
+ * Sync-only plans stay sync (no Promise allocation).
  */
 export function executeStitchPlanProgram(
   program: StitchPlanProgram,
@@ -53,70 +52,124 @@ export function executeStitchPlanProgram(
   }
   const runners = runnersFor(program);
   const waits = program.schedule.waits.slice();
+  // 0 = not started, 1 = finished, 2 = in flight
   const done = new Uint8Array(program.hops.length);
-  return pumpReadyWaves(runners, ctx, done, waits, program.schedule.dependents);
-}
 
-function releaseHop(
-  index: number,
-  done: Uint8Array,
-  waits: number[],
-  dependents: ReadonlyArray<ReadonlyArray<number>>,
-): void {
-  done[index] = 1;
-  for (const d of dependents[index]!) {
-    waits[d]!--;
-  }
-}
+  let remaining = program.hops.length;
+  let inFlight = 0;
+  let settled = false;
+  let sawAsync = false;
+  let failed = false;
+  let pumping = false;
+  let allDone: Promise<void> | undefined;
+  let resolveAll: (() => void) | undefined;
+  let rejectAll: ((err: unknown) => void) | undefined;
 
-function pumpReadyWaves(
-  runners: Array<(ctx: BackboneExecutionContext) => MaybePromise<void>>,
-  ctx: BackboneExecutionContext,
-  done: Uint8Array,
-  waits: number[],
-  dependents: ReadonlyArray<ReadonlyArray<number>>,
-): MaybePromise<void> {
-  for (;;) {
-    if (ctx.abortRemainingHops) {
+  const ensureAllDone = (): Promise<void> => {
+    if (allDone == null) {
+      const resolvers = Promise.withResolvers<void>();
+      allDone = resolvers.promise;
+      resolveAll = resolvers.resolve;
+      rejectAll = resolvers.reject;
+    }
+    return allDone;
+  };
+
+  const tryFinish = () => {
+    if (settled) {
       return;
     }
-
-    const ready: number[] = [];
-    for (let i = 0; i < done.length; i++) {
-      if (done[i] === 0 && waits[i] === 0) {
-        ready.push(i);
-      }
+    if (remaining === 0 && inFlight === 0) {
+      settled = true;
+      resolveAll?.();
     }
-    if (!ready.length) {
+  };
+
+  const releaseHop = (index: number) => {
+    done[index] = 1;
+    remaining--;
+    for (const d of program.schedule.dependents[index]!) {
+      waits[d]!--;
+    }
+  };
+
+  const fail = (err: unknown) => {
+    if (settled) {
       return;
     }
-
-    // Start every ready hop before awaiting so DataLoader batches coalesce.
-    const jobs: Array<MaybePromise<void>> = new Array(ready.length);
-    let sawAsync = false;
-    for (let k = 0; k < ready.length; k++) {
-      const result = runners[ready[k]!]!(ctx);
-      jobs[k] = result;
-      if (isPromise(result)) {
-        sawAsync = true;
-      }
+    settled = true;
+    failed = true;
+    if (rejectAll != null) {
+      rejectAll(err);
+    } else {
+      allDone = Promise.reject(err);
     }
+  };
 
-    if (!sawAsync) {
-      for (const i of ready) {
-        releaseHop(i, done, waits, dependents);
-      }
-      continue;
+  const pump = (): void => {
+    if (settled || pumping) {
+      return;
     }
-
-    return handleMaybePromise(
-      () => awaitMaybePromises(jobs),
-      () => {
-        for (const i of ready) {
-          releaseHop(i, done, waits, dependents);
+    pumping = true;
+    try {
+      for (;;) {
+        if (ctx.abortRemainingHops) {
+          for (let i = 0; i < done.length; i++) {
+            if (done[i] === 0) {
+              releaseHop(i);
+            }
+          }
+          break;
         }
-        return pumpReadyWaves(runners, ctx, done, waits, dependents);
-      },
-    );
+        const ready: number[] = [];
+        for (let i = 0; i < done.length; i++) {
+          if (done[i] === 0 && waits[i] === 0) {
+            ready.push(i);
+          }
+        }
+        if (!ready.length) {
+          break;
+        }
+        // Start every ready hop before awaiting so DataLoader batches coalesce.
+        for (const index of ready) {
+          done[index] = 2;
+          inFlight++;
+          const result = handleMaybePromise(
+            () => runners[index]!(ctx),
+            () => {
+              releaseHop(index);
+              inFlight--;
+              pump();
+              tryFinish();
+            },
+            err => {
+              inFlight--;
+              fail(err);
+            },
+          );
+          if (isPromise(result)) {
+            sawAsync = true;
+            ensureAllDone();
+          }
+        }
+      }
+
+      if (remaining > 0 && inFlight === 0) {
+        fail(
+          new Error(
+            'Stitch syncTopo stalled: hops remain but none are ready (missing dependsOn edge?)',
+          ),
+        );
+      }
+    } finally {
+      pumping = false;
+    }
+  };
+
+  pump();
+  tryFinish();
+  if (settled && !sawAsync) {
+    return failed ? allDone : undefined;
   }
+  return ensureAllDone();
 }

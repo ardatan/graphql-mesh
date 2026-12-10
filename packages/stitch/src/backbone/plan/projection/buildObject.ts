@@ -138,7 +138,8 @@ function buildSelections(
       continue;
     }
     if (selection.kind === Kind.FRAGMENT_SPREAD) {
-      const fragment = ctx.fragments[selection.name.value];
+      const fragName = selection.name.value;
+      const fragment = ctx.fragments[fragName];
       if (!fragment) {
         continue;
       }
@@ -148,12 +149,29 @@ function buildSelections(
       out.push({
         kind: 'fragment',
         gate: asSelGate(gate),
-        fragName: selection.name.value,
-        selections: buildSelections(ctx, objectType, fragment.selectionSet.selections, undefined),
+        fragName,
+        selections: memoizedFragmentBody(ctx, objectType, fragName, fragment.selectionSet),
       });
     }
   }
   return out;
+}
+
+/** Expand a named fragment body once per parent type; reuse across spreads. */
+function memoizedFragmentBody(
+  ctx: ProjectionBuildCtx,
+  objectType: GraphQLObjectType,
+  fragName: string,
+  selectionSet: SelectionSetNode,
+): ProjectionSel[] {
+  const bodyKey = `${objectType.name}::frag:${fragName}`;
+  const cached = ctx.fragmentBodyCache.get(bodyKey);
+  if (cached) {
+    return cached;
+  }
+  const body = buildSelections(ctx, objectType, selectionSet.selections, undefined);
+  ctx.fragmentBodyCache.set(bodyKey, body);
+  return body;
 }
 
 function buildFieldSel(
@@ -207,6 +225,7 @@ export function buildRootProjectionPlan(
     fragments,
     objectPlanCache: new Map(),
     building: new Set(),
+    fragmentBodyCache: new Map(),
   };
   return buildObjectProjectionPlan(ctx, rootType, operation.selectionSet, 'root');
 }

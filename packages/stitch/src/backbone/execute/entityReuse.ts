@@ -523,33 +523,19 @@ export function representationHash(
   const keyedParent = parentWithStitchKeysAsFields(parent);
   const entry = getBatchedMergeEntry(hopSubschema, entityTypeName);
   if (entry) {
-    const learned = scalarKeyFieldByEntry.get(entry);
-    if (typeof learned === 'string') {
-      const value = keyedParent[learned];
-      if (typeof value !== 'string' && typeof value !== 'number') {
-        return null;
-      }
-      return hashTuple('rep', String(value));
-    }
+    // Always go through entry.key — a key callback may map parent.sku → {id},
+    // so reading parent[learnedField] would collide unrelated entities.
     const key = entry.key(keyedParent);
     if (key == null) {
       return null;
     }
-    if (learned === undefined) {
-      const field =
-        entry.dataLoaderOptions?.cacheKeyFn != null ? scalarKeyFieldOf(entry, key) : null;
-      if (entry.dataLoaderOptions?.cacheKeyFn == null) {
-        scalarKeyFieldByEntry.set(entry, null);
-      }
-      if (field != null) {
-        const value = (key as Record<string, unknown>)[field];
-        return hashTuple('rep', String(value));
-      }
-    }
     const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
-    const identity = representationIdentity(key, cacheKeyFn);
+    const scalarField = singleScalarKeyField(entry, key, cacheKeyFn);
+    if (scalarField != null) {
+      return hashTuple('rep', String((key as Record<string, unknown>)[scalarField]));
+    }
     // Scope by subgraph + type + key (+ context when contextual).
-    return hashTuple('rep', identity);
+    return hashTuple('rep', representationIdentity(key, cacheKeyFn));
   }
   // Classic stitching merge (`args` / selectionSet) — hash key fields from
   // selectionSet so we do not invoke user `args()` (call-count sensitive;
@@ -596,44 +582,75 @@ export function representationHash(
 const mergeKeyFieldNamesBySubschema = new WeakMap<object, Map<string, Set<string>>>();
 
 /**
- * Federation single-scalar keys (`{ __typename, id }`) always read the same
- * parent field. Learn it once per merge entry and hash `parent[field]`
- * without the memoized key/cacheKeyFn calls.
+ * Optional single-scalar key shortcut. Only used when *this* key is still a
+ * single string/number field (+ optional __typename). Never assume the first
+ * sample's shape forever — keys may omit optional fields on later calls.
  */
 const scalarKeyFieldByEntry = new WeakMap<object, string | null>();
 
-function scalarKeyFieldOf(entry: object, key: unknown): string | null {
-  const learned = scalarKeyFieldByEntry.get(entry);
-  if (learned !== undefined) {
-    return learned;
+function keyHasOnlyScalarField(key: unknown, field: string): boolean {
+  if (key == null || typeof key !== 'object' || Array.isArray(key)) {
+    return false;
   }
-  let field: string | null = null;
-  if (key != null && typeof key === 'object' && !Array.isArray(key)) {
-    const record = key as Record<string, unknown>;
-    for (const prop of Object.keys(record)) {
-      if (prop === '__typename') {
-        continue;
-      }
-      if (field != null) {
-        field = null;
-        break;
-      }
-      const value = record[prop];
-      if (typeof value === 'string' || typeof value === 'number') {
-        field = prop;
-      } else {
-        field = null;
-        break;
-      }
+  const record = key as Record<string, unknown>;
+  for (const prop of Object.keys(record)) {
+    if (prop === '__typename') {
+      continue;
+    }
+    if (prop !== field) {
+      return false;
     }
   }
+  const value = record[field];
+  return typeof value === 'string' || typeof value === 'number';
+}
+
+function detectSingleScalarField(key: unknown): string | null {
+  if (key == null || typeof key !== 'object' || Array.isArray(key)) {
+    return null;
+  }
+  let field: string | null = null;
+  const record = key as Record<string, unknown>;
+  for (const prop of Object.keys(record)) {
+    if (prop === '__typename') {
+      continue;
+    }
+    if (field != null) {
+      return null;
+    }
+    const value = record[prop];
+    if (typeof value === 'string' || typeof value === 'number') {
+      field = prop;
+    } else {
+      return null;
+    }
+  }
+  return field;
+}
+
+function singleScalarKeyField(
+  entry: object,
+  key: unknown,
+  cacheKeyFn: ((key: any) => any) | null | undefined,
+): string | null {
+  if (cacheKeyFn == null) {
+    return null;
+  }
+  const learned = scalarKeyFieldByEntry.get(entry);
+  if (learned === null) {
+    return null;
+  }
+  if (typeof learned === 'string') {
+    return keyHasOnlyScalarField(key, learned) ? learned : null;
+  }
+  const field = detectSingleScalarField(key);
   scalarKeyFieldByEntry.set(entry, field);
   return field;
 }
 
 /**
- * Dedupe identity for a batched merge key. After the first sample, single-scalar
- * federation keys skip {@link representationIdentity} / cacheKeyFn entirely.
+ * Dedupe identity for a batched merge key. Single-scalar shortcuts apply only
+ * when this key still matches that shape; otherwise fall back to full identity.
  */
 export function batchedKeyIdentity(
   entry: {
@@ -641,22 +658,10 @@ export function batchedKeyIdentity(
   },
   key: unknown,
 ): string {
-  const learned = scalarKeyFieldByEntry.get(entry);
-  if (typeof learned === 'string') {
-    const value = (key as Record<string, unknown>)[learned];
-    if (typeof value === 'string' || typeof value === 'number') {
-      return String(value);
-    }
-  }
   const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
-  if (learned === undefined) {
-    const field = cacheKeyFn != null ? scalarKeyFieldOf(entry, key) : null;
-    if (cacheKeyFn == null) {
-      scalarKeyFieldByEntry.set(entry, null);
-    }
-    if (field != null) {
-      return String((key as Record<string, unknown>)[field]);
-    }
+  const scalarField = singleScalarKeyField(entry, key, cacheKeyFn);
+  if (scalarField != null) {
+    return String((key as Record<string, unknown>)[scalarField]);
   }
   return representationIdentity(key, cacheKeyFn);
 }

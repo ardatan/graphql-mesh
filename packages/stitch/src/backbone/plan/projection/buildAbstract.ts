@@ -62,11 +62,12 @@ function buildAbstractSelections(
       continue;
     }
     if (selection.kind === Kind.FRAGMENT_SPREAD) {
-      const fragment = ctx.fragments[selection.name.value];
+      const fragName = selection.name.value;
+      const fragment = ctx.fragments[fragName];
       if (!fragment) {
         continue;
       }
-      out.push(buildAbstractFragment(ctx, abstractTypeName, fragment, gate, selection.name.value));
+      out.push(buildAbstractFragment(ctx, abstractTypeName, fragment, gate, fragName));
     }
   }
   return out;
@@ -122,12 +123,10 @@ function buildAbstractFragment(
     fragment.kind === Kind.INLINE_FRAGMENT
       ? fragment.typeCondition?.name.value
       : fragment.typeCondition.name.value;
-  const nested = buildAbstractSelections(
-    ctx,
-    abstractTypeName,
-    fragment.selectionSet.selections,
-    undefined,
-  );
+  const nested =
+    fragName != null
+      ? memoizedAbstractFragmentBody(ctx, abstractTypeName, fragName, fragment.selectionSet)
+      : buildAbstractSelections(ctx, abstractTypeName, fragment.selectionSet.selections, undefined);
   return {
     kind: 'fragment',
     gate: asSelGate(gate),
@@ -135,4 +134,21 @@ function buildAbstractFragment(
     abstractTypeCondition: cond != null && cond !== abstractTypeName ? cond : undefined,
     selections: nested,
   };
+}
+
+/** Expand a named fragment body once per abstract parent; reuse across spreads. */
+function memoizedAbstractFragmentBody(
+  ctx: ProjectionBuildCtx,
+  abstractTypeName: string,
+  fragName: string,
+  selectionSet: SelectionSetNode,
+): ProjectionSel[] {
+  const bodyKey = `abstract:${abstractTypeName}::frag:${fragName}`;
+  const cached = ctx.fragmentBodyCache.get(bodyKey);
+  if (cached) {
+    return cached;
+  }
+  const body = buildAbstractSelections(ctx, abstractTypeName, selectionSet.selections, undefined);
+  ctx.fragmentBodyCache.set(bodyKey, body);
+  return body;
 }
