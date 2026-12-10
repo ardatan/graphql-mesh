@@ -5,7 +5,11 @@ import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
-import { getBatchedMergeEntry, type BatchedMergeEntry } from '../mergeEntry.js';
+import {
+  getBatchedMergeEntry,
+  scrubMergeKeysForArgs,
+  type BatchedMergeEntry,
+} from '../mergeEntry.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
 import {
   bindMergeHopVariables,
@@ -155,7 +159,7 @@ export function executeCompiledBatchFetch(
 
   const mergeEntry = entries[0]!;
   const variables = bindMergeHopVariables(
-    mergeEntry.argsFromKeys(allKeys),
+    mergeEntry.argsFromKeys(scrubMergeKeysForArgs(fieldName, allKeys)),
     node.variableNames,
     ctx,
     node.mergeVariableName,

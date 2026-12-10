@@ -179,6 +179,40 @@ function resolveBatchedMergeEntry(
   };
 }
 
+/**
+ * Planner-injected / stamped `__typename` often ends up on merge parents and is
+ * copied into `key()` results via `usedProperties`. Federation `_entities`
+ * representations need `__typename`; typed key inputs (`ProductKey`, etc.)
+ * reject it as an unknown field.
+ */
+export function scrubMergeKeysForArgs(fieldName: string, keys: ReadonlyArray<any>): any[] {
+  if (fieldName === '_entities') {
+    return keys as any[];
+  }
+  let scrubbed: any[] | undefined;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (
+      key != null &&
+      typeof key === 'object' &&
+      !Array.isArray(key) &&
+      Object.prototype.hasOwnProperty.call(key, '__typename')
+    ) {
+      if (scrubbed == null) {
+        scrubbed = keys.slice();
+      }
+      const next: Record<string, any> = Object.create(null);
+      for (const k of Object.keys(key as Record<string, any>)) {
+        if (k !== '__typename') {
+          next[k] = (key as Record<string, any>)[k];
+        }
+      }
+      scrubbed[i] = next;
+    }
+  }
+  return scrubbed ?? (keys as any[]);
+}
+
 /** Single arg name from `argsFromKeys([])` - multi-arg merges stay on Transformer. */
 export function inferMergeArgName(
   argsFromKeys: (keys: ReadonlyArray<any>) => Record<string, any>,

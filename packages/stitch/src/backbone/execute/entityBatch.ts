@@ -6,7 +6,7 @@ import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
-import { getBatchedMergeEntry } from '../mergeEntry.js';
+import { getBatchedMergeEntry, scrubMergeKeysForArgs } from '../mergeEntry.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
 import { bindMergeHopVariables, isLeafOnlySelection } from './batchFetchNode.js';
@@ -228,7 +228,7 @@ export function tryExecuteEntitiesBatch(
   };
 
   const args = bindMergeHopVariables(
-    entry.argsFromKeys(keys) as Record<string, any>,
+    entry.argsFromKeys(scrubMergeKeysForArgs(entry.fieldName, keys)) as Record<string, any>,
     node.variableNames,
     ctx,
     node.mergeVariableName,

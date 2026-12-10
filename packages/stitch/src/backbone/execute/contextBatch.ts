@@ -35,6 +35,7 @@ import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
   inferMergeArgName,
+  scrubMergeKeysForArgs,
 } from '../mergeEntry.js';
 import type {
   BackboneExecutionContext,
@@ -438,7 +439,10 @@ export function tryExecuteEntitiesBatchWithContext(
       };
       prepared.forEach((prep, groupIndex) => {
         const groupVars: Record<string, unknown> = {
-          ...remapMergeArgsToVariables(entry.argsFromKeys(prep.keys), reservedVariableNames),
+          ...remapMergeArgsToVariables(
+            entry.argsFromKeys(scrubMergeKeysForArgs(entry.fieldName, prep.keys)),
+            reservedVariableNames,
+          ),
           ...prep.contextVars,
         };
         Object.assign(
@@ -519,7 +523,10 @@ export function tryExecuteEntitiesBatchWithContext(
   for (const prep of prepared) {
     const variables: Record<string, unknown> = {
       ...pickClientVariables(document, ctx),
-      ...remapMergeArgsToVariables(entry.argsFromKeys(prep.keys), reservedVariableNames),
+      ...remapMergeArgsToVariables(
+        entry.argsFromKeys(scrubMergeKeysForArgs(entry.fieldName, prep.keys)),
+        reservedVariableNames,
+      ),
       ...prep.contextVars,
     };
     jobs.push(
