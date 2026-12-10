@@ -1,8 +1,24 @@
+diff --git a/dist/components/navbar/index.js b/dist/components/navbar/index.js
+index 164bd6d3c127860b5b5973283b1f8372cc60ad8b..fdfacc633460bda0e983b72963ab796d33ebd1aa 100644
+--- a/dist/components/navbar/index.js
++++ b/dist/components/navbar/index.js
+@@ -13,9 +13,9 @@ const propsSchema = z.strictObject({
+   logoLink: z.union([z.string(), z.boolean()]).default(true),
+   logo: element,
+   projectLink: z.string().optional(),
+-  projectIcon: element.default(/* @__PURE__ */ jsx(GitHubIcon, { height: "24" })),
++  projectIcon: element.default(() => /* @__PURE__ */ jsx(GitHubIcon, { height: "24" })),
+   chatLink: z.string().optional(),
+-  chatIcon: element.default(/* @__PURE__ */ jsx(DiscordIcon, { width: "24" }))
++  chatIcon: element.default(() => /* @__PURE__ */ jsx(DiscordIcon, { width: "24" }))
+ });
+ const Navbar = (props) => {
+   const $ = _c(21);
 diff --git a/dist/layout.js b/dist/layout.js
-index 731582444c9aab951bec7d5ee252f5bca374000f..51ecbf7be0bf21fd0df5073f8ccab3ace9508e05 100644
+index 731582444c9aab951bec7d5ee252f5bca374000f..16015132289ac5b32b4e738fde891624f89fbc4a 100644
 --- a/dist/layout.js
 +++ b/dist/layout.js
-@@ -17,7 +17,7 @@ const theme = z.strictObject({
+@@ -17,13 +17,13 @@ const theme = z.strictObject({
    feedback: z.strictObject({
      content: stringOrElement.or(z.null()).default("Question? Give us feedback"),
      labels: z.string().default("feedback")
@@ -11,6 +27,13 @@ index 731582444c9aab951bec7d5ee252f5bca374000f..51ecbf7be0bf21fd0df5073f8ccab3ac
    footer: element,
    i18n: z.array(z.strictObject({
      locale: z.string(),
+     name: z.string()
+   })).default([]),
+-  lastUpdated: element.default(/* @__PURE__ */ jsx(LastUpdated, {})),
++  lastUpdated: element.default(() => /* @__PURE__ */ jsx(LastUpdated, {})),
+   navbar: element,
+   navigation: z.union([z.boolean(), z.strictObject({
+     next: z.boolean(),
 @@ -37,25 +37,25 @@ const theme = z.strictObject({
      defaultTheme: z.string().optional(),
      disableTransitionOnChange: z.boolean().default(true),
@@ -18,7 +41,8 @@ index 731582444c9aab951bec7d5ee252f5bca374000f..51ecbf7be0bf21fd0df5073f8ccab3ac
 -  }).default({}),
 +  }).prefault({}),
    pageMap: z.array(z.any({})),
-   search: z.union([element, z.null()]).default(/* @__PURE__ */ jsx(Search, {})),
+-  search: z.union([element, z.null()]).default(/* @__PURE__ */ jsx(Search, {})),
++  search: z.union([element, z.null()]).default(() => /* @__PURE__ */ jsx(Search, {})),
    sidebar: z.strictObject({
      autoCollapse: z.boolean().optional(),
      defaultMenuCollapseLevel: z.number().min(1).int().default(2),

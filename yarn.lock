@@ -35493,7 +35493,7 @@ __metadata:
 
 "nextra-theme-docs@patch:nextra-theme-docs@npm%3A4.0.5#~/.yarn/patches/nextra-theme-docs-npm-4.0.5-d939b8d520.patch":
   version: 4.0.5
-  resolution: "nextra-theme-docs@patch:nextra-theme-docs@npm%3A4.0.5#~/.yarn/patches/nextra-theme-docs-npm-4.0.5-d939b8d520.patch::version=4.0.5&hash=a5cd8c"
+  resolution: "nextra-theme-docs@patch:nextra-theme-docs@npm%3A4.0.5#~/.yarn/patches/nextra-theme-docs-npm-4.0.5-d939b8d520.patch::version=4.0.5&hash=c0b0eb"
   dependencies:
     "@headlessui/react": "npm:^2.1.2"
     clsx: "npm:^2.1.0"
@@ -35508,7 +35508,7 @@ __metadata:
     nextra: 4.0.5
     react: ">=18"
     react-dom: ">=18"
-  checksum: 10c0/a0f5ec0f5a3730920524b639cb68aa21be9a55c64d44b076283950a9b6b5117e046847ae6d5428e487a1b969314e5a28ea45b74721a22d6e23f09a86e17c11b5
+  checksum: 10c0/706f2fcb6ace05748002f9aaaeac5c83f8f60c5b2c2989f7e043cd2303f119929598be11b89632e26a97d6908ff9dd464e72fd973dee563ce2ed884cb089ca32
   languageName: node
   linkType: hard
 
