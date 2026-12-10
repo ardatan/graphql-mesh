@@ -9,9 +9,10 @@
  * Preserve an existing `cacheKeyFn` when present (federation single-field keys
  * already return the raw scalar).
  *
- * Stable fallback preserves `Date` / `toJSON` values. Non-plain objects without
- * a faithful encoding throw so callers that catch (classic merge `args`) can
- * skip hashing instead of colliding distinct values.
+ * Stable fallback preserves `Date` / `toJSON` values (passing the property key
+ * the same way `JSON.stringify` does). Non-plain objects without a faithful
+ * encoding throw so callers that catch (classic merge `args`) can skip hashing
+ * instead of colliding distinct values. Sparse array holes encode as `null`.
  */
 
 export function representationIdentity(
@@ -57,12 +58,15 @@ function serializeRepresentation(key: unknown): string {
   try {
     return JSON.stringify(key);
   } catch {
-    return stableStringifyKey(key);
+    return stableStringifyKey(key, '');
   }
 }
 
-/** Stable stringify for non-JSON values (bigint) and as a last-resort fallback. */
-function stableStringifyKey(value: unknown): string {
+/**
+ * Stable stringify for non-JSON values (bigint) and as a last-resort fallback.
+ * `propertyKey` mirrors the key `JSON.stringify` passes into `toJSON`.
+ */
+function stableStringifyKey(value: unknown, propertyKey: string): string {
   if (value == null) {
     return 'null';
   }
@@ -80,15 +84,16 @@ function stableStringifyKey(value: unknown): string {
     return JSON.stringify(value);
   }
   if (Array.isArray(value)) {
-    return `[${value.map(item => stableStringifyKey(item)).join(',')}]`;
+    // Array.from visits holes (as undefined -> null), matching JSON.stringify.
+    return `[${Array.from(value, item => stableStringifyKey(item, '')).join(',')}]`;
   }
   if (type === 'object') {
     if (value instanceof Date) {
       return JSON.stringify(value.toJSON());
     }
-    const toJSON = (value as { toJSON?: () => unknown }).toJSON;
+    const toJSON = (value as { toJSON?: (key: string) => unknown }).toJSON;
     if (typeof toJSON === 'function') {
-      return stableStringifyKey(toJSON.call(value));
+      return stableStringifyKey(toJSON.call(value, propertyKey), '');
     }
     const proto = Object.getPrototypeOf(value);
     if (proto !== Object.prototype && proto !== null) {
@@ -98,7 +103,9 @@ function stableStringifyKey(value: unknown): string {
     const entries = Object.entries(value as Record<string, unknown>)
       .filter(([, entryValue]) => entryValue !== undefined)
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([k, entryValue]) => `${stableStringifyKey(k)}:${stableStringifyKey(entryValue)}`);
+      .map(
+        ([k, entryValue]) => `${stableStringifyKey(k, '')}:${stableStringifyKey(entryValue, k)}`,
+      );
     return `{${entries.join(',')}}`;
   }
   return 'null';

@@ -312,10 +312,16 @@ export function representationHash(
   contextIdentity?: string | null,
 ): string | null {
   const sub = hopSubschema.name ?? `anon:${entityTypeName}`;
-  // NUL-delimited context suffix so a key value that literally contains
-  // "::ctx:" cannot collide with a shorter key plus a context identity.
-  const withContext = (base: string) =>
-    contextIdentity != null && contextIdentity !== '' ? `${base}\0ctx\0${contextIdentity}` : base;
+  // JSON tuple so representation values (including embedded NULs / "::ctx:")
+  // cannot collide with a shorter key plus a context identity.
+  const hashTuple = (kind: string, identity: string) =>
+    JSON.stringify([
+      sub,
+      entityTypeName,
+      kind,
+      identity,
+      contextIdentity != null && contextIdentity !== '' ? contextIdentity : null,
+    ]);
   const keyedParent = parentWithStitchKeysAsFields(parent);
   const entry = getBatchedMergeEntry(hopSubschema, entityTypeName);
   if (entry) {
@@ -326,7 +332,7 @@ export function representationHash(
     const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
     const identity = representationIdentity(key, cacheKeyFn);
     // Scope by subgraph + type + key (+ context when contextual).
-    return withContext(`${sub}::${entityTypeName}::${identity}`);
+    return hashTuple('rep', identity);
   }
   // Classic stitching merge (`args` / selectionSet) — hash key fields from
   // selectionSet so we do not invoke user `args()` (call-count sensitive;
@@ -347,7 +353,7 @@ export function representationHash(
         }
       }
     }
-    return withContext(`${sub}::${entityTypeName}::keys:${getRepresentationIdentity(keyFields)}`);
+    return hashTuple('keys', getRepresentationIdentity(keyFields));
   }
   if (typeof mergeConfig.args === 'function') {
     try {
@@ -355,7 +361,7 @@ export function representationHash(
       if (args == null) {
         return null;
       }
-      return withContext(`${sub}::${entityTypeName}::args:${getRepresentationIdentity(args)}`);
+      return hashTuple('args', getRepresentationIdentity(args));
     } catch {
       return null;
     }
@@ -365,7 +371,7 @@ export function representationHash(
     if (key == null) {
       return null;
     }
-    return withContext(`${sub}::${entityTypeName}::key:${getRepresentationIdentity(key)}`);
+    return hashTuple('key', getRepresentationIdentity(key));
   }
   return null;
 }
