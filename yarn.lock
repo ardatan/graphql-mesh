@@ -6953,7 +6953,7 @@ __metadata:
     "@whatwg-node/fetch": "npm:^0.12.1"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     dockerode: "npm:^5.0.1"
-    glob: "npm:^15.0.0"
+    glob: "npm:^15.0.1"
     graphql: "npm:^17.1.0"
     tsx: "npm:^4.23.15"
   languageName: unknown
@@ -30850,13 +30850,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"glob@npm:^15.0.0":
-  version: 15.0.0
-  resolution: "glob@npm:15.0.0"
+"glob@npm:^15.0.1":
+  version: 15.0.1
+  resolution: "glob@npm:15.0.1"
   dependencies:
-    minimatch: "npm:^11.0.5"
+    minimatch: "npm:^11.0.8"
     path-scurry: "npm:^4.1.0"
-  checksum: 10c0/b31eb85d626c005aa511974780dfd720e733339fff38387571d60bc70ae925fe9e7084516df37ef465eec6f1271d0450a3eeaf9ad2b952d612ddeb9d9dbe38ca
+  checksum: 10c0/d418e8830336a16ad859441760d3c800bd60c7ca2a88964e5dbe26c33c75095aabdcfe5cb711b0447820df5d4b452ecd51b1c18b7942c387f0ff46b658f5f953
   languageName: node
   linkType: hard
 

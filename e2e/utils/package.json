@@ -10,7 +10,7 @@
     "@whatwg-node/fetch": "^0.12.1",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "dockerode": "^5.0.1",
-    "glob": "^15.0.0",
+    "glob": "^15.0.1",
     "graphql": "^17.1.0",
     "tsx": "^4.23.15"
   }
