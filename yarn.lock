@@ -8614,6 +8614,7 @@ __metadata:
   resolution: "@graphql-mesh/hive-external-composition@workspace:packages/hive-external-composition"
   dependencies:
     "@graphql-mesh/fusion-composition": "npm:^0.12.3"
+    "@graphql-mesh/hash-sha256": "npm:^0.0.0"
     "@graphql-mesh/utils": "npm:^0.108.0"
     "@graphql-tools/utils": "npm:^13.2.3"
     "@theguild/federation-composition": "npm:^0.28.0"
@@ -9898,6 +9899,7 @@ __metadata:
     "@apollo/subgraph": "npm:^2.17.0"
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
+    "@graphql-mesh/hash-sha256": "npm:^0.0.0"
     "@graphql-mesh/string-interpolation": "npm:^0.6.0"
     "@graphql-mesh/transport-common": "npm:^2.0.1"
     "@graphql-mesh/types": "npm:^0.108.0"
@@ -13765,7 +13767,6 @@ __metadata:
     "@graphql-mesh/utils": "npm:^0.108.0"
     "@graphql-tools/delegate": "npm:^14.0.0"
     "@graphql-tools/executor": "npm:^4.1.10"
-    "@graphql-tools/executor-common": "npm:^2.0.1"
     "@graphql-tools/utils": "npm:^13.2.3"
     "@json-schema-tools/meta-schema": "npm:^1.8.3"
     "@types/qs": "npm:6.15.1"

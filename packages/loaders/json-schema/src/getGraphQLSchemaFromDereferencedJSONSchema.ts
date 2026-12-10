@@ -1,7 +1,6 @@
 import { specifiedDirectives } from 'graphql';
 import { SchemaComposer } from 'graphql-compose';
 import type { JSONSchemaObject } from 'json-machete';
-import { copyJson } from '@graphql-tools/executor-common';
 import type { AddExecutionLogicToComposerOptions } from './addExecutionLogicToComposer.js';
 import { addExecutionDirectivesToComposer } from './addExecutionLogicToComposer.js';
 import { getComposerFromJSONSchema } from './getComposerFromJSONSchema.js';
@@ -31,7 +30,7 @@ export async function getGraphQLSchemaFromDereferencedJSONSchema(
   // stringify would throw on them.
   for (const operation of operations) {
     if (operation.argTypeMap) {
-      operation.argTypeMap = copyJson(operation.argTypeMap);
+      operation.argTypeMap = structuredClone(operation.argTypeMap);
     }
   }
   const visitorResult = await getComposerFromJSONSchema({
