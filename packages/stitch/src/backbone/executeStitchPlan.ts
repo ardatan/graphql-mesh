@@ -86,8 +86,10 @@ export function executeStitchPlan(
     signal: request.signal,
     data: {},
     errors: [],
-    // Hash reuse map only on root-proxy; wire path uses presence short-circuit.
-    entityByRepHash: wireFinalResult ? undefined : new Map(),
+    // Always allocate: hash reuse keeps entity hop request counts stable on
+    // both wire and root-proxy paths (presence short-circuit alone is not
+    // enough when a later hop needs leaves from an earlier rep fetch).
+    entityByRepHash: new Map(),
     wireFinalResult,
     planRoot: plan.root,
   };

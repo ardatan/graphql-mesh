@@ -293,16 +293,12 @@ export function copySelectionFromCached(
 }
 
 /**
- * Hash remember/copy for entity reuse. Off on the direct wire path (presence
- * short-circuit in {@link tryReuseEntityIntoParent} still applies). Off for
- * mutations and after errors.
+ * Hash remember/copy for entity reuse. Off for mutations and after errors.
+ * Kept on for the direct wire path too: skipping it increases subgraph
+ * `_entities` request counts when a later hop needs leaves already fetched
+ * for the same representation.
  */
 export function entityReuseAllowed(ctx: BackboneExecutionContext): boolean {
-  // Direct wire result: hash remember/copy does not pay for itself; keep only
-  // selectionSatisfiedBy presence skips when the map is empty.
-  if (ctx.wireFinalResult) {
-    return false;
-  }
   if (ctx.operation.operation === 'mutation') {
     return false;
   }
