@@ -285,6 +285,8 @@ jobs:
               return out;
             }
             // Prefer short sticky labels; still match pre-rename master baselines.
+            // Exact name match only (aliases.includes(r.name)); "Stitching" does
+            // not match "Stitching (backbone)".
             const NAME_ALIASES = {
               'Hive GW w/ Stitching': ['Hive GW w/ Stitching', 'Hive Gateway w/ Tools'],
               'Hive GW w/ Router QP': [
@@ -292,6 +294,8 @@ jobs:
                 'Hive Gateway w/ Hive Router Query Planner',
               ],
               Stitching: ['Stitching'],
+              'Stitching (backbone)': ['Stitching (backbone)'],
+              'Router QP': ['Router QP'],
               'Apollo Gateway': ['Apollo Gateway'],
             };
             function findNamed(list, canonical) {
@@ -300,6 +304,8 @@ jobs:
             }
             function stickyRatios(list) {
               const stitch = findNamed(list, 'Stitching');
+              const stitchBackbone = findNamed(list, 'Stitching (backbone)');
+              const routerQp = findNamed(list, 'Router QP');
               const apollo = findNamed(list, 'Apollo Gateway');
               const hiveStitch = findNamed(list, 'Hive GW w/ Stitching');
               const hiveRouter = findNamed(list, 'Hive GW w/ Router QP');
@@ -308,6 +314,15 @@ jobs:
                 out.push({
                   key: 'Stitching / Apollo (node)',
                   value: stitch.hz / apollo.hz,
+                });
+              }
+              // Direct in-process compare: Stitching (backbone) vs Router QP.
+              // Backbone in the numerator so beating Router QP pushes the ratio
+              // above 1x. Own key; missing baseline skips the gate for this key only.
+              if (stitchBackbone && routerQp && routerQp.hz > 0) {
+                out.push({
+                  key: 'Stitching (backbone) / Router QP (node)',
+                  value: stitchBackbone.hz / routerQp.hz,
                 });
               }
               if (hiveStitch && hiveRouter && hiveRouter.hz > 0) {
@@ -355,6 +370,10 @@ jobs:
               const baselineRatios = stickyRatios(baselineNode);
               const baselineByKey = new Map(baselineRatios.map((r) => [r.key, r.value]));
               const lines = [];
+              // Baselines are prior push/workflow_dispatch Bench artifacts on the
+              // PR base (results.json), not a checked-in config. A new sticky key
+              // (e.g. first PR that adds a cell) has no base value yet: report it
+              // and skip the gate for that key only so CI does not fail spuriously.
               for (const pr of prRatios) {
                 const base = baselineByKey.get(pr.key);
                 if (!isFiniteNumber(base) || base <= 0) {

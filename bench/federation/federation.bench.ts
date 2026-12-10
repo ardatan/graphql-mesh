@@ -1,9 +1,12 @@
-import { getOperationAST, GraphQLSchema, parse } from 'graphql';
+import { buildSchema, getOperationAST, GraphQLSchema, parse } from 'graphql';
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 import { ApolloGateway, LocalGraphQLDataSource } from '@apollo/gateway';
+import { unifiedGraphHandler } from '@graphql-hive/router-runtime';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { getStitchedSchemaFromSupergraphSdl } from '@graphql-tools/federation';
+import { getBackboneExecutorBySchema } from '@graphql-tools/stitch';
+import type { Executor } from '@graphql-tools/utils';
 import { fakePromise, handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { benchConfig } from '../benchConfig';
 import { composeLocalSchemas } from './fixtures/composeLocalSchemas';
@@ -47,6 +50,8 @@ describe('Federation', () => {
   let operationAST: NonNullable<ReturnType<typeof getOperationAST>>;
   let schemaHash: string & { __fauxpaque: 'SchemaHash' };
   let stitchedSchema: GraphQLSchema;
+  let backboneExecutor: Executor;
+  let routerQpExecutor: Executor;
 
   beforeAll(async () => {
     const supergraphSdl = await composeLocalSchemas(services);
@@ -101,6 +106,29 @@ describe('Federation', () => {
         subschemaConfig.executor = createDefaultExecutor(service);
       },
     });
+    backboneExecutor = getBackboneExecutorBySchema(stitchedSchema);
+
+    // In-process Hive Router query planner + execute (same local subgraphs /
+    // same fixture as Stitching (backbone); no HTTP). Uses the workspace-pinned
+    // @graphql-hive/router-runtime (-> @graphql-hive/router-query-planner).
+    const subgraphExecutors: Record<string, Executor> = Object.fromEntries(
+      Object.entries(services).map(([name, schema]) => [name, createDefaultExecutor(schema)]),
+    );
+    const { executor: routerExecutor } = await unifiedGraphHandler({
+      unifiedGraph: buildSchema(supergraphSdl, { assumeValid: true, assumeValidSDL: true }),
+      getUnifiedGraphSDL: () => supergraphSdl,
+      onSubgraphExecute(subgraphName, executionRequest) {
+        const executor = subgraphExecutors[subgraphName.toLowerCase()];
+        if (!executor) {
+          throw new Error(`Service ${subgraphName} not found`);
+        }
+        return executor(executionRequest);
+      },
+    });
+    if (!routerExecutor) {
+      throw new Error('unifiedGraphHandler did not return an executor');
+    }
+    routerQpExecutor = routerExecutor;
   });
 
   // Only if you want to see the latency that the gateway adds
@@ -152,6 +180,34 @@ describe('Federation', () => {
               document: parsedQuery,
               operationName,
               contextValue: {},
+            }),
+          response => {
+            expect(response).toEqual(result);
+          },
+        ),
+      ),
+      // Direct backbone path (no outer normalizedExecutor completeValue walk).
+      bench('Stitching (backbone)', () =>
+        handleMaybePromise(
+          () =>
+            backboneExecutor({
+              document: parsedQuery,
+              operationName,
+              context: {},
+            }),
+          response => {
+            expect(response).toEqual(result);
+          },
+        ),
+      ),
+      // Hive Router query planner execute path (in-process; same fixture/assert).
+      bench('Router QP', () =>
+        handleMaybePromise(
+          () =>
+            routerQpExecutor({
+              document: parsedQuery,
+              operationName,
+              context: {},
             }),
           response => {
             expect(response).toEqual(result);
