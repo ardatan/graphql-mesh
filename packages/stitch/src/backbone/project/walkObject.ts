@@ -107,16 +107,22 @@ function projectObjectInPlace(
   // hot in-place wire path (every projected object paid for a Set before).
   const keep: Record<string, 1> = Object.create(null);
   for (const nested of fields) {
-    if (nested.responseKey !== nested.fieldName || nested.abstractChildren) {
+    const responseKey = nested.responseKey;
+    if (
+      responseKey !== nested.fieldName ||
+      nested.abstractChildren ||
+      isDangerousObjectKey(responseKey)
+    ) {
       return undefined;
     }
-    if (nested.meta.isNonNull && value[nested.responseKey] == null) {
+    if (nested.meta.isNonNull && value[responseKey] == null) {
       return undefined;
     }
-    keep[nested.responseKey] = 1;
+    keep[responseKey] = 1;
   }
   for (const nested of fields) {
     const responseKey = nested.responseKey;
+    // Re-check for CodeQL dataflow (same keys already rejected above).
     if (isDangerousObjectKey(responseKey)) {
       return undefined;
     }
@@ -174,7 +180,7 @@ function projectObjectInPlace(
       continue;
     }
     if (keep[key] !== 1) {
-      delete value[key];
+      Reflect.deleteProperty(value, key);
     }
   }
   stripWireAnnotations(value);
