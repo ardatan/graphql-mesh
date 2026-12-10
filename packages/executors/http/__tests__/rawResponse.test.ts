@@ -1,10 +1,12 @@
 import { GraphQLError, parse } from 'graphql';
+import { textEncoder } from '@graphql-mesh/hash-sha256';
 import {
   getRawResponseBytes,
   isSharedRawResponse,
   requestRawResponse,
 } from '@graphql-tools/executor-common';
 import { isAsyncIterable, type ExecutionResult } from '@graphql-tools/utils';
+import { fakePromise } from '@whatwg-node/promise-helpers';
 import { buildHTTPExecutor } from '../src/index.js';
 
 const body = '{"data":{"node":{"value":"v"}}}';
@@ -62,7 +64,7 @@ describe('raw responses', () => {
           status: 200,
           statusText: 'OK',
           headers: new Headers({ 'content-type': 'application/json' }),
-          arrayBuffer: () => Promise.resolve(new TextEncoder().encode(body).buffer),
+          arrayBuffer: () => fakePromise(textEncoder.encode(body).buffer),
           json: () => JSON.parse(body),
           text: () => body,
         }) as any,

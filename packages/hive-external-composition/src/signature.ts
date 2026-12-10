@@ -1,9 +1,10 @@
+import { textEncoder } from '@graphql-mesh/hash-sha256';
+
 export const SIGNATURE_HEADER_NAME = 'x-hive-signature-256';
 
 export type SignatureVerificationError = 'ERR_EMPTY_BODY' | 'ERR_INVALID_SIGNATURE';
 
 const HEX_SIGNATURE_RE = /^[0-9a-f]{64}$/;
-const textEncoder = new TextEncoder();
 
 function toBytes(input: string | Uint8Array): Uint8Array<ArrayBuffer> {
   if (typeof input === 'string') {

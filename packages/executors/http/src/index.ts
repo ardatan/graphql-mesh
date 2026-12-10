@@ -1,11 +1,14 @@
 import { GraphQLError, type DocumentNode, type GraphQLResolveInfo } from 'graphql';
 import * as hiveSignal from '@graphql-hive/signal';
+import { abortSignalAny } from '@graphql-hive/signal';
+import { hashSHA256 } from '@graphql-mesh/hash-sha256';
 import {
   cloneRawExecutionResult,
   copyJson,
   createRawExecutionResult,
   defaultPrintFn,
   serializeExecutionRequest,
+  textDecoder,
   wantsRawResponse,
   type SerializedExecutionRequest,
   type UpstreamErrorExtensions,
@@ -26,16 +29,14 @@ import {
   type MaybeAsyncIterable,
 } from '@graphql-tools/utils';
 import { DisposableSymbols } from '@whatwg-node/disposablestack';
-import { fetch as defaultFetch } from '@whatwg-node/fetch';
+import { fetch as defaultFetch, TextDecoder } from '@whatwg-node/fetch';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { createFormDataFromVariables } from './createFormDataFromVariables.js';
 import { handleEventStreamResponse } from './handleEventStreamResponse.js';
 import { handleMultipartMixedResponse } from './handleMultipartMixedResponse.js';
 import { isLiveQueryOperationDefinitionNode } from './isLiveQueryOperationDefinitionNode.js';
 import { prepareGETUrl } from './prepareGETUrl.js';
-import { createGraphQLErrorForAbort, createResultForAbort, hashSHA256 } from './utils.js';
-
-const { abortSignalAny } = hiveSignal;
+import { createGraphQLErrorForAbort, createResultForAbort } from './utils.js';
 
 /**
  * Soft-call: `@graphql-hive/signal` publishes `disposeAbortSignal` in a later release.
@@ -230,8 +231,6 @@ export interface InflightRequestOptions {
 }
 
 type InflightRequestId = string;
-
-const textDecoder = new TextDecoder();
 
 export function buildHTTPExecutor(
   options?: Omit<HTTPExecutorOptions, 'fetch'> & {
@@ -588,7 +587,7 @@ export function buildHTTPExecutor(
             () => result$,
             result => {
               if (upstreamErrorExtensions.response?.body) {
-                upstreamErrorExtensions.response.body = structuredClone(
+                upstreamErrorExtensions.response.body = copyJson(
                   upstreamErrorExtensions.response.body,
                 );
               }

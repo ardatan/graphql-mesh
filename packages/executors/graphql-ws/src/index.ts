@@ -11,7 +11,11 @@ import {
   type EventPingListener,
   type EventPongListener,
 } from 'graphql-ws';
-import { defaultPrintFn, serializeExecutionRequest } from '@graphql-tools/executor-common';
+import {
+  copyJson,
+  defaultPrintFn,
+  serializeExecutionRequest,
+} from '@graphql-tools/executor-common';
 import {
   getOperationASTFromRequest,
   type DisposableAsyncExecutor,
@@ -88,14 +92,6 @@ function isClient(client: Client | GraphQLWSExecutorOptions): client is Client {
 
 const MAX_CLIENTS_BY_CONNECTION_PARAMS = 16;
 
-function snapshotConnectionParams(params: Record<string, unknown>): Record<string, unknown> {
-  try {
-    return structuredClone(params);
-  } catch {
-    return JSON.parse(JSON.stringify(params)) as Record<string, unknown>;
-  }
-}
-
 export function buildGraphQLWSExecutor(
   clientOptionsOrClient: GraphQLWSExecutorOptions | Client,
 ): DisposableAsyncExecutor {
@@ -169,9 +165,7 @@ export function buildGraphQLWSExecutor(
     const clientOptions = clientOptionsOrClient;
     const createWSClient = (extensionsConnectionParams?: Record<string, unknown>) => {
       // Snapshot nested connectionParams so later caller mutations cannot change reconnect payload.
-      const extensionsSnapshot = extensionsConnectionParams
-        ? snapshotConnectionParams(extensionsConnectionParams)
-        : undefined;
+      const extensionsSnapshot = copyJson(extensionsConnectionParams);
       const client = createClient({
         url: clientOptions.url,
         webSocketImpl,

@@ -40,18 +40,3 @@ export function createResultForAbort(reason: any, extensions?: Record<string, an
     errors: [createGraphQLErrorForAbort(reason, extensions)],
   };
 }
-
-export function hashSHA256(str: string) {
-  const textEncoder = new TextEncoder();
-  const utf8 = textEncoder.encode(str);
-  return handleMaybePromise(
-    () => crypto.subtle.digest('SHA-256', utf8),
-    hashBuffer => {
-      let hashHex = '';
-      for (const bytes of new Uint8Array(hashBuffer)) {
-        hashHex += bytes.toString(16).padStart(2, '0');
-      }
-      return hashHex;
-    },
-  );
-}

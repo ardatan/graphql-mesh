@@ -92,7 +92,8 @@
       "@e2e/tenv": ["./e2e/utils/tenv.ts"],
       "grafast": ["./typings/grafast.d.ts"],
       "@dataplan/pg": ["./typings/dataplan-pg.d.ts"],
-      "@dataplan/pg/adaptors/pg": ["./typings/dataplan-pg-adaptors-pg.d.ts"]
+      "@dataplan/pg/adaptors/pg": ["./typings/dataplan-pg-adaptors-pg.d.ts"],
+      "@graphql-mesh/hash-sha256": ["./packages/hash-sha256/src/index.ts"]
     },
 
     "ignoreDeprecations": "6.0",

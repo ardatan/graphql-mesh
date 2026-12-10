@@ -1,3 +1,5 @@
+import { textEncoder } from '@graphql-mesh/hash-sha256';
+import { textDecoder } from '@graphql-tools/executor-common';
 import {
   parseThisBind,
   resolveBind,
@@ -177,7 +179,7 @@ function writeValue(
         writeFloat64(chunks, Number(value));
         return;
       case 'string': {
-        const bytes = new TextEncoder().encode(String(value));
+        const bytes = textEncoder.encode(String(value));
         writeTag(chunks, id, WIRE_LEN);
         writeVarint(chunks, bytes.length);
         chunks.push(bytes);
@@ -188,7 +190,7 @@ function writeValue(
           value instanceof Uint8Array
             ? value
             : typeof value === 'string'
-              ? new TextEncoder().encode(value)
+              ? textEncoder.encode(value)
               : new Uint8Array(value);
         writeTag(chunks, id, WIRE_LEN);
         writeVarint(chunks, bytes.length);
@@ -601,7 +603,7 @@ function readValue(
     assertLengthDelimitedEnd(end, data);
     const raw = data.subarray(len.next, end);
     if (type.kind === 'scalar' && type.name === 'string') {
-      return { value: new TextDecoder().decode(raw), next: end, raw };
+      return { value: textDecoder.decode(raw), next: end, raw };
     }
     if (type.kind === 'scalar' && type.name === 'bytes') {
       // graphql-scalars `Byte` validates `Buffer` instances (not bare Uint8Array).

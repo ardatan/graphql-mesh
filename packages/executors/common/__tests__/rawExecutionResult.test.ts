@@ -1,4 +1,5 @@
 import { GraphQLError, parse } from 'graphql';
+import { textEncoder as encoder } from '@graphql-mesh/hash-sha256';
 import {
   addRawErrorTransform,
   cloneRawExecutionResult,
@@ -6,16 +7,14 @@ import {
   getRawResponseBytes,
   isSharedRawResponse,
   requestRawResponse,
+  textDecoder,
   wantsRawResponse,
 } from '../src/index.js';
-
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 
 function create(json: string) {
   const bytes = encoder.encode(json);
   const parse = jest.fn((bytes: Uint8Array) => {
-    const result = JSON.parse(decoder.decode(bytes));
+    const result = JSON.parse(textDecoder.decode(bytes));
     if (result.errors) {
       result.errors = result.errors.map(
         ({ message, ...rest }: { message: string }) => new GraphQLError(message, rest),

@@ -40,6 +40,7 @@
     "@graphql-hive/pubsub": "^3.0.0",
     "@graphql-mesh/cache-localforage": "^0.109.0",
     "@graphql-mesh/cross-helpers": "^0.4.19",
+    "@graphql-mesh/hash-sha256": "^0.0.0",
     "@graphql-mesh/merger-bare": "^0.109.0",
     "@graphql-mesh/merger-stitching": "^0.109.0",
     "@graphql-mesh/runtime": "^0.110.0",

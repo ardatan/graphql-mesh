@@ -52,6 +52,7 @@
   },
   "dependencies": {
     "@graphql-hive/signal": "^3.0.0",
+    "@graphql-mesh/hash-sha256": "^0.0.0",
     "@graphql-tools/executor-common": "workspace:*",
     "@graphql-tools/utils": "^13.2.3",
     "@repeaterjs/repeater": "^3.1.0",
