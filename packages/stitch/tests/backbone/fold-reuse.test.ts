@@ -108,6 +108,62 @@ describe('representationIdentity', () => {
     }
   });
 
+  it('encodes sparse array holes as null in the stable fallback', () => {
+    const orig = JSON.stringify.bind(JSON);
+    const spy = jest.spyOn(JSON, 'stringify').mockImplementation((value: any, ...args: any[]) => {
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        Object.prototype.hasOwnProperty.call(value, 'ids')
+      ) {
+        throw new TypeError('forced stringify failure');
+      }
+      return orig(value, ...args);
+    });
+    try {
+      const sparse = Array(1);
+      const empty = [] as unknown[];
+      expect(getRepresentationIdentity({ ids: sparse })).toBe(
+        getRepresentationIdentity({ ids: [null] }),
+      );
+      expect(getRepresentationIdentity({ ids: sparse })).not.toBe(
+        getRepresentationIdentity({ ids: empty }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('passes the property key into toJSON like JSON.stringify does', () => {
+    const orig = JSON.stringify.bind(JSON);
+    const spy = jest.spyOn(JSON, 'stringify').mockImplementation((value: any, ...args: any[]) => {
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        Object.prototype.hasOwnProperty.call(value, 'payload')
+      ) {
+        throw new TypeError('forced stringify failure');
+      }
+      return orig(value, ...args);
+    });
+    try {
+      const seen: string[] = [];
+      const payload = {
+        toJSON(key: string) {
+          seen.push(key);
+          return { key };
+        },
+      };
+      const encoded = getRepresentationIdentity({ payload });
+      expect(seen).toEqual(['payload']);
+      expect(encoded).toContain('"key":"payload"');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('preserves an existing cacheKeyFn when present', () => {
     const cacheKeyFn = (key: { upc: string }) => `fed:${key.upc}`;
     expect(representationIdentity({ __typename: 'Product', upc: 'abc' }, cacheKeyFn)).toBe(
@@ -197,6 +253,59 @@ describe('representationIdentity', () => {
     expect(ordinaryWithEmbedded).not.toBeNull();
     expect(shorterWithContext).not.toBeNull();
     expect(ordinaryWithEmbedded).not.toBe(shorterWithContext);
+  });
+
+  it('does not collide a key value containing embedded NULs with a context suffix', () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+        }
+        type Query {
+          product(id: ID!): Product
+        }
+      `,
+    });
+    const subschema = new Subschema({
+      schema,
+      name: 'products',
+      merge: {
+        Product: {
+          fieldName: 'product',
+          selectionSet: '{ id }',
+          key: (obj: { id?: string }) =>
+            obj.id != null ? { __typename: 'Product', id: obj.id } : null,
+          argsFromKeys: (keys: readonly any[]) => ({ ids: keys }),
+        },
+      },
+    });
+    const contextG = 'ctx-payload';
+    // Cheap path embeds NULs in the identity; JSON tuple still keeps base/context
+    // unambiguous even when the id itself contains \0ctx\0.
+    const ordinaryWithEmbedded = representationHash(
+      { id: `a\0ctx\0${contextG}` },
+      subschema,
+      'Product',
+      null,
+    );
+    const shorterWithContext = representationHash({ id: 'a' }, subschema, 'Product', contextG);
+    expect(ordinaryWithEmbedded).not.toBeNull();
+    expect(shorterWithContext).not.toBeNull();
+    expect(ordinaryWithEmbedded).not.toBe(shorterWithContext);
+    expect(JSON.parse(ordinaryWithEmbedded!)).toEqual([
+      'products',
+      'Product',
+      'rep',
+      'Product\0id\0sa\0ctx\0ctx-payload',
+      null,
+    ]);
+    expect(JSON.parse(shorterWithContext!)).toEqual([
+      'products',
+      'Product',
+      'rep',
+      'Product\0id\0sa',
+      'ctx-payload',
+    ]);
   });
 });
 
