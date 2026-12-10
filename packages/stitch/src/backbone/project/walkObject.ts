@@ -307,12 +307,21 @@ function projectObjectInPlace(
   // sibling-root miss can retry on pristine source (pending writes alone
   // per object do not protect completed siblings).
   ctx.pendingInPlaceCommits.push(() => {
+    // Null-proto before writes so a hostile key cannot pollute Object.prototype
+    // (CodeQL treats imported isDangerousObjectKey as non-sanitizing).
+    if (Object.getPrototypeOf(value) !== null) {
+      Object.setPrototypeOf(value, null);
+    }
     for (const write of pending) {
       if (write.kind === 'set') {
-        if (isDangerousObjectKey(write.key)) {
+        const key = write.key;
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
           continue;
         }
-        value[write.key] = write.value;
+        if (isDangerousObjectKey(key)) {
+          continue;
+        }
+        Reflect.set(value, key, write.value);
       }
     }
     for (const key of Object.keys(value)) {
@@ -321,9 +330,6 @@ function projectObjectInPlace(
       }
     }
     stripWireAnnotations(value);
-    if (Object.getPrototypeOf(value) !== null) {
-      Object.setPrototypeOf(value, null);
-    }
   });
   return value;
 }

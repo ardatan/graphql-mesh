@@ -64,4 +64,9 @@ export type ProjectionWalkCtx = {
     string,
     { ok: true; type: GraphQLObjectType | undefined | null } | { ok: false; error: unknown }
   >;
+  /**
+   * Memo of leaf/enum serialize outcomes so a throw-then-succeed serializer
+   * cannot drop the first-pass error on the trackPaths retry.
+   */
+  leafSerializeCache: Map<string, { ok: true; value: any } | { ok: false; error: unknown }>;
 };

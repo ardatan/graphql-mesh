@@ -1,11 +1,14 @@
 import {
   getNamedType,
   isAbstractType,
+  isInputObjectType,
   isListType,
   isNonNullType,
+  isScalarType,
   Kind,
   visit,
   type DocumentNode,
+  type GraphQLInputType,
   type GraphQLSchema,
   type GraphQLType,
   type ListTypeNode,
@@ -203,39 +206,77 @@ export function mergeArgsFromKeys(
     argsFromKeys: (keys: ReadonlyArray<any>) => Record<string, any>;
   },
   keys: ReadonlyArray<any>,
+  schema?: GraphQLSchema | null,
 ): Record<string, any> {
-  return scrubTypenameFromMergeArgs(entry.fieldName, entry.argsFromKeys(keys));
+  return scrubTypenameFromMergeArgs(entry.fieldName, entry.argsFromKeys(keys), schema);
 }
 
 /**
- * Remove `__typename` from object values inside merge-field args (typed key
- * inputs). Leave `_entities` representations intact.
+ * Remove `__typename` from typed input-object values inside merge-field args.
+ * Leave `_entities` representations and opaque custom-scalar payloads intact.
  */
 export function scrubTypenameFromMergeArgs(
   fieldName: string,
   args: Record<string, any>,
+  schema?: GraphQLSchema | null,
 ): Record<string, any> {
   if (fieldName === '_entities' || args == null || typeof args !== 'object') {
     return args;
   }
+  const argTypes = mergeFieldArgTypes(schema, fieldName);
   let changed = false;
   const out: Record<string, any> = Object.create(null);
   for (const [name, value] of Object.entries(args)) {
-    out[name] = scrubTypenameDeep(value, () => {
+    out[name] = scrubTypenameDeep(value, argTypes?.get(name), () => {
       changed = true;
     });
   }
   return changed ? out : args;
 }
 
-function scrubTypenameDeep(value: unknown, note: () => void): unknown {
+function mergeFieldArgTypes(
+  schema: GraphQLSchema | null | undefined,
+  fieldName: string,
+): Map<string, GraphQLInputType> | undefined {
+  if (schema == null) {
+    return undefined;
+  }
+  const field = schema.getQueryType()?.getFields()[fieldName];
+  if (field == null) {
+    return undefined;
+  }
+  const map = new Map<string, GraphQLInputType>();
+  for (const arg of field.args) {
+    map.set(arg.name, arg.type);
+  }
+  return map;
+}
+
+function scrubTypenameDeep(
+  value: unknown,
+  inputType: GraphQLInputType | undefined,
+  note: () => void,
+): unknown {
   if (value == null || typeof value !== 'object') {
     return value;
   }
-  if (Array.isArray(value)) {
+  let type = inputType;
+  while (type != null && isNonNullType(type)) {
+    type = type.ofType;
+  }
+  // Opaque custom scalars (e.g. JSON) may embed `__typename` as data — do not
+  // walk them. Specified scalars are identity here as well.
+  if (type != null && isScalarType(type)) {
+    return value;
+  }
+  if (type != null && isListType(type)) {
+    if (!Array.isArray(value)) {
+      return value;
+    }
+    const itemType = type.ofType as GraphQLInputType;
     let arrChanged = false;
     const next = value.map(item => {
-      const scrubbed = scrubTypenameDeep(item, note);
+      const scrubbed = scrubTypenameDeep(item, itemType, note);
       if (scrubbed !== item) {
         arrChanged = true;
       }
@@ -243,6 +284,23 @@ function scrubTypenameDeep(value: unknown, note: () => void): unknown {
     });
     return arrChanged ? next : value;
   }
+  if (Array.isArray(value)) {
+    // No schema list type: preserve historical deep scrub for bare lists.
+    let arrChanged = false;
+    const next = value.map(item => {
+      const scrubbed = scrubTypenameDeep(item, undefined, note);
+      if (scrubbed !== item) {
+        arrChanged = true;
+      }
+      return scrubbed;
+    });
+    return arrChanged ? next : value;
+  }
+  if (type != null && !isInputObjectType(type)) {
+    // Enum / other non-object inputs — nothing to scrub inside.
+    return value;
+  }
+  const fieldMap = type != null && isInputObjectType(type) ? type.getFields() : undefined;
   const record = value as Record<string, unknown>;
   let objChanged = false;
   const next: Record<string, unknown> = Object.create(null);
@@ -252,7 +310,8 @@ function scrubTypenameDeep(value: unknown, note: () => void): unknown {
       note();
       continue;
     }
-    const child = scrubTypenameDeep(record[key], note);
+    const childType = fieldMap?.[key]?.type;
+    const child = scrubTypenameDeep(record[key], childType, note);
     if (child !== record[key]) {
       objChanged = true;
     }

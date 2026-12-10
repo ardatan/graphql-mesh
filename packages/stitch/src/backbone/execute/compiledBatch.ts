@@ -164,7 +164,7 @@ export function executeCompiledBatchFetch(
     }
   }
   const variables = bindMergeHopVariables(
-    mergeArgsFromKeys(mergeEntry, allKeys),
+    mergeArgsFromKeys(mergeEntry, allKeys, hopSubschema.schema),
     node.variableNames,
     ctx,
     node.mergeVariableName,

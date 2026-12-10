@@ -228,7 +228,7 @@ export function tryExecuteEntitiesBatch(
   };
 
   const args = bindMergeHopVariables(
-    mergeArgsFromKeys(entry, keys),
+    mergeArgsFromKeys(entry, keys, hopSubschema.schema),
     node.variableNames,
     ctx,
     node.mergeVariableName,

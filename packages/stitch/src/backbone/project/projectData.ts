@@ -17,6 +17,37 @@ type ProjectOnceResult = {
   missedNonNullField: boolean;
 };
 
+function rootFieldFromSubgraph(
+  data: Record<string, any>,
+  raw: unknown,
+  field: { responseKey: string; meta: { typeKind: string } },
+  localRootLeafKeys: Set<string> | undefined,
+): boolean {
+  if (localRootLeafKeys?.has(field.responseKey)) {
+    return false;
+  }
+  if (field.meta.typeKind === 'leaf' || field.meta.typeKind === 'enum') {
+    return OBJECT_SUBSCHEMA_SYMBOL in data;
+  }
+  if (raw == null || typeof raw !== 'object') {
+    return false;
+  }
+  if (Array.isArray(raw)) {
+    for (const el of raw) {
+      if (
+        el != null &&
+        typeof el === 'object' &&
+        !Array.isArray(el) &&
+        OBJECT_SUBSCHEMA_SYMBOL in el
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return OBJECT_SUBSCHEMA_SYMBOL in raw;
+}
+
 function projectOnce(
   walkCtx: ProjectionWalkCtx,
   data: Record<string, any>,
@@ -81,11 +112,10 @@ function projectOnce(
         continue;
       }
     }
-    const fromSubgraph =
-      data != null &&
-      typeof data === 'object' &&
-      OBJECT_SUBSCHEMA_SYMBOL in data &&
-      !localRootLeafKeys?.has(field.responseKey);
+    // Leaves: root-bag stamp (primitives cannot carry OBJECT_SUBSCHEMA).
+    // Composites/lists: trust the value's own Fetch annotate stamp so Island
+    // local composites under a stamped bag still serialize locally.
+    const fromSubgraph = rootFieldFromSubgraph(data, raw, field, localRootLeafKeys);
     const fieldPath = childResponsePath(walkCtx, rootPath, field.responseKey);
     try {
       const projectedValue = projectPlannedValue(
@@ -189,6 +219,7 @@ export function projectDataToOperation(
     missedNonNullField: false,
     functionFieldCache: new Map(),
     resolveTypeCache: new Map(),
+    leafSerializeCache: new Map(),
     pendingInPlaceCommits: [],
     // Root-proxy (`preserveLocalRootLeaves`) still lets graphql-js complete
     // nested nullability; only the direct executor owns final wire errors.

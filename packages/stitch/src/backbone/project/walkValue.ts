@@ -129,9 +129,29 @@ export function projectPlannedValue(
   }
 
   if (field.meta.typeKind === 'leaf' || field.meta.typeKind === 'enum') {
+    const leafKey = responsePathCacheKey(responsePath, field.responseKey);
+    const cachedLeaf = ctx.leafSerializeCache.get(leafKey);
+    if (cachedLeaf != null) {
+      if (cachedLeaf.ok === false) {
+        if (!ctx.trackPaths) {
+          noteMissedNonNullField(ctx);
+        }
+        throw cachedLeaf.error;
+      }
+      return cachedLeaf.value;
+    }
     try {
-      return projectLeafValue(field.meta, current, subgraph, field.fieldNodes, responsePath);
+      const serialized = projectLeafValue(
+        field.meta,
+        current,
+        subgraph,
+        field.fieldNodes,
+        responsePath,
+      );
+      ctx.leafSerializeCache.set(leafKey, { ok: true, value: serialized });
+      return serialized;
     } catch (err) {
+      ctx.leafSerializeCache.set(leafKey, { ok: false, error: err });
       if (!ctx.trackPaths) {
         noteMissedNonNullField(ctx);
       }
@@ -214,7 +234,9 @@ export function projectPlannedValue(
     objectType,
     field.meta.typeKind === 'interface' || field.meta.typeKind === 'union' ? field.meta : undefined,
     // Nested composites inherit wire/subgraph provenance from the parent field
-    // so skipDeep annotateValue need not stamp every nested object.
+    // so skipDeep annotateValue need not stamp every nested object. Root Island
+    // locals must enter with subgraph=false (see rootFieldFromSubgraph) so this
+    // flag is not set from the shared root-bag stamp alone.
     Boolean(subgraph),
   );
 }

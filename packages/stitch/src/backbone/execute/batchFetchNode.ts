@@ -478,7 +478,7 @@ export function executeBatchFetchNode(
       }
       const fieldName = mergeEntry.fieldName;
       const variables = bindMergeHopVariables(
-        mergeArgsFromKeys(mergeEntry, allKeys),
+        mergeArgsFromKeys(mergeEntry, allKeys, node.subschema.schema),
         node.variableNames,
         ctx,
         node.mergeVariableName,

@@ -444,7 +444,10 @@ export function tryExecuteEntitiesBatchWithContext(
       };
       prepared.forEach((prep, groupIndex) => {
         const groupVars: Record<string, unknown> = {
-          ...remapMergeArgsToVariables(mergeArgsFromKeys(entry, prep.keys), reservedVariableNames),
+          ...remapMergeArgsToVariables(
+            mergeArgsFromKeys(entry, prep.keys, hopSubschema.schema),
+            reservedVariableNames,
+          ),
           ...prep.contextVars,
         };
         Object.assign(
@@ -528,7 +531,10 @@ export function tryExecuteEntitiesBatchWithContext(
   for (const prep of prepared) {
     const variables: Record<string, unknown> = {
       ...pickClientVariables(document, ctx),
-      ...remapMergeArgsToVariables(mergeArgsFromKeys(entry, prep.keys), reservedVariableNames),
+      ...remapMergeArgsToVariables(
+        mergeArgsFromKeys(entry, prep.keys, hopSubschema.schema),
+        reservedVariableNames,
+      ),
       ...prep.contextVars,
     };
     jobs.push(
