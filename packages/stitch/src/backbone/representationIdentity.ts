@@ -9,10 +9,14 @@
  * Preserve an existing `cacheKeyFn` when present (federation single-field keys
  * already return the raw scalar).
  *
+ * Objects with a callable `toJSON` (own or inherited) always use serialization
+ * so private state exposed only via `toJSON` is not dropped by the compact path.
  * Stable fallback preserves `Date` / `toJSON` values (passing the property key
- * the same way `JSON.stringify` does). Non-plain objects without a faithful
- * encoding throw so callers that catch (classic merge `args`) can skip hashing
- * instead of colliding distinct values. Sparse array holes encode as `null`.
+ * or array index the same way `JSON.stringify` does). Bigint uses a tagged
+ * encoding that cannot collide with JSON numbers. Non-plain objects without a
+ * faithful encoding throw so callers that catch (classic merge `args`) can skip
+ * hashing instead of colliding distinct values. Sparse array holes encode as
+ * `null`.
  */
 
 export function representationIdentity(
@@ -27,6 +31,10 @@ export function representationIdentity(
 
 export function getRepresentationIdentity(key: unknown): string {
   if (key !== null && typeof key === 'object' && !Array.isArray(key)) {
+    // Custom toJSON can expose non-enumerable state; never take the compact path.
+    if (typeof (key as { toJSON?: unknown }).toJSON === 'function') {
+      return serializeRepresentation(key);
+    }
     let field: string | undefined;
     const record = key as Record<string, unknown>;
     for (const prop of Object.keys(record)) {
@@ -64,7 +72,8 @@ function serializeRepresentation(key: unknown): string {
 
 /**
  * Stable stringify for non-JSON values (bigint) and as a last-resort fallback.
- * `propertyKey` mirrors the key `JSON.stringify` passes into `toJSON`.
+ * `propertyKey` mirrors the key `JSON.stringify` passes into `toJSON`
+ * (object property name or array index as a string).
  */
 function stableStringifyKey(value: unknown, propertyKey: string): string {
   if (value == null) {
@@ -77,15 +86,22 @@ function stableStringifyKey(value: unknown, propertyKey: string): string {
     return 'false';
   }
   const type = typeof value;
-  if (type === 'number' || type === 'bigint') {
-    return (value as number | bigint).toString();
+  if (type === 'number') {
+    return (value as number).toString();
+  }
+  if (type === 'bigint') {
+    // Tag so `{ id: 1n }` cannot collide with JSON `{ "id": 1 }`.
+    return `b${value as bigint}`;
   }
   if (type === 'string') {
     return JSON.stringify(value);
   }
   if (Array.isArray(value)) {
     // Array.from visits holes (as undefined -> null), matching JSON.stringify.
-    return `[${Array.from(value, item => stableStringifyKey(item, '')).join(',')}]`;
+    // Pass the index string into nested toJSON, matching JSON.stringify.
+    return `[${Array.from(value, (item, index) => stableStringifyKey(item, String(index))).join(
+      ',',
+    )}]`;
   }
   if (type === 'object') {
     if (value instanceof Date) {
