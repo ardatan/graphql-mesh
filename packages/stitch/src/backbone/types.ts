@@ -531,6 +531,14 @@ export interface BackboneExecutionContext {
    */
   wireFinalResult?: boolean;
   /**
+   * When set with {@link wireFinalResult}, finalize runs client projection once
+   * (hop/projection fusion) so the executor does not walk the tree again.
+   */
+  wireProjection?: {
+    projection: ProjectionPlan;
+    inPlace: boolean;
+  };
+  /**
    * Contextual hops may shallow-fork a shared parent so distinct context groups
    * do not leak writes. Ordinary merges into the source must also reach every
    * fork, otherwise a race (fork before ordinary write) drops fields on one

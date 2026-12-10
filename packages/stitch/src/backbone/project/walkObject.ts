@@ -38,10 +38,52 @@ function isWireLeafIdentity(meta: ProjectionFieldTypeMeta, raw: unknown): boolea
 }
 
 function stripWireAnnotations(value: Record<string, any>): void {
-  Reflect.deleteProperty(value, OBJECT_SUBSCHEMA_SYMBOL);
-  Reflect.deleteProperty(value, FIELD_SUBSCHEMA_MAP_SYMBOL);
-  Reflect.deleteProperty(value, UNPATHED_ERRORS_SYMBOL);
-  Reflect.deleteProperty(value, PLAN_RESOLVED_KEYS);
+  if (OBJECT_SUBSCHEMA_SYMBOL in value) {
+    Reflect.deleteProperty(value, OBJECT_SUBSCHEMA_SYMBOL);
+  }
+  if (FIELD_SUBSCHEMA_MAP_SYMBOL in value) {
+    Reflect.deleteProperty(value, FIELD_SUBSCHEMA_MAP_SYMBOL);
+  }
+  if (UNPATHED_ERRORS_SYMBOL in value) {
+    Reflect.deleteProperty(value, UNPATHED_ERRORS_SYMBOL);
+  }
+  if (PLAN_RESOLVED_KEYS in value) {
+    Reflect.deleteProperty(value, PLAN_RESOLVED_KEYS);
+  }
+}
+
+type InPlaceFieldsPrep = {
+  /** False when aliases / abstract arms / dangerous keys force allocating walk. */
+  ok: boolean;
+  keep: Record<string, 1>;
+};
+
+const inPlaceFieldsPrep = new WeakMap<readonly ProjectionCollectedField[], InPlaceFieldsPrep>();
+
+function prepInPlaceFields(fields: readonly ProjectionCollectedField[]): InPlaceFieldsPrep {
+  const cached = inPlaceFieldsPrep.get(fields);
+  if (cached != null) {
+    return cached;
+  }
+  const keep: Record<string, 1> = Object.create(null);
+  for (const nested of fields) {
+    const responseKey = nested.responseKey;
+    // GraphQL names cannot be __proto__/constructor/prototype; still guard for
+    // CodeQL and any non-plan caller that reuses this helper.
+    if (
+      responseKey !== nested.fieldName ||
+      nested.abstractChildren ||
+      isDangerousObjectKey(responseKey)
+    ) {
+      const failed: InPlaceFieldsPrep = { ok: false, keep };
+      inPlaceFieldsPrep.set(fields, failed);
+      return failed;
+    }
+    keep[responseKey] = 1;
+  }
+  const prep: InPlaceFieldsPrep = { ok: true, keep };
+  inPlaceFieldsPrep.set(fields, prep);
+  return prep;
 }
 
 /**
@@ -103,29 +145,21 @@ function projectObjectInPlace(
   responsePath: ReadonlyArray<string | number> | null,
   objectType: GraphQLObjectType,
 ): Record<string, any> | null | undefined {
-  // Null-proto bag instead of Set — same keep test, less allocation on the
-  // hot in-place wire path (every projected object paid for a Set before).
-  const keep: Record<string, 1> = Object.create(null);
+  // Stable projection field lists are plan-cached identities — prep keep bag
+  // once per list instead of per projected object (hop/projection fusion).
+  const prep = prepInPlaceFields(fields);
+  if (!prep.ok) {
+    return undefined;
+  }
+  const keep = prep.keep;
   for (const nested of fields) {
     const responseKey = nested.responseKey;
-    if (
-      responseKey !== nested.fieldName ||
-      nested.abstractChildren ||
-      isDangerousObjectKey(responseKey)
-    ) {
-      return undefined;
-    }
     if (nested.meta.isNonNull && value[responseKey] == null) {
       return undefined;
     }
-    keep[responseKey] = 1;
   }
   for (const nested of fields) {
     const responseKey = nested.responseKey;
-    // Re-check for CodeQL dataflow (same keys already rejected above).
-    if (isDangerousObjectKey(responseKey)) {
-      return undefined;
-    }
     if (!Object.prototype.hasOwnProperty.call(value, responseKey)) {
       if (nested.meta.fieldConfig && !nested.meta.isNonNull) {
         value[responseKey] = null;

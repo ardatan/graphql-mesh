@@ -19,6 +19,7 @@ import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpe
 import { buildStitchPlan } from './buildStitchPlan.js';
 import { planHasSubscription } from './execute/resolveTo/subscription.js';
 import { EXECUTION_ROOT } from './execute/runtimeTypename.js';
+import { WIRE_ALREADY_PROJECTED } from './execute/symbols.js';
 import { COERCED_VARIABLE_VALUES, executeStitchPlan } from './executeStitchPlan.js';
 import { planAllowsInPlaceWireProjection } from './project/inPlaceWire.js';
 import { completedDataForStitchPlanPublish, projectDataToOperation } from './projectResult.js';
@@ -266,25 +267,32 @@ export function executor(
       if (handoff != null) {
         delete (result as any)[COERCED_VARIABLE_VALUES];
       }
+      const alreadyProjected = (result as any)[WIRE_ALREADY_PROJECTED] === true;
+      if (alreadyProjected) {
+        delete (result as any)[WIRE_ALREADY_PROJECTED];
+      }
       const projectionVars: Record<string, any> = {
         ...(handoff != null ? handoff : (request.variables ?? {})),
       };
       for (const def of operation.variableDefinitions ?? []) {
         ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
       }
-      projectDataToOperation(
-        schema,
-        operation,
-        plan.fragments,
-        projectionVars,
-        result,
-        request.context,
-        request.info != null,
-        request.rootValue,
-        plan.projection,
-        plan.variableDefaults,
-        request.info == null && planAllowsInPlaceWireProjection(plan.root),
-      );
+      // Wire fusion: finalize already projected. Root-proxy still projects here.
+      if (!alreadyProjected) {
+        projectDataToOperation(
+          schema,
+          operation,
+          plan.fragments,
+          projectionVars,
+          result,
+          request.context,
+          request.info != null,
+          request.rootValue,
+          plan.projection,
+          plan.variableDefaults,
+          request.info == null && planAllowsInPlaceWireProjection(plan.root),
+        );
+      }
       // Publish after projection so rejected non-null scalars never reach the
       // broker. Root-proxy keeps raw local leaves on `result` for graphql-js;
       // flush sees a completed/serialized copy so subscribers match the client.

@@ -93,6 +93,9 @@ export function tryExecuteEntitiesBatch(
 
   // Raw-batch eligibility before missing-key preflight so the classic path
   // reports its own errors when this Fetch is ineligible for raw batch.
+  // Nested selections stay on the classic/grouped resolver path: a raw
+  // `_entities` round-trip with deep selections can move more merge work onto
+  // the gateway than N memoized classic resolves on this fixture.
   if (!(node.document && isLeafOnlySelection(node.selectionSet))) {
     return undefined;
   }

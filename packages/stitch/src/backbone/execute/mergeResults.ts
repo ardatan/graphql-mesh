@@ -18,9 +18,14 @@ import type { Subschema } from '@graphql-tools/delegate';
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import { getDefinedRootType, isDangerousObjectKey, mergeDeep } from '@graphql-tools/utils';
 import type { ExecutionResult } from '@graphql-tools/utils';
+import { projectDataToOperation } from '../project/projectData.js';
 import { stampStitchKeyAliases } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext } from '../types.js';
-import { COERCED_VARIABLE_VALUES, LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
+import {
+  COERCED_VARIABLE_VALUES,
+  LOCAL_ROOT_LEAF_KEYS,
+  WIRE_ALREADY_PROJECTED,
+} from './symbols.js';
 
 /** Stamp subschema symbols without Object.defineProperties. */
 export function stampSubschema(
@@ -162,6 +167,31 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
     configurable: true,
     writable: true,
   });
+
+  // Wire fusion: project once here so the executor skips a second tree walk.
+  const wireProjection = ctx.wireProjection;
+  if (wireProjection != null && result.data != null && typeof result.data === 'object') {
+    projectDataToOperation(
+      ctx.schema,
+      ctx.operation,
+      ctx.fragments,
+      ctx.variableValues,
+      result,
+      ctx.contextValue,
+      false,
+      ctx.rootValue,
+      wireProjection.projection,
+      ctx.variableDefaults,
+      wireProjection.inPlace,
+    );
+    Object.defineProperty(result, WIRE_ALREADY_PROJECTED, {
+      value: true,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+  }
+
   return result;
 }
 

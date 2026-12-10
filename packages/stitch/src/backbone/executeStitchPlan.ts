@@ -9,6 +9,7 @@ import { executeSubscription, findRootSubscription } from './execute/resolveTo/s
 import { executeStitchPlanProgram } from './execute/runProgram.js';
 import { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
 import { buildDualVariableBags } from './execute/variables.js';
+import { planAllowsInPlaceWireProjection } from './project/inPlaceWire.js';
 import { runStitchPlanPublish } from './pubsub/publish/run.js';
 import type { BackboneExecutionContext, StitchPlan, StitchPlanNode } from './types.js';
 
@@ -105,6 +106,15 @@ export function executeStitchPlan(
     entityByRepHash: new Map(),
     entityReusePlanIndex: entityReuseIndexFor(plan.root),
     wireFinalResult,
+    // Fuse client projection into finalize on the wire query/mutation path
+    // (one tree walk). Subscriptions project per-event in the executor map.
+    wireProjection:
+      wireFinalResult && plan.projection != null && plan.operation.operation !== 'subscription'
+        ? {
+            projection: plan.projection,
+            inPlace: planAllowsInPlaceWireProjection(plan.root),
+          }
+        : undefined,
     planRoot: plan.root,
   };
 
