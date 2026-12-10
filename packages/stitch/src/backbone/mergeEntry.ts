@@ -184,33 +184,81 @@ function resolveBatchedMergeEntry(
  * copied into `key()` results via `usedProperties`. Federation `_entities`
  * representations need `__typename`; typed key inputs (`ProductKey`, etc.)
  * reject it as an unknown field.
+ *
+ * Keys are passed to `argsFromKeys` unchanged — custom callbacks may map
+ * `__typename` into another argument (e.g. `kind`). Scrub `__typename` from the
+ * *argument payload* after the callback instead ({@link scrubTypenameFromMergeArgs}).
  */
 export function scrubMergeKeysForArgs(fieldName: string, keys: ReadonlyArray<any>): any[] {
-  if (fieldName === '_entities') {
-    return keys as any[];
+  // Historical name kept for call-site stability. Do not strip __typename here —
+  // that broke custom byKeys that read it. Prefer {@link mergeArgsFromKeys}.
+  void fieldName;
+  return keys as any[];
+}
+
+/** Run `argsFromKeys` then scrub `__typename` from the GraphQL arg payload. */
+export function mergeArgsFromKeys(
+  entry: {
+    fieldName: string;
+    argsFromKeys: (keys: ReadonlyArray<any>) => Record<string, any>;
+  },
+  keys: ReadonlyArray<any>,
+): Record<string, any> {
+  return scrubTypenameFromMergeArgs(entry.fieldName, entry.argsFromKeys(keys));
+}
+
+/**
+ * Remove `__typename` from object values inside merge-field args (typed key
+ * inputs). Leave `_entities` representations intact.
+ */
+export function scrubTypenameFromMergeArgs(
+  fieldName: string,
+  args: Record<string, any>,
+): Record<string, any> {
+  if (fieldName === '_entities' || args == null || typeof args !== 'object') {
+    return args;
   }
-  let scrubbed: any[] | undefined;
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i];
-    if (
-      key != null &&
-      typeof key === 'object' &&
-      !Array.isArray(key) &&
-      Object.prototype.hasOwnProperty.call(key, '__typename')
-    ) {
-      if (scrubbed == null) {
-        scrubbed = keys.slice();
+  let changed = false;
+  const out: Record<string, any> = Object.create(null);
+  for (const [name, value] of Object.entries(args)) {
+    out[name] = scrubTypenameDeep(value, () => {
+      changed = true;
+    });
+  }
+  return changed ? out : args;
+}
+
+function scrubTypenameDeep(value: unknown, note: () => void): unknown {
+  if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    let arrChanged = false;
+    const next = value.map(item => {
+      const scrubbed = scrubTypenameDeep(item, note);
+      if (scrubbed !== item) {
+        arrChanged = true;
       }
-      const next: Record<string, any> = Object.create(null);
-      for (const k of Object.keys(key as Record<string, any>)) {
-        if (k !== '__typename') {
-          next[k] = (key as Record<string, any>)[k];
-        }
-      }
-      scrubbed[i] = next;
+      return scrubbed;
+    });
+    return arrChanged ? next : value;
+  }
+  const record = value as Record<string, unknown>;
+  let objChanged = false;
+  const next: Record<string, unknown> = Object.create(null);
+  for (const key of Object.keys(record)) {
+    if (key === '__typename') {
+      objChanged = true;
+      note();
+      continue;
     }
+    const child = scrubTypenameDeep(record[key], note);
+    if (child !== record[key]) {
+      objChanged = true;
+    }
+    next[key] = child;
   }
-  return scrubbed ?? (keys as any[]);
+  return objChanged ? next : value;
 }
 
 /** Single arg name from `argsFromKeys([])` - multi-arg merges stay on Transformer. */

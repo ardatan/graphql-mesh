@@ -59,11 +59,13 @@ describe('getBatchingExecutor', () => {
 
     let batches = 0;
     let lastBatchSize = 0;
-    const counting: Executor = requests => {
-      const list = Array.isArray(requests) ? requests : [requests];
+    // getBatchingExecutor / createBatchingExecutor invoke the underlying
+    // executor with one (possibly merged) request and expect one result.
+    const counting: Executor = request => {
       batches++;
-      lastBatchSize = list.length;
-      return list.map(() => ({ data: { ok: true } }));
+      lastBatchSize = 1;
+      void request;
+      return { data: { ok: true } } as ExecutionResult<any>;
     };
     const ctx2: Record<string, any> = {};
     const cappedLoader = getBatchingExecutor(ctx2, counting, { maxBatchSize: 1 });

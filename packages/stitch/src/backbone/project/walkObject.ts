@@ -112,11 +112,14 @@ function prepInPlaceFields(fields: readonly ProjectionCollectedField[]): InPlace
 /**
  * Recurse into known concrete composites without the allocating walkValue
  * dispatch. Returns `undefined` when the value needs the full projector.
+ * Thread `responsePath` so function-field / resolveType caches stay site-local
+ * even under `childrenByType` short-circuit (never collapse to a bare key).
  */
 function projectKnownComposite(
   ctx: ProjectionWalkCtx,
   field: ProjectionCollectedField,
   raw: unknown,
+  responsePath: ReadonlyArray<string | number> | null,
   listDepth = 0,
 ): unknown {
   if (Array.isArray(raw)) {
@@ -136,7 +139,8 @@ function projectKnownComposite(
         out[index] = item;
         continue;
       }
-      const projected = projectKnownComposite(ctx, field, item, listDepth + 1);
+      const itemPath = childResponsePath(ctx, responsePath, index);
+      const projected = projectKnownComposite(ctx, field, item, itemPath, listDepth + 1);
       if (projected === undefined) {
         return undefined;
       }
@@ -167,7 +171,7 @@ function projectKnownComposite(
   if (child?.objectType == null) {
     return undefined;
   }
-  return projectObjectWithPlan(ctx, child, raw, null, child.objectType);
+  return projectObjectWithPlan(ctx, child, raw, responsePath, child.objectType);
 }
 
 type PendingInPlaceWrite = { kind: 'set'; key: string; value: any } | { kind: 'skip' };
@@ -226,7 +230,8 @@ function projectObjectInPlace(
         pending.push({ kind: 'skip' });
         continue;
       }
-      const direct = projectKnownComposite(ctx, nested, raw);
+      const nestedPath = childResponsePath(ctx, responsePath, responseKey);
+      const direct = projectKnownComposite(ctx, nested, raw, nestedPath);
       if (direct !== undefined) {
         if (direct == null && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
           if (!ctx.trackPaths) {
@@ -243,7 +248,6 @@ function projectObjectInPlace(
       }
       const fromSubgraph =
         OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, responseKey);
-      const nestedPath = childResponsePath(ctx, responsePath, responseKey);
       let projectedValue: any;
       try {
         projectedValue = projectPlannedValue(
@@ -282,24 +286,28 @@ function projectObjectInPlace(
     }
   }
 
-  for (const write of pending) {
-    if (write.kind === 'set') {
-      if (isDangerousObjectKey(write.key)) {
-        continue;
+  // Defer mutation until the whole projectOnce pass succeeds so a later
+  // sibling-root miss can retry on pristine source (pending writes alone
+  // per object do not protect completed siblings).
+  ctx.pendingInPlaceCommits.push(() => {
+    for (const write of pending) {
+      if (write.kind === 'set') {
+        if (isDangerousObjectKey(write.key)) {
+          continue;
+        }
+        value[write.key] = write.value;
       }
-      value[write.key] = write.value;
     }
-  }
-  for (const key of Object.keys(value)) {
-    if (keep[key] !== 1) {
-      Reflect.deleteProperty(value, key);
+    for (const key of Object.keys(value)) {
+      if (keep[key] !== 1) {
+        Reflect.deleteProperty(value, key);
+      }
     }
-  }
-  stripWireAnnotations(value);
-  // Match allocating walk: wire objects are null-prototype bags.
-  if (Object.getPrototypeOf(value) !== null) {
-    Object.setPrototypeOf(value, null);
-  }
+    stripWireAnnotations(value);
+    if (Object.getPrototypeOf(value) !== null) {
+      Object.setPrototypeOf(value, null);
+    }
+  });
   return value;
 }
 

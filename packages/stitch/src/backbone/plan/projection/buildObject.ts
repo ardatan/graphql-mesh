@@ -99,12 +99,23 @@ export function buildObjectProjectionPlan(
   return plan;
 }
 
+/** Shared fragment bodies are memoized by identity — cache gate checks too. */
+const fragmentBodyGateCache = new WeakMap<readonly ProjectionSel[], boolean>();
+
 function selHasVariableGate(sel: ProjectionSel): boolean {
+  // Spread/inline wrapper gates are checked independently of the shared body.
   if (sel.gate != null && sel.gate.length > 0) {
     return true;
   }
   if (sel.kind === 'fragment') {
-    return sel.selections.some(selHasVariableGate);
+    const body = sel.selections;
+    const cached = fragmentBodyGateCache.get(body);
+    if (cached != null) {
+      return cached;
+    }
+    const hasGate = body.some(selHasVariableGate);
+    fragmentBodyGateCache.set(body, hasGate);
+    return hasGate;
   }
   return false;
 }

@@ -1,6 +1,5 @@
 import type {
   FragmentDefinitionNode,
-  GraphQLNamedType,
   GraphQLObjectType,
   GraphQLSchema,
   OperationDefinitionNode,
@@ -50,4 +49,19 @@ export type ProjectionWalkCtx = {
    * objects in place instead of allocating a fresh projection tree.
    */
   inPlaceWire: boolean;
+  /**
+   * Deferred in-place commits for the current projectOnce pass. Applied only
+   * when the whole pass succeeds so a sibling-root miss can retry on pristine
+   * source data. Cleared without applying when {@link missedNonNullField}.
+   */
+  pendingInPlaceCommits: Array<() => void>;
+  /**
+   * Memo of abstract `resolveType` / `isTypeOf` outcomes for this walk so a
+   * flaky resolver that throws then succeeds cannot drop the first error on
+   * the path-qualified retry pass.
+   */
+  resolveTypeCache: Map<
+    string,
+    { ok: true; type: GraphQLObjectType | undefined | null } | { ok: false; error: unknown }
+  >;
 };

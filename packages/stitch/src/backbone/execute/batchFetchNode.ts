@@ -6,7 +6,7 @@ import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
-import { getBatchedMergeEntry, scrubMergeKeysForArgs } from '../mergeEntry.js';
+import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
 import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
 import { ensureVariableValue, evaluateRunIf } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
@@ -478,7 +478,7 @@ export function executeBatchFetchNode(
       }
       const fieldName = mergeEntry.fieldName;
       const variables = bindMergeHopVariables(
-        mergeEntry.argsFromKeys(scrubMergeKeysForArgs(mergeEntry.fieldName, allKeys)),
+        mergeArgsFromKeys(mergeEntry, allKeys),
         node.variableNames,
         ctx,
         node.mergeVariableName,

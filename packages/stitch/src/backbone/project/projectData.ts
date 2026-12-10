@@ -25,6 +25,7 @@ function projectOnce(
 ): ProjectOnceResult {
   walkCtx.trackPaths = trackPaths;
   walkCtx.missedNonNullField = false;
+  walkCtx.pendingInPlaceCommits.length = 0;
   const fields = collectProjectionFields(
     walkCtx.projection.root,
     walkCtx.variableValues,
@@ -187,6 +188,8 @@ export function projectDataToOperation(
     trackPaths: false,
     missedNonNullField: false,
     functionFieldCache: new Map(),
+    resolveTypeCache: new Map(),
+    pendingInPlaceCommits: [],
     // Root-proxy (`preserveLocalRootLeaves`) still lets graphql-js complete
     // nested nullability; only the direct executor owns final wire errors.
     enforceNonNullMisses: !preserveLocalRootLeaves,
@@ -196,6 +199,8 @@ export function projectDataToOperation(
 
   let outcome = projectOnce(walkCtx, data, preserveLocalRootLeaves, false);
   if (outcome.missedNonNullField) {
+    // Discard deferred in-place writes so the retry sees pristine source.
+    walkCtx.pendingInPlaceCommits.length = 0;
     // Drop any errors the no-path walk may have pushed; keep upstream only.
     if (result.errors != null) {
       (result.errors as { length: number }).length = errorsBaseline;
@@ -204,6 +209,11 @@ export function projectDataToOperation(
       }
     }
     outcome = projectOnce(walkCtx, data, preserveLocalRootLeaves, true);
+  } else {
+    for (const commit of walkCtx.pendingInPlaceCommits) {
+      commit();
+    }
+    walkCtx.pendingInPlaceCommits.length = 0;
   }
 
   if (outcome.projectedLocalLeafKeys?.size) {

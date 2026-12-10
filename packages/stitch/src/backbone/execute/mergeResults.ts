@@ -210,14 +210,12 @@ export function annotateValue(
   subschema: Subschema,
   seen: WeakSet<object> = new WeakSet(),
   /**
-   * When true (direct wire result), skip deep ExternalObject annotation.
-   * Errors still ride `ctx.errors`; wire projection does not read symbols.
+   * When true (direct wire result), skip FIELD_SUBSCHEMA_MAP / unpathed-error
+   * allocations. Still walk nested objects to stamp OBJECT_SUBSCHEMA so wire
+   * projection treats nested leaves as subgraph (not local re-serialize).
    */
   skipDeep = false,
 ): any {
-  if (skipDeep && !errors?.length) {
-    return value;
-  }
   if (value == null || typeof value !== 'object') {
     return value;
   }
@@ -232,12 +230,10 @@ export function annotateValue(
     return value;
   }
   stampSubschema(value, subschema, errors, skipDeep);
-  if (skipDeep) {
-    return value;
-  }
   for (const key of Object.keys(value)) {
     const child = value[key];
     if (child != null && typeof child === 'object') {
+      // Nested nodes inherit wire provenance; unpathed errors stay on the root.
       annotateValue(child, [], subschema, seen, skipDeep);
     }
   }
